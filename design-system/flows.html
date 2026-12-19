@@ -134,6 +134,10 @@
 
     <main class="main" id="main">
       <header class="phero">
+        <p>
+          These form studies illustrate layout only. For the actual launch, browser approval and
+          setup sequence see the <a href="guide.html#start">launch guide</a>.
+        </p>
         <div class="ey">Patterns · Flows</div>
         <h1>Whole <span class="dim">flows.</span></h1>
         <p class="lead">
@@ -326,24 +330,45 @@
             <div class="screen-body">
               <div class="set-row">
                 <div class="tx">
-                  <div class="tt">Run failures</div>
+                  <div class="tt" id="notification-0">Run failures</div>
                   <div class="ts">Alert when an agent run errors.</div>
                 </div>
-                <button class="c-toggle" role="switch" aria-checked="true"><span></span></button>
+                <button
+                  class="c-toggle"
+                  aria-labelledby="notification-0"
+                  role="switch"
+                  aria-checked="true"
+                >
+                  <span></span>
+                </button>
               </div>
               <div class="set-row">
                 <div class="tx">
-                  <div class="tt">Weekly digest</div>
+                  <div class="tt" id="notification-1">Weekly digest</div>
                   <div class="ts">A Monday summary of activity.</div>
                 </div>
-                <button class="c-toggle" role="switch" aria-checked="true"><span></span></button>
+                <button
+                  class="c-toggle"
+                  aria-labelledby="notification-1"
+                  role="switch"
+                  aria-checked="true"
+                >
+                  <span></span>
+                </button>
               </div>
               <div class="set-row">
                 <div class="tx">
-                  <div class="tt">Mentions</div>
+                  <div class="tt" id="notification-2">Mentions</div>
                   <div class="ts">When a teammate @-mentions you.</div>
                 </div>
-                <button class="c-toggle" role="switch" aria-checked="false"><span></span></button>
+                <button
+                  class="c-toggle"
+                  aria-labelledby="notification-2"
+                  role="switch"
+                  aria-checked="false"
+                >
+                  <span></span>
+                </button>
               </div>
             </div>
           </div>
@@ -401,8 +426,8 @@
                         stroke-linecap="round"
                         stroke-linejoin="round"
                       >
-                        <circle cx="12" cy="12" r="9" />
-                        <path d="M12 7 v6 M12 16 h.01" /></svg></span
+                        <path d="M12 4 L21 19 H3 Z" />
+                        <path d="M12 10 v4 M12 17 h.01" /></svg></span
                     >Enter a valid https URL.
                   </div>
                 </div>

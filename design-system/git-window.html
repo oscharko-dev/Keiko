@@ -285,7 +285,7 @@
       .gw-stat-del {
         font-family: var(--font-mono);
         font-size: 11px;
-        color: var(--danger);
+        color: var(--change-removed);
       }
 
       .gw-files {
@@ -366,12 +366,12 @@
         background: color-mix(in oklch, var(--ok) 16%, transparent);
       }
       .gw-status.D {
-        color: var(--danger);
-        background: color-mix(in oklch, var(--danger) 16%, transparent);
+        color: var(--change-removed);
+        background: color-mix(in oklch, var(--change-removed) 16%, transparent);
       }
       .gw-status.R {
-        color: var(--warn);
-        background: color-mix(in oklch, var(--warn) 16%, transparent);
+        color: var(--text-secondary);
+        background: color-mix(in oklch, var(--text-secondary) 16%, transparent);
       }
 
       /* Commit composer */
@@ -749,8 +749,8 @@
         flex: none;
         text-align: right;
         padding: 2px 10px 2px 0;
-        color: var(--ed-gutter-fg);
-        opacity: 0.8;
+        color: var(--text-primary);
+        opacity: 1;
         user-select: none;
       }
       .gw-gut.new {
@@ -1309,7 +1309,7 @@
                       <span class="clbl">Co-authors</span>
                       <span class="gw-chip">@tidy-dev</span>
                       <span class="gw-chip">@sergiou87</span>
-                      <button class="gw-addco">
+                      <button class="gw-addco" aria-label="Add co-author">
                         <span class="ico" data-licon="plus" data-size="13"></span>
                       </button>
                     </div>
@@ -1464,7 +1464,7 @@
                 </div>
 
                 <!-- diff body -->
-                <div class="gw-diff">
+                <div class="gw-diff" role="region" aria-label="Selected file changes" tabindex="0">
                   <div class="gw-drow"><span class="gw-hunk">@@ -19,6 +19,7 @@ import {</span></div>
                   <div class="gw-drow">
                     <span class="gw-gut">19</span><span class="gw-gut new">19</span
@@ -1695,10 +1695,13 @@
               <code style="font-family: var(--font-mono); color: var(--accent-text)">--info</code>,
               <b style="color: var(--ok)">A</b>
               <code style="font-family: var(--font-mono); color: var(--accent-text)">--ok</code>,
-              <b style="color: var(--danger)">D</b>
-              <code style="font-family: var(--font-mono); color: var(--accent-text)">--danger</code
-              >, <b style="color: var(--warn)">R</b>
-              <code style="font-family: var(--font-mono); color: var(--accent-text)">--warn</code>.
+              <b style="color: var(--change-removed)">D</b>
+              <code style="font-family: var(--font-mono); color: var(--accent-text)"
+                >--change-removed</code
+              >, <b style="color: var(--text-secondary)">R</b>
+              <code style="font-family: var(--font-mono); color: var(--accent-text)"
+                >--text-secondary</code
+              >.
             </p>
           </div>
           <div

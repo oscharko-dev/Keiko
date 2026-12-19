@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Token reference · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Keiko · Reference / 04</div>
+        <h1>Token reference</h1>
+        <p class="lead">
+          Choose a role first, then its state. Search by name or purpose and switch appearance to
+          inspect the resolved value.
+        </p>
+      </header>
+      <div class="stack">
+        <div class="row">
+          <label for="search-tokens">Find a token</label
+          ><input id="search-tokens" type="search" placeholder="Try composer or --ed-diff" />
+        </div>
+        <output id="found"></output>
+        <p>
+          Each rule applies to every name in its group. Values follow the appearance controls.
+          Component-local parameters resolve on their owner.
+          <a href="surface-tokens.css">Reference additions</a> extend
+          <a href="keiko-semantic-tokens.css">semantic tokens</a>. See the
+          <a href="AUDIT.md">binding differences</a> before adoption.
+        </p>
+        <details>
+          <summary>Contrast checks across four modes</summary>
+          <p id="measurement"></p>
+          <a href="a11y-audit.html">Inspect the base palette</a>
+        </details>
+      </div>
+      <section class="stack" data-group>
+        <h2>Spacing</h2>
+        <p>
+          Use 0 for resets, 1–3 within clusters, 4–6 inside rows and cards, 7–9 between groups and
+          10–16 between sections. Avoid fixed gaps that push actions off screen. Let translated
+          labels wrap.
+        </p>
+        <div class="token-list">
+          <code>--space-0</code><code>--space-1</code><code>--space-10</code><code>--space-12</code
+          ><code>--space-16</code><code>--space-2</code><code>--space-3</code><code>--space-4</code
+          ><code>--space-5</code><code>--space-6</code><code>--space-7</code><code>--space-8</code
+          ><code>--space-9</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Shape</h2>
+        <p>
+          Use control for fields, surface for cards, floating for the composer and pill for short
+          tags. Primitive sizes feed these roles. Avoid clipping the focus outline or using a pill
+          as the only selection cue.
+        </p>
+        <div class="token-list">
+          <code>--radius</code><code>--radius-control</code><code>--radius-floating</code
+          ><code>--radius-lg</code><code>--radius-pill</code><code>--radius-sm</code
+          ><code>--radius-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Families</h2>
+        <p>
+          Use UI for prose and mono for paths, quantities and source. Avoid fixed text heights.
+          Preserve the system fallback and user zoom.
+        </p>
+        <div class="token-list"><code>--font-mono</code><code>--font-ui</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Emphasis</h2>
+        <p>
+          Use regular body, medium labels, semibold headings and strong window titles. Avoid weight
+          alone for emphasis. Use semantic headings and strong text.
+        </p>
+        <div class="token-list">
+          <code>--weight-medium</code><code>--weight-regular</code><code>--weight-semibold</code
+          ><code>--weight-strong</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Line height</h2>
+        <p>
+          Keep tight for display, snug for labels, normal for reading and relaxed for code. Do not
+          clip custom spacing. Allow at least 1.5 times body size.
+        </p>
+        <div class="token-list">
+          <code>--leading-normal</code><code>--leading-relaxed</code><code>--leading-snug</code
+          ><code>--leading-tight</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Type sizes</h2>
+        <p>
+          Reserve caption and label for metadata. Use body-sm for dense rows, body or body-lg for
+          reading, heading and title for hierarchy, display for reference introductions. Never put a
+          required instruction in caption type. Preserve hierarchy at 200% zoom.
+        </p>
+        <div class="token-list">
+          <code>--text-body</code><code>--text-body-lg</code><code>--text-body-sm</code
+          ><code>--text-caption</code><code>--text-display</code><code>--text-display-sm</code
+          ><code>--text-heading</code><code>--text-label</code><code>--text-title</code
+          ><code>--text-title-lg</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Reading width</h2>
+        <p>
+          Bound prose, forms and dialogs independently. Centre each within its available width.
+          Never set minimum widths from these values. Reflow at 320 CSS pixels.
+        </p>
+        <div class="token-list">
+          <code>--measure-dialog</code><code>--measure-form</code><code>--measure-reading</code
+          ><code>--workbench-column</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Target size</h2>
+        <p>
+          Use floor for the minimum hit box on both axes and touch for coarse pointers. Keep visual
+          glyphs smaller. Never shrink interaction with compact density. Give dragging an equivalent
+          button or key.
+        </p>
+        <div class="token-list"><code>--target-floor</code><code>--target-touch</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Control density</h2>
+        <p>
+          Default to comfortable. Use sm for dense controls and lg for prominent targets. Apply
+          horizontal padding once. Use minimum heights so zoom and wrapping cannot cut off text.
+        </p>
+        <div class="token-list">
+          <code>--control-height</code><code>--control-height-lg</code
+          ><code>--control-height-sm</code><code>--control-pad-x</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Row density</h2>
+        <p>
+          Apply inline and block padding to table cells and list rows. Keep focus clear of sticky
+          headers. Never tighten paragraph leading.
+        </p>
+        <div class="token-list"><code>--row-pad-x</code><code>--row-pad-y</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Rules</h2>
+        <p>
+          Use a single stroke for divisions between separate regions. Never rely on a faint hairline
+          to identify a control. Use control-edge.
+        </p>
+        <div class="token-list"><code>--stroke</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Glyph size</h2>
+        <p>
+          Align Lift icons with the first line of the label. Hide decorative SVGs. Give icon buttons
+          a visible tooltip and an accessible name.
+        </p>
+        <div class="token-list"><code>--icon-inline</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Resting elevation</h2>
+        <p>
+          Use the card shadow on a freestanding panel. Avoid nested shadows. Retain the edge in
+          forced colours.
+        </p>
+        <div class="token-list"><code>--panel-depth</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Floating elevation</h2>
+        <p>
+          Use the modal shadow for an overlapping surface. Never use depth alone to imply modality.
+          Manage focus.
+        </p>
+        <div class="token-list"><code>--floating-depth</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Shadow primitives</h2>
+        <p>
+          Choose card for resting content, pop for layers. Ink channels are internal to theme
+          composition. Never use shadows for contrast or focus. Keep a solid outline available.
+        </p>
+        <div class="token-list">
+          <code>--shadow-card</code><code>--shadow-ink-rgb</code><code>--shadow-pop</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Opacity</h2>
+        <p>
+          Apply hover veils to decoration and scrim strength to the background behind a modal. Avoid
+          dimming an entire row or layering opacity on text. Keep disabled reasons readable.
+        </p>
+        <div class="token-list">
+          <code>--opacity-disabled</code><code>--opacity-hover-veil</code
+          ><code>--opacity-muted</code><code>--opacity-scrim</code
+          ><code>--opacity-scrim-strong</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Blur</h2>
+        <p>
+          Reserve small, medium and large for decorative background separation. Do not blur
+          interactive content. Retain opaque fallbacks and test contrast.
+        </p>
+        <div class="token-list">
+          <code>--blur-lg</code><code>--blur-md</code><code>--blur-sm</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Timing</h2>
+        <p>
+          Use instant for press, fast for hover, base for entry and slow for sheets. Flow is
+          reserved for a finite connection demonstration. Never loop decoration during work. Remove
+          motion on reduced motion and show the final state immediately.
+        </p>
+        <div class="token-list">
+          <code>--dur-base</code><code>--dur-fast</code><code>--dur-flow</code
+          ><code>--dur-instant</code><code>--dur-slow</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Easing</h2>
+        <p>
+          Use standard on colour, out for entering, in for leaving. Reserve spring for isolated
+          previews. Avoid spring in continuous work. Do not delay focus until an animation ends.
+        </p>
+        <div class="token-list">
+          <code>--ease-in</code><code>--ease-out</code><code>--ease-spring</code
+          ><code>--ease-standard</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Layer order</h2>
+        <p>
+          Place base, windows, active window, rails and sticky controls below overlays. Keep
+          popovers inside their owning layer. Avoid arbitrary stacking values. Check that dialog
+          focus stays visible above popovers and toasts.
+        </p>
+        <div class="token-list">
+          <code>--z-base</code><code>--z-canvas-window</code><code>--z-canvas-window-active</code
+          ><code>--z-dropdown</code><code>--z-modal</code><code>--z-nav</code
+          ><code>--z-overlay</code><code>--z-popover</code><code>--z-rail</code
+          ><code>--z-sticky</code><code>--z-toast</code><code>--z-tooltip</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Viewport thresholds</h2>
+        <p>
+          Mirror named thresholds in media queries. Reflow by available space from xs through 2xl.
+          Avoid hiding commands at smaller widths. Keep keyboard order equal to reading order.
+        </p>
+        <div class="token-list">
+          <code>--bp-2xl</code><code>--bp-lg</code><code>--bp-md</code><code>--bp-sm</code
+          ><code>--bp-xl</code><code>--bp-xs</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>High contrast palette</h2>
+        <p>
+          The d and l variants supply dark and light primitive values when more contrast is
+          requested. Do not bind these directly in components. Check both forced colours and
+          ordinary themes.
+        </p>
+        <div class="token-list">
+          <code>--hc-d-accent-bright</code><code>--hc-d-accent-dim</code
+          ><code>--hc-d-accent-glow</code><code>--hc-d-accent-line</code
+          ><code>--hc-d-accent-text</code><code>--hc-d-bg</code><code>--hc-d-card</code
+          ><code>--hc-d-card-2</code><code>--hc-d-danger</code><code>--hc-d-fg</code
+          ><code>--hc-d-fg-dim</code><code>--hc-d-fg-faint</code><code>--hc-d-fg-muted</code
+          ><code>--hc-d-grid-dot</code><code>--hc-d-info</code><code>--hc-d-inset</code
+          ><code>--hc-d-line</code><code>--hc-d-line-soft</code><code>--hc-d-line-strong</code
+          ><code>--hc-d-ok</code><code>--hc-d-shadow-card</code><code>--hc-d-shadow-pop</code
+          ><code>--hc-d-surface</code><code>--hc-d-warn</code><code>--hc-l-accent-bright</code
+          ><code>--hc-l-accent-dim</code><code>--hc-l-accent-glow</code
+          ><code>--hc-l-accent-line</code><code>--hc-l-accent-text</code><code>--hc-l-bg</code
+          ><code>--hc-l-card</code><code>--hc-l-card-2</code><code>--hc-l-danger</code
+          ><code>--hc-l-fg</code><code>--hc-l-fg-dim</code><code>--hc-l-fg-faint</code
+          ><code>--hc-l-fg-muted</code><code>--hc-l-grid-dot</code><code>--hc-l-info</code
+          ><code>--hc-l-inset</code><code>--hc-l-line</code><code>--hc-l-line-soft</code
+          ><code>--hc-l-line-strong</code><code>--hc-l-ok</code><code>--hc-l-shadow-card</code
+          ><code>--hc-l-shadow-pop</code><code>--hc-l-surface</code><code>--hc-l-warn</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Canvas</h2>
+        <p>
+          Use primary behind windows and secondary for persistent rails. Avoid tint behind setup.
+          Test text on the actual canvas.
+        </p>
+        <div class="token-list">
+          <code>--background-primary</code><code>--background-secondary</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Material</h2>
+        <p>
+          Use primary for a card, secondary for a nested region, elevated or overlay for layers and
+          inset for wells. Reserve accent tints for active selection. Do not stack translucent fills
+          behind text. Add a check or label for selection.
+        </p>
+        <div class="token-list">
+          <code>--surface-accent-glow</code><code>--surface-accent-subtle</code
+          ><code>--surface-elevated</code><code>--surface-inset</code><code>--surface-overlay</code
+          ><code>--surface-primary</code><code>--surface-secondary</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Text colour</h2>
+        <p>
+          Use primary for content, secondary for help and tertiary for supporting metadata. Use
+          inverse or on-accent only on a measured fill. Avoid faint or disabled text for
+          instructions. Verify 4.5:1 on the final composite.
+        </p>
+        <div class="token-list">
+          <code>--text-accent</code><code>--text-disabled</code><code>--text-faint</code
+          ><code>--text-inverse</code><code>--text-on-accent</code><code>--text-primary</code
+          ><code>--text-secondary</code><code>--text-tertiary</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Separators</h2>
+        <p>
+          Use subtle or default between groups, strong for emphasis and accent inside a selected
+          row. Decorative strokes alone cannot define a field. Pair them with an identifiable label
+          and edge.
+        </p>
+        <div class="token-list">
+          <code>--border-accent</code><code>--border-default</code><code>--border-strong</code
+          ><code>--border-subtle</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Actions</h2>
+        <p>
+          Use one primary action per region, bordered secondary actions and tertiary links for
+          navigation. Never imply consent through a default. Give commands accessible names that
+          include the visible label.
+        </p>
+        <div class="token-list">
+          <code>--action-primary</code><code>--action-primary-text</code
+          ><code>--action-secondary-border</code><code>--action-secondary-surface</code
+          ><code>--action-tertiary-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Feedback</h2>
+        <p>
+          Bind success to confirmed OK, warning to an outstanding task, danger to actual failure,
+          info to activity and hint to setup. Surface variants are limited to small status marks.
+          Never colour a setup block. Pair icons with words and announce a new failure once.
+        </p>
+        <div class="token-list">
+          <code>--feedback-danger</code><code>--feedback-danger-surface</code
+          ><code>--feedback-hint</code><code>--feedback-info</code
+          ><code>--feedback-info-surface</code><code>--feedback-success</code
+          ><code>--feedback-success-surface</code><code>--feedback-warning</code
+          ><code>--feedback-warning-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Focus</h2>
+        <p>
+          Use width and ring with a contrasting separator. The primitive width feeds the semantic
+          width. Never disable outlines. Preserve a visible 3:1 perimeter in forced colours.
+        </p>
+        <div class="token-list">
+          <code>--focus-ring</code><code>--focus-w</code><code>--focus-width</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Text selection</h2>
+        <p>
+          Use as a background for selected text. Avoid selection as the only cue for current
+          navigation. Check selected text contrast.
+        </p>
+        <div class="token-list"><code>--selection-surface</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Scrims</h2>
+        <p>
+          Use behind the topmost dialog. Reserve strong for busy imagery. Avoid stacking scrims.
+          Make the rest of the page inert.
+        </p>
+        <div class="token-list">
+          <code>--overlay-scrim</code><code>--overlay-scrim-strong</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Loading placeholder</h2>
+        <p>
+          Hold the footprint of known content during first load. Do not shimmer indefinitely. Hide
+          shapes from readers and name the busy region.
+        </p>
+        <div class="token-list"><code>--skeleton-base</code><code>--skeleton-highlight</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Control states</h2>
+        <p>
+          Use edge for the resting boundary, hover and selected for surfaces, disabled for ink,
+          invalid for corrections, focus and offset for the ring. Avoid conveying state by colour
+          alone. Use native states and a visible reason.
+        </p>
+        <div class="token-list">
+          <code>--control-disabled</code><code>--control-edge</code><code>--control-focus</code
+          ><code>--control-hover</code><code>--control-invalid</code><code>--control-offset</code
+          ><code>--control-selected</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Buttons</h2>
+        <p>
+          Match surface, text and hover to the same variant. Danger is a legacy name for a neutral
+          destructive action. Never make deletion the default. Keep a stable label, disabled reason
+          and keyboard focus.
+        </p>
+        <div class="token-list">
+          <code>--button-danger-surface</code><code>--button-danger-text</code
+          ><code>--button-ghost-surface-hover</code><code>--button-primary-disabled-surface</code
+          ><code>--button-primary-disabled-text</code><code>--button-primary-surface</code
+          ><code>--button-primary-surface-hover</code><code>--button-primary-text</code
+          ><code>--button-secondary-border</code><code>--button-secondary-surface</code
+          ><code>--button-secondary-surface-hover</code><code>--button-secondary-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Text entry</h2>
+        <p>
+          Pair text and placeholder with the field surface. Use the error edge for a correction and
+          the focus outline for navigation. Never replace labels with placeholders. Associate
+          correction text with the field.
+        </p>
+        <div class="token-list">
+          <code>--input-border</code><code>--input-border-error</code
+          ><code>--input-border-focus</code><code>--input-border-hover</code
+          ><code>--input-placeholder</code><code>--input-ring-focus</code
+          ><code>--input-surface</code><code>--input-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Cards</h2>
+        <p>
+          Use the resting card surface, border and shadow. Raise only a floating card. Avoid making
+          a whole card clickable around nested actions. Provide a named heading.
+        </p>
+        <div class="token-list">
+          <code>--card-2</code><code>--card-border</code><code>--card-shadow</code
+          ><code>--card-shadow-raised</code><code>--card-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Dialogs</h2>
+        <p>
+          Combine surface, border, shadow and a single backdrop for a blocking decision. Never trap
+          focus without an exit. Restore the trigger on close.
+        </p>
+        <div class="token-list">
+          <code>--modal-backdrop</code><code>--modal-border</code><code>--modal-shadow</code
+          ><code>--modal-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Popovers</h2>
+        <p>
+          Anchor the surface to its trigger with the shared edge and shadow. Avoid
+          outside-click-only dismissal. Keep content open on focus and support Escape.
+        </p>
+        <div class="token-list">
+          <code>--popover-border</code><code>--popover-shadow</code><code>--popover-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Tooltips</h2>
+        <p>
+          Show short supplementary text on hover and focus. Never hide a critical instruction here.
+          Associate the description and support Escape.
+        </p>
+        <div class="token-list"><code>--tooltip-surface</code><code>--tooltip-text</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Menus</h2>
+        <p>
+          Use hover on the current actionable item. Avoid pointer-only submenus. Support arrows,
+          Home, End and Escape.
+        </p>
+        <div class="token-list"><code>--menu-item-surface-hover</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Toasts</h2>
+        <p>
+          Use surface, border and shadow for short confirmations. Never time out an action or an
+          error. Keep focus in the initiating task.
+        </p>
+        <div class="token-list">
+          <code>--toast-border</code><code>--toast-shadow</code><code>--toast-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Agent components</h2>
+        <p>
+          Match thinking, streaming, response, source and tool roles to their regions. Use
+          permission for a neutral question. Confidence requires supporting evidence. Never show low
+          confidence as failure or invent a score. Announce milestones instead of tokens.
+        </p>
+        <div class="token-list">
+          <code>--ai-confidence-high</code><code>--ai-confidence-low</code
+          ><code>--ai-confidence-medium</code><code>--ai-permission-border</code
+          ><code>--ai-permission-surface</code><code>--ai-response-border</code
+          ><code>--ai-response-surface</code><code>--ai-source-border</code
+          ><code>--ai-source-surface</code><code>--ai-streaming-cursor</code
+          ><code>--ai-thinking-indicator</code><code>--ai-tool-border</code
+          ><code>--ai-tool-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Tables</h2>
+        <p>
+          Use header, row and footer surfaces consistently. Align numbers by decimal and place sort
+          direction on the active heading. Avoid a focusable static grid. Use header scope,
+          aria-sort and named row actions.
+        </p>
+        <div class="token-list">
+          <code>--table-foot-surface</code><code>--table-header-surface</code
+          ><code>--table-header-text</code><code>--table-num-text</code
+          ><code>--table-row-border</code><code>--table-row-surface-hover</code
+          ><code>--table-row-surface-selected</code><code>--table-sort-indicator</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Navigation</h2>
+        <p>
+          Mark the current item with an indicator, active surface and its text. Never use only a
+          dot. Name the landmark and use aria-current.
+        </p>
+        <div class="token-list">
+          <code>--nav-item-indicator</code><code>--nav-item-surface-active</code
+          ><code>--nav-item-text</code><code>--nav-item-text-active</code><code>--nav-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Multiple choices</h2>
+        <p>
+          Use selected fill and mark together on the checkbox surface. Avoid a custom tick without a
+          checked state. Space toggles a labelled native control.
+        </p>
+        <div class="token-list">
+          <code>--checkbox-border</code><code>--checkbox-mark</code><code>--checkbox-surface</code
+          ><code>--checkbox-surface-selected</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Exclusive choices</h2>
+        <p>
+          Draw the selected dot and border together. Never rely on colour. Use a legend and
+          arrow-key navigation.
+        </p>
+        <div class="token-list">
+          <code>--radio-border</code><code>--radio-border-selected</code><code>--radio-dot</code
+          ><code>--radio-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Range</h2>
+        <p>
+          Keep fill, track, thumb, edge and focus ring distinct. Avoid drag-only input. Offer a
+          numeric field and announce the value with units.
+        </p>
+        <div class="token-list">
+          <code>--slider-fill</code><code>--slider-thumb</code><code>--slider-thumb-border</code
+          ><code>--slider-thumb-ring</code><code>--slider-track</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Number entry</h2>
+        <p>
+          Use the input surface between two bounded step actions. Never use unnamed plus and minus
+          buttons. Expose bounds and prevent overflow.
+        </p>
+        <div class="token-list">
+          <code>--stepper-border</code><code>--stepper-button-surface-hover</code
+          ><code>--stepper-button-text</code><code>--stepper-input-surface</code
+          ><code>--stepper-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Lookup</h2>
+        <p>
+          Separate the input from the option list. Use hover for exploration and a mark for the
+          selected value. Do not commit on focus. Announce the active option and let Escape restore
+          the value.
+        </p>
+        <div class="token-list">
+          <code>--combobox-border</code><code>--combobox-list-border</code
+          ><code>--combobox-list-surface</code><code>--combobox-option-selected-mark</code
+          ><code>--combobox-option-surface-hover</code><code>--combobox-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Tags</h2>
+        <p>
+          Use text and border on the matching tint for selected tokens. Avoid a colour-only filter.
+          Give removal its own named target.
+        </p>
+        <div class="token-list">
+          <code>--tag-border</code><code>--tag-surface</code><code>--tag-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>File input</h2>
+        <p>
+          Use active dropzone edges, one item surface per attachment and progress only for measured
+          transfer. Do not require drop. Support picker and keyboard removal, announce failures per
+          file.
+        </p>
+        <div class="token-list">
+          <code>--file-dropzone-border</code><code>--file-dropzone-border-active</code
+          ><code>--file-dropzone-surface</code><code>--file-item-surface</code
+          ><code>--file-progress</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Date entry</h2>
+        <p>
+          Highlight only the segment being edited, with its matching text. Avoid ambiguous numeric
+          dates. State locale and accepted format.
+        </p>
+        <div class="token-list">
+          <code>--date-border</code><code>--date-segment-surface-active</code
+          ><code>--date-segment-text-active</code><code>--date-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Breadcrumbs</h2>
+        <p>
+          Mark the current location and give ancestor links a hover surface. Do not truncate the
+          only path. Label the navigation and current item.
+        </p>
+        <div class="token-list">
+          <code>--breadcrumb-surface-hover</code><code>--breadcrumb-text</code
+          ><code>--breadcrumb-text-current</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Pagination</h2>
+        <p>
+          Group current text, edge and fill on the active page. Never lose focus on refresh.
+          Announce the new range and disabled boundaries.
+        </p>
+        <div class="token-list">
+          <code>--pagination-border-current</code><code>--pagination-surface-current</code
+          ><code>--pagination-surface-hover</code><code>--pagination-text</code
+          ><code>--pagination-text-current</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Tabs</h2>
+        <p>
+          Use the indicator for the active view. Do not mix focus and selection. Label the panel and
+          support arrows.
+        </p>
+        <div class="token-list"><code>--tab-underline-indicator</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Context actions</h2>
+        <p>
+          Use menu hover for the focused action. The danger name is retained for compatibility with
+          neutral actions. Avoid relying on right click. Provide a visible menu button.
+        </p>
+        <div class="token-list">
+          <code>--context-item-surface-hover</code><code>--context-item-text</code
+          ><code>--context-item-text-danger</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Steps</h2>
+        <p>
+          Use completed marks and connecting lines only for confirmed stages. Never guess remaining
+          steps. Expose the current step in words.
+        </p>
+        <div class="token-list">
+          <code>--step-dot-border</code><code>--step-dot-border-active</code
+          ><code>--step-dot-surface</code><code>--step-dot-surface-done</code
+          ><code>--step-dot-text-done</code><code>--step-line</code><code>--step-line-done</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Charts</h2>
+        <p>
+          Use numbered series in legend order and sequential tones for magnitude. Pair axis, grid
+          and tooltip roles with labels. Avoid status interpretations. Include units, patterns and a
+          table of values.
+        </p>
+        <div class="token-list">
+          <code>--viz-1</code><code>--viz-2</code><code>--viz-3</code><code>--viz-4</code
+          ><code>--viz-5</code><code>--viz-6</code><code>--viz-axis</code
+          ><code>--viz-axis-text</code><code>--viz-grid</code><code>--viz-gridline</code
+          ><code>--viz-seq-1</code><code>--viz-seq-2</code><code>--viz-seq-3</code
+          ><code>--viz-seq-4</code><code>--viz-seq-5</code><code>--viz-tooltip-surface</code
+          ><code>--viz-tooltip-value</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Syntax</h2>
+        <p>
+          Map each named syntax role through Monaco theme scopes on the editor well. Do not colour
+          diagnostics as syntax. Verify each foreground and preserve readable plain text.
+        </p>
+        <div class="token-list">
+          <code>--ed-syn-comment</code><code>--ed-syn-constant</code><code>--ed-syn-function</code
+          ><code>--ed-syn-keyword</code><code>--ed-syn-number</code><code>--ed-syn-operator</code
+          ><code>--ed-syn-property</code><code>--ed-syn-punct</code><code>--ed-syn-regexp</code
+          ><code>--ed-syn-string</code><code>--ed-syn-type</code><code>--ed-syn-variable</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Diff</h2>
+        <p>
+          Use ins, rem and chg for added, removed and modified text. Distinguish line, word and
+          gutter. Never use red for removal. Keep signs and line numbers in reading order.
+        </p>
+        <div class="token-list">
+          <code>--ed-diff-chg-gutter</code><code>--ed-diff-chg-line</code
+          ><code>--ed-diff-chg-text</code><code>--ed-diff-ins-gutter</code
+          ><code>--ed-diff-ins-line</code><code>--ed-diff-ins-text</code
+          ><code>--ed-diff-rem-gutter</code><code>--ed-diff-rem-line</code
+          ><code>--ed-diff-rem-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Diagnostics</h2>
+        <p>
+          Pair severity text and shaped marks with the matching diagnostic background. Avoid
+          colour-only squiggles. Provide a linked Problems list.
+        </p>
+        <div class="token-list">
+          <code>--ed-error</code><code>--ed-error-bg</code><code>--ed-hint</code
+          ><code>--ed-info</code><code>--ed-warn</code><code>--ed-warn-bg</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Retired suggestions</h2>
+        <p>
+          Keep only for reading historical editor studies. Do not expose an agent in the ordinary
+          Editor. Route review to Workbench with explicit focus.
+        </p>
+        <div class="token-list">
+          <code>--ed-agent-accept</code><code>--ed-agent-chip-bg</code
+          ><code>--ed-agent-chip-line</code><code>--ed-agent-ghost</code
+          ><code>--ed-agent-gutter</code><code>--ed-agent-line</code><code>--ed-agent-reject</code
+          ><code>--ed-ghost</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Editor chrome</h2>
+        <p>
+          Pair active and inactive tabs with visible filenames. Reserve the status bar for the
+          current file and minimap for orientation. Never rely on the minimap or a hover-only close
+          action. Announce dirty state.
+        </p>
+        <div class="token-list">
+          <code>--ed-minimap-bg</code><code>--ed-minimap-slider</code
+          ><code>--ed-statusbar-accent</code><code>--ed-statusbar-bg</code
+          ><code>--ed-statusbar-fg</code><code>--ed-tab-accent</code><code>--ed-tab-active-bg</code
+          ><code>--ed-tab-active-fg</code><code>--ed-tab-bg</code><code>--ed-tab-inactive-fg</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Editor annotations</h2>
+        <p>
+          Keep change marks, breakpoint shapes, folding, values and blame in separate lanes. Avoid
+          red for breakpoints or deletion. Offer equivalent keyboard commands and readable
+          descriptions.
+        </p>
+        <div class="token-list">
+          <code>--ed-blame-bg</code><code>--ed-blame-fg</code><code>--ed-breakpoint</code
+          ><code>--ed-breakpoint-disabled</code><code>--ed-breakpoint-ring</code
+          ><code>--ed-fold-arrow</code><code>--ed-fold-bg</code><code>--ed-fold-placeholder</code
+          ><code>--ed-inlay-bg</code><code>--ed-inlay-fg</code><code>--ed-inlay-value-bg</code
+          ><code>--ed-inlay-value-fg</code><code>--ed-logpoint</code><code>--ed-run-glyph</code
+          ><code>--ed-vcs-added</code><code>--ed-vcs-modified</code><code>--ed-vcs-removed</code
+          ><code>--ed-vcs-staged</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Editor well</h2>
+        <p>
+          Match background and foreground, give selection, guides, cursor, scrollbars, focus, search
+          and suggestions distinct roles. Never hide the caret under a widget. Check inactive
+          selections and keyboard escape.
+        </p>
+        <div class="token-list">
+          <code>--ed-bg</code><code>--ed-bg-gutter</code><code>--ed-border</code
+          ><code>--ed-bracket-match</code><code>--ed-cursor</code><code>--ed-fg</code
+          ><code>--ed-find-match</code><code>--ed-find-match-active</code><code>--ed-focus</code
+          ><code>--ed-focus-inner</code><code>--ed-gutter-fg</code><code>--ed-gutter-fg-active</code
+          ><code>--ed-indent-guide</code><code>--ed-indent-guide-active</code
+          ><code>--ed-line-active</code><code>--ed-scrollbar-thumb</code
+          ><code>--ed-scrollbar-thumb-hover</code><code>--ed-scrollbar-track</code
+          ><code>--ed-selection</code><code>--ed-selection-blur</code><code>--ed-suggest-bg</code
+          ><code>--ed-suggest-match</code><code>--ed-suggest-sel</code><code>--ed-whitespace</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Shared composer</h2>
+        <p>
+          Use identical inset, growth limit, reading width and model chip limit across both windows.
+          Do not fork geometry. Wrap controls and expose full names at high zoom.
+        </p>
+        <div class="token-list">
+          <code>--composer-chip-limit</code><code>--composer-inset</code
+          ><code>--composer-limit</code><code>--composer-measure</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Change review</h2>
+        <p>
+          Use added and removed line fills with an explicit sign. Keep removed text neutral. Avoid
+          failure colour. Announce file, operation and line.
+        </p>
+        <div class="token-list">
+          <code>--change-added-line</code><code>--change-removed</code
+          ><code>--change-removed-line</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Output</h2>
+        <p>
+          Pair the mono size and text with the inset well for commands and results. Never make
+          read-only output look editable. Allow selection, wrapping and named scroll regions.
+        </p>
+        <div class="token-list">
+          <code>--console-size</code><code>--console-surface</code><code>--console-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Tree indentation</h2>
+        <p>
+          Indent each child by one level and preserve the disclosure column. Avoid unlimited
+          indentation. Expose depth and expansion state.
+        </p>
+        <div class="token-list"><code>--tree-indent</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Pane separator</h2>
+        <p>
+          Centre the rule inside the larger pointer target. Do not require dragging. Supply arrows,
+          named controls and a reset.
+        </p>
+        <div class="token-list"><code>--splitter-rule</code><code>--splitter-target</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Setup hints</h2>
+        <p>
+          Use quiet text and a contextual icon beside one concrete next step. Avoid a tinted panel
+          or alert. Announce the changed instruction politely.
+        </p>
+        <div class="token-list"><code>--hint-ink</code><code>--hint-mark</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Progress</h2>
+        <p>
+          Use ink on track for measured completion. Never invent a total. Use a labelled progress
+          element or a phase sentence.
+        </p>
+        <div class="token-list"><code>--progress-ink</code><code>--progress-track</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Speed indicator</h2>
+        <p>
+          The gauge sets stroke, fill and needle rotation locally. Use a neutral slow reading and
+          words for every level. Never report a slow model as a failure. Make the numeric reading
+          keyboard accessible.
+        </p>
+        <div class="token-list">
+          <code>--speed</code><code>--speed-fill</code><code>--speed-turn</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Messages</h2>
+        <p>
+          Match icon surface, border and body by severity. Only actual errors receive the danger
+          treatment. Avoid stacking notices. Keep actions out of the live region.
+        </p>
+        <div class="token-list">
+          <code>--message-border</code><code>--message-danger-border</code
+          ><code>--message-danger-icon-surface</code><code>--message-danger-surface</code
+          ><code>--message-icon-surface</code><code>--message-surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Severity routing</h2>
+        <p>
+          Set locally from the message variant and use only on its mark. Never supply an arbitrary
+          status colour. Follow the central mapping and include a word.
+        </p>
+        <div class="token-list"><code>--sev</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Rail geometry</h2>
+        <p>
+          Reserve the rail width only while present. Let narrow layouts stack instead. Avoid overlap
+          with focused windows or duplicated off-screen controls.
+        </p>
+        <div class="token-list">
+          <code>--shell-rail-width</code><code>--shell-right-rail-reserve</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Zoom</h2>
+        <p>
+          Use the percentage ink on the current window zoom control. Never show only a magnifier.
+          Expose value and reset action.
+        </p>
+        <div class="token-list"><code>--win-zoom-pct</code></div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Interaction primitives</h2>
+        <p>
+          Use solid with solid ink, text on plain backgrounds and on-tint on selection. Primitives
+          feed semantic roles. Do not substitute a fill for a text colour. Verify both themes.
+        </p>
+        <div class="token-list">
+          <code>--accent</code><code>--accent-bright</code><code>--accent-dim</code
+          ><code>--accent-glow</code><code>--accent-line</code><code>--accent-on-tint</code
+          ><code>--accent-solid</code><code>--accent-solid-ink</code><code>--accent-text</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Status primitives</h2>
+        <p>
+          These feed warning, failure, success and information roles respectively. Do not choose
+          primitive colours in a surface. Include a meaningful glyph and label.
+        </p>
+        <div class="token-list">
+          <code>--danger</code><code>--info</code><code>--ok</code><code>--warn</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Foreground primitives</h2>
+        <p>
+          Supply text roles including inverse ink and legacy muted ink. Avoid opacity on inherited
+          text. Check the real background.
+        </p>
+        <div class="token-list">
+          <code>--fg</code><code>--fg-dim</code><code>--fg-faint</code><code>--fg-muted</code
+          ><code>--ink-inverse</code><code>--ink-muted</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Decoration</h2>
+        <p>
+          Keep rules and canvas dots subordinate to the content. Never use them as the sole control
+          boundary. Hide pure decoration from accessibility APIs.
+        </p>
+        <div class="token-list">
+          <code>--grid-dot</code><code>--line</code><code>--line-soft</code
+          ><code>--line-strong</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Surface primitives</h2>
+        <p>
+          Feed canvas, rail, card, nested and inset roles in theme order. Do not assign fixed light
+          or dark colours. Check text on every material.
+        </p>
+        <div class="token-list">
+          <code>--bg</code><code>--card</code><code>--inset</code><code>--surface</code>
+        </div>
+      </section>
+    </main>
+    <script src="theme-control.js"></script>
+    <script src="a11y-measure.js"></script>
+    <script src="reference.js"></script>
+    <script src="tokens.js"></script>
+  </body>
+</html>

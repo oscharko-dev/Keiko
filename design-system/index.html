@@ -33,10 +33,10 @@
         <div class="ey">Keiko · Design System</div>
         <h1>One hand, <span class="dim">everywhere.</span></h1>
         <p class="lead">
-          The shared language behind Keiko’s surface — tokens, type, components, motion and the
-          rules that keep them consistent. Built on the real
-          <code style="font-family: var(--font-mono); color: var(--accent-text)">globals.css</code>,
-          so what you read here is what ships. Dark &amp; light, accessible by default.
+          Start with the <a href="guide.html">surface guide</a>. Find the task, select its
+          <a href="controls.html">control states</a> and <a href="tokens.html">tokens</a>, then try
+          the <a href="workspace.html">shared composer</a>. The
+          <a href="AUDIT.md">audit</a> distinguishes the target design from the shipping UI.
         </p>
       </header>
 
@@ -46,7 +46,7 @@
           style="
             padding: 26px 28px;
             display: grid;
-            grid-template-columns: repeat(3, 1fr);
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
             gap: 28px;
           "
         >
@@ -368,7 +368,7 @@
               <span class="status ready">Ready</span>
             </div>
             <p>
-              Error, warning, info &amp; success — inline messages, banners, toasts and field
+              Error, warning, hint, info &amp; success — inline messages, banners, toasts and field
               validation.
             </p>
           </a>

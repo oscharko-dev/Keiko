@@ -1,0 +1,345 @@
+/* Reference fixtures use the same components, semantic scales and Lift glyphs as the rest of the site. */
+.book {
+  background-image: none;
+  color: var(--text-primary);
+  font-size: var(--text-body-lg);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+.book .main {
+  max-inline-size: calc(var(--workbench-column) + 2 * var(--space-10));
+}
+.book .phero {
+  padding-block: var(--space-10) var(--space-9);
+  margin-block-end: var(--space-9);
+}
+.book .phero h1 {
+  font-size: var(--text-display-sm);
+  line-height: var(--leading-snug);
+}
+.book :is(h2, h3, p, pre, figure, ul, fieldset) {
+  margin: 0;
+}
+.book h2 {
+  font-size: var(--text-title);
+  line-height: var(--leading-snug);
+}
+.book h3 {
+  font-size: var(--text-heading);
+}
+.book .main p {
+  max-inline-size: var(--measure-reading);
+  color: var(--text-secondary);
+}
+.book .main a {
+  text-underline-offset: var(--space-2);
+  color: var(--text-primary);
+}
+.book .main a:hover {
+  text-decoration-thickness: var(--focus-width);
+}
+.book .main section {
+  margin-block: var(--space-10);
+}
+.book :is(code, pre, kbd, .mono) {
+  font: var(--console-size)/var(--leading-relaxed) var(--font-mono);
+}
+.book :is(.stack, .compact-stack) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+.book .compact-stack {
+  gap: var(--space-3);
+}
+.book .stack > * + * {
+  margin: 0;
+}
+.book .pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: var(--space-7);
+  align-items: start;
+}
+.book .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: center;
+}
+.book .row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.book .apart {
+  justify-content: space-between;
+}
+.book :is(.box, dialog) {
+  padding: var(--space-7);
+  border: var(--stroke) solid var(--border-default);
+  border-radius: var(--radius-surface);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  box-shadow: var(--panel-depth);
+  min-inline-size: 0;
+}
+.book .key {
+  font-size: var(--text-body-sm);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+.book :is(button, input, select, summary, .jump a) {
+  font: inherit;
+  font-size: var(--text-body);
+  min-block-size: var(--control-height);
+  min-inline-size: var(--target-floor);
+  max-inline-size: 100%;
+  accent-color: var(--control-focus);
+}
+.book input[type="checkbox"] {
+  margin: 0;
+  inline-size: var(--target-floor);
+}
+.book :is(input:not([type="checkbox"]), select, button:not(.tc-opt, .c-composer-send)) {
+  border: var(--stroke) solid var(--control-edge);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--row-pad-x);
+  background: var(--input-surface);
+  color: var(--input-text);
+  height: auto;
+}
+.book :is(button, summary, select) {
+  cursor: pointer;
+}
+.book button:not(.tc-opt, .c-composer-send) {
+  background: var(--button-secondary-surface);
+}
+.book :is(button:not(.tc-opt, .c-composer-send), summary):enabled:hover,
+.book summary:hover {
+  background: var(--control-hover);
+  border-color: var(--text-primary);
+}
+.book :is(button, input, select):disabled,
+.book button[aria-disabled="true"] {
+  cursor: default;
+  color: var(--control-disabled);
+  border-style: dashed;
+  background: var(--surface-inset);
+}
+.book :is(button, summary):active {
+  text-decoration: underline;
+}
+.book button[aria-pressed="true"] {
+  background: var(--control-selected);
+  font-weight: var(--weight-semibold);
+  text-decoration: underline;
+}
+.book .jump a {
+  display: inline-flex;
+  align-items: center;
+}
+.book summary {
+  padding-block: var(--space-3);
+  font-weight: var(--weight-medium);
+}
+.book details[open] > summary {
+  margin-block-end: var(--space-3);
+}
+.book :is(details, .ruled) {
+  border-block-start: var(--stroke) solid var(--border-default);
+  padding-block-start: var(--space-3);
+}
+.book .mark {
+  color: var(--hint-mark);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.book .ok .mark {
+  color: var(--feedback-success);
+}
+.book .todo .mark {
+  color: var(--feedback-warning);
+}
+.book .failed .mark {
+  color: var(--feedback-danger);
+}
+.book .hint {
+  color: var(--hint-ink);
+  font-size: var(--text-body);
+  display: flex;
+  gap: var(--space-4);
+  align-items: baseline;
+}
+.book .hint .mark {
+  align-self: flex-start;
+  margin-block-start: var(--space-1);
+}
+.book .hint[hidden] {
+  display: none;
+}
+.book input[aria-invalid="true"] {
+  border-color: var(--control-invalid);
+  border-width: var(--focus-width);
+}
+.book .c-composer {
+  min-inline-size: 0;
+  border-color: var(--control-edge);
+}
+.book .c-composer textarea {
+  display: block;
+  max-block-size: var(--composer-limit);
+  padding: var(--space-2);
+  resize: vertical;
+  field-sizing: content;
+  min-block-size: calc(3em + var(--space-4));
+}
+.book .c-composer textarea:focus-visible {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+}
+.book .c-composer .c-composer-send {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-inline: var(--space-5);
+  min-height: var(--control-height);
+  height: auto;
+}
+.book .c-composer-send .mark {
+  color: inherit;
+}
+.book .c-composer-send:disabled {
+  border: var(--stroke) dashed var(--control-edge);
+}
+.book .c-composer-send[data-stop] {
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  border: var(--stroke) solid var(--control-edge);
+}
+.book .c-composer select {
+  max-inline-size: min(100%, var(--composer-chip-limit));
+}
+.book .c-composer-bar {
+  margin-block-start: var(--space-5);
+}
+.book .well {
+  background: var(--console-surface);
+  color: var(--console-text);
+  padding: var(--space-5);
+  border-radius: var(--radius-control);
+}
+.book pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.book pre span {
+  display: block;
+}
+.book .add {
+  background: var(--change-added-line);
+}
+.book .remove {
+  background: var(--change-removed-line);
+}
+.book dialog {
+  inline-size: min(var(--measure-dialog), calc(100% - var(--space-9)));
+  box-shadow: var(--floating-depth);
+  max-block-size: 90dvh;
+  overflow: auto;
+}
+.book dialog::backdrop {
+  background: var(--modal-backdrop);
+}
+.book progress {
+  accent-color: var(--progress-ink);
+  background: var(--progress-track);
+  max-inline-size: 100%;
+}
+.book table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  text-align: start;
+  font-size: var(--text-body);
+}
+.book :is(th, td) {
+  border-bottom: var(--stroke) solid var(--table-row-border);
+  padding: var(--row-pad-y) var(--space-3);
+  text-align: start;
+  vertical-align: top;
+}
+.book th {
+  font-weight: var(--weight-semibold);
+}
+.book tr:hover {
+  background: var(--table-row-surface-hover);
+}
+.book .swatch {
+  border-radius: var(--radius-control);
+  inline-size: var(--control-height-sm);
+  block-size: var(--control-height-sm);
+  border: var(--stroke) solid var(--control-edge);
+  flex: none;
+}
+.book .token-list {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+.book .token-list code {
+  border-inline-start: var(--stroke) solid var(--border-default);
+  padding-inline: var(--space-4);
+}
+.book .token-list small {
+  display: block;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-label);
+}
+.book .token-list i {
+  float: right;
+}
+.book .indented {
+  margin-inline-start: var(--tree-indent);
+}
+.book [hidden] {
+  display: none;
+}
+@media (pointer: coarse) {
+  .book :is(button, summary, select, input, .nav-item, .jump a) {
+    min-block-size: var(--target-touch);
+  }
+}
+@media (forced-colors: active) {
+  .book :is(.box, dialog, .c-composer) {
+    border-color: CanvasText;
+  }
+  .book :is(.add, .remove) {
+    border-inline-start: var(--focus-width) solid CanvasText;
+  }
+  .book .remove {
+    border-inline-start-style: dashed;
+  }
+}
+.book .jump {
+  column-gap: var(--space-7);
+}
+.book .token-list code::after {
+  content: attr(data-value);
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}
+.book .token-list code::before {
+  content: "";
+  float: right;
+  inline-size: var(--space-7);
+  block-size: var(--space-7);
+  background: var(--sample, transparent);
+  border-radius: var(--radius-control);
+}
+.book #search-tokens {
+  inline-size: min(100%, var(--measure-form));
+}

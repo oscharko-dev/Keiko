@@ -1,3 +1,4 @@
+@import "./surface-tokens.css";
 /* ============================================================
    ds.css — Keiko Design System site chrome + Foundations primitives.
    Loads on top of keiko-tokens.css (tokens are the single source).
@@ -771,5 +772,238 @@ a {
   a {
     text-decoration: none;
     color: inherit;
+  }
+}
+
+/* These roles also cover examples that load the product-bound AI sheet. */
+.ds .ai-stop,
+.ds .ai-danger,
+.ds .ai-danger-h .ic,
+.ds .ai-danger p code {
+  color: var(--text-primary);
+  background: var(--surface-primary);
+  border-color: var(--control-edge);
+}
+.ds .ai-stop:hover {
+  background: var(--control-hover);
+}
+.ds :focus-visible {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  scroll-margin-block: var(--space-6);
+}
+.ds .nav-item {
+  flex: none;
+  min-block-size: var(--control-height);
+}
+.ds .nav-label,
+.ds .tc-label {
+  font-size: var(--text-caption);
+}
+.ds .tc-seg {
+  border-color: var(--control-edge);
+}
+.ds .tc-opt[aria-checked="true"] {
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
+}
+@media (max-width: 900px) {
+  .ds .nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--space-2);
+    max-block-size: 32dvh;
+    overflow-y: auto;
+  }
+  .ds .nav-label,
+  .ds .nav-brand,
+  .ds .theme-control {
+    grid-column: 1/-1;
+  }
+  .ds .tc-row {
+    flex-wrap: wrap;
+  }
+  .ds .nav-item.on::before {
+    left: 0;
+  }
+}
+@media (forced-colors: active) {
+  .ds :focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/* A reference page is also a reading surface. Keep annotations legible on
+   their nested material, including the selected and high-contrast variants. */
+.ds .note.flag {
+  background: var(--surface-primary);
+  border-color: var(--border-default);
+}
+.ds .note code,
+.ds .note a,
+.ds .note .tag {
+  color: var(--text-primary);
+}
+.ds .note .tag {
+  font-size: var(--text-caption);
+}
+.ds .c-tree-row .sz,
+.ds .gw-file .gw-fdir,
+.ds .ev-mi.on .key,
+.ds .ev-ores.on :is(.path, .meta),
+.ds .ev-citem.on :is(.type, .src),
+.ds .ev-find.cur,
+.ds .rl,
+.ds .wb-diff .ln span:nth-child(-n + 2),
+.ds .ed-gutter,
+.ds .ev-gln,
+.ds .gx .gnum,
+.ds .difg .n {
+  color: var(--text-primary);
+}
+.ds button.c-pill {
+  background: var(--surface-inset);
+}
+.ds :is(button, input:not([type="checkbox"], [type="radio"]), select, summary) {
+  min-block-size: var(--target-floor);
+  min-inline-size: var(--target-floor);
+}
+.ds .main {
+  overflow-wrap: anywhere;
+}
+.ds :is(.ev-grid2, .ev-anat, .wb-run, .demo-row, .sp-grid, .hub) > * {
+  min-inline-size: 0;
+}
+.ds .wb-cmd .hd {
+  flex-wrap: wrap;
+}
+.ds .wb-cmd pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ds .wb-diff {
+  overflow: auto;
+}
+@media (max-width: 640px) {
+  .ds .main {
+    padding-inline: var(--space-5);
+  }
+  .ds .phero {
+    padding-block: var(--space-8);
+  }
+  .ds .note,
+  .ds .c-steps,
+  .ds .ai-tool-head,
+  .ds .ai-controls,
+  .ds .ai-danger-act,
+  .ds .ai-permit-act,
+  .ds .sm-dlg-f,
+  .ds .sm-detail-f,
+  .ds .sm-checks,
+  .ds .sm-actions,
+  .ds .c-msg-actions {
+    flex-wrap: wrap;
+  }
+  .ds .note .tag {
+    max-width: 100%;
+  }
+  .ds .main .demo-card {
+    padding: var(--space-5);
+  }
+  .ds .main .demo-card[style*="grid-template-columns"],
+  .ds .main .ev-frame[style*="grid-template-columns"],
+  .ds .main .wb-states,
+  .ds .main .spec-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .ds .main .wb-states > div:nth-child(3n + 1) {
+    font-weight: var(--weight-semibold);
+  }
+  .ds .c-speed-tip {
+    max-inline-size: min(62vw, 14rem);
+    white-space: normal;
+  }
+  .ds .sp-stage .c-speed-tip {
+    left: 0;
+    max-inline-size: min(54vw, 14rem);
+  }
+  .ds
+    .main
+    :is(
+      .ev-stage,
+      .ev-frame,
+      .ev-pop,
+      .ev-code,
+      .ev-tabs,
+      .ev-grid2,
+      .ev-anat,
+      .wb-run,
+      .card,
+      .sm,
+      .spec-list,
+      .ai-tool,
+      .ai-permit,
+      .ai-danger
+    ) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .ds .main :is(.ev-stage, .ev-frame, .ed-demo, .ev-anat, .gw-diff, .ev-tabs, .wb-diff) {
+    overflow: auto;
+  }
+  .ds .main :is(.ac-table, .tbl, .swt, .map-tbl, .sev-table, .sm-rules) :is(td, th) {
+    padding-inline: var(--space-2);
+    white-space: normal;
+  }
+  .ds .main :is(.sev-name, .sev-swatch) {
+    flex-wrap: wrap;
+  }
+  .ds .main .c-steps {
+    min-inline-size: 0;
+  }
+}
+.ds .ev-citem.on .ty,
+.ds .ev-find,
+.ds .ed-find .t-str {
+  color: var(--text-primary);
+}
+.ds .kx-ctl[data-act="close"]:is(:hover, :active, [data-force]) {
+  color: var(--text-primary);
+}
+.ds .kx-ctl[data-act="close"][data-dir] .kx-chip {
+  background: var(--surface-secondary);
+  box-shadow: none;
+}
+@media (max-width: 640px) {
+  .ds .rule-wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ds .hero-controls,
+  .ds .spec-row {
+    flex-wrap: wrap;
+  }
+  .ds .spec-v {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .ds .sp-stage .c-speed-tip {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .ds .sp-stage {
+    padding-block-start: var(--space-7);
+  }
+  .ds .sp-stage .c-speed[data-open] {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: var(--space-4);
+    width: 100%;
+  }
+  .ds .sp-stage .c-speed[data-open] .c-speed-tip {
+    position: static;
+    transform: none;
+    width: 100%;
+    max-inline-size: 100%;
   }
 }

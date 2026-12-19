@@ -108,11 +108,11 @@
 }
 .c-btn--danger {
   background: transparent;
-  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
-  color: var(--feedback-danger);
+  border-color: var(--text-tertiary);
+  color: var(--text-primary);
 }
 .c-btn--danger:hover {
-  background: color-mix(in oklch, var(--feedback-danger) 14%, transparent);
+  background: var(--surface-secondary);
 }
 .c-btn--sm {
   height: var(--control-height-sm);
@@ -351,37 +351,19 @@
   border-radius: 50%;
   background: var(--border-strong);
 }
-.c-badge--ok {
-  color: var(--feedback-success);
-  border-color: color-mix(in oklch, var(--feedback-success) 40%, transparent);
-  background: color-mix(in oklch, var(--feedback-success) 12%, transparent);
-}
-.c-badge--ok .dot {
-  background: var(--feedback-success);
-}
-.c-badge--warn {
-  color: var(--feedback-warning);
-  border-color: color-mix(in oklch, var(--feedback-warning) 40%, transparent);
-  background: color-mix(in oklch, var(--feedback-warning) 12%, transparent);
-}
-.c-badge--warn .dot {
-  background: var(--feedback-warning);
-}
-.c-badge--info {
-  color: var(--feedback-info);
-  border-color: color-mix(in oklch, var(--feedback-info) 40%, transparent);
-  background: color-mix(in oklch, var(--feedback-info) 12%, transparent);
-}
-.c-badge--info .dot {
-  background: var(--feedback-info);
-}
+.c-badge--ok,
+.c-badge--warn,
+.c-badge--info,
 .c-badge--danger {
-  color: var(--feedback-danger);
-  border-color: color-mix(in oklch, var(--feedback-danger) 40%, transparent);
-  background: color-mix(in oklch, var(--feedback-danger) 12%, transparent);
+  color: var(--sev);
+  border-color: color-mix(in oklch, var(--sev) 40%, transparent);
+  background: color-mix(in oklch, var(--sev) 12%, transparent);
 }
+.c-badge--ok .dot,
+.c-badge--warn .dot,
+.c-badge--info .dot,
 .c-badge--danger .dot {
-  background: var(--feedback-danger);
+  background: var(--sev);
 }
 .c-pill {
   display: inline-flex;
@@ -616,13 +598,21 @@
   line-height: 1.45;
   color: var(--text-primary);
 }
-.c-alert--danger {
-  border: 1px solid color-mix(in oklch, var(--feedback-danger) 48%, transparent);
-  background: color-mix(in oklch, var(--feedback-danger) 18%, var(--surface-primary));
-}
+.c-alert--danger,
+.c-alert--warn,
+.c-alert--hint,
+.c-alert--info,
 .c-alert--ok {
-  border: 1px solid color-mix(in oklch, var(--feedback-success) 42%, transparent);
-  background: color-mix(in oklch, var(--feedback-success) 12%, transparent);
+  border: 1px solid var(--message-border);
+  background: var(--message-surface);
+}
+.c-alert > .ico {
+  flex: none;
+  color: var(--sev, var(--text-secondary));
+}
+.c-alert--danger {
+  border-color: var(--message-danger-border);
+  background: var(--message-danger-surface);
 }
 
 /* ── composer ────────────────────────────────────────────── */
@@ -630,7 +620,7 @@
   background: var(--card-surface);
   border: 1px solid var(--card-border);
   border-radius: var(--radius-floating);
-  padding: 13px 14px 10px;
+  padding: var(--composer-inset);
   box-shadow: var(--card-shadow);
 }
 .c-composer:focus-within {
@@ -646,7 +636,7 @@
   resize: none;
   outline: none;
   color: var(--text-primary);
-  font: 15px/1.5 var(--font-ui);
+  font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
 }
 .c-composer textarea::placeholder {
   color: var(--input-placeholder);
@@ -654,14 +644,15 @@
 .c-composer-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
 }
 .c-composer-send {
   width: var(--control-height);
   height: var(--control-height);
   margin-left: auto;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   border: 0;
@@ -673,38 +664,197 @@
   background: var(--button-primary-surface-hover);
 }
 
+/* ── model speed gauge ─────────────────────────────────────
+   A reading on a scale, not a message: green fast, neutral otherwise
+   (owner decision 2026-12-18). It sits right of the model chip, never speaks
+   up on its own, and opens its details on hover or focus. The needle and the
+   filled share of the dial carry the level, so colour is never alone. */
+.c-speed {
+  --speed: var(--text-faint);
+  --speed-fill: 0;
+  --speed-turn: -120deg;
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  color: var(--speed);
+}
+/* the gauge is a button that only reveals its details; it runs no action */
+.c-speed-face {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  transition: background var(--dur-fast);
+}
+.c-speed-face:hover,
+.c-speed-face:focus-visible,
+.c-speed[data-open] .c-speed-face {
+  background: color-mix(in oklch, var(--text-primary) 7%, transparent);
+}
+.c-speed-face:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.c-speed svg {
+  display: block;
+  overflow: visible;
+}
+.c-speed .dial {
+  stroke: var(--border-strong);
+}
+.c-speed:not([data-level]) .fill {
+  opacity: 0; /* a zero-length round-capped dash would draw a dot */
+}
+.c-speed .fill {
+  stroke: var(--speed);
+  stroke-dasharray: var(--speed-fill) 100;
+  transition: stroke-dasharray var(--dur-slow);
+}
+.c-speed .needle {
+  stroke: var(--speed);
+  transform: rotate(var(--speed-turn));
+  transform-origin: 12px 14px;
+  transition: transform var(--dur-slow);
+}
+.c-speed[data-level="fast"] {
+  --speed: var(--feedback-success);
+  --speed-fill: 82;
+  --speed-turn: 77deg;
+}
+.c-speed[data-level="moderate"] {
+  --speed: var(--text-primary);
+  --speed-fill: 50;
+  --speed-turn: 0deg;
+}
+.c-speed[data-level="slow"] {
+  --speed: var(--text-secondary);
+  --speed-fill: 22;
+  --speed-turn: -67deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-speed .fill,
+  .c-speed .needle {
+    transition: none;
+  }
+}
+/* details — opened by hover or focus, never by itself */
+.c-speed-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  box-shadow: var(--toast-shadow);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast),
+    visibility var(--dur-fast);
+}
+/* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
+.c-speed-tip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 8px;
+}
+.c-speed:hover:not([data-dismissed]) .c-speed-tip,
+.c-speed:has(.c-speed-face:focus-visible):not([data-dismissed]) .c-speed-tip,
+.c-speed[data-open] .c-speed-tip {
+  opacity: 1;
+  visibility: visible;
+}
+.c-speed-tip .hd {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: var(--weight-semibold) 12.5px var(--font-ui);
+  color: var(--text-primary);
+}
+.c-speed-tip .hd i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--speed);
+}
+.c-speed-tip .rate {
+  margin-top: 6px;
+  font: var(--weight-semibold) 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.c-speed-tip .rate small {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.c-speed-tip .row {
+  margin-top: 2px;
+}
+.c-speed-tip .ft {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+@media (forced-colors: active) {
+  .c-speed .dial {
+    stroke: GrayText;
+  }
+  .c-speed .fill,
+  .c-speed .needle {
+    stroke: CanvasText;
+  }
+}
+
 /* ── messages & feedback ─────────────────────────────────── */
-/* severity is carried by a --sev custom prop, so one set of rules
-   styles every level. --ok now uses --feedback-success (its own status
-   green), so success reads as a status — not the interactive accent. */
+/* message tokens — component tokens of the feedback family, composed only from
+   semantic tokens. The one severity -> colour rule (messages.html#mapping): red is
+   reserved for failure, data loss and failed security checks, and only that level tints its
+   surface; every other level is a neutral card whose icon carries the tone. */
+:root {
+  --feedback-hint: var(--text-secondary);
+  --message-surface: var(--surface-primary);
+  --message-border: var(--border-default);
+  --message-icon-surface: var(--surface-inset);
+  --message-danger-surface: color-mix(in srgb, var(--feedback-danger) 7%, var(--surface-primary));
+  --message-danger-border: color-mix(in srgb, var(--feedback-danger) 45%, transparent);
+  --message-danger-icon-surface: color-mix(
+    in srgb,
+    var(--feedback-danger) 14%,
+    var(--surface-primary)
+  );
+}
+
+/* inline message — neutral card, the icon carries the level */
 .c-msg {
-  --sev: var(--text-tertiary);
+  --sev: var(--feedback-hint);
   display: flex;
   gap: 12px;
   align-items: flex-start;
   padding: 13px 15px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-default);
-  background: var(--surface-primary);
-}
-.c-msg--danger {
-  --sev: var(--feedback-danger);
-}
-.c-msg--warn {
-  --sev: var(--feedback-warning);
-}
-.c-msg--info {
-  --sev: var(--feedback-info);
-}
-.c-msg--ok {
-  --sev: var(--feedback-success);
-}
-.c-msg--danger,
-.c-msg--warn,
-.c-msg--info,
-.c-msg--ok {
-  border-color: color-mix(in oklch, var(--sev) 40%, var(--border-default));
-  background: color-mix(in oklch, var(--sev) 8%, var(--surface-primary));
+  border: 1px solid var(--message-border);
+  background: var(--message-surface);
 }
 .c-msg-ico {
   flex: none;
@@ -714,7 +864,28 @@
   place-items: center;
   border-radius: 10px;
   color: var(--sev);
-  background: color-mix(in oklch, var(--sev) 15%, transparent);
+  background: var(--message-icon-surface);
+}
+/* the single exception: a real error tints its card */
+.c-msg--danger {
+  border-color: var(--message-danger-border);
+  background: var(--message-danger-surface);
+}
+.c-msg--danger .c-msg-ico {
+  background: var(--message-danger-icon-surface);
+}
+/* compact — inside a window (Chat, Workbench) where width is scarce */
+.c-msg--compact {
+  gap: 10px;
+  padding: 11px 13px;
+}
+.c-msg--compact .c-msg-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.c-msg--compact .c-msg-act {
+  margin-top: 9px;
 }
 .c-msg-bd {
   flex: 1;
@@ -762,7 +933,7 @@
   color: var(--text-primary);
 }
 
-/* full-width banner — top of a window/surface */
+/* full-width banner — top of a window/surface; same rule: neutral unless danger */
 .c-banner {
   --sev: var(--feedback-info);
   display: flex;
@@ -770,22 +941,14 @@
   gap: 11px;
   padding: 11px 15px;
   border: 0;
-  border-bottom: 1px solid color-mix(in oklch, var(--sev) 42%, var(--border-default));
-  background: color-mix(in oklch, var(--sev) 10%, var(--surface-primary));
+  border-bottom: 1px solid var(--message-border);
+  background: var(--message-surface);
   font-size: 13px;
   color: var(--text-primary);
 }
 .c-banner--danger {
-  --sev: var(--feedback-danger);
-}
-.c-banner--warn {
-  --sev: var(--feedback-warning);
-}
-.c-banner--info {
-  --sev: var(--feedback-info);
-}
-.c-banner--ok {
-  --sev: var(--feedback-success);
+  border-bottom-color: var(--message-danger-border);
+  background: var(--message-danger-surface);
 }
 .c-banner .c-msg-ico {
   width: 20px;
@@ -798,36 +961,93 @@
   min-width: 0;
 }
 
-/* toast severities — tint the icon chip (default toast stays accent) */
-.c-toast--danger {
+/* SEVERITY MAP — the one place a level becomes a colour (messages.html#mapping).
+   Every feedback component reads --sev from here and nowhere else:
+     danger  red    failed, data lost or at risk, security at risk — nothing else
+     warn    amber  to-do, proceed with care, waiting on you, blocked until you act
+     info    blue   worth knowing, nothing required
+     ok      green  it worked, ready to go
+     hint    calm   a setup or usage state with a next step — never a status colour
+   Only danger tints its surface. Every other level is a neutral card whose icon
+   carries the tone, so a screen of setup hints never reads as a screen of alarms.
+   It sits after the base rules on purpose: each modifier must win over a base --sev. */
+.c-msg--danger,
+.c-alert--danger,
+.c-banner--danger,
+.c-toast--danger,
+.c-badge--danger {
   --sev: var(--feedback-danger);
 }
-.c-toast--warn {
+.c-msg--warn,
+.c-alert--warn,
+.c-banner--warn,
+.c-toast--warn,
+.c-badge--warn {
   --sev: var(--feedback-warning);
 }
-.c-toast--info {
+.c-msg--info,
+.c-alert--info,
+.c-banner--info,
+.c-toast--info,
+.c-badge--info {
   --sev: var(--feedback-info);
 }
-.c-toast--ok {
+.c-msg--ok,
+.c-alert--ok,
+.c-banner--ok,
+.c-toast--ok,
+.c-badge--ok {
   --sev: var(--feedback-success);
 }
-.c-toast--danger .ic,
+.c-msg--hint,
+.c-alert--hint,
+.c-banner--hint,
+.c-toast--hint {
+  --sev: var(--feedback-hint);
+}
+
+/* forced colours drop tints: the error level keeps a heavier border so it still
+   stands apart, and the icon chip keeps an outline */
+@media (forced-colors: active) {
+  .c-msg--danger,
+  .c-alert--danger {
+    border-width: 2px;
+  }
+  .c-banner--danger {
+    border-bottom-width: 2px;
+  }
+  .c-msg-ico {
+    border: 1px solid CanvasText;
+  }
+  .c-banner .c-msg-ico {
+    border: 0;
+  }
+}
+
+/* toast severities — the chip stays neutral and the glyph carries the level;
+   only danger tints its chip (the default toast stays accent: it just worked) */
 .c-toast--warn .ic,
 .c-toast--info .ic,
-.c-toast--ok .ic {
-  background: color-mix(in oklch, var(--sev) 14%, var(--surface-primary));
-  border-color: color-mix(in oklch, var(--sev) 40%, transparent);
+.c-toast--ok .ic,
+.c-toast--hint .ic {
+  background: var(--message-icon-surface);
+  border-color: var(--message-border);
+  color: var(--sev);
+}
+.c-toast--danger .ic {
+  background: var(--message-danger-icon-surface);
+  border-color: var(--message-danger-border);
   color: var(--sev);
 }
 
-/* inline form validation */
+/* inline form validation — an entry Keiko can't use is a usage state, not a failure:
+   warning tone on the border and the glyph, calm text, no tinted field */
 .c-field--invalid {
-  border-color: color-mix(in oklch, var(--input-border-error) 60%, transparent);
-  background: color-mix(in oklch, var(--input-border-error) 6%, var(--input-surface));
+  border-color: color-mix(in oklch, var(--feedback-warning) 70%, var(--input-border));
 }
 .c-field--invalid:focus {
-  border-color: var(--input-border-error);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--input-border-error) 24%, transparent);
+  border-color: var(--feedback-warning);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--feedback-warning) 24%, transparent);
 }
 .c-field-error {
   display: flex;
@@ -835,10 +1055,11 @@
   gap: 6px;
   margin-top: 7px;
   font-size: 12px;
-  color: var(--feedback-danger);
+  color: var(--text-primary);
 }
 .c-field-error .ico {
   flex: none;
+  color: var(--feedback-warning);
 }
 .c-field-hint {
   margin-top: 7px;

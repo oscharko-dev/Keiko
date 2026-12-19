@@ -117,7 +117,7 @@
         font-family: var(--font-mono);
       }
       .wb-del {
-        color: var(--danger);
+        color: var(--change-removed);
         font-family: var(--font-mono);
       }
       .wb-group {
@@ -130,7 +130,7 @@
         background: var(--card);
       }
       .wb-cmd.fail {
-        border-color: var(--warn);
+        border-color: var(--danger);
       }
       .wb-cmd .hd {
         display: flex;
@@ -151,7 +151,7 @@
         padding: 0 5px;
         border-radius: 4px;
         color: var(--danger);
-        background: color-mix(in oklch, var(--danger) 16%, transparent);
+        background: var(--surface-inset);
         font-family: var(--font-mono);
       }
       .wb-cmd pre {
@@ -195,10 +195,10 @@
         text-align: right;
       }
       .wb-diff .ln.a {
-        background: color-mix(in oklch, var(--ok) 14%, transparent);
+        background: var(--change-added-line);
       }
       .wb-diff .ln.d {
-        background: color-mix(in oklch, var(--danger) 14%, transparent);
+        background: var(--change-removed-line);
       }
       .wb-wait {
         display: flex;
@@ -259,6 +259,10 @@
 
     <main class="main" id="main">
       <header class="phero">
+        <p>
+          <a href="workspace.html">Shared dock, review and keyboard examples</a> ·
+          <a href="surfaces/workbench.md">Workbench states</a>
+        </p>
         <div class="ey">Patterns · Coding Workbench</div>
         <h1>The run <span class="dim">transcript.</span></h1>
         <p class="lead">
@@ -412,10 +416,10 @@
             <div>Quiet check; duration from 1 s (shorter calls name none); file-change counts</div>
             <div>No</div>
             <div>Command failed / tool error</div>
-            <div>Amber, origin label in words + icon</div>
+            <div>Red, failed step in words + icon</div>
             <div>Yes, with the reason</div>
             <div>Refused by Keiko</div>
-            <div>Red, the governance reason</div>
+            <div>Neutral, with the policy reason</div>
             <div>Yes</div>
             <div>Cancelled / stopped</div>
             <div>Muted label</div>
@@ -423,8 +427,9 @@
           </div>
         </div>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 12px">
-          Amber means the agent can recover: a failed command or tool is its ordinary way forward.
-          Red is reserved for Keiko's governance stopping the work, which the person must resolve.
+          A failed command is a real error even when a later attempt succeeds. Amber marks a
+          decision. A policy refusal explains the boundary. See
+          <a href="messages.html#mapping">the shared mapping</a>.
         </p>
         <p class="sub-head" style="margin-top: 26px">Opened row</p>
         <p style="color: var(--fg-muted); max-width: 66ch">
@@ -646,7 +651,8 @@
           standing status outside the scrollable activity log announces the explanation.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
-          The "Memories used" disclosure lists each memory's excerpt in body-small type with normal
+          While #4846 hides memory, omit this disclosure and all related notices. If re-enabled, the
+          "Memories used" disclosure lists each memory's excerpt in body-small type with normal
           reading line height that grows with the reader's font; its summary and status lines use
           the same size, because they can be the only account of a run's memory use. The origin ("At
           the start", "Asked during the run") stays caption metadata. While the list is confirmed

@@ -80,6 +80,10 @@
 
     <main class="main" id="main">
       <header class="phero">
+        <p>
+          <strong>Retired concept.</strong> The ordinary Editor is human-operated. Keep agent review
+          in the <a href="workspace.html">Coding Workbench</a>. These examples are historical only.
+        </p>
         <div class="ey">Guidelines · 14 · Editor</div>
         <h1>Agent in the editor</h1>
         <p class="lead">
@@ -295,8 +299,9 @@
         </div>
         <p class="muted-cap" style="margin-top: 14px">
           The accent left-edge (<code>--ed-agent-gutter</code>) brackets the whole agent range;
-          within it, red/green are the <em>same</em> diff tints used on the patch-review surface.
-          Accept is the one filled green button on the page — the single highest-intent action.
+          within it, removals and additions use the <em>same</em> diff tints used on the
+          patch-review surface. Accept is the one filled green button on the page — the single
+          highest-intent action.
         </p>
       </section>
 
@@ -536,8 +541,8 @@
           <div class="num">07 — TOKENS</div>
           <h2>Agent surface tokens</h2>
           <p>
-            Agent surfaces are governed and few. Brand green carries every one of them; red appears
-            only where it overlaps the shared diff-remove tint.
+            Agent surfaces are governed and few. Removal uses a minus sign and the shared neutral
+            tint.
           </p>
         </div>
         <div class="card" style="padding: 8px 22px">
@@ -573,7 +578,7 @@
               <tr>
                 <td class="tok">reject</td>
                 <td class="scope">--ed-agent-reject</td>
-                <td>danger, hover-only — never pre-loaded</td>
+                <td>neutral, available on focus and hover</td>
               </tr>
               <tr>
                 <td class="tok">prompt chrome</td>

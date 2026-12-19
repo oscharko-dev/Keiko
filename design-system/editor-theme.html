@@ -836,12 +836,13 @@
           <p>
             Line backgrounds for the hunk, a stronger inline tint for the changed characters, and
             gutter signs. Greens are a dedicated diff hue; removals reuse
-            <code style="font-family: var(--font-mono); color: var(--accent-text)">--danger</code>.
-            A modified / word-diff middle state uses the info-hued
+            <code style="font-family: var(--font-mono); color: var(--accent-text)"
+              >--change-removed</code
+            >. A modified / word-diff middle state uses the info-hued
             <code style="font-family: var(--font-mono); color: var(--accent-text)"
               >--ed-diff-chg-*</code
             >
-            set, distinct from the green/red pair.
+            set, distinct from the insert and remove signs.
           </p>
         </div>
         <div class="ed-demo" style="box-shadow: none">
@@ -979,7 +980,7 @@
                         padding: 3px 8px;
                       "
                       ><span class="t-fn">filter</span
-                      ><span style="color: var(--fg-faint)">(predicate)</span></span
+                      ><span style="color: var(--text-primary)">(predicate)</span></span
                     ><span style="display: block; padding: 3px 8px"
                       ><span class="t-fn"
                         >find<span class="ed-suggest-match" style="text-decoration: underline"

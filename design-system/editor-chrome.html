@@ -473,7 +473,14 @@
             ></span>
             <span class="ev-crumb cur">fetchAgents()</span>
           </div>
-          <div style="position: absolute; left: 228px; top: 30px; z-index: 5">
+          <div
+            style="
+              position: absolute;
+              left: min(228px, max(0px, 100% - 208px));
+              top: 30px;
+              z-index: 5;
+            "
+          >
             <div class="ev-menu" style="min-width: 200px">
               <div class="ev-mlabel">Siblings in client.ts</div>
               <div class="ev-mi">

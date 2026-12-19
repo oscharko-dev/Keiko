@@ -9,7 +9,16 @@
 (function () {
   "use strict";
   var GROUPS = [
-    { label: "Overview", items: [["index.html", "Start here"]] },
+    {
+      label: "Overview",
+      items: [
+        ["index.html", "Start here"],
+        ["guide.html", "Surface guide"],
+        ["controls.html", "Control states"],
+        ["workspace.html", "Chat &amp; Workbench"],
+        ["tokens.html", "Token reference"],
+      ],
+    },
     {
       label: "Foundations",
       items: [
@@ -41,6 +50,7 @@
         ["flows.html", "Flows"],
         ["git-window.html", "Git Window"],
         ["coding-workbench.html", "Coding Workbench"],
+        ["settings-models.html", "Settings &middot; Models"],
       ],
     },
     {
@@ -52,7 +62,7 @@
         ["editor-navigation.html", "Navigation &amp; Search"],
         ["editor-panels.html", "Tool Windows"],
         ["editor-markdown.html", "Markdown Views"],
-        ["editor-agent.html", "Agent in Editor"],
+        ["editor-agent.html", "Retired editor concept"],
       ],
     },
     {

@@ -339,7 +339,7 @@
                 style="
                   box-shadow:
                     0 0 0 3px var(--ed-breakpoint-ring),
-                    0 0 0 6px color-mix(in oklch, var(--danger) 20%, transparent);
+                    0 0 0 6px color-mix(in oklch, var(--text-primary) 20%, transparent);
                 "
               ></span>
             </div>
@@ -436,7 +436,7 @@
                   <td class="tok">removed</td>
                   <td class="scope">--ed-vcs-removed</td>
                   <td>
-                    <span class="ev-vcs-rem" style="display: inline-block"></span> caret (danger)
+                    <span class="ev-vcs-rem" style="display: inline-block"></span> caret (neutral)
                   </td>
                 </tr>
                 <tr>
@@ -452,8 +452,8 @@
             <div class="note">
               <span class="tag" style="color: var(--fg-faint)">Reuse</span>
               <div>
-                Added reuses the diff-insert green; removed reuses <code>--danger</code>. The gutter
-                and the
+                Added reuses the diff-insert green; removed uses <code>--change-removed</code>. The
+                gutter and the
                 <a href="editor-theme.html" style="color: var(--accent-text)">diff surface</a> speak
                 one colour language.
               </div>
@@ -671,7 +671,7 @@
               <tr>
                 <td class="tok">breakpoint</td>
                 <td class="scope">--ed-breakpoint · -ring · -disabled</td>
-                <td>--danger</td>
+                <td>--text-primary</td>
               </tr>
               <tr>
                 <td class="tok">logpoint</td>
@@ -686,7 +686,7 @@
               <tr>
                 <td class="tok">vcs modified / removed</td>
                 <td class="scope">--ed-vcs-modified · -removed</td>
-                <td>--info · --danger</td>
+                <td>--info · --change-removed</td>
               </tr>
               <tr>
                 <td class="tok">fold</td>
