@@ -2215,17 +2215,74 @@ details[open] > .cmpCmdSummary {
   overflow-wrap: anywhere;
 }
 
+/*
+ * #4869: the list and the diff share one flex row. A single-line flex row clamps its line to the
+ * container's max-height, so both panes stretch to the same height and end at one bottom edge; the
+ * list and the diff scroll inside it. The divider sets the list's share, and both panes keep a
+ * usable minimum width.
+ */
 .changesLayout {
-  display: grid;
+  display: flex;
   min-width: 0;
-  grid-template-columns: minmax(12rem, 0.32fr) minmax(0, 1fr);
-  gap: var(--space-4);
+  max-height: 34rem;
   margin-top: var(--space-3);
 }
 
 .changesFiles,
 .changesDiffPane {
+  display: flex;
   min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.changesFiles {
+  flex: 0 0 var(--changes-files-share, 32%);
+  min-width: 12rem;
+  max-width: calc(100% - 16rem - var(--space-4));
+}
+
+.changesDiffPane {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.cmpChangesResizer {
+  position: relative;
+  flex: 0 0 var(--space-4);
+  align-self: stretch;
+  width: var(--space-4);
+  min-width: var(--space-4);
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  padding: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.cmpChangesResizer::before {
+  position: absolute;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  left: 50%;
+  width: 1px;
+  background: var(--border-subtle);
+  content: "";
+  transform: translateX(-50%);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.cmpChangesResizer:hover::before,
+.cmpChangesResizer:focus-visible::before {
+  width: 2px;
+  background: var(--border-accent);
+}
+
+.cmpChangesResizer:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-w));
 }
 
 .changesPaneTitle {
@@ -2236,7 +2293,8 @@ details[open] > .cmpCmdSummary {
 }
 
 .changesFileList {
-  max-height: 32rem;
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
@@ -2308,8 +2366,11 @@ details[open] > .cmpCmdSummary {
   pointer-events: none;
 }
 
-.changesDiff {
-  max-height: 32rem;
+/* Two classes: the shared diff markup's global `.review` sets `height: 100%`, which pushed the diff
+   below the section by its title's height (#4869). */
+.changesDiffPane .changesDiff {
+  flex: 1 1 auto;
+  height: auto;
   min-height: 10rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
@@ -2380,10 +2441,31 @@ details[open] > .cmpCmdSummary {
     padding-inline: var(--space-4);
   }
 
-  .changesLayout,
   .sourceGrid,
   .resourceGrid {
     grid-template-columns: 1fr;
+  }
+
+  .changesLayout {
+    max-height: none;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .changesFiles,
+  .changesDiffPane {
+    flex: none;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .cmpChangesResizer {
+    display: none;
+  }
+
+  .changesFileList,
+  .changesDiffPane .changesDiff {
+    max-height: 32rem;
   }
 }
 
@@ -2439,6 +2521,10 @@ details[open] > .cmpCmdSummary {
   .changesDiff {
     scroll-behavior: auto;
   }
+
+  .cmpChangesResizer::before {
+    transition: none;
+  }
 }
 
 @media (forced-colors: active) {
@@ -2472,6 +2558,15 @@ details[open] > .cmpCmdSummary {
     border-color: ButtonText;
     color: ButtonText;
     background: ButtonFace;
+  }
+
+  .cmpChangesResizer::before {
+    background: CanvasText;
+  }
+
+  .cmpChangesResizer:hover::before,
+  .cmpChangesResizer:focus-visible::before {
+    background: Highlight;
   }
 }
 

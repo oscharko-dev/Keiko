@@ -51,6 +51,7 @@ import {
   type ClientGatewayProfileRefreshEvidence,
   type ClientChatHistoryDeletionCounts,
   type ClientBrowserApprovalEvidence,
+  type ClientPaneResizeEvidence,
   type ClientDiagnosticIngestRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { newClientCorrelationId } from "./bff-correlation";
@@ -81,6 +82,7 @@ export type ClientDiagnosticStageReport = (
 ) & {
   readonly deletion?: ClientChatHistoryDeletionCounts | undefined;
   readonly browserApproval?: ClientBrowserApprovalEvidence | undefined;
+  readonly paneResize?: ClientPaneResizeEvidence | undefined;
 };
 
 // A restored window's binding outcome (#3557), in closed values only: never the reference itself.
