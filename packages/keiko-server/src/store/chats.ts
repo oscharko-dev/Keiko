@@ -679,13 +679,11 @@ export function listChatHistory(
     throw invalidRequest("History requires a bounded positive page size.");
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0))
     throw invalidRequest("History requires a positive cursor.");
-  const rows = (
-    cursor === undefined
-      ? db.prepare(SQL_HISTORY + SQL_HISTORY_ORDER).all(projectPath, limit + 1)
-      : db
-          .prepare(SQL_HISTORY + "AND rowid < ? " + SQL_HISTORY_ORDER)
-          .all(projectPath, cursor, limit + 1)
-  ) as unknown as (ChatRow & { position: number })[];
+  const rows = (cursor === undefined
+    ? db.prepare(SQL_HISTORY + SQL_HISTORY_ORDER).all(projectPath, limit + 1)
+    : db
+        .prepare(SQL_HISTORY + "AND rowid < ? " + SQL_HISTORY_ORDER)
+        .all(projectPath, cursor, limit + 1)) as unknown as (ChatRow & { position: number })[];
   const page = rows.slice(0, limit);
   const chats = page.map(rowToChat);
   const last = page.at(-1);
