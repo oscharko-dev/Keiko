@@ -836,6 +836,52 @@ function diffLineButtons(): HTMLElement[] {
 
 describe("keyboard line references (#4707)", () => {
   it.each([
+    { rows: 20, windowed: false },
+    { rows: DIFF_WINDOW_THRESHOLD_ROWS + 5, windowed: true },
+  ])(
+    "observes line references only while they are available (windowed=$windowed)",
+    ({ rows, windowed }) => {
+      const { files } = parse(syntheticPatch(1, 1, rows));
+      const observe = vi.spyOn(MutationObserver.prototype, "observe");
+      const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+      const add = vi.fn<(reference: string) => void>();
+      const tree = (enabled: boolean): React.JSX.Element => (
+        <CodingWorkbenchLineCommentProvider value={enabled ? add : null}>
+          <CodingWorkbenchDiffFiles
+            surface="run-changes"
+            files={files}
+            idPrefix="toggle-refs"
+            labels={labels}
+          />
+        </CodingWorkbenchLineCommentProvider>
+      );
+      try {
+        const { container, rerender } = render(tree(false));
+        const root = container.firstElementChild;
+        expect(observe.mock.calls.filter(([target]) => target === root)).toHaveLength(0);
+        if (windowed) {
+          const next = screen.getAllByRole("button", { name: "Next lines" })[0];
+          if (next === undefined) throw new Error("Missing page control");
+          fireEvent.click(next);
+        }
+        const page = screen.queryByRole("status")?.textContent;
+        rerender(tree(true));
+        const observation = observe.mock.calls.findIndex(([target]) => target === root);
+        expect(observation).toBeGreaterThanOrEqual(0);
+        expect(diffLineButtons().filter((button) => button.tabIndex === 0)).toHaveLength(1);
+        expect(screen.queryByRole("status")?.textContent).toBe(page);
+        rerender(tree(false));
+        expect(disconnect.mock.contexts).toContain(observe.mock.contexts[observation]);
+        expect(screen.queryByRole("button", { name: /^Comment on/u })).toBeNull();
+        expect(screen.queryByRole("status")?.textContent).toBe(page);
+      } finally {
+        observe.mockRestore();
+        disconnect.mockRestore();
+      }
+    },
+  );
+
+  it.each([
     { fileCount: 2, rows: 620, windowed: false },
     { fileCount: 1, rows: 2_250, windowed: true },
   ])(

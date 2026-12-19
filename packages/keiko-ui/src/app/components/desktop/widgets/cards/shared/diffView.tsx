@@ -156,12 +156,18 @@ function adoptDiffLineFocus(focus: DiffLineFocus, target: EventTarget | null): v
 }
 
 /** One sequential entry to the visible page's line controls, with native button activation. */
-export function DiffLineKeyboardScope({ children }: { readonly children: ReactNode }): ReactNode {
+export function DiffLineKeyboardScope({
+  children,
+  enabled,
+}: {
+  readonly children: ReactNode;
+  readonly enabled: boolean;
+}): ReactNode {
   const root = useRef<HTMLDivElement>(null);
   const focus = useRef<DiffLineFocus>({ controls: [], tabStop: null, focusedLine: null });
   useLayoutEffect(() => {
     const element = root.current;
-    if (element === null) return;
+    if (!enabled || element === null) return;
     const lineFocus = focus.current;
     const synchronize = (): void => syncDiffLineFocus(element, lineFocus);
     const onFocus = (event: FocusEvent): void => adoptDiffLineFocus(lineFocus, event.target);
@@ -183,8 +189,9 @@ export function DiffLineKeyboardScope({ children }: { readonly children: ReactNo
       element.removeEventListener("focusin", onFocus, true);
       element.removeEventListener("focusout", onBlur, true);
       element.removeEventListener("keydown", onKey);
+      focus.current = { controls: [], tabStop: null, focusedLine: null };
     };
-  }, []);
+  }, [enabled]);
 
   return <div ref={root}>{children}</div>;
 }

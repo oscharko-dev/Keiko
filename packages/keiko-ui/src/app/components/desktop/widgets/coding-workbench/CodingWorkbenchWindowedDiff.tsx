@@ -76,7 +76,7 @@ export function CodingWorkbenchDiffFiles({
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
   const targets = useDiffTargets(surface);
   return (
-    <DiffLineKeyboardScope>
+    <DiffLineKeyboardScope enabled={targets.commentLine !== undefined}>
       {windowed ? (
         <WindowedDiff
           surface={surface}
@@ -84,6 +84,7 @@ export function CodingWorkbenchDiffFiles({
           idPrefix={idPrefix}
           labels={labels}
           unnamed={unnamed}
+          targets={targets}
         />
       ) : (
         files.map((file, index) => (
@@ -174,11 +175,18 @@ interface WindowedDiffProps {
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
   readonly unnamed: ReadonlySet<GitEditorDiffFile> | undefined;
+  readonly targets: DiffTargets;
 }
 
-function WindowedDiff({ surface, files, idPrefix, labels, unnamed }: WindowedDiffProps): ReactNode {
+function WindowedDiff({
+  surface,
+  files,
+  idPrefix,
+  labels,
+  unnamed,
+  targets,
+}: WindowedDiffProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const targets = useDiffTargets(surface);
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
   if (file === undefined || view === null) return null;
