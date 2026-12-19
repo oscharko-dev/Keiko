@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryId, MemoryRecord, UserId } from "@oscharko-dev/keiko-contracts/memory";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { isSuppressedByRejection } from "./memory-suppression.js";
+import { isSuppressedByForgetTombstone, isSuppressedByRejection } from "./memory-suppression.js";
 
 const cleanups: (() => void)[] = [];
 
@@ -78,5 +78,42 @@ describe("isSuppressedByRejection (#4223)", () => {
     expect(
       isSuppressedByRejection(vault, record("again", "The user plays the oboe.", "proposed", at)),
     ).toBe(false);
+  });
+});
+
+// A learned body is the model's statement (#4205 build step 1); the next pass may state the same
+// words of the person differently, and a refusal must still hold.
+describe("a refusal of a learned fact rests on the person's words", () => {
+  const said = "Ich spiele Oboe";
+
+  function learned(id: string, body: string, status: MemoryRecord["status"]): MemoryRecord {
+    const base = record(id, body, status, Date.now());
+    return { ...base, provenance: { ...base.provenance, evidenceSpan: said } };
+  }
+
+  it("does not learn a forgotten fact again when the model states it differently", () => {
+    const vault = makeVault();
+    vault.insertMemory(learned("old", "Spielt Oboe", "accepted"));
+    vault.deleteMemory("old" as MemoryId, {
+      tombstone: true,
+      forgetterSurface: "test",
+      nowMs: Date.now(),
+    });
+
+    expect(
+      isSuppressedByForgetTombstone(
+        vault,
+        learned("again", "Spielt das Instrument Oboe", "proposed"),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not propose a rejected fact again when the model states it differently", () => {
+    const vault = makeVault();
+    vault.insertMemory(learned("old", "Spielt Oboe", "rejected"));
+
+    expect(
+      isSuppressedByRejection(vault, learned("again", "Spielt das Instrument Oboe", "proposed")),
+    ).toBe(true);
   });
 });

@@ -41,7 +41,6 @@ describe("runConsolidation - skip and empty cases", () => {
     expect(result.staleFlags).toEqual([]);
     expect(result.reviewItems).toEqual([]);
     expect(result.clustersInspected).toBe(0);
-    expect(result.conflictPairsDetected).toBe(0);
     expect(result.recordsInspected).toBe(0);
     expect(result.truncated).toBe(false);
     expect(result.elapsedMs).toBe(0);
@@ -109,20 +108,16 @@ describe("runConsolidation - two-member duplicate (no negation)", () => {
   });
 });
 
-describe("runConsolidation - two-member negation pair", () => {
-  it("emits one supersede review item and NO auto edge", () => {
+// #4205 L5: no negation word decides a conflict; a close pair is linked as a near-duplicate and
+// stays live, and the model relates a contradiction when it learns the newer fact.
+describe("runConsolidation - two-member pair whose words differ by a negation", () => {
+  it("links the pair as near-duplicates and proposes no review item", () => {
     const older = makeRecord({ id: "m-old", body: "we use tabs", createdAt: 100 });
     const newer = makeRecord({ id: "m-new", body: "we do not use tabs", createdAt: 200 });
     const result = runConsolidation([older, newer], baseOptions());
     expect(result.state).toBe("completed");
-    expect(result.edgesProposed).toEqual([]);
-    expect(result.reviewItems).toHaveLength(1);
-    expect(must(result.reviewItems[0]).reason).toBe("potential-conflict");
-    expect(
-      must(result.reviewItems[0])
-        .proposedEdges?.map((edge) => edge.kind)
-        .sort(),
-    ).toEqual(["conflicts-with", "corrects", "supersedes"]);
+    expect(result.reviewItems).toEqual([]);
+    expect(result.updatesProposed).toEqual([]);
   });
 });
 
@@ -485,29 +480,16 @@ describe("runConsolidation - end-to-end mixed input", () => {
     });
     const dupA = makeRecord({ id: "m-da", body: "same body", createdAt: 100 });
     const dupB = makeRecord({ id: "m-db", body: "same body", createdAt: 200 });
-    const conflictOld = makeRecord({
-      id: "m-co",
-      body: "we deploy on Friday",
-      createdAt: 100,
-      type: "decision",
-    });
-    const conflictNew = makeRecord({
-      id: "m-cn",
-      body: "we do not deploy on Friday",
-      createdAt: 200,
-      type: "decision",
-    });
-    const result = runConsolidation([stale, dupA, dupB, conflictOld, conflictNew], baseOptions());
+    const tripleA = makeRecord({ id: "m-ta", body: "triple body", createdAt: 100 });
+    const tripleB = makeRecord({ id: "m-tb", body: "triple body", createdAt: 200 });
+    const tripleC = makeRecord({ id: "m-tc", body: "triple body", createdAt: 300 });
+    const result = runConsolidation([stale, dupA, dupB, tripleA, tripleB, tripleC], baseOptions());
     expect(result.state).toBe("completed");
     expect(result.staleFlags.length).toBeGreaterThan(0);
     expect(result.edgesProposed.length).toBeGreaterThan(0);
     expect(result.reviewItems.length).toBeGreaterThan(0);
-    // RED reason (before fix): clustersInspected was computed as
-    // `consumed.clustersInspected + conflictPairs.length`, mixing units. The dup pair
-    // (m-da, m-db) forms 1 cluster; the conflict pair (m-co, m-cn) yields 1 conflictPair.
-    // The old code inflated clustersInspected to 2. After the fix the two counters are separate.
-    expect(result.clustersInspected).toBe(1);
-    expect(result.conflictPairsDetected).toBe(1);
+    // The duplicate pair and the triple are the two clusters inspected.
+    expect(result.clustersInspected).toBe(2);
   });
 });
 

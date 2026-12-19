@@ -132,7 +132,7 @@ import {
   semanticRetrievalGateForText,
   retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
-import { memoriesUsedInAnswer } from "./memory-answer-use.js";
+import { memoriesUsedInConversationAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
   chatTurnBrowserSessionEnded,
@@ -1668,7 +1668,12 @@ export function recordConversationMemoryUse(
 ): void {
   const vault = deps.memoryVault;
   if (vault === undefined || context === undefined || memory.context.memories.length === 0) return;
-  const usedIds = memoriesUsedInAnswer(memory.context.memories, assistantText);
+  const usedIds = memoriesUsedInConversationAnswer(
+    vault,
+    conversationMemoryScopes(context),
+    memory.context.memories,
+    assistantText,
+  );
   if (usedIds.length > 0) {
     vault.recordUse(usedIds, Date.now(), context.conversationId);
   }

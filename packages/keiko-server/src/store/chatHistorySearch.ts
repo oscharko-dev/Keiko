@@ -3,6 +3,7 @@ import type {
   GatewayHistorySearchResult,
   GatewayHistorySearchTerm,
   GatewayHistoryVisitor,
+  MessageWordCounts,
 } from "./types.js";
 import { gatewaySearchAdmissionSql, visitGatewaySearchCandidates } from "./messages.js";
 
@@ -84,5 +85,35 @@ export function searchGatewayMessageUnits(
     candidateRows: rowids.length,
     indexLimitReached: groups.some((group) => group.length > CANDIDATES_PER_INDEX),
     ...visitGatewaySearchCandidates(db, chatId, rowids, visit),
+  };
+}
+
+const COUNTABLE_WORD = /^[\p{L}\p{N}]{1,256}$/u;
+
+// Memory recall's background (#4841): how many of the person's own messages the word index holds,
+// and how many of them state a word. Assistant answers are not how the person writes, so only user
+// messages count. Only counts leave the database; a word outside the index's word form counts as
+// unseen, and each word is counted once per read.
+export function messageWordCounts(db: DatabaseSync): MessageWordCounts {
+  const total = db.prepare("SELECT count(*) AS n FROM chat_messages WHERE role = 'user'").get() as {
+    n: number;
+  };
+  const stating = db.prepare(
+    `SELECT count(*) AS n FROM chat_history_words
+       JOIN chat_messages ON chat_messages.rowid = chat_history_words.rowid
+      WHERE chat_history_words MATCH ? AND chat_messages.role = 'user'`,
+  );
+  const seen = new Map<string, number>();
+  return {
+    documentCount: total.n,
+    documentsStating: (word: string): number => {
+      if (!COUNTABLE_WORD.test(word)) return 0;
+      const known = seen.get(word);
+      if (known !== undefined) return known;
+      const row = stating.get(`"${word}"`) as { n: number };
+      const count = row.n;
+      seen.set(word, count);
+      return count;
+    },
   };
 }

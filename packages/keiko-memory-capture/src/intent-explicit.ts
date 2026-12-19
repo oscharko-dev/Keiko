@@ -958,14 +958,14 @@ export function tryExtractCorrection(
 // Stated preference and stated end. German and English word rules that "remember" still needs
 // until build step 7 of #4205 detects the intent and its dates through the model. They moved here
 // from fact-text.ts and stated-validity.ts (step L0), so this file is the one time-boxed exception
-// to decision 33 and the deletion steps can remove the other files whole. Learning (salience.ts,
-// fact-admission.ts) still reads them from here until steps L2 and L3 remove those uses.
+// to decision 33 and the deletion steps can remove the other files whole. Learning reads none of
+// them since step L3.
 // ---------------------------------------------------------------------------------------------
 
 const STATED_PREFERENCE_RE =
   /^(?:ich\s+bevorzuge|i\s+prefer|i\s+would\s+prefer|i['’]d\s+prefer)\s/iu;
 
-export function startsWithStatedPreference(sentence: string): boolean {
+function startsWithStatedPreference(sentence: string): boolean {
   return STATED_PREFERENCE_RE.test(sentence);
 }
 
@@ -1029,10 +1029,6 @@ const GERMAN_NAMED_DAY_RE = new RegExp(GERMAN_NAMED_DAY, "iu");
 const ENGLISH_DAY_MONTH = String.raw`(?:${MONTH_ABBREVIATION})\.|(?:${NAMED_MONTH})`;
 const ENGLISH_NAMED_DAY = String.raw`\b(?:until|till|through)[ \t]+(${ENGLISH_DAY_MONTH})[ \t]+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?[ \t]+(\d{4})\b)?`;
 const ENGLISH_NAMED_DAY_RE = new RegExp(ENGLISH_NAMED_DAY, "iu");
-const STATED_NAMED_DATES_RE = new RegExp(
-  `${GERMAN_NAMED_DAY}|${ENGLISH_NAMED_DAY}|${MONTH_END}`,
-  "giu",
-);
 
 // A stated day ends at midnight where the person lives. Keiko runs on their own machine, so its local
 // time zone is theirs; a UTC day would end hours early west of UTC and run into the next day east.
@@ -1069,15 +1065,6 @@ function calendarDayEnd(
     if (end !== null && end > nowMs) return end;
   }
   return null;
-}
-
-// Sentence splitting and admission share the punctuation that belongs to a stated calendar date.
-export function statedDateDots(text: string): ReadonlySet<number> {
-  const dots = new Set<number>();
-  for (const match of text.matchAll(STATED_NAMED_DATES_RE)) {
-    for (const dot of match[0].matchAll(/\./gu)) dots.add(match.index + dot.index);
-  }
-  return dots;
 }
 
 function namedMonthIndex(word: string | undefined): number | undefined {

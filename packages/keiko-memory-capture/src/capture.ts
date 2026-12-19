@@ -12,11 +12,10 @@
 //      so we catch it explicitly upstream and emit a typed reason instead.
 //
 // Extractor priority:
-//   forget > update > correction > remember > ambient identity. The most action-bearing intent
-//   wins, and imperative remember/correction paths stay ahead of the narrower ambient fallback.
+//   forget > update > correction > remember. The most action-bearing intent wins. Anything else the
+//   person tells, their name included, is the learning model's to understand (#4205 L3).
 
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
-import { tryExtractAmbientIdentity } from "./intent-ambient.js";
 import {
   explicitStatementKind,
   tryExtractCorrection,
@@ -37,7 +36,7 @@ type Extractor = (
   policy: CapturePolicyOptions,
 ) => CaptureOutcome | null;
 
-// Priority order is intentional: forget > update > correction > remember > ambient identity.
+// Priority order is intentional: forget > update > correction > remember.
 // The most action-bearing intent wins so "forget about X" is never mis-extracted as a remember.
 const EXTRACTORS: readonly {
   readonly statement: CaptureStatementKind;
@@ -47,7 +46,6 @@ const EXTRACTORS: readonly {
   { statement: "update", extract: tryExtractUpdate },
   { statement: "correction", extract: tryExtractCorrection },
   { statement: "remember", extract: tryExtractRemember },
-  { statement: "ambient", extract: tryExtractAmbientIdentity },
 ];
 
 function attributed(outcome: CaptureOutcome, statement: CaptureStatementKind): CaptureOutcome {

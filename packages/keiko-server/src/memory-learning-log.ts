@@ -82,6 +82,14 @@ const MEMORY_LEARN_PASS_SETTLED_OPERATION = defineActivityLogOperation({
     actionCount: COUNT_FIELD,
     failedTurnCount: COUNT_FIELD,
     pendingChatCount: COUNT_FIELD,
+    // The learning backlog this pass found (#4844): turns waiting in the Chats it read (at most one
+    // page per Chat) and how long the oldest of them had waited, so a learner that falls behind
+    // the conversation is visible.
+    backlogTurnCount: COUNT_FIELD,
+    oldestBacklogAgeMs: { type: "integer", dataClass: "duration", required: false },
+    // How many learner calls the pass made: one per window of turns, so the cost of learning a
+    // turn is visible beside learnedTurnCount (#4844).
+    learnerCallCount: { type: "integer", dataClass: "count", required: false },
     durationMs: { type: "integer", dataClass: "duration", required: true },
     cancelLatencyMs: { type: "integer", dataClass: "duration", required: false },
   },
@@ -121,6 +129,11 @@ export interface LearningPassTally {
   forgottenPendingCount: number;
   actionCount: number;
   failedTurnCount: number;
+  backlogTurnCount: number;
+  /** How many learner calls the pass made, one per window of turns. */
+  learnerCallCount: number;
+  /** How long the oldest waiting turn had waited when the pass read it. */
+  oldestBacklogAgeMs?: number;
 }
 
 export function emptyLearningPassTally(): LearningPassTally {
@@ -133,6 +146,8 @@ export function emptyLearningPassTally(): LearningPassTally {
     forgottenPendingCount: 0,
     actionCount: 0,
     failedTurnCount: 0,
+    backlogTurnCount: 0,
+    learnerCallCount: 0,
   };
 }
 
