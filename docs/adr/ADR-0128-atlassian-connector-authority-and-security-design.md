@@ -1757,18 +1757,23 @@ deterministic identity label
 scope — its parent field and target, and its links, each resolved to the existing issue's key or to
 the target draft item's own identity, never to the draft-local `ref`; items identical in all of that
 are told apart by their order of occurrence — so two same-summary tasks under different parents are
-two issues). Creates also retain the previous label computed without the description, including
-the earlier identities of related items. Every new labelled issue carries a
-`keiko-draft-v2-<20 hex>` marker identifying the current digest. Retry checks the earlier
+two issues). User and trace labels and the searchable primary identity take priority within
+the field limit. When space permits, the writer also records the earlier description-free
+label and a `keiko-draft-v2-<20 hex>` marker identifying the current digest. The writer
+omits the optional pair together if there is insufficient space. Retry checks the earlier
 labels for separate, partial and reordered approvals. The paged summary search finds
 older labels independently of the current selection. The connector verifies their original
-positions within the search window using the labels of resolved relations, counting only
-identical work when matching repeated items. A different marked identity or a confirmed
-difference in the legacy description or resolved parent identifies other work. An explicit
+positions within the search window. An exact label takes precedence over a compacted
+rank. Positions claimed by identical siblings stay reserved across exclusions. An exact
+child match requires the resolved parent key even when the parent screen has no labels.
+Recovery from a shifted position requires the original relation labels. A different
+marked identity, a confirmed difference in description or resolved parent, or a historical
+label verified against a different stored link scope identifies other work. An explicit
 null description is blank. Missing evidence cannot establish a difference. Reuse requires
 one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved
 parent. Reconciliation applies the writer's trace replacement to the submitted description
-and checks the complete result, including text after the trace. A mismatch stops the
+and checks the complete result, including text after the trace. When literal markers
+prevent replacement, only a complete appended footer after the submitted text matches. A mismatch stops the
 item with a conflict. When the create screen offers no labels, the search checks the exact summary
 and the resolved parent key and verifies the description before reuse. In this case links and order of occurrence are invisible to that search, so items of one draft
 that share project, issue type, summary and parent are refused as a `conflict` before any request
@@ -1795,8 +1800,9 @@ created the epic with `jira.create`, then put it in a draft that created it agai
 carries the label and never matches. Several matches refuse the create as `conflict` before any write
 and an incomplete candidate set stops both standalone and native bulk creation. Only a
 failure to obtain the initial identity response leaves a standalone or bulk create unmarked.
-Once a response arrives, a malformed page, an exhausted search window or an unavailable
-follow-up lookup cannot clear a possible match. The identity
+An HTTP error still counts as a response even if a later retry receives none. A malformed
+page, changing total, exhausted search window or unavailable follow-up lookup cannot clear
+a possible match. The identity
 label is appended only to a valid `labels` array; a malformed `labels` value is left as given so field
 validation refuses it, never replaced by the identity alone. A draft that Jira
 refused only in part carries `JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing
@@ -1815,6 +1821,13 @@ reports the truthful `not-dispatched` outcome. An item whose parent or linked it
 skipped; an item whose outcome is uncertain stops the draft, because the journal admits no further
 write in that turn, while an item Jira refused with its own error document is `failed` with the
 field errors and the independent items go on. Coding runs do not offer `jira.draft`.
+
+*Draft rollback.* Pause unfinished approvals before reverting. Verify each created issue
+in Jira by its key, description, parent and links against the approved work. Older readers
+can encounter shared earlier labels or no compatibility label at the field limit. Keep
+any ambiguous approval paused. Resume only on a compatible reader with verified keys,
+or obtain a fresh approval for the remaining items using those explicit parent keys.
+Leave existing Jira issues and their labels intact.
 
 *Evidence.* `atlassian.jira-draft` records, body-free, each staged page (`phase=staged`: page item
 count, item count, page count, canonical bytes, unresolved relation count), each submission to

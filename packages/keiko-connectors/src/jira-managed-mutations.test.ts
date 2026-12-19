@@ -1854,12 +1854,61 @@ it("refuses a create after an unreadable initial identity response", async () =>
   expect(result).toMatchObject({ ok: false, reason: "conflict" });
 });
 
-it("still creates once when the identity search cannot be completed", async () => {
+it("keeps all 99 supplied labels and the searchable identity", async () => {
+  const f = twinFixture([]);
+  const labels = Array.from({ length: 99 }, (_, i) => "tag-" + String(i));
+  expect(await f.run({ ...TWIN_CREATE, fields: { ...TWIN_CREATE.fields, labels } })).toMatchObject({
+    ok: true,
+  });
+  const identity = /labels = "([^"]+)"/u.exec(f.searches()[0] ?? "")?.[1];
+  expect(f.created().labels).toEqual([...labels, identity]);
+});
+
+it.each([false, true])(
+  "refuses an initial HTTP error even when the next read loses transport (%s)",
+  async (lost) => {
+    let calls = 0;
+    const f = twinFixture([]);
+    const base = f.http.getMockImplementation();
+    f.http.mockImplementation((request) =>
+      new URL(request.url).pathname.endsWith("/search")
+        ? Promise.resolve(
+            lost && calls++ > 0 ? { kind: "network-error" as const } : response({}, 500),
+          )
+        : (base?.(request) ?? Promise.resolve(response({}, 404))),
+    );
+    expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(f.http.mock.calls.filter(([req]) => req.method === "POST")).toHaveLength(0);
+  },
+);
+
+it("rejects a compatibility result whose total changes between pages", async () => {
+  const f = twinFixture([]);
+  const base = f.http.getMockImplementation();
+  f.http.mockImplementation((request) => {
+    const url = new URL(request.url);
+    if (!url.pathname.endsWith("/search") || url.searchParams.get("jql")?.includes("labels ="))
+      return base?.(request) ?? Promise.resolve(response({}, 404));
+    const startAt = Number(url.searchParams.get("startAt"));
+    return Promise.resolve(
+      response({
+        startAt,
+        maxResults: 1,
+        total: startAt === 0 ? 2 : 1,
+        issues: startAt === 0 ? [{ key: "SYN-4", id: "10004", fields: { summary: "Other" } }] : [],
+      }),
+    );
+  });
+  expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+  expect(f.http.mock.calls.filter(([req]) => req.method === "POST")).toHaveLength(0);
+});
+
+it("still creates once when the initial identity read received no response", async () => {
   const f = twinFixture([]);
   const base = f.http.getMockImplementation();
   f.http.mockImplementation((request) =>
     new URL(request.url).pathname.endsWith("/search")
-      ? Promise.resolve(response({}, 500))
+      ? Promise.resolve({ kind: "network-error" as const })
       : (base?.(request) ?? Promise.resolve(response({}, 404))),
   );
   expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: true, receipt: { issueKey: "SYN-9" } });

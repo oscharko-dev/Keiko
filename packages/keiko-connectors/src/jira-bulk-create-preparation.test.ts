@@ -129,6 +129,47 @@ describe("bulk reuses the actual individual create admission owner", () => {
     ).toMatchObject({ ok: false, reason: "conflict" });
     expect(native.snapshot()).toEqual({ effects: 0 });
   });
+  it("preserves 99 user labels and a searchable identity in each bulk item", async () => {
+    const native = preparedFixture();
+    native.controls.includeLabels = true;
+    const labels = Array.from({ length: 99 }, (_, i) => "tag-" + String(i));
+    const issues = ARGS.issues.map((issue) => ({ ...issue, fields: { ...issue.fields, labels } }));
+    await executeJiraBulkCreate(
+      "jira.create-issues",
+      { ...ARGS, issues },
+      native.request,
+      native.ports,
+    );
+    const values = asRecord(native.submitted())?.issueUpdates;
+    if (!Array.isArray(values)) throw new TypeError("Expected submitted issues");
+    expect(values).toHaveLength(issues.length);
+    for (const entry of values)
+      expect(asRecord(asRecord(entry)?.fields)?.labels).toEqual([
+        ...labels,
+        expect.stringMatching(/^keiko-draft-[0-9a-f]{20}$/u),
+      ]);
+  });
+
+  it("refuses the whole batch when the first identity read returned HTTP 500", async () => {
+    const native = preparedFixture();
+    native.controls.includeLabels = true;
+    const request: typeof native.request = (...args) =>
+      args[0].startsWith("search?")
+        ? Promise.resolve({ ok: false, reason: "unavailable", httpStatus: 500 })
+        : native.request(...args);
+    const prepare: JiraBulkCreatePorts["prepare"] = (args, trace) =>
+      prepareJiraCreate(
+        request,
+        args,
+        () => permissiveJiraTemplates(["SYN"], SYNTHETIC_ISSUE_TYPES),
+        trace,
+      );
+    expect(
+      await executeJiraBulkCreate("jira.create-issues", ARGS, request, { prepare }),
+    ).toMatchObject({ ok: false, reason: "conflict" });
+    expect(native.snapshot()).toEqual({ effects: 0 });
+  });
+
   it("stops a native bulk create when the compatibility query fails after an exact hit", async () => {
     const native = preparedFixture();
     native.controls.includeLabels = true;

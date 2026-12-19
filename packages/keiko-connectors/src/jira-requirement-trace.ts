@@ -88,7 +88,15 @@ export function matchesTracedDescription(stored: string, submitted: string): boo
     footerEnd: JIRA_REQUIREMENT_TRACE_FOOTER_END,
   };
   const block = ownedFooterBlock(stored, markers);
-  if (block === undefined) return false;
+  if (block === undefined) {
+    // When the submitted markers are ambiguous the writer can only append.
+    // The full submitted prefix fixes the boundary of the one added block.
+    if (ownedFooterBlock(submitted, markers) !== undefined) return false;
+    const appended = stored.slice(submitted.trimEnd().length + 2);
+    const suffix = ownedFooterBlock(appended, markers);
+    if (suffix?.[0] !== 0 || suffix[1] !== appended.length) return false;
+    return descriptionWithFooter(submitted, { ...markers, footer: appended }) === stored;
+  }
   const footer = stored.slice(block[0], block[1]);
   return descriptionWithFooter(submitted, { ...markers, footer }) === stored;
 }

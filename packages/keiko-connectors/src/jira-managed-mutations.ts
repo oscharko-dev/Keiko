@@ -1503,13 +1503,7 @@ function draftItemCreateFields(
   metadata: readonly JiraFieldMetadata[],
   trace: JiraTraceRequest | undefined,
 ): JiraFieldValidationResult {
-  const prepared = prepareJiraDescriptionFields(fields, metadata);
-  if (!prepared.ok) return prepared;
-  const identified = withJiraDraftIdentity(prepared.fields, metadata, item);
-  return {
-    ...prepared,
-    fields: trace === undefined ? identified : traceCreateFields(identified, metadata, trace),
-  };
+  return createdFields(fields, metadata, trace, { kind: "new", item });
 }
 
 /** One draft item the field validation of its create refuses, in that validation's own words. */
