@@ -79,13 +79,18 @@ function ownedFooterBlock(
   return end > start + trace.footerStart.length ? [start, end + trace.footerEnd.length] : undefined;
 }
 
-/** Only a single, complete trailing trace can have been appended to the draft at creation. */
-export function withoutGeneratedTrace(text: string): string {
-  const block = ownedFooterBlock(text, {
+/** Replay the writer's replacement on the submitted text. Everything outside the one
+ * owned block must match, including any text after it. Plain descriptions compare exactly. */
+export function matchesTracedDescription(stored: string, submitted: string): boolean {
+  if (stored === submitted) return true;
+  const markers = {
     footerStart: JIRA_REQUIREMENT_TRACE_FOOTER_START,
     footerEnd: JIRA_REQUIREMENT_TRACE_FOOTER_END,
-  });
-  return block?.[1] === text.length ? text.slice(0, block[0]).trimEnd() : text;
+  };
+  const block = ownedFooterBlock(stored, markers);
+  if (block === undefined) return false;
+  const footer = stored.slice(block[0], block[1]);
+  return descriptionWithFooter(submitted, { ...markers, footer }) === stored;
 }
 
 function appendFooter(text: string, footer: string): string {

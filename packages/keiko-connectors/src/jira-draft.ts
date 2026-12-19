@@ -15,7 +15,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
-import { withoutGeneratedTrace } from "./jira-requirement-trace.js";
+import { matchesTracedDescription } from "./jira-requirement-trace.js";
 import { compareByCodeUnit } from "./adf-to-text.js";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
 import { JIRA_ISSUE_LINKS_MAX, parseJiraIssueLinks } from "./jira-issue-links.js";
@@ -75,6 +75,7 @@ const ITEM_KEYS: ReadonlySet<string> = new Set([
 ]);
 /** Jira's create screens carry `labels` by default; the identity label is Keiko's own. */
 export const JIRA_DRAFT_IDENTITY_PREFIX = "keiko-draft-";
+const DESCRIPTION_IDENTITY_PREFIX = `${JIRA_DRAFT_IDENTITY_PREFIX}v2-`;
 
 function numericId(value: unknown): value is string {
   return typeof value === "string" && NUMERIC_ID.test(value);
@@ -506,14 +507,20 @@ function labelsWritable(metadata: readonly JiraFieldMetadata[]): boolean {
 export function withJiraDraftIdentity(
   fields: Readonly<Record<string, unknown>>,
   metadata: readonly JiraFieldMetadata[],
-  identity: string,
+  item: JiraDraftItem,
 ): Readonly<Record<string, unknown>> {
   if (!labelsWritable(metadata)) return fields;
   // A malformed value stays as given so field validation refuses it; replacing it would send the
   // issue without the labels the caller asked for.
   if (fields.labels !== undefined && !Array.isArray(fields.labels)) return fields;
   const labels = (fields.labels ?? []) as readonly unknown[];
-  return labels.includes(identity) ? fields : { ...fields, labels: [...labels, identity] };
+  const identities =
+    item.previousIdentity === undefined ? [item.identity] : [item.identity, item.previousIdentity];
+  if (item.previousIdentity !== undefined || item.unlabelledTwin) {
+    identities.push(item.identity.replace(JIRA_DRAFT_IDENTITY_PREFIX, DESCRIPTION_IDENTITY_PREFIX));
+  }
+  const missing = identities.filter((label) => !labels.includes(label));
+  return missing.length === 0 ? fields : { ...fields, labels: [...labels, ...missing] };
 }
 
 const JQL_BACKSLASH = String.raw`\\`;
@@ -534,6 +541,7 @@ function searchCandidates(
   label: string | undefined,
 ): Promise<Candidates> {
   const fields = ["summary", "description"];
+  if (label !== undefined) fields.push("labels");
   if (item.parent !== undefined) fields.push(item.parent.fieldId);
   return collectCandidates(
     request,
@@ -593,8 +601,7 @@ function matchesStoredWork(
   const stored = fields.description ?? "";
   if (typeof stored !== "string") return false;
   const text = stored.replaceAll("\r\n", "\n");
-  const expected = draftDescription(item);
-  return text === expected || withoutGeneratedTrace(text) === expected.trimEnd();
+  return matchesTracedDescription(text, draftDescription(item));
 }
 
 /** Candidates are read in pages of this size, up to the page ceiling below (500 candidates). */
@@ -720,6 +727,32 @@ function reconcileCandidates(
   };
 }
 
+/** A different versioned identity can share a compatibility label with this item.
+ * A legacy-only issue is always considered, even if a current identity also matched. */
+function otherVersionedWork(candidate: Candidate, item: JiraDraftItem): boolean {
+  const labels = candidate.fields.labels;
+  if (!Array.isArray(labels)) return false;
+  const markers = labels.filter(
+    (label): label is string =>
+      typeof label === "string" && /^keiko-draft-v2-[0-9a-f]{20}$/u.test(label),
+  );
+  const first = markers[0];
+  if (first === undefined || markers.length !== 1) return false;
+  const primary = first.replace(DESCRIPTION_IDENTITY_PREFIX, JIRA_DRAFT_IDENTITY_PREFIX);
+  return primary !== item.identity && labels.includes(primary);
+}
+
+function combineCandidates(
+  current: readonly Candidate[],
+  earlier: readonly Candidate[],
+  item: JiraDraftItem,
+): readonly Candidate[] {
+  const additional = earlier.filter(
+    (issue) => !current.some(({ key, id }) => key === issue.key && id === issue.id),
+  );
+  return [...current, ...additional].filter((issue) => !otherVersionedWork(issue, item));
+}
+
 /**
  * Finds the issue this item already created. One match reconciles to it without sending
  * anything; several matches, or a search too large to read completely, refuse the item rather
@@ -735,11 +768,18 @@ export async function reconcileJiraDraftItem(
   if (!labelled) return searchBySummary(request, item, parentKey);
   const current = await searchCandidates(request, item, item.identity);
   if (!current.ok) return { kind: "refused", attempt: current.attempt };
-  if (current.candidates.length > 0 || item.previousIdentity === undefined)
-    return reconcileCandidates(current.candidates, item, parentKey, true);
+  if (item.previousIdentity === undefined) {
+    const matches = combineCandidates(current.candidates, [], item);
+    return reconcileCandidates(matches, item, parentKey, true);
+  }
   const previous = await searchCandidates(request, item, item.previousIdentity);
   return previous.ok
-    ? reconcileCandidates(previous.candidates, item, parentKey, true)
+    ? reconcileCandidates(
+        combineCandidates(current.candidates, previous.candidates, item),
+        item,
+        parentKey,
+        true,
+      )
     : { kind: "refused", attempt: previous.attempt };
 }
 

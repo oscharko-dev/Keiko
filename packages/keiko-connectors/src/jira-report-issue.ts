@@ -277,11 +277,11 @@ function collectRequirements(
 ): readonly string[] {
   const found = new Set<string>();
   for (const label of labels) {
-    const id = label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX)
-      ? label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length)
-      : label;
-    if (ids.has(id)) found.add(id);
-    else if (ids.has(label)) found.add(label);
+    if (ids.has(label)) found.add(label);
+    else if (label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX)) {
+      const traced = label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length);
+      if (ids.has(traced)) found.add(traced);
+    }
   }
   for (const text of prose) {
     for (const [token] of text.matchAll(TOKEN_PATTERN)) {

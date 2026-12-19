@@ -229,7 +229,6 @@ import {
 } from "./jira-managed-template-gate.js";
 import {
   jiraDraftDependencies,
-  jiraDraftIdentity,
   jiraDraftParentKey,
   JIRA_DRAFT_STAND_IN_KEY,
   parseJiraDraft,
@@ -572,8 +571,8 @@ async function prepareWithAdmittedArguments(
     metadata.fields,
     templates,
   );
-  return admitted.ok && twin.identity !== undefined
-    ? { ...admitted, draftIdentity: twin.identity }
+  return admitted.ok && twin.item !== undefined
+    ? { ...admitted, draftIdentity: twin.item.identity }
     : admitted;
 }
 /** The existing single-create admission owner, also used before the one native bulk effect.
@@ -625,8 +624,7 @@ function createdFields(
     trace === undefined ? prepared.fields : traceCreateFields(prepared.fields, metadata, trace);
   return {
     ...prepared,
-    fields:
-      twin.identity === undefined ? traced : withJiraDraftIdentity(traced, metadata, twin.identity),
+    fields: twin.item === undefined ? traced : withJiraDraftIdentity(traced, metadata, twin.item),
   };
 }
 function descriptionMetric(
@@ -707,8 +705,8 @@ function twinItem(
 }
 type DraftTwin =
   | { readonly kind: "repeat"; readonly attempt: Extract<JiraMutationAttempt, { ok: false }> }
-  | { readonly kind: "new"; readonly identity: string | undefined };
-const UNIDENTIFIED: DraftTwin = { kind: "new", identity: undefined };
+  | { readonly kind: "new"; readonly item: JiraDraftItem | undefined };
+const UNIDENTIFIED: DraftTwin = { kind: "new", item: undefined };
 /**
  * Whether a Keiko draft already created exactly this create, found by the draft identity a draft
  * item with the same project, type, summary and description carries (S19 of epic #4173: the draft recognised
@@ -729,7 +727,7 @@ async function draftTwin(
   const item = twinItem(create, metadata);
   if (item === undefined) return UNIDENTIFIED;
   const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
-  if (found.kind === "absent") return { kind: "new", identity: item.identity };
+  if (found.kind === "absent") return { kind: "new", item };
   if (found.kind === "refused" && !found.attempt.ok && found.attempt.reason === "conflict")
     return { kind: "repeat", attempt: ambiguousTwinRefusal() };
   const receipt = found.kind === "existing" && found.attempt.ok ? found.attempt.receipt : undefined;
@@ -1507,7 +1505,7 @@ function draftItemCreateFields(
 ): JiraFieldValidationResult {
   const prepared = prepareJiraDescriptionFields(fields, metadata);
   if (!prepared.ok) return prepared;
-  const identified = withJiraDraftIdentity(prepared.fields, metadata, jiraDraftIdentity(item));
+  const identified = withJiraDraftIdentity(prepared.fields, metadata, item);
   return {
     ...prepared,
     fields: trace === undefined ? identified : traceCreateFields(identified, metadata, trace),

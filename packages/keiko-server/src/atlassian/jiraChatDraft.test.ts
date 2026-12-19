@@ -1058,7 +1058,12 @@ describe("source traceability of a draft (#4179)", () => {
     expect(close).toHaveBeenCalledTimes(1);
     // A mention of a requirement in prose is not a reference: nothing is scraped.
     expect(untraced?.fields.description).toBe("Siehe LH-001 und keiko-req-LH-001.");
-    expect(untraced?.fields.labels).toEqual([expect.stringMatching(/^keiko-draft-/u)]);
+    const other = parseJiraDraft(TRACED)?.items.find(({ ref }) => ref === "other");
+    expect(untraced?.fields.labels).toEqual([
+      other?.identity,
+      other?.previousIdentity,
+      expect.stringMatching(/^keiko-draft-v2-[0-9a-f]{20}$/u),
+    ]);
     expect(itemsOf(result)[1]).not.toHaveProperty("trace");
   });
 

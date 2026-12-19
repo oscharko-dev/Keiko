@@ -49,6 +49,7 @@ describe("requirements listed by Keiko (requirementsFromPods, #4181)", () => {
 
   it.each([
     ["keiko-req-REQ-42", "REQ-42"],
+    ["keiko-req-REQ-99", "keiko-req-REQ-99"],
     ["REQ-42_", "REQ-42_"],
     ["keiko-req-REQ-42_", "REQ-42_"],
     ["REQ-42-", "REQ-42-"],
@@ -59,7 +60,7 @@ describe("requirements listed by Keiko (requirementsFromPods, #4181)", () => {
       const issues = syntheticProject(33).map((issue) =>
         issue.key === "REP-5" ? { ...issue, labels: [label], description: "" } : issue,
       );
-      const ids = ["REQ-42", "REQ-42_", "REQ-42-", "REQ-42."];
+      const ids = ["REQ-42", "REQ-42_", "REQ-42-", "REQ-42.", "REQ-99", "keiko-req-REQ-99"];
       const h = harness({ issues, pageClamp: 7 }, { requirements: () => LISTED(ids) });
       const first = await h.run({ projectKey: "REP", requirementsFromPods: true });
       const reportId = idOf(first);

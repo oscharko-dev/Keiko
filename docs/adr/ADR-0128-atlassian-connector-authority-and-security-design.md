@@ -1757,10 +1757,13 @@ deterministic identity label
 scope — its parent field and target, and its links, each resolved to the existing issue's key or to
 the target draft item's own identity, never to the draft-local `ref`; items identical in all of that
 are told apart by their order of occurrence — so two same-summary tasks under different parents are
-two issues). A retry first looks for this identity. When it finds none, it checks the earlier
-label computed without the description, including the earlier labels of related items. Reusing any
-match requires a matching summary, description and resolved parent. A generated trace footer
-is excluded from the description comparison. A mismatch stops the
+two issues). Creates also retain the previous label computed without the description, including
+the earlier identities of related items. When labels differ or siblings share a search scope,
+a `keiko-draft-v2-<20 hex>` marker identifies the current digest. Retry reads both identities,
+ignores compatibility labels for explicitly distinct work, and requires one issue key and numeric
+ID across the results. Reusing any match requires the same summary, description and resolved
+parent. Reconciliation applies the writer's trace replacement to the submitted description
+and checks the complete result, including text after the trace. A mismatch stops the
 item with a conflict. When the create screen offers no labels, the search checks the exact summary
 and the resolved parent key and verifies the description before reuse. In this case links and order of occurrence are invisible to that search, so items of one draft
 that share project, issue type, summary and parent are refused as a `conflict` before any request
@@ -2332,7 +2335,8 @@ from the template and never from an issue's text; an unreadable library, or a na
 field list was not read, makes the report incomplete with reason `template-unreadable` and
 compliance `checker: unavailable` instead of zero deviations), and coverage of declared `requirementIds`
 (an issue can name the exact identifier in its summary, description, a bare label or a
-`keiko-req-<id>` trace label. In prose the exact token takes precedence over interpreting a
+`keiko-req-<id>` trace label. An exact declared literal label takes precedence when
+both meanings are possible. In prose the exact token takes precedence over interpreting a
 final period as punctuation. Coverage includes descendants and, for containers, linked issues).
 **Estimate field selection (#4321 C4, 2026-11-08).** An explicit `estimateFieldId` wins.
 Otherwise, a project report reads its Agile board configurations with the existing item bound
