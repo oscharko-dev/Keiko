@@ -1458,6 +1458,20 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Changing the central embedding model
+
+One change of the central Knowledge Pod embedding model (#4821) shares the correlation of the
+request that started it. `embedding-migration.started` counts the person's choices
+(`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-settled` records
+each re-embedded pod's closed `podState` with its `chunkCount` and `embeddedCount`, and a failed pod's
+`podErrorKind`. `embedding-migration.cut-over` counts the pods moved onto the new model and the pods
+left on their old index (`movedPodCount`, `leftPodCount`). `embedding-migration.refused` names one
+closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `unknown-pod`,
+`target-preflight-failed`, `target-not-configured`, `no-migration`, `pods-not-ready`,
+`already-running`). `embedding-migration.cancelled` counts the dropped shadow vectors, and
+`embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
+chain; the old model stays active. No line carries a model endpoint, a pod name or id, or any text.
+
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
 `coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`

@@ -1,0 +1,490 @@
+// Changing the central embedding model (#4821): the target model is embedded into a shadow table
+// while the old vectors keep answering, and one transaction moves every ready pod at once.
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import type {
+  EmbeddingModelIdentity,
+  KnowledgeCapsuleId,
+  KnowledgeSourceId,
+} from "@oscharko-dev/keiko-contracts";
+import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import type {
+  OpenAIEmbeddingAdapter,
+  OpenAIEmbeddingBatchOutcome,
+  OpenAIEmbeddingOutcome,
+} from "@oscharko-dev/keiko-model-gateway";
+
+import { createCapsule, deleteCapsule, getCapsule } from "./capsule-lifecycle.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "./_support.js";
+import { folderScope, memoryFs } from "./discovery/test-support.js";
+import {
+  adoptActiveCentralEmbedding,
+  cancelEmbeddingMigration,
+  cutOverEmbeddingMigration,
+  settleInterruptedEmbeddingMigration,
+  listEmbeddingMigrationPods,
+  readActiveCentralEmbedding,
+  readEmbeddingMigrationTarget,
+  reembedPodIntoShadow,
+  reopenChangedPods,
+  startEmbeddingMigration,
+  type ReembedPodIntoShadowOptions,
+} from "./embedding-migration.js";
+import { deterministicVector } from "./indexing/_support.js";
+import { runIndexingJob } from "./indexing/orchestrator.js";
+import { createDefaultParserRegistry } from "./parsers/index.js";
+import { addSourceToCapsule } from "./source-lifecycle.js";
+import type { KnowledgeStore } from "./store.js";
+
+const TARGET: EmbeddingModelIdentity = {
+  provider: "openai-compatible:litellm.local",
+  modelId: "qwen3-embedding-8b",
+  vectorDimensions: 16,
+  vectorMetric: "cosine",
+  normalization: "l2",
+  instructionVersion: "keiko-embedding-input-v1",
+};
+
+const POD_A = "cap-a" as KnowledgeCapsuleId;
+const POD_B = "cap-b" as KnowledgeCapsuleId;
+
+function isProbe(input: string): boolean {
+  return input === "ping" || input.startsWith("Keiko embedding space probe:");
+}
+
+function adapterFor(
+  identity: EmbeddingModelIdentity,
+  fail: (inputs: readonly string[]) => OpenAIEmbeddingBatchOutcome | undefined = () => undefined,
+): OpenAIEmbeddingAdapter {
+  const answer = (input: string): { readonly vector: Float32Array; readonly modelId: string } => ({
+    vector: deterministicVector(input, identity.vectorDimensions),
+    modelId: identity.modelId,
+  });
+  return {
+    endpoint: "https://example.test/v1",
+    apiKey: ["sk-", "test"].join(""),
+    request: (req): Promise<OpenAIEmbeddingOutcome> =>
+      Promise.resolve({ ok: true, value: answer(req.input) }),
+    requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+      const failed = req.inputs.every(isProbe) ? undefined : fail(req.inputs);
+      return Promise.resolve(failed ?? { ok: true, value: req.inputs.map(answer) });
+    },
+  };
+}
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+async function indexPod(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  files: Readonly<Record<string, string>>,
+): Promise<void> {
+  const root = `/srv/${String(capsuleId)}`;
+  createCapsule(
+    store,
+    sampleCapsuleInput({
+      id: capsuleId,
+      embeddingModelIdentity: DEFAULT_EMBEDDING,
+      modelUsePolicy: standardPodModelUsePolicy(),
+    }),
+  );
+  addSourceToCapsule(store, capsuleId, {
+    id: `src-${String(capsuleId)}` as KnowledgeSourceId,
+    displayName: String(capsuleId),
+    tags: [],
+    scope: folderScope(root, { recursive: true }),
+  });
+  const stream = runIndexingJob({
+    capsuleId,
+    parserRegistry: createDefaultParserRegistry(),
+    workspaceFs: memoryFs(
+      root,
+      Object.entries(files).map(([relativePath, content]) => ({ relativePath, content })),
+    ),
+    embeddingAdapter: adapterFor(DEFAULT_EMBEDDING),
+    store,
+    embedRetry: { maxRetries: 0, baseDelayMs: 0, sleep: () => Promise.resolve() },
+  });
+  for await (const event of stream) {
+    if (event.kind === "job-failed") throw new Error("fixture indexing failed");
+  }
+}
+
+async function twoPodStore(): Promise<KnowledgeStore> {
+  const { store, cleanup } = freshStore();
+  cleanups.push(cleanup);
+  await indexPod(store, POD_A, { "a1.txt": "Alpha refund policy.", "a2.txt": "Alpha notice." });
+  await indexPod(store, POD_B, { "b1.txt": "Beta termination period." });
+  return store;
+}
+
+async function twoPodStoreWithMigration(): Promise<KnowledgeStore> {
+  const store = await twoPodStore();
+  startEmbeddingMigration(store, TARGET, [
+    { capsuleId: POD_A, choice: "reindex" },
+    { capsuleId: POD_B, choice: "leave" },
+  ]);
+  await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+  return store;
+}
+
+function dropOneShadowRowOf(store: KnowledgeStore): void {
+  store._internal.db
+    .prepare("DELETE FROM vectors_shadow WHERE rowid = (SELECT MIN(rowid) FROM vectors_shadow)")
+    .run();
+}
+
+function options(
+  adapter: OpenAIEmbeddingAdapter,
+  extra: Partial<ReembedPodIntoShadowOptions> = {},
+): ReembedPodIntoShadowOptions {
+  let id = 0;
+  return {
+    adapter,
+    batchSize: 64,
+    concurrency: 1,
+    now: () => 1_700_000_000_000,
+    idSource: () => `shadow-${String((id += 1))}`,
+    ...extra,
+  };
+}
+
+function count(store: KnowledgeStore, sql: string, capsuleId: KnowledgeCapsuleId): number {
+  return (store._internal.db.prepare(sql).get({ c: String(capsuleId) }) as { readonly n: number })
+    .n;
+}
+
+const LIVE_OF_MODEL =
+  "SELECT COUNT(*) AS n FROM vectors WHERE capsule_id = :c AND embedding_model_id = '" +
+  TARGET.modelId +
+  "'";
+const LIVE = "SELECT COUNT(*) AS n FROM vectors WHERE capsule_id = :c";
+const SHADOW = "SELECT COUNT(*) AS n FROM vectors_shadow WHERE capsule_id = :c";
+const CHUNKS = "SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c";
+
+describe("central embedding-model migration (#4821)", () => {
+  it("adopts the model the existing pods use, never a newly configured one, and keeps it", async () => {
+    const store = await twoPodStore();
+    expect(readActiveCentralEmbedding(store)).toBeUndefined();
+    const podModel = { modelId: DEFAULT_EMBEDDING.modelId, provider: DEFAULT_EMBEDDING.provider };
+    expect(adoptActiveCentralEmbedding(store, { modelId: "m-new", provider: "p-new" })).toEqual(
+      podModel,
+    );
+    expect(adoptActiveCentralEmbedding(store, { modelId: "m-2", provider: "p-2" })).toEqual(
+      podModel,
+    );
+  });
+
+  it("follows the configured model in a store without pods, so no empty change is ever needed", () => {
+    const { store, cleanup } = freshStore();
+    cleanups.push(cleanup);
+    const configured = { modelId: "m-1", provider: "p-1" };
+    expect(adoptActiveCentralEmbedding(store, configured)).toEqual(configured);
+    const changed = { modelId: "m-2", provider: "p-2" };
+    expect(adoptActiveCentralEmbedding(store, changed)).toEqual(changed);
+    expect(readActiveCentralEmbedding(store)).toEqual(changed);
+  });
+
+  it("embeds into the shadow table while the old vectors keep answering, then cuts over at once", async () => {
+    const store = await twoPodStore();
+    adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
+    const liveBefore = count(store, LIVE, POD_A);
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "reindex" },
+    ]);
+
+    const podA = await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(podA).toMatchObject({ state: "ready", embeddedCount: count(store, CHUNKS, POD_A) });
+    expect(count(store, LIVE, POD_A)).toBe(liveBefore);
+    expect(count(store, LIVE_OF_MODEL, POD_A)).toBe(0);
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+
+    await reembedPodIntoShadow(store, POD_B, options(adapterFor(TARGET)));
+    const cutover = cutOverEmbeddingMigration(store);
+
+    expect(cutover).toEqual({
+      ok: true,
+      active: { modelId: TARGET.modelId, provider: TARGET.provider },
+      movedPodCount: 2,
+      leftPodCount: 0,
+    });
+    for (const pod of [POD_A, POD_B]) {
+      expect(count(store, LIVE_OF_MODEL, pod)).toBe(count(store, CHUNKS, pod));
+      expect(count(store, LIVE, pod)).toBe(count(store, CHUNKS, pod));
+      expect(count(store, SHADOW, pod)).toBe(0);
+      expect(getCapsule(store, pod)?.embeddingModelIdentity.modelId).toBe(TARGET.modelId);
+    }
+    expect(readActiveCentralEmbedding(store)?.modelId).toBe(TARGET.modelId);
+    expect(readEmbeddingMigrationTarget(store)).toBeUndefined();
+    expect(listEmbeddingMigrationPods(store)).toEqual([]);
+  });
+
+  it("leaves a pod the person chose to keep on its old vectors and identity", async () => {
+    const store = await twoPodStore();
+    const liveB = count(store, LIVE, POD_B);
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, leftPodCount: 1 });
+    expect(count(store, LIVE, POD_B)).toBe(liveB);
+    expect(getCapsule(store, POD_B)?.embeddingModelIdentity.modelId).toBe(
+      DEFAULT_EMBEDDING.modelId,
+    );
+  });
+
+  it("refuses a cutover without a migration or while a pod has no choice", async () => {
+    const store = await twoPodStore();
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "no-migration" });
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "leave" }]);
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "undecided-pods" });
+  });
+
+  it("marks a pod failed when the target model refuses its text and keeps the old model active", async () => {
+    const store = await twoPodStore();
+    adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    const refusing = adapterFor(TARGET, () => ({ ok: false, kind: "unsupported-model" }));
+
+    const pod = await reembedPodIntoShadow(store, POD_A, options(refusing));
+
+    expect(pod?.state).toBe("failed");
+    expect(pod?.errorCode).toBeDefined();
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+    expect(readActiveCentralEmbedding(store)?.modelId).toBe(DEFAULT_EMBEDDING.modelId);
+  });
+
+  it("refuses a cutover when a ready pod changed after its shadow re-embed", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    store._internal.db
+      .prepare("DELETE FROM vectors_shadow WHERE rowid = (SELECT MIN(rowid) FROM vectors_shadow)")
+      .run();
+
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+  });
+
+  it("reopens a pod that changed after its re-embed, and fails it on the last round", async () => {
+    const store = await twoPodStoreWithMigration();
+    dropOneShadowRowOf(store);
+
+    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(listEmbeddingMigrationPods(store)[0]).toMatchObject({ state: "pending" });
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(reopenChangedPods(store, { finalRound: false })).toBe(0);
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+
+    const again = await twoPodStoreWithMigration();
+    dropOneShadowRowOf(again);
+    expect(reopenChangedPods(again, { finalRound: true })).toBe(1);
+    expect(listEmbeddingMigrationPods(again)[0]).toMatchObject({
+      state: "failed",
+      errorCode: "changed-during-migration",
+    });
+  });
+
+  it("returns no pod and no error when the pod is deleted during its re-embed", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "reindex" },
+    ]);
+    const deletingAdapter = adapterFor(TARGET, () => {
+      deleteCapsule(store, POD_A);
+      return undefined;
+    });
+
+    await expect(reembedPodIntoShadow(store, POD_A, options(deletingAdapter))).resolves.toBe(
+      undefined,
+    );
+    await expect(
+      reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET))),
+    ).resolves.toBeUndefined();
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+    const podB = await reembedPodIntoShadow(store, POD_B, options(adapterFor(TARGET)));
+    expect(podB).toMatchObject({ state: "ready" });
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+  });
+
+  it("leaves a cancelled re-embed pending and drops all shadow work on cancel", async () => {
+    const store = await twoPodStore();
+    adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    const controller = new AbortController();
+    controller.abort();
+
+    const pod = await reembedPodIntoShadow(
+      store,
+      POD_A,
+      options(adapterFor(TARGET), { signal: controller.signal }),
+    );
+    expect(pod).toMatchObject({ state: "pending", errorCode: "cancelled" });
+
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(count(store, SHADOW, POD_A)).toBeGreaterThan(0);
+    expect(cancelEmbeddingMigration(store).droppedShadowRowCount).toBe(count(store, CHUNKS, POD_A));
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+    expect(readEmbeddingMigrationTarget(store)).toBeUndefined();
+    expect(readActiveCentralEmbedding(store)?.modelId).toBe(DEFAULT_EMBEDDING.modelId);
+  });
+
+  it("removes a deleted pod's shadow vectors and migration record with it", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "reindex" },
+    ]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+
+    deleteCapsule(store, POD_A);
+
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+    expect(listEmbeddingMigrationPods(store).map((pod) => pod.capsuleId)).toEqual([POD_B]);
+  });
+
+  it("enrols a pod created during a migration so the cutover never waits for it", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    const late = "cap-late" as KnowledgeCapsuleId;
+    await indexPod(store, late, { "late.txt": "Gamma notice period." });
+
+    expect(listEmbeddingMigrationPods(store).find((pod) => pod.capsuleId === late)).toMatchObject({
+      choice: "reindex",
+      state: "pending",
+    });
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+    await reembedPodIntoShadow(store, late, options(adapterFor(TARGET)));
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 2 });
+    expect(getCapsule(store, late)?.embeddingModelIdentity.modelId).toBe(TARGET.modelId);
+  });
+
+  it("enrols nothing when no migration runs", async () => {
+    const store = await twoPodStore();
+    expect(listEmbeddingMigrationPods(store)).toEqual([]);
+  });
+
+  it("re-embeds every chosen pod again on a retry, so no stale shadow can reach the cutover", async () => {
+    const store = await twoPodStore();
+    adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
+    const both = [
+      { capsuleId: POD_A, choice: "reindex" as const },
+      { capsuleId: POD_B, choice: "reindex" as const },
+    ];
+    startEmbeddingMigration(store, TARGET, both);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    const refusing = adapterFor(TARGET, () => ({ ok: false, kind: "unsupported-model" }));
+    await reembedPodIntoShadow(store, POD_B, options(refusing));
+
+    startEmbeddingMigration(store, TARGET, both);
+
+    for (const pod of listEmbeddingMigrationPods(store)) {
+      expect(pod).toMatchObject({ state: "pending", embeddedCount: 0 });
+    }
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+  });
+
+  it("re-indexes a pod left behind by an earlier change onto the active model", async () => {
+    const store = await twoPodStore();
+    adoptActiveCentralEmbedding(store, DEFAULT_EMBEDDING);
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, leftPodCount: 1 });
+
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "leave" },
+      { capsuleId: POD_B, choice: "reindex" },
+    ]);
+    await reembedPodIntoShadow(store, POD_B, options(adapterFor(TARGET)));
+
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 1 });
+    expect(getCapsule(store, POD_B)?.embeddingModelIdentity.modelId).toBe(TARGET.modelId);
+    expect(count(store, LIVE_OF_MODEL, POD_A)).toBe(count(store, CHUNKS, POD_A));
+    expect(readActiveCentralEmbedding(store)?.modelId).toBe(TARGET.modelId);
+  });
+
+  // Audit of #4821: an indexing job that read a pod before the cutover could still write vectors of
+  // the old model into it afterwards, mixing two embedding spaces in one pod.
+  it("refuses a live vector of any model but its pod's, also right after a cutover", async () => {
+    const store = await twoPodStoreWithMigration();
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
+    const db = store._internal.db;
+    const copyAsOldModel = (): void => {
+      db.prepare(
+        [
+          "INSERT INTO vectors (id, capsule_id, source_id, document_id, chunk_id, embedding,",
+          "  embedding_model_provider, embedding_model_id, vector_dimensions, vector_metric,",
+          "  storage_reference, created_at)",
+          "SELECT id || '-old', capsule_id, source_id, document_id, chunk_id, embedding,",
+          "  :provider, :model, :dimensions, vector_metric, storage_reference, created_at",
+          "FROM vectors WHERE capsule_id = :c LIMIT 1",
+        ].join(" "),
+      ).run({
+        c: String(POD_A),
+        provider: DEFAULT_EMBEDDING.provider,
+        model: DEFAULT_EMBEDDING.modelId,
+        dimensions: DEFAULT_EMBEDDING.vectorDimensions,
+      });
+    };
+    expect(copyAsOldModel).toThrow(/identity differs from its pod/u);
+    expect(() =>
+      db
+        .prepare("UPDATE vectors SET embedding_model_id = :m WHERE capsule_id = :c")
+        .run({ m: DEFAULT_EMBEDDING.modelId, c: String(POD_A) }),
+    ).toThrow(/identity differs from its pod/u);
+    // The pod left on its old model keeps accepting its own model's vectors.
+    expect(count(store, LIVE, POD_B)).toBeGreaterThan(0);
+    expect(count(store, LIVE_OF_MODEL, POD_A)).toBe(count(store, CHUNKS, POD_A));
+  });
+
+  // Audit of #4821: pods of a change whose run is gone were left re-indexing with nothing to
+  // finish them.
+  it("settles the open pods of a change whose run is gone as interrupted", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+
+    expect(settleInterruptedEmbeddingMigration(store)).toBe(1);
+    expect(listEmbeddingMigrationPods(store)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ capsuleId: POD_A, state: "failed", errorCode: "interrupted" }),
+      ]),
+    );
+    expect(settleInterruptedEmbeddingMigration(store)).toBe(0);
+  });
+
+  it("discards earlier shadow work when the target model changes again", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    const other = { ...TARGET, modelId: "other-embedding" };
+
+    startEmbeddingMigration(store, other, [{ capsuleId: POD_B, choice: "reindex" }]);
+
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+    expect(listEmbeddingMigrationPods(store).map((pod) => pod.capsuleId)).toEqual([POD_B]);
+    expect(readEmbeddingMigrationTarget(store)?.identity.modelId).toBe("other-embedding");
+  });
+});

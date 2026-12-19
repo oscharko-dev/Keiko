@@ -373,6 +373,11 @@ import {
   handleUpdateLocalKnowledgeCapsule,
 } from "./local-knowledge-handlers.js";
 import {
+  handleCancelEmbeddingMigration,
+  handleGetEmbeddingMigration,
+  handleStartEmbeddingMigration,
+} from "./local-knowledge-embedding-migration.js";
+import {
   handleGetHtmlManualPodJob,
   handleRefreshHtmlManualPod,
 } from "./manual/manual-pod-routes.js";
@@ -1459,6 +1464,22 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "POST",
     pattern: "/api/local-knowledge/capsules/:capsuleId/reindex",
     handler: handleReindexLocalKnowledgeCapsule,
+  },
+  // #4821: changing the ONE central embedding model of all Knowledge Pods.
+  {
+    method: "GET",
+    pattern: "/api/local-knowledge/embedding-migration",
+    handler: handleGetEmbeddingMigration,
+  },
+  {
+    method: "POST",
+    pattern: "/api/local-knowledge/embedding-migration",
+    handler: handleStartEmbeddingMigration,
+  },
+  {
+    method: "POST",
+    pattern: "/api/local-knowledge/embedding-migration/cancel",
+    handler: handleCancelEmbeddingMigration,
   },
   // Retained HTML manual refresh and job status for existing pods.
   {

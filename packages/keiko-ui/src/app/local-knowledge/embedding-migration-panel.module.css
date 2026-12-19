@@ -1,0 +1,157 @@
+/* #4821 — the central embedding-model change in the Knowledge Pods hub. Component-scoped, tokens
+   only (docs/design-system/design-agent.md); state is always given in words, never colour alone. */
+
+.cmpMigrationBanner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--feedback-warning);
+  border-radius: var(--radius-surface);
+  background: var(--feedback-warning-surface);
+  color: var(--text-primary);
+}
+
+.cmpMigrationBanner[data-tone="danger"] {
+  border-color: var(--feedback-danger);
+  background: var(--feedback-danger-surface);
+}
+
+.cmpMigrationTitle {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.cmpMigrationText {
+  margin: 0;
+  font-size: var(--text-body-sm);
+  color: var(--text-primary);
+}
+
+.cmpMigrationActions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.cmpMigrationPods {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpMigrationPod {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--border-subtle);
+  font-size: var(--text-caption);
+}
+
+.cmpMigrationPod[data-tone="ok"] {
+  border-left-color: var(--feedback-success);
+}
+
+.cmpMigrationPod[data-tone="warn"] {
+  border-left-color: var(--feedback-warning);
+}
+
+.cmpMigrationPod[data-tone="danger"] {
+  border-left-color: var(--feedback-danger);
+}
+
+.cmpMigrationPodName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cmpMigrationPodState {
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+/* Wider than the default dialog so three choices fit on one line per pod. The double class
+   outranks the shared .mc-dialog width without !important. */
+.cmpMigrationDialog.cmpMigrationDialog {
+  width: min(640px, calc(100vw - 32px));
+}
+
+.cmpMigrationNote {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.cmpMigrationPodChoices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.cmpMigrationChoice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.cmpMigrationChoiceLegend {
+  padding: 0 var(--space-1);
+  font-size: var(--text-body-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cmpMigrationChoiceOption input,
+.cmpMigrationDelete input {
+  accent-color: var(--accent);
+}
+
+.cmpMigrationChoiceOption {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  padding-right: var(--space-1);
+  font-size: var(--text-body-sm);
+  cursor: pointer;
+}
+
+.cmpMigrationDelete {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--feedback-danger);
+  border-radius: var(--radius-control);
+  background: var(--feedback-danger-surface);
+}
+
+.cmpMigrationDeleteWarning,
+.cmpMigrationError {
+  margin: 0;
+  font-size: var(--text-body-sm);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .cmpMigrationBanner,
+  .cmpMigrationDelete,
+  .cmpMigrationChoice,
+  .cmpMigrationPod {
+    border-color: CanvasText;
+  }
+}

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8187eb55ab4a0c0ce81e78d369d53580b8cf4b6567a44837eabfefc0b657a093"
+    "catalogDigest": "91e5fb3b0b9a74e7410c28ce43b37587646f1d983a524b2be5f421a29b00b794"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 838,
-    "proofCount": 864,
-    "resolvedProofCount": 864,
-    "failureClassCount": 449,
+    "operationCount": 844,
+    "proofCount": 870,
+    "resolvedProofCount": 870,
+    "failureClassCount": 450,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -652,6 +652,12 @@
       "operations": [
         "consolidation.log.sink-failed",
         "consolidation.summary.fallback",
+        "embedding-migration.cancelled",
+        "embedding-migration.cut-over",
+        "embedding-migration.pod-settled",
+        "embedding-migration.refused",
+        "embedding-migration.run-failed",
+        "embedding-migration.started",
         "embedding.batch.budgeting-failed",
         "embedding.batch.cancelled",
         "embedding.batch.completed",
@@ -1331,6 +1337,7 @@
     "http-request-body": ["bff.crash"],
     "indexing-cancellation": ["memory-knowledge.crash"],
     "indexing-detached-run": ["memory-knowledge.dependency-failure"],
+    "embedding-migration": ["memory-knowledge.crash"],
     "indexing-job-cancelled": ["memory-knowledge.dependency-failure"],
     "indexing-job-failed": ["memory-knowledge.dependency-failure"],
     "indexing-job-stall": ["memory-knowledge.dependency-failure"],
@@ -2492,6 +2499,24 @@
     ],
     "editor.workspace-watch.health-changed.transitions": [
       "packages/keiko-server/src/editor/watch/workspaceWatchService.test.ts"
+    ],
+    "embedding-migration.cancelled.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.cut-over.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.pod-settled.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.refused.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.run-failed.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.started.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
     ],
     "embedding.batch.array-unsupported.emitted-line": [
       "packages/keiko-model-gateway/src/openai-embedding-adapter.logging.test.ts"

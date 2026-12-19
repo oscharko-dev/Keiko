@@ -1582,6 +1582,50 @@ describe("runIndexingJob — embedding capability preflight", () => {
     }
   });
 
+  it("restores a failed forced re-embed onto another model without the old model's vectors", async () => {
+    await drain(runIndexingJob(buildOptions(fixture)));
+    expect(countVectorsForCapsule(fixture.store._internal.db, fixture.capsuleId)).toBeGreaterThan(
+      0,
+    );
+    // The full re-embed route rebinds the pod to the new model before it forces the run.
+    updateCapsuleEmbeddingModelIdentity(fixture.store, fixture.capsuleId, {
+      ...DEFAULT_EMBEDDING,
+      modelId: "replacement-embedding-model",
+    });
+
+    const adapter = scriptedAdapter({
+      responder: (req) => {
+        if (req.input.includes("Lorem")) return { ok: false, kind: "unsupported-model" };
+        return {
+          ok: true,
+          value: {
+            vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+            modelId: "replacement-embedding-model",
+          },
+        };
+      },
+    });
+    const events = await drain(
+      runIndexingJob(buildOptions(fixture, { embeddingAdapter: adapter, force: true })),
+    );
+
+    const terminal = events.at(-1);
+    if (terminal?.kind === "job-failed") {
+      expect(terminal.error.code).toBe("EMBEDDING_ADAPTER_FAILED");
+    }
+    expect(events.some((event) => event.kind === "document-failed")).toBe(true);
+    const db = fixture.store._internal.db;
+    const models = db
+      .prepare("SELECT DISTINCT embedding_model_id AS m FROM vectors WHERE capsule_id = :c")
+      .all({ c: String(fixture.capsuleId) })
+      .map((row) => row.m);
+    expect(models.filter((model) => model !== "replacement-embedding-model")).toEqual([]);
+    const chunks = db
+      .prepare("SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c")
+      .get({ c: String(fixture.capsuleId) }) as { readonly n: number };
+    expect(chunks.n).toBeGreaterThan(0);
+  });
+
   it("fails before discovery when the gateway reports different embedding dimensions", async () => {
     await drain(runIndexingJob(buildOptions(fixture)));
     const before = countVectorsForCapsule(fixture.store._internal.db, fixture.capsuleId);

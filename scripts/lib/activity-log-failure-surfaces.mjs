@@ -223,6 +223,11 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "local-knowledge-handlers", surface: "memory-knowledge" },
   {
     owner: "keiko-server",
+    emitterPrefix: "local-knowledge-embedding-migration",
+    surface: "memory-knowledge",
+  },
+  {
+    owner: "keiko-server",
     emitterPrefix: "memory-capture-decision-log",
     surface: "memory-knowledge",
   },

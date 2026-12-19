@@ -59,6 +59,27 @@ export {
   type CreateCapsuleInput,
 } from "./capsule-lifecycle.js";
 export {
+  adoptActiveCentralEmbedding,
+  cancelEmbeddingMigration,
+  cutOverEmbeddingMigration,
+  listEmbeddingMigrationPods,
+  readActiveCentralEmbedding,
+  readEmbeddingMigrationTarget,
+  reembedPodIntoShadow,
+  reopenChangedPods,
+  settleInterruptedEmbeddingMigration,
+  startEmbeddingMigration,
+  type CentralEmbeddingModelRef,
+  type EmbeddingMigrationChoice,
+  type EmbeddingMigrationCutover,
+  type EmbeddingMigrationPod,
+  type EmbeddingMigrationPodChoice,
+  type EmbeddingMigrationPodErrorCode,
+  type EmbeddingMigrationPodState,
+  type EmbeddingMigrationTarget,
+  type ReembedPodIntoShadowOptions,
+} from "./embedding-migration.js";
+export {
   addSourceToCapsule,
   listCapsuleSources,
   removeSourceFromCapsule,

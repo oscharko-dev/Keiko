@@ -1,0 +1,106 @@
+// Wire contract for changing the ONE central embedding model of all Knowledge Pods (#4821).
+//
+// The store answers with its ACTIVE central model; the configuration names the TARGET. When they
+// differ, a migration is needed: the person chooses for every pod to re-index it, delete it, or
+// leave it as it is. Re-indexed pods are embedded into a shadow index while the old one keeps
+// answering, and one cutover moves them all at once. A pod left as it is is refused afterwards
+// with "re-index required"; it is never queried with a model it was not indexed with.
+
+export const EMBEDDING_MIGRATION_POD_CHOICES = ["reindex", "delete", "leave"] as const;
+export type EmbeddingMigrationRequestChoice = (typeof EMBEDDING_MIGRATION_POD_CHOICES)[number];
+
+export type EmbeddingMigrationWirePodState = "pending" | "reindexing" | "ready" | "failed";
+
+export interface EmbeddingMigrationModel {
+  readonly modelId: string;
+}
+
+export interface EmbeddingMigrationPodStatus {
+  readonly capsuleId: string;
+  readonly displayName: string;
+  readonly documentCount: number;
+  readonly chunkCount: number;
+  // Present once the person made a choice for this pod in the running migration.
+  readonly choice?: "reindex" | "leave";
+  readonly state?: EmbeddingMigrationWirePodState;
+  readonly embeddedCount?: number;
+  readonly errorCode?: string;
+  // True when the pod holds an index built with a model other than the active one (it was left as
+  // it is in an earlier change): it refuses questions until it is re-indexed or deleted.
+  readonly reindexRequired?: boolean;
+}
+
+export interface EmbeddingMigrationStatusResponse {
+  // Absent when no embedding model is configured at all.
+  readonly active?: EmbeddingMigrationModel;
+  // False when the active model is no longer configured: no pod question can be embedded with it,
+  // so every pod indexed with it is refused until the migration moves it.
+  readonly activeConfigured: boolean;
+  readonly target?: EmbeddingMigrationModel;
+  // The configured target differs from the active model: the person must choose for every pod.
+  readonly needed: boolean;
+  readonly running: boolean;
+  readonly pods: readonly EmbeddingMigrationPodStatus[];
+}
+
+export interface EmbeddingMigrationPodRequest {
+  readonly capsuleId: string;
+  readonly choice: EmbeddingMigrationRequestChoice;
+}
+
+export interface EmbeddingMigrationStartRequest {
+  readonly pods: readonly EmbeddingMigrationPodRequest[];
+}
+
+export type EmbeddingMigrationStartValidation =
+  | { readonly ok: true; readonly value: EmbeddingMigrationStartRequest }
+  | { readonly ok: false; readonly errors: readonly string[] };
+
+const MAX_POD_CHOICES = 10_000;
+
+function isChoice(value: unknown): value is EmbeddingMigrationRequestChoice {
+  return (
+    typeof value === "string" &&
+    (EMBEDDING_MIGRATION_POD_CHOICES as readonly string[]).includes(value)
+  );
+}
+
+function validatePodRequest(value: unknown, index: number): EmbeddingMigrationPodRequest | string {
+  if (typeof value !== "object" || value === null)
+    return `pods[${String(index)}] must be an object`;
+  const record = value as Record<string, unknown>;
+  if (typeof record.capsuleId !== "string" || record.capsuleId.length === 0) {
+    return `pods[${String(index)}].capsuleId must be a non-empty string`;
+  }
+  if (!isChoice(record.choice)) {
+    return `pods[${String(index)}].choice must be one of ${EMBEDDING_MIGRATION_POD_CHOICES.join(", ")}`;
+  }
+  return { capsuleId: record.capsuleId, choice: record.choice };
+}
+
+export function validateEmbeddingMigrationStartRequest(
+  value: unknown,
+): EmbeddingMigrationStartValidation {
+  if (typeof value !== "object" || value === null) {
+    return { ok: false, errors: ["request must be an object"] };
+  }
+  const pods = (value as Record<string, unknown>).pods;
+  if (!Array.isArray(pods) || pods.length > MAX_POD_CHOICES) {
+    return { ok: false, errors: ["pods must be an array of at most 10000 choices"] };
+  }
+  const errors: string[] = [];
+  const parsed: EmbeddingMigrationPodRequest[] = [];
+  const seen = new Set<string>();
+  pods.forEach((entry: unknown, index) => {
+    const result = validatePodRequest(entry, index);
+    if (typeof result === "string") {
+      errors.push(result);
+    } else if (seen.has(result.capsuleId)) {
+      errors.push(`pods[${String(index)}].capsuleId is listed twice`);
+    } else {
+      seen.add(result.capsuleId);
+      parsed.push(result);
+    }
+  });
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { pods: parsed } };
+}

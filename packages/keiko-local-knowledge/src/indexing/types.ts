@@ -25,6 +25,7 @@ import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 
 import type { ChunkingOptions, LocalKnowledgeTokenizer } from "../chunking/index.js";
 import type { ContextualRetrievalOptions } from "./contextual-retrieval.js";
+import type { VectorTable } from "./vector-persist.js";
 import type { DiscoveryOptions } from "../discovery/index.js";
 import { KnowledgeStoreError } from "../errors.js";
 import type { ParserRegistry, ProgressiveExtractor } from "../parsers/index.js";
@@ -309,6 +310,9 @@ export interface EmbedBatchOptions {
   // Correlation identity stamped on every line the batcher writes. Absent → the lines are still
   // written, but unattributable; the orchestrator always supplies it.
   readonly logContext?: IndexingLogContext;
+  // Absent writes the live `vectors` table; a central embedding-model migration writes its target
+  // vectors into `vectors_shadow`, which retrieval never reads (#4821).
+  readonly vectorTable?: VectorTable;
 }
 
 export interface EmbedBatchResult {
