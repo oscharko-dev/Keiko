@@ -4,6 +4,7 @@
 // is spawned and no Windows host is required.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const spawnSyncMock = vi.fn();
