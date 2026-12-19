@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
     <style>
       /* Git-window showcase — scoped to this page only; every value reads a design token. */
       .gw-frame {
@@ -471,21 +472,14 @@
         color: var(--fg-muted);
         cursor: pointer;
       }
-      .gw-commit {
-        display: flex;
-        align-items: center;
+      .gw-commit,
+      .gw-cactions button {
         justify-content: center;
-        gap: 8px;
-        height: 40px;
-        border-radius: 9px;
-        border: 0;
-        background: var(--accent);
-        color: var(--ink-inverse);
-        font: 650 13px var(--font-ui);
-        cursor: pointer;
-      }
-      .gw-commit:hover {
-        background: var(--accent-bright);
+        min-block-size: var(--target-touch);
+        max-inline-size: 100%;
+        height: auto;
+        padding-block: var(--space-4);
+        white-space: normal;
       }
       .gw-flow {
         display: flex;
@@ -539,17 +533,16 @@
         font-size: 13px;
         font-weight: 500;
         color: var(--fg);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
         line-height: 1.3;
       }
       .gw-cmeta {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 7px;
         font-size: 11px;
-        color: var(--fg-faint);
+        color: var(--text-secondary);
       }
       .gw-cmeta .hash {
         font-family: var(--font-mono);
@@ -564,6 +557,11 @@
         padding: 1px 6px;
         border-radius: 999px;
         box-shadow: inset 0 0 0 1px var(--accent-line);
+      }
+
+      .gw-commitrow.sel :is(.gw-avatar, .gw-head-pill) {
+        background: var(--surface-inset);
+        color: var(--text-primary);
       }
 
       /* Right pane / diff */
@@ -737,6 +735,7 @@
       }
       .gw-hunk {
         display: block;
+        overflow-wrap: anywhere;
         width: 100%;
         padding: 5px 14px;
         font-size: 11.5px;
@@ -777,9 +776,11 @@
       .gw-code {
         flex: 1;
         min-width: 0;
+        margin: 0;
         padding: 2px 12px 2px 4px;
-        white-space: pre;
-        overflow: hidden;
+        font: inherit;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
       }
       .t-kw {
         color: var(--ed-syn-keyword);
@@ -840,65 +841,24 @@
       .gw-connect {
         flex: 1;
         min-height: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 40px;
+        display: grid;
+        justify-items: center;
+        align-items: safe center;
+        padding: clamp(var(--space-5), 4cqi, var(--space-9));
         overflow-y: auto;
       }
       .gw-connect-col {
-        width: 100%;
-        max-width: 520px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        text-align: center;
+        inline-size: min(100%, var(--measure-dialog));
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
       }
-      .gw-medallion {
-        display: grid;
-        place-items: center;
-        width: 72px;
-        height: 72px;
-        border-radius: 20px;
-        background: var(--inset);
-        color: var(--fg-dim);
-        box-shadow: inset 0 0 0 1px var(--line-soft);
+      .gw-connect .gw-cactions {
+        margin-top: var(--space-5);
       }
-      .gw-ctitle {
-        font-size: 19px;
-        font-weight: 600;
-        color: var(--fg);
-        margin-top: 20px;
-        letter-spacing: -0.01em;
-      }
-      .gw-csub {
-        font-size: 13.5px;
-        color: var(--fg-muted);
-        line-height: 1.6;
-        margin-top: 8px;
-        max-width: 400px;
-      }
-      .gw-cactions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-top: 22px;
-      }
-      .gw-primary {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 40px;
-        padding: 0 18px;
-        border-radius: 9px;
-        border: 0;
-        background: var(--accent);
-        color: var(--ink-inverse);
-        font: 650 13px var(--font-ui);
-        cursor: pointer;
-      }
-      .gw-primary:hover {
-        background: var(--accent-bright);
+      @container (max-width: 31rem) {
+        .gw-cactions {
+          flex-direction: column;
+        }
       }
       .gw-recent {
         width: 100%;
@@ -933,13 +893,12 @@
       .gw-recent-med {
         display: grid;
         place-items: center;
-        width: 34px;
-        height: 34px;
+        width: var(--control-height);
+        height: var(--control-height);
         flex: none;
-        border-radius: 9px;
-        background: var(--accent-dim);
-        color: var(--accent-text);
-        box-shadow: inset 0 0 0 1px var(--accent-line);
+        border-radius: var(--radius-control);
+        background: var(--surface-inset);
+        color: var(--text-secondary);
       }
       .gw-recent-name {
         font-size: 13.5px;
@@ -951,28 +910,6 @@
         font-size: 11px;
         color: var(--fg-faint);
       }
-      .gw-hint {
-        display: flex;
-        align-items: flex-start;
-        gap: 9px;
-        margin-top: 22px;
-        padding: 11px 13px;
-        border-radius: 11px;
-        background: var(--accent-dim);
-        box-shadow: inset 0 0 0 1px var(--accent-line);
-        text-align: left;
-      }
-      .gw-hint .spk {
-        display: inline-flex;
-        color: var(--accent-text);
-        margin-top: 1px;
-      }
-      .gw-hint .tx {
-        font-size: 12px;
-        color: var(--fg-muted);
-        line-height: 1.55;
-      }
-
       /* State switcher (preview affordance only) */
       .gw-states {
         margin: 0;
@@ -1111,7 +1048,9 @@
             <p>
               Changes and History share the window head, toolbar and two-column shell; only the left
               column and the right-pane header swap. Empty replaces the body with one centred
-              Connect panel and mutes the toolbar.
+              <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
+              visible when the actions stack. Use the same primary ink and surface pair for Commit
+              and Connect.
             </p>
           </div>
           <fieldset class="gw-states" aria-label="Preview state">
@@ -1380,7 +1319,7 @@
                         <span class="ico" data-licon="plus" data-size="13"></span>
                       </button>
                     </div>
-                    <button class="gw-commit">
+                    <button class="gw-commit c-btn c-btn--primary">
                       <span class="ico" data-licon="commit" data-size="16"></span>Commit to main
                     </button>
                     <div class="gw-flow">
@@ -1535,56 +1474,48 @@
                   <div class="gw-drow"><span class="gw-hunk">@@ -19,6 +19,7 @@ import {</span></div>
                   <div class="gw-drow">
                     <span class="gw-gut">19</span><span class="gw-gut new">19</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { Loading } <span class="t-kw">from</span>
-                      <span class="t-str">'../lib/loading'</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { Loading } <span class="t-kw">from</span> <span class="t-str">'../lib/loading'</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">20</span><span class="gw-gut new">20</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { getFileContents }
-                      <span class="t-kw">from</span>
-                      <span class="t-str">'./syntax-highlighting'</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { getFileContents } <span class="t-kw">from</span> <span class="t-str">'./syntax-highlighting'</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">21</span><span class="gw-gut new">21</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { getTextDiffWithBottomDummyHunk }
-                      <span class="t-kw">from</span>
-                      <span class="t-str">'./text-diff-expansion'</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { getTextDiffWithBottomDummyHunk } <span class="t-kw">from</span> <span class="t-str">'./text-diff-expansion'</span></pre>
                   </div>
                   <div class="gw-drow add">
                     <span class="gw-gut"></span><span class="gw-gut new">22</span
-                    ><span class="gw-sign">+</span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { textDiffEquals }
-                      <span class="t-kw">from</span>
-                      <span class="t-str">'./diff-helpers'</span></span
-                    >
+                    ><span class="gw-sign">+</span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { textDiffEquals } <span class="t-kw">from</span> <span class="t-str">'./diff-helpers'</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">22</span><span class="gw-gut new">23</span
-                    ><span class="gw-sign"></span><span class="gw-code"> </span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code"></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">23</span><span class="gw-gut new">24</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"><span class="t-cm">/**</span></span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code"><span class="t-cm">/**</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">24</span><span class="gw-gut new">25</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-cm">
-                        * The time (in milliseconds) we allow when loading a diff</span
-                      ></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-cm"> * The time (in milliseconds) we allow when loading a diff</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-hunk"
@@ -1594,51 +1525,48 @@
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">127</span><span class="gw-gut new">128</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code">
-                      prevDiff <span class="t-op">===</span> newDiff
-                      <span class="t-op">||</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    >  prevDiff <span class="t-op">===</span> newDiff <span class="t-op">||</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">128</span><span class="gw-gut new">129</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code">
-                      (<span class="t-fn">isTextDiff</span>(prevDiff)
-                      <span class="t-op">&&</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    >  (<span class="t-fn">isTextDiff</span>(prevDiff) <span class="t-op">&&</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">129</span><span class="gw-gut new">130</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code">
-                      <span class="t-fn">isTextDiff</span>(newDiff)
-                      <span class="t-op">&&</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    >    <span class="t-fn">isTextDiff</span>(newDiff) <span class="t-op">&&</span></pre>
                   </div>
                   <div class="gw-drow del">
                     <span class="gw-gut">130</span><span class="gw-gut new"></span
-                    ><span class="gw-sign">−</span
-                    ><span class="gw-code">
-                      prevDiff<span class="t-op">.</span><span class="t-pr">text</span>
-                      <span class="t-op">===</span> newDiff<span class="t-op">.</span
-                      ><span class="t-pr">text</span>)</span
-                    >
+                    ><span class="gw-sign">−</span>
+                    <pre
+                      class="gw-code"
+                    >    prevDiff<span class="t-op">.</span><span class="t-pr">text</span> <span class="t-op">===</span> newDiff<span class="t-op">.</span><span class="t-pr">text</span>)</pre>
                   </div>
                   <div class="gw-drow add">
                     <span class="gw-gut"></span><span class="gw-gut new">131</span
-                    ><span class="gw-sign">+</span
-                    ><span class="gw-code">
-                      <span class="t-fn">textDiffEquals</span>(prevDiff, newDiff))</span
-                    >
+                    ><span class="gw-sign">+</span>
+                    <pre
+                      class="gw-code"
+                    >    <span class="t-fn">textDiffEquals</span>(prevDiff, newDiff))</pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">131</span><span class="gw-gut new">132</span
-                    ><span class="gw-sign"></span><span class="gw-code"> )</span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code">)</pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">132</span><span class="gw-gut new">133</span
-                    ><span class="gw-sign"></span><span class="gw-code"> }</span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code">}</pre>
                   </div>
                 </div>
               </div>
@@ -1647,23 +1575,26 @@
             <!-- body: empty / connect -->
             <div class="gw-connect" data-when="empty">
               <div class="gw-connect-col">
-                <div class="gw-medallion">
-                  <span class="ico" data-licon="branch" data-size="28"></span>
-                </div>
-                <div class="gw-ctitle">No repository connected</div>
-                <div class="gw-csub">
-                  Connect a folder or repository to review changes, stage commits, and open pull
-                  requests — all in one window.
-                </div>
-                <div class="gw-cactions">
-                  <button class="gw-primary">
-                    <span class="ico" data-licon="folder" data-size="16"></span>Connect repository
-                  </button>
-                  <button class="gw-btn">
-                    <span class="lead"
-                      ><span class="ico" data-licon="link" data-size="15"></span></span
-                    >Clone from URL
-                  </button>
+                <div class="gw-hint c-msg c-msg--hint c-msg--compact">
+                  <span class="c-msg-ico" aria-hidden="true">
+                    <span class="ico" data-licon="folder" data-size="16"></span>
+                  </span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt">Connect a repository to review changes</div>
+                    <div class="c-msg-tx">
+                      Choose a local folder, clone from a URL or reopen a recent repository to stage
+                      changes and draft commits.
+                    </div>
+                    <div class="gw-cactions c-msg-act">
+                      <button class="gw-primary c-btn c-btn--primary">
+                        <span class="ico" data-licon="folder" data-size="16"></span>Connect
+                        repository
+                      </button>
+                      <button class="gw-btn c-btn">
+                        <span class="ico" data-licon="link" data-size="15"></span>Clone from URL
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 <div class="gw-recent">
                   <div class="gw-recent-lbl">Recent</div>
@@ -1681,15 +1612,6 @@
                       ><span class="ico" data-licon="chevronR" data-size="15"></span
                     ></span>
                   </button>
-                </div>
-                <div class="gw-hint">
-                  <span class="spk"
-                    ><span class="ico" data-licon="spark" data-size="14"></span
-                  ></span>
-                  <span class="tx"
-                    >Once a repository is connected, Keiko can summarize your working changes and
-                    draft commit messages for you.</span
-                  >
                 </div>
               </div>
             </div>
@@ -1813,7 +1735,9 @@
               <code style="font-family: var(--font-mono); color: var(--accent-text)"
                 >--ed-syn-*</code
               >
-              tokens.
+              tokens. Wrap long lines within the code column. Keep the sign and both line numbers
+              beside the first line. Never clip a path or hide the end of a change. Focus the named
+              diff region for keyboard scrolling.
             </p>
           </div>
         </div>
@@ -1831,40 +1755,22 @@
             el.classList.toggle("gw-hide", !ok);
           });
         }
+        var switches = document.querySelectorAll(".gw-states button, .gw-tab");
+        function viewOf(button) {
+          return button.dataset.go || button.dataset.tab;
+        }
         function setTab(tab) {
           win.dataset.state = tab;
-          win.querySelectorAll(".gw-tab").forEach(function (t) {
-            t.classList.toggle("on", t.dataset.tab === tab);
+          switches.forEach(function (button) {
+            var active = viewOf(button) === tab;
+            button.classList.toggle("on", active);
+            button.setAttribute("aria-pressed", String(active));
           });
           applyWhen();
         }
-        // top state switcher (preview affordance only — not a product interaction)
-        document.querySelectorAll(".gw-states button").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            var go = btn.dataset.go;
-            document.querySelectorAll(".gw-states button").forEach(function (b) {
-              var on = b === btn;
-              b.classList.toggle("on", on);
-              b.setAttribute("aria-pressed", on ? "true" : "false");
-            });
-            if (go === "empty") {
-              win.dataset.state = "empty";
-              applyWhen();
-            } else {
-              setTab(go);
-            }
-          });
-        });
-        // in-window tabs
-        win.querySelectorAll(".gw-tab").forEach(function (t) {
-          t.addEventListener("click", function () {
-            var tab = t.dataset.tab;
-            setTab(tab);
-            document.querySelectorAll(".gw-states button").forEach(function (b) {
-              var on = b.dataset.go === tab;
-              b.classList.toggle("on", on);
-              b.setAttribute("aria-pressed", on ? "true" : "false");
-            });
+        switches.forEach(function (button) {
+          button.addEventListener("click", function () {
+            setTab(viewOf(button));
           });
         });
         // dismiss the explain card (preview)

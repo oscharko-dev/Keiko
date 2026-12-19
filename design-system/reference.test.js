@@ -115,8 +115,7 @@ async function visit(browser, name, theme) {
 }
 
 /** @param {import("@playwright/test").Page} page */
-async function accessibility(page) {
-  await page.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+async function checkContrastAndSemantics(page) {
   const failures = await page.evaluate(async () => {
     const results = await window.axe.run({
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
@@ -124,6 +123,12 @@ async function accessibility(page) {
     return results.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]);
   });
   assert.deepEqual(failures, []);
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function accessibility(page) {
+  await page.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+  await checkContrastAndSemantics(page);
   await page.setViewportSize({ width: 320, height: 800 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 }
@@ -177,7 +182,7 @@ async function compareComposer(page) {
 /** @param {import("@playwright/test").Page} page */
 async function exerciseComposer(page) {
   await compareComposer(page);
-  await primaryHover(page);
+  await primaryHover(page, ".c-composer-send");
   const boxes = page.locator(".c-composer");
   for (const box of await boxes.all()) {
     const input = box.locator("textarea");
@@ -282,7 +287,7 @@ async function badgeLevels(page) {
 
 /** @param {import("@playwright/test").Page} page */
 async function exerciseControls(page) {
-  await primaryHover(page);
+  await primaryHover(page, "#sample-save");
   await page.locator("#density").check();
   await page.locator("#sample-save").click();
   assert.equal(await page.locator("#sample-name").getAttribute("aria-invalid"), "true");
@@ -601,43 +606,42 @@ async function recoveryContent(page, state) {
   }
 }
 
-/** @param {import("@playwright/test").Page} page */
-async function primaryHover(page) {
+/** @param {import("@playwright/test").Page} page
+ * @param {string} name */
+async function primaryHover(page, name) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.addScriptTag({ path: here + "/a11y-measure.js" });
-  for (const name of ["#sample-save", ".c-composer-send"]) {
-    const button = page.locator(name).first();
-    if (!(await button.count())) continue;
-    if (name === ".c-composer-send") await page.locator("#chat").fill("Test hover");
-    const atomic = () =>
-      button.evaluate((el) => {
-        const style = getComputedStyle(el);
-        return (
-          style.transitionDuration === "0s" ||
-          !/(?:all|background|(?:^|, )color)/u.test(style.transitionProperty)
-        );
-      });
-    assert.ok(await atomic(), name + " leaves hover without mixing the two colour pairs");
-    await button.hover();
-    assert.ok(await atomic(), name + " enters hover without mixing the two colour pairs");
-    for (const high of [false, true]) {
-      const pass = await button.evaluate((el, hc) => {
-        const root = document.documentElement;
-        if (hc) root.dataset.hc = "more";
-        else delete root.dataset.hc;
-        const style = getComputedStyle(el);
-        return (
-          el.matches(":hover:enabled") &&
-          window.KeikoA11y.measure({ fg: style.color, bg: style.backgroundColor, min: 4.5 }).pass
-        );
-      }, high);
-      assert.ok(pass, name);
-    }
-    await page.evaluate(() => {
-      delete document.documentElement.dataset.hc;
+  if (!(await page.evaluate(() => Boolean(window.KeikoA11y))))
+    await page.addScriptTag({ path: here + "/a11y-measure.js" });
+  const button = page.locator(name).first();
+  if (name === ".c-composer-send") await page.locator("#chat").fill("Test hover");
+  const atomic = () =>
+    button.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return (
+        style.transitionDuration === "0s" ||
+        !/(?:all|background|(?:^|, )color)/u.test(style.transitionProperty)
+      );
     });
-    await page.mouse.move(1, 1);
+  assert.ok(await atomic(), name + " leaves hover without mixing the two colour pairs");
+  await button.hover();
+  assert.ok(await atomic(), name + " enters hover without mixing the two colour pairs");
+  for (const high of [false, true]) {
+    const pass = await button.evaluate((el, hc) => {
+      const root = document.documentElement;
+      if (hc) root.dataset.hc = "more";
+      else delete root.dataset.hc;
+      const style = getComputedStyle(el);
+      return (
+        el.matches(":hover:enabled") &&
+        window.KeikoA11y.measure({ fg: style.color, bg: style.backgroundColor, min: 4.5 }).pass
+      );
+    }, high);
+    assert.ok(pass, name);
   }
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.hc;
+  });
+  await page.mouse.move(1, 1);
   await page.emulateMedia({ reducedMotion: "reduce" });
 }
 
@@ -726,6 +730,12 @@ async function translatedStatus(page) {
 /** @param {import("@playwright/test").Page} page
  * @param {string} name */
 async function exercisePage(page, name) {
+  if (name === "git-window") {
+    await primaryHover(page, ".gw-commit");
+    await page.locator('[data-go="empty"]').click();
+    await primaryHover(page, ".gw-primary");
+    await page.locator('[data-go="changes"]').click();
+  }
   if (name === "coding-workbench") await workbenchLevels(page);
   if (name === "workspace") await exerciseComposer(page);
   if (name === "messages") await translatedStatus(page);
@@ -830,16 +840,89 @@ async function exerciseInputExamples(page) {
   assert.match(await page.locator("#file-result").innerText(), /Selected notes.txt/u);
 }
 
+/** @param {import("@playwright/test").Locator} items */
+async function checkTextBounds(items) {
+  const clipped = await items.evaluateAll((elements) =>
+    elements.flatMap((el) => {
+      const box = el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const outside = Array.from(range.getClientRects()).some(
+        (rect) =>
+          rect.left < box.left - 1 ||
+          rect.right > box.right + 1 ||
+          rect.top < box.top - 1 ||
+          rect.bottom > box.bottom + 1,
+      );
+      return outside || el.scrollWidth > el.clientWidth ? [el.textContent.trim()] : [];
+    }),
+  );
+  assert.deepEqual(clipped, []);
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function gitSetup(page) {
+  const actions = page.locator(".gw-cactions button");
+  assert.equal(await actions.count(), 2);
+  await checkTextBounds(actions);
+  const neutral = await page.locator(".gw-hint").evaluate((el) => {
+    const actual = getComputedStyle(el);
+    const sample = document.createElement("div");
+    sample.style.backgroundColor = "var(--message-surface)";
+    sample.style.border = "1px solid var(--message-border)";
+    el.append(sample);
+    const expected = getComputedStyle(sample);
+    const matches =
+      actual.backgroundColor === expected.backgroundColor &&
+      actual.border === expected.border &&
+      actual.boxShadow === "none" &&
+      el.querySelector('[data-licon="folder"]') !== null;
+    sample.remove();
+    return matches;
+  });
+  assert.ok(neutral, "Git setup uses the shared neutral hint");
+}
+
 /** @param {import("@playwright/test").Page} page */
 async function gitLayout(page) {
-  for (const width of [320, 768, 901, 1024, 1280]) {
+  for (const width of [320, 340, 480, 768, 901, 1024, 1280]) {
     await page.setViewportSize({ width, height: 700 });
     for (const mode of ["changes", "history", "empty"]) {
-      await page.locator('[data-go="' + mode + '"]').click();
+      if (mode === "history") await page.locator('[data-tab="history"]').press("Enter");
+      else await page.locator('[data-go="' + mode + '"]').click();
+      assert.equal(
+        await page.locator("[data-go][aria-pressed=true]").getAttribute("data-go"),
+        mode,
+      );
       assert.ok(await page.locator("#gwWin").evaluate((el) => el.scrollWidth <= el.clientWidth));
-      if (mode === "empty") continue;
+      if (width === 320 && mode !== "changes") await checkContrastAndSemantics(page);
+      if (mode === "history") await checkTextBounds(page.locator(".gw-cmsg, .gw-cmeta"));
+      if (mode === "empty") {
+        await gitSetup(page);
+        continue;
+      }
+      assert.equal(
+        await page.locator("[data-tab][aria-pressed=true]").getAttribute("data-tab"),
+        mode,
+      );
       const diff = page.getByRole("region", { name: "Selected file changes" });
-      assert.ok(await diff.evaluate((el) => el.clientWidth >= 200 && el.clientHeight > 0));
+      assert.ok(
+        await diff.evaluate(
+          (el) => el.clientWidth >= 200 && el.clientHeight > 0 && el.scrollWidth <= el.clientWidth,
+        ),
+      );
+      const code = diff.locator(".gw-code");
+      assert.equal(await code.count(), 14);
+      assert.ok((await code.allTextContents()).every((line) => !line.includes("\n")));
+      assert.match(await diff.innerText(), /diff-helpers/u);
+      await checkTextBounds(code);
+      if (width === 320) {
+        await diff.press("End");
+        await page.waitForFunction(() => {
+          const el = document.querySelector(".gw-diff");
+          return el && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+        });
+      }
       for (const item of [
         page.locator(".gw-cell.last"),
         page.locator(".gw-actions button").first(),
