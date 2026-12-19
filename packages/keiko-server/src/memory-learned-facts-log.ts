@@ -152,6 +152,7 @@ export const MEMORY_LEARN_DROP_REASONS = [
   "polarity-changed",
   "personal-identifier",
   "unknown-type",
+  "missing-kind",
   "unknown-kind",
   "unknown-relevance",
   "missing-relevance",

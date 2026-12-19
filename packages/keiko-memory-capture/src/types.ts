@@ -148,6 +148,7 @@ export type SalienceDropReason =
   | DecisionDropReason
   | "unknown-type"
   | "denied-content"
+  | "missing-kind"
   | "unknown-kind"
   | "unknown-relevance"
   | "missing-relevance"

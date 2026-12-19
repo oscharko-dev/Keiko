@@ -949,7 +949,9 @@ record bodies to measure overflow. A zero-budget request skips the read.
 
 `memory.learn.extraction` counts attempted, malformed, truncated and admitted entries, including
 counts by closed kind and relevance. An unassigned entry is counted once on the opening extraction.
-`memory.learn.dropped` identifies the reason. `memory.learn.settled` reports new records stored after
+`memory.learn.dropped` identifies the reason. An attributed item missing both selection fields
+counts once as `missing-relevance`. With a valid level and no kind it counts as `missing-kind`.
+`memory.learn.settled` reports new records stored after
 policy and duplication checks. If a later write fails, the count still includes each committed
 record. A retry skips those records. The pass reports its failure limit and any cursor releases.
 

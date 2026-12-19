@@ -359,6 +359,12 @@ describe("the learner result contract", () => {
   });
 
   it.each([
+    ["missing kind", { kind: undefined }, "missing-kind"],
+    [
+      "missing pair of selection labels",
+      { kind: undefined, relevance: undefined },
+      "missing-relevance",
+    ],
     ["unknown kind", { kind: "fiction" }, "unknown-kind"],
     ["unknown relevance", { relevance: "critical" }, "unknown-relevance"],
     ["absent level", { relevance: undefined }, "missing-relevance"],

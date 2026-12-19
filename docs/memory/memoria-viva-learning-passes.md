@@ -123,6 +123,14 @@ checks. A partial response still saves valid items. A drop with a known turn is 
 turn. An item without a valid turn number keeps the whole window pending. Only the opening turn
 spends a failed attempt while a shared call cannot identify the responsible turn.
 
+The structured gateway schema requires `kind` and `relevance`. The current prompt alone omits
+both. Each item with a valid turn number gets at most one structural drop reason. Missing
+relevance takes precedence when both labels are absent. A valid level without a kind yields
+`missing-kind`. Neither case earns a default label or confidence. If every drop belongs to a
+known turn, the cursor advances even when no fact is stored. To distinguish this from an empty
+list, compare the attempted, malformed and stored counts with `memory.learn.dropped` for the
+same correlation and check the extraction's `schemaPath`.
+
 The call asks for `reasoningEffort: "low"` where the model's capability lists that effort, and
 otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare their efforts, so the
 preference is what reaches most installations. The gateway sends that preference only to a

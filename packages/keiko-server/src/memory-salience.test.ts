@@ -982,6 +982,7 @@ describe("actionsForStoredTurn", () => {
         { ...item, relation: "update", related: 1 },
         { ...item, relevance: undefined },
         { ...item, relevance: "unrated" },
+        { ...item, kind: undefined },
         { ...item, kind: "none" },
         { ...item, relevance: "low" },
       ];
@@ -1008,6 +1009,7 @@ describe("actionsForStoredTurn", () => {
         "invalid-target",
         "invalid-turn",
         "low-relevance",
+        "missing-kind",
         "missing-relevance",
         "unknown-kind",
         "unknown-relevance",
@@ -1018,9 +1020,9 @@ describe("actionsForStoredTurn", () => {
         expectActivityLogProof("memory.learn.extraction.line", formatActivityLogProofLine(line)),
       ).toMatchObject({
         schemaPath,
-        attemptedCount: 7,
+        attemptedCount: 8,
         truncatedCount: 0,
-        malformedCount: 5,
+        malformedCount: 6,
         admittedCount: 1,
         highCount: 1,
         lowCount: 1,

@@ -1,6 +1,6 @@
 // #4213: learning runs later, in passes, from the Chat's own stored messages. Real UiStore, real
-// vault, a fake model port that answers the salience call the way a model following the production
-// prompt would. No network.
+// vault and a scripted model port. Most replies exercise the full result schema. A separate case
+// uses just the fields requested by the current prompt. No network.
 
 import { SALIENCE_ITEM_DEFAULTS, salienceConfig } from "./test-support/salience-turn.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1185,6 +1185,48 @@ describe("memory learning passes", () => {
     },
   );
 
+  it("counts a reply with only the original prompt fields once without inventing a level", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const body = "I use Vim";
+    // Deliberately omit both S1 labels. No test defaults should fill them in.
+    const item = {
+      turn: 1,
+      body,
+      evidence: body,
+      about: "self",
+      type: "fact",
+      relation: "new",
+      related: null,
+      earlier: null,
+      state: null,
+      decision: null,
+    };
+    const learner = promptLearner(() => JSON.stringify({ items: [item] }));
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const turn = writeTurn(deps, chat, body);
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+    expect(vaultOf(deps).learningFailureCount(turn.userId)).toBe(0);
+    const drops = sink.events.filter((e) => e.op === "memory.learn.dropped");
+    expect(drops).toHaveLength(1);
+    expect(drops[0]?.extra).toMatchObject({ reason: "missing-relevance", count: 1 });
+    expect(sink.events.find((e) => e.op === "memory.learn.extraction")?.extra).toMatchObject({
+      schemaPath: "prompt",
+      attemptedCount: 1,
+      malformedCount: 1,
+      admittedCount: 0,
+    });
+    expect(sink.events.find((e) => e.op === "memory.learn.settled")?.extra).toMatchObject({
+      storedCount: 0,
+    });
+    expect(JSON.stringify(sink.events)).not.toContain(body);
+  });
+
   it("stores valid entries across a partial window without advancing either turn", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -1276,15 +1318,15 @@ describe("memory learning passes", () => {
     setServerLogger(createServerLogger({ sink, level: "info" }));
     const learner = promptLearner(() => "unreadable");
     const dir = tempDir("keiko-failure-restart-");
-    const store = withMemoryAllowed(createInMemoryUiStore());
-    const restart = (): UiHandlerDeps =>
+    const storePath = join(tempDir("keiko-failure-store-"), "ui.db");
+    const restart = (store: UiStore): UiHandlerDeps =>
       makeDeps({
         store,
         memoryVault: makeVault(dir),
         env: { KEIKO_MEMORY: "on", KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES: "2" },
         modelPortFactory: () => learner.port,
       });
-    const first = restart();
+    const first = restart(withMemoryAllowed(createNodeUiStore(storePath)));
     const chat = makeChat(first);
     const { userId } = writeTurn(first, chat, "I write Atlas in Rust.");
     await expect(memoryLearningRuntime(first).runPass("inactivity", undefined)).resolves.toBe(
@@ -1293,12 +1335,15 @@ describe("memory learning passes", () => {
     expect(vaultOf(first).learningFailureCount(userId)).toBe(1);
     disposeMemoryLearningRuntime(first);
     vaultOf(first).close();
-    const next = restart();
+    first.store.close();
+    const next = restart(createNodeUiStore(storePath));
+    expect(next.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+    expect(vaultOf(next).learningFailureCount(userId)).toBe(1);
     await expect(memoryLearningRuntime(next).runPass("retry", undefined)).resolves.toBe(
       "completed",
     );
     expect(vaultOf(next).learningFailureCount(userId)).toBe(0);
-    expect(store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+    expect(next.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
     const settled = sink.events.filter((event) => event.op === "memory.learn.pass.settled").at(-1);
     expect(settled?.extra).toMatchObject({
       releaseOutcome: "released-after-failures",
@@ -1309,6 +1354,7 @@ describe("memory learning passes", () => {
     });
     expect(JSON.stringify(sink.events)).not.toContain("Atlas");
     disposeMemoryLearningRuntime(next);
+    next.store.close();
   });
 
   it("clears the failed-pass counter only after the cursor commits", async () => {

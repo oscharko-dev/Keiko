@@ -74,9 +74,11 @@ message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
 
-The model identifies facts about the person worth remembering. Every proposal names the turn,
-quotes the person's words and gives a subject, type, relation, kind and relevance. The reader in
-`salience-result.ts` checks each item independently for both gateway paths. High relevance gives
+The learner prompt still asks for durable facts. The structured request requires each item to
+name the turn, quote the person's words and give a subject, type, relation, kind and relevance.
+The prompt alone omits the last two fields. A reply with only the fields in its example yields
+no stored facts. The [learning pass](memoria-viva-learning-passes.md) records why.
+The reader in `salience-result.ts` checks each item independently for both gateway paths. High relevance gives
 0.9 confidence and medium gives 0.7. Low relevance produces no write. The vault retains the kind
 as closed metadata. A lasting fact can carry the standing hint. An event never appears in the
 standing profile. A plan or state has no automatic expiry.

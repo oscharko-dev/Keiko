@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ce72dc1ba777f609927d6a214a806635775ac6f74c1942fc7ff9f271f9051ea7",
+    "catalogDigest": "3b1e5dc7f209c96e45bb8eccc51f9b6220cca2b396554a237275c951e26a02b1",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -50698,6 +50698,7 @@
               "polarity-changed",
               "personal-identifier",
               "unknown-type",
+              "missing-kind",
               "unknown-kind",
               "unknown-relevance",
               "missing-relevance",
@@ -50730,8 +50731,8 @@
           }
         },
         "proofIds": ["memory.learn.dropped.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:176",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:200"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:177",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:201"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51099,8 +51100,8 @@
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:241",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:279"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:242",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:280"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51289,8 +51290,8 @@
           }
         },
         "proofIds": ["memory.recall.window.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:283",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:306"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:284",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:307"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -149665,7 +149666,7 @@
     {
       "op": "memory.learn.dropped",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:178",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:179",
       "package": "keiko-server"
     },
     {
@@ -149703,7 +149704,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:243",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:244",
       "package": "keiko-server"
     },
     {
@@ -149748,7 +149749,7 @@
     {
       "op": "memory.recall.window",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:285",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:286",
       "package": "keiko-server"
     },
     {

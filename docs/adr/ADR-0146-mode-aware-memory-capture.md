@@ -444,6 +444,11 @@ relevance at consolidation.)
   `FACT_DROP_REASONS` stays complete for the Activity Log and older reports. Every item also carries
   a typed `state` (#4792): what is true now when the person told of something they did or reached.
   Since #4205 L4 no rule reads it; the schema of step 2 decides whether it stays.
+- **Learner instruction (#4205 S1).** The structured request requires `kind` and `relevance`.
+  The existing instruction still asks for durable facts and its example omits both labels.
+  The next measurement informs a separate prompt decision. Both paths use the same reader,
+  which never infers either label. A reply matching only the old example therefore produces
+  no facts. An entry with a valid turn number still counts as an attributed drop.
 - **Selectivity (#4205 S1).** The learner marks each fact `lasting`, `event`, `plan` or `state`.
   Only a lasting fact gets the standing hint. An event is stored as a semantic fact and never
   joins the standing profile. The kind alone never sets an expiry. Relevance is a closed label.

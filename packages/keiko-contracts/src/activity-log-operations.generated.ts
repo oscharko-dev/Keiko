@@ -48880,6 +48880,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "polarity-changed",
           "personal-identifier",
           "unknown-type",
+          "missing-kind",
           "unknown-kind",
           "unknown-relevance",
           "missing-relevance",

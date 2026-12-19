@@ -120,11 +120,12 @@ function validTarget(entry: Entry, turn: number, window: WindowRead): boolean {
 }
 
 function checkItem(entry: Entry, turn: number, window: WindowRead): Check {
-  const kind = MEMORY_FACT_KINDS.find((value) => value === entry.kind);
-  if (kind === undefined) return "unknown-kind";
+  // Attribute each drop once. The admission level is required even if kind is absent too.
   const relevance = SALIENCE_LEVELS.find((value) => value === entry.relevance);
   if (relevance === undefined)
     return entry.relevance === undefined ? "missing-relevance" : "unknown-relevance";
+  const kind = MEMORY_FACT_KINDS.find((value) => value === entry.kind);
+  if (kind === undefined) return entry.kind === undefined ? "missing-kind" : "unknown-kind";
   const type = SALIENCE_FACT_TYPES.find((value) => value === entry.type);
   if (type === undefined) return "unknown-type";
   const relation = FACT_RELATION_LABELS.find((value) => value === entry.relation);
