@@ -315,6 +315,26 @@
         background: var(--accent-dim);
         box-shadow: inset 2px 0 0 var(--accent);
       }
+      @media (forced-colors: active) {
+        .gw-win :is(.gw-file, .gw-commitrow)[aria-current="true"] {
+          border-inline-start: 4px solid ButtonText;
+        }
+        .gw-stagebox {
+          border: var(--stroke) solid ButtonText;
+        }
+      }
+      .gw-spoken {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .gw-jump {
+        align-self: flex-start;
+        margin: var(--space-3) var(--space-5);
+      }
       .gw-stagebox {
         display: inline-flex;
         align-items: center;
@@ -1098,11 +1118,12 @@
             <h2>The window, in three states</h2>
             <p>
               Select a file in Changes to compare the index with HEAD (staged) or the working tree
-              with the index (unstaged). Each patch names its file, scope and revision. Explain diff
-              opens a sample explanation. In History, use the arrow keys to browse and Enter to
-              inspect a commit’s metadata. Never show a working change under a commit heading. The
-              examples use fictional data. Repository commands illustrate placement and do not run.
-              Empty shows one
+              with the index (unstaged). Each patch names its file, scope and revision. Press Right
+              Arrow on a file or choose View selected patch. Press Escape in the patch or choose
+              Back to file to return to the selected row. Explain diff opens a sample explanation.
+              In History, use the arrow keys to browse and Enter to inspect a commit’s metadata.
+              Never show a working change under a commit heading. The examples use fictional data.
+              Repository commands illustrate placement and do not run. Empty shows one
               <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
               visible when the actions stack. Use the same primary ink and surface pair for Commit
               and Connect.
@@ -1284,7 +1305,7 @@
                     ></span>
                     <span class="gw-sumtext">3 of 4 files staged</span>
                     <span style="flex: 1"></span>
-                    <span class="gw-stat-add">+7</span>
+                    <span class="gw-stat-add">+8</span>
                     <span class="gw-stat-del">−2</span>
                   </div>
                   <div class="gw-files">
@@ -1311,7 +1332,7 @@
                     <button
                       class="gw-file"
                       data-patch="patch-split"
-                      data-line="42"
+                      data-line="43"
                       data-explanation="Side-by-side view uses the same text comparison as the switcher."
                     >
                       <span class="gw-stagebox on"
@@ -1368,6 +1389,7 @@
                       ><span class="gw-status M">M</span>
                     </button>
                   </div>
+                  <button class="gw-btn gw-jump">View selected patch</button>
                   <div class="gw-composer">
                     <div class="gw-aihdr">
                       <span class="spk"
@@ -1380,10 +1402,10 @@
                       </button>
                     </div>
                     <div class="gw-summary-field">
-                      Short-circuit identical text diffs with textDiffEquals
+                      Share text equality checks across both diff views
                     </div>
                     <div class="gw-desc-field">
-                      Compare text changes in both diff views and skip unchanged results.
+                      Use textDiffEquals in the switcher and side-by-side view.
                     </div>
                     <div class="gw-coauthors">
                       <span class="clbl">Co-authors</span>
@@ -1519,6 +1541,7 @@
                     <div class="gw-scope"></div>
                   </div>
                   <span style="flex: 1"></span>
+                  <button class="gw-btn gw-back">Back to file</button>
                   <button class="gw-explain" aria-controls="gw-explanation" aria-expanded="true">
                     <span class="ico" data-licon="spark" data-size="15"></span>Explain diff
                   </button>
@@ -1690,7 +1713,13 @@
                   </div>
                 </template>
                 <template id="patch-split"
-                  ><div class="gw-drow"><span class="gw-hunk">@@ -42 +42 @@</span></div>
+                  ><div class="gw-drow"><span class="gw-hunk">@@ -4,0 +5 @@</span></div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">5</span>
+                    <span class="gw-sign">+</span>
+                    <pre class="gw-code">import { textDiffEquals } from './diff-helpers'</pre>
+                  </div>
+                  <div class="gw-drow"><span class="gw-hunk">@@ -42 +43 @@</span></div>
                   <div class="gw-drow del">
                     <span class="gw-gut">42</span><span class="gw-gut new"></span
                     ><span class="gw-sign">−</span>

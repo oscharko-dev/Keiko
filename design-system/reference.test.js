@@ -884,6 +884,76 @@ async function gitSetup(page) {
   assert.ok(neutral, "Git setup uses the shared neutral hint");
 }
 
+/** @param {import("@playwright/test").Page} page */
+async function gitSpokenStatus(page) {
+  for (const name of [
+    /seamless-diff-switcher\.tsx.*, staged, modified$/u,
+    /side-by-side-diff\.tsx.*, staged, modified$/u,
+    /diff-helpers\.ts.*, staged, added$/u,
+    /globals\.css.*unstaged, modified$/u,
+  ])
+    assert.equal(await page.getByRole("button", { name }).count(), 1, String(name));
+}
+
+/** @param {import("@playwright/test").Page} page
+ * @param {string} theme */
+async function gitForcedSelection(page, theme) {
+  if (theme !== "light" && theme !== "dark") throw new Error("Missing theme");
+  await page.emulateMedia({ forcedColors: "active", colorScheme: theme });
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const [mode, selector, pane] of [
+    ["changes", ".gw-file", ".gw-diff"],
+    ["history", ".gw-commitrow", ".gw-cdetail"],
+  ]) {
+    await page.locator('[data-go="' + mode + '"]').click();
+    const rows = page.locator(selector);
+    for (const index of [0, 1, 0]) {
+      await rows.nth(index).press("Enter");
+      await page.locator(pane).focus();
+      const marked = await rows.evaluateAll((items) =>
+        items.flatMap((row, n) => {
+          const style = getComputedStyle(row);
+          return style.borderInlineStartStyle === "solid" &&
+            Number.parseFloat(style.borderInlineStartWidth) >= 3 &&
+            style.borderInlineStartColor !== style.backgroundColor
+            ? [n]
+            : [];
+        }),
+      );
+      assert.deepEqual(marked, [index]);
+    }
+  }
+  await page.emulateMedia({ forcedColors: "none", colorScheme: theme });
+  await page.locator('[data-go="changes"]').click();
+}
+
+/** @param {import("@playwright/test").Page} page
+ * @param {boolean} touch */
+async function gitPatchNavigation(page, touch) {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const file = page.locator(".gw-file").last();
+  const patch = page.locator(".gw-diff");
+  if (touch) {
+    await file.tap();
+    await page.locator(".gw-jump").tap();
+  } else {
+    await file.press("Enter");
+    await file.press("ArrowRight");
+  }
+  assert.ok(await patch.evaluate((el) => el.matches(":focus")));
+  assert.ok(
+    await page.locator(".gw-comparison").evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= window.innerHeight;
+    }),
+  );
+  if (touch) await page.locator(".gw-back").tap();
+  else await page.keyboard.press("Escape");
+  assert.ok(await file.evaluate((el) => el.matches(":focus")));
+  await gitSpokenStatus(page);
+  await page.locator(".gw-file").first().press("Enter");
+}
+
 /** @param {import("@playwright/test").Page} page
  * @param {boolean} touch */
 async function gitRoundTrip(page, touch) {
@@ -977,6 +1047,8 @@ async function checkChangeSelection(page) {
     assert.equal(await file.getAttribute("aria-current"), "true");
     assert.ok((await page.locator(".gw-path").innerText()).includes(path));
     assert.notEqual(await diff.innerText(), first);
+    if (path === "side-by-side-diff.tsx")
+      assert.match(await diff.innerText(), /import .*textDiffEquals.*diff-helpers/u);
     await checkTextBounds(diff.locator(".gw-code"));
     assert.equal(await page.locator(".gw-agent:visible").count(), 0);
     await page.locator(".gw-explain").press("Enter");
@@ -1055,6 +1127,7 @@ async function gitLayout(page) {
       if (width === 320) {
         await gitRoundTrip(page, false);
         await checkChangeSelection(page);
+        await gitPatchNavigation(page, false);
       }
       await checkDiffBounds(page);
     }
@@ -1099,7 +1172,10 @@ async function gitTouchTargets(page) {
     for (const mode of ["changes", "history", "empty"]) {
       await page.locator('[data-go="' + mode + '"]').tap();
       assert.equal(await page.locator("#gwWin").getAttribute("data-state"), mode);
-      if (mode === "changes" && width === 320) await gitRoundTrip(page, true);
+      if (mode === "changes" && width === 320) {
+        await gitRoundTrip(page, true);
+        await gitPatchNavigation(page, true);
+      }
       const expected = mode === "empty" ? 2 : Number(mode === "changes");
       assert.equal(await page.locator(".gw-frame .c-btn:visible").count(), expected);
       const small = await page.locator("#showcase button:visible").evaluateAll((buttons) =>
@@ -1132,9 +1208,11 @@ test("reference interactions, keyboard, contrast and reflow", async (t) => {
       await t.test(name + " " + theme, async () => {
         const page = await visit(browser, name, theme);
         try {
+          if (name === "git-window") await gitSpokenStatus(page);
           await exercisePage(page, name);
           await accessibility(page);
           await compactLayout(page, name);
+          if (name === "git-window") await gitForcedSelection(page, theme);
         } finally {
           await page.close();
         }

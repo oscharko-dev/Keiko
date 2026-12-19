@@ -49,10 +49,15 @@
     explain.setAttribute("aria-expanded", String(open));
   }
 
+  /** @param {Element} row */
+  function isStaged(row) {
+    return row.querySelector(".gw-stagebox.on") !== null;
+  }
+
   /** @param {HTMLElement} row */
   function showFile(row) {
     const name = part(".gw-fname", row).textContent;
-    const staged = row.querySelector(".gw-stagebox.on") !== null;
+    const staged = isStaged(row);
     const head = part(".gw-commitrow:has(.gw-head-pill) .hash").textContent;
     const patch = get("#" + value(row, "patch"), window.HTMLTemplateElement, win);
     part(".gw-path span").textContent = part(".gw-fdir", row).textContent;
@@ -115,6 +120,46 @@
     });
     select(get(selector + ".sel", window.HTMLButtonElement, win));
   }
+
+  function readPatch() {
+    diff.focus({ preventScroll: true });
+    part(".gw-diffhdr").scrollIntoView({ block: "start" });
+  }
+
+  function returnToFile() {
+    part('.gw-file[aria-current="true"]').focus();
+  }
+
+  const changeNames = new Map([
+    ["M", "modified"],
+    ["A", "added"],
+    ["D", "deleted"],
+    ["R", "renamed"],
+  ]);
+  for (const row of win.querySelectorAll(".gw-file")) {
+    if (!(row instanceof window.HTMLButtonElement)) throw new Error("Missing file control");
+    const status = part(".gw-status", row);
+    const change = changeNames.get(status.textContent);
+    if (!change) throw new Error("Missing Git change type");
+    const spoken = document.createElement("span");
+    spoken.className = "gw-spoken";
+    spoken.textContent = (isStaged(row) ? ", staged, " : ", unstaged, ") + change;
+    row.append(spoken);
+    part(".gw-stagebox", row).setAttribute("aria-hidden", "true");
+    status.setAttribute("aria-hidden", "true");
+    row.setAttribute("aria-keyshortcuts", "ArrowRight");
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowRight") return;
+      event.preventDefault();
+      if (row.getAttribute("aria-current") !== "true") row.click();
+      readPatch();
+    });
+  }
+  part(".gw-jump").addEventListener("click", readPatch);
+  part(".gw-back").addEventListener("click", returnToFile);
+  diff.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") returnToFile();
+  });
 
   for (const row of win.querySelectorAll(".gw-commitrow")) {
     part(".hash", row).textContent = value(row, "sha").slice(0, 7);
