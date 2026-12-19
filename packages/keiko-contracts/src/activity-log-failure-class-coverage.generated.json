@@ -26948,9 +26948,15 @@
               "type": "string",
               "dataClass": "digest",
               "required": true
+            },
+            {
+              "name": "totalPages",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "digest", "loss-state"],
+          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -27116,24 +27122,82 @@
       "failureClass": "document-not-refreshed",
       "requirementContract": "document-not-refreshed",
       "productSurfaces": ["keiko-local-knowledge"],
-      "lifecycleTransitions": ["end"],
+      "lifecycleTransitions": ["end", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["indexing.document.restored"],
         "end": ["indexing.document.skipped"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
         {
+          "op": "indexing.document.restored",
+          "mode": "correlation"
+        },
+        {
           "op": "indexing.document.skipped",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["indexing.document.skipped"],
+      "resourceSignals": ["indexing.document.restored", "indexing.document.skipped"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "indexing.document.restored",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "documentIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "documentStatus",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "restoredVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.document.restored.reason"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "indexing.document.skipped",
           "owner": "keiko-local-knowledge",
@@ -46487,10 +46551,10 @@
       "failureClass": "indexing-route",
       "requirementContract": "indexing-route",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure", "start"],
+      "lifecycleTransitions": ["failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["indexing.start.accepted"],
-        "state": [],
+        "state": ["local-knowledge.source.confirmation-required"],
         "end": [],
         "failure": ["indexing.start.refused"],
         "loss": []
@@ -46503,10 +46567,17 @@
         {
           "op": "indexing.start.refused",
           "mode": "correlation"
+        },
+        {
+          "op": "local-knowledge.source.confirmation-required",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["indexing.start.accepted"],
+      "resourceSignals": [
+        "indexing.start.accepted",
+        "local-knowledge.source.confirmation-required"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -46572,6 +46643,54 @@
             "causeChain": false
           },
           "proofIds": ["indexing.start.refused.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "local-knowledge.source.confirmation-required",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capped",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "route",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["local-knowledge.source.confirmation-required.line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -50664,9 +50783,21 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "dialogMode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "dialogResult",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "directorySelectionCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": true
             },
             {

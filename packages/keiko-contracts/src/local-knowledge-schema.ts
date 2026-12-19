@@ -46,7 +46,7 @@
 //   migration below v33) keeps running exactly as before: batched with its neighbors in the
 //   shared migration transaction, foreign keys enforced throughout.
 
-export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 35 as const;
+export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 36 as const;
 
 // ─── DDL statements (applied in declared order) ──────────────────────────────────
 // node:sqlite from Node 22 ships SQLite ≥ 3.45 which supports `STRICT`. Each statement is
@@ -1010,7 +1010,8 @@ CREATE TABLE extraction_checkpoints (
 
 const CREATE_EXTRACTION_CHECKPOINTS = CREATE_EXTRACTION_CHECKPOINTS_BEFORE_V34.replace(
   "  updated_at INTEGER NOT NULL,\n",
-  "  updated_at INTEGER NOT NULL,\n  learned_furniture_json TEXT NOT NULL DEFAULT '[]',\n",
+  "  updated_at INTEGER NOT NULL,\n  learned_furniture_json TEXT NOT NULL DEFAULT '[]',\n" +
+    "  total_pages INTEGER,\n",
 );
 
 const CREATE_EXTRACTION_CHECKPOINTS_PHASE_INDEX =
@@ -1018,6 +1019,19 @@ const CREATE_EXTRACTION_CHECKPOINTS_PHASE_INDEX =
 
 const ADD_EXTRACTION_CHECKPOINTS_LEARNED_FURNITURE =
   "ALTER TABLE extraction_checkpoints ADD COLUMN learned_furniture_json TEXT NOT NULL DEFAULT '[]';";
+
+// The real page count of a progressive document, once its parser has opened it. NULL on rows that
+// predate v36 and on strategies that do not know the count up front; a reader treats NULL as
+// "not known yet", never as zero.
+const ADD_EXTRACTION_CHECKPOINTS_TOTAL_PAGES =
+  "ALTER TABLE extraction_checkpoints ADD COLUMN total_pages INTEGER;";
+
+// Looks a vector up by its chunk. The bounded large-document embed loop asks "which chunks of this
+// document have no vector yet" once per batch, and deleting a pod cascades from chunks to vectors
+// by (capsule_id, chunk_id). Without this index both read every vector of the pod per chunk, which
+// made a 75,000-passage document cost about 22 s per batch and starved the server.
+const CREATE_VECTORS_CAPSULE_CHUNK_INDEX =
+  "CREATE INDEX idx_vectors_capsule_chunk ON vectors(capsule_id, chunk_id);";
 
 const CREATE_EXTRACTION_CHECKPOINTS_JOB_INDEX =
   "CREATE INDEX idx_extraction_checkpoints_job ON extraction_checkpoints(capsule_id, job_id);";
@@ -1186,6 +1200,7 @@ export const KNOWLEDGE_CAPSULE_INDEXES: readonly string[] = [
   "CREATE INDEX idx_vectors_capsule_source ON vectors(capsule_id, source_id);",
   "CREATE INDEX idx_vectors_capsule_document ON vectors(capsule_id, document_id);",
   "CREATE INDEX idx_vectors_capsule_created ON vectors(capsule_id, created_at);",
+  CREATE_VECTORS_CAPSULE_CHUNK_INDEX,
   "CREATE INDEX idx_vectors_capsule_identity ON vectors(capsule_id, embedding_model_provider, embedding_model_id, vector_dimensions);",
   CREATE_VECTOR_INDEX_STATE_STATUS_INDEX,
   "CREATE INDEX idx_parsed_units_capsule_document ON parsed_units(capsule_id, document_id);",
@@ -1756,6 +1771,16 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
       CREATE_CHUNKS_TEXT_STALES_SHADOW,
     ],
   },
+  {
+    version: 36,
+    reason:
+      "Persist the real page count of a progressive PDF with its checkpoint, a body-free integer, " +
+      "so the pod page can show pages read of the total. Rows written before it hold NULL, which " +
+      "reads as a total that is not known yet. Also index vectors by chunk, so finding the passages " +
+      "of a large document that still need a vector, and deleting a pod, stay proportional to the " +
+      "work instead of reading every vector of the pod per passage.",
+    up: [ADD_EXTRACTION_CHECKPOINTS_TOTAL_PAGES, CREATE_VECTORS_CAPSULE_CHUNK_INDEX],
+  },
 ] as const;
 
 // Expected table/index names; consumers can iterate to assert presence without re-parsing
@@ -1825,6 +1850,7 @@ export const KNOWLEDGE_CAPSULE_INDEX_NAMES: readonly string[] = [
   "idx_vectors_capsule_source",
   "idx_vectors_capsule_document",
   "idx_vectors_capsule_created",
+  "idx_vectors_capsule_chunk",
   "idx_vectors_capsule_identity",
   "idx_vector_index_state_capsule_status",
   "idx_parsed_units_capsule_document",

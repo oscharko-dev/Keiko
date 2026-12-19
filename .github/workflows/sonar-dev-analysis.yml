@@ -1,0 +1,165 @@
+name: Sonar dev analysis
+
+# #4812 (owner decision 2026-12-17, ADR-0131 amendment 2026-12-19): the whole-project SonarCloud
+# analysis of `dev` is a signal, not a release gate. It used to run inside CI's `coverage-sonar` job
+# for 18 to 37 minutes after every merge, and the release button (release-advance.yml) waits for the
+# whole CI run to complete, so every release waited for it. It now runs here, after the CI run of a
+# `dev` push or dispatch completed green, on the coverage that run merged. A red analysis turns this
+# workflow red and leaves `dev`'s SonarCloud overview red; it gates nothing. Pull requests keep their
+# blocking changed-file analysis in CI's `coverage-sonar` job (ADR-0131 amendment 2026-12-05).
+#
+# `workflow_run` is the only trigger GitHub offers for "another workflow completed". Its classic
+# misuse is checking out the triggering run's head and executing it with the elevated token. This
+# workflow checks out `github.sha`, the default-branch commit its own definition came from, and
+# scans only when that commit IS the head the CI run proved: a newer `dev` push has its own CI run,
+# whose completion scans it. The one value read from the triggering run besides its id is its
+# coverage report (LCOV text), which the scanner reads as data.
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+
+permissions: {}
+
+# One analysis at a time. SonarCloud refuses a report older than one it already processed for the
+# branch, and GitHub keeps only the newest pending run of a group, which is the newest `dev` head. A
+# completion this workflow skips (a pull request, another branch, or a run that did not succeed)
+# gets a group of its own, so its skipped run never displaces a pending analysis.
+concurrency:
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    name: Whole-project SonarCloud analysis of dev
+    # Only a green CI run of a `dev` push or dispatch in this repository, and only while that run's
+    # head is still the commit this workflow checks out.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.head_branch == 'dev'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    # A full hosted scan measured 18 to 37 minutes (2026-11-30 to 2026-12-18). Each attempt is bounded
+    # at 45 minutes; ADR-0139 D6 permits three attempts with 30/60-second backoff, so 150 minutes
+    # holds the designed worst case without killing the final permitted attempt.
+    timeout-minutes: 150
+    permissions:
+      # Downloads the merged coverage of the CI run that triggered this one.
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Download the coverage the CI run merged
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: sonar-dev-coverage
+          path: .
+      - name: Require every merged coverage report
+        run: |
+          set -euo pipefail
+          for report in coverage/packages/lcov.info coverage/scripts/lcov.info packages/keiko-ui/coverage/lcov.info; do
+            if [ ! -s "$report" ]; then
+              echo "The merged coverage report $report is missing or empty."
+              exit 1
+            fi
+          done
+      - name: Verify governed Sonar analysis scope
+        run: npm run check:sonar-scope
+      - name: Resolve project version for SonarCloud
+        id: sonar-version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore the pinned Sonar Scanner CLI archive
+        # Restore-only: CI's `coverage-sonar` job owns the save. The digest is re-verified below.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sonar-scanner-cli.zip
+          key: sonar-scanner-cli-8.1.0.6389-linux-x64-bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b
+      - name: Download Sonar Scanner CLI
+        run: |
+          set -euo pipefail
+          scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"
+          if [ ! -f "$scanner_zip" ]; then
+            curl --proto '=https' -sSfL -o "$scanner_zip" "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.1.0.6389-linux-x64.zip"
+          fi
+          # Fail closed: a restored archive whose digest does not match the pinned value is a
+          # tampered artifact, not a stale one.
+          echo "bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b  $scanner_zip" | sha256sum --check
+          unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
+      - name: SonarCloud whole-project analysis (ADR-0131 / ADR-0134)
+        id: sonar-scan
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HEAD_SHA: ${{ github.sha }}
+          STEPS_SONAR_VERSION_OUTPUTS_VERSION: ${{ steps.sonar-version.outputs.version }}
+          # Two JVMs run here; see the matching note in ci.yml `coverage-sonar` (#4481). The swap
+          # added below lets both heaps peak in their different phases.
+          SONAR_SCANNER_OPTS: "-Xmx512m"
+          SONAR_SCANNER_JAVA_OPTS: "-Xmx6144m"
+        run: |
+          sudo fallocate -l 8G /sonar-extra.swap
+          sudo chmod 600 /sonar-extra.swap
+          sudo mkswap /sonar-extra.swap >/dev/null
+          sudo swapon /sonar-extra.swap
+          free -m
+          scanner_home="$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64"
+          # ADR-0139 D6: transient SonarCloud-side provisioning or network failures retry with
+          # backoff; genuine quality-gate failures are never retried.
+          for attempt in 1 2 3; do
+            set +e
+            timeout --kill-after=60s 45m "$scanner_home/bin/sonar-scanner" \
+              -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
+              -Dsonar.projectVersion="${STEPS_SONAR_VERSION_OUTPUTS_VERSION}" \
+              -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
+              -Dsonar.analysisCache.enabled=false \
+              -Dsonar.sensor.cache.enable=false \
+              -Dsonar.qualitygate.wait=true \
+              -Dsonar.working.directory="$RUNNER_TEMP/sonar-work" \
+              2>&1 | tee "$RUNNER_TEMP/sonar-scanner.log"
+            scanner_status=${PIPESTATUS[0]}
+            set -e
+            if [ "$scanner_status" -eq 0 ]; then
+              break
+            fi
+            if [ "$scanner_status" -eq 124 ]; then
+              echo "Scanner attempt $attempt exceeded its 45-minute bound."
+            elif ! grep -qE "Gateway Timeout|Bad Gateway|Service (Temporarily )?Unavailable|Failed to query JRE metadata|connect timed out|Connection reset|Quality Gate check timeout exceeded|failed with HTTP 5[0-9]{2}|HttpTimeoutException" "$RUNNER_TEMP/sonar-scanner.log"; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Transient SonarCloud failure (attempt $attempt); retrying after backoff."
+              sleep $((attempt * 30))
+            fi
+          done
+          exit "$scanner_status"
+      - name: Verify Sonar full-analysis evidence
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' }}
+        run: >-
+          node scripts/check-sonar-analysis-log.mjs
+          --log "$RUNNER_TEMP/sonar-scanner.log"
+          --require-full-analysis
+          --require-runner-memory-budget
+          --runner-swap-mb "$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)"
+      - name: Verify SonarCloud Banking Grade dev evidence
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' }}
+        env:
+          SONAR_HEAD_SHA: ${{ github.sha }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: node scripts/check-sonar-main-quality-gate.mjs

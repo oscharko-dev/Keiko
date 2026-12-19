@@ -24,6 +24,13 @@ describe("validateNativeFileDialogRequest", () => {
     });
   });
 
+  it("accepts the combined files-and-folders mode", () => {
+    expect(validateNativeFileDialogRequest({ mode: "open-files-or-directories" })).toEqual({
+      ok: true,
+      value: { mode: "open-files-or-directories" },
+    });
+  });
+
   it("accepts open-files with filters and normalizes extensions", () => {
     const result = validateNativeFileDialogRequest({
       mode: "open-files",
@@ -187,11 +194,13 @@ describe("nativeFileDialogSelectionBounds", () => {
     expect(nativeFileDialogSelectionBounds("open-directory")).toEqual({ min: 1, max: 1 });
   });
 
-  it("bounds open-files to the shared selection cap", () => {
-    expect(nativeFileDialogSelectionBounds("open-files")).toEqual({
-      min: 1,
-      max: NATIVE_FILE_DIALOG_MAX_SELECTIONS,
-    });
+  it("bounds both multi-selection modes to the shared selection cap", () => {
+    for (const mode of ["open-files", "open-files-or-directories"] as const) {
+      expect(nativeFileDialogSelectionBounds(mode)).toEqual({
+        min: 1,
+        max: NATIVE_FILE_DIALOG_MAX_SELECTIONS,
+      });
+    }
   });
 });
 
@@ -200,5 +209,9 @@ describe("nativeFileDialogExpectedKind", () => {
     expect(nativeFileDialogExpectedKind("open-file")).toBe("file");
     expect(nativeFileDialogExpectedKind("open-files")).toBe("file");
     expect(nativeFileDialogExpectedKind("open-directory")).toBe("directory");
+  });
+
+  it("leaves the kind of a combined files-and-folders pick to each selection", () => {
+    expect(nativeFileDialogExpectedKind("open-files-or-directories")).toBe("any");
   });
 });

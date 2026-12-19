@@ -8,7 +8,9 @@
 // and no error text derived from filesystem content.
 //
 // Design (see ADR-0118):
-//   * The mode set is closed: `open-file`, `open-files`, `open-directory`. There is no save mode,
+//   * The mode set is closed: `open-file`, `open-files`, `open-directory` and
+//     `open-files-or-directories` (one dialog that selects files and folders together, offered only
+//     where the platform has such a dialog; the capability lists it). There is no save mode,
 //     no executable field, no argv, no script text — the contract cannot express command execution.
 //   * Every user-controlled request field is bounded and validated fail-closed BEFORE it reaches a
 //     platform adapter. Values are passed to adapters as stdin JSON only, never as command text.
@@ -22,7 +24,12 @@ export const NATIVE_FILE_DIALOG_SCHEMA_VERSION = "1" as const;
 
 // ─── Modes and selections ─────────────────────────────────────────────────────────
 
-export const NATIVE_FILE_DIALOG_MODES = ["open-file", "open-files", "open-directory"] as const;
+export const NATIVE_FILE_DIALOG_MODES = [
+  "open-file",
+  "open-files",
+  "open-directory",
+  "open-files-or-directories",
+] as const;
 
 export type NativeFileDialogMode = (typeof NATIVE_FILE_DIALOG_MODES)[number];
 
@@ -72,9 +79,13 @@ export interface NativeFileDialogResponse {
 
 // `GET /api/native-file-dialog/capability` — whether the BFF host platform has a native adapter.
 // The SERVER platform decides (it opens the dialog); the UI must not infer support from
-// user-agent sniffing. Unsupported platforms keep manual path entry as the fallback.
+// user-agent sniffing. Unsupported platforms keep manual path entry as the fallback. `modes` names
+// every mode the host can open; it is empty when `supported` is false. A client that needs files
+// and folders in one pick asks for `open-files-or-directories` only when it is listed, and otherwise
+// offers the folder and file dialogs separately.
 export interface NativeFileDialogCapability {
   readonly supported: boolean;
+  readonly modes: readonly NativeFileDialogMode[];
 }
 
 // ─── Stable error codes ───────────────────────────────────────────────────────────
@@ -261,20 +272,28 @@ export function validateNativeFileDialogRequest(input: unknown): NativeFileDialo
   };
 }
 
+function nativeFileDialogAllowsMultiple(mode: NativeFileDialogMode): boolean {
+  return mode === "open-files" || mode === "open-files-or-directories";
+}
+
 // Expected selection count for a mode, enforced by the server against adapter output:
-// exactly one for single-selection modes, 1..NATIVE_FILE_DIALOG_MAX_SELECTIONS for `open-files`.
+// exactly one for single-selection modes, 1..NATIVE_FILE_DIALOG_MAX_SELECTIONS for the two
+// multi-selection modes.
 export function nativeFileDialogSelectionBounds(mode: NativeFileDialogMode): {
   readonly min: number;
   readonly max: number;
 } {
-  if (mode === "open-files") return { min: 1, max: NATIVE_FILE_DIALOG_MAX_SELECTIONS };
+  if (nativeFileDialogAllowsMultiple(mode))
+    return { min: 1, max: NATIVE_FILE_DIALOG_MAX_SELECTIONS };
   return { min: 1, max: 1 };
 }
 
 // Expected selection kind for a mode ("file" for both file modes, "directory" for the folder
-// mode) — shared by server-side kind validation and UI result handling.
+// mode, "any" for the combined mode, whose every selection is classified by the server on its own)
+// — shared by server-side kind validation and UI result handling.
 export function nativeFileDialogExpectedKind(
   mode: NativeFileDialogMode,
-): NativeFileDialogSelectionKind {
+): NativeFileDialogSelectionKind | "any" {
+  if (mode === "open-files-or-directories") return "any";
   return mode === "open-directory" ? "directory" : "file";
 }

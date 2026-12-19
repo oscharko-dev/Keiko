@@ -29,6 +29,8 @@ export {
 export {
   resolveExtractionResume,
   isResumableCheckpoint,
+  isLargeDocumentCheckpoint,
+  listLargeDocumentCheckpoints,
   checkpointToProgress,
   listResumableDocuments,
   type CheckpointResumeDecision,

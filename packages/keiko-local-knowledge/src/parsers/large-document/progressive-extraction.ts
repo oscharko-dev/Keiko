@@ -59,6 +59,9 @@ export interface ProgressiveExtractionWindow {
   // What the extractor has learned about the document so far and needs back to resume behind this
   // window. Digests only; an extractor that learns nothing leaves it out.
   readonly learnedFurniture?: readonly string[];
+  // The document's real page count, when the extractor knows it up front (a PDF knows it once it is
+  // open). A count only; an extractor that does not know it leaves it out.
+  readonly totalPages?: number;
 }
 
 // ─── Options ──────────────────────────────────────────────────────────────────
@@ -155,11 +158,13 @@ function limitStop(
   state: DriveState,
   window: ProgressiveExtractionWindow,
   options: ProgressiveExtractionOptions,
-  startedAt: number,
+  lastProgressAt: number,
 ): ProgressiveStopReason | undefined {
   const { policy } = options;
   if (isAborted(options.signal)) return "cancelled";
-  if (options.now() - startedAt > policy.maxWallClockMs) return "timeout";
+  // The wall-clock bound guards one window against a stalled extractor; it never ends a healthy
+  // document that keeps delivering windows (owner decision 2026-11-24, work-ending limits).
+  if (options.now() - lastProgressAt > policy.maxWallClockMs) return "timeout";
   if (state.extractedTextBytes + utf8ByteLength(window.text) > policy.maxExtractedTextBytes) {
     return "extracted-text-limit";
   }
@@ -191,7 +196,7 @@ function stopDiagnostic(
     case "timeout":
       return largeDocumentDiagnostic(
         LARGE_DOCUMENT_DIAGNOSTIC_CODES.RESOURCE_POLICY_EXCEEDED,
-        "extraction stopped at the wall-clock deadline; document indexed with partial coverage",
+        "extraction stopped: one window made no progress within the wall-clock bound; document indexed with partial coverage",
         documentId,
         "warning",
       );
@@ -250,7 +255,7 @@ export async function runProgressiveExtraction(
   options: ProgressiveExtractionOptions,
   sink: ProgressiveExtractionSink,
 ): Promise<ProgressiveExtractionSummary> {
-  const startedAt = options.now();
+  let lastProgressAt = options.now();
   const diagnostics: ParserDiagnostic[] = [];
   const state: DriveState = {
     pageCount: options.resumeFromPage ?? 0,
@@ -262,7 +267,7 @@ export async function runProgressiveExtraction(
   let stopReason: ProgressiveStopReason = "completed";
 
   for await (const window of extractor.extractWindows(source, options)) {
-    const stop = limitStop(state, window, options, startedAt);
+    const stop = limitStop(state, window, options, lastProgressAt);
     if (stop !== undefined) {
       stopReason = stop;
       break;
@@ -275,6 +280,7 @@ export async function runProgressiveExtraction(
     state.lastPageNumber = window.lastPageNumber;
 
     await sink.onWindow(window);
+    lastProgressAt = options.now();
 
     // Re-check cancellation between sink flushes so cancellation lands within one window.
     if (isAborted(options.signal)) {

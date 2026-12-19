@@ -103,6 +103,10 @@ export interface RepositoryPodIndexingDeps extends RepositoryPodDeps {
   // dropped on refresh — an unresolved parity gap between repository pods and folder pods
   // (Issue #2633, epic Outcome 2).
   readonly contextualRetrieval?: ContextualRetrievalOptions | undefined;
+  // A full re-embed or rebuild must reach every file, unchanged ones included: without it an
+  // unchanged file keeps vectors from the previous embedding model while the capsule already
+  // names the new one (#4885 FU-1219-11).
+  readonly force?: boolean | undefined;
 }
 
 export interface CreateRepositoryPodShellInput {
@@ -300,6 +304,7 @@ function runRepositoryIndexing(
         ? {}
         : { embeddingPreflightCacheScope: deps.embeddingPreflightCacheScope }),
       store: deps.store,
+      force: deps.force === true,
       discoveryOptions,
       ...(deps.auditSink === undefined ? {} : { auditSink: deps.auditSink }),
       ...(deps.logSink === undefined ? {} : { logSink: deps.logSink }),

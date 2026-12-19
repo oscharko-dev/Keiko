@@ -114,6 +114,49 @@ const DOCUMENT_SKIPPED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// A document whose update failed or was cancelled is put back to its previous version. The line
+// records why and how much was put back, so a reader of the log sees that the pod still answers
+// from the older version and why "Repair failed files" lists it (#4885 FU-1219-11).
+const DOCUMENT_RESTORED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.document.restored",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["failed", "cancelled", "stopped"],
+    },
+    restoredVectorCount: { type: "integer", dataClass: "count", required: true },
+    // "skipped-model-moved": the pod moved to another search model during the run, so the
+    // pre-run rows belong to the old model and are not written back. Absent on older lines.
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["restored", "skipped-model-moved"],
+    },
+    documentStatus: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["pending", "extracted", "extracted-image", "skipped", "failed", "unsupported"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["document-not-refreshed"],
+  proofIds: ["indexing.document.restored.reason"],
+  releaseImpact: "patch",
+});
+
 const DOCUMENT_EXTRACTION_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -143,6 +186,8 @@ const DOCUMENT_EXTRACTED_OPERATION = defineActivityLogOperation({
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
     ...DOCUMENT_DIGEST_FIELDS,
+    // The real page count of a progressive document, as its checkpoint stores it. A count.
+    totalPages: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -505,12 +550,25 @@ export type IndexingActivity =
       readonly failureKind?: string;
     }
   | {
+      readonly op: "indexing.document.restored";
+      readonly context: DocumentContext;
+      readonly reason: "failed" | "cancelled" | "stopped";
+      readonly restoredVectorCount: number;
+      readonly outcome: "restored" | "skipped-model-moved";
+      readonly documentStatus?:
+        "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
+    }
+  | {
       readonly op: "indexing.document.extraction-failed";
       readonly context: DocumentContext;
       readonly failedDocuments: number;
       readonly failureKind: string;
     }
-  | { readonly op: "indexing.document.extracted"; readonly context: DocumentContext }
+  | {
+      readonly op: "indexing.document.extracted";
+      readonly context: DocumentContext;
+      readonly totalPages?: number;
+    }
   | {
       readonly op: "indexing.document.chunked";
       readonly context: DocumentContext;
@@ -703,6 +761,7 @@ function emitDocumentState(sink: KnowledgeLogSink | undefined, event: IndexingAc
       sink,
       activityLogEvent(DOCUMENT_EXTRACTED_OPERATION, envelope(event.context, "info"), {
         ...documentFields(event.context),
+        ...(event.totalPages === undefined ? {} : { totalPages: event.totalPages }),
       }),
     );
     return true;
@@ -794,6 +853,24 @@ function emitDocumentTerminal(
     return true;
   }
   return false;
+}
+
+function emitDocumentRestored(
+  sink: KnowledgeLogSink | undefined,
+  event: IndexingActivity,
+): boolean {
+  if (event.op !== "indexing.document.restored") return false;
+  emitKnowledgeLogEvent(
+    sink,
+    activityLogEvent(DOCUMENT_RESTORED_OPERATION, envelope(event.context, "info"), {
+      ...documentFields(event.context),
+      reason: event.reason,
+      restoredVectorCount: event.restoredVectorCount,
+      outcome: event.outcome,
+      ...(event.documentStatus === undefined ? {} : { documentStatus: event.documentStatus }),
+    }),
+  );
+  return true;
 }
 
 function emitDocumentSkipped(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
@@ -966,6 +1043,7 @@ export function emitIndexingActivity(
   if (emitDocumentFailure(sink, event)) return;
   if (emitDocumentTerminal(sink, event)) return;
   if (emitDocumentSkipped(sink, event)) return;
+  if (emitDocumentRestored(sink, event)) return;
   if (emitDiscoveryActivity(sink, event)) return;
   if (emitSourceActivity(sink, event)) return;
   if (emitJobActivity(sink, event)) return;

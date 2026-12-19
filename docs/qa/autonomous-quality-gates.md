@@ -97,8 +97,9 @@ tooling. No payment method or paid entitlement may be introduced to restore a re
 ## Sonar independence
 
 Since the ADR-0131 amendment of 2026-11-21 the full SonarCloud analysis runs on every push to
-`dev`, and `scripts/check-sonar-main-quality-gate.mjs` verifies it on that push and on a manual
-dispatch; pull
+`dev`, and `scripts/check-sonar-main-quality-gate.mjs` verifies it; since the amendment of
+2026-12-19 both run in `sonar-dev-analysis.yml` after the CI run completed, as a signal that gates no
+release; pull
 requests are held by `check:sonar-rules` and by the SonarCloud analysis of their changed files
 inside `ci`; the local `gates:sonar` scan supplements them without being enforced by a workflow.
 `scripts/check-sonar-pr-quality-gate.mjs` validates that pull-request analysis in `coverage-sonar`

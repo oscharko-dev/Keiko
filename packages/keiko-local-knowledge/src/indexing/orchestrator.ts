@@ -432,8 +432,15 @@ function markDocumentFailed(state: RunState, documentId: DocumentId): void {
 type SqlCellValue = string | number | bigint | Uint8Array | null;
 type RawTableRow = Readonly<Record<string, SqlCellValue>>;
 
+// Extraction rewrites these per-document tables before chunking. A restore that left them on the
+// failed or cancelled attempt served the discarded text under the restored hash and revision
+// (#4885 FU-1219-11), so they are captured and put back with everything else.
+const EXTRACTION_RESTORE_TABLES = ["document_texts", "pages", "sections"] as const;
+type ExtractionRestoreTable = (typeof EXTRACTION_RESTORE_TABLES)[number];
+
 interface DocumentRestoreSnapshot {
   readonly document: RawTableRow;
+  readonly extraction: ReadonlyMap<ExtractionRestoreTable, readonly RawTableRow[]>;
   readonly parsedUnits: readonly RawTableRow[];
   readonly chunks: readonly RawTableRow[];
   readonly chunkLexicalRows: readonly RawTableRow[];
@@ -492,6 +499,12 @@ function captureRestoreSnapshotIfEligible(state: RunState, documentId: DocumentI
   if (document === undefined) return;
   state.restoreSnapshots.set(String(documentId), {
     document,
+    extraction: new Map(
+      EXTRACTION_RESTORE_TABLES.map((table) => [
+        table,
+        selectRowsForDocument(db, table, state.capsule.id, documentId),
+      ]),
+    ),
     parsedUnits: selectRowsForDocument(db, "parsed_units", state.capsule.id, documentId),
     chunks: selectRowsForDocument(db, "chunks", state.capsule.id, documentId),
     chunkLexicalRows: selectRowsForDocument(
@@ -526,15 +539,31 @@ const RESTORE_DOCUMENT_ROW_SQL = [
   "UPDATE documents SET",
   "  size_bytes = :size_bytes, media_type = :media_type, content_hash = :content_hash,",
   "  parser_id = :parser_id, parser_version = :parser_version,",
-  "  last_extracted_at = :last_extracted_at, status = :status",
+  "  last_extracted_at = :last_extracted_at, status = :status,",
+  // The failed attempt may have collected the old blob as unreferenced; a reference to a blob that
+  // is gone would promise a preview that cannot open, so only a blob that still exists comes back.
+  "  blob_ref = (SELECT content_hash FROM document_blobs",
+  "    WHERE capsule_id = :capsule_id AND content_hash = :blob_ref)",
   "WHERE capsule_id = :capsule_id AND id = :id",
 ].join(" ");
+
+// Why the snapshot is put back. A failed update keeps answering from the previous version but is
+// marked `failed`, so "Repair failed files" finds it and the pod reports it honestly (#4885
+// FU-1219-11); a cancelled one returns to exactly the state it had before the run.
+// `stopped`: the run ended for another document's reason (an identity failure) before this one was
+// embedded, so it, too, gets its pre-run state back unchanged.
+type RestoreReason = "failed" | "cancelled" | "stopped";
 
 // Reverts `documents.content_hash` (and the rest of the extraction-derived columns) back to the
 // snapshot's values. This is what makes a future refresh retry the failed page instead of
 // treating the just-restored (stale) content as already caught up: the next run's freshly
 // computed content hash for the (still-changed) page will no longer match.
-function restoreDocumentRow(db: DatabaseSync, documentId: DocumentId, row: RawTableRow): void {
+function restoreDocumentRow(
+  db: DatabaseSync,
+  documentId: DocumentId,
+  row: RawTableRow,
+  reason: RestoreReason,
+): void {
   const cell = (key: string): SqlCellValue => requiredDocumentCell(row, key, documentId);
   db.prepare(RESTORE_DOCUMENT_ROW_SQL).run({
     size_bytes: cell("size_bytes"),
@@ -543,7 +572,8 @@ function restoreDocumentRow(db: DatabaseSync, documentId: DocumentId, row: RawTa
     parser_id: cell("parser_id"),
     parser_version: cell("parser_version"),
     last_extracted_at: cell("last_extracted_at"),
-    status: cell("status"),
+    status: reason === "failed" ? "failed" : cell("status"),
+    blob_ref: row.blob_ref ?? null,
     capsule_id: cell("capsule_id"),
     id: cell("id"),
   });
@@ -602,35 +632,72 @@ function vectorsOfCurrentModel(
 // (force/stale re-chunk); deleting parsed_units cascades away whatever partial state it left
 // (chunks -> chunk_lexical_index + vectors, FK ON DELETE CASCADE), freeing the original ids so
 // the snapshot can be reinserted unchanged.
+const RESTORABLE_DOCUMENT_STATUSES = [
+  "pending",
+  "extracted",
+  "extracted-image",
+  "skipped",
+  "failed",
+  "unsupported",
+] as const;
+type RestorableDocumentStatus = (typeof RESTORABLE_DOCUMENT_STATUSES)[number];
+
+function restoredDocumentStatus(row: RawTableRow): RestorableDocumentStatus {
+  const status = row.status;
+  return RESTORABLE_DOCUMENT_STATUSES.find((value) => value === status) ?? "pending";
+}
+
+function restoreExtractionRows(
+  db: DatabaseSync,
+  scope: { readonly c: string; readonly d: string },
+  snapshot: DocumentRestoreSnapshot,
+): void {
+  for (const table of EXTRACTION_RESTORE_TABLES) {
+    db.prepare(`DELETE FROM ${table} WHERE capsule_id = :c AND document_id = :d`).run(scope);
+    for (const row of snapshot.extraction.get(table) ?? []) insertRawRow(db, table, row);
+  }
+}
+
+// Writes the snapshot back inside the caller's transaction and returns how many vectors it put
+// back, or undefined when the pod moved to another embedding model since the run started (the
+// change owns the document's vectors then, so nothing is restored).
+function writeRestoredRows(
+  state: RunState,
+  documentId: DocumentId,
+  snapshot: DocumentRestoreSnapshot,
+  reason: RestoreReason,
+): number | undefined {
+  const db = state.options.store._internal.db;
+  const scope = { c: String(state.capsule.id), d: String(documentId) };
+  const pod = readPodModel(db, state.capsule.id);
+  // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
+  if (podMovedSinceRunStart(state, pod)) return undefined;
+  db.prepare("DELETE FROM parsed_units WHERE capsule_id = :c AND document_id = :d").run(scope);
+  restoreExtractionRows(db, scope, snapshot);
+  for (const row of snapshot.parsedUnits) insertRawRow(db, "parsed_units", row);
+  for (const row of snapshot.chunks) insertRawRow(db, "chunks", row);
+  for (const row of snapshot.chunkLexicalRows) insertRawRow(db, "chunk_lexical_index", row);
+  for (const row of snapshot.repositoryChunkLineRows) {
+    insertRawRow(db, "repository_chunk_line_ranges", row);
+  }
+  const vectors = vectorsOfCurrentModel(pod, snapshot.vectors);
+  for (const row of vectors) insertRawRow(db, "vectors", row);
+  restoreDocumentRow(db, documentId, snapshot.document, reason);
+  invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
+  return vectors.length;
+}
+
 function restoreDocumentSnapshot(
   state: RunState,
   documentId: DocumentId,
   snapshot: DocumentRestoreSnapshot,
+  reason: RestoreReason,
 ): void {
   const db = state.options.store._internal.db;
+  let restoredVectorCount: number | undefined;
   db.exec("BEGIN");
   try {
-    const pod = readPodModel(db, state.capsule.id);
-    // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
-    if (podMovedSinceRunStart(state, pod)) {
-      db.exec("COMMIT");
-      return;
-    }
-    db.prepare("DELETE FROM parsed_units WHERE capsule_id = :c AND document_id = :d").run({
-      c: String(state.capsule.id),
-      d: String(documentId),
-    });
-    for (const row of snapshot.parsedUnits) insertRawRow(db, "parsed_units", row);
-    for (const row of snapshot.chunks) insertRawRow(db, "chunks", row);
-    for (const row of snapshot.chunkLexicalRows) insertRawRow(db, "chunk_lexical_index", row);
-    for (const row of snapshot.repositoryChunkLineRows) {
-      insertRawRow(db, "repository_chunk_line_ranges", row);
-    }
-    for (const row of vectorsOfCurrentModel(pod, snapshot.vectors)) {
-      insertRawRow(db, "vectors", row);
-    }
-    restoreDocumentRow(db, documentId, snapshot.document);
-    invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
+    restoredVectorCount = writeRestoredRows(state, documentId, snapshot, reason);
     db.exec("COMMIT");
   } catch (cause) {
     db.exec("ROLLBACK");
@@ -640,6 +707,25 @@ function restoreDocumentSnapshot(
       cause === undefined ? undefined : { cause },
     );
   }
+  // A skipped restore is logged too: loss is explicit, never a silent gap.
+  if (restoredVectorCount === undefined) {
+    emitIndexingActivity(state.options.logSink, {
+      op: "indexing.document.restored",
+      context: documentLogContext(state, documentId),
+      reason,
+      restoredVectorCount: 0,
+      outcome: "skipped-model-moved",
+    });
+    return;
+  }
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.document.restored",
+    context: documentLogContext(state, documentId),
+    reason,
+    restoredVectorCount,
+    outcome: "restored",
+    documentStatus: reason === "failed" ? "failed" : restoredDocumentStatus(snapshot.document),
+  });
 }
 
 // Checked once a document's standard chunk/embed processing reaches a terminal outcome for this
@@ -656,14 +742,19 @@ function restoreSnapshotOnFailure(
   discardRestoreSnapshot(state, documentId);
   if (snapshot === undefined) return;
   if (!events.some((event) => event.kind === "document-failed")) return;
-  restoreDocumentSnapshot(state, documentId, snapshot);
+  restoreDocumentSnapshot(
+    state,
+    documentId,
+    snapshot,
+    cancellationRequested(state) ? "cancelled" : "failed",
+  );
 }
 
 function restoreSnapshotOnCancellation(state: RunState, documentId: DocumentId): boolean {
   if (!cancellationRequested(state)) return false;
   const snapshot = state.restoreSnapshots.get(String(documentId));
   discardRestoreSnapshot(state, documentId);
-  if (snapshot !== undefined) restoreDocumentSnapshot(state, documentId, snapshot);
+  if (snapshot !== undefined) restoreDocumentSnapshot(state, documentId, snapshot, "cancelled");
   return true;
 }
 
@@ -1369,7 +1460,9 @@ function abandonPendingEmbedding(
   for (const entry of pending) {
     const snapshot = state.restoreSnapshots.get(String(entry.documentId));
     discardRestoreSnapshot(state, entry.documentId);
-    if (snapshot !== undefined) restoreDocumentSnapshot(state, entry.documentId, snapshot);
+    if (snapshot === undefined) continue;
+    const reason = cancellationRequested(state) ? "cancelled" : "stopped";
+    restoreDocumentSnapshot(state, entry.documentId, snapshot, reason);
   }
 }
 
@@ -1658,6 +1751,7 @@ function chunkedDocumentEvents(
   documentId: DocumentId,
   relativePath: string,
   chunkCount: number,
+  totalPages?: number,
 ): readonly IndexingEvent[] {
   // The per-document half of the spine. `chunkCount` is the denominator of the "0 of 36 vectors"
   // the operator sees: with this line an operator can say the chunker produced 36 and embedding
@@ -1666,6 +1760,7 @@ function chunkedDocumentEvents(
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extracted",
     context: documentLogContext(state, documentId),
+    ...(totalPages === undefined ? {} : { totalPages }),
   });
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.chunked",
@@ -2012,6 +2107,7 @@ function writeBoundedCheckpoint(input: WriteBoundedCheckpointInput): void {
     coverage: checkpoint.coverage,
     fingerprint,
     terminalDiagnostics,
+    ...(checkpoint.totalPages === undefined ? {} : { totalPages: checkpoint.totalPages }),
     createdAt: checkpoint.createdAt,
     updatedAt: state.now(),
   });
@@ -2084,6 +2180,10 @@ function boundedEmbedDeps(
         embeddedChunkCursor: cursor,
         lastEmbeddedChunkId: lastId,
       });
+      // The job stays resumable while one long document is under way: a restart between batches
+      // finds a resume token and continues from the checkpoint instead of failing the run.
+      state.lastResumeToken = lastId;
+      persistJobProgress(state);
     },
   };
 }
@@ -2313,7 +2413,14 @@ async function* handleBoundedDocument(
     return;
   }
   const { chunkCount } = prepared;
-  yield* chunkedDocumentEvents(state, sourceId, documentId, result.relativePath, chunkCount);
+  yield* chunkedDocumentEvents(
+    state,
+    sourceId,
+    documentId,
+    result.relativePath,
+    chunkCount,
+    checkpoint.totalPages,
+  );
   persistJobProgress(state);
   const alreadyEmbedded = countVectorsForDocument(db, state.capsule.id, documentId);
   writeBoundedCheckpoint({
