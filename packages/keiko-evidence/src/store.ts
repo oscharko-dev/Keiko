@@ -590,7 +590,7 @@ function continueStagingScan(realBase: string, directory: string): void {
 function stagingScanFor(directory: string): Dir {
   const { dev, ino } = lstatSync(directory);
   const previous = stagingScans.get(directory);
-  if (previous !== undefined && previous.dev === dev && previous.ino === ino) {
+  if (previous?.dev === dev && previous.ino === ino) {
     stagingScans.delete(directory);
     stagingScans.set(directory, previous);
     return previous.entries;
