@@ -17,6 +17,7 @@
     const send = get(".c-composer-send", window.HTMLButtonElement, form);
     const status = get("output", window.HTMLOutputElement, form);
     const idle = status.textContent;
+    let edited = false;
     const failure = get('[role="alert"]', window.HTMLDivElement, form);
     /** @param {string} text */
     function setStatus(text, tone = "", glyph = "info") {
@@ -113,6 +114,18 @@
     });
     dictate.addEventListener("click", () => {
       draft.focus();
+      // WebKit can merge insertText with prior keyboard input. Undo would
+      // erase the draft. There is no API for starting an undo group here.
+      if ((edited || draft.value) && window.navigator.vendor.startsWith("Apple")) {
+        setStatus("Dictation unavailable after editing. You can still type here.");
+        const fresh = document.createElement("a");
+        fresh.href = "workspace.html#compose";
+        fresh.target = "_blank";
+        fresh.rel = "noopener";
+        fresh.textContent = "Try Dictate first in a new tab";
+        get("span:last-child", window.HTMLSpanElement, status).append(" ", fresh);
+        return;
+      }
       // Keep the entire selection in the native edit so Undo can restore the range.
       const end = draft.selectionEnd;
       const selection = draft.value.slice(draft.selectionStart, end);
@@ -127,6 +140,7 @@
       setStatus("Sample dictation inserted.");
     });
     draft.addEventListener("input", () => {
+      edited = true;
       ready();
       if (selected && status.textContent !== idle) setStatus(idle);
     });

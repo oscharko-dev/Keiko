@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { chromium } from "@playwright/test";
+import { chromium, webkit } from "@playwright/test";
 
 /** @param {import("@playwright/test").Page} page */
 async function checkEvidence(page) {
@@ -233,5 +233,39 @@ test("Memory reference in both palettes", async (t) => {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
       await page.close();
     });
+  }
+});
+
+test("WebKit keeps both edited drafts and privacy choices during the dictation example", async (t) => {
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  for (const theme of ["light", "dark"]) {
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    page.setDefaultTimeout(4000);
+    await page.addInitScript((value) => localStorage.setItem("keiko-ds-theme", value), theme);
+    await page.goto(new globalThis.URL("memory.html", import.meta.url).href);
+    const forms = page.locator("[data-memory-composer] form");
+    assert.equal(await forms.count(), 2);
+    for (const form of await forms.all()) {
+      const privacy = form.locator(".mem-privacy");
+      await privacy.click();
+      const input = form.locator("textarea");
+      const draft = "Review the tests";
+      await input.pressSequentially(draft);
+      await input.press("ControlOrMeta+a");
+      await form.getByRole("button", { name: "Dictate" }).click();
+      assert.equal(await input.inputValue(), draft);
+      assert.equal(await privacy.getAttribute("aria-pressed"), "true");
+      assert.ok(await input.evaluate((node) => node.matches(":focus")));
+      assert.match(await form.getByRole("status").innerText(), /Dictation unavailable/u);
+      const link = form.getByRole("link", { name: /new tab/u });
+      assert.equal(await link.getAttribute("href"), "workspace.html#compose");
+      assert.equal(await link.getAttribute("target"), "_blank");
+      await input.press("ControlOrMeta+z");
+      assert.equal(await input.inputValue(), "");
+      await input.press("ControlOrMeta+Shift+z");
+      assert.equal(await input.inputValue(), draft);
+    }
+    await page.close();
   }
 });
