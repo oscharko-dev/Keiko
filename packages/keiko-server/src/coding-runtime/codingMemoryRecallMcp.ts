@@ -119,6 +119,13 @@ const CODING_MEMORY_RECALL_OPERATION = defineActivityLogOperation({
     },
     // How many memories one recall returned; never their ids or text.
     count: { type: "integer", dataClass: "count", required: false },
+    // Whether the person's message history was large enough for a shared word to count (#4841).
+    wordEvidence: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["read", "too-small", "unavailable"],
+    },
     ...CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   },
   ...CODING_RUN_TOOL_LOG_SHAPE,
@@ -133,6 +140,7 @@ function recordCodingMemoryRecall(
   reason: RecallReason | undefined,
   count?: number,
   completeness: "complete" | "unknown" = "complete",
+  wordEvidence?: "read" | "too-small" | "unavailable",
 ): void {
   log?.write(
     activityLogEvent(
@@ -145,6 +153,7 @@ function recordCodingMemoryRecall(
         loss: "none",
         ...(reason === undefined ? {} : { reason }),
         ...(count === undefined ? {} : { count }),
+        ...(wordEvidence === undefined ? {} : { wordEvidence }),
       },
     ),
   );
@@ -353,7 +362,15 @@ function settlePossibleRecall(
   } catch (error) {
     reportRecallReceiptFailure(diagnostics, context, error);
   }
-  recordCodingMemoryRecall(log, context.runId, "recall", undefined, delivered.length, "unknown");
+  recordCodingMemoryRecall(
+    log,
+    context.runId,
+    "recall",
+    undefined,
+    delivered.length,
+    "unknown",
+    recalled.wordEvidence,
+  );
 }
 
 function reportRecallReceiptFailure(
@@ -385,7 +402,15 @@ function settleRecallReceipt(
   } catch (error) {
     reportRecallReceiptFailure(diagnostics, context, error);
   }
-  recordCodingMemoryRecall(log, context.runId, "recall", undefined, delivered.length);
+  recordCodingMemoryRecall(
+    log,
+    context.runId,
+    "recall",
+    undefined,
+    delivered.length,
+    "complete",
+    recalled.wordEvidence,
+  );
 }
 
 class CodingMemoryRecallService implements CodingMemoryRecall {
@@ -486,7 +511,10 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
       // The last point where this answer's memory text is decided: every memory is checked again,
       // so one forgotten, edited or expired since the retrieval is not published (#4698 review).
       // Its use is recorded only once the native response carrying it finished sending.
-      const recalled = admittedProjectMemoryContext(retrieved);
+      const recalled = {
+        ...admittedProjectMemoryContext(retrieved),
+        wordEvidence: retrieved.wordEvidence,
+      };
       const fitted = fitRecall(recalled);
       // The answer still crosses the managed connection and the relay's response: it is held to
       // the same decision up to its last byte, so Memory switched off or a memory forgotten while

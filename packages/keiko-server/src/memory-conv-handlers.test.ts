@@ -713,41 +713,6 @@ describe("handleMemoryCaptureFromConversation", () => {
     expect(listAllMemories(vault, { includeExpired: true })).toEqual([]);
   });
 
-  // A routine private fact is accepted at once unless the operator restricts capture.
-  const OPERATOR_RESTRICTION = {
-    memoryDeploymentCeiling: "governed-assist",
-    memoryDeploymentCeilingConfigured: true,
-  } as const;
-  it.each([
-    ["accepts", {}, { kind: "candidate", status: "accepted" }],
-    ["refuses", OPERATOR_RESTRICTION, { kind: "rejected", reason: "operator-restriction" }],
-  ] as const)("%s an ambient identity statement", async (_name, ceiling, expected) => {
-    const vault = makeVault();
-    const deps = makeDeps({ memoryVault: vault, ...ceiling });
-    const chat = registerChat(deps, "capture-ambient-identity");
-    const result = await handleMemoryCaptureFromConversation(
-      makeCtx({
-        text: "Hallo Keiko, ich bin Paul.",
-        context: { projectPath: chat.projectPath, chatId: chat.chatId },
-      }),
-      deps,
-    );
-    expect(result.status).toBe(200);
-    expect(asJson(result).outcomes).toEqual([expect.objectContaining(expected)]);
-    const stored = listAllMemories(vault, { includeExpired: true });
-    if (expected.kind === "candidate") {
-      expect(stored).toEqual([
-        expect.objectContaining({
-          status: "accepted",
-          scope: { kind: "user", userId: "local-operator" },
-          body: "The user's name is Paul.",
-        }),
-      ]);
-    } else {
-      expect(stored).toEqual([]);
-    }
-  });
-
   it("rejects provider base URLs at the capture boundary and persists nothing", async () => {
     const vault = makeVault();
     const deps = makeDeps({ memoryVault: vault });

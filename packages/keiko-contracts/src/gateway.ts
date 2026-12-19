@@ -883,13 +883,15 @@ export interface GatewayRequest {
   /** Optional provider-neutral reasoning level, admitted only from the selected model capability. */
   readonly reasoningEffort?: ModelReasoningEffort | undefined;
   /**
-   * Internal, server-chosen preference to spend no reasoning on a mechanical call. `"off"` asks an
-   * OpenAI-compatible adapter for the wire-only `reasoning_effort: "none"` unless an explicit
-   * `reasoningEffort` or a provider requirement already decides. It is deliberately not a
-   * `ModelReasoningEffort` value and never user-selectable (#3640); a provider that rejects the
-   * parameter is retried once without it.
+   * Internal, server-chosen preference for how much reasoning a mechanical call should spend.
+   * `"off"` asks an OpenAI-compatible adapter for the wire-only `reasoning_effort: "none"`; `"low"`
+   * asks for `"low"`, and only from a deployment the adapter has seen reasoning in an earlier answer,
+   * so it never switches reasoning on for a model that answers without it (#4844). Either applies
+   * only when no explicit `reasoningEffort` or provider requirement already decides. It is
+   * deliberately not a `ModelReasoningEffort` value and never user-selectable (#3640); a provider
+   * that rejects the parameter is retried once without it, and that deployment is not asked again.
    */
-  readonly reasoningPreference?: "off" | undefined;
+  readonly reasoningPreference?: "off" | "low" | undefined;
 }
 
 // ─── Tool-call normalisation ──────────────────────────────────────────────────

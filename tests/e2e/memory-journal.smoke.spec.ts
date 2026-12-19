@@ -14,6 +14,8 @@ skipUnlessMemoriaVivaOffered();
 const CHAT_MODEL_ID = "e2e-chat-model";
 const REPLY_MARKER = "KEIKO_E2E_STREAM_OK";
 const CAPTURE_MARKER = "KEIKO_E2E_JOURNAL_CAPTURE";
+// The model mock labels a sentence with this marker a preference, which the standing profile shows.
+const PREFERENCE_MARKER = "KEIKO_E2E_JOURNAL_PREFERENCE";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const temporaryProjects: string[] = [];
 
@@ -414,7 +416,7 @@ test("reclassifies an existing private memory and keeps its tags and wording @sm
   request,
 }, testInfo) => {
   const chat = await openChatWithMemory(page, request);
-  const fact = `I prefer linen aprons for workshop ${repetitionTag(testInfo)}`;
+  const fact = `I prefer linen aprons for workshop ${repetitionTag(testInfo)} ${PREFERENCE_MARKER}`;
   await sendTurn(chat, fact);
   const window = await openMemoryWindow(page);
   const profile = window.getByRole("region", { name: "What Keiko knows about you" });
@@ -481,7 +483,7 @@ test("pinning and unpinning in the memory window change the next answer's profil
   request,
 }, testInfo) => {
   const chat = await openChatWithMemory(page, request);
-  const fact = `I prefer copper shawls for workshop ${repetitionTag(testInfo)}`;
+  const fact = `I prefer copper shawls for workshop ${repetitionTag(testInfo)} ${PREFERENCE_MARKER}`;
   await sendTurn(chat, fact);
   const window = await openMemoryWindow(page);
   const profile = window.getByRole("region", { name: "What Keiko knows about you" });

@@ -21,7 +21,7 @@ const RULES = Object.keys(testDeterminismPlugin.rules).map((rule) => `${PREFIX}$
 // repaired instead of registered. Lower a ceiling when the register is pruned; never raise it.
 const CEILINGS = {
   "keiko-test-determinism/no-fixed-sleep": 73,
-  "keiko-test-determinism/no-unguarded-wall-clock-assertion": 195,
+  "keiko-test-determinism/no-unguarded-wall-clock-assertion": 187,
   "keiko-test-determinism/no-short-hex-negative-substring": 13,
 };
 

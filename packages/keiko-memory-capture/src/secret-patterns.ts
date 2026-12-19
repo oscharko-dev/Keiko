@@ -155,8 +155,20 @@ function looksLikeGermanTaxId(value: string): boolean {
   );
 }
 
+// The form every identifier check reads: compatibility-composed, so a no-break or em space and a
+// full-width digit read like their plain forms, invisible format characters dropped and runs of
+// white space made one space. A number written with any of them is the same number, and a check
+// that read the raw text would miss what the stored, normalised text then holds.
+export function identifierShape(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/\s+/gu, " ");
+}
+
 export function looksLikeEuDePii(value: string): boolean {
-  return GERMAN_IBAN_RE.test(value) || looksLikeGermanTaxId(value) || GERMAN_PHONE_RE.test(value);
+  const shape = identifierShape(value);
+  return GERMAN_IBAN_RE.test(shape) || looksLikeGermanTaxId(shape) || GERMAN_PHONE_RE.test(shape);
 }
 
 const INTERNATIONAL_IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,3})?\b/i;
@@ -183,12 +195,13 @@ const CUSTOMER_IDENTIFIER_LABEL_RE = new RegExp(
 // What a fact learned without anyone approving it must never hold, whichever way it was written.
 // A person's own clear "Merke dir" stays their decision and takes the review path instead.
 export function looksLikePersonalIdentifier(value: string): boolean {
+  const shape = identifierShape(value);
   return (
-    looksLikeEuDePii(value) ||
-    INTERNATIONAL_IBAN_RE.test(value) ||
-    INTERNATIONAL_PHONE_RE.test(value) ||
-    NORTH_AMERICAN_PHONE_RE.test(value) ||
-    CUSTOMER_IDENTIFIER_LABEL_RE.test(value)
+    looksLikeEuDePii(shape) ||
+    INTERNATIONAL_IBAN_RE.test(shape) ||
+    INTERNATIONAL_PHONE_RE.test(shape) ||
+    NORTH_AMERICAN_PHONE_RE.test(shape) ||
+    CUSTOMER_IDENTIFIER_LABEL_RE.test(shape)
   );
 }
 

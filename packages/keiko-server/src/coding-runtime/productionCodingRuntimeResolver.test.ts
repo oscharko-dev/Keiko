@@ -2249,6 +2249,7 @@ describe("production coding runtime resolver", () => {
     recall.attach({});
     recall.useProjectMemory(
       createCodingRuntimeProjectMemoryPort({
+        wordBackground: () => messageWordBackground(),
         vault: vaultWithProjectFact("/repo"),
         evidenceStore: createInMemoryEvidenceStore(),
         redactString: (value) => value,
@@ -3321,6 +3322,7 @@ import {
   productionRuntimeAuthorityFacts,
   runtimeMaxDurationMs,
 } from "./productionRuntimeWorkspaceAuthority.js";
+import { messageWordBackground } from "./test-support/messageHistory.js";
 
 function acceptedInitializationProjectionFixture() {
   const base = catalogRuntimeFixture("autonomous-delivery");
