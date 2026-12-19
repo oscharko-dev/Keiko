@@ -15,6 +15,34 @@ html[data-palette-switch] *::before,
 html[data-palette-switch] *::after {
   transition-property: none !important;
 }
+/* Auto can change before matchMedia dispatches its event. Exclude colour
+   transitions in the resting style too, including the shared input styles.
+   Keep spatial feedback for switches, sorting, press and elevation. */
+html:not([data-hc="more"])
+  :is(
+    .c-iconbtn,
+    .c-field,
+    .c-toggle,
+    .c-speed-face,
+    .c-msg-close,
+    .tc-opt,
+    .hub-card,
+    .c-table tbody tr,
+    .c-check .bx,
+    .c-radio .rb,
+    .c-stepper button,
+    .c-drop,
+    .kx-ctl,
+    .lib-cell
+  ) {
+  transition-property: none;
+}
+html:not([data-hc="more"]) :is(.c-btn, .c-table th .so, .lift-demo) {
+  transition-property: transform;
+}
+html:not([data-hc="more"]) .c-toggle span {
+  transition-property: left;
+}
 *,
 *::before,
 *::after {

@@ -154,6 +154,23 @@ for (const engine of [chromium, webkit]) {
         await page.addInitScript(() => localStorage.setItem("keiko-ds-theme", "light"));
         page.setDefaultTimeout(4000);
         await paletteFrames(page, name, selector);
+        // A media-query change event can arrive after the first painted frame.
+        // Inspect the resting style before asking the OS to change contrast.
+        const mixed = await page
+          .locator(selector)
+          .first()
+          .evaluate((element) => {
+            const style = getComputedStyle(element);
+            const durations = style.transitionDuration.split(",").map((s) => Number.parseFloat(s));
+            return style.transitionProperty
+              .split(",")
+              .filter(
+                (property, i) =>
+                  durations[i % durations.length] > 0 &&
+                  /all|color|background|fill/u.test(property),
+              );
+          });
+        assert.deepEqual(mixed, []);
         for (const contrast of /** @type {const} */ (["more", "no-preference"])) {
           await page.emulateMedia({ contrast });
           const transitions = await page
