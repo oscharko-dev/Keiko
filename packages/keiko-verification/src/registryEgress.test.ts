@@ -346,7 +346,8 @@ describe("startRegistryEgressProxy", () => {
     const userconfig = writeRegistryEgressUserconfig(parent, proxy).path;
     expect(userconfig.startsWith(join(parent, ".keiko-npm-"))).toBe(true);
     expect(readFileSync(userconfig, "utf8")).toBe(
-      `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
+      `; keiko-owner-pid=${String(process.pid)}\n` +
+        `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
         `https-proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n`,
     );
     if (process.platform !== "win32") {

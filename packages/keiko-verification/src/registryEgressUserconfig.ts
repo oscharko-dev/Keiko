@@ -11,6 +11,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -18,6 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   inspectWindowsOwnerPrivateFiles,
   protectWindowsOwnerPrivateFile,
@@ -46,24 +48,48 @@ const USERCONFIG_FOLDER_PREFIX = ".keiko-npm-";
 // mkdtemp appends six characters from [A-Za-z0-9] to the prefix.
 const USERCONFIG_FOLDER_NAME = /^\.keiko-npm-[A-Za-z0-9]{6}$/u;
 
+// The first line of every user configuration names the Keiko process that wrote it; npm reads a
+// `;` line as a comment.
+const OWNER_LINE = /^; keiko-owner-pid=(\d{1,10})\n/u;
+
+function ownerLine(pid: number): string {
+  return `; keiko-owner-pid=${String(pid)}\n`;
+}
+
+/** The process id a left user configuration names, or undefined when it is not Keiko's own. */
+function ownerOf(directory: string): number | undefined {
+  const userconfig = join(directory, ".npmrc");
+  // No configuration file in it: it holds no credential Keiko wrote, so it stays. A file that
+  // exists but cannot be read stops the install (fail closed), never a guess.
+  if (lstatSync(userconfig, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
+  const match = OWNER_LINE.exec(readFileSync(userconfig, "utf8"));
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
 /**
- * Removes the user-configuration folders an earlier install left in `parent` because Keiko ended
- * before it could remove them (a crash, a forced quit). They can hold the registry's credential
- * (#4877), and `parent` may be the person's own tree, so none may outlive the install that wrote
- * it. Only real folders with mkdtemp's exact name shape are removed, never a link; a removal that
- * fails is thrown, so the install stops before it writes another credential beside the old one.
- * The server runs the verifications of one root one at a time (verificationExecution.ts, its
- * exclusive queue), so no folder of a running install is touched.
+ * Removes the user-configuration folders an earlier install left in `parent` because the Keiko
+ * process that wrote them ended before it could remove them (a crash, a forced quit). They can
+ * hold the registry's credential (#4877), and `parent` may be the person's own tree, so none may
+ * outlive the process that wrote it. A folder is removed only when it has mkdtemp's exact name
+ * shape, is a real folder (never a link or junction), carries Keiko's owner line, and that owner
+ * is neither this process nor any other running one (a liveness Keiko cannot establish counts as
+ * running): an install of this or another Keiko process
+ * that is still running keeps its folder, and a person's own folder of that name is never touched.
+ * A removal that fails is thrown, so the install stops before it writes another credential.
  */
 export function sweepStaleRegistryEgressUserconfigs(
   parent: string,
   remove: (directory: string) => void = removeFolder,
+  runs: (pid: number) => boolean = isProcessAlive,
 ): number {
   let swept = 0;
   for (const entry of readdirSync(parent, { withFileTypes: true })) {
     if (!USERCONFIG_FOLDER_NAME.test(entry.name)) continue;
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-    remove(join(parent, entry.name));
+    const directory = join(parent, entry.name);
+    const owner = ownerOf(directory);
+    if (owner === undefined || owner === process.pid || runs(owner)) continue;
+    remove(directory);
     swept += 1;
   }
   return swept;
@@ -81,6 +107,8 @@ export interface RegistryEgressUserconfigOptions {
   readonly inspect?: typeof inspectWindowsOwnerPrivateFiles | undefined;
   /** Test seam: removes the user configuration's folder, once it is known to be that folder. */
   readonly removeDirectory?: ((directory: string) => void) | undefined;
+  /** Test seam: whether the process a left user configuration names still runs. */
+  readonly processRuns?: ((pid: number) => boolean) | undefined;
   /** Test seam: reads the identity of the folder `mkdtemp` just made. */
   readonly identifyFolder?: ((directory: string) => WindowsOpenedFileIdentity) | undefined;
   /**
@@ -121,7 +149,11 @@ export function writeRegistryEgressUserconfig(
   proxy: Pick<RegistryEgressProxy, "url" | "credential">,
   options: RegistryEgressUserconfigOptions = {},
 ): RegistryEgressUserconfig {
-  sweepStaleRegistryEgressUserconfigs(parent, options.removeDirectory ?? removeFolder);
+  sweepStaleRegistryEgressUserconfigs(
+    parent,
+    options.removeDirectory ?? removeFolder,
+    options.processRuns ?? isProcessAlive,
+  );
   const directory = mkdtempSync(join(parent, USERCONFIG_FOLDER_PREFIX));
   const made = (options.identifyFolder ?? identifyFolder)(directory);
   const remove = options.removeDirectory ?? removeFolder;
@@ -135,7 +167,8 @@ export function writeRegistryEgressUserconfig(
     assertSameFolder(directory, made);
     const url = authenticatedProxyUrl(proxy);
     const auth = registryAuthLine(options.registryAuth);
-    writeCredential(userconfig, `proxy=${url}\nhttps-proxy=${url}\n${auth}`, (opened) => {
+    const owner = ownerLine(process.pid);
+    writeCredential(userconfig, `${owner}proxy=${url}\nhttps-proxy=${url}\n${auth}`, (opened) => {
       if (windows) assertWindowsCustody(directory, userconfig, opened, options);
     });
     assertSameFolder(directory, made);
