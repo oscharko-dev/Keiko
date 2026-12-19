@@ -45,11 +45,19 @@
         <div class="row">
           <label for="search-tokens">Find a token</label
           ><input id="search-tokens" type="search" placeholder="Try composer or --ed-diff" />
+          <label for="availability">Availability</label
+          ><select id="availability">
+            <option value="all">All names</option>
+            <option value="product">Product</option>
+            <option value="reference">Reference only</option>
+          </select>
         </div>
         <output id="found"></output>
         <p>
           Each rule applies to every name in its group. Values follow the appearance controls.
-          Component-local parameters resolve on their owner.
+          Product names come from the compiled bindings and global stylesheet. Check the owning
+          selector before use. The preview can show proposed values. Names marked
+          <strong>Reference only</strong> need a product binding before use in the app.
           <a href="surface-tokens.css">Reference additions</a> extend
           <a href="keiko-semantic-tokens.css">semantic tokens</a>. See the
           <a href="AUDIT.md">binding differences</a> before adoption.
@@ -138,8 +146,10 @@
           Never set minimum widths from these values. Reflow at 320 CSS pixels.
         </p>
         <div class="token-list">
-          <code>--measure-dialog</code><code>--measure-form</code><code>--measure-reading</code
-          ><code>--workbench-column</code>
+          <code data-reference-only>--measure-dialog</code
+          ><code data-reference-only>--measure-form</code
+          ><code data-reference-only>--measure-reading</code
+          ><code data-reference-only>--workbench-column</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -149,7 +159,10 @@
           glyphs smaller. Never shrink interaction with compact density. Give dragging an equivalent
           button or key.
         </p>
-        <div class="token-list"><code>--target-floor</code><code>--target-touch</code></div>
+        <div class="token-list">
+          <code data-reference-only>--target-floor</code
+          ><code data-reference-only>--target-touch</code>
+        </div>
       </section>
       <section class="stack" data-group>
         <h2>Control density</h2>
@@ -176,7 +189,7 @@
           Use a single stroke for divisions between separate regions. Never rely on a faint hairline
           to identify a control. Use control-edge.
         </p>
-        <div class="token-list"><code>--stroke</code></div>
+        <div class="token-list"><code data-reference-only>--stroke</code></div>
       </section>
       <section class="stack" data-group>
         <h2>Glyph size</h2>
@@ -184,7 +197,7 @@
           Align Lift icons with the first line of the label. Hide decorative SVGs. Give icon buttons
           a visible tooltip and an accessible name.
         </p>
-        <div class="token-list"><code>--icon-inline</code></div>
+        <div class="token-list"><code data-reference-only>--icon-inline</code></div>
       </section>
       <section class="stack" data-group>
         <h2>Resting elevation</h2>
@@ -428,9 +441,13 @@
           alone. Use native states and a visible reason.
         </p>
         <div class="token-list">
-          <code>--control-disabled</code><code>--control-edge</code><code>--control-focus</code
-          ><code>--control-hover</code><code>--control-invalid</code><code>--control-offset</code
-          ><code>--control-selected</code>
+          <code data-reference-only>--control-disabled</code
+          ><code data-reference-only>--control-edge</code
+          ><code data-reference-only>--control-focus</code
+          ><code data-reference-only>--control-hover</code
+          ><code data-reference-only>--control-invalid</code
+          ><code data-reference-only>--control-offset</code
+          ><code data-reference-only>--control-selected</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -797,13 +814,24 @@
           descriptions.
         </p>
         <div class="token-list">
-          <code>--ed-blame-bg</code><code>--ed-blame-fg</code><code>--ed-breakpoint</code
-          ><code>--ed-breakpoint-disabled</code><code>--ed-breakpoint-ring</code
-          ><code>--ed-fold-arrow</code><code>--ed-fold-bg</code><code>--ed-fold-placeholder</code
-          ><code>--ed-inlay-bg</code><code>--ed-inlay-fg</code><code>--ed-inlay-value-bg</code
-          ><code>--ed-inlay-value-fg</code><code>--ed-logpoint</code><code>--ed-run-glyph</code
-          ><code>--ed-vcs-added</code><code>--ed-vcs-modified</code><code>--ed-vcs-removed</code
-          ><code>--ed-vcs-staged</code>
+          <code data-reference-only>--ed-blame-bg</code
+          ><code data-reference-only>--ed-blame-fg</code
+          ><code data-reference-only>--ed-breakpoint</code
+          ><code data-reference-only>--ed-breakpoint-disabled</code
+          ><code data-reference-only>--ed-breakpoint-ring</code
+          ><code data-reference-only>--ed-fold-arrow</code
+          ><code data-reference-only>--ed-fold-bg</code
+          ><code data-reference-only>--ed-fold-placeholder</code
+          ><code data-reference-only>--ed-inlay-bg</code
+          ><code data-reference-only>--ed-inlay-fg</code
+          ><code data-reference-only>--ed-inlay-value-bg</code
+          ><code data-reference-only>--ed-inlay-value-fg</code
+          ><code data-reference-only>--ed-logpoint</code
+          ><code data-reference-only>--ed-run-glyph</code
+          ><code data-reference-only>--ed-vcs-added</code
+          ><code data-reference-only>--ed-vcs-modified</code
+          ><code data-reference-only>--ed-vcs-removed</code
+          ><code data-reference-only>--ed-vcs-staged</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -814,7 +842,7 @@
           selections and keyboard escape.
         </p>
         <div class="token-list">
-          <code>--ed-bg</code><code>--ed-bg-gutter</code><code>--ed-border</code
+          <code>--ed-bg</code><code>--ed-bg-gutter</code><code data-reference-only>--ed-border</code
           ><code>--ed-bracket-match</code><code>--ed-cursor</code><code>--ed-fg</code
           ><code>--ed-find-match</code><code>--ed-find-match-active</code><code>--ed-focus</code
           ><code>--ed-focus-inner</code><code>--ed-gutter-fg</code><code>--ed-gutter-fg-active</code
@@ -832,8 +860,10 @@
           Do not fork geometry. Wrap controls and expose full names at high zoom.
         </p>
         <div class="token-list">
-          <code>--composer-chip-limit</code><code>--composer-inset</code
-          ><code>--composer-limit</code><code>--composer-measure</code>
+          <code data-reference-only>--composer-chip-limit</code
+          ><code data-reference-only>--composer-inset</code
+          ><code data-reference-only>--composer-limit</code
+          ><code data-reference-only>--composer-measure</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -843,8 +873,9 @@
           failure colour. Announce file, operation and line.
         </p>
         <div class="token-list">
-          <code>--change-added-line</code><code>--change-removed</code
-          ><code>--change-removed-line</code>
+          <code data-reference-only>--change-added-line</code
+          ><code data-reference-only>--change-removed</code
+          ><code data-reference-only>--change-removed-line</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -854,7 +885,9 @@
           read-only output look editable. Allow selection, wrapping and named scroll regions.
         </p>
         <div class="token-list">
-          <code>--console-size</code><code>--console-surface</code><code>--console-text</code>
+          <code data-reference-only>--console-size</code
+          ><code data-reference-only>--console-surface</code
+          ><code data-reference-only>--console-text</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -863,7 +896,7 @@
           Indent each child by one level and preserve the disclosure column. Avoid unlimited
           indentation. Expose depth and expansion state.
         </p>
-        <div class="token-list"><code>--tree-indent</code></div>
+        <div class="token-list"><code data-reference-only>--tree-indent</code></div>
       </section>
       <section class="stack" data-group>
         <h2>Pane separator</h2>
@@ -871,7 +904,10 @@
           Centre the rule inside the larger pointer target. Do not require dragging. Supply arrows,
           named controls and a reset.
         </p>
-        <div class="token-list"><code>--splitter-rule</code><code>--splitter-target</code></div>
+        <div class="token-list">
+          <code data-reference-only>--splitter-rule</code
+          ><code data-reference-only>--splitter-target</code>
+        </div>
       </section>
       <section class="stack" data-group>
         <h2>Setup hints</h2>
@@ -879,7 +915,7 @@
           Use quiet text and a contextual icon beside one concrete next step. Avoid a tinted panel
           or alert. Announce the changed instruction politely.
         </p>
-        <div class="token-list"><code>--feedback-hint</code></div>
+        <div class="token-list"><code data-reference-only>--feedback-hint</code></div>
       </section>
       <section class="stack" data-group>
         <h2>Progress</h2>
@@ -887,7 +923,10 @@
           Use ink on track for measured completion. Never invent a total. Use a labelled progress
           element or a phase sentence.
         </p>
-        <div class="token-list"><code>--progress-ink</code><code>--progress-track</code></div>
+        <div class="token-list">
+          <code data-reference-only>--progress-ink</code
+          ><code data-reference-only>--progress-track</code>
+        </div>
       </section>
       <section class="stack" data-group>
         <h2>Speed indicator</h2>
@@ -897,7 +936,8 @@
           keyboard accessible.
         </p>
         <div class="token-list">
-          <code>--speed</code><code>--speed-fill</code><code>--speed-turn</code>
+          <code data-reference-only>--speed</code><code data-reference-only>--speed-fill</code
+          ><code data-reference-only>--speed-turn</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -907,9 +947,12 @@
           treatment. Avoid stacking notices. Keep actions out of the live region.
         </p>
         <div class="token-list">
-          <code>--message-border</code><code>--message-danger-border</code
-          ><code>--message-danger-icon-surface</code><code>--message-danger-surface</code
-          ><code>--message-icon-surface</code><code>--message-surface</code>
+          <code data-reference-only>--message-border</code
+          ><code data-reference-only>--message-danger-border</code
+          ><code data-reference-only>--message-danger-icon-surface</code
+          ><code data-reference-only>--message-danger-surface</code
+          ><code data-reference-only>--message-icon-surface</code
+          ><code data-reference-only>--message-surface</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -918,7 +961,7 @@
           Set locally from the message variant and use only on its mark. Never supply an arbitrary
           status colour. Follow the central mapping and include a word.
         </p>
-        <div class="token-list"><code>--sev</code></div>
+        <div class="token-list"><code data-reference-only>--sev</code></div>
       </section>
       <section class="stack" data-group>
         <h2>Rail geometry</h2>
@@ -990,6 +1033,42 @@
         </p>
         <div class="token-list">
           <code>--bg</code><code>--card</code><code>--inset</code><code>--surface</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Product controls and editor overlays</h2>
+        <p>
+          Use stepper size and offset together to leave room for numeric input. Keep the Voice aura
+          local to its composer and pair the level with text. Avoid motion as the sole indicator.
+        </p>
+        <div class="token-list">
+          <code>--number-stepper-size</code><code>--number-stepper-right</code
+          ><code>--voice-aura-core</code><code>--voice-aura-composer-opacity</code
+          ><code>--voice-aura-edge-mix</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Update command</h2>
+        <p>
+          Use the border, surface, text and highlight together for copyable commands. Keep selection
+          legible and avoid conveying a required action by the highlight alone.
+        </p>
+        <div class="token-list">
+          <code>--upd-command-code-border</code><code>--upd-command-code-surface</code
+          ><code>--upd-command-code-text</code><code>--upd-command-code-highlight</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Editor placement</h2>
+        <p>
+          Use tab and action masks to separate focus from insertion rings. Preserve a visible
+          keyboard outline. Bound hover width to the pane and reserve space for root actions so long
+          names never push them off screen.
+        </p>
+        <div class="token-list">
+          <code>--ed-tab-outline-mask</code><code>--ed-tab-insert-outline</code
+          ><code>--ed-tab-insert-ring</code><code>--ed-action-outline-mask</code
+          ><code>--ed-hover-max-width</code><code>--files-root-action-reserve</code>
         </div>
       </section>
     </main>

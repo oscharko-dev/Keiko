@@ -577,18 +577,23 @@
               aria-label="Ask Keiko about your code"
             ></textarea>
             <div class="c-composer-bar">
-              <button class="c-iconbtn" aria-label="Attach">
-                <span class="ico" data-licon="plus" data-size="18"></span>
-              </button>
-              <button class="c-pill">
-                <span class="ico" data-licon="bolt" data-size="14"></span>gpt-oss-120b
-              </button>
-              <button class="c-iconbtn" aria-label="Dictate">
-                <span class="ico" data-licon="mic" data-size="18"></span>
-              </button>
-              <button class="c-composer-send" aria-label="Send">
-                <span class="ico" data-licon="send" data-size="18"></span>
-              </button>
+              <div class="cmp-context">
+                <button class="c-iconbtn" type="button" aria-label="Attach">
+                  <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+                </button>
+                <button class="c-pill cmpModelChip" type="button" title="Local model">
+                  <span class="ico" data-licon="llm" data-size="14" aria-hidden="true"></span
+                  ><span class="cmp-name">Local model</span>
+                </button>
+              </div>
+              <div class="cmp-actions">
+                <button class="c-iconbtn" type="button" aria-label="Dictate">
+                  <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+                </button>
+                <button class="c-composer-send" type="submit" aria-label="Send">
+                  <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+                </button>
+              </div>
             </div>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
@@ -631,9 +636,11 @@
               <td>Model chip</td>
               <td>
                 Both windows use <span class="cls">cmpModelChip</span> with a cube in the text
-                colour. Keep a visible model label up to <code>--composer-chip-limit</code> or the
-                available width. Truncate a long name with an ellipsis. Keep the full name
-                accessible in the picker. Never collapse the model to an icon.
+                colour. The approved narrow Chat bar uses an icon alone with the full name as a
+                tooltip and accessible name to stay on one row.
+                <a href="DECISIONS.md">Pending shared layout</a> · Keep a visible model label up to
+                <code>--composer-chip-limit</code> or the available width. Truncate a long name with
+                an ellipsis. Keep the full name as the accessible name, tooltip and picker entry.
               </td>
             </tr>
             <tr>

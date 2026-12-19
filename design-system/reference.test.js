@@ -14,14 +14,28 @@ const pages = readdirSync(here)
   .filter((name) => name.endsWith(".html"))
   .map((name) => name.slice(0, -5));
 
-test("every published token has a usage rule", () => {
-  const catalog = read("tokens.html");
-  for (const sheet of sheets) {
-    postcss.parse(read(sheet)).walkDecls((declaration) => {
-      if (declaration.prop.startsWith("--"))
-        assert.ok(catalog.includes(">" + declaration.prop + "<"), declaration.prop);
+test("the catalogue distinguishes deployed names from reference-only proposals", () => {
+  /** @type {{compileProductDesignTokens(root: string): string}} */
+  const product = createRequire(import.meta.url)("../packages/keiko-ui/design-tokens.mjs");
+  const deployed = new Set();
+  const documented = new Set();
+  const collect = (/** @type {string} */ css, /** @type {Set<string>} */ target) => {
+    postcss.parse(css).walkDecls((decl) => {
+      if (decl.prop.startsWith("--")) target.add(decl.prop);
     });
+  };
+  collect(product.compileProductDesignTokens(here + "/.."), deployed);
+  collect(read("../packages/keiko-ui/src/app/globals.css"), deployed);
+  for (const sheet of sheets) collect(read(sheet), documented);
+  const seen = new Set();
+  for (const [, marker, name] of read("tokens.html").matchAll(
+    /<code( data-reference-only)?>(--[\w-]+)</gu,
+  )) {
+    assert.equal(Boolean(marker), !deployed.has(name), name);
+    assert.ok(!seen.has(name), name);
+    seen.add(name);
   }
+  assert.deepEqual(seen, new Set([...deployed, ...documented]));
 });
 
 test("surface inventory includes every window and presentation file exactly once", () => {
@@ -90,43 +104,64 @@ async function accessibility(page) {
 }
 
 /** @param {import("@playwright/test").Page} page */
-async function exerciseComposer(page) {
-  const boxes = page.locator(".c-composer");
-  assert.equal(await boxes.count(), 2);
-  const styles = await boxes.evaluateAll((els) =>
-    els.map((el) =>
-      [
-        el,
-        el.querySelector("textarea"),
-        el.querySelector(".c-composer-bar"),
-        el.querySelector("button"),
-      ].map((node) => {
-        if (!node) throw new Error("Missing composer part");
-        const s = getComputedStyle(node);
-        return [
-          s.backgroundColor,
-          s.color,
-          s.font,
-          s.border,
-          s.padding,
-          s.gap,
-          s.borderRadius,
-          s.width,
-          s.height,
-        ];
-      }),
-    ),
+async function compareComposer(page) {
+  const browser = page.context().browser();
+  if (!browser) throw new Error("Missing browser");
+  const theme = await page.locator("html").getAttribute("data-theme");
+  const spec = await browser.newPage({ reducedMotion: "reduce" });
+  await spec.addInitScript(
+    (value) => localStorage.setItem("keiko-ds-theme", value),
+    theme ?? "dark",
   );
-  assert.deepEqual(styles[0], styles[1]);
+  try {
+    await spec.goto(new globalThis.URL("components.html", page.url()).href);
+    await spec.evaluate(() => document.fonts.ready);
+    const boxes = page.locator(".c-composer");
+    assert.equal(await boxes.count(), 2);
+    for (const draft of await boxes.locator("textarea").all()) await draft.fill("Test");
+    await page.locator("h1").click();
+    /** @param {import("@playwright/test").Locator} box */
+    const parts = (box) =>
+      box.evaluate((el) =>
+        [el, ...el.querySelectorAll("textarea, .c-composer-bar, button")].map((node) => {
+          const s = getComputedStyle(node);
+          return [
+            node.className,
+            node.querySelector(".ico")?.getAttribute("data-licon"),
+            s.backgroundColor,
+            s.color,
+            s.font,
+            s.border,
+            s.padding,
+            s.gap,
+            s.borderRadius,
+            node.matches("button") ? [s.width, s.height] : null,
+          ];
+        }),
+      );
+    const expected = await parts(spec.locator("#composer .c-composer"));
+    for (const box of await boxes.all()) assert.deepEqual(await parts(box), expected);
+  } finally {
+    await spec.close();
+  }
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function exerciseComposer(page) {
+  await compareComposer(page);
+  const boxes = page.locator(".c-composer");
   for (const box of await boxes.all()) {
     const input = box.locator("textarea");
     await input.fill("Review the tests");
-    const action = box.locator("button");
+    const action = box.locator(".c-composer-send");
+    await box.locator(".cmpModelChip").click();
+    await page.getByRole("button", { name: "Clear selection" }).click();
+    await box.locator(".c-composer-send:disabled").waitFor();
+    await box.locator(".cmpModelChip").click();
+    await page.locator("#models").getByRole("button", { name: "Local model", exact: true }).click();
+    await box.locator(".c-composer-send:enabled").waitFor();
     const ink = await action.evaluate((el) => getComputedStyle(el).color);
-    assert.equal(
-      await action.locator("[data-send] .mark").evaluate((el) => getComputedStyle(el).color),
-      ink,
-    );
+    assert.equal(await action.locator(".ico").evaluate((el) => getComputedStyle(el).color), ink);
     await input.press("Shift+Enter");
     assert.match(await input.inputValue(), /\n/u);
     await input.press("Enter");
@@ -230,25 +265,27 @@ async function exerciseControls(page) {
 /** @param {import("@playwright/test").Page} page */
 async function narrowComposer(page) {
   const name = "Local model with a long display name for repository checks";
-  const layouts = await page.locator(".c-composer").evaluateAll(
-    (forms, label) =>
-      forms.map((form) => {
-        const model = form.querySelector("select");
-        const button = form.querySelector("button");
-        if (!model || !button) throw new Error("Missing composer action");
-        model.options[0].text = label;
-        model.dispatchEvent(new window.Event("change"));
-        const picker = model.getBoundingClientRect();
-        const action = button.getBoundingClientRect();
-        return {
-          label: model.title,
-          width: picker.width,
-          action: action.width,
-          wrapped: action.top >= picker.bottom,
-          fits: form.scrollWidth <= form.clientWidth,
-        };
-      }),
-    name,
+  for (const chip of await page.locator(".cmpModelChip").all()) {
+    await chip.click();
+    await page.locator("#models").getByRole("button", { name, exact: true }).click();
+    await chip.getByText(name, { exact: true }).waitFor();
+  }
+  const layouts = await page.locator(".c-composer").evaluateAll((forms) =>
+    forms.map((form) => {
+      const model = form.querySelector("button.cmpModelChip");
+      const button = form.querySelector(".c-composer-send");
+      if (!(model instanceof window.HTMLButtonElement) || !button)
+        throw new Error("Missing composer action");
+      const picker = model.getBoundingClientRect();
+      const action = button.getBoundingClientRect();
+      return {
+        label: model.title,
+        width: picker.width,
+        action: action.width,
+        wrapped: action.top >= picker.bottom,
+        fits: form.scrollWidth <= form.clientWidth,
+      };
+    }),
   );
   assert.deepEqual(layouts[0], layouts[1]);
   assert.equal(layouts[0].label, name);
@@ -440,6 +477,14 @@ async function exercisePage(page, name) {
   if (name === "tokens") {
     const failed = await page.evaluate(() => window.referenceContrastFailures);
     assert.deepEqual(failed, []);
+    const filter = page.locator("#availability");
+    await filter.selectOption("reference");
+    assert.ok(await page.getByText("--control-edge", { exact: true }).isVisible());
+    assert.ok(await page.getByText("--space-1", { exact: true }).isHidden());
+    await filter.selectOption("product");
+    assert.ok(await page.getByText("--control-edge", { exact: true }).isHidden());
+    assert.ok(await page.getByText("--space-1", { exact: true }).isVisible());
+    await filter.selectOption("all");
   }
   if (name === "inputs") await exerciseSchedule(page);
   if (name === "components") {

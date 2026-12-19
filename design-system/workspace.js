@@ -6,8 +6,12 @@
   function mountComposer(form) {
     if (!(form instanceof window.HTMLFormElement)) throw new Error("Composer requires a form");
     const draft = get("textarea", window.HTMLTextAreaElement, form);
-    const model = get("select", window.HTMLSelectElement, form);
-    const send = get("button", window.HTMLButtonElement, form);
+    const model = get(".cmpModelChip", window.HTMLButtonElement, form);
+    const picker = get("#models", window.HTMLDialogElement);
+    const attach = get('[aria-label="Attach"]', window.HTMLButtonElement, form);
+    const dictate = get('[aria-label="Dictate"]', window.HTMLButtonElement, form);
+    let selected = true;
+    const send = get(".c-composer-send", window.HTMLButtonElement, form);
     const status = get("output", window.HTMLOutputElement, form);
     const idle = status.textContent;
     const failure = get('[role="alert"]', window.HTMLDivElement, form);
@@ -19,18 +23,16 @@
       window.reference.announce(failed ? failure : status, text, tone, glyph);
     }
     function ready() {
-      model.title = model.selectedOptions[0].text;
-      send.disabled = !draft.readOnly && (!draft.value.trim() || model.selectedIndex !== 0);
+      send.disabled = !draft.readOnly && (!draft.value.trim() || !selected);
     }
     /** @param {boolean} busy */
     function changeMode(busy) {
       draft.readOnly = busy;
-      model.disabled = busy;
-      if (busy) send.dataset.stop = "";
-      else delete send.dataset.stop;
-      get("[data-stop]", window.HTMLSpanElement, send).hidden = !busy;
-      get("[data-send]", window.HTMLSpanElement, send).hidden = busy;
-      get("[data-caption]", window.HTMLSpanElement, send).textContent = busy ? "Stop" : "Send";
+      for (const control of [model, attach, dictate]) control.disabled = busy;
+      const icon = get(".ico", window.HTMLSpanElement, send);
+      icon.dataset.licon = busy ? "stop" : "send";
+      icon.innerHTML = window.LiftGlyph.svg(icon.dataset.licon, 18);
+      send.setAttribute("aria-label", busy ? "Stop" : "Send");
       ready();
     }
     /** @param {SubmitEvent} event */
@@ -66,13 +68,42 @@
       event.preventDefault();
       if (!event.repeat && !send.disabled) form.requestSubmit();
     });
-    model.addEventListener("change", () => {
+    model.addEventListener("click", () => {
+      picker.returnValue = "";
+      picker.addEventListener(
+        "close",
+        () => {
+          if (!picker.returnValue) return;
+          selected = picker.returnValue !== "clear";
+          const option = get(
+            'button[value="' + picker.returnValue + '"]',
+            window.HTMLButtonElement,
+            picker,
+          );
+          model.title = selected ? option.textContent.trim() : "Choose a model";
+          get(".cmp-name", window.HTMLSpanElement, model).textContent = model.title;
+          ready();
+          setStatus(selected ? idle : "Choose a model to continue.");
+        },
+        { once: true },
+      );
+      picker.showModal();
+    });
+    attach.addEventListener("click", () => setStatus("Sample attachment · notes.txt · 1 KB"));
+    dictate.addEventListener("click", () => {
+      draft.setRangeText(
+        "Explain the latest change.",
+        draft.selectionStart,
+        draft.selectionEnd,
+        "end",
+      );
+      draft.focus();
       ready();
-      setStatus(model.selectedIndex ? "Select Local model to continue." : idle);
+      setStatus("Sample dictation inserted.");
     });
     draft.addEventListener("input", () => {
       ready();
-      if (!model.selectedIndex && status.textContent !== idle) setStatus(idle);
+      if (selected && status.textContent !== idle) setStatus(idle);
     });
     form.addEventListener("submit", submit);
     ready();

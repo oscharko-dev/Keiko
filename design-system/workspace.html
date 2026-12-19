@@ -72,35 +72,36 @@
               <span>Answers use the connected sources.</span>
             </p>
             <form class="c-composer" aria-label="Chat draft">
-              <label class="key" for="chat">Message</label>
               <textarea
                 id="chat"
+                aria-label="Message"
                 rows="2"
                 placeholder="Describe the next step"
                 aria-describedby="chat-note"
               ></textarea>
               <div class="c-composer-bar">
-                <select aria-label="Model for Chat">
-                  <option>Local model</option>
-                  <option>Choose a model</option>
-                </select>
-                <button type="submit" class="c-composer-send" disabled>
-                  <span data-send
-                    ><span
-                      class="mark"
-                      data-licon="send"
-                      data-size="18"
-                      aria-hidden="true"
-                    ></span></span
-                  ><span data-stop hidden
-                    ><span
-                      class="mark"
-                      data-licon="stop"
-                      data-size="18"
-                      aria-hidden="true"
-                    ></span></span
-                  ><span data-caption>Send</span>
-                </button>
+                <div class="cmp-context">
+                  <button class="c-iconbtn" type="button" aria-label="Attach">
+                    <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button
+                    class="c-pill cmpModelChip"
+                    type="button"
+                    aria-haspopup="dialog"
+                    title="Local model"
+                  >
+                    <span class="ico" data-licon="llm" data-size="14" aria-hidden="true"></span
+                    ><span class="cmp-name">Local model</span>
+                  </button>
+                </div>
+                <div class="cmp-actions">
+                  <button class="c-iconbtn" type="button" aria-label="Dictate">
+                    <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button class="c-composer-send" type="submit" aria-label="Send" disabled>
+                    <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+                  </button>
+                </div>
               </div>
               <output class="hint" id="chat-note"
                 ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
@@ -121,35 +122,36 @@
               <span>Ask for approval before editing files.</span>
             </p>
             <form class="c-composer" aria-label="Coding Workbench draft">
-              <label class="key" for="coding">Message</label>
               <textarea
                 id="coding"
+                aria-label="Message"
                 rows="2"
                 placeholder="Describe the next step"
                 aria-describedby="coding-note"
               ></textarea>
               <div class="c-composer-bar">
-                <select aria-label="Model for Coding Workbench">
-                  <option>Local model</option>
-                  <option>Choose a model</option>
-                </select>
-                <button type="submit" class="c-composer-send" disabled>
-                  <span data-send
-                    ><span
-                      class="mark"
-                      data-licon="send"
-                      data-size="18"
-                      aria-hidden="true"
-                    ></span></span
-                  ><span data-stop hidden
-                    ><span
-                      class="mark"
-                      data-licon="stop"
-                      data-size="18"
-                      aria-hidden="true"
-                    ></span></span
-                  ><span data-caption>Send</span>
-                </button>
+                <div class="cmp-context">
+                  <button class="c-iconbtn" type="button" aria-label="Attach">
+                    <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button
+                    class="c-pill cmpModelChip"
+                    type="button"
+                    aria-haspopup="dialog"
+                    title="Local model"
+                  >
+                    <span class="ico" data-licon="llm" data-size="14" aria-hidden="true"></span
+                    ><span class="cmp-name">Local model</span>
+                  </button>
+                </div>
+                <div class="cmp-actions">
+                  <button class="c-iconbtn" type="button" aria-label="Dictate">
+                    <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button class="c-composer-send" type="submit" aria-label="Send" disabled>
+                    <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+                  </button>
+                </div>
               </div>
               <output class="hint" id="coding-note"
                 ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
@@ -161,6 +163,15 @@
             </form>
           </div>
         </div>
+        <dialog id="models" aria-labelledby="model-title">
+          <form method="dialog" class="stack">
+            <h3 id="model-title">Choose a model</h3>
+            <button value="local">Local model</button>
+            <button value="long">Local model with a long display name for repository checks</button>
+            <button value="clear">Clear selection</button>
+            <button value="">Cancel</button>
+          </form>
+        </dialog>
         <details>
           <summary>Slots, states and key handling</summary>
           <div class="stack">
@@ -169,7 +180,8 @@
               footer and a polite notice. Align the model picker at the start and the action group
               at the end. Move the entire group down before labels collide. Keep the same surface,
               inset, line height, focus, density, Send and Stop in both windows. Keep the model
-              label visible. Open the picker to read the full name if the label is truncated.
+              label visible in the <a href="DECISIONS.md">proposed narrow layout</a>. Open the
+              picker to read the full name if the label is truncated.
             </p>
             <p>
               The draft grows up to <code>--composer-limit</code>, then scrolls. A picker consumes
@@ -178,8 +190,9 @@
               accepts it. Never replay a failed request automatically.
             </p>
             <p>
-              Choose a model to see the setup hint. A busy example retains the draft until you press
-              Stop. Production Stop stays pending until acknowledged. See
+              Use Clear selection in the model picker to see the setup hint. Attach and Dictate use
+              sample data without opening files or accessing the microphone. A busy example retains
+              the draft until you press Stop. Production Stop stays pending until acknowledged. See
               <a href="surfaces/composer.md">attachment and speed rules</a> and
               <a href="surfaces/voice.md">voice states</a>.
             </p>

@@ -1,6 +1,5 @@
 /* Reference fixtures use the same components, semantic scales and Lift glyphs as the rest of the site. */
 .book {
-  background-image: none;
   color: var(--text-primary);
   font-size: var(--text-body-lg);
   line-height: var(--leading-normal);
@@ -8,14 +7,6 @@
 }
 .book .main {
   max-inline-size: calc(var(--workbench-column) + 2 * var(--space-10));
-}
-.book .phero {
-  padding-block: var(--space-10) var(--space-9);
-  margin-block-end: var(--space-9);
-}
-.book .phero h1 {
-  font-size: var(--text-display-sm);
-  line-height: var(--leading-snug);
 }
 .book :is(h2, h3, p, pre, figure, ul, fieldset) {
   margin: 0;
@@ -88,7 +79,7 @@
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
-.book :is(button, input, select, summary, .jump a) {
+.book :is(button:not(.c-composer *), input, select, summary, .jump a) {
   font: inherit;
   font-size: var(--text-body);
   min-block-size: var(--control-height);
@@ -100,7 +91,7 @@
   margin: 0;
   inline-size: var(--target-floor);
 }
-.book :is(input:not([type="checkbox"]), select, button:not(.tc-opt, .c-composer-send)) {
+.book :is(input:not([type="checkbox"]), select, button:not(.tc-opt, .c-composer *)) {
   border: var(--stroke) solid var(--control-edge);
   border-radius: var(--radius-control);
   padding: var(--space-2) var(--row-pad-x);
@@ -108,28 +99,28 @@
   color: var(--input-text);
   height: auto;
 }
-.book :is(button, summary, select) {
+.book :is(button:not(.c-composer *), summary, select) {
   cursor: pointer;
 }
-.book button:not(.tc-opt, .c-composer-send) {
+.book button:not(.tc-opt, .c-composer *) {
   background: var(--button-secondary-surface);
 }
-.book :is(button:not(.tc-opt, .c-composer-send), summary):enabled:hover,
+.book :is(button:not(.tc-opt, .c-composer *), summary):enabled:hover,
 .book summary:hover {
   background: var(--control-hover);
   border-color: var(--text-primary);
 }
-.book :is(button, input, select):disabled,
+.book :is(button:not(.c-composer *), input, select):disabled,
 .book button[aria-disabled="true"] {
   cursor: default;
   color: var(--control-disabled);
   border-style: dashed;
   background: var(--surface-inset);
 }
-.book :is(button, summary):active {
+.book :is(button:not(.c-composer *), summary):active {
   text-decoration: underline;
 }
-.book button[aria-pressed="true"] {
+.book button:not(.c-composer *)[aria-pressed="true"] {
   background: var(--control-selected);
   font-weight: var(--weight-semibold);
   text-decoration: underline;
@@ -181,51 +172,6 @@
 .book input[aria-invalid="true"] {
   border-color: var(--control-invalid);
   border-width: var(--focus-width);
-}
-.book .c-composer {
-  min-inline-size: 0;
-  max-inline-size: var(--composer-measure);
-  border-color: var(--control-edge);
-}
-.book .c-composer textarea {
-  display: block;
-  max-block-size: var(--composer-limit);
-  padding: var(--space-2);
-  resize: vertical;
-  field-sizing: content;
-  min-block-size: calc(3em + var(--space-4));
-}
-.book .c-composer textarea:focus-visible {
-  outline: var(--focus-width) solid var(--control-focus);
-  outline-offset: var(--control-offset);
-}
-.book .c-composer .c-composer-send {
-  width: auto;
-  border: var(--stroke) solid transparent;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding-inline: var(--space-5);
-  min-height: var(--control-height);
-  height: auto;
-}
-.book .c-composer-send .mark {
-  color: inherit;
-}
-.book .c-composer-send:disabled {
-  border: var(--stroke) dashed var(--control-edge);
-}
-.book .c-composer-send[data-stop] {
-  background: var(--surface-secondary);
-  color: var(--text-primary);
-  border: var(--stroke) solid var(--control-edge);
-}
-.book .c-composer select {
-  max-inline-size: min(100%, var(--composer-chip-limit));
-  text-overflow: ellipsis;
-}
-.book .c-composer-bar {
-  margin-block-start: var(--space-5);
 }
 .book .well {
   background: var(--console-surface);
@@ -311,7 +257,7 @@
   display: none;
 }
 @media (pointer: coarse) {
-  .book :is(button, summary, select, input, .nav-item, .jump a) {
+  .book :is(button:not(.c-composer *), summary, select, input, .nav-item, .jump a) {
     min-block-size: var(--target-touch);
   }
 }
@@ -345,4 +291,9 @@
 }
 .book #search-tokens {
   inline-size: min(100%, var(--measure-form));
+}
+
+.book .token-list code[data-reference-only]::after {
+  content: "Reference only · " attr(data-value);
+  font-weight: var(--weight-medium);
 }

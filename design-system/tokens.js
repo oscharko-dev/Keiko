@@ -6,6 +6,7 @@
     section.hasAttribute("data-group"),
   );
   const search = get("#search-tokens", window.HTMLInputElement);
+  const availability = get("#availability", window.HTMLSelectElement);
   function filter() {
     const query = search.value.trim().toLowerCase();
     let matches = 0;
@@ -15,7 +16,10 @@
         .includes(query);
       let count = 0;
       for (const token of group.querySelectorAll("code")) {
-        token.hidden = !entire && !token.textContent.includes(query);
+        const source = token.hasAttribute("data-reference-only") ? "reference" : "product";
+        token.hidden =
+          (availability.value !== "all" && availability.value !== source) ||
+          (!entire && !token.textContent.includes(query));
         if (!token.hidden) count++;
       }
       group.hidden = count === 0;
@@ -69,6 +73,7 @@
     return failures;
   }
   window.referenceContrastFailures = checkContrast();
+  availability.addEventListener("change", filter);
   search.addEventListener("input", filter);
   filter();
   update();
