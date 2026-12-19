@@ -28,6 +28,7 @@ import type {
   ChatToolMutationLocalRefusal,
   ChatToolMutationSettleEvidence,
   ChatToolMutationStore,
+  JiraDraftIssueReceipt,
   McpChatToolMutationIntent,
 } from "./chatToolMutationTypes.js";
 export const COLUMNS = `invocation_id AS invocationId, chat_id AS chatId, user_message_id AS userMessageId,
@@ -699,6 +700,24 @@ class MutationStore implements ChatToolMutationStore {
     });
     this.recordMutation(change.record, change.event);
   }
+  private bindJiraDraftIssue(
+    current: ChatToolMutationRecord,
+    outcome: ConnectorMutationOutcome,
+    issue: JiraDraftIssueReceipt,
+  ): void {
+    if (
+      current.sourceKind === "configured-mcp" ||
+      current.operation !== "jira.create" ||
+      current.batchDigest === undefined ||
+      (outcome !== "succeeded" && outcome !== "not-dispatched")
+    )
+      throw journalConflict();
+    this.db
+      .prepare(
+        "INSERT INTO chat_tool_jira_draft_receipts(invocation_id, issue_key, issue_id) VALUES (?, ?, ?)",
+      )
+      .run(current.invocationId, issue.issueKey, issue.issueId);
+  }
   settle(
     invocationId: string,
     outcome: ConnectorMutationOutcome,
@@ -711,6 +730,8 @@ class MutationStore implements ChatToolMutationStore {
       const current = this.requireRecord(invocationId);
       validateMutationSettlement(current, outcome, evidence?.jiraErrorDocument === true);
       if (current.phase === "settled") return { record: current, event: "replayed" };
+      if (evidence?.jiraDraftIssue !== undefined)
+        this.bindJiraDraftIssue(current, outcome, evidence.jiraDraftIssue);
       this.db
         .prepare(
           "UPDATE chat_tool_mutations SET phase = 'settled', outcome = ?, updated_at = ? WHERE invocation_id = ?",

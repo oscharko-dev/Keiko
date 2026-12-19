@@ -94,8 +94,14 @@ export interface ChatToolMutationMetrics {
  * a client error and its own parsable error document. Without it a response never proves that no
  * effect occurred.
  */
-export interface ChatToolMutationSettleEvidence {
-  readonly jiraErrorDocument: true;
+export type ChatToolMutationSettleEvidence =
+  | { readonly jiraErrorDocument: true; readonly jiraDraftIssue?: never }
+  | { readonly jiraErrorDocument?: never; readonly jiraDraftIssue: JiraDraftIssueReceipt };
+
+/** Private identity of one successfully created or reconciled Chat draft item. */
+export interface JiraDraftIssueReceipt {
+  readonly issueKey: string;
+  readonly issueId: string;
 }
 /**
  * Keiko's own closed reason for a write it refused before dispatch, so the settled line explains a
@@ -125,6 +131,7 @@ export interface ChatToolMutationStore {
     receipt?: GitHubCreationReceipt,
   ) => void;
   readonly gitHubCreationReceipt: (invocationId: string) => GitHubCreationReceipt | undefined;
+  readonly jiraDraftIssueReceipt?: (invocationId: string) => JiraDraftIssueReceipt | undefined;
   readonly gitHubNativeEffectId: (invocationId: string) => number | undefined;
   readonly beginDispatch: (invocationId: string, guard: () => boolean) => boolean;
   readonly acknowledge: (invocationId: string, httpStatus: number) => ChatToolMutationRecord;

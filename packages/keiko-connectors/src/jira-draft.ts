@@ -602,8 +602,9 @@ const JQL_QUOTE = String.raw`\"`;
 function jqlString(value: string): string {
   return `"${value.replaceAll("\\", JQL_BACKSLASH).replaceAll('"', JQL_QUOTE)}"`;
 }
-function identityQuery(item: JiraDraftItem, label: string | undefined): string {
+function identityQuery(item: JiraDraftItem, label: string | undefined, issueKey?: string): string {
   const scope = `project = ${item.projectId} AND issuetype = ${item.issueTypeId}`;
+  if (issueKey !== undefined) return `${scope} AND key = ${jqlString(issueKey)}`;
   if (label === item.identity)
     return `${scope} AND (labels = ${jqlString(label)} OR labels = ${jqlString(primaryMarker(item))})`;
   if (label !== undefined) return `${scope} AND labels = ${jqlString(label)}`;
@@ -616,6 +617,7 @@ function searchCandidates(
   item: JiraDraftItem,
   label: string | undefined,
   includeLabels = false,
+  issueKey?: string,
 ): Promise<Candidates> {
   const fields = ["summary", "description", item.parent?.fieldId ?? "parent"];
   if (label !== undefined || includeLabels) fields.push("labels");
@@ -623,7 +625,7 @@ function searchCandidates(
   return collectCandidates(
     request,
     new URLSearchParams({
-      jql: identityQuery(item, label),
+      jql: identityQuery(item, label, issueKey),
       fields: fields.join(","),
       maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
     }),
@@ -752,6 +754,12 @@ function nextPageStart(page: SearchPage, startAt: number, served: number): numbe
   if (page.total === null) return served < page.size ? undefined : reached;
   return reached < page.total ? reached : undefined;
 }
+function searchLimitReached(pageNumber: number, next: number): boolean {
+  return (
+    pageNumber >= JIRA_DRAFT_SEARCH_PAGES_MAX ||
+    next >= JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE
+  );
+}
 /**
  * Every candidate of the search, page by page. A search that cannot be completed within the page
  * ceiling, or whose pages contradict themselves, is refused: deciding an item is absent from part
@@ -779,11 +787,7 @@ async function collectCandidates(
   const all = [...collected, ...candidates];
   const next = nextPageStart(page, startAt, issues.length);
   if (next === undefined) return { ok: true, candidates: all };
-  if (
-    pageNumber >= JIRA_DRAFT_SEARCH_PAGES_MAX ||
-    next >= JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE
-  )
-    return refusedSearch("bounds-exceeded");
+  if (searchLimitReached(pageNumber, next)) return refusedSearch("bounds-exceeded");
   return collectCandidates(request, base, next, all, page.total, pageNumber + 1);
 }
 
@@ -804,7 +808,7 @@ export type JiraDraftReconciliation =
   | {
       readonly kind: "refused";
       readonly attempt: JiraMutationAttempt;
-      readonly initialLookupUnavailable?: boolean;
+      readonly searchFailure?: "initial-unavailable" | "lookup-failed";
     };
 function reconcileCandidates(
   candidates: readonly Candidate[],
@@ -1181,7 +1185,7 @@ async function recoverSelection(
 ): Promise<JiraDraftReconciliation> {
   const { request, item, parentKey, assigned } = scope;
   const found = await searchCandidates(request, item, undefined, true);
-  if (!found.ok) return { kind: "refused", attempt: found.attempt };
+  if (!found.ok) return { kind: "refused", attempt: found.attempt, searchFailure: "lookup-failed" };
   const additional = found.candidates.filter(
     (issue) => !direct.some(({ key, id }) => key === issue.key && id === issue.id),
   );
@@ -1228,6 +1232,28 @@ function absentSibling(
   return { kind: "absent", priorPosition: priorPositionLabel(item.identity, earlier) };
 }
 
+/** A journaled settlement names an issue, never the position of a sibling. */
+export interface JiraDraftSettlement {
+  readonly issueKey: string;
+  readonly issueId: string;
+}
+async function settledIssue(
+  scope: ReconciliationScope,
+  receipt: JiraDraftSettlement,
+): Promise<JiraDraftReconciliation> {
+  const { item, request, parentKey, assigned } = scope;
+  const { issueKey, issueId } = receipt;
+  if (!isSafeAtlassianIdentifier(issueKey) || !numericId(issueId) || assigned.has(issueKey))
+    return IDENTITY_CONFLICT;
+  const found = await searchCandidates(request, item, undefined, true, issueKey);
+  if (!found.ok) return { kind: "refused", attempt: found.attempt };
+  const [issue] = found.candidates;
+  if (issue === undefined) return { kind: "absent" };
+  if (issue.key !== issueKey || issue.id !== issueId || conflictingMarkers(issue.fields))
+    return IDENTITY_CONFLICT;
+  return reconcileCandidates(found.candidates, item, parentKey, true);
+}
+
 /** Find exactly one matching issue before a draft, single or bulk create or recovery. */
 export async function reconcileJiraDraftItem(
   request: JiraMutationRequest,
@@ -1235,22 +1261,23 @@ export async function reconcileJiraDraftItem(
   metadata: readonly JiraFieldMetadata[],
   parentKey: string | undefined,
   keys: ReadonlyMap<string, string> = new Map(),
-  mode: "approval" | "settled" = "approval",
+  mode: "approval" | "settled" | JiraDraftSettlement = "approval",
 ): Promise<JiraDraftReconciliation> {
+  const assigned = new Set(keys.values());
+  if (typeof mode === "object")
+    return settledIssue({ request, item, parentKey, keys, assigned }, mode);
   if (!labelsWritable(metadata)) return searchBySummary(request, item, parentKey);
   const found = await labelledCandidates(request, item);
   if (!found.ok)
     return {
       kind: "refused",
       attempt: found.attempt,
-      initialLookupUnavailable: found.firstPageUnavailable,
+      searchFailure: found.firstPageUnavailable ? "initial-unavailable" : "lookup-failed",
     };
   const matches = found.candidates.filter((issue) => !distinctWork(issue, item, parentKey));
-  const assigned = new Set(keys.values());
   if (matches.some((issue) => assigned.has(issue.key) || conflictingMarkers(issue.fields)))
     return IDENTITY_CONFLICT;
-  // A settled item must retain its exact identity. A missing or edited issue
-  // cannot authorize another candidate to receive the remaining dependent work.
+  // A read-only identity lookup without a journal cannot infer shifted positions.
   if (mode === "settled") return reconcileCandidates(matches, item, parentKey, true);
   if (
     matches.some(

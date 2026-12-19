@@ -1640,7 +1640,11 @@ authority and template checks stay server-enforced whatever the model reads.
 *One approval, one batch.* The draft itself is never dispatched. The server runs each selected
 item, in dependency order, as its own journaled `jira.create` under a child identity derived from
 the draft's invocation and action digest, so an item already sent is never sent again on replay.
-The journal keeps no arguments or results, so a replayed refusal cannot repeat its reasons: it says that
+The journal keeps no arguments or response bodies. Schema 107 stores the validated Jira key and
+numeric issue ID for each successfully created or reconciled draft item in a private receipt.
+The receipt commits in the same transaction as settlement, follows the lifetime of the child
+journal record and is deleted with it. These identities stay out of activity evidence.
+A replayed refusal cannot repeat its reasons. It says that
 the same request was already refused and cannot pass (2026-11-03, S16, where a model resent a refused
 draft and read bare `failed` rows). A template refusal says how to correct it; a section is a line of
 its own, `h2. Title`. A draft that names no requirement while the Chat holds requirements (S16,
@@ -1773,8 +1777,10 @@ The writer reserves that label and requires room for it on these creates. The re
 uses it only to distinguish a verified prior recovery from a conflicting assignment.
 Fresh approvals can recover a shifted position in either generation only when the
 stored work and relation scope agree. The version marker must be unique and each key can belong to
-only one draft reference. Journal replay uses only verified exact candidates. A missing
-or changed settled issue leaves its dependents paused. An exact
+only one draft reference. Journal replay reads the settled key within the approved project and
+issue type and verifies the numeric ID, work and relations. An earlier sibling or another issue
+with the same label can never substitute for it. A missing or changed settled issue or a
+pre-107 settlement without a receipt leaves its dependents paused. An exact
 child match requires the resolved parent key even when the parent screen has no labels.
 Recovery from a shifted position requires the original relation labels. A different
 marked identity, a confirmed difference in description or resolved parent, or a historical
@@ -1789,7 +1795,8 @@ prevent replacement, only a complete appended footer after the submitted text ma
 item with a conflict. When the create screen offers no labels, the search checks the exact summary
 and the resolved parent key and verifies the description before reuse. In this case links and order of occurrence are invisible to that search, so items of one draft
 that share project, issue type, summary and parent are refused as a `conflict` before any request
-instead of being merged into one issue. The search reads every candidate page (50 per page, at most 10 pages): one match is
+instead of being merged into one issue. A root search also requests the parent field and excludes
+verified children. The search reads up to 10 pages, even if Jira serves fewer than 50 issues per page. One match is
 reconciled without a write, but only complete when the issue also carries the item's requested
 links, read back and never written again (a missing one is a refusal that names the issue and the
 links still missing, so a rerun after a failed further link cannot pass as done), several are refused as a conflict, and a candidate set that cannot be
@@ -1814,7 +1821,7 @@ and an incomplete candidate set stops both standalone and native bulk creation. 
 failure to obtain the initial identity response leaves a standalone or bulk create unmarked.
 An HTTP error still counts as a response even if a later retry receives none. A malformed
 page, changing total, exhausted search window or unavailable follow-up lookup cannot clear
-a possible match. The identity
+a possible match. Both create paths retain the lookup failure reason. The identity
 label is appended only to a valid `labels` array; a malformed `labels` value is left as given so field
 validation refuses it, never replaced by the identity alone. A draft that Jira
 refused only in part carries `JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing
@@ -1834,7 +1841,8 @@ skipped; an item whose outcome is uncertain stops the draft, because the journal
 write in that turn, while an item Jira refused with its own error document is `failed` with the
 field errors and the independent items go on. Coding runs do not offer `jira.draft`.
 
-*Draft rollback.* Pause unfinished approvals before reverting. Verify each created issue
+*Draft rollback.* Keep a schema-compatible reader for an upgraded store. Pause unfinished
+approvals before reverting. Verify each created issue
 in Jira by its key, description, parent and links against the approved work. Older readers
 can encounter shared earlier labels or no compatibility label at the field limit. Keep
 any ambiguous approval paused. Resume only on a compatible reader with verified keys,

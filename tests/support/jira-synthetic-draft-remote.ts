@@ -117,6 +117,8 @@ function projectBody(issueTypes: SyntheticJira["issueTypes"]): Record<string, un
   };
 }
 export function matchesDraftQuery(issue: StoredIssue, jql: string): boolean {
+  const settled = / AND key = "([^"]+)"$/u.exec(jql)?.[1];
+  if (settled !== undefined) return issue.key === settled;
   const labels = Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]);
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
   return labels.length === 0

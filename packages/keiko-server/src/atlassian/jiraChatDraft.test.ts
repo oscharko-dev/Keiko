@@ -8,6 +8,7 @@ import {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { buildUiStoreOverDatabase } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
+import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { createChatToolMutationStore } from "../store/chatToolMutations.js";
 import type {
   ChatToolMutationStore,
@@ -60,7 +61,11 @@ const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const close of cleanup.splice(0)) close();
 });
-function journalFixture(): { journal: ChatToolMutationStore; intent: JiraChatToolMutationIntent } {
+function journalFixture(): {
+  db: DatabaseSync;
+  journal: ChatToolMutationStore;
+  intent: JiraChatToolMutationIntent;
+} {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   runMigrations(db);
@@ -84,6 +89,7 @@ function journalFixture(): { journal: ChatToolMutationStore; intent: JiraChatToo
     throw new Error("Expected turn");
   const journal = createChatToolMutationStore(db, () => 1000, createBufferedServerLogSink());
   return {
+    db,
     journal,
     intent: {
       invocationId: "draft-invocation",
@@ -124,8 +130,8 @@ function execution(
   jira: SyntheticJira,
   args: CatalogJsonObject = BACKLOG,
   deselected: readonly string[] = [],
+  { journal, intent } = journalFixture(),
 ): JiraChatDraftExecution {
-  const { journal, intent } = journalFixture();
   return {
     journal,
     intent,
@@ -450,6 +456,91 @@ describe("executeJiraChatDraft (#4178)", () => {
     expect(rerun.data).toMatchObject({ existingCount: 3, failedCount: 1 });
     expect(jira.posts()).toHaveLength(posts);
     expect(jira.issues).toHaveLength(4);
+  });
+
+  it.each(["unchanged", "returned", "missing", "replacement", "changed-id"] as const)(
+    "replays only the settled shifted parent when an earlier sibling is %s",
+    async (scenario) => {
+      const [root] = tree("root", "Blue");
+      if (!root) throw new Error("Missing root");
+      const jira = syntheticJira();
+      const items = [root, { ...root, ref: "second" }, { ...root, ref: "third" }];
+      await executeJiraChatDraft(execution(jira, { items }));
+      const siblings = jira.issues.splice(0, 3);
+      const [first, , third] = siblings;
+      if (!first || !third) throw new Error("Missing siblings");
+      jira.issues.push(third);
+      const fixture = journalFixture();
+      const input = execution(jira, { items: tree("root", "Blue") }, ["childroot"], fixture);
+      const settled = await executeJiraChatDraft(input);
+      expect(itemsOf(settled)[0]).toMatchObject({ state: "existing", issueKey: "SYN-3" });
+      if (scenario === "returned") jira.issues.push(...siblings.slice(0, 2));
+      if (scenario === "missing") jira.issues.splice(0, 1, first);
+      if (scenario === "replacement")
+        jira.issues.splice(0, 1, { ...first, key: "SYN-8", id: "10008" });
+      if (scenario === "changed-id") jira.issues.splice(0, 1, { ...third, id: "10009" });
+      const reopened = createChatToolMutationStore(
+        fixture.db,
+        () => 1000,
+        createBufferedServerLogSink(),
+      );
+      const replay = await executeJiraChatDraft({ ...input, journal: reopened, deselected: [] });
+      const [parent, child] = itemsOf(replay);
+      if (["returned", "unchanged"].includes(scenario)) {
+        expect(parent).toMatchObject({ state: "existing", issueKey: "SYN-3" });
+        expect(child).toMatchObject({ state: "created" });
+        expect(jira.issues.at(-1)?.fields.parent).toEqual({ key: "SYN-3" });
+      } else {
+        expect(parent).not.toHaveProperty("issueKey");
+        expect(child).toMatchObject({ state: "skipped" });
+        expect(jira.posts()).toHaveLength(3);
+      }
+    },
+  );
+
+  it.each(["legacy", "changed-key", "changed-id", "compatibility"] as const)(
+    "keeps a settled child paused without a matching durable receipt (%s)",
+    async (scenario) => {
+      const jira = syntheticJira();
+      const fixture = journalFixture();
+      const items = tree("root", "Blue");
+      const input = execution(jira, { items }, ["childroot"], fixture);
+      expect(itemsOf(await executeJiraChatDraft(input))[0]).toMatchObject({ issueKey: "SYN-1" });
+      const issue = jira.issues[0];
+      if (!issue) throw new Error("Missing root");
+      if (scenario === "legacy") {
+        rewindSchemaFixture(fixture.db, 106);
+        runMigrations(fixture.db);
+      }
+      if (scenario === "changed-key") jira.issues[0] = { ...issue, key: "SYN-8" };
+      if (scenario === "changed-id") jira.issues[0] = { ...issue, id: "20001" };
+      if (scenario === "compatibility") {
+        const label = parseJiraDraft({ items })?.items[0]?.previousIdentity;
+        jira.issues[0] = {
+          key: "SYN-8",
+          id: "10008",
+          fields: { ...issue.fields, labels: [label] },
+        };
+      }
+      const [parent, child] = itemsOf(await executeJiraChatDraft({ ...input, deselected: [] }));
+      expect(parent).not.toHaveProperty("issueKey");
+      expect(child).toMatchObject({ state: "skipped" });
+      expect(jira.posts()).toHaveLength(1);
+    },
+  );
+
+  it("retains a draft receipt only for the lifetime of the journaled item", async () => {
+    const jira = syntheticJira();
+    const fixture = journalFixture();
+    const input = execution(jira, { items: tree("root", "Blue") }, ["childroot"], fixture);
+    await executeJiraChatDraft(input);
+    const id = jiraDraftChildIntent(input.intent, "root").invocationId;
+    expect(fixture.journal.jiraDraftIssueReceipt?.(id)).toEqual({
+      issueKey: "SYN-1",
+      issueId: "10001",
+    });
+    fixture.db.prepare("DELETE FROM chat_tool_mutations WHERE invocation_id = ?").run(id);
+    expect(fixture.journal.jiraDraftIssueReceipt?.(id)).toBeUndefined();
   });
 
   it("does not replace a missing settled identity with a shifted sibling", async () => {

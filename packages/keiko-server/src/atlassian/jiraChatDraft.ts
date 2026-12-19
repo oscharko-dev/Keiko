@@ -315,8 +315,7 @@ async function runTracedItem(
   const settled = settledItem(item.ref, result, attempt);
   const outcome = result.data.outcome;
   if (result.data.replayed !== true) return settled;
-  // A replay never runs the executor: a created item and a reconciled one (settled without any
-  // write) both come back from their journal without the key their dependents need.
+  // A replay never runs the executor. Only the journal's verified issue can supply a key.
   if (outcome === "succeeded") return recoveredKey(input, item, keys, settled, "created");
   return outcome === "not-dispatched"
     ? recoveredKey(input, item, keys, settled, "existing")
@@ -324,8 +323,7 @@ async function runTracedItem(
 }
 
 /**
- * A replayed item keeps its journal outcome; its key comes back from a read-only lookup by its
- * draft identity, so no mutation is ever resent.
+ * Older settlements without a receipt cannot identify a sibling. Keep dependents paused.
  */
 async function recoveredKey(
   input: JiraChatDraftExecution,
@@ -338,10 +336,16 @@ async function recoveredKey(
     beforeDispatch: (request) => request.method === "GET" && input.beforeEffect(),
   });
   try {
-    const found = await findJiraDraftItem(item, keys, input.context, {
-      ...input.connection,
-      http,
-    });
+    const child = jiraDraftChildIntent(input.intent, item.ref);
+    const receipt = input.journal?.jiraDraftIssueReceipt?.(child.invocationId);
+    if (!receipt) return settled;
+    const found = await findJiraDraftItem(
+      item,
+      keys,
+      input.context,
+      { ...input.connection, http },
+      receipt,
+    );
     const issueKey = found.ok ? keyOf(found.receipt.issueKey) : undefined;
     if (issueKey === undefined) return settled;
     return { ref: item.ref, state, issueKey };

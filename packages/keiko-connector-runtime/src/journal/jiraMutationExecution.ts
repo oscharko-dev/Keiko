@@ -16,6 +16,7 @@ import type {
   JiraChatToolMutationIntent as ChatToolMutationIntent,
   ChatToolMutationLocalRefusal,
   ChatToolMutationRecord,
+  ChatToolMutationSettleEvidence,
   ChatToolMutationStore,
 } from "./chatToolMutationTypes.js";
 import { definitiveRejectionStatus } from "./chatToolMutationState.js";
@@ -266,6 +267,19 @@ function localRefusal(attempt: JiraMutationAttempt): ChatToolMutationLocalRefusa
   const validation = attempt.detail?.validation;
   return { reason: attempt.reason, ...(validation === undefined ? {} : { validation }) };
 }
+function settlementEvidence(
+  intent: ChatToolMutationIntent,
+  attempt: JiraMutationAttempt,
+  errorDocument: boolean,
+): ChatToolMutationSettleEvidence | undefined {
+  if (errorDocument) return { jiraErrorDocument: true };
+  if (!attempt.ok || intent.operation !== "jira.create" || intent.batchDigest === undefined)
+    return undefined;
+  const { issueKey, issueId } = attempt.receipt;
+  return issueKey === undefined || issueId === undefined
+    ? undefined
+    : { jiraDraftIssue: { issueKey, issueId } };
+}
 function finish(
   input: JiraMutationExecution,
   journal: ChatToolMutationStore,
@@ -279,7 +293,7 @@ function finish(
       input.intent.invocationId,
       outcome,
       jiraLinkCounts(attempt),
-      errorDocument ? { jiraErrorDocument: true } : undefined,
+      settlementEvidence(input.intent, attempt, errorDocument),
       localRefusal(attempt),
       {
         ...(attempt.descriptionConvertedHeadingCount === undefined

@@ -1806,9 +1806,16 @@ it("refuses a create when two issues carry its draft identity, sending nothing",
   expect(f.http.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
 
-it.each(["failed", "forbidden", "malformed", "second page", "earlier label"] as const)(
+it.each([
+  ["failed", 400, "field-validation"],
+  ["forbidden", 403, "permission-denied"],
+  ["server conflict", 409, "conflict"],
+  ["malformed", 200, "malformed-payload"],
+  ["second page", 400, "field-validation"],
+  ["earlier label", 400, "field-validation"],
+] as const)(
   "stops a standalone create after a confirmed draft hit and incomplete lookup (%s)",
-  async (failure) => {
+  async (failure, status, reason) => {
     const f = twinFixture([]);
     const base = f.http.getMockImplementation();
     if (base === undefined) throw new Error("Missing fixture");
@@ -1817,9 +1824,7 @@ it.each(["failed", "forbidden", "malformed", "second page", "earlier label"] as 
       if (!url.pathname.endsWith("/search")) return base(request);
       const label = /labels = "([^"]+)"/u.exec(url.searchParams.get("jql") ?? "")?.[1];
       if (f.searches().length > 1 || label === undefined)
-        return Promise.resolve(
-          failure === "malformed" ? response({}) : response({}, failure === "forbidden" ? 403 : 400),
-        );
+        return Promise.resolve(response({}, status));
       const fields = {
         summary: TWIN_CREATE.fields.summary,
         ...(failure === "earlier label" ? { description: "Topic blue" } : {}),
@@ -1841,12 +1846,6 @@ it.each(["failed", "forbidden", "malformed", "second page", "earlier label"] as 
     const result = await f.run(args);
     expect(f.searches()).toHaveLength(2);
     expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
-    const reason =
-      failure === "forbidden"
-        ? "permission-denied"
-        : failure === "malformed"
-          ? "malformed-payload"
-          : "field-validation";
     expect(result).toEqual({ ok: false, reason });
   },
 );

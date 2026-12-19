@@ -237,6 +237,7 @@ import {
   withJiraDraftIdentity,
   withoutRestatedJiraRouting,
   type JiraDraftItem,
+  type JiraDraftSettlement,
 } from "./jira-draft.js";
 import {
   traceCreateFields,
@@ -735,10 +736,13 @@ async function draftTwin(
   if (item === undefined) return UNIDENTIFIED;
   const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
   if (found.kind === "absent") return { kind: "new", item };
-  if (found.kind === "refused" && found.initialLookupUnavailable === true) return UNIDENTIFIED;
-  if (!found.attempt.ok && found.attempt.reason !== "conflict")
-    return { kind: "repeat", attempt: found.attempt };
-  const receipt = found.kind === "existing" && found.attempt.ok ? found.attempt.receipt : undefined;
+  if (found.kind === "refused") {
+    if (found.searchFailure === "initial-unavailable") return UNIDENTIFIED;
+    if (found.searchFailure === "lookup-failed" && !found.attempt.ok)
+      return { kind: "repeat", attempt: found.attempt };
+    return { kind: "repeat", attempt: ambiguousTwinRefusal() };
+  }
+  const receipt = found.attempt.ok ? found.attempt.receipt : undefined;
   const issueKey = receipt?.issueKey;
   return issueKey === undefined
     ? { kind: "repeat", attempt: ambiguousTwinRefusal() }
@@ -1668,15 +1672,15 @@ async function draftFieldRefusalsOf(
 }
 
 /**
- * Read-only: the issue a draft item already created or reconciled to, found by its draft
- * identity. A replayed item keeps its journal outcome but not its receipt, so this recovers the
- * key its dependents need. `keys` are the keys its earlier items received.
+ * Read-only lookup. A journal replay supplies the settled issue. Other callers can check an
+ * exact draft identity without trying to recover an earlier sibling position.
  */
 export async function findJiraDraftItem(
   item: JiraDraftItem,
   keys: ReadonlyMap<string, string>,
   context: ManagedMcpInvocationContext,
   connection: JiraManagedConnection,
+  settlement?: JiraDraftSettlement,
 ): Promise<JiraMutationAttempt> {
   if (connection.deployment !== "data-center") return { ok: false, reason: "unavailable" };
   const request = requestFor(connection, context);
@@ -1688,9 +1692,13 @@ export async function findJiraDraftItem(
     metadata.fields,
     jiraDraftParentKey(item, keys),
     keys,
-    "settled",
+    settlement ?? "settled",
   );
-  return found.kind === "absent" ? { ok: false, reason: "not-found" } : found.attempt;
+  if (found.kind === "absent") return { ok: false, reason: "not-found" };
+  if (!settlement || found.kind !== "existing") return found.attempt;
+  const links = parseJiraIssueLinks(resolveJiraDraftItem(item, keys)?.links);
+  if (!links) return { ok: false, reason: "conflict" };
+  return existingItemWithLinks(request, found.attempt, links);
 }
 
 function dispatchMutation(
