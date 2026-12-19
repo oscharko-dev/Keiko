@@ -14,7 +14,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Icons } from "../../Icons";
-import { Button, type ButtonSize } from "./Button";
+import { Button } from "./Button";
 import styles from "./ActionsMenu.module.css";
 
 const DotsIcon = Icons.dots;
@@ -151,17 +151,16 @@ function useActionsMenuState(): {
   return { id, open, setOpen, root, trigger, menu, close, onKeyDown };
 }
 
+/** The row menu. It has one size, the small control, so it never makes its row taller. */
 export function ActionsMenu({
   label,
   items,
   disabled,
-  size = "md",
   testId,
 }: {
   readonly label: string;
   readonly items: readonly ActionsMenuItem[];
   readonly disabled: boolean;
-  readonly size?: ButtonSize;
   readonly testId?: string;
 }): ReactNode {
   const { id, open, setOpen, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
@@ -181,7 +180,7 @@ export function ActionsMenu({
       <Button
         ref={trigger}
         variant="ghost"
-        size={size}
+        size="sm"
         iconOnly
         aria-label={label}
         aria-haspopup="menu"

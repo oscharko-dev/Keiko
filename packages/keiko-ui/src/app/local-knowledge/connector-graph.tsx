@@ -718,7 +718,6 @@ function CapsuleRowActions({
         </button>
       )}
       <ActionsMenu
-        size="sm"
         label={t("localKnowledge.row.actionsLabel", { name: displayName })}
         disabled={busy}
         items={[

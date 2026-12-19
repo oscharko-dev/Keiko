@@ -239,7 +239,6 @@ function PodActions({
         </button>
       )}
       <ActionsMenu
-        size="sm"
         label={t("atlassianConnectors.live.more", { name: pod.displayName })}
         items={items}
         disabled={ctrl.busy}

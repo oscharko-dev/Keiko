@@ -782,7 +782,6 @@ function ChatRowActions({
         {activated || failed ? t("settings.models.runReadiness") : t("settings.models.activate")}
       </Button>
       <ActionsMenu
-        size="sm"
         label={t("settings.models.moreActions", { model: model.id })}
         items={items}
         disabled={items.length === 0}

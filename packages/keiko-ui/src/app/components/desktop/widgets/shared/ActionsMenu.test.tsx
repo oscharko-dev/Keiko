@@ -27,7 +27,7 @@ describe("ActionsMenu", () => {
     const trigger = screen.getByTestId("menu");
     expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(trigger).toHaveAttribute("data-size", "md");
+    expect(trigger).toHaveAttribute("data-size", "sm");
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("menuitem", { name: "Run a deep check" })).toHaveFocus();
@@ -40,9 +40,8 @@ describe("ActionsMenu", () => {
   });
 
   it("moves with the arrow keys, wraps, and closes on Escape back to the trigger", () => {
-    render(<ActionsMenu label="More actions" items={items(vi.fn())} disabled={false} size="sm" />);
+    render(<ActionsMenu label="More actions" items={items(vi.fn())} disabled={false} />);
     const trigger = screen.getByRole("button", { name: "More actions" });
-    expect(trigger).toHaveAttribute("data-size", "sm");
     fireEvent.click(trigger);
     const menu = screen.getByRole("menu");
     fireEvent.keyDown(menu, { key: "ArrowUp" });

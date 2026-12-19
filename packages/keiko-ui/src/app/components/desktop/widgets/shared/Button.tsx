@@ -11,7 +11,7 @@ import styles from "./Button.module.css";
 // design-system/settings-models.html#buttons).
 
 type ButtonVariant = "default" | "primary" | "accent" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md";
+type ButtonSize = "sm" | "md";
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   readonly variant?: ButtonVariant;
