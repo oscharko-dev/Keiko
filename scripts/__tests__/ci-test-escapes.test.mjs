@@ -66,20 +66,30 @@ describe("full-run escape attribution", () => {
     expect(controlMatch(record, pull, { commit: head, tree }, evidence)).toBeNull();
   });
 
+  it("keeps skipped evidence open when only a sibling branch passed", () => {
+    const pull = { head: { sha: head }, merged: true, merge_commit_sha: merge };
+    const sibling = "f".repeat(40);
+    const evidence = {
+      isAncestor: (previous, current) =>
+        previous === merge && (current === commit || current === sibling),
+    };
+    const green = { commit: sibling, tree: base, at: "2026-12-19T14:00:00Z" };
+    expect(settledByGreenControl(record, pull, [green], evidence, { commit, tree })).toBe(false);
+  });
+
   it("settles earlier scoped evidence after its first green control", () => {
     const pull = { head: { sha: head }, merged: true, merge_commit_sha: merge };
     const evidence = {
-      isAncestor: (previous, current) => previous === merge && current === commit,
+      isAncestor: (previous, current) =>
+        (previous === merge && current === merge) || (previous === merge && current === commit),
     };
-    const green = { commit, tree, at: "2026-12-19T14:00:00Z" };
-    expect(settledByGreenControl(record, pull, [green], evidence)).toBe(true);
-    expect(settledByGreenControl(record, pull, [{ ...green, pr: 13, head, base }], evidence)).toBe(
-      false,
-    );
-    expect(settledByGreenControl(record, pull, [green], { isAncestor: () => false })).toBe(false);
-    expect(
-      settledByGreenControl(record, pull, [{ ...green, at: "2026-12-19T12:00:00Z" }], evidence),
-    ).toBe(false);
+    const green = { commit: merge, tree, at: "2026-12-19T14:00:00Z" };
+    const settles = (receipt, history = evidence) =>
+      settledByGreenControl(record, pull, [receipt], history, { commit, tree });
+    expect(settles(green)).toBe(true);
+    expect(settles({ ...green, pr: 13, head, base })).toBe(false);
+    expect(settles(green, { isAncestor: () => false })).toBe(false);
+    expect(settles({ ...green, at: "2026-12-19T12:00:00Z" })).toBe(false);
   });
 });
 
@@ -232,6 +242,20 @@ describe("CI test escape report and green receipts", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(reportEscapes(directory, env)).toBe(number === record.pr ? 0 : 1);
+  });
+
+  it("still attributes a failure if an older control commit is no longer available", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub({
+      pull: { merged: true, merge_commit_sha: merge },
+      receipts: [evidenceArtifact("ci-green-test-control-v1", 115, "2026-12-19T14:00:00Z")],
+    });
+    shell.spawn.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 128 });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(1);
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain("confirmed escape, PR #12");
   });
 
   it("does not suppress an earlier failed control with a later green receipt", () => {

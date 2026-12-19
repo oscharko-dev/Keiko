@@ -541,7 +541,12 @@ describe("CI test/gate wiring guard", () => {
       nightlyPerfEvidenceWorkflow,
       codeTaskRealBinaryWorkflow,
     ].join("\n");
-    const nodeSetupCount = runtimeWorkflows.match(/node-version: "26\.13\.1"/gu)?.length ?? 0;
+    const fixedPins = runtimeWorkflows.match(/node-version: "26\.13\.1"/gu) ?? [];
+    const basePins =
+      runtimeWorkflows.match(/node-version: \$\{\{ steps\.base-runtime\.outputs\.node \}\}/gu) ??
+      [];
+    expect(basePins).toHaveLength(1);
+    const nodeSetupCount = fixedPins.length + basePins.length;
     const verificationCount =
       runtimeWorkflows.match(/node scripts\/check-runtime-toolchain\.mjs --exact/gu)?.length ?? 0;
     // This inventory covers every workflow that selects Node. Issue #3403 retired the six

@@ -100,9 +100,16 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - id: base-runtime
+        name: Read the exact Node pin from the checked-out toolchain gate
+        run: |
+          set -euo pipefail
+          pin=$(sed -nE 's/^export const EXPECTED_NODE_BASELINE = "([0-9]+\.[0-9]+\.[0-9]+)";$/\1/p' scripts/check-runtime-toolchain.mjs)
+          [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "node=$pin" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.13.1"
+          node-version: ${{ steps.base-runtime.outputs.node }}
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact

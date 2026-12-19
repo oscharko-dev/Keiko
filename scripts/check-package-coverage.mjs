@@ -790,8 +790,7 @@ function eligiblePackages(root, selection) {
   return selection ?? allPackages;
 }
 
-function loadEvaluationContext(root, options) {
-  const selection = coverageSelection();
+function loadEvaluationContext(root, options, selection) {
   const eligible = eligiblePackages(root, selection);
   const coverageSummaries = loadCoverageSummaries(root, defaultCoveragePaths(options, selection));
   const packages = aggregatePackageCoverage({
@@ -910,6 +909,10 @@ function printEvaluation(context, evaluation) {
 
 export async function runCli(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
+  const selection = coverageSelection();
+  if (selection !== null && options.writeBaseline !== undefined) {
+    throw new Error("--write-baseline requires full coverage");
+  }
   const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const root = resolve(options.root ?? scriptRoot);
   if (options.refreshSourceInventory) {
@@ -930,7 +933,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     );
     return refreshed;
   }
-  const context = loadEvaluationContext(root, options);
+  const context = loadEvaluationContext(root, options, selection);
   const evaluation = evaluateAll(options, context);
   writeReportOutputs(root, options, context, evaluation);
   printEvaluation(context, evaluation);

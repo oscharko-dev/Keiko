@@ -63,13 +63,24 @@ export function controlMatch(record, pull, control, gitEvidence) {
   return control.tree === record.tree ? "confirmed" : "candidate";
 }
 
-export function settledByGreenControl(record, pull, receipts, gitEvidence) {
-  return receipts.some(
-    (receipt) =>
-      receipt.at >= record.at &&
-      (receipt.pr === undefined || (receipt.pr === record.pr && receipt.head === record.head)) &&
-      controlMatch(record, pull, receipt, gitEvidence) !== null,
-  );
+export function settledByGreenControl(record, pull, receipts, gitEvidence, control) {
+  return receipts.some((receipt) => {
+    if (receipt.at < record.at) return false;
+    if (receipt.pr !== undefined && (receipt.pr !== record.pr || receipt.head !== record.head)) {
+      return false;
+    }
+    // A previous control's temporary merge commit may be unavailable in this checkout.
+    // Only positive evidence on the current line of history can retire an attribution.
+    try {
+      return (
+        controlMatch(record, pull, receipt, gitEvidence) !== null &&
+        gitEvidence.isAncestor(receipt.commit, control.commit)
+      );
+    } catch {
+      console.warn("Ignoring full-control evidence with unverifiable history");
+      return false;
+    }
+  });
 }
 
 function sameCandidate(record, control) {
@@ -208,7 +219,7 @@ function matchingRecords(failed, repo, control, currentRun) {
       if (kind === null) continue;
       const timedRecord = { ...record, at: artifact.created_at };
       receipts ??= greenReceipts(repo, currentRun, scratch);
-      if (!settledByGreenControl(timedRecord, pull, receipts, evidence)) {
+      if (!settledByGreenControl(timedRecord, pull, receipts, evidence, control)) {
         matches.push({ ...record, kind });
       }
     }

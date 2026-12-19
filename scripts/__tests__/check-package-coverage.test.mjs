@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CONSTITUTIONAL_COVERAGE_MINIMUM,
@@ -974,6 +974,7 @@ describe("runCli", () => {
     runCli(["--root", root, "--baseline", join(root, "baseline.json"), ...argv]);
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     restore?.();
     restore = undefined;
     if (root !== undefined) {
@@ -1026,6 +1027,25 @@ describe("runCli", () => {
     expect(process.exitCode).toBe(1);
     expect(err.join("\n")).toContain("file-floors: FAIL — packages/keiko-a/src/a.ts lines is 90%");
   });
+
+  it.each([[], ["--refresh-source-inventory"]].map((flags) => ({ flags })))(
+    "rejects scoped baseline writes before any output with $flags",
+    async ({ flags }) => {
+      fixture();
+      capture();
+      vi.stubEnv("KEIKO_CI_TEST_PACKAGES", '["keiko-a"]');
+      const baseline = join(root, "baseline.json");
+      const previous = readFileSync(baseline, "utf8");
+      const report = join(root, "report.json");
+      await expect(run(...flags, "--write-baseline", baseline, "--json", report)).rejects.toThrow(
+        /--write-baseline requires full coverage/u,
+      );
+      expect(readFileSync(baseline, "utf8")).toBe(previous);
+      expect(() => statSync(report)).toThrow(/ENOENT/u);
+      await run();
+      expect(process.exitCode).toBeUndefined();
+    },
+  );
 
   it("writes a regenerated baseline and a machine-readable report", async () => {
     fixture({ lines: 30 });
