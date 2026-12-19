@@ -432,7 +432,10 @@ describe("executeJiraDraftItem", () => {
       receipt: { issueKey: "SYN-1", issueId: "10001" },
     });
     const identity = jiraDraftIdentity(parsed.items[0] ?? (undefined as never));
-    expect(jira.issues[0]?.fields.labels).toEqual([identity]);
+    expect(jira.issues[0]?.fields.labels).toEqual([
+      identity,
+      identity.replace("keiko-draft-", "keiko-draft-v2-"),
+    ]);
     const writes = (): number =>
       jira.http.mock.calls.filter(([request]) => request.method !== "GET").length;
     expect(writes()).toBe(1);
@@ -453,6 +456,7 @@ describe("executeJiraDraftItem", () => {
     expect(jira.issues[0]?.fields.labels).toEqual([
       "req-7",
       jiraDraftIdentity(parsed.items[0] ?? (undefined as never)),
+      expect.stringMatching(/^keiko-draft-v2-[0-9a-f]{20}$/u),
     ]);
   });
 
@@ -681,20 +685,24 @@ describe("a draft item's identity binds its relation scope", () => {
       ok: true,
       receipt: { issueKey: "SYN-7" },
     });
-    expect(await runItem(jira, draft([milestone("blue", "Topic blue")]), 0)).toMatchObject({
-      ok: false,
-      reason: "conflict",
-    });
+    const blue = draft([milestone("blue", "Topic blue")]);
     const empty = draft([item("empty", { fields: { summary: "Milestone" } })]);
-    expect(await runItem(jira, empty, 0)).toMatchObject({ ok: false, reason: "conflict" });
     const mixed = draft([
       milestone("red", "Topic red"),
-      item("empty", {
-        fields: { summary: "Milestone" },
-      }),
+      item("empty", { fields: { summary: "Milestone" } }),
     ]);
-    expect(await runItem(jira, mixed, 1)).toMatchObject({ ok: false, reason: "conflict" });
-    expect(writes(jira)).toBe(0);
+    for (const [parsed, index, key] of [
+      [blue, 0, "SYN-2"],
+      [empty, 0, "SYN-3"],
+      [mixed, 1, "SYN-3"],
+      [blue, 0, "SYN-2"],
+    ] as const) {
+      expect(await runItem(jira, parsed, index)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: key },
+      });
+    }
+    expect(writes(jira)).toBe(2);
   });
 
   it.each(["", "\n\nKeep the closing text"])(

@@ -49,6 +49,8 @@ export interface JiraDraftItem extends ParsedJiraDraftItem {
   readonly identity: string;
   /** A pre-description label can be reused only after checking the stored work. */
   readonly previousIdentity?: string;
+  /** Earlier labels when same-title work was approved separately or in a different order. */
+  readonly earlierLabels?: readonly string[];
   /**
    * Another item of the same draft has the same project, issue type, summary and parent. Without a
    * labels field those are all Jira can be searched for, so the two cannot be told apart.
@@ -404,35 +406,102 @@ function draftDescription(item: ParsedJiraDraftItem): string {
   return projectJiraDescriptionInput(item.fields.description)?.text.replaceAll("\r\n", "\n") ?? "";
 }
 
+function identityLabel(signature: string, occurrence: number): string {
+  const digest = sha256Hex(occurrence === 0 ? signature : canonicalise({ signature, occurrence }));
+  return `${JIRA_DRAFT_IDENTITY_PREFIX}${digest.slice(0, 20)}`;
+}
+
+function nextOccurrence(occurrences: Map<string, number>, group: string): number {
+  const occurrence = occurrences.get(group) ?? 0;
+  occurrences.set(group, occurrence + 1);
+  return occurrence;
+}
+
 /** Dependency order makes parent and link identities independent of the draft-local refs. */
 function identityMap(
   ordered: readonly ParsedJiraDraftItem[],
   describe: (item: ParsedJiraDraftItem) => string,
+  groupByWork?: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
   const identities = new Map<string, string>();
   const occurrences = new Map<string, number>();
   for (const item of ordered) {
     const signature = identitySignature(item, identities, describe(item));
-    const occurrence = occurrences.get(signature) ?? 0;
-    occurrences.set(signature, occurrence + 1);
-    const digest = sha256Hex(
-      occurrence === 0 ? signature : canonicalise({ signature, occurrence }),
-    );
-    identities.set(item.ref, `${JIRA_DRAFT_IDENTITY_PREFIX}${digest.slice(0, 20)}`);
+    const group =
+      groupByWork === undefined
+        ? signature
+        : identitySignature(item, groupByWork, draftDescription(item));
+    identities.set(item.ref, identityLabel(signature, nextOccurrence(occurrences, group)));
   }
   return identities;
+}
+
+/** A child's old label embeds its parent's old label. Propagate each possible
+ * parent position down the tree even when the child titles themselves are unique. */
+function includeEarlierParents(
+  ordered: readonly ParsedJiraDraftItem[],
+  groups: Map<string, Set<string>>,
+  separate: ReadonlyMap<string, string>,
+  identities: ReadonlyMap<string, string>,
+): void {
+  const occurrences = new Map<string, number>();
+  for (const item of ordered) {
+    const parent = item.parent?.ref;
+    if (parent === undefined) continue;
+    const siblings = groups.get(separate.get(parent) ?? "");
+    const labels = groups.get(separate.get(item.ref) ?? "");
+    if (siblings === undefined || labels === undefined) throw new Error("Missing draft identity");
+    const work = identitySignature(item, identities, draftDescription(item));
+    const occurrence = nextOccurrence(occurrences, work);
+    for (const label of siblings) {
+      const earlier = new Map(separate).set(parent, label);
+      labels.add(identityLabel(identitySignature(item, earlier, ""), occurrence));
+    }
+  }
+}
+
+/** An older approval may have used any order for differently described siblings.
+ * Group their old labels by the identity each had when approved separately. The
+ * occurrence of truly identical work remains part of that identity. */
+function earlierLabels(
+  ordered: readonly ParsedJiraDraftItem[],
+  previous: ReadonlyMap<string, string>,
+  separate: ReadonlyMap<string, string>,
+  identities: ReadonlyMap<string, string>,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const groups = new Map<string, Set<string>>();
+  for (const { ref } of ordered) {
+    const group = separate.get(ref);
+    const label = previous.get(ref);
+    if (group === undefined || label === undefined) throw new Error("Missing draft identity");
+    const labels = groups.get(group) ?? new Set([group]);
+    labels.add(label);
+    groups.set(group, labels);
+  }
+  includeEarlierParents(ordered, groups, separate, identities);
+  return groups;
 }
 
 /** Only identical work depends on occurrence. Keep earlier labels readable across upgrades. */
 function withIdentities(ordered: readonly ParsedJiraDraftItem[]): readonly JiraDraftItem[] {
   const identities = identityMap(ordered, draftDescription);
   const previous = identityMap(ordered, () => "");
+  const separate = identityMap(ordered, () => "", identities);
+  const groups = earlierLabels(ordered, previous, separate, identities);
   const identified = ordered.map((item) => {
     const identity = identities.get(item.ref);
     const previousIdentity = previous.get(item.ref);
     if (identity === undefined || previousIdentity === undefined)
       throw new Error("Missing draft identity");
-    return { ...item, identity, ...(previousIdentity === identity ? {} : { previousIdentity }) };
+    const others = [...(groups.get(separate.get(item.ref) ?? "") ?? [])].filter(
+      (label) => label !== identity && label !== previousIdentity,
+    );
+    return {
+      ...item,
+      identity,
+      ...(previousIdentity === identity ? {} : { previousIdentity }),
+      ...(others.length === 0 ? {} : { earlierLabels: others }),
+    };
   });
   const searchable = identified.map((item) => unlabelledSignature(item, identities));
   const counts = new Map<string, number>();
@@ -516,9 +585,7 @@ export function withJiraDraftIdentity(
   const labels = (fields.labels ?? []) as readonly unknown[];
   const identities =
     item.previousIdentity === undefined ? [item.identity] : [item.identity, item.previousIdentity];
-  if (item.previousIdentity !== undefined || item.unlabelledTwin) {
-    identities.push(item.identity.replace(JIRA_DRAFT_IDENTITY_PREFIX, DESCRIPTION_IDENTITY_PREFIX));
-  }
+  identities.push(item.identity.replace(JIRA_DRAFT_IDENTITY_PREFIX, DESCRIPTION_IDENTITY_PREFIX));
   const missing = identities.filter((label) => !labels.includes(label));
   return missing.length === 0 ? fields : { ...fields, labels: [...labels, ...missing] };
 }
@@ -727,9 +794,31 @@ function reconcileCandidates(
   };
 }
 
-/** A different versioned identity can share a compatibility label with this item.
- * A legacy-only issue is always considered, even if a current identity also matched. */
-function otherVersionedWork(candidate: Candidate, item: JiraDraftItem): boolean {
+/** Legacy labels grouped different descriptions and sometimes different parents. Only
+ * positively distinct work may be ignored. Incomplete evidence remains a conflict. */
+function differentLegacyWork(
+  candidate: Candidate,
+  item: JiraDraftItem,
+  parentKey: string | undefined,
+): boolean {
+  const { fields } = candidate;
+  if (normalizedSummary(fields) !== normalizedSummary(item.fields)) return false;
+  if (item.parent !== undefined) {
+    const parent = issueKeyOf(fields[item.parent.fieldId]);
+    if (parent === undefined || parentKey === undefined) return false;
+    if (parent !== parentKey) return true;
+  }
+  return (
+    (fields.description === null || typeof fields.description === "string") &&
+    !matchesStoredWork(candidate, item, parentKey)
+  );
+}
+
+function distinctWork(
+  candidate: Candidate,
+  item: JiraDraftItem,
+  parentKey: string | undefined,
+): boolean {
   const labels = candidate.fields.labels;
   if (!Array.isArray(labels)) return false;
   const markers = labels.filter(
@@ -737,50 +826,44 @@ function otherVersionedWork(candidate: Candidate, item: JiraDraftItem): boolean 
       typeof label === "string" && /^keiko-draft-v2-[0-9a-f]{20}$/u.test(label),
   );
   const first = markers[0];
-  if (first === undefined || markers.length !== 1) return false;
+  if (first === undefined) return differentLegacyWork(candidate, item, parentKey);
   const primary = first.replace(DESCRIPTION_IDENTITY_PREFIX, JIRA_DRAFT_IDENTITY_PREFIX);
-  return primary !== item.identity && labels.includes(primary);
+  return markers.length === 1 && primary !== item.identity && labels.includes(primary);
 }
 
-function combineCandidates(
-  current: readonly Candidate[],
-  earlier: readonly Candidate[],
+/** Read each applicable generation completely. A shared key is one hit, two matching
+ * keys are ambiguous even when one was written before description-aware identities. */
+async function labelledCandidates(
+  request: JiraMutationRequest,
   item: JiraDraftItem,
-): readonly Candidate[] {
-  const additional = earlier.filter(
-    (issue) => !current.some(({ key, id }) => key === issue.key && id === issue.id),
+  labels: readonly string[],
+  collected: readonly Candidate[] = [],
+): Promise<Candidates> {
+  const [label, ...rest] = labels;
+  if (label === undefined) return { ok: true, candidates: collected };
+  const page = await searchCandidates(request, item, label);
+  if (!page.ok) return page;
+  const additional = page.candidates.filter(
+    (issue) => !collected.some(({ key, id }) => key === issue.key && id === issue.id),
   );
-  return [...current, ...additional].filter((issue) => !otherVersionedWork(issue, item));
+  return labelledCandidates(request, item, rest, [...collected, ...additional]);
 }
 
-/**
- * Finds the issue this item already created. One match reconciles to it without sending
- * anything; several matches, or a search too large to read completely, refuse the item rather
- * than guess. Without a labels field the item's parent (its resolved key) tells siblings apart.
- */
+/** Find exactly one matching issue before a draft, single or bulk create or recovery. */
 export async function reconcileJiraDraftItem(
   request: JiraMutationRequest,
   item: JiraDraftItem,
   metadata: readonly JiraFieldMetadata[],
   parentKey: string | undefined,
 ): Promise<JiraDraftReconciliation> {
-  const labelled = labelsWritable(metadata);
-  if (!labelled) return searchBySummary(request, item, parentKey);
-  const current = await searchCandidates(request, item, item.identity);
-  if (!current.ok) return { kind: "refused", attempt: current.attempt };
-  if (item.previousIdentity === undefined) {
-    const matches = combineCandidates(current.candidates, [], item);
-    return reconcileCandidates(matches, item, parentKey, true);
-  }
-  const previous = await searchCandidates(request, item, item.previousIdentity);
-  return previous.ok
-    ? reconcileCandidates(
-        combineCandidates(current.candidates, previous.candidates, item),
-        item,
-        parentKey,
-        true,
-      )
-    : { kind: "refused", attempt: previous.attempt };
+  if (!labelsWritable(metadata)) return searchBySummary(request, item, parentKey);
+  const labels = [item.identity, item.previousIdentity, ...(item.earlierLabels ?? [])].filter(
+    (value): value is string => value !== undefined,
+  );
+  const found = await labelledCandidates(request, item, labels);
+  if (!found.ok) return { kind: "refused", attempt: found.attempt };
+  const matches = found.candidates.filter((issue) => !distinctWork(issue, item, parentKey));
+  return reconcileCandidates(matches, item, parentKey, true);
 }
 
 async function searchBySummary(

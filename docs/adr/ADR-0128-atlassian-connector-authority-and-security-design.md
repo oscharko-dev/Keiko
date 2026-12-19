@@ -1758,10 +1758,12 @@ scope — its parent field and target, and its links, each resolved to the exist
 the target draft item's own identity, never to the draft-local `ref`; items identical in all of that
 are told apart by their order of occurrence — so two same-summary tasks under different parents are
 two issues). Creates also retain the previous label computed without the description, including
-the earlier identities of related items. When labels differ or siblings share a search scope,
-a `keiko-draft-v2-<20 hex>` marker identifies the current digest. Retry reads both identities,
-ignores compatibility labels for explicitly distinct work, and requires one issue key and numeric
-ID across the results. Reusing any match requires the same summary, description and resolved
+the earlier identities of related items. Every new labelled issue carries a
+`keiko-draft-v2-<20 hex>` marker identifying the current digest. Retry checks the earlier
+labels for separate and reordered approvals. A different marked identity or a confirmed
+difference in the legacy description or resolved parent identifies other work. An explicit
+null description is blank. Missing evidence cannot establish a difference. Reuse requires
+one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved
 parent. Reconciliation applies the writer's trace replacement to the submitted description
 and checks the complete result, including text after the trace. A mismatch stops the
 item with a conflict. When the create screen offers no labels, the search checks the exact summary

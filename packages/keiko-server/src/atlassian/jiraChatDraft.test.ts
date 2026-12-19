@@ -162,23 +162,97 @@ function itemsOf(result: Awaited<ReturnType<typeof executeJiraChatDraft>>): unkn
 }
 
 describe("executeJiraChatDraft (#4178)", () => {
+  const tree = (ref: string, description?: string, child = "Shared child"): CatalogJsonObject[] => [
+    {
+      ref,
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields: {
+        summary: "Shared milestone",
+        ...(description === undefined ? {} : { description }),
+      },
+    },
+    {
+      ref: `child${ref}`,
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields: { summary: child },
+      parent: { fieldId: "parent", ref },
+    },
+  ];
+
+  // Retain precisely the markers the pre-description writer would have emitted.
+  function retainEarlierLabels(
+    jira: SyntheticJira,
+    items: CatalogJsonObject[],
+    blank = false,
+  ): void {
+    const parsed = parseJiraDraft({ items });
+    for (const [index, issue] of jira.issues.entries()) {
+      const current = parsed?.items[index];
+      const label = current?.previousIdentity ?? current?.identity;
+      expect(issue.fields.labels).toContain(label);
+      issue.fields.labels = [label];
+      if (blank && index === 0) issue.fields.description = null;
+    }
+  }
+
+  it.each(["upgrade", "upgrade-blank", "blank-first", "blank-last"] as const)(
+    "reconciles independent same-title approvals and their child keys after %s",
+    async (scenario) => {
+      const jira = syntheticJira();
+      const first = tree(
+        "first",
+        scenario === "blank-first" || scenario === "upgrade-blank" ? undefined : "Topic red",
+      );
+      const second = tree("second", scenario === "blank-last" ? undefined : "Topic blue");
+      const approve = (items: CatalogJsonObject[]): ReturnType<typeof executeJiraChatDraft> =>
+        executeJiraChatDraft(execution(jira, { items }));
+      expect((await approve(first)).data).toMatchObject({ createdCount: 2 });
+      if (scenario.startsWith("upgrade"))
+        retainEarlierLabels(jira, first, scenario === "upgrade-blank");
+      expect((await approve(second)).data).toMatchObject({ createdCount: 2 });
+      expect(jira.issues.map(({ fields }) => fields.parent)).toEqual([
+        undefined,
+        { key: "SYN-1" },
+        undefined,
+        { key: "SYN-3" },
+      ]);
+      for (const items of [first, second, [...second, ...first]]) {
+        const retry = await approve(items);
+        expect(itemsOf(retry)).toHaveLength(items.length);
+        for (const row of itemsOf(retry)) expect(row).toMatchObject({ state: "existing" });
+      }
+      expect(jira.posts()).toHaveLength(4);
+    },
+  );
+
+  it.each([true, false])(
+    "recovers reordered combined legacy approvals (same child title %s)",
+    async (same) => {
+      const jira = syntheticJira();
+      const red = tree("red", "Topic red", same ? undefined : "Item childred");
+      const blue = tree("blue", "Topic blue", same ? undefined : "Item childblue");
+      const items = [...red, ...blue];
+      expect((await executeJiraChatDraft(execution(jira, { items }))).data).toMatchObject({
+        createdCount: 4,
+      });
+      retainEarlierLabels(jira, items);
+      const retry = await executeJiraChatDraft(execution(jira, { items: [...blue, ...red] }));
+      expect(itemsOf(retry)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ ref: "blue", state: "existing", issueKey: "SYN-3" }),
+          expect.objectContaining({ ref: "childblue", state: "existing", issueKey: "SYN-4" }),
+          expect.objectContaining({ ref: "red", state: "existing", issueKey: "SYN-1" }),
+          expect.objectContaining({ ref: "childred", state: "existing", issueKey: "SYN-2" }),
+        ]),
+      );
+      expect(jira.posts()).toHaveLength(4);
+    },
+  );
+
   it("keeps same-title parents distinct across Chats and a reordered retry", async () => {
     const jira = syntheticJira();
-    const tree = (ref: string, description: string): CatalogJsonObject[] => [
-      {
-        ref,
-        projectId: "10000",
-        issueTypeId: "10001",
-        fields: { summary: "Shared milestone", description },
-      },
-      {
-        ref: `child${ref}`,
-        projectId: "10000",
-        issueTypeId: "10001",
-        fields: { summary: "Shared child" },
-        parent: { fieldId: "parent", ref },
-      },
-    ];
     const red = tree("red", "Topic red");
     const blue = tree("blue", "Topic blue");
     for (const items of [red, blue]) {

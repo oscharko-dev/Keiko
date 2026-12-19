@@ -1787,7 +1787,11 @@ it("creates when no draft made this issue, carrying the identity a draft of it w
   const identity = /labels = "(keiko-draft-[0-9a-f]{20})"/u.exec(search ?? "")?.[1];
   expect(identity).toBeDefined();
   // S19 of #4173 (Qwen): a later draft of the same epic searches for this label and reconciles.
-  expect(f.created().labels).toEqual(["anforderung", identity]);
+  expect(f.created().labels).toEqual([
+    "anforderung",
+    identity,
+    identity?.replace("keiko-draft-", "keiko-draft-v2-"),
+  ]);
 });
 
 it("refuses a create when two issues carry its draft identity, sending nothing", async () => {
