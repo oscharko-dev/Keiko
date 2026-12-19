@@ -1229,6 +1229,71 @@ describe("useChatSession bootstrap", () => {
     },
   );
 
+  it("keeps the target project's complete history when New supersedes its pending load", async () => {
+    const target = project("/other");
+    const created = chat({ id: "created", projectPath: target.path, updatedAt: 200 });
+    const earlier = Array.from({ length: 102 }, (_, index) =>
+      chat({
+        id: `older-${String(index)}`,
+        projectPath: target.path,
+        updatedAt: 150 - index,
+        status: "closed",
+      }),
+    );
+    const load = deferred<{ chats: readonly Chat[] }>();
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo", { favorite: true }), target],
+    });
+    vi.mocked(fetchChats).mockImplementation((path) =>
+      path === target.path ? load.promise : Promise.resolve({ chats: [chat()] }),
+    );
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: target,
+      projects: [project(), target],
+      chats: [created, ...earlier.slice(0, 99)],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      const opening = result.current.openProject(target);
+      const creating = result.current.openNewChat(target);
+      load.resolve({ chats: earlier });
+      await Promise.all([opening, creating]);
+    });
+    expect(result.current.activeChat?.id).toBe(created.id);
+    expect(result.current.chats).toHaveLength(103);
+    expect(result.current.chats.at(-1)).toEqual(earlier.at(-1));
+  });
+
+  it("keeps a confirmed creation and known history when the subsequent catalog read fails", async () => {
+    const created = chat({ id: "created", updatedAt: 200 });
+    const earlier = Array.from({ length: 102 }, (_, index) =>
+      chat({ id: `older-${String(index)}`, updatedAt: 150 - index, status: "closed" }),
+    );
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: earlier });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: project(),
+      projects: [project()],
+      chats: [created, ...earlier.slice(0, 99)],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.mocked(fetchChats).mockRejectedValueOnce(new TypeError("disconnected"));
+    await act(async () => {
+      expect(await result.current.openNewChat()).toEqual(created);
+    });
+    expect(result.current.activeChat?.id).toBe(created.id);
+    expect(result.current.chats).toHaveLength(103);
+  });
+
   it("creates the first chat when auto-create is enabled and no chats exist", async () => {
     const created = chat({ id: "chat-created", title: "New chat", updatedAt: 30 });
     const upsertListener = vi.fn();

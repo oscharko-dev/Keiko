@@ -2884,6 +2884,17 @@ describe("GET /api/chats", () => {
     expect(await list("&before=missing")).toEqual([]);
   });
 
+  it("keeps older rows when the page boundary disappears between reads", async () => {
+    store.createProject(projDir);
+    const earlier = store.createChat(projDir, "Earlier", "m1");
+    const boundary = store.createChat(projDir, "Boundary", "m1");
+    store.deleteChat(boundary.id);
+    const path = `/api/chats?projectPath=${encodeURIComponent(projDir)}&before=${boundary.id}&beforeUpdatedAt=${String(boundary.updatedAt)}`;
+    const result = await browser.fetch(url(path));
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ chats: [{ id: earlier.id }] });
+  });
+
   it("keeps a newly created chat in the default page once the limit is exceeded", async () => {
     store.createProject(projDir);
     for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++) {

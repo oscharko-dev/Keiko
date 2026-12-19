@@ -1310,7 +1310,7 @@ export async function fetchChats(
     const last = page.chats.at(-1);
     if (page.chats.length < limit || last === undefined || seen.has(last.id)) break;
     seen.add(last.id);
-    cursor = `&before=${encodeURIComponent(last.id)}`;
+    cursor = `&before=${encodeURIComponent(last.id)}&beforeUpdatedAt=${String(last.updatedAt)}`;
   }
   return { chats: Array.from(chats.values()) };
 }
