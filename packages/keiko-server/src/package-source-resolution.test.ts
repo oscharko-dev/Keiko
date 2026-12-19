@@ -153,6 +153,24 @@ describe("verifierDependencyRegistry (#4877)", () => {
     });
   });
 
+  // Review of the combined #4878/#4877 PR: the credential of a plain-http registry crossed the
+  // forward proxy in clear text.
+  it("calls a plain-http registry with a credential unusable behind Keiko's forward proxy", () => {
+    const npmrc = `registry=http://nexus.example.test/npm/\n//nexus.example.test/npm/:_authToken=${TOKEN}`;
+    const proxy = { httpProxy: "http://proxy.example.test:3128" };
+    expect(verifierDependencyRegistry({}, proxy, options(npmrc))).toBe("unusable");
+    expect(verifierDependencyRegistry({}, undefined, options(npmrc))).toEqual({
+      url: "http://nexus.example.test/npm/",
+      credential: { kind: "bearer", token: TOKEN },
+    });
+    expect(
+      verifierDependencyRegistry({}, proxy, options("registry=http://nexus.example.test/npm/")),
+    ).toEqual({
+      url: "http://nexus.example.test/npm/",
+      upstreamProxy: "http://proxy.example.test:3128",
+    });
+  });
+
   it("names an internal plain-http gateway as the install's one registry", () => {
     expect(
       verifierDependencyRegistry({}, undefined, options("registry=http://nexus.example.test/npm/")),

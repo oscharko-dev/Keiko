@@ -36,9 +36,15 @@ export interface PythonToolIndexes {
   /** The default index; undefined when the tool's own default (PyPI) applies. */
   readonly index?: PythonIndex;
   readonly extras: readonly PythonIndex[];
+  /**
+   * The person configured a default index that cannot be used (its URL or credential was refused,
+   * or a configuration file that may name it was refused). The tool must then reach no index
+   * rather than fall back to its public default around the gateway the person chose.
+   */
+  readonly defaultUnusable?: true;
 }
 
-const NO_INDEXES: PythonToolIndexes = Object.freeze({ extras: [] });
+const UNUSABLE_INDEXES: PythonToolIndexes = Object.freeze({ extras: [], defaultUnusable: true });
 
 export interface PythonIndexResolution {
   readonly pip: PythonToolIndexes;
@@ -384,7 +390,12 @@ function admitTool(
   };
   const index = raw.index === undefined ? undefined : admit(raw.index);
   const extras = raw.extras.flatMap((entry) => admit(entry) ?? []);
-  return { ...(index === undefined ? {} : { index }), extras };
+  const defaultUnusable = raw.index !== undefined && index === undefined;
+  return {
+    ...(index === undefined ? {} : { index }),
+    extras,
+    ...(defaultUnusable ? { defaultUnusable: true as const } : {}),
+  };
 }
 
 /**
@@ -406,13 +417,13 @@ export function resolvePythonIndexes(
   // refusal is reported, rather than binding a lower-precedence file's index in its place.
   if ((files.refused ?? 0) > 0) {
     tally.add("document-refused", files.refused);
-    return { pip: NO_INDEXES, uv: NO_INDEXES, refusals: tally.toCounts() };
+    return { pip: UNUSABLE_INDEXES, uv: UNUSABLE_INDEXES, refusals: tally.toCounts() };
   }
   const allowedEnv = repositoryResolutionEnvironment(env);
   const pip = admitTool(pipRawIndexes(files.pip, env), allowedEnv, tally, ownOrigin);
   const uv = admitTool(uvRawIndexes(files.uv, env), allowedEnv, tally, ownOrigin);
   const configured = (tool: PythonToolIndexes): boolean =>
-    tool.index !== undefined || tool.extras.length > 0;
+    tool.index !== undefined || tool.extras.length > 0 || tool.defaultUnusable === true;
   return {
     pip: configured(pip) ? pip : uv,
     uv: configured(uv) ? uv : pip,

@@ -638,9 +638,10 @@ export interface GovernedWindowsStep {
  */
 export async function withGovernedWindowsStep<T>(
   args: GovernedWindowsStepArgs,
-  run: (step: GovernedWindowsStep | undefined) => Promise<T>,
+  run: (step: GovernedWindowsStep | undefined, host?: HostStepBackends) => Promise<T>,
 ): Promise<T> {
-  if ((args.platform ?? currentPlatform()) !== "win32") return run(undefined);
+  if ((args.platform ?? currentPlatform()) !== "win32")
+    return run(undefined, await hostStepBackends(args));
   return verificationWorkspaces.runExclusive(fileWriteKeys(args.workspace.root), async () => {
     const timed =
       args.isolation ??
@@ -657,11 +658,35 @@ export async function withGovernedWindowsStep<T>(
   });
 }
 
+/**
+ * The backends a governed spawn outside the verifier plans with off Windows (#4878): exactly the
+ * verifier's (`probedStepRunDeps` over the served probe). An installed Docker that is not running
+ * then hands the spawn to Seatbelt on macOS (or Bubblewrap on Linux) instead of failing inside the
+ * Docker client; the planner would otherwise scan again, find the installed Docker and select it.
+ */
+export type HostStepBackends = Pick<VerificationDeps, "sandboxAvailability" | "stepsShareHostTree">;
+
+async function hostStepBackends(args: GovernedWindowsStepArgs): Promise<HostStepBackends> {
+  const timed =
+    args.isolation ??
+    (await timedNetworkIsolationProbe(args.workspace.root, args.diagnostics, args.correlationId));
+  const { sandboxAvailability, stepsShareHostTree } = probedStepRunDeps(
+    timed.probe,
+    undefined,
+    timed.installed,
+  );
+  return {
+    ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
+    ...(stepsShareHostTree === undefined ? {} : { stepsShareHostTree }),
+  };
+}
+
 /** What a workflow verify stage's run receives from {@link workflowVerificationStepScope}. */
 export interface WorkflowVerificationStepScopeDeps {
   readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
   readonly sandboxAvailability?: BackendAvailability | undefined;
   readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
+  readonly stepsShareHostTree?: boolean | undefined;
 }
 
 /**
@@ -675,8 +700,8 @@ export function workflowVerificationStepScope(
   run: (scope: WorkflowVerificationStepScopeDeps | undefined) => Promise<T>,
 ) => Promise<T> {
   return (workspace, run) =>
-    withGovernedWindowsStep({ workspace, correlationId }, (step) =>
-      run(step === undefined ? undefined : { ...step.runDeps, stepWorkspace: step.workspace }),
+    withGovernedWindowsStep({ workspace, correlationId }, (step, host) =>
+      run(step === undefined ? host : { ...step.runDeps, stepWorkspace: step.workspace }),
     );
 }
 

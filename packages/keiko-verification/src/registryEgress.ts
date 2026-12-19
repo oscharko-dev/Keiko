@@ -444,7 +444,8 @@ const directPlainForwarder: PlainForwarder = (target, options) =>
 
 /**
  * A plain read sent through Keiko's `http://` forward proxy in absolute form (#4877), never with a
- * credential: a network that reaches its gateway only through that proxy.
+ * credential, neither the proxy's nor the registry's: a network that reaches its gateway only
+ * through that proxy.
  */
 export function proxiedPlainForwarder(proxyUrl: string): PlainForwarder {
   const proxy = new URL(proxyUrl);
@@ -457,8 +458,19 @@ export function proxiedPlainForwarder(proxyUrl: string): PlainForwarder {
       host: proxy.hostname.replace(/^\[|\]$/gu, ""),
       port: proxy.port === "" ? 80 : Number(proxy.port),
       path: target.href,
-      headers: { ...options.headers, host: target.host },
+      headers: { ...withoutRegistryCredential(options.headers), host: target.host },
     });
+}
+
+// The registry's own credential never crosses a forward proxy in clear text: the dependency
+// registry resolution already refuses that pairing, and the forwarder drops it as well.
+function withoutRegistryCredential(headers: OutgoingHttpHeaders | undefined): OutgoingHttpHeaders {
+  const kept: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    const lower = name.toLowerCase();
+    if (lower !== "authorization" && lower !== "cookie") kept[name] = value;
+  }
+  return kept;
 }
 
 function forwardPlainRead(

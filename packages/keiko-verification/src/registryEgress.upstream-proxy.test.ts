@@ -319,7 +319,8 @@ describe("an internal registry without TLS (#4877)", () => {
       base,
       proxiedPlainForwarder(`http://127.0.0.1:${String(corporate.port)}`),
     );
-    const reply = await viaProxy(proxy, `${base}left-pad`);
+    // Review of the combined #4878/#4877 PR: the registry credential must not cross the proxy.
+    const reply = await viaProxy(proxy, `${base}left-pad`, { authorization: "Basic cmVnaXN0cnk=" });
     expect(reply.status).toBe(200);
     expect(corporate.seen).toEqual([
       {

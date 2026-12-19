@@ -1004,6 +1004,25 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
     );
     expect(run.result.relay).toMatchObject({ pypiBoundCount: 1 });
     expect(run.result.relay?.refusals).toContain("url-interpolated");
+    // Review of the combined #4878/#4877 PR: the refused default must not become PyPI.
+    const pipConf = readFileSync(run.result.env.PIP_CONFIG_FILE ?? "", "utf8");
+    expect(pipConf).toContain(
+      "index-url = http://127.0.0.1:41999/api/coding-sidecar/repository/unbound-index/\n",
+    );
+  });
+
+  it("closes pip's and uv's default when the configured index cannot be bound, never PyPI", () => {
+    const run = prepare(
+      pythonHome("[global]\nindex-url = https://carol:short@nexus.corp.example/simple/\n"),
+    );
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 0 });
+    expect(run.result.relay?.refusals).toContain("credential-too-short");
+    const closed = "http://127.0.0.1:41999/api/coding-sidecar/repository/unbound-index/";
+    const pipConf = readFileSync(run.result.env.PIP_CONFIG_FILE ?? "", "utf8");
+    const uvToml = readFileSync(join(run.stateRoot, "config", "uv", "uv.toml"), "utf8");
+    expect(pipConf).toBe(`[global]\nindex-url = ${closed}\n`);
+    expect(uvToml).toBe(`[[index]]\nurl = "${closed}"\ndefault = true\n`);
+    expect(everyFileText(run.stateRoot)).not.toContain("pypi.org");
   });
 
   it("records the bound Python index count on the activity line", () => {

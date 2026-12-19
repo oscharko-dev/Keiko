@@ -11,6 +11,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   rmSync,
   writeFileSync,
   type BigIntStats,
@@ -39,6 +40,33 @@ function registryAuthLine(auth: RegistryEgressUserconfigOptions["registryAuth"])
   if (credential.kind === "bearer") return `${scope}:_authToken=${credential.token}\n`;
   const pair = Buffer.from(`${credential.username}:${credential.password}`, "utf8");
   return `${scope}:_auth=${pair.toString("base64")}\n`;
+}
+
+const USERCONFIG_FOLDER_PREFIX = ".keiko-npm-";
+// mkdtemp appends six characters from [A-Za-z0-9] to the prefix.
+const USERCONFIG_FOLDER_NAME = /^\.keiko-npm-[A-Za-z0-9]{6}$/u;
+
+/**
+ * Removes the user-configuration folders an earlier install left in `parent` because Keiko ended
+ * before it could remove them (a crash, a forced quit). They can hold the registry's credential
+ * (#4877), and `parent` may be the person's own tree, so none may outlive the install that wrote
+ * it. Only real folders with mkdtemp's exact name shape are removed, never a link; a removal that
+ * fails is thrown, so the install stops before it writes another credential beside the old one.
+ * The server runs the verifications of one root one at a time (verificationExecution.ts, its
+ * exclusive queue), so no folder of a running install is touched.
+ */
+export function sweepStaleRegistryEgressUserconfigs(
+  parent: string,
+  remove: (directory: string) => void = removeFolder,
+): number {
+  let swept = 0;
+  for (const entry of readdirSync(parent, { withFileTypes: true })) {
+    if (!USERCONFIG_FOLDER_NAME.test(entry.name)) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    remove(join(parent, entry.name));
+    swept += 1;
+  }
+  return swept;
 }
 
 /** Where the user configuration's owner-only custody is established. */
@@ -93,7 +121,8 @@ export function writeRegistryEgressUserconfig(
   proxy: Pick<RegistryEgressProxy, "url" | "credential">,
   options: RegistryEgressUserconfigOptions = {},
 ): RegistryEgressUserconfig {
-  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
+  sweepStaleRegistryEgressUserconfigs(parent, options.removeDirectory ?? removeFolder);
+  const directory = mkdtempSync(join(parent, USERCONFIG_FOLDER_PREFIX));
   const made = (options.identifyFolder ?? identifyFolder)(directory);
   const remove = options.removeDirectory ?? removeFolder;
   const userconfig = join(directory, ".npmrc");

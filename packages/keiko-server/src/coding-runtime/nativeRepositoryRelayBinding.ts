@@ -7,6 +7,7 @@ import { resolveNpmRegistries } from "../repository-relay/npmRepositoryCredentia
 import type {
   PythonIndex,
   PythonIndexResolution,
+  PythonToolIndexes,
 } from "../repository-relay/pythonPackageSources.js";
 import {
   repositoryRelayBaseUrl,
@@ -312,15 +313,37 @@ function relayedIndex(
 }
 
 /**
- * pip's configuration for a run: the bound default index and extra indexes on the relay. An index
- * that is not bound is left out, so pip never reaches it around the relay with the run's settings.
+ * The index a tool's default points at when the person configured one that is not on the relay
+ * (refused or unbound): a relay path no binding owns, which the relay refuses. The tool then fails
+ * visibly instead of reaching its public default around the gateway the person chose.
+ */
+export function closedPythonIndexUrl(origin: string): string {
+  return repositoryRelayBaseUrl(origin, "unbound-index");
+}
+
+function relayedDefault(
+  tool: PythonToolIndexes,
+  bound: readonly BoundPythonIndex[],
+  origin: string,
+): string | undefined {
+  const relayed = relayedIndex(tool.index, bound, origin);
+  if (relayed !== undefined) return relayed;
+  return tool.index !== undefined || tool.defaultUnusable === true
+    ? closedPythonIndexUrl(origin)
+    : undefined;
+}
+
+/**
+ * pip's configuration for a run: the bound default index and extra indexes on the relay. An extra
+ * index that is not bound is left out, so pip never reaches it around the relay with the run's
+ * settings; a configured default that is not bound becomes the closed index, never PyPI.
  */
 export function relayPipConfig(
   python: PythonIndexResolution,
   bound: readonly BoundPythonIndex[],
   origin: string,
 ): string | undefined {
-  const index = relayedIndex(python.pip.index, bound, origin);
+  const index = relayedDefault(python.pip, bound, origin);
   const extras = python.pip.extras.flatMap((entry) => relayedIndex(entry, bound, origin) ?? []);
   if (index === undefined && extras.length === 0) return undefined;
   const lines = ["[global]"];
@@ -334,10 +357,10 @@ function tomlQuoted(value: string): string {
   return `"${escaped}"`;
 }
 
-function uvIndexTable(index: PythonIndex, url: string, isDefault: boolean): string {
+function uvIndexTable(index: PythonIndex | undefined, url: string, isDefault: boolean): string {
   const lines = ["[[index]]", `url = ${tomlQuoted(url)}`];
-  if (index.name !== undefined) lines.push(`name = ${tomlQuoted(index.name)}`);
-  if (index.explicit === true) lines.push("explicit = true");
+  if (index?.name !== undefined) lines.push(`name = ${tomlQuoted(index.name)}`);
+  if (index?.explicit === true) lines.push("explicit = true");
   if (isDefault) lines.push("default = true");
   return lines.join("\n");
 }
@@ -353,9 +376,8 @@ export function relayUvConfig(
     return url === undefined ? [] : [uvIndexTable(entry, url, false)];
   });
   const index = python.uv.index;
-  const defaultUrl = relayedIndex(index, bound, origin);
-  if (index !== undefined && defaultUrl !== undefined)
-    tables.push(uvIndexTable(index, defaultUrl, true));
+  const defaultUrl = relayedDefault(python.uv, bound, origin);
+  if (defaultUrl !== undefined) tables.push(uvIndexTable(index, defaultUrl, true));
   return tables.length === 0 ? undefined : `${tables.join("\n\n")}\n`;
 }
 

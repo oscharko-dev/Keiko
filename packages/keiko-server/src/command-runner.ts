@@ -71,6 +71,7 @@ import { decideScriptTrust } from "./editor/verificationRunner.js";
 import {
   withGovernedWindowsStep,
   type GovernedWindowsStep,
+  type HostStepBackends,
   type GovernedWindowsStepArgs,
 } from "./editor/verificationExecution.js";
 import type { DescendantSweep } from "@oscharko-dev/keiko-sandbox";
@@ -398,16 +399,22 @@ function scriptTrustFacts(
   };
 }
 
-function withoutWindowsStep<T>(
+function withPinnedBackends<T>(
   _args: GovernedWindowsStepArgs,
-  run: (step: GovernedWindowsStep | undefined) => Promise<T>,
+  run: (step: GovernedWindowsStep | undefined, host?: HostStepBackends) => Promise<T>,
 ): Promise<T> {
   return run(undefined);
 }
 
 // #4878: the Windows step scope a task run passes through; tests inject a fake one.
 function windowsStepScopeOf(opts: CommandRunnerManagerOptions): typeof withGovernedWindowsStep {
-  return opts.windowsStep ?? withGovernedWindowsStep;
+  if (opts.windowsStep !== undefined) return opts.windowsStep;
+  // A composition that pinned the backends (tests, an embedding host) plans with them off Windows;
+  // probing the host's served runtime again would only be overridden by the pin.
+  const pinned =
+    opts.runDeps?.sandboxAvailability !== undefined &&
+    (opts.runDeps.platform ?? process.platform) !== "win32";
+  return pinned ? withPinnedBackends : withGovernedWindowsStep;
 }
 
 // The step copy carries the manifest bytes the real root's script trust stands on; an unreadable
@@ -657,7 +664,8 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     }
   }
 
-  private buildRunDeps(context: CommandSpawnContext): RunCommandDeps {
+  private buildRunDeps(context: CommandSpawnContext, host?: HostStepBackends): RunCommandDeps {
+    const sandboxAvailability = this.runDeps.sandboxAvailability ?? host?.sandboxAvailability;
     const { resolved } = context;
     const spawn = this.runDeps.spawn ?? nodeSpawnFn;
     return {
@@ -675,9 +683,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
         ? {}
         : { resolveExecutable: this.runDeps.resolveExecutable }),
       ...(this.runDeps.home === undefined ? {} : { home: this.runDeps.home }),
-      ...(this.runDeps.sandboxAvailability === undefined
-        ? {}
-        : { sandboxAvailability: this.runDeps.sandboxAvailability }),
+      ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
       ...(this.runDeps.platform === undefined ? {} : { platform: this.runDeps.platform }),
     };
   }
@@ -687,7 +693,13 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   // check; a `run` task (a server, a watcher, a generator) would lose its effects and hold the
   // workspace's check scope for its whole life, so it keeps its closed refusal.
   private windowsStepFor(task: CommandTask): typeof withGovernedWindowsStep {
-    return task.kind === "run" ? withoutWindowsStep : this.windowsStep;
+    if (task.kind !== "run") return this.windowsStep;
+    const scope = this.windowsStep;
+    // Off Windows a `run` task still plans with the host's served backends, never a step copy.
+    return (args, run) =>
+      (args.platform ?? process.platform) === "win32"
+        ? run(undefined)
+        : scope(args, (_step, host) => run(undefined, host));
   }
 
   // The task's spawn deps: on the Windows step backend (#4878) the private copy is the workspace the
@@ -696,13 +708,14 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     context: CommandSpawnContext,
     step: GovernedWindowsStep | undefined,
     correlationId: string,
+    host?: HostStepBackends,
   ): RunCommandDeps {
     const swept = {
       onDescendantsSwept: (sweep: DescendantSweep, durationMs: number): void => {
         logCommandDescendantsSwept(this.activityLog, correlationId, sweep, durationMs);
       },
     };
-    if (step === undefined) return { ...this.buildRunDeps(context), ...swept };
+    if (step === undefined) return { ...this.buildRunDeps(context, host), ...swept };
     const stepCopy = step.workspace();
     const { fs: _realRootFs, ...deps } = this.buildRunDeps({ ...context, stepCopy });
     return { ...deps, ...step.runDeps, workspace: stepCopy, ...swept };
@@ -841,7 +854,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
           diagnostics: this.diagnostics,
           platform: this.runDeps.platform,
         },
-        (step) =>
+        (step, host) =>
           runCommand(
             {
               command: task.executable,
@@ -853,7 +866,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
                 logCommandTermination(this.activityLog, correlationId, evidence);
               },
             },
-            this.stepRunDeps(context, step, correlationId),
+            this.stepRunDeps(context, step, correlationId, host),
           ),
       );
       outcome = outcomeFromResult(result);

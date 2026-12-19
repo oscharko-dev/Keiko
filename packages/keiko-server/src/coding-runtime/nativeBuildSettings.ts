@@ -887,8 +887,9 @@ function uvRelayConfigPaths(input: NativeBuildSettingsInput): readonly string[] 
 /**
  * pip's and uv's configuration for a run whose Python indexes are on the relay: pip reads the file
  * `PIP_CONFIG_FILE` names after every other one, uv reads its user file under the run's private
- * `XDG_CONFIG_HOME` and still merges a project's own `[tool.uv]` settings. A run with no bound
- * index gets neither, and its tools keep their own defaults.
+ * `XDG_CONFIG_HOME` and still merges a project's own `[tool.uv]` settings. A run whose person
+ * configured no index gets neither, and its tools keep their own defaults; a configured default
+ * that is not on the relay becomes the closed index (relayPipConfig), never the public one.
  */
 function writePythonRelayConfig(
   input: NativeBuildSettingsInput,
@@ -896,8 +897,7 @@ function writePythonRelayConfig(
   bound: BoundRepositories | undefined,
 ): Record<string, string> {
   const relay = input.repositoryRelay;
-  if (relay === undefined || python === undefined || bound === undefined || bound.pypi.length === 0)
-    return {};
+  if (relay === undefined || python === undefined || bound === undefined) return {};
   const pip = relayPipConfig(python, bound.pypi, relay.origin);
   const uv = relayUvConfig(python, bound.pypi, relay.origin);
   const pipPath = join(input.stateRoot, "config", "pip", "pip.conf");

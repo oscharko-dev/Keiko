@@ -20,8 +20,8 @@ describe("resolvePythonIndexes", () => {
   it("binds no index and reports the refusal when a configuration file was refused", () => {
     const pipConf = `[global]\nindex-url = ${NEXUS}`;
     expect(resolvePythonIndexes({ pip: [pipConf], uv: [], refused: 1 }, {})).toEqual({
-      pip: { extras: [] },
-      uv: { extras: [] },
+      pip: { extras: [], defaultUnusable: true },
+      uv: { extras: [], defaultUnusable: true },
       refusals: { "document-refused": 1 },
     });
   });
@@ -134,7 +134,9 @@ describe("resolvePythonIndexes", () => {
       "extra-index-url = https://carol:short@a.example.test/simple/ https://dave:@b.example.test/simple/ not a url",
     ].join("\n");
     const resolved = resolvePythonIndexes({ pip: [pipConf], uv: [] }, {});
-    expect(resolved.pip).toEqual({ extras: [] });
+    // The configured default is refused: pip must not fall back to PyPI (review of #4877).
+    expect(resolved.pip).toEqual({ extras: [], defaultUnusable: true });
+    expect(resolved.uv).toEqual({ extras: [], defaultUnusable: true });
     expect(resolved.refusals).toMatchObject({
       "url-interpolated": 1,
       "credential-too-short": 1,
@@ -149,6 +151,7 @@ describe("resolvePythonIndexes", () => {
       "http://127.0.0.1:1983",
     );
     expect(resolved.pip.index).toBeUndefined();
+    expect(resolved.pip.defaultUnusable).toBe(true);
     expect(resolved.refusals).toEqual({ "url-own-origin": 1 });
   });
 });

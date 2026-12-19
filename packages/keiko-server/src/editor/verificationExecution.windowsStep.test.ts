@@ -249,13 +249,44 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     expect(cleanup.events).toEqual([]);
   });
 
-  it("changes nothing off Windows", async () => {
+  it("gives no Windows step off Windows, and a served host runtime keeps its own plan", async () => {
     const seen = await withGovernedWindowsStep(
-      { workspace: workspace(), platform: "darwin" },
-      (step) => Promise.resolve(step),
+      {
+        workspace: workspace(),
+        platform: "darwin",
+        isolation: { probe: { available: true, backend: "container-docker" }, durationMs: 1 },
+      },
+      (step, host) => Promise.resolve({ step, host }),
     );
-    expect(seen).toBeUndefined();
+    expect(seen).toEqual({ step: undefined, host: {} });
     expect(resolution.calls).toEqual([]);
+  });
+
+  // Review of the combined #4878/#4877 PR: on a Mac whose Docker is installed but not running, the
+  // command runner and a workflow verify stage planned again, found the installed Docker and failed
+  // inside its client; only the verifier fell back to Seatbelt.
+  it("hands a Mac with a stopped Docker the verifier's Seatbelt backends off Windows", async () => {
+    const isolation = {
+      probe: { available: true, backend: "seatbelt" as const },
+      durationMs: 1,
+      installed: {
+        docker: true,
+        podman: false,
+        bubblewrap: false,
+        unshare: false,
+        seatbelt: true,
+        windowsAppContainer: false,
+      },
+    };
+    const seen = await withGovernedWindowsStep(
+      { workspace: workspace(), platform: "darwin", isolation },
+      (step, host) => Promise.resolve({ step, host }),
+    );
+    expect(seen.step).toBeUndefined();
+    expect(seen.host).toEqual({
+      sandboxAvailability: { ...isolation.installed, docker: false },
+      stepsShareHostTree: true,
+    });
   });
 
   it("hands a workflow verify stage the supervisor, the backends and the step copy", async () => {

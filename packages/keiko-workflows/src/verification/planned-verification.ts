@@ -70,10 +70,11 @@ export function resolvePlannedVerification(
 
 // #4878: what a host-owned step scope adds to one verification run. On Windows without a container
 // runtime the server's scope gives the steps the pinned step supervisor and a private copy of the
-// workspace (ADR-0043 D20/D21); elsewhere it adds nothing and the run plans as before.
+// workspace (ADR-0043 D20/D21); elsewhere it hands over the backends the verifier itself would use,
+// so an installed Docker that is not running yields Seatbelt or Bubblewrap (ADR-0043 D22).
 export type VerificationStepScopeDeps = Pick<
   VerificationDeps,
-  "windowsStepSupervisor" | "sandboxAvailability" | "stepWorkspace"
+  "windowsStepSupervisor" | "sandboxAvailability" | "stepWorkspace" | "stepsShareHostTree"
 >;
 
 export type VerificationStepScope = <T>(

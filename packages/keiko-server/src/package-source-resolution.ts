@@ -115,11 +115,24 @@ export function verifierDependencyRegistry(
   const upstreamProxy = registryUpstreamProxy(url, egress);
   if (source.status === "default" && upstreamProxy === undefined) return undefined;
   const credential = source.status === "configured" ? source.credential : undefined;
+  if (credentialInClearThroughProxy(url, credential, upstreamProxy)) return "unusable";
   return {
     url: source.registryUrl,
     ...(credential === undefined ? {} : { credential }),
     ...(upstreamProxy === undefined ? {} : { upstreamProxy }),
   };
+}
+
+/**
+ * A plain-http registry's credential would cross the forward proxy in clear text; Keiko's gateway
+ * refuses credential headers to a plaintext target through a proxy, and so does the install.
+ */
+function credentialInClearThroughProxy(
+  registry: URL,
+  credential: RepositoryCredential | undefined,
+  upstreamProxy: string | undefined,
+): boolean {
+  return registry.protocol === "http:" && credential !== undefined && upstreamProxy !== undefined;
 }
 
 /** Keiko's `http://` forward proxy for the registry's host, unless `NO_PROXY` exempts it. */
