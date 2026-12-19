@@ -15,6 +15,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  opendirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -746,12 +747,20 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     const store = createNodeEvidenceStore(dir);
     const staging = join(dir, ...STAGING_PATH);
     mkdirSync(staging, { recursive: true, mode: 0o700 });
-    for (let index = 0; index < 8; index += 1) {
+    for (let index = 0; index <= 8; index += 1) {
       const suffix = String(index).padStart(12, "0");
       writeFileSync(join(staging, `.00000000-0000-4000-8000-${suffix}.pidtmp`), "unconfirmed");
     }
-    const nonce = "ffffffff-ffff-4fff-8fff-ffffffffffff";
-    const abandoned = join(staging, `.${nonce}.pidtmp`);
+    const scan = opendirSync(staging, { bufferSize: 8 });
+    let name: string | undefined;
+    try {
+      for (let entry = scan.readSync(); entry !== null; entry = scan.readSync()) name = entry.name;
+    } finally {
+      scan.closeSync();
+    }
+    if (name === undefined) throw new Error("Missing staging fixture");
+    const nonce = name.slice(1, -".pidtmp".length);
+    const abandoned = join(staging, name);
     writeFileSync(abandoned, `2147483646\n${nonce}\n`);
 
     store.update?.("run-1", () => "[1]");

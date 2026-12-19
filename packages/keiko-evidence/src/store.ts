@@ -16,10 +16,12 @@ import {
   readdirSync,
   readFileSync,
   openSync,
+  opendirSync,
   lstatSync,
   mkdirSync,
   rmSync,
   writeSync,
+  type Dir,
   type Stats,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -68,8 +70,15 @@ const queuedManifestLockReleases = new Set<string>();
 // Private links have unique names. After idle retries expire, their exact stamps are retried
 // in bounded batches by the next updates to the same evidence directory.
 const deferredStagedManifestReleases = new Map<string, Map<string, string>>();
-const stagingScanPositions = new Map<string, string>();
+interface StagingScan {
+  readonly entries: Dir;
+  readonly dev: number;
+  readonly ino: number;
+  continuation?: NodeJS.Timeout;
+}
+const stagingScans = new Map<string, StagingScan>();
 const MANIFEST_RELEASES_PER_BATCH = 8;
+const MAX_STAGING_SCANS = 8;
 const MAX_DEFERRED_STAGING_DIRECTORIES = 32;
 const MAX_DEFERRED_STAGES_PER_DIRECTORY = 32;
 let manifestReleaseTimer: NodeJS.Timeout | undefined;
@@ -550,23 +559,58 @@ function retryDeferredStagedManifestReleases(directory: string): void {
 function reclaimAbandonedStagingLinks(realBase: string, directory: string): void {
   try {
     assertPrivateReclaimParent(realBase);
-    const names = sortedStrings(
-      readdirSync(directory).filter((name) => STAGED_MANIFEST_LOCK_NAME.test(name)),
-    );
-    const last = stagingScanPositions.get(directory);
-    const next = last === undefined ? 0 : names.findIndex((name) => name > last);
-    const start = next < 0 ? 0 : next;
-    const batch = names.slice(start, start + MANIFEST_RELEASES_PER_BATCH);
-    const checkpoint = batch.at(-1);
-    if (checkpoint === undefined) stagingScanPositions.delete(directory);
-    else
-      keepRecentRelease(
-        stagingScanPositions,
-        directory,
-        checkpoint,
-        MAX_DEFERRED_STAGING_DIRECTORIES,
-      );
-    for (const name of batch) reclaimAbandonedStagingLink(directory, name);
+    const entries = stagingScanFor(directory);
+    for (let index = 0; index < MANIFEST_RELEASES_PER_BATCH; index += 1) {
+      const entry = entries.readSync();
+      if (entry === null) {
+        closeStagingScan(directory);
+        return;
+      }
+      if (entry.isFile() && STAGED_MANIFEST_LOCK_NAME.test(entry.name))
+        reclaimAbandonedStagingLink(directory, entry.name);
+    }
+    continueStagingScan(realBase, directory);
+  } catch {
+    closeStagingScan(directory);
+    warnPendingManifestLockRelease();
+  }
+}
+
+function continueStagingScan(realBase: string, directory: string): void {
+  const scan = stagingScans.get(directory);
+  if (scan === undefined || scan.continuation !== undefined) return;
+  const continuation = setTimeout(() => {
+    delete scan.continuation;
+    reclaimAbandonedStagingLinks(realBase, directory);
+  }, MANIFEST_LOCK_POLL_MS);
+  continuation.unref();
+  scan.continuation = continuation;
+}
+
+function stagingScanFor(directory: string): Dir {
+  const { dev, ino } = lstatSync(directory);
+  const previous = stagingScans.get(directory);
+  if (previous !== undefined && previous.dev === dev && previous.ino === ino) {
+    stagingScans.delete(directory);
+    stagingScans.set(directory, previous);
+    return previous.entries;
+  }
+  closeStagingScan(directory);
+  if (stagingScans.size >= MAX_STAGING_SCANS) {
+    const oldest = stagingScans.keys().next().value;
+    if (oldest !== undefined) closeStagingScan(oldest);
+  }
+  const entries = opendirSync(directory, { bufferSize: MANIFEST_RELEASES_PER_BATCH });
+  stagingScans.set(directory, { entries, dev, ino });
+  return entries;
+}
+
+function closeStagingScan(directory: string): void {
+  const scan = stagingScans.get(directory);
+  stagingScans.delete(directory);
+  if (scan?.continuation !== undefined) clearTimeout(scan.continuation);
+  try {
+    scan?.entries.closeSync();
   } catch {
     warnPendingManifestLockRelease();
   }
