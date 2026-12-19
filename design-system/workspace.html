@@ -55,11 +55,13 @@
         </p>
         <div class="row">
           <label for="simulation">Send outcome</label
-          ><select id="simulation">
-            <option value="busy">Wait for a response</option>
-            <option value="failed">Connection failed</option>
-            <option value="done">Delivered</option>
-          </select>
+          ><span class="c-select"
+            ><select id="simulation">
+              <option value="busy">Wait for a response</option>
+              <option value="failed">Connection failed</option>
+              <option value="done">Delivered</option></select
+            ><span class="ico chev" data-licon="chevron" data-size="16" aria-hidden="true"></span
+          ></span>
         </div>
         <div class="pair">
           <div class="box stack">
@@ -72,6 +74,12 @@
               <span>Answers use the connected sources.</span>
             </p>
             <form class="c-composer" aria-label="Chat draft">
+              <div class="c-chip cmp-attachment" hidden>
+                <span>notes.txt · Text · 1 KB · Ready</span>
+                <button class="c-iconbtn" type="button" aria-label="Remove notes.txt">
+                  <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+                </button>
+              </div>
               <textarea
                 id="chat"
                 aria-label="Message"
@@ -90,7 +98,19 @@
                     aria-haspopup="dialog"
                     title="Local model"
                   >
-                    <span class="ico" data-licon="llm" data-size="14" aria-hidden="true"></span
+                    <svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
                     ><span class="cmp-name">Local model</span>
                   </button>
                 </div>
@@ -122,6 +142,12 @@
               <span>Ask for approval before editing files.</span>
             </p>
             <form class="c-composer" aria-label="Coding Workbench draft">
+              <div class="c-chip cmp-attachment" hidden>
+                <span>notes.txt · Text · 1 KB · Ready</span>
+                <button class="c-iconbtn" type="button" aria-label="Remove notes.txt">
+                  <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+                </button>
+              </div>
               <textarea
                 id="coding"
                 aria-label="Message"
@@ -140,7 +166,19 @@
                     aria-haspopup="dialog"
                     title="Local model"
                   >
-                    <span class="ico" data-licon="llm" data-size="14" aria-hidden="true"></span
+                    <svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
                     ><span class="cmp-name">Local model</span>
                   </button>
                 </div>
@@ -166,10 +204,12 @@
         <dialog id="models" aria-labelledby="model-title">
           <form method="dialog" class="stack">
             <h3 id="model-title">Choose a model</h3>
-            <button value="local">Local model</button>
-            <button value="long">Local model with a long display name for repository checks</button>
-            <button value="clear">Clear selection</button>
-            <button value="">Cancel</button>
+            <button class="c-btn" value="local">Local model</button>
+            <button class="c-btn" value="long">
+              Local model with a long display name for repository checks
+            </button>
+            <button class="c-btn" value="clear">Clear selection</button>
+            <button class="c-btn" value="">Cancel</button>
           </form>
         </dialog>
         <details>
@@ -211,15 +251,18 @@
             <strong class="row"
               ><span class="mark" data-licon="branch" data-size="18" aria-hidden="true"></span> demo
               / feature</strong
-            ><button id="open-review" type="button">Review changes</button>
+            ><button class="c-btn" id="open-review" type="button">Review changes</button>
           </div>
           <div class="pair">
             <div>
               <details open>
                 <summary>src · 2 files</summary>
                 <div class="compact-stack indented" id="tree">
-                  <button type="button" aria-pressed="true">format.ts · Modified</button
-                  ><button type="button" aria-pressed="false">format.test.ts · Unchanged</button>
+                  <button class="c-btn" type="button" aria-pressed="true">
+                    format.ts · Modified</button
+                  ><button class="c-btn" type="button" aria-pressed="false">
+                    format.test.ts · Unchanged
+                  </button>
                 </div>
               </details>
             </div>
@@ -247,7 +290,7 @@
               class="well"
             ><span class="remove">− 1  export const unit = "sec"</span><span class="add">+ 1  export const unit = "s"</span></pre>
             <p>One line removed and one added.</p>
-            <form method="dialog"><button autofocus>Close review</button></form>
+            <form method="dialog"><button class="c-btn" autofocus>Close review</button></form>
           </div>
         </dialog>
         <p>
@@ -270,13 +313,19 @@
             >
             <label
               >Example result
-              <select id="outcome">
-                <option>Passed</option>
-                <option>Failed</option>
-                <option>Skipped</option>
-                <option>Stopped</option>
-              </select></label
-            >
+              <span class="c-select"
+                ><select id="outcome">
+                  <option>Passed</option>
+                  <option>Failed</option>
+                  <option>Skipped</option>
+                  <option>Stopped</option></select
+                ><span
+                  class="ico chev"
+                  data-licon="chevron"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
           </div>
           <output class="row ok" id="verdict"
             ><span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span>

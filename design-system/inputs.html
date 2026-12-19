@@ -395,7 +395,7 @@
       const schedule = document.getElementById("schedule");
       const [day, month, year] = schedule.querySelectorAll("input");
       const calendar = document.getElementById("calendar");
-      function checkSchedule() {
+      function checkSchedule(source) {
         const parts = [day, month, year];
         const inRange = parts.every((part) => part.validity.valid);
         const date = new Date(
@@ -408,18 +408,23 @@
           const invalid = !part.validity.valid || (part === day && invalidDay);
           part.setAttribute("aria-invalid", String(invalid));
         }
-        calendar.value = inRange && !invalidDay ? date.toISOString().slice(0, 10) : "";
+        // The native date field emits intermediate years such as 0002 while typing.
+        // Never replace the value of the field that owns the edit.
+        if (source !== calendar) {
+          calendar.value = inRange && !invalidDay ? date.toISOString().slice(0, 10) : "";
+        }
+        calendar.setAttribute("aria-invalid", String(!inRange || invalidDay));
         const note = document.getElementById("schedule-note");
         if (!inRange) note.textContent = "Enter a day, month and year within the stated range.";
         else note.textContent = invalidDay ? "Choose a day that exists in this month." : "";
       }
-      schedule.addEventListener("input", checkSchedule);
-      calendar.addEventListener("change", function () {
+      schedule.addEventListener("input", () => checkSchedule(schedule));
+      calendar.addEventListener("input", function () {
         const date = calendar.valueAsDate;
         day.value = date ? String(date.getUTCDate()) : "";
         month.value = date ? String(date.getUTCMonth() + 1) : "";
         year.value = date ? String(date.getUTCFullYear()) : "";
-        checkSchedule();
+        checkSchedule(calendar);
       });
       // slider readouts
       var sl1 = document.getElementById("sl1"),

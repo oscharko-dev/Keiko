@@ -1,4 +1,4 @@
-Source index · 04a8e59f0 · settings
+Source index · 9dd31a0d2 · settings
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.module.css
@@ -231,26 +231,61 @@ components McpServerCard RefusedTools ServerAuthorization McpServerActions McpRe
 188 style margin minInlineSize
 218 style margin
 
-packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.module.css
-1 local .cmpVoiceSetupBadge  | background=color-mix(in oklab, var(--warn) 14%, transparent) · border-color=color-mix(in oklab, var(--warn) 30%, transparent)
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettings.module.css
+4 local .cmpModelSettings
+11 local .cmpSection
+17 local .cmpSectionHead
+25 local .cmpSectionTitle
+32 local .cmpSectionText
+40 local .cmpModelList  | border=1px solid var(--border-subtle)
+49 local .cmpModelItem + .cmpModelItem, .cmpModelGroup + .cmpModelItem, .cmpModelItem + .cmpModelGroup  | border-top=1px solid var(--border-subtle)
+55 local .cmpModelGroup
+63 local .cmpModelRow  | grid-template-columns=var(--space-7) minmax(0, 1fr) 11rem 10.5rem · min-height=3.5rem
+72 local .cmpRoleRow  | grid-template-columns=var(--space-7) minmax(0, 1fr) minmax(12rem, 16rem)
+76 local .cmpModelGlyph
+86 local .cmpModelText  | gap=2px
+92 local .cmpModelName
+101 local .cmpModelMeta
+107 local .cmpModelStatus
+116 local .cmpModelStatus > svg
+120 local .cmpModelStatus[data-tone="ok"] > svg
+124 local .cmpModelStatus[data-tone="info"] > svg
+128 local .cmpModelStatus[data-tone="danger"] > svg
+132 local .cmpModelActions
+139 local .cmpModelRowNote
+147 local .cmpModelDetails  | border=1px solid var(--border-subtle)
+159 local .cmpModelChecks  | grid-template-columns=repeat(auto-fill, minmax(11rem, 1fr))
+168 local .cmpModelChecks .cmpModelStatus
+172 local .cmpModelNote
+178 local .cmpModelNoteLine
+183 local .cmpRoleValue
+192 local .cmpModelEmpty  | border=1px dashed var(--border-subtle)
+201 local .cmpLoadError  | border=1px solid color-mix(in oklch, var(--feedback-danger) 40%, transparent) · background=color-mix(in oklch, var(--feedback-danger) 8%, transparent)
+213 local .cmpLoadError > svg
+218 local .cmpLoadError > span
+225 local .cmpModelRow
+230 local .cmpModelRow > :nth-child(2)
+234 local .cmpModelRow > :nth-child(3)
+238 local .cmpRoleRow
+242 local .cmpRoleRow > :nth-child(3)
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettingsView.tsx
+components CapabilityApplyConfirmDialog DisagreementLines CapabilityDisagreementActions ReasoningOnToolTurnsNote ReadinessNotes StatusLabel CheckFooter CheckDetails CheckProgress ReadinessDetails ChatRowActions RowFrame ChatModelRow OtherModelRow GroupHeading ModelList SectionHead ConnectionSection RoleRow RolesSection LoadError ModelsSection ModelsTabContent
 
 packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.tsx
-components VoiceEligibilityBadge EligibleChatBadge ConversationEligibilityBadge CapabilityApplyConfirmDialog CapabilityDisagreementActions ReadinessReportCopyButton ReasoningOnToolTurnsNote ReadinessNotes ReadinessSummary ModelActivationBar ModelRowActions ModelCapabilityRow GeneralPrefs ModelsTabContent SettingsPanel
-866 style {NATIVE_BLOCK_STYLE}
-1315 style object fill
-1316 style object bgFill
-1317 style object gridFill
-1318 style object cameraSmoothnessFill
-1321 style object frameBorderFill
-1324 style object frameInnerGlowFill
-1454 style {fill}
-1478 style {bgFill}
-1502 style {gridFill}
-1526 style {cameraSmoothnessFill}
-1551 style {frameBorderFill}
-1575 style {frameInnerGlowFill}
-1856 style {NATIVE_BLOCK_STYLE}
-1931 style background
+components GeneralPrefs SettingsPanel
+327 style object fill
+328 style object bgFill
+329 style object gridFill
+330 style object cameraSmoothnessFill
+333 style object frameBorderFill
+336 style object frameInnerGlowFill
+466 style {fill}
+490 style {bgFill}
+514 style {gridFill}
+538 style {cameraSmoothnessFill}
+563 style {frameBorderFill}
+587 style {frameInnerGlowFill}
 
 packages/keiko-ui/src/app/components/desktop/widgets/panels/WorkspaceSnippetsPanel.tsx
 components WorkspaceSnippetsPanel SnippetEditor SnippetField SnippetList

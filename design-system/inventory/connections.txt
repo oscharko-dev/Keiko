@@ -1,4 +1,4 @@
-Source index · 04a8e59f0 · connections
+Source index · 9dd31a0d2 · connections
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/atlassian-connectors/AtlassianConnectorsApp.tsx
@@ -55,9 +55,6 @@ components StatusChip FailedHint StatusHint VerifyAnnouncement LivePodActions Li
 
 packages/keiko-ui/src/app/components/desktop/widgets/connectors/Notice.tsx
 components Notice
-
-packages/keiko-ui/src/app/components/desktop/widgets/connectors/PodActionsMenu.tsx
-components MenuList PodActionsMenu
 
 packages/keiko-ui/src/app/components/desktop/widgets/connectors/TextField.tsx
 components TextField
@@ -126,19 +123,13 @@ packages/keiko-ui/src/app/components/desktop/widgets/connectors/connectors.modul
 420 local .cmpPodEmbeddedIdentity  | gap=8px
 426 local .cmpPodChip
 430 local .cmpPodUrl
-436 local .cmpPodMenu
-440 local .cmpPodMenuTrigger  | min-width=32px · padding-inline=8px · font-size=16px
-447 local .cmpPodMenuList  | top=calc(100% + 4px) · min-width=180px · padding=4px · border=1px solid var(--border-default) · border-radius=10px · box-shadow=0 8px 30px #0003
-461 local .cmpPodMenuItem  | min-height=30px · padding=0 10px · font-size=13px
-475 local .cmpPodMenuItem:hover, .cmpPodMenuItem:focus-visible
-481 local .cmpPodMenuItem[data-danger="true"]
-485 local .cmpPodActions
-491 local .cmpRepositoryPicker  | gap=6px
-501 local .cmpRepositoryLegend  | margin-bottom=4px
-506 local .cmpRepositoryByName  | gap=8px
-512 local .cmpRepositoryByName input
-517 local .cmpRepositoryRows  | gap=6px
-523 local .cmpRepositoryRow  | gap=8px
+436 local .cmpPodActions
+442 local .cmpRepositoryPicker  | gap=6px
+452 local .cmpRepositoryLegend  | margin-bottom=4px
+457 local .cmpRepositoryByName  | gap=8px
+463 local .cmpRepositoryByName input
+468 local .cmpRepositoryRows  | gap=6px
+474 local .cmpRepositoryRow  | gap=8px
 outside base sheets --cmp-embedded-actions-gap
 
 packages/keiko-ui/src/app/components/desktop/widgets/connectors/sync-summary.tsx

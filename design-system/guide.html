@@ -49,8 +49,9 @@
         <div class="box stack">
           <h2>Start with the user’s next action</h2>
           <p>
-            Choose a surface below. Expand it for usage, mistakes to avoid and keyboard behaviour.
-            Follow the source link to find the implementation files. Apply the same
+            Expand a surface and change the preview state. These local examples use sample data.
+            Each includes usage, mistakes to avoid and keyboard behaviour. Follow the source link to
+            find the implementation files. Apply the same
             <a href="controls.html#matrix">state rules</a> and
             <a href="tokens.html">token roles</a> to every entry.
           </p>
@@ -83,6 +84,24 @@
         <details id="foundation">
           <summary>Shared controls and notices</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a project to see its preferences."
+              data-loading="Reading workspace preferences…"
+              data-ready="Preferences saved on this device."
+              data-failed="Saving failed. Review the changes and try again."
+              data-unavailable="This project is read only. Open a writable project to edit."
+            >
+              <figcaption class="row apart"><strong>Workspace preferences</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <span>Wrap long lines</span><span class="c-chip">On</span>
+                </div>
+                <div class="row apart">
+                  <span>Tab width</span><span class="c-chip">2 spaces</span>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Button, icon and toggle</h3>
               <p>
@@ -141,6 +160,23 @@
         <details id="dialogs">
           <summary>Dialogs, sheets and the viewer</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Select a change to preview it."
+              data-loading="Preparing the change preview…"
+              data-ready="Preview ready. The original is unchanged."
+              data-failed="The preview failed. Reopen the change to try again."
+              data-unavailable="The file has moved. Select it from the project again."
+            >
+              <figcaption class="row apart"><strong>Review before applying</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="ruled compact-stack">
+                  <strong>Replace the draft?</strong
+                  ><span>Project brief · One local edit would be lost.</span
+                  ><a href="workspace.html#review">Try the review dialog</a>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>ViewerDialog</h3>
               <p>
@@ -201,6 +237,23 @@
         <details id="start">
           <summary>Launch, pairing and recovery</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Open Keiko on this device to start pairing."
+              data-loading="Waiting for confirmation on this device…"
+              data-ready="This browser is connected."
+              data-failed="Pairing failed. Open Keiko again to request a new connection."
+              data-unavailable="The invitation expired. Start again in the desktop app."
+            >
+              <figcaption class="row apart"><strong>Connect this browser</strong></figcaption>
+              <div data-result class="compact-stack">
+                <ol>
+                  <li>Open the desktop app</li>
+                  <li>Confirm this browser</li>
+                </ol>
+                <span class="key">Next · Choose a workspace</span>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Launch and boot</h3>
               <p>
@@ -247,6 +300,23 @@
         <details id="shell">
           <summary>Desktop, rails and workspace</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Start a chat or open Files from the rail."
+              data-loading="Restoring the last layout…"
+              data-ready="Two windows restored."
+              data-failed="Restoring the layout failed. Reopen the windows from the rail."
+              data-unavailable="The session limit is reached. Return to an open session or close one."
+            >
+              <figcaption class="row apart"><strong>Open windows</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row">
+                  <span class="c-chip">Chat · Release notes</span
+                  ><span class="c-chip">Files · Project</span>
+                </div>
+                <div class="key">Workspace zoom · 100%</div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Window frame and rails</h3>
               <p>
@@ -311,6 +381,22 @@
         <details id="composer">
           <summary>Shared composer and attachments</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Use Attach to add a file to the draft."
+              data-loading="Reading the selected document…"
+              data-ready="One file is ready to send."
+              data-failed="Reading the file failed. Keep the draft and choose the file again."
+              data-unavailable="Choose a model that can read images to include this photo."
+            >
+              <figcaption class="row apart"><strong>Draft attachments</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row">
+                  <span class="c-chip">notes.txt · Text · 1 KB</span
+                  ><a href="workspace.html#compose">Try attaching and removing</a>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>ComposerShell and MarkdownComposer</h3>
               <p>
@@ -377,6 +463,22 @@
         <details id="voice">
           <summary>Voice, playback and presence</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Use Dictate to add speech to your draft."
+              data-loading="Turning the recording into text…"
+              data-ready="Transcript inserted. Review it before sending."
+              data-failed="Transcription failed. Type the message or try recording again."
+              data-unavailable="Microphone access is off. Type in the same draft to continue."
+            >
+              <figcaption class="row apart"><strong>Spoken input</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <span class="c-badge">Recording ended</span><span class="key">0 min 08 s</span>
+                </div>
+                <p>Summarise the change in the release notes.</p>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Dictation and waveform</h3>
               <p>
@@ -424,6 +526,24 @@
         <details id="chat">
           <summary>Chat, streaming and history</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Ask a question to begin this chat."
+              data-loading="Waiting for the first words of the answer…"
+              data-ready="Answer complete. The conversation is saved."
+              data-failed="The answer stopped early. Review the partial response before retrying."
+              data-unavailable="Activate a model to send a message. The draft stays editable."
+            >
+              <figcaption class="row apart"><strong>Conversation</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="ruled compact-stack">
+                  <strong>You</strong><span>What changed?</span>
+                </div>
+                <div class="ruled compact-stack">
+                  <strong>Keiko</strong><span>The release notes now explain offline setup.</span>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Transcript and processing pipeline</h3>
               <p>
@@ -473,6 +593,22 @@
         <details id="evidence">
           <summary>Sources, context and citations</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Connect a source to ground the answer."
+              data-loading="Checking the cited passage…"
+              data-ready="The citation matches page 4."
+              data-failed="Could not load the cited page. Reopen the source to retry."
+              data-unavailable="The source is outside the current selection. Choose it again to inspect the passage."
+            >
+              <figcaption class="row apart"><strong>Sources for this answer</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <strong>Release guide.pdf</strong><span class="c-badge">Page 4</span>
+                </div>
+                <p>“Start with the included desktop launcher.”</p>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Scope pills and connector picker</h3>
               <p>
@@ -535,6 +671,22 @@
         <details id="skills">
           <summary>Skills and template authoring</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a skill to apply in this conversation."
+              data-loading="Reading the skill instructions…"
+              data-ready="The summary skill is active for this conversation."
+              data-failed="The skill could not load. Reopen the saved version."
+              data-unavailable="This skill needs a connection. Add it in Knowledge Pods to continue."
+            >
+              <figcaption class="row apart"><strong>Writing skills</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <strong>Release summary</strong><span class="c-chip">This chat</span>
+                </div>
+                <p>Write one sentence for each user-facing change.</p>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Library and workspace panes</h3>
               <p>
@@ -581,6 +733,25 @@
         <details id="jira">
           <summary>Jira tasks, review and reports</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a Jira task to prepare a change."
+              data-loading="Reading the current task before review…"
+              data-ready="Preview prepared. Nothing has been submitted."
+              data-failed="Jira could not confirm the update. Check the task before retrying."
+              data-unavailable="Connect a Jira Pod to preview a task."
+            >
+              <figcaption class="row apart"><strong>Jira change preview</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <code>DOC-12</code
+                  ><span class="c-badge c-badge--warn"
+                    ><span class="dot"></span>Review required</span
+                  >
+                </div>
+                <div>Add a comment · “The offline guide is ready for review.”</div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Tool progress and human input</h3>
               <p>
@@ -630,6 +801,23 @@
         <details id="intake">
           <summary>Tasks, history and decisions</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Select a conversation to prepare a task."
+              data-loading="Gathering the selected messages…"
+              data-ready="Task prepared. Review the scope before starting."
+              data-failed="Task preparation failed. Reopen the source conversation."
+              data-unavailable="Choose a repository before starting this task."
+            >
+              <figcaption class="row apart"><strong>Task handoff</strong></figcaption>
+              <div data-result class="compact-stack">
+                <strong>Document the installer</strong>
+                <div class="row">
+                  <span class="c-chip">Project · docs</span
+                  ><span class="c-chip">Ask for approval</span>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Setup, repository and model</h3>
               <p>
@@ -689,6 +877,26 @@
         <details id="workbench">
           <summary>Coding Workbench and agent runs</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Describe a change and choose a project to begin."
+              data-loading="Reading project files. You can keep reading earlier steps."
+              data-ready="Run finished. One file changed."
+              data-failed="The run failed while saving. Review the file before starting again."
+              data-unavailable="Activate a model to start a run."
+            >
+              <figcaption class="row apart"><strong>Coding run</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <strong>Update the guide</strong><span class="key">12 s</span>
+                </div>
+                <ol>
+                  <li>Read the current guide</li>
+                  <li>Edited setup.md</li>
+                </ol>
+                <a href="workspace.html#waiting">Inspect a waiting run</a>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Frame and dock</h3>
               <p>
@@ -756,6 +964,22 @@
         <details id="changes">
           <summary>Changes, review and verification</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="No changed files. Make an edit to see a diff."
+              data-loading="Comparing the saved and current file…"
+              data-ready="Comparison complete. One line replaced."
+              data-failed="Comparison failed. Reload the file versions to try again."
+              data-unavailable="The original version is unavailable. Open the current file instead."
+            >
+              <figcaption class="row apart"><strong>Change review</strong></figcaption>
+              <div data-result class="compact-stack">
+                <code>duration.ts</code>
+                <pre
+                  class="well"
+                ><span class="remove">− return seconds</span><span class="add">+ return seconds.toFixed(1)</span></pre>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>File list and splitter</h3>
               <p>
@@ -815,6 +1039,21 @@
         <details id="runtime">
           <summary>Terminal, commands and runtime</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a command to inspect its output."
+              data-loading="The tests are running. Output will appear here."
+              data-ready="Two tests passed. Exit code 0."
+              data-failed="The test command failed with exit code 1. Open the transcript."
+              data-unavailable="Choose a runtime to run this command."
+            >
+              <figcaption class="row apart"><strong>Command output</strong></figcaption>
+              <div data-result class="compact-stack">
+                <pre class="well">
+$ npm test -- duration&#10;PASS  duration.test.ts&#10;2 passed</pre>
+                <a href="workspace.html#terminal">Compare command outcomes</a>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Terminal and command runner</h3>
               <p>
@@ -877,6 +1116,25 @@
         <details id="files">
           <summary>Files, projects and search</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a folder to browse files."
+              data-loading="Reading the selected folder…"
+              data-ready="Two files loaded."
+              data-failed="Folder read failed. Check access and reopen the folder."
+              data-unavailable="The previous folder is no longer available. Choose another folder."
+            >
+              <figcaption class="row apart"><strong>Project files</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="c-tree">
+                  <strong>Project / docs</strong>
+                  <ul>
+                    <li>setup.md · Modified</li>
+                    <li>usage.md</li>
+                  </ul>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Root bar and project groups</h3>
               <p>
@@ -925,6 +1183,23 @@
         <details id="editor">
           <summary>Human editor and Monaco</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Open a file from the project tree."
+              data-loading="Loading the editor and document…"
+              data-ready="File saved. The cursor stays on line 2."
+              data-failed="Saving failed. Keep the open buffer and check write access."
+              data-unavailable="The file is read only. Copy the text to keep a separate draft."
+            >
+              <figcaption class="row apart"><strong>Editor tab</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <span class="c-chip">duration.ts</span><span class="key">TypeScript · UTF-8</span>
+                </div>
+                <pre class="well">1  const unit = "s"&#10;2  const result = value + unit</pre>
+                <span class="key">Line 2 · Column 8</span>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Host, groups and tabs</h3>
               <p>
@@ -986,6 +1261,33 @@
         <details id="debug">
           <summary>Debug, problems and calls</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Start a debug session to see paused frames."
+              data-loading="Reading variables for the selected frame…"
+              data-ready="Execution paused at the breakpoint."
+              data-failed="The adapter failed to read variables. Reconnect to the session."
+              data-unavailable="This runtime has no debug adapter. Open the source file to inspect it."
+            >
+              <figcaption class="row apart"><strong>Paused session</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <code>formatDuration</code><span class="key">duration.ts · Line 2</span>
+                </div>
+                <table aria-label="Local variables">
+                  <tbody>
+                    <tr>
+                      <th scope="row">value</th>
+                      <td>1.5</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">unit</th>
+                      <td>“s”</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Session and breakpoints</h3>
               <p>
@@ -1033,6 +1335,23 @@
         <details id="delivery">
           <summary>Git and GitHub delivery</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Stage a change to prepare a commit."
+              data-loading="Checking the branch and its review status…"
+              data-ready="The branch is up to date. Review is still required."
+              data-failed="The push failed. Fetch the branch before trying again."
+              data-unavailable="Choose a remote to publish the branch."
+            >
+              <figcaption class="row apart"><strong>Branch review</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row"><code>docs/setup</code><span>into</span><code>dev</code></div>
+                <div class="row apart">
+                  <span>Required checks · 3 passed</span
+                  ><span class="c-badge c-badge--warn"><span class="dot"></span>1 open thread</span>
+                </div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Repository, branch and sync</h3>
               <p>
@@ -1093,6 +1412,25 @@
         <details id="settings">
           <summary>Settings, model roles and MCP</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Add an MCP server to discover its tools."
+              data-loading="Waiting for the server to list its tools…"
+              data-ready="Tool list loaded. Two tools are available."
+              data-failed="The server rejected the connection. Review its settings and try again."
+              data-unavailable="Sign in to this server to use its tools."
+            >
+              <figcaption class="row apart"><strong>MCP servers</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <strong>Documentation</strong><span class="c-chip">Local</span>
+                </div>
+                <ul>
+                  <li>Search guides</li>
+                  <li>Read a section</li>
+                </ul>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>General, language and appearance</h3>
               <p>
@@ -1157,6 +1495,25 @@
         <details id="pods">
           <summary>Knowledge Pods and local sources</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Create a Pod with a name to collect local sources."
+              data-loading="Indexing 8 of 12 files. You can leave this window open."
+              data-ready="All 12 files are indexed on this device."
+              data-failed="Indexing failed for one file. Check access and retry that file."
+              data-unavailable="Choose a source folder to enable indexing."
+            >
+              <figcaption class="row apart"><strong>Local Knowledge Pod</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <strong>Release guides</strong><span class="c-chip">12 files</span>
+                </div>
+                <div class="row apart">
+                  <span>Project / docs</span><span class="key">Manual updates</span>
+                </div>
+                <a href="controls.html#form">Try creating a Pod</a>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Hub and source picker</h3>
               <p>
@@ -1216,6 +1573,22 @@
         <details id="connections">
           <summary>Jira and GitHub Pod connections</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Add a connection in Knowledge Pods."
+              data-loading="Checking access to the selected repository…"
+              data-ready="Repository access verified. No update has run yet."
+              data-failed="The connection check failed. Review the saved connection and retry."
+              data-unavailable="Authorise this connection before reading the repository."
+            >
+              <figcaption class="row apart"><strong>Pod connection</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart">
+                  <strong>GitHub · Documentation</strong><span class="c-chip">Read access</span>
+                </div>
+                <span class="key">Selected source · release-guides</span>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Connection card and editors</h3>
               <p>
@@ -1263,6 +1636,23 @@
         <details id="relationships">
           <summary>Relationships and impact</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose an item to see its relationships."
+              data-loading="Tracing direct dependencies…"
+              data-ready="Two direct relationships found."
+              data-failed="The relationship lookup failed. Reload the selected item."
+              data-unavailable="Select a source with relationship data to inspect impact."
+            >
+              <figcaption class="row apart"><strong>Impact list</strong></figcaption>
+              <div data-result class="compact-stack">
+                <strong>Setup guide</strong>
+                <ul>
+                  <li>References · Installer</li>
+                  <li>Used by · Release checklist</li>
+                </ul>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>List and edge badge</h3>
               <p>
@@ -1308,6 +1698,20 @@
         <details id="operations">
           <summary>Trust, updates and diagnostics</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Check for updates to see available packages."
+              data-loading="Verifying the selected package…"
+              data-ready="The package passed verification. Installation has not started."
+              data-failed="Verification failed. Keep the current version and download again."
+              data-unavailable="This installation requires a manual update. Open the update instructions."
+            >
+              <figcaption class="row apart"><strong>Update verification</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row apart"><span>Installed version</span><code>1.5.19</code></div>
+                <div class="row apart"><span>Available version</span><code>1.6.0</code></div>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Workspace trust and limits</h3>
               <p>
@@ -1367,6 +1771,22 @@
         <details id="hidden">
           <summary>Hidden and retired surfaces</summary>
           <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Start a chat to open the first window."
+              data-loading="Checking which saved windows can be restored…"
+              data-ready="Only available windows were restored."
+              data-failed="Reading the saved layout failed. Start with a new workspace."
+              data-unavailable="No saved window is available here. Open Files or start a chat."
+            >
+              <figcaption class="row apart"><strong>Restored workspace</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="row">
+                  <span class="c-chip">Chat</span><span class="c-chip">Files</span>
+                </div>
+                <span class="key">2 visible windows</span>
+              </div>
+            </figure>
             <div class="compact-stack">
               <h3>Memory, profile, journal and evidence</h3>
               <p>
@@ -1424,6 +1844,30 @@
         </details>
       </section>
     </main>
+    <template id="preview">
+      <label class="row key"
+        >Preview
+        <span class="c-select"
+          ><select>
+            <option value="empty">Empty</option>
+            <option value="loading">Loading</option>
+            <option value="ready" selected>Ready</option>
+            <option value="failed">Failed</option>
+            <option value="unavailable">Unavailable</option></select
+          ><span
+            class="ico chev"
+            data-licon="chevron"
+            data-size="16"
+            aria-hidden="true"
+          ></span></span
+      ></label>
+      <output class="hint"><span class="mark" aria-hidden="true"></span><span></span></output>
+      <div role="alert" class="hint failed">
+        <span class="mark" aria-hidden="true"></span><span></span>
+      </div>
+    </template>
+    <script src="reference.js"></script>
+    <script src="surface-examples.js"></script>
     <script src="theme-control.js"></script>
   </body>
 </html>

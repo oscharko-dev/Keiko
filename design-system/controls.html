@@ -58,14 +58,20 @@
         <div class="pair">
           <form class="box stack" id="sample-form" novalidate>
             <label for="sample-name">Pod name</label>
-            <input id="sample-name" required aria-describedby="field-note" autocomplete="off" />
+            <input
+              class="c-field"
+              id="sample-name"
+              required
+              aria-describedby="field-note"
+              autocomplete="off"
+            />
             <output class="hint" id="field-note" for="sample-name"
               ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
               ><span>Choose a name you will recognise.</span></output
             >
             <div class="row apart">
-              <button id="sample-save">Create Pod</button
-              ><button type="reset">Reset example</button>
+              <button class="c-btn c-btn--primary" id="sample-save">Create Pod</button
+              ><button class="c-btn" type="reset">Reset example</button>
             </div>
           </form>
           <div class="box stack">
@@ -93,21 +99,33 @@
         <div class="box stack">
           <div class="row apart">
             <label class="compact-stack"
-              >Filter by name<input id="filter" type="search" autocomplete="off"
+              >Filter by name<input class="c-field" id="filter" type="search" autocomplete="off"
             /></label>
             <label class="compact-stack"
-              >View<select id="view">
-                <option>Table</option>
-                <option>List</option>
-              </select></label
-            >
+              >View<span class="c-select"
+                ><select id="view">
+                  <option>Table</option>
+                  <option>List</option></select
+                ><span
+                  class="ico chev"
+                  data-licon="chevron"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
             <label class="compact-stack"
-              >Refresh state<select id="refresh">
-                <option>Ready</option>
-                <option>Loading</option>
-                <option>Failed</option>
-              </select></label
-            >
+              >Refresh state<span class="c-select"
+                ><select id="refresh">
+                  <option>Ready</option>
+                  <option>Loading</option>
+                  <option>Failed</option></select
+                ><span
+                  class="ico chev"
+                  data-licon="chevron"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
           </div>
           <output id="result" class="hint"
             ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
@@ -164,8 +182,8 @@
             </ul>
           </div>
           <div class="row">
-            <button id="clear" disabled>Clear filter</button
-            ><button id="retry" hidden>Retry refresh</button>
+            <button class="c-btn" id="clear" disabled>Clear filter</button
+            ><button class="c-btn" id="retry" hidden>Retry refresh</button>
           </div>
         </div>
       </section>

@@ -1,4 +1,4 @@
-Source index · 04a8e59f0 · chat
+Source index · 9dd31a0d2 · chat
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.module.css
@@ -91,20 +91,20 @@ outside base sheets --warning-surface --warning-border
 
 packages/keiko-ui/src/app/components/desktop/ChatWindow.tsx
 components MessageCopyButton MessageRegenerateButton ChatBubbleMarkdown ChatBubbleContentArea ResponseVersionSelector ChatBubbleFooterActions ChatBubbleGroundedSection ChatTurnStatus ChatBubbleImpl KeikoMessageMark TypingBubble ConversationThreadImpl ChatPendingTurn WaitStatusRegion ChatTypingRow ConversationQuestionMapImpl RepositoryFilePickerPanel RepositoryReferenceStrip VoiceDialogMicMuteButton ChatSkillControl ComposerContextControls ModelCheckNotice GitHubModelNotice ComposerControlNotices ComposerConnectorsControl VoiceFinishSpeakingButton VoiceDialogComposerControls ComposerStopButton ComposerSendButton ComposerBar ChatSourceTransitionStatus NoModelAlert LoadingStatus SendLifecycleStatus ComposerRepositoryPickerInline ComposerStatusRow VoiceDialogAttachments BatchVoiceStatus VoiceTranscriptStatus ComposerVoiceOverlay ComposerCoreImpl EmptyComposerState NoChatState GroundingModeSelect GroundingCatalogStatus LocalKnowledgeScopeControl ChatScopeHeaderImpl GroundedAnswerPanelImpl MemoryActionCandidateCard LiveCodingSessionSentence MemoryActionUpdateCard MemoryActionForgetButtons MemoryActionForgetCard MemoryActionRejectedCard MemoryStatementResults MemoryActionCard MemoryDisclosureButton MemoryActivationButton MemoryBudgetSetting StandingMemoryProfile RetrievedMemoryCard MemoryContextDetails MemoryPanelImpl ChatWindowStatusHeader EmptyOrNoChatState ChatWindowLog SessionNotice EmptySessionFeedback ComposerSkillNotice ComposerSendNotice ChatWindowComposerFooter ChatWindow
-329 style object REPOSITORY_RESULT_ITEM_STYLE
-330 style object REPOSITORY_RESULT_BUTTON_STYLE
-436 style object CHAT_TURN_CONTENT_VISIBILITY_STYLE
-1169 style {NATIVE_BLOCK_STYLE}
-1482 style {NATIVE_BLOCK_STYLE}
-1493 style {conversationTurnSpacerStyle(turnWindow.beforeCount)}
-1500 style {CHAT_TURN_CONTENT_VISIBILITY_STYLE}
-1572 style {conversationTurnSpacerStyle(turnWindow.afterCount)}
-1711 DOM setProperty
-1810 style { { "--wave-width": "8px", } as CSSProperties }
-2238 style {NATIVE_LIST_STYLE}
-2241 style {REPOSITORY_RESULT_ITEM_STYLE}
-2248 style {REPOSITORY_RESULT_BUTTON_STYLE}
-2298 style {NATIVE_LIST_KEEP_PADDING_STYLE}
+330 style object REPOSITORY_RESULT_ITEM_STYLE
+331 style object REPOSITORY_RESULT_BUTTON_STYLE
+437 style object CHAT_TURN_CONTENT_VISIBILITY_STYLE
+1170 style {NATIVE_BLOCK_STYLE}
+1483 style {NATIVE_BLOCK_STYLE}
+1494 style {conversationTurnSpacerStyle(turnWindow.beforeCount)}
+1501 style {CHAT_TURN_CONTENT_VISIBILITY_STYLE}
+1573 style {conversationTurnSpacerStyle(turnWindow.afterCount)}
+1712 DOM setProperty
+1811 style { { "--wave-width": "8px", } as CSSProperties }
+2239 style {NATIVE_LIST_STYLE}
+2242 style {REPOSITORY_RESULT_ITEM_STYLE}
+2249 style {REPOSITORY_RESULT_BUTTON_STYLE}
+2299 style {NATIVE_LIST_KEEP_PADDING_STYLE}
 
 packages/keiko-ui/src/app/components/desktop/WorkflowHandoff.tsx
 components RunSummaryCard

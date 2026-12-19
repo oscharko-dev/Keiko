@@ -5,6 +5,12 @@ window.reference = {
     if (!(part instanceof type)) throw new Error("Missing reference element " + selector);
     return part;
   },
+  feedback(status, failure, text, tone = "", glyph = "info") {
+    const failed = tone === "failed";
+    const other = failed ? status : failure;
+    for (const child of other.children) child.textContent = "";
+    window.reference.announce(failed ? failure : status, text, tone, glyph);
+  },
   announce(output, text, tone = "", glyph = "info") {
     output.className = "hint " + tone;
     const mark = this.get(".mark", window.HTMLSpanElement, output);

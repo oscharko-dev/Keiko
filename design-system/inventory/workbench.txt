@@ -1,4 +1,4 @@
-Source index · 04a8e59f0 · workbench
+Source index · 9dd31a0d2 · workbench
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/LiveCodingSessionWarning.tsx
@@ -119,8 +119,8 @@ packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWork
 components FurtherWorkbenchScope SlotUnavailable CodingWorkbenchSlotScope
 
 packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTimeline.tsx
-components MemoryRecallCount Timeline TimelineContexts FirstStepWait RunModelProgress StartingMcpWait RunModelSpeed TimelineHeading RunDetailsToggle ActivityStatus QuestionSummary TimelineContent TimelineList TimelineRows TimelineSpacer MessageRow SentFilesNote KeikoNote ModelReasoning ReasoningSummary ReasoningPreview MessageContent MessageShedNote AssistantAnswer OutputLimitNote TextTrailing WorkbenchAnswerCopyButton ToolRow StepRow ToolRowItem CommandRow CommandLine CommandMeta CommandOutcomeFacts CommandRunFacts CommandBody CommandWhy CommandDetailStatus ToolRowTitle ToolRowBody ToolSubject FileChangeStat ToolRowDuration ToolSummaryEnd RunningFor ToolStateIcon ToolStateBadge ToolOutcome ToolPresentationDetails ToolGroupRow GroupedTools PlanRow PlanProgress EventRow RunFailureReport VerificationDetail QuestionRow TruncationMark
-1571 style blockSize
+components MemoryRecallCount Timeline TimelineContexts FirstStepWait RunModelProgress StartingMcpWait TimelineHeading RunDetailsToggle ActivityStatus QuestionSummary TimelineContent TimelineList TimelineRows TimelineSpacer MessageRow SentFilesNote KeikoNote ModelReasoning ReasoningSummary ReasoningPreview MessageContent MessageShedNote AssistantAnswer OutputLimitNote TextTrailing WorkbenchAnswerCopyButton ToolRow StepRow ToolRowItem CommandRow CommandLine CommandMeta CommandOutcomeFacts CommandRunFacts CommandBody CommandWhy CommandDetailStatus ToolRowTitle ToolRowBody ToolSubject FileChangeStat ToolRowDuration ToolSummaryEnd RunningFor ToolStateIcon ToolStateBadge ToolOutcome ToolPresentationDetails ToolGroupRow GroupedTools PlanRow PlanProgress EventRow RunFailureReport VerificationDetail QuestionRow TruncationMark
+1558 style blockSize
 
 packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchToolCheck.tsx
 components CodingWorkbenchToolCheck
@@ -511,11 +511,10 @@ packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWork
 2665 local .cmpJumpToLatestIcon  | inline-size=0.5rem · block-size=0.5rem · border-inline-end=2px solid currentColor · border-block-end=2px solid currentColor · transform=translateY(-2px) rotate(45deg)
 2674 local .cmpFirstStepWait
 2683 local .cmpFirstStepClock
-2688 local .cmpModelSpeedRow
-2694 local .cmpFirstStepPulse  | inline-size=0.5rem · block-size=0.5rem · animation=cmpFirstStepPulse 1.6s ease-in-out infinite
-2703 shared 0%, 100%
-2708 shared 50%
-2714 local .cmpFirstStepPulse
+2688 local .cmpFirstStepPulse  | inline-size=0.5rem · block-size=0.5rem · animation=cmpFirstStepPulse 1.6s ease-in-out infinite
+2697 shared 0%, 100%
+2702 shared 50%
+2708 local .cmpFirstStepPulse
 outside base sheets --workbench-column --shadow-ink-rgb
 
 packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx

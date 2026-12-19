@@ -16,7 +16,11 @@
         .includes(query);
       let count = 0;
       for (const token of group.querySelectorAll("code")) {
-        const source = token.hasAttribute("data-reference-only") ? "reference" : "product";
+        const source = token.hasAttribute("data-reference-only")
+          ? "reference"
+          : token.hasAttribute("data-component-only")
+            ? "component"
+            : "product";
         token.hidden =
           (availability.value !== "all" && availability.value !== source) ||
           (!entire && !token.textContent.includes(query));

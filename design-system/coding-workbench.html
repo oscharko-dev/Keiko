@@ -130,7 +130,7 @@
         background: var(--card);
       }
       .wb-cmd.fail {
-        border-color: var(--warn);
+        border-color: var(--feedback-danger);
       }
       .wb-cmd .hd {
         display: flex;
@@ -397,7 +397,7 @@
             ><span class="end">Running for 2 s</span>
           </div>
         </div>
-        <p class="sub-head" style="margin-top: 26px">States · approved baseline before adoption</p>
+        <p class="sub-head" style="margin-top: 26px">States</p>
         <div class="card" style="padding: 6px 10px">
           <div class="wb-states">
             <div class="h">State</div>
@@ -410,16 +410,31 @@
             <div>Badge + live "Running for 12 s" (1 s tick)</div>
             <div>Commands only</div>
             <div>Waiting for approval</div>
-            <div>Badge on exactly the held call, never a guess</div>
+            <div>
+              <span class="c-badge c-badge--warn" data-outcome="approval"
+                ><span class="dot"></span>Waiting for approval</span
+              >
+              on the held call
+            </div>
             <div>Yes</div>
             <div>Succeeded</div>
             <div>Quiet check; duration from 1 s (shorter calls name none); file-change counts</div>
             <div>No</div>
             <div>Command failed / tool error</div>
-            <div>Amber, origin label in words + icon</div>
+            <div>
+              <span class="c-badge c-badge--danger" data-outcome="failure"
+                ><span class="dot"></span>Failed</span
+              >
+              with the failed step
+            </div>
             <div>Yes, with the reason</div>
             <div>Refused by Keiko</div>
-            <div>Red, the governance reason</div>
+            <div>
+              <span class="c-badge c-badge--info" data-outcome="refusal"
+                ><span class="dot"></span>Denied by policy</span
+              >
+              with the reason
+            </div>
             <div>Yes</div>
             <div>Cancelled / stopped</div>
             <div>Muted label</div>
@@ -427,18 +442,10 @@
           </div>
         </div>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 12px">
-          Amber means the agent can recover: a failed command or tool is its ordinary way forward.
-          Red is reserved for Keiko's governance stopping the work, which the person must resolve.
-        </p>
-        <p class="note">
-          <span
-            ><strong>Proposed mapping for adoption</strong> · A confirmed command or tool failure
-            gets a red glyph and the failed step in words. Amber identifies a decision or a to-do. A
-            refusal explains the policy in neutral text. See the
-            <a href="messages.html#mapping">shared mapping</a> and
-            <a href="DECISIONS.md">open decision</a> before changing the approved table or
-            product.</span
-          >
+          Follow the <a href="messages.html#mapping">shared severity mapping</a>. A policy denial
+          explains the boundary. An approval waits for a decision. A command or tool that ran and
+          failed names the error, even if a retry succeeds. For missing setup, show the next step as
+          a calm hint. See the <a href="DECISIONS.md">rollout record</a>.
         </p>
         <p class="sub-head" style="margin-top: 26px">Opened row</p>
         <p style="color: var(--fg-muted); max-width: 66ch">

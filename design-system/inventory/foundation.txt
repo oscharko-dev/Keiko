@@ -1,4 +1,4 @@
-Source index · 04a8e59f0 · foundation
+Source index · 9dd31a0d2 · foundation
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/ClaimNoticeLine.module.css
@@ -55,6 +55,7 @@ packages/keiko-ui/src/app/components/desktop/SetupHint.module.css
 90 local .cmpSetupHintButtonPrimary:hover
 95 local .cmpSetupHint, .cmpSetupHintFlush
 100 local .cmpSetupHintMark
+105 local .cmpSetupHintButtonPrimary, .cmpSetupHintButtonPrimary:hover
 
 packages/keiko-ui/src/app/components/desktop/SetupHint.tsx
 components SetupHint
@@ -83,6 +84,40 @@ packages/keiko-ui/src/app/components/desktop/native-element-styles.ts
 43 style object NATIVE_FIELDSET_STYLE
 46 style object NATIVE_FIELDSET_RESET_STYLE
 54 style object NATIVE_DIALOG_STYLE
+
+packages/keiko-ui/src/app/components/desktop/widgets/shared/ActionsMenu.module.css
+2 local .cmpActionsMenu
+6 local .cmpActionsMenuList  | top=calc(100% + 4px) · min-width=180px · padding=4px · border=1px solid var(--popover-border) · border-radius=10px
+20 local .cmpActionsMenuItem  | min-height=30px · padding=0 10px · font-size=13px
+34 local .cmpActionsMenuItem:hover, .cmpActionsMenuItem:focus-visible
+39 local .cmpActionsMenuItem:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=-2px
+44 local .cmpActionsMenuItem[data-danger="true"]
+
+packages/keiko-ui/src/app/components/desktop/widgets/shared/ActionsMenu.tsx
+components MenuList ActionsMenu
+
+packages/keiko-ui/src/app/components/desktop/widgets/shared/Button.module.css
+3 local .cmpButton  | border=1px solid var(--button-secondary-border)
+20 local .cmpButton
+28 local .cmpButton:hover:not(:disabled)
+33 local .cmpButton:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+38 local .cmpButton:disabled
+43 local .cmpButton_default
+47 local .cmpButton_primary
+54 local .cmpButton_primary:hover:not(:disabled)
+59 local .cmpButton_accent
+65 local .cmpButton_accent:hover:not(:disabled)
+70 local .cmpButton_ghost
+76 local .cmpButton_ghost:hover:not(:disabled)
+82 local .cmpButton_danger  | border-color=color-mix(in oklch, var(--feedback-danger) 45%, transparent)
+88 local .cmpButton_danger:hover:not(:disabled)  | border-color=color-mix(in oklch, var(--feedback-danger) 45%, transparent) · background=color-mix(in oklch, var(--feedback-danger) 14%, transparent)
+93 local .cmpButtonSm
+99 local .cmpButtonIcon
+104 local .cmpButtonSm.cmpButtonIcon
+108 local .cmpButtonAligned  | min-width=7.75rem
+113 local .cmpButton
+118 local .cmpButton_primary, .cmpButton_primary:hover:not(:disabled)
+125 local .cmpButton:disabled
 
 packages/keiko-ui/src/app/components/desktop/widgets/shared/Toggle.tsx
 components Toggle

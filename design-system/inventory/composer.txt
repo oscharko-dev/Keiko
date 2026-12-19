@@ -1,4 +1,4 @@
-Source index · 04a8e59f0 · composer
+Source index · 9dd31a0d2 · composer
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx
@@ -120,19 +120,41 @@ packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditorToolb
 components ToolButton BlockStyleSelect HistoryButtons MarkdownEditorToolbar MarkdownViewSwitch
 
 packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeed.module.css
-4 local .cmpSpeed  | padding-block=1px · border=1px solid var(--border-subtle, var(--line)) · border-radius=999px · font-size=var(--text-caption, 12px) · transition=color 400ms ease, border-color 400ms ease
-23 local .cmpSpeed[data-level="fast"]  | border-color=color-mix(in oklch, var(--feedback-success) 45%, transparent)
-27 local .cmpSpeed[data-level="fast"] .cmpGauge
-31 local .cmpSpeed[data-level="moderate"]  | border-color=color-mix(in oklch, var(--feedback-warning) 45%, transparent)
-35 local .cmpSpeed[data-level="moderate"] .cmpGauge
-39 local .cmpSpeed[data-level="slow"]  | border-color=color-mix(in oklch, var(--feedback-danger) 45%, transparent)
-43 local .cmpSpeed[data-level="slow"] .cmpGauge
-47 local .cmpGauge  | transition=color 400ms ease
-52 local .cmpGaugeNeedle  | transition=transform 400ms ease · transform-origin=8px 11px
-57 local .cmpWait  | font-size=var(--text-body-sm, 13px)
-66 local .cmpWaitClock
-72 local .cmpSpeed, .cmpGauge, .cmpGaugeNeedle
+4 local .cmpWait  | font-size=var(--text-body-sm, 13px)
+13 local .cmpWaitClock
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.module.css
+5 local .cmpSpeed
+16 local .cmpSpeedFace  | width=30px · height=30px · border-radius=9px
+31 local .cmpSpeedFace:hover, .cmpSpeedFace:focus-visible, .cmpSpeed[data-open] .cmpSpeedFace  | background=color-mix(in oklch, var(--text-primary) 7%, transparent)
+37 local .cmpSpeedFace:focus-visible  | outline-offset=2px
+42 local .cmpSpeed[data-level="fast"]
+48 local .cmpSpeed[data-level="moderate"]
+54 local .cmpSpeed[data-level="slow"]
+60 local .cmpSpeedDial
+65 local .cmpSpeedTrack
+69 local .cmpSpeedFill
+76 local .cmpSpeed:not([data-level]) .cmpSpeedFill
+80 local .cmpSpeedNeedle  | transform-origin=12px 14px
+87 local .cmpSpeedTip  | bottom=calc(100% + 8px) · gap=2px · max-width=min(260px, calc(100vw - 16px)) · padding=10px 12px · border=1px solid var(--border-default) · font-size=12px
+116 local .cmpSpeedTip::after  | height=8px
+123 local .cmpSpeed:hover:not([data-dismissed]) .cmpSpeedTip, .cmpSpeed:has(.cmpSpeedFace:focus-visible):not([data-dismissed]) .cmpSpeedTip, .cmpSpeed[data-open] .cmpSpeedTip
+130 local .cmpSpeedTipTitle  | gap=7px · font-size=12.5px
+139 local .cmpSpeedTipDot  | width=8px · height=8px
+146 local .cmpSpeedTipRate  | margin-top=4px · font-size=16px
+154 local .cmpSpeedTipLine
+158 local .cmpSpeedTipFoot  | margin-top=6px · padding-top=6px · border-top=1px solid var(--border-subtle) · font-size=11.5px
+166 local .cmpSpeed, .cmpSpeedFill, .cmpSpeedNeedle, .cmpSpeedTip
+175 local .cmpSpeedTrack
+179 local .cmpSpeedFill, .cmpSpeedNeedle
+184 local .cmpSpeedTipDot
+189 local .cmpSpeedFace:focus-visible
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.tsx
+components Dial ModelSpeedGauge
 
 packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedIndicator.tsx
-components SpeedGauge ModelSpeedIndicator ModelWaitNotice ChatModelProgressNotice ToolWaitNotice
-47 style transform
+components ModelWaitNotice ChatModelProgressNotice ToolWaitNotice
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedReadingContext.tsx
+components ModelSpeedReadingProvider

@@ -18,6 +18,7 @@ test("the catalogue distinguishes deployed names from reference-only proposals",
   /** @type {{compileProductDesignTokens(root: string): string}} */
   const product = createRequire(import.meta.url)("../packages/keiko-ui/design-tokens.mjs");
   const deployed = new Set();
+  const scoped = new Set();
   const documented = new Set();
   const collect = (/** @type {string} */ css, /** @type {Set<string>} */ target) => {
     postcss.parse(css).walkDecls((decl) => {
@@ -25,17 +26,28 @@ test("the catalogue distinguishes deployed names from reference-only proposals",
     });
   };
   collect(product.compileProductDesignTokens(here + "/.."), deployed);
-  collect(read("../packages/keiko-ui/src/app/globals.css"), deployed);
+  for (const pkg of ["keiko-ui", "keiko-editor"]) {
+    const base = "../packages/" + pkg + "/src/";
+    for (const file of readdirSync(here + "/" + base, { recursive: true, encoding: "utf8" })) {
+      if (file.endsWith(".css")) collect(read(base + file), scoped);
+    }
+  }
+  for (const name of deployed) scoped.delete(name);
   for (const sheet of sheets) collect(read(sheet), documented);
   const seen = new Set();
   for (const [, marker, name] of read("tokens.html").matchAll(
-    /<code( data-reference-only)?>(--[\w-]+)</gu,
+    /<code( data-reference-only| data-component-only)?>(--[\w-]+)</gu,
   )) {
-    assert.equal(Boolean(marker), !deployed.has(name), name);
+    const expected = deployed.has(name)
+      ? undefined
+      : scoped.has(name)
+        ? " data-component-only"
+        : " data-reference-only";
+    assert.equal(marker, expected, name);
     assert.ok(!seen.has(name), name);
     seen.add(name);
   }
-  assert.deepEqual(seen, new Set([...deployed, ...documented]));
+  assert.deepEqual(seen, new Set([...deployed, ...scoped, ...documented]));
 });
 
 test("surface inventory includes every window and presentation file exactly once", () => {
@@ -123,21 +135,24 @@ async function compareComposer(page) {
     /** @param {import("@playwright/test").Locator} box */
     const parts = (box) =>
       box.evaluate((el) =>
-        [el, ...el.querySelectorAll("textarea, .c-composer-bar, button")].map((node) => {
-          const s = getComputedStyle(node);
-          return [
-            node.className,
-            node.querySelector(".ico")?.getAttribute("data-licon"),
-            s.backgroundColor,
-            s.color,
-            s.font,
-            s.border,
-            s.padding,
-            s.gap,
-            s.borderRadius,
-            node.matches("button") ? [s.width, s.height] : null,
-          ];
-        }),
+        [el, ...el.querySelectorAll("textarea, .c-composer-bar, .c-composer-bar button")].map(
+          (node) => {
+            const s = getComputedStyle(node);
+            return [
+              node.className,
+              node.querySelector(":scope > .ico")?.getAttribute("data-licon") ??
+                node.querySelector(":scope > svg path")?.getAttribute("d"),
+              s.backgroundColor,
+              s.color,
+              s.font,
+              s.border,
+              s.padding,
+              s.gap,
+              s.borderRadius,
+              node.matches("button") ? [s.width, s.height] : null,
+            ];
+          },
+        ),
       );
     const expected = await parts(spec.locator("#composer .c-composer"));
     for (const box of await boxes.all()) assert.deepEqual(await parts(box), expected);
@@ -157,6 +172,27 @@ async function exerciseComposer(page) {
     await box.locator(".cmpModelChip").click();
     await page.getByRole("button", { name: "Clear selection" }).click();
     await box.locator(".c-composer-send:disabled").waitFor();
+    await box.getByRole("button", { name: "Attach", exact: true }).click();
+    const remove = box.getByRole("button", { name: "Remove notes.txt" });
+    assert.ok(await remove.isVisible());
+    assert.match(
+      await box.getByRole("status").innerText(),
+      /One sample file attached.*Choose a model/u,
+    );
+    await input.selectText();
+    await box.getByRole("button", { name: "Dictate" }).click();
+    const dictated = await input.inputValue();
+    assert.match(dictated, /Review the tests Explain the latest change/u);
+    await input.press("ControlOrMeta+z");
+    assert.equal(await input.inputValue(), "Review the tests");
+    await input.press("ControlOrMeta+Shift+z");
+    assert.equal(await input.inputValue(), dictated);
+    assert.match(await box.getByRole("status").innerText(), /Choose a model/u);
+    await input.fill("Review the tests");
+    assert.ok(await remove.isVisible());
+    await remove.click();
+    assert.ok(await input.evaluate((el) => el === document.activeElement));
+    await box.getByRole("button", { name: "Attach", exact: true }).click();
     await box.locator(".cmpModelChip").click();
     await page.locator("#models").getByRole("button", { name: "Local model", exact: true }).click();
     await box.locator(".c-composer-send:enabled").waitFor();
@@ -166,7 +202,9 @@ async function exerciseComposer(page) {
     assert.match(await input.inputValue(), /\n/u);
     await input.press("Enter");
     assert.equal(await input.getAttribute("readonly"), "");
+    assert.ok(await remove.isDisabled());
     await box.getByRole("button", { name: "Stop" }).click();
+    assert.ok(await remove.isEnabled());
     assert.match(await input.inputValue(), /Review the tests/u);
   }
   const input = boxes.first().locator("textarea");
@@ -182,6 +220,8 @@ async function exerciseComposer(page) {
     assert.match(await draft.inputValue(), /Review the tests/u);
     assert.match(await alert.innerText(), /Connection failed/u);
     assert.equal((await status.textContent())?.trim(), "");
+    const remove = box.getByRole("button", { name: "Remove notes.txt" });
+    assert.ok(await remove.isVisible());
     await draft.fill("Try again");
     assert.equal((await alert.textContent())?.trim(), "");
     assert.match(await status.innerText(), /Enter sends/u);
@@ -189,6 +229,7 @@ async function exerciseComposer(page) {
     await draft.press("Enter");
     assert.equal(await draft.inputValue(), "");
     assert.match(await status.innerText(), /Delivered/u);
+    assert.ok(await remove.isHidden());
     assert.equal((await alert.textContent())?.trim(), "");
   }
   for (const label of ["Failed", "Stopped", "Passed", "Skipped"]) {
@@ -382,8 +423,45 @@ async function gaugeHover(page) {
   assert.equal(await tip.isVisible(), false);
 }
 
+/** @param {import("@playwright/test").Page} page
+ * @param {number} width */
+async function gaugeEdges(page, width) {
+  await page.setViewportSize({ width, height: 550 });
+  const face = page.locator('.sp-stage [data-level="moderate"] button');
+  const tip = page.locator("#sp-t2");
+  for (const y of [64, 470]) {
+    await page.mouse.move(1, 1);
+    await face.evaluate(
+      (el, target) => window.scrollBy(0, el.getBoundingClientRect().top - target),
+      y,
+    );
+    const dial = await face.boundingBox();
+    assert.ok(dial);
+    const x = dial.x + dial.width / 2;
+    await page.mouse.move(x, dial.y + dial.height / 2);
+    const rect = await tip.boundingBox();
+    assert.ok(
+      rect && rect.y >= 0 && rect.y + rect.height <= 550,
+      "Tooltip outside viewport at " + width + " × 550",
+    );
+    await page.mouse.move(x, rect.y + rect.height / 2, { steps: 12 });
+    assert.ok(await tip.isVisible());
+    await page.keyboard.press("Escape");
+  }
+}
+
 /** @param {import("@playwright/test").Page} page */
 async function gaugeBounds(page) {
+  const paths = await page
+    .locator("#composer .cmpModelChip, #speed .sp-comp .cmpModelChip")
+    .evaluateAll((buttons) =>
+      buttons.map((button) =>
+        Array.from(button.querySelectorAll("svg path"), (path) => path.getAttribute("d")),
+      ),
+    );
+  assert.equal(paths.length, 5);
+  for (const path of paths)
+    assert.deepEqual(path, ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M12 12l8-4.5M12 12v9M12 12L4 7.5"]);
   for (const lang of ["de", "en"]) {
     await page.locator('[data-lang-set="' + lang + '"]').click();
     const speed = page.locator("#speed");
@@ -408,6 +486,7 @@ async function gaugeBounds(page) {
       3,
     );
     for (const width of [320, 900, 901, 980, 1280]) {
+      await gaugeEdges(page, width);
       await page.setViewportSize({ width, height: 900 });
       for (const face of await page.locator(".c-speed-face").all()) {
         await face.focus();
@@ -441,6 +520,18 @@ async function exerciseSchedule(page) {
   const month = page.getByRole("spinbutton", { name: "Month" });
   const year = page.getByRole("spinbutton", { name: "Year" });
   const calendar = page.locator("#calendar");
+  await calendar.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  for (const key of "2029") await page.keyboard.press(key);
+  await page.keyboard.press("Tab");
+  assert.equal(await calendar.inputValue(), "2029-06-21");
+  assert.equal(await year.inputValue(), "2029");
+  assert.equal(await page.locator("#schedule-note").innerText(), "");
+  await year.selectText();
+  await year.pressSequentially("2026");
+  await year.press("Tab");
+  assert.equal(await calendar.inputValue(), "2026-06-21");
   await day.press("ArrowUp");
   assert.equal(await day.getAttribute("aria-valuenow"), "22");
   assert.equal(await calendar.inputValue(), "2026-06-22");
@@ -458,22 +549,91 @@ async function exerciseSchedule(page) {
   assert.equal(await calendar.inputValue(), "2029-02-28");
 }
 
+/** @param {import("@playwright/test").Page} page */
+async function exerciseSurfaces(page) {
+  const summaries = page.locator("details[id] > summary");
+  const tiles = page.locator("details[id] > .stack > figure");
+  assert.equal(await summaries.count(), 24);
+  assert.equal(await tiles.count(), await summaries.count());
+  await summaries.evaluateAll((nodes) =>
+    nodes.forEach((node) => node.parentElement?.setAttribute("open", "")),
+  );
+  for (const state of ["empty", "loading", "failed", "unavailable", "ready"]) {
+    const results = await tiles.evaluateAll(
+      (nodes, value) =>
+        nodes.map((node) => {
+          const picker = node.querySelector("select");
+          if (!picker) throw new Error("Missing state picker");
+          picker.value = value;
+          picker.dispatchEvent(new window.Event("change"));
+          const spoken = Array.from(node.querySelectorAll("output, [role=alert]")).filter((part) =>
+            part.textContent.trim(),
+          );
+          return [
+            picker.value,
+            node.querySelector("[data-result]")?.hasAttribute("hidden"),
+            spoken.length,
+            spoken[0]?.tagName,
+            spoken[0]?.textContent.trim(),
+          ];
+        }),
+      state,
+    );
+    for (const result of results) {
+      assert.deepEqual(result.slice(0, 4), [
+        state,
+        state !== "ready",
+        1,
+        state === "failed" ? "DIV" : "OUTPUT",
+      ]);
+      assert.ok(result[4]);
+    }
+    assert.equal(new Set(results.map((result) => result[4])).size, results.length);
+  }
+  const first = tiles.first().locator("select");
+  await first.focus();
+  await first.press("e");
+  assert.equal(await first.inputValue(), "empty");
+  assert.match(await tiles.first().getByRole("status").innerText(), /Choose a project/u);
+  await first.selectOption("ready");
+  assert.equal(await first.inputValue(), "ready");
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function workbenchLevels(page) {
+  for (const [state, tone] of [
+    ["refusal", "info"],
+    ["approval", "warning"],
+    ["failure", "danger"],
+  ]) {
+    const row = page.locator('#tools [data-outcome="' + state + '"]');
+    const matches = await row.evaluate((el, level) => {
+      const style = getComputedStyle(el);
+      return (
+        style.getPropertyValue("--sev").trim() ===
+          style.getPropertyValue("--feedback-" + level).trim() &&
+        style.getPropertyValue("--sev").trim() !== ""
+      );
+    }, tone);
+    assert.ok(matches, state);
+  }
+}
+/** @param {import("@playwright/test").Page} page */
+async function translatedStatus(page) {
+  const status = page.locator("#mock-wb-error .st");
+  assert.equal((await status.textContent())?.trim(), "Failed");
+  await page.locator('[data-lang-set="de"]').click();
+  assert.equal((await status.textContent())?.trim(), "Fehlgeschlagen");
+  await page.locator('[data-lang-set="en"]').click();
+}
 /** @param {import("@playwright/test").Page} page
  * @param {string} name */
 async function exercisePage(page, name) {
+  if (name === "coding-workbench") await workbenchLevels(page);
   if (name === "workspace") await exerciseComposer(page);
-  if (name === "messages") {
-    const status = page.locator("#mock-wb-error .st");
-    assert.equal((await status.textContent())?.trim(), "Failed");
-    await page.locator('[data-lang-set="de"]').click();
-    assert.equal((await status.textContent())?.trim(), "Fehlgeschlagen");
-    await page.locator('[data-lang-set="en"]').click();
-  }
+  if (name === "messages") await translatedStatus(page);
   if (name === "controls") await exerciseControls(page);
-  if (name === "guide")
-    await page
-      .locator("details")
-      .evaluateAll((nodes) => nodes.forEach((node) => node.setAttribute("open", "")));
+  if (name === "guide") await exerciseSurfaces(page);
   if (name === "tokens") {
     const failed = await page.evaluate(() => window.referenceContrastFailures);
     assert.deepEqual(failed, []);
@@ -481,6 +641,9 @@ async function exercisePage(page, name) {
     await filter.selectOption("reference");
     assert.ok(await page.getByText("--control-edge", { exact: true }).isVisible());
     assert.ok(await page.getByText("--space-1", { exact: true }).isHidden());
+    await filter.selectOption("component");
+    assert.ok(await page.getByText("--speed-fill", { exact: true }).isVisible());
+    assert.ok(await page.getByText("--workbench-column", { exact: true }).isVisible());
     await filter.selectOption("product");
     assert.ok(await page.getByText("--control-edge", { exact: true }).isHidden());
     assert.ok(await page.getByText("--space-1", { exact: true }).isVisible());

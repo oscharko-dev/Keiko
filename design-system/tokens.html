@@ -44,20 +44,29 @@
       <div class="stack">
         <div class="row">
           <label for="search-tokens">Find a token</label
-          ><input id="search-tokens" type="search" placeholder="Try composer or --ed-diff" />
+          ><input
+            class="c-field"
+            id="search-tokens"
+            type="search"
+            placeholder="Try composer or --ed-diff"
+          />
           <label for="availability">Availability</label
-          ><select id="availability">
-            <option value="all">All names</option>
-            <option value="product">Product</option>
-            <option value="reference">Reference only</option>
-          </select>
+          ><span class="c-select"
+            ><select id="availability">
+              <option value="all">All names</option>
+              <option value="product">Product binding</option>
+              <option value="component">Product component</option>
+              <option value="reference">Reference only</option></select
+            ><span class="ico chev" data-licon="chevron" data-size="16" aria-hidden="true"></span
+          ></span>
         </div>
         <output id="found"></output>
         <p>
           Each rule applies to every name in its group. Values follow the appearance controls.
-          Product names come from the compiled bindings and global stylesheet. Check the owning
-          selector before use. The preview can show proposed values. Names marked
-          <strong>Reference only</strong> need a product binding before use in the app.
+          Product bindings are compiled from the manifest. Names marked
+          <strong>Product component</strong> are private to the owning selectors in a module or the
+          global stylesheet. Check their scope before use. The preview can show proposed values.
+          Names marked <strong>Reference only</strong> need a product binding before use in the app.
           <a href="surface-tokens.css">Reference additions</a> extend
           <a href="keiko-semantic-tokens.css">semantic tokens</a>. See the
           <a href="AUDIT.md">binding differences</a> before adoption.
@@ -149,7 +158,7 @@
           <code data-reference-only>--measure-dialog</code
           ><code data-reference-only>--measure-form</code
           ><code data-reference-only>--measure-reading</code
-          ><code data-reference-only>--workbench-column</code>
+          ><code data-component-only>--workbench-column</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -822,10 +831,10 @@
           ><code data-reference-only>--ed-fold-arrow</code
           ><code data-reference-only>--ed-fold-bg</code
           ><code data-reference-only>--ed-fold-placeholder</code
-          ><code data-reference-only>--ed-inlay-bg</code
-          ><code data-reference-only>--ed-inlay-fg</code
-          ><code data-reference-only>--ed-inlay-value-bg</code
-          ><code data-reference-only>--ed-inlay-value-fg</code
+          ><code data-component-only>--ed-inlay-bg</code
+          ><code data-component-only>--ed-inlay-fg</code
+          ><code data-component-only>--ed-inlay-value-bg</code
+          ><code data-component-only>--ed-inlay-value-fg</code
           ><code data-reference-only>--ed-logpoint</code
           ><code data-reference-only>--ed-run-glyph</code
           ><code data-reference-only>--ed-vcs-added</code
@@ -936,8 +945,8 @@
           keyboard accessible.
         </p>
         <div class="token-list">
-          <code data-reference-only>--speed</code><code data-reference-only>--speed-fill</code
-          ><code data-reference-only>--speed-turn</code>
+          <code data-component-only>--speed</code><code data-component-only>--speed-fill</code
+          ><code data-component-only>--speed-turn</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -1042,9 +1051,11 @@
           local to its composer and pair the level with text. Avoid motion as the sole indicator.
         </p>
         <div class="token-list">
-          <code>--number-stepper-size</code><code>--number-stepper-right</code
-          ><code>--voice-aura-core</code><code>--voice-aura-composer-opacity</code
-          ><code>--voice-aura-edge-mix</code>
+          <code data-component-only>--number-stepper-size</code
+          ><code data-component-only>--number-stepper-right</code
+          ><code data-component-only>--voice-aura-core</code
+          ><code data-component-only>--voice-aura-composer-opacity</code
+          ><code data-component-only>--voice-aura-edge-mix</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -1054,8 +1065,10 @@
           legible and avoid conveying a required action by the highlight alone.
         </p>
         <div class="token-list">
-          <code>--upd-command-code-border</code><code>--upd-command-code-surface</code
-          ><code>--upd-command-code-text</code><code>--upd-command-code-highlight</code>
+          <code data-component-only>--upd-command-code-border</code
+          ><code data-component-only>--upd-command-code-surface</code
+          ><code data-component-only>--upd-command-code-text</code
+          ><code data-component-only>--upd-command-code-highlight</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -1066,9 +1079,27 @@
           names never push them off screen.
         </p>
         <div class="token-list">
-          <code>--ed-tab-outline-mask</code><code>--ed-tab-insert-outline</code
-          ><code>--ed-tab-insert-ring</code><code>--ed-action-outline-mask</code
-          ><code>--ed-hover-max-width</code><code>--files-root-action-reserve</code>
+          <code data-component-only>--ed-tab-outline-mask</code
+          ><code data-component-only>--ed-tab-insert-outline</code
+          ><code data-component-only>--ed-tab-insert-ring</code
+          ><code data-component-only>--ed-action-outline-mask</code
+          ><code data-component-only>--ed-hover-max-width</code
+          ><code data-component-only>--files-root-action-reserve</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>Local geometry and scope</h2>
+        <p>
+          Keep scene fade distance and embedded action spacing with their owners. Avoid hiding
+          content at the edge or covering focus when actions wrap. Scope markers isolate widget,
+          refresh and connector rules. Never use them as a feature switch.
+        </p>
+        <div class="token-list">
+          <code data-component-only>--scene-fade-reach</code
+          ><code data-component-only>--cmp-embedded-actions-gap</code
+          ><code data-component-only>--manual-refresh-scope</code
+          ><code data-component-only>--lazy-widget-scope</code
+          ><code data-component-only>--connectors-scope</code>
         </div>
       </section>
     </main>

@@ -10,6 +10,8 @@
     const picker = get("#models", window.HTMLDialogElement);
     const attach = get('[aria-label="Attach"]', window.HTMLButtonElement, form);
     const dictate = get('[aria-label="Dictate"]', window.HTMLButtonElement, form);
+    const attachment = get(".cmp-attachment", window.HTMLDivElement, form);
+    const remove = get("button", window.HTMLButtonElement, attachment);
     let selected = true;
     const send = get(".c-composer-send", window.HTMLButtonElement, form);
     const status = get("output", window.HTMLOutputElement, form);
@@ -17,10 +19,8 @@
     const failure = get('[role="alert"]', window.HTMLDivElement, form);
     /** @param {string} text */
     function setStatus(text, tone = "", glyph = "info") {
-      const failed = tone === "failed";
-      const other = failed ? status : failure;
-      for (const child of other.children) child.textContent = "";
-      window.reference.announce(failed ? failure : status, text, tone, glyph);
+      if (!selected) text = (text === idle ? "" : text + " ") + "Choose a model to continue.";
+      window.reference.feedback(status, failure, text, tone, glyph);
     }
     function ready() {
       send.disabled = !draft.readOnly && (!draft.value.trim() || !selected);
@@ -28,7 +28,8 @@
     /** @param {boolean} busy */
     function changeMode(busy) {
       draft.readOnly = busy;
-      for (const control of [model, attach, dictate]) control.disabled = busy;
+      for (const control of [model, remove, dictate]) control.disabled = busy;
+      attach.disabled = busy || !attachment.hidden;
       const icon = get(".ico", window.HTMLSpanElement, send);
       icon.dataset.licon = busy ? "stop" : "send";
       icon.innerHTML = window.LiftGlyph.svg(icon.dataset.licon, 18);
@@ -54,6 +55,8 @@
           break;
         case "done":
           draft.value = "";
+          attachment.hidden = true;
+          attach.disabled = false;
           ready();
           setStatus("Delivered in this example.", "ok", "success");
           draft.focus();
@@ -83,21 +86,36 @@
           model.title = selected ? option.textContent.trim() : "Choose a model";
           get(".cmp-name", window.HTMLSpanElement, model).textContent = model.title;
           ready();
-          setStatus(selected ? idle : "Choose a model to continue.");
+          setStatus(idle);
         },
         { once: true },
       );
       picker.showModal();
     });
-    attach.addEventListener("click", () => setStatus("Sample attachment · notes.txt · 1 KB"));
-    dictate.addEventListener("click", () => {
-      draft.setRangeText(
-        "Explain the latest change.",
-        draft.selectionStart,
-        draft.selectionEnd,
-        "end",
-      );
+    attach.addEventListener("click", () => {
+      attachment.hidden = false;
+      attach.disabled = true;
+      setStatus("One sample file attached.");
       draft.focus();
+    });
+    remove.addEventListener("click", () => {
+      attachment.hidden = true;
+      attach.disabled = false;
+      setStatus("Attachment removed.");
+      draft.focus();
+    });
+    dictate.addEventListener("click", () => {
+      draft.focus();
+      // Keep the entire selection in the native edit so Undo can restore the range.
+      const end = draft.selectionEnd;
+      const selection = draft.value.slice(draft.selectionStart, end);
+      const before = end && !/\s/u.test(draft.value.charAt(end - 1)) ? " " : "";
+      const after = end < draft.value.length && !/\s/u.test(draft.value.charAt(end)) ? " " : "";
+      const sample = selection + before + "Explain the latest change." + after;
+      if (!document.execCommand("insertText", false, sample)) {
+        setStatus("Dictation unavailable. Type the message in the draft.");
+        return;
+      }
       ready();
       setStatus("Sample dictation inserted.");
     });

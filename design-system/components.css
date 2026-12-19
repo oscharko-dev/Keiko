@@ -670,6 +670,10 @@
   gap: var(--space-4);
   max-inline-size: 100%;
 }
+.cmp-attachment {
+  max-inline-size: 100%;
+  margin-bottom: var(--space-3);
+}
 .c-composer .cmp-actions {
   margin-inline-start: auto;
 }
@@ -711,7 +715,7 @@
 
 /* ── model speed gauge ─────────────────────────────────────
    A reading on a scale, not a message: green fast, neutral otherwise
-   (owner decision 2026-12-18). It sits right of the model chip, never speaks
+   (reference target, see DECISIONS.md). It sits right of the model chip, never speaks
    up on its own, and opens its details on hover or focus. The needle and the
    filled share of the dial carry the level, so colour is never alone. */
 .c-speed {
@@ -796,6 +800,7 @@
   z-index: 5;
   width: max-content;
   max-width: min(260px, calc(100vw - 16px));
+  overflow: auto;
   padding: 10px 12px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
@@ -812,13 +817,25 @@
     visibility var(--dur-fast);
 }
 /* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
-.c-speed-tip::after {
+.c-speed[data-open]::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
+  pointer-events: auto;
+  inset-inline: 0;
+  bottom: 100%;
   height: 8px;
+}
+.c-speed[data-below]::before {
+  top: 100%;
+  bottom: auto;
+}
+.c-speed[data-below] .c-speed-tip {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+.sp-stage:has(.c-speed[data-open]) {
+  position: relative;
+  z-index: 1;
 }
 @media (prefers-reduced-motion: reduce) {
   .c-speed-tip {

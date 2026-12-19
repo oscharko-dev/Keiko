@@ -28,7 +28,6 @@ Provider pickers, approval and sync need a consistent distinction between saved,
 - [GitHubTokenGuidance.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubTokenGuidance.tsx)
 - [LivePodCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/LivePodCard.tsx)
 - [Notice.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/Notice.tsx)
-- [PodActionsMenu.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/PodActionsMenu.tsx)
 - [TextField.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/TextField.tsx)
 - [VerifyConnectionStatus.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/VerifyConnectionStatus.tsx)
 - [connectors.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/connectors.module.css)

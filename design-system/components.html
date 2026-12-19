@@ -582,7 +582,19 @@
                   <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
                 </button>
                 <button class="c-pill cmpModelChip" type="button" title="Local model">
-                  <span class="ico" data-licon="llm" data-size="14" aria-hidden="true"></span
+                  <svg
+                    class="ico"
+                    aria-hidden="true"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                    <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
                   ><span class="cmp-name">Local model</span>
                 </button>
               </div>
@@ -834,8 +846,21 @@
                   <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="fast"
                     ><button
@@ -919,8 +944,21 @@
                   <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="moderate"
                     ><button
@@ -984,8 +1022,21 @@
                   <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="slow"
                     ><button
@@ -1069,8 +1120,21 @@
                   <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed"
                     ><button
@@ -1195,8 +1259,9 @@
                   Level as a word, the rate with its unit, the time to the first output, and the
                   bounds. Opens on hover and on keyboard focus, closes on leave, blur or Escape with
                   focus kept; the pointer can move onto the details. Opens above the composer,
-                  aligned to the gauge's start and never wider than the window. On touch, a tap
-                  opens and a second tap or a tap elsewhere closes. Never opens by itself.
+                  aligned to the gauge's start. Place it below when space above runs out. Keep the
+                  entire reading in the viewport. On touch, a tap opens and a second tap or a tap
+                  elsewhere closes. Never opens by itself.
                 </td>
               </tr>
               <tr>
@@ -1370,11 +1435,27 @@
         var gauges = scope.querySelectorAll(".c-speed-face");
         gauges.forEach(function (face) {
           var gauge = face.closest(".c-speed");
+          const tip = gauge.querySelector(".c-speed-tip");
+          function position() {
+            if (!gauge.hasAttribute("data-open")) return;
+            const rect = face.getBoundingClientRect();
+            const gap = 8;
+            const above = rect.top - gap;
+            const below = window.innerHeight - rect.bottom - gap;
+            const height = tip.scrollHeight + 2;
+            const flip = above < height && below > above;
+            gauge.toggleAttribute("data-below", flip);
+            const room = Math.max(0, (flip ? below : above) - gap);
+            tip.style.maxBlockSize = room + "px";
+          }
+          window.addEventListener("scroll", position, { passive: true });
+          window.addEventListener("resize", position);
           function close() {
             gauge.removeAttribute("data-open");
           }
           function open() {
             gauge.setAttribute("data-open", "");
+            position();
           }
           face.addEventListener("pointerenter", function (event) {
             if (event.pointerType === "mouse") open();
@@ -1387,7 +1468,8 @@
           });
           face.addEventListener("blur", close);
           face.addEventListener("click", function () {
-            gauge.toggleAttribute("data-open");
+            if (gauge.hasAttribute("data-open")) close();
+            else open();
           });
           document.addEventListener("pointerdown", function (event) {
             if (!gauge.contains(event.target)) close();
