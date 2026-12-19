@@ -269,7 +269,14 @@ function dedupeDeviations(items: readonly JiraReportDeviation[]): readonly JiraR
       compareCodePoints(left.subject ?? "", right.subject ?? ""),
   );
 }
-/** Labels are exact. Only prose may add sentence punctuation after an identifier. */
+/** A literal requirement id takes precedence over a generated trace label. */
+function requirementIdFromLabel(label: string, ids: ReadonlySet<string>): string | undefined {
+  if (ids.has(label)) return label;
+  if (!label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX)) return undefined;
+  const traced = label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length);
+  return ids.has(traced) ? traced : undefined;
+}
+/** Only prose may add sentence punctuation after an identifier. */
 function collectRequirements(
   ids: ReadonlySet<string>,
   labels: readonly string[],
@@ -277,11 +284,8 @@ function collectRequirements(
 ): readonly string[] {
   const found = new Set<string>();
   for (const label of labels) {
-    if (ids.has(label)) found.add(label);
-    else if (label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX)) {
-      const traced = label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length);
-      if (ids.has(traced)) found.add(traced);
-    }
+    const id = requirementIdFromLabel(label, ids);
+    if (id !== undefined) found.add(id);
   }
   for (const text of prose) {
     for (const [token] of text.matchAll(TOKEN_PATTERN)) {
