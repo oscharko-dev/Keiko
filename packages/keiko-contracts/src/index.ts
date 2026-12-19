@@ -3349,9 +3349,13 @@ export type {
   KnowledgePodSummary,
   KnowledgePodSummaryKind,
   LocalKnowledgeCapsuleListEntry,
+  LocalKnowledgeCapsuleRunSummary,
+  LocalKnowledgeRunLargeDocument,
   LocalKnowledgeCapsuleSetListEntry,
   LocalKnowledgeCapsuleSetsResponse,
   LocalKnowledgeCapsulesResponse,
+  LocalKnowledgeSourceConfirmation,
+  LocalKnowledgeSourceConfirmationResponse,
 } from "./local-knowledge-pods.js";
 // Runtime values live at "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration".
 export {

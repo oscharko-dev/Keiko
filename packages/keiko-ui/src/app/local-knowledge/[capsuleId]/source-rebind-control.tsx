@@ -1,8 +1,16 @@
 "use client";
 
 import { useId, useState, type ChangeEvent, type ReactNode } from "react";
-import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
-import { rebindCapsuleSourceRoot, type SourceIndexStats } from "@/lib/local-knowledge-api";
+import type {
+  KnowledgeCapsuleId,
+  LocalKnowledgeSourceConfirmation,
+} from "@oscharko-dev/keiko-contracts";
+import {
+  rebindCapsuleSourceRoot,
+  sourceConfirmationOf,
+  type SourceIndexStats,
+} from "@/lib/local-knowledge-api";
+import { BroadFolderConfirm } from "./broad-folder-confirm";
 import { useNativeFileDialogCapability } from "@/app/components/desktop/hooks/useNativeFileDialogCapability";
 import { pickWithNativeDialog } from "@/lib/native-file-dialog";
 import {
@@ -42,6 +50,7 @@ export function SourceRebindControl({
   const [rootPath, setRootPath] = useState(currentRoot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [broad, setBroad] = useState<LocalKnowledgeSourceConfirmation | null>(null);
   const nativeNoteId = useId();
   const nativeDialogSupported = useNativeFileDialogCapability();
   const trimmedRoot = rootPath.trim();
@@ -56,6 +65,7 @@ export function SourceRebindControl({
     }).then((outcome) => {
       if (outcome.kind === "picked" && outcome.paths[0] !== undefined) {
         setRootPath(outcome.paths[0]);
+        setBroad(null);
         setError(null);
         return;
       }
@@ -77,14 +87,25 @@ export function SourceRebindControl({
     if (busy) return;
     setEditing(false);
     setError(null);
+    setBroad(null);
   }
 
-  async function submit(): Promise<void> {
+  // A broad target folder (a whole Desktop, a drive) asks once with its file count first; the
+  // editor stays open until the server saved the new root.
+  async function submit(confirmBroadFolder = false): Promise<void> {
     if (trimmedRoot.length === 0 || busy) return;
     setBusy(true);
     setError(null);
+    setBroad(null);
     try {
-      await rebindImpl(capsuleId, source.sourceId, trimmedRoot);
+      const response = confirmBroadFolder
+        ? await rebindImpl(capsuleId, source.sourceId, trimmedRoot, { confirmBroadFolder })
+        : await rebindImpl(capsuleId, source.sourceId, trimmedRoot);
+      const confirmation = sourceConfirmationOf(response);
+      if (confirmation !== undefined) {
+        setBroad(confirmation);
+        return;
+      }
       setEditing(false);
       onRebound();
     } catch (cause) {
@@ -122,7 +143,10 @@ export function SourceRebindControl({
               value={rootPath}
               disabled={busy}
               autoComplete="off"
-              onChange={(event: ChangeEvent<HTMLInputElement>) => setRootPath(event.target.value)}
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                setRootPath(event.target.value);
+                setBroad(null);
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") void submit();
               }}
@@ -163,6 +187,14 @@ export function SourceRebindControl({
                 : t("localKnowledge.detail.rebind.save")}
             </button>
           </div>
+          <BroadFolderConfirm
+            folderPath={trimmedRoot}
+            confirmation={broad}
+            busy={busy}
+            onConfirm={() => void submit(true)}
+            onCancel={() => setBroad(null)}
+            t={t}
+          />
           {error !== null ? (
             <div role="alert" aria-live="assertive" className="lk-alert">
               {error}

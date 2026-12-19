@@ -99,6 +99,7 @@ interface SinkState {
   characterCursor: number;
   extractedTextBytes: number;
   learnedFurniture: readonly string[];
+  totalPages?: number;
 }
 
 function checkpointFor(
@@ -126,6 +127,7 @@ function checkpointFor(
     fingerprint: deps.fingerprint,
     terminalDiagnostics: diagnostics,
     learnedFurniture: state.learnedFurniture,
+    ...(state.totalPages === undefined ? {} : { totalPages: state.totalPages }),
     createdAt: deps.createdAt,
     updatedAt: at,
   });
@@ -166,6 +168,7 @@ function persistWindow(
     state.characterCursor = window.characterStart + window.text.length;
     state.extractedTextBytes += Buffer.byteLength(window.text, "utf8");
     state.learnedFurniture = window.learnedFurniture ?? [];
+    if (window.totalPages !== undefined) state.totalPages = window.totalPages;
     checkpointFor(deps, state, "extracting", "partial", []);
     db.exec("COMMIT");
   } catch (cause) {
@@ -739,7 +742,13 @@ function checkpointSinkState(
     characterCursor: maxWindowCharacterEnd(store, params.capsuleId, documentId),
     extractedTextBytes: checkpoint?.extractedTextBytes ?? 0,
     learnedFurniture: checkpoint?.learnedFurniture ?? [],
+    ...knownTotalPages(checkpoint?.totalPages),
   };
+}
+
+/** The document's real page count when an earlier window recorded one; old rows carry none. */
+function knownTotalPages(totalPages: number | undefined): { readonly totalPages?: number } {
+  return totalPages === undefined ? {} : { totalPages };
 }
 
 function planForMissingCheckpoint(createdAt: number): ExistingCheckpointPlan {
@@ -836,7 +845,11 @@ function planForExistingCheckpoint(
   ) {
     return planForMissingCheckpoint(provisional.createdAt);
   }
-  const retryCount = existing.retryCount + 1;
+  // A run that stopped mid-window (a crash, a killed process) spends one of the bounded retries: a
+  // document that brings the reader down each time must not do so forever. A run that was paused
+  // or shut down cleanly stopped on purpose; resuming it is ordinary work and spends nothing, so a
+  // person who pauses a large document often never loses it (owner decision 2026-11-24).
+  const retryCount = existing.phase === "cancelled" ? existing.retryCount : existing.retryCount + 1;
   const state = checkpointSinkState(deps.store, params, provisional.documentId, existing);
   if (retryCount > context.policy.maxRetryCount) {
     return retryExceededPlan({

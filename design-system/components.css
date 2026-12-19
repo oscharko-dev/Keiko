@@ -120,6 +120,28 @@
 .c-btn--danger:hover {
   background: var(--surface-secondary);
 }
+/* quiet destructive — a delete that must be easy to find but must not shout. Neutral at rest
+   (same as a secondary button or icon button); red only on hover and keyboard focus, where the
+   person is about to act. The confirm dialog carries the full danger button
+   (knowledge-pods.html#delete). */
+.c-btn--quiet-destructive,
+.c-iconbtn--destructive {
+  transition:
+    background 0.13s,
+    color 0.13s,
+    border-color 0.13s;
+}
+.c-btn--quiet-destructive:hover,
+.c-btn--quiet-destructive:focus-visible,
+.c-iconbtn--destructive:hover,
+.c-iconbtn--destructive:focus-visible {
+  color: var(--feedback-danger);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
+}
+.c-btn--quiet-destructive:hover,
+.c-btn--quiet-destructive:focus-visible {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+}
 .c-btn--sm {
   height: var(--control-height-sm);
   padding: 0 10px;

@@ -48,9 +48,25 @@ export function resolveExtractionResume(
   return { kind: "resume", checkpoint };
 }
 
-// A checkpoint is resumable for UI/BFF purposes when it carries progress that is neither complete
-// nor a hard failure (i.e. it stopped mid-flight or was cancelled).
+// A large document is one read in page windows or refused for its size or kind. A document on the
+// standard path is read whole every time: it is never "large", and it has no place to resume from,
+// even though its checkpoint rests at "extracted". Every view of large documents (the pod page's
+// list, the resume button, "place kept" in the pod row, the running document of a run) reads this.
+export function isLargeDocumentCheckpoint(checkpoint: ExtractionCheckpointRecord): boolean {
+  return checkpoint.strategy !== "standard-buffer";
+}
+
+export function listLargeDocumentCheckpoints(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+): readonly ExtractionCheckpointRecord[] {
+  return listExtractionCheckpoints(store._internal.db, capsuleId).filter(isLargeDocumentCheckpoint);
+}
+
+// A checkpoint is resumable for UI/BFF purposes when it belongs to a large document and carries
+// progress that is neither complete nor a hard failure (i.e. it stopped mid-flight or was cancelled).
 export function isResumableCheckpoint(checkpoint: ExtractionCheckpointRecord): boolean {
+  if (!isLargeDocumentCheckpoint(checkpoint)) return false;
   if (checkpoint.phase === "complete" || checkpoint.phase === "failed") return false;
   return true;
 }
@@ -65,6 +81,7 @@ export function checkpointToProgress(
     strategy: checkpoint.strategy,
     phase: checkpoint.phase,
     processedPages: checkpoint.pageCursor,
+    ...(checkpoint.totalPages === undefined ? {} : { totalPages: checkpoint.totalPages }),
     extractedTextBytes: checkpoint.extractedTextBytes,
     chunkCount: checkpoint.chunkCursor,
     embeddedChunkCount: checkpoint.embeddedChunkCursor,
@@ -79,7 +96,7 @@ export function listResumableDocuments(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
 ): readonly DocumentId[] {
-  return listExtractionCheckpoints(store._internal.db, capsuleId)
+  return listLargeDocumentCheckpoints(store, capsuleId)
     .filter(isResumableCheckpoint)
     .map((checkpoint) => checkpoint.documentId);
 }

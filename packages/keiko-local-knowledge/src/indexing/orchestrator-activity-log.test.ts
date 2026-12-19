@@ -108,6 +108,43 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({ reason: "unchanged", skippedDocuments: 1 });
   });
 
+  it("resolves indexing.document.restored.reason", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.restored",
+      context: DOCUMENT_CONTEXT,
+      reason: "failed",
+      restoredVectorCount: 3,
+      outcome: "restored",
+      documentStatus: "failed",
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.restored.reason",
+      persistedLineFor("indexing.document.restored", events),
+    );
+    expect(persisted).toMatchObject({
+      reason: "failed",
+      restoredVectorCount: 3,
+      outcome: "restored",
+    });
+  });
+
+  // A restore skipped because the pod moved to another search model is a line, not a gap.
+  it("records a restore skipped because the pod moved to another model", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.restored",
+      context: DOCUMENT_CONTEXT,
+      reason: "cancelled",
+      restoredVectorCount: 0,
+      outcome: "skipped-model-moved",
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.restored.reason",
+      persistedLineFor("indexing.document.restored", events),
+    );
+    expect(persisted).toMatchObject({ outcome: "skipped-model-moved", restoredVectorCount: 0 });
+    expect(persisted).not.toHaveProperty("documentStatus");
+  });
+
   it("resolves indexing.document.extraction-failed.kind", () => {
     const events = emitAndCapture({
       op: "indexing.document.extraction-failed",
@@ -129,6 +166,20 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       persistedLineFor("indexing.document.extracted", events),
     );
     expect(persisted).toMatchObject({ documentIdDigest: DIGEST });
+    expect(persisted).not.toHaveProperty("totalPages");
+  });
+
+  it("records the real page count of a progressive document on indexing.document.extracted", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.extracted",
+      context: DOCUMENT_CONTEXT,
+      totalPages: 1240,
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.extracted.lifecycle",
+      persistedLineFor("indexing.document.extracted", events),
+    );
+    expect(persisted).toMatchObject({ documentIdDigest: DIGEST, totalPages: 1240 });
   });
 
   it("resolves indexing.document.chunked.count", () => {

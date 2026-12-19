@@ -20,13 +20,16 @@ vi.mock("./api", () => ({
 }));
 
 import { openNativeFileDialog, fetchNativeFileDialogCapability } from "./api";
+import type { NativeFileDialogCapability, NativeFileDialogMode } from "./types";
 import {
+  nativeFileDialogCapability,
   nativeFileDialogSupported,
   pickWithNativeDialog,
   resetNativeFileDialogCapabilityCacheForTests,
 } from "./native-file-dialog";
 
 const mockFetchCapability = vi.mocked(fetchNativeFileDialogCapability);
+const SEPARATE: readonly NativeFileDialogMode[] = ["open-file", "open-files", "open-directory"];
 const mockOpenDialog = vi.mocked(openNativeFileDialog);
 
 beforeEach(() => {
@@ -36,12 +39,12 @@ beforeEach(() => {
 
 describe("nativeFileDialogSupported", () => {
   it("resolves the capability the BFF reports", async () => {
-    mockFetchCapability.mockResolvedValueOnce({ supported: true });
+    mockFetchCapability.mockResolvedValueOnce({ supported: true, modes: SEPARATE });
     await expect(nativeFileDialogSupported()).resolves.toBe(true);
   });
 
   it("memoizes a successful answer instead of refetching on every call", async () => {
-    mockFetchCapability.mockResolvedValueOnce({ supported: true });
+    mockFetchCapability.mockResolvedValueOnce({ supported: true, modes: SEPARATE });
 
     await expect(nativeFileDialogSupported()).resolves.toBe(true);
     await expect(nativeFileDialogSupported()).resolves.toBe(true);
@@ -56,14 +59,14 @@ describe("nativeFileDialogSupported", () => {
 
     // The transient failure above must not have been memoized — a second call re-fetches rather
     // than permanently returning the earlier `false`.
-    mockFetchCapability.mockResolvedValueOnce({ supported: true });
+    mockFetchCapability.mockResolvedValueOnce({ supported: true, modes: SEPARATE });
     await expect(nativeFileDialogSupported()).resolves.toBe(true);
 
     expect(mockFetchCapability).toHaveBeenCalledTimes(2);
   });
 
   it("dedupes concurrent in-flight calls into a single fetch", async () => {
-    let resolveCapability: ((value: { supported: boolean }) => void) | undefined;
+    let resolveCapability: ((value: NativeFileDialogCapability) => void) | undefined;
     mockFetchCapability.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveCapability = resolve;
@@ -72,11 +75,35 @@ describe("nativeFileDialogSupported", () => {
 
     const first = nativeFileDialogSupported();
     const second = nativeFileDialogSupported();
-    resolveCapability?.({ supported: true });
+    resolveCapability?.({ supported: true, modes: SEPARATE });
 
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(true);
     expect(mockFetchCapability).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("nativeFileDialogCapability", () => {
+  it("passes through the modes the server can open, including the combined dialog", async () => {
+    const modes: readonly NativeFileDialogMode[] = [...SEPARATE, "open-files-or-directories"];
+    mockFetchCapability.mockResolvedValueOnce({ supported: true, modes });
+    await expect(nativeFileDialogCapability()).resolves.toEqual({ supported: true, modes });
+  });
+
+  it("reads a server without a mode list as the three separate dialogs", async () => {
+    mockFetchCapability.mockResolvedValueOnce({ supported: true } as NativeFileDialogCapability);
+    await expect(nativeFileDialogCapability()).resolves.toEqual({
+      supported: true,
+      modes: SEPARATE,
+    });
+  });
+
+  it("reports no modes when the platform has no dialogs or the fetch fails", async () => {
+    mockFetchCapability.mockResolvedValueOnce({ supported: false, modes: SEPARATE });
+    await expect(nativeFileDialogCapability()).resolves.toEqual({ supported: false, modes: [] });
+    resetNativeFileDialogCapabilityCacheForTests();
+    mockFetchCapability.mockRejectedValueOnce(new Error("offline"));
+    await expect(nativeFileDialogCapability()).resolves.toEqual({ supported: false, modes: [] });
   });
 });
 
@@ -99,6 +126,7 @@ describe("pickWithNativeDialog", () => {
       kind: "picked",
       paths: ["/repo/a.txt"],
       rejectedCount: 2,
+      selections: [{ path: "/repo/a.txt", kind: "file" }],
     });
   });
 

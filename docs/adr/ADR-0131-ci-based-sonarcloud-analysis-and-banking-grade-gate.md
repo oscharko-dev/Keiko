@@ -6,7 +6,9 @@ Accepted (2026-07-11); amended 2026-09-03 to require dev-equivalent full-project
 pull request targeting `dev`; amended 2026-11-21 to run the full analysis after integration only
 (see "Amendment 2026-11-21" below, which supersedes the pull-request parts of D1 and D2); amended
 2026-12-05 to analyse the files a pull request changed with the same scanner (see "Amendment
-2026-12-05" below, which restores D2 for pull requests on that bounded scope).
+2026-12-05" below, which restores D2 for pull requests on that bounded scope); amended 2026-12-19 to
+run the full analysis of `dev` after CI as a signal, not a release gate (see "Amendment 2026-12-19 —
+the dev analysis is a signal" below).
 
 ## Context
 
@@ -277,6 +279,27 @@ of the three warning classes of 2026-11-23 and 2026-11-26 in it emitted none of 
   scan on every push can still install `.githooks/pre-push`, and it stays fail-closed.
 - No pull-request check changes: `check:sonar-rules` over the changed files, the SonarCloud
   analysis in `coverage-sonar` and the required `ci` aggregate hold every pull request as before.
+
+## Amendment 2026-12-19 — the dev analysis is a signal
+
+Owner decision of 2026-12-17 (quality-gate audit, #4812). The whole-project analysis measured 18 to
+37 minutes on `dev`. It ran inside CI's `coverage-sonar` job, the required `ci` aggregate waited for
+it, and the release button (`release-advance.yml`) starts a publish only after the whole CI run of
+the requested commit completed, so every release waited for the scan. On 1.5.18 it was the last
+37 minutes of a 38-minute `dev` run.
+
+- The full analysis, its full-analysis log proof and the dev-evidence verifier moved to
+  `sonar-dev-analysis.yml`. It runs after a green CI run of a `dev` push or dispatch completed, on
+  the coverage that run merged (`coverage-sonar` uploads it as `sonar-dev-coverage`), and only
+  while that run's head is still the default-branch commit the workflow checks out; a newer `dev`
+  push has its own CI run, whose completion analyses it. The scanner, its pinned digest, the memory
+  caps and swap, the three-attempt retry of ADR-0139 D6 and both proofs are unchanged.
+- A finding there turns that workflow and `dev`'s SonarCloud overview red, and is repaired by the
+  next pull request, as before. It no longer turns the `ci` aggregate red and gates no release.
+- Nothing about pull requests changes: the changed-file analysis of the 2026-12-05 amendment stays
+  in `coverage-sonar`, blocking, through the required `ci` aggregate.
+- A manual CI dispatch on `dev` still merges coverage and, once green, is analysed the same way. A
+  `dev` run that ends red is not analysed; the next green run analyses its successor.
 
 ## Consequences
 

@@ -229,7 +229,9 @@ describe("workflow Node toolchain parity", () => {
     // and the credential-free root tarball stager each add one, as does the Windows native
     // toolchain canary. The native OpenCode update qualification before owner signing adds one.
     // #4851 retires the three Linux portable release jobs and adds the release-inputs job.
-    expect(withSetupNode).toHaveLength(57);
+    // The whole-project dev SonarCloud analysis, moved out of CI's coverage-sonar job (#4812,
+    // sonar-dev-analysis.yml), adds one.
+    expect(withSetupNode).toHaveLength(58);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {
