@@ -120,33 +120,3 @@ export {
   LINUX_GATEWAY_SERVICE_ENV,
   parseRuntimeLoopbackServiceEndpoint,
 } from "./runtime-service.js";
-export {
-  createSandboxMembership,
-  sandboxMemberLaunch,
-  SANDBOX_MEMBER_FD,
-  SANDBOX_MEMBER_SHELL,
-  SandboxMembershipUnavailableError,
-  type ResourceSamplingSandboxMembership,
-  type SandboxMember,
-  type SandboxMemberSelf,
-  type SandboxMembership,
-  type SandboxResourceSample,
-} from "./darwin-sandbox-membership.js";
-export {
-  darwinProcessIdsReader,
-  darwinProcessTableReader,
-  parseProcessTable,
-  type DarwinProcessIdsReader,
-  type ProcessRecord,
-  type ProcessTable,
-  type ProcessTableExec,
-  type ProcessTableReader,
-} from "./darwin-process-table.js";
-export {
-  DescendantSweeper,
-  sweepProvesEnd,
-  tablesProveNoMember,
-  type DescendantSweep,
-  type DescendantSweepOptions,
-  type DescendantSweepOutcome,
-} from "./darwin-descendant-sweep.js";

@@ -46,7 +46,6 @@ export interface VerificationRuntimeTargetInput {
   readonly signal: AbortSignal;
   readonly fs?: WorkspaceFs | undefined;
   readonly onTerminated?: RunCommandDeps["onTerminated"];
-  readonly onDescendantsSwept?: RunCommandDeps["onDescendantsSwept"];
   // #4496: the probe runs under the same backend as a step.
   readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"];
   // The backends the run's steps select from: a Docker that is installed but not served must not
@@ -90,9 +89,6 @@ export async function resolveVerificationRuntimeTarget(
       now: Date.now,
       ...(input.fs === undefined ? {} : { fs: input.fs }),
       ...(input.onTerminated === undefined ? {} : { onTerminated: input.onTerminated }),
-      ...(input.onDescendantsSwept === undefined
-        ? {}
-        : { onDescendantsSwept: input.onDescendantsSwept }),
       ...(input.windowsStepSupervisor === undefined
         ? {}
         : { windowsStepSupervisor: input.windowsStepSupervisor }),

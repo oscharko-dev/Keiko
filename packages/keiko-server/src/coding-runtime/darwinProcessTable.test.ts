@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { darwinProcessTableReader, parseProcessTable } from "./darwin-process-table.js";
+import { darwinProcessTableReader, parseProcessTable } from "./darwinProcessTable.js";
 
 const readDarwinProcessTable = darwinProcessTableReader(promisify(execFile));
 

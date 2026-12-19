@@ -149,24 +149,7 @@ describe("probeBackends", () => {
       docker: false,
       podman: false,
       windowsAppContainer: false,
-      seatbeltDescendantOwner: false,
     });
-  });
-
-  // #4878: the step's sandbox member is the OS's own Perl; a perl elsewhere on PATH proves nothing,
-  // and the owner exists only on macOS.
-  it("reports the macOS descendant owner only on darwin and only from /usr/bin", () => {
-    const directory = mkdtempSync(join(tmpdir(), "keiko-probe-perl-"));
-    try {
-      writeFileSync(join(directory, "perl"), "", { mode: 0o755 });
-      expect(probeBackends({ PATH: directory }, "linux").seatbeltDescendantOwner).toBe(false);
-      expect(probeBackends({ PATH: directory }, "win32").seatbeltDescendantOwner).toBe(false);
-      expect(probeBackends({ PATH: directory }, "darwin").seatbeltDescendantOwner).toBe(
-        isExecutableOnPath("perl", { PATH: "/usr/bin" }, "darwin"),
-      );
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
   });
 
   it("never reports the Windows backend from PATH, even where a supervisor image is on it (#4496)", () => {

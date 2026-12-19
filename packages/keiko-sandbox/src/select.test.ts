@@ -76,37 +76,6 @@ describe("selectEnforcingBackend", () => {
     );
   });
 
-  // #4878 (ADR-0043 D22): without a container runtime a macOS step runs under Seatbelt only with its
-  // sandbox member, which ends every process of the step's instance however it detached.
-  it("runs a macOS execution-root step under Seatbelt only with its descendant owner", () => {
-    const native = { ...NONE, seatbelt: true, seatbeltDescendantOwner: true };
-    expect(selectEnforcingBackend("darwin", native, "execution-root")).toBe("seatbelt");
-    expect(
-      selectEnforcingBackend(
-        "darwin",
-        { ...NONE, seatbelt: true, seatbeltDescendantOwner: false },
-        "execution-root",
-      ),
-    ).toBe("none");
-    expect(
-      selectEnforcingBackend(
-        "darwin",
-        { ...NONE, seatbeltDescendantOwner: true },
-        "execution-root",
-      ),
-    ).toBe("none");
-    // A present container runtime keeps the step, exactly as before.
-    expect(selectEnforcingBackend("darwin", { ...native, docker: true }, "execution-root")).toBe(
-      "container-docker",
-    );
-    expect(selectEnforcingBackend("darwin", { ...native, podman: true }, "execution-root")).toBe(
-      "container-podman",
-    );
-    // The owner is macOS's: no other platform runs an execution-root step under Seatbelt.
-    expect(selectEnforcingBackend("linux", native, "execution-root")).toBe("none");
-    expect(selectEnforcingBackend("win32", native, "execution-root")).toBe("none");
-  });
-
   it("requires the container lifetime owner for macOS execution-root runs", () => {
     expect(
       selectEnforcingBackend("darwin", { ...NONE, seatbelt: true, docker: true }, "execution-root"),

@@ -9,8 +9,8 @@ import {
   SANDBOX_MEMBER_SHELL,
   SandboxMembershipUnavailableError,
   sandboxMemberLaunch,
-} from "./darwin-sandbox-membership.js";
-import { darwinProcessTableReader } from "./darwin-process-table.js";
+} from "./darwinSandboxMembership.js";
+import { darwinProcessTableReader } from "./darwinProcessTable.js";
 
 const readDarwinProcessTable = darwinProcessTableReader(promisify(execFile));
 

@@ -25,8 +25,6 @@ const BOUNDARY_SUITES = [
   "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts",
   "packages/keiko-server/src/coding-runtime/opencodeNativeDelivery.real.test.ts",
   FUNCTIONAL_SUITE,
-  // #4878: a governed check step on the real kernel (C in the doc).
-  "packages/keiko-tools/src/exec.darwin-custody.test.ts",
 ];
 
 // The acceptance suite runs as the same account in the repository-relay job (A in the doc).
@@ -88,14 +86,12 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(run).toContain(
       'node scripts/check-vitest-report-ran.mjs "$HOME/boundary-report/boundary.json" --select "$selected"',
     );
-    // #4878: the journeys whose verification needs a governed check run here too; a Mac without a
-    // container runtime no longer refuses them, so none is left out by name.
     const pattern = new RegExp(proofSelection(run), "u");
     expect(pattern.test("suite > drives the managed OpenCode composition end to end with x")).toBe(
-      true,
+      false,
     );
     expect(pattern.test("suite > [functional-only] drives the staged real OpenCode artifact")).toBe(
-      true,
+      false,
     );
     expect(pattern.test("suite > keeps the person's clipboard out of a shell's reach")).toBe(true);
     expect(run).toContain('[ "$tests" -eq 0 ] && [ "$ran" -eq 0 ]');

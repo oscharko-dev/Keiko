@@ -41,12 +41,7 @@ import {
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
-import {
-  logCommandDescendantsSwept,
-  logCommandTermination,
-  processServerLogSink,
-} from "../process-log-sink.js";
-import type { DescendantSweep } from "@oscharko-dev/keiko-sandbox";
+import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 import { recordAssuredCopyCompleted, type AssuredCopyCounts } from "./assuredCopyEvidence.js";
 import type { AssuredPreFilterOutcome } from "./assuredPreFilter.js";
 import { copyWithoutLinks } from "./linkFreeCopy.js";
@@ -272,7 +267,6 @@ async function runSandboxed(
       },
     },
     {
-      onDescendantsSwept: assuredSweepEvidence,
       workspace: disposableWorkspace(root),
       policy: {
         ...DEFAULT_SANDBOX_POLICY,
@@ -290,12 +284,6 @@ async function runSandboxed(
     networkEnforced: result.attestation?.networkEnforced === true,
     filesystemEnforced: result.attestation?.filesystemEnforced === true,
   };
-}
-
-// #4878: a macOS step's proof that it left no process behind, on the same uncorrelated line as its
-// termination evidence above.
-function assuredSweepEvidence(sweep: DescendantSweep, durationMs: number): void {
-  logCommandDescendantsSwept(processServerLogSink(), UNKNOWN_CORRELATION_ID, sweep, durationMs);
 }
 
 async function proveAssuredIsolation(root: string, signal: AbortSignal): Promise<boolean> {
@@ -318,7 +306,6 @@ async function proveAssuredIsolation(root: string, signal: AbortSignal): Promise
         },
       },
       {
-        onDescendantsSwept: assuredSweepEvidence,
         workspace: disposableWorkspace(root),
         policy: {
           ...DEFAULT_SANDBOX_POLICY,

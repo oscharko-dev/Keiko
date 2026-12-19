@@ -45,11 +45,7 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
-import {
-  logCommandDescendantsSwept,
-  logCommandTermination,
-  processServerLogSink,
-} from "../process-log-sink.js";
+import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/mutex.js";
 
@@ -471,21 +467,6 @@ export interface ExecuteVerificationResult {
 // for direct unit coverage: forcing this seam through a REAL timeout/abort in a test would make the
 // assertion host-dependent — on a host with no enforcing sandbox backend the run denies BEFORE
 // spawning (see this file's own host-adaptive test) and onTerminated never fires at all.
-/** The descendant-sweep evidence of one verification run's macOS steps (#4878). */
-export function verificationSweepHandler(
-  activityLog: ServerLogSink,
-  correlationId: string | undefined,
-): NonNullable<VerificationDeps["onDescendantsSwept"]> {
-  return (sweep, durationMs): void => {
-    logCommandDescendantsSwept(
-      activityLog,
-      correlationId ?? UNKNOWN_CORRELATION_ID,
-      sweep,
-      durationMs,
-    );
-  };
-}
-
 export function verificationTerminationHandler(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
@@ -548,10 +529,6 @@ function verificationRuntimeTargetResolver(
           args.activityLog ?? processServerLogSink(),
           args.correlationId,
         ),
-        onDescendantsSwept: verificationSweepHandler(
-          args.activityLog ?? processServerLogSink(),
-          args.correlationId,
-        ),
       });
       workspaceAdmission(args, "runtime-target", "measured", target.runtimeIdentitySha256);
       return target;
@@ -560,107 +537,6 @@ function verificationRuntimeTargetResolver(
       throw error;
     }
   };
-}
-
-// What the private Windows step scope of one execution reads from its caller.
-type StepScopeArgs = Pick<
-  ExecuteVerificationArgs,
-  "correlationId" | "diagnostics" | "stepNodeCopy"
->;
-
-/** The caller-facing input of {@link withGovernedWindowsStep}. */
-export interface GovernedWindowsStepArgs extends StepScopeArgs {
-  readonly workspace: WorkspaceInfo;
-  readonly activityLog?: ServerLogSink | undefined;
-  /** Hermetic test seams: the platform and an isolation probe the caller already took. */
-  readonly platform?: NodeJS.Platform | undefined;
-  readonly isolation?: TimedNetworkIsolationProbe | undefined;
-}
-
-/** The Windows step backend one governed command runs under (ADR-0043 D20/D21, #4878). */
-export interface GovernedWindowsStep {
-  /** The supervisor (with this scope's private step Node.js) and the backends it plans with. */
-  readonly runDeps: {
-    readonly windowsStepSupervisor: WindowsStepSupervisor;
-    readonly sandboxAvailability?: BackendAvailability | undefined;
-  };
-  /** The private copy of the workspace the command runs in; the first call makes it. */
-  readonly workspace: () => WorkspaceInfo;
-}
-
-/**
- * #4878: the one Windows step scope every governed execution-root spawn outside the verifier passes
- * through, built from the verifier's own parts: the same probe, supervisor, private step Node.js,
- * private step copy and per-workspace exclusivity. Off Windows, and on a Windows host whose probe
- * did not select the step backend (a served container runtime, or none at all), `run` receives
- * `undefined` and the spawn plans exactly as before, so a host without any backend still refuses.
- */
-export async function withGovernedWindowsStep<T>(
-  args: GovernedWindowsStepArgs,
-  run: (step: GovernedWindowsStep | undefined) => Promise<T>,
-): Promise<T> {
-  if ((args.platform ?? currentPlatform()) !== "win32") return run(undefined);
-  return verificationWorkspaces.runExclusive(fileWriteKeys(args.workspace.root), async () => {
-    const timed =
-      args.isolation ??
-      (await timedNetworkIsolationProbe(args.workspace.root, args.diagnostics, args.correlationId));
-    const activityLog = args.activityLog ?? processServerLogSink();
-    const resolved = await stepForRun(args, timed, activityLog);
-    if (resolved?.supervisor === undefined) return run(undefined);
-    const stepNode = await privateStepNodeFor(args, resolved.supervisor);
-    try {
-      return await runInGovernedStepCopy(args, timed, stepNode, activityLog, run);
-    } finally {
-      await disposeStepNode(args, stepNode.node);
-    }
-  });
-}
-
-/** What a workflow verify stage's run receives from {@link workflowVerificationStepScope}. */
-export interface WorkflowVerificationStepScopeDeps {
-  readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
-  readonly sandboxAvailability?: BackendAvailability | undefined;
-  readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
-}
-
-/**
- * The step scope a governed workflow's verify stage runs its plan in (#4878): the same Windows step
- * scope as every other governed spawn, handed to keiko-workflows as a port.
- */
-export function workflowVerificationStepScope(
-  correlationId: string | undefined,
-): <T>(
-  workspace: WorkspaceInfo,
-  run: (scope: WorkflowVerificationStepScopeDeps | undefined) => Promise<T>,
-) => Promise<T> {
-  return (workspace, run) =>
-    withGovernedWindowsStep({ workspace, correlationId }, (step) =>
-      run(step === undefined ? undefined : { ...step.runDeps, stepWorkspace: step.workspace }),
-    );
-}
-
-async function runInGovernedStepCopy<T>(
-  args: GovernedWindowsStepArgs,
-  timed: TimedNetworkIsolationProbe,
-  stepNode: PrivateSupervisor,
-  activityLog: ServerLogSink,
-  run: (step: GovernedWindowsStep | undefined) => Promise<T>,
-): Promise<T> {
-  const supervisor = stepNode.supervisor;
-  if (supervisor === undefined) return run(undefined);
-  const { sandboxAvailability } = windowsStepRunDeps(timed.probe, supervisor, timed.installed);
-  const copy = privateStepWorkspace(args.workspace, activityLog, args.correlationId);
-  try {
-    return await run({
-      runDeps: {
-        windowsStepSupervisor: supervisor,
-        ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
-      },
-      workspace: copy.workspace,
-    });
-  } finally {
-    await copy.dispose();
-  }
 }
 
 // Probe, then run the plan under enforced, fail-closed egress isolation. Behavior is identical to the
@@ -683,7 +559,7 @@ export async function executeVerificationEnforced(
 // private copy of the workspace that the run removes when it ends. The supervisor is the one the
 // probe planned with (#4491); a probe handed in without one has the run resolve it once.
 async function stepForRun(
-  args: StepScopeArgs,
+  args: ExecuteVerificationArgs,
   timed: TimedNetworkIsolationProbe,
   activityLog: ServerLogSink,
 ): Promise<ResolvedWindowsStep | undefined> {
@@ -717,7 +593,7 @@ async function executeExclusiveVerification(
 
 // A copy that cannot be removed is reported and never replaces the run's own result or error.
 async function disposeStepNode(
-  args: StepScopeArgs,
+  args: ExecuteVerificationArgs,
   node: PrivateStepNode | undefined,
 ): Promise<void> {
   try {
@@ -777,7 +653,7 @@ interface PrivateSupervisor {
 // diagnostic: it never continues on an unpinned Node.js. Without an offered step Node.js nothing
 // changes.
 async function privateStepNodeFor(
-  args: StepScopeArgs,
+  args: ExecuteVerificationArgs,
   supervisor: WindowsStepSupervisor | undefined,
 ): Promise<PrivateSupervisor> {
   const installed = supervisor?.stepNode;
@@ -790,7 +666,7 @@ async function privateStepNodeFor(
   return { supervisor: { ...supervisor, stepNode: node.stepNode }, node };
 }
 
-function reportStepNodeCopy(args: StepScopeArgs, node: RefusedStepNode): void {
+function reportStepNodeCopy(args: ExecuteVerificationArgs, node: RefusedStepNode): void {
   emitServerDiagnostic(
     args.diagnostics,
     serverDiagnosticFromError({
@@ -868,8 +744,6 @@ function verificationDeps(
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's
     // timeout/abort leaves its verified Windows tree-kill disposition in the log.
     onTerminated: verificationTerminationHandler(activityLog, args.correlationId),
-    // #4878: every macOS step's proof that it left no process behind.
-    onDescendantsSwept: verificationSweepHandler(activityLog, args.correlationId),
     securityLogSink: activityLog,
     onTargetedProjectFailure: targetedProjectFailureHandler(args),
     onDependencyBootstrapFailure: verificationDependencyFailureHandler(

@@ -114,9 +114,6 @@ export interface VerificationDeps {
   // keiko-tools exec.ts): wired once by the composing server so a timed-out or aborted step's
   // Windows tree-kill disposition is reconstructable (PR #3354 review, comment 3887021650).
   readonly onTerminated?: ((evidence: CommandTerminationEvidence) => void) | undefined;
-  // #4878: receives each macOS step's descendant sweep, so the server records that every process
-  // the step started was proven ended (RunCommandDeps deps-level seam, keiko-tools exec.ts).
-  readonly onDescendantsSwept?: RunCommandDeps["onDescendantsSwept"];
   readonly onDependencyBootstrapFailure?: DependencyBootstrapDeps["onFailure"];
   // Original cause of a refused final targeted-project guard, before it becomes a failed report.
   // The server owns redacted diagnostics; this port carries neither routine output nor a body.
@@ -677,18 +674,11 @@ function buildRunDeps(
   };
 }
 
-// The host the step runs on: its sandbox availability, platform and Windows supervisor, when given,
-// and where its macOS descendant sweep is recorded (#4878).
+// The host the step runs on: its sandbox availability, platform and Windows supervisor, when given.
 function hostRunDeps(
   deps: VerificationDeps,
-): Pick<
-  RunCommandDeps,
-  "sandboxAvailability" | "platform" | "windowsStepSupervisor" | "onDescendantsSwept"
-> {
+): Pick<RunCommandDeps, "sandboxAvailability" | "platform" | "windowsStepSupervisor"> {
   return {
-    ...(deps.onDescendantsSwept === undefined
-      ? {}
-      : { onDescendantsSwept: deps.onDescendantsSwept }),
     ...(deps.sandboxAvailability === undefined
       ? {}
       : { sandboxAvailability: deps.sandboxAvailability }),

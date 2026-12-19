@@ -11,7 +11,6 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { WorkflowHandoffRequest } from "@oscharko-dev/keiko-contracts/workflow-handoff";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import type { VerificationStepScope } from "../verification/planned-verification.js";
 import type { PatchChangeKind, SpawnFn, WorkspaceWriter } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import type {
@@ -99,8 +98,6 @@ export interface BugInvestigationDeps {
   // fail-closed policy applies — it is never inferred from which other dependencies are injected.
   readonly verificationNetworkEnforcement?: NetworkEnforcementMode | undefined;
   readonly verificationEnforcedNetworkAvailable?: boolean | undefined;
-  // #4878: the host's step scope for the verify stage (see planned-verification.ts).
-  readonly verificationStepScope?: VerificationStepScope | undefined;
   // AbortSignal for cancellation.
   readonly signal?: AbortSignal | undefined;
   // Optional Governed Enterprise Memory Vault port (Issue #213). When provided, the workflow

@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 // process a run starts inherits the run's Seatbelt instance through fork and exec, however it later
 // detaches or changes its session, directory or environment, and the native profile admits
 // `signal` and `process-info*` only towards the process itself and its own instance
-// (`(target same-sandbox)`, seatbelt-execution-root.ts): another instance of the
+// (`(target same-sandbox)`, keiko-sandbox seatbelt-execution-root.ts): another instance of the
 // identical profile is refused. One member is therefore started beside the service and kept apart
 // from its work, on descriptor 3, in a process group of its own. It is a short Perl program
 // (`/usr/bin/perl`, part of macOS) that forks nothing, and it answers with three kernel calls:
@@ -23,7 +23,7 @@ import type { Duplex } from "node:stream";
 //   forked it (`p_puniqueid`): the run's root, which the launch script forks the member from.
 // The shell's `kill` uses the POSIX form, which includes the caller, which is why the member is not
 // a shell. Without Perl the member never announces itself, and the run's end stays unproven. How a
-// sweep turns the answers into a proof is darwin-descendant-sweep.ts's.
+// sweep turns the answers into a proof is darwinRuntimeDescendants.ts's.
 
 const MEMBER_SCRIPT = [
   '$SIG{$_} = "IGNORE" for qw(HUP INT TERM);',

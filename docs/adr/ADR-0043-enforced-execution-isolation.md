@@ -136,13 +136,6 @@ launch path, where a tampered one refuses the Coding run. A supervisor that cann
 `unreadable` outcome with a diagnostic, never an exception out of the probe. A Maven project (1.16) is also planned when no backend can enforce at all, so the run
 denies it as isolation unavailable instead of reporting a missing script.
 
-1.21 — #4878 adds D22 (2026-12-18): a macOS host without Docker or Podman runs governed
-execution-root steps (type check, tests, lint, build, the assured pre-filter and the command runner)
-under Seatbelt with the step's sandbox member, the attested descendant owner of the native coding
-runtime, and a step settles only once the member proves that no process of its sandbox instance
-remains. D9's macOS paragraph is amended accordingly. D20 is amended in the same change: on Windows
-the Coding run's check commands and the workflow verify stages take the verifier's own step scope.
-
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -304,10 +297,9 @@ later verified commit's clean-candidate fact false (PR #4095). Without one, the 
 `.keiko-sandbox-tmp` directory of the root is used; a per-run directory anywhere else fails closed
 before spawn.
 On macOS, assured execution-root runs select Docker/Podman with its existing private PID namespace
-and container lifetime when one is installed. Without one they run under Seatbelt with the step's
-sandbox member (D22, #4878); a host without that member's interpreter fails closed before spawn.
-Filesystem-scoped Seatbelt alone cannot own a detached `setsid` descendant after the command exits,
-so Seatbelt qualifies for this selection only together with the member. Network-only native Seatbelt and gateway routes retain their existing qualified
+and container lifetime; without one, admission fails closed before spawn. Filesystem-scoped Seatbelt
+cannot own a detached `setsid` descendant after the command exits, so it no longer qualifies for
+this selection. Network-only native Seatbelt and gateway routes retain their existing qualified
 contracts. The direct macOS containment profile denies reads and writes outside the canonical
 accepted root, except
 readonly OS/runtime paths, narrowly selected toolchain libraries, and ancestor directory metadata.
@@ -322,9 +314,9 @@ API: sysctl process-table and argument queries are outside that qualified proof.
 individual file, network, signal and process-info restrictions only, not full process isolation
 or command lifetime. The actual isolated regression returned
 `exitCode:0` while a detached owned child could still write after settlement. Signaling the original
-process group cannot contain a child that has left it. Native macOS assured execution qualifies
+process group cannot contain a child that has left it. Native macOS assured execution may qualify
 again only with the existing attested descendant owner wired through the command lifecycle, with
-actual zero-live settlement proof; D22 wires it (#4878).
+actual zero-live settlement proof; that integration remains follow-up work in #3899/#3901.
 
 `network:"none"` denies host and external network access. The direct Seatbelt profile also denies
 its own loopback, whereas the container has a private loopback namespace. An explicitly selected
@@ -1328,25 +1320,8 @@ boundary (D9). On Windows the verifier selects it in this order:
   (`phase`, `refusalCode`) on the step's correlation. A drive-absolute `PATH` entry that no granted
   folder names lexically, such as Scoop's `current` junction, is named through its real folder's
   drive letter; the grants do not change, and relative entries and shares are never resolved.
-- **Scope.** This decides repository verification and, since #4878, the governed check commands
-  below. It does not decide the Windows tool profile or the runtime confinement of D11 and D18, and
-  D13 still holds.
-- **Governed commands and workflow checks (#4878, 2026-12-18).** On Windows without a container runtime the verifier already ran its
-  steps in the D21 step backend, but the governed command runner (a Coding run's package-script
-  command) and the workflow verify stages never received the step supervisor and were refused.
-  keiko-server `withGovernedWindowsStep` (verificationExecution.ts) is now the one Windows step
-  scope: the verifier's probe, supervisor, private step Node.js, private step copy and
-  per-workspace exclusivity. The command runner runs its task in that copy and, at every spawn,
-  requires the copy's manifest to be the bytes the real root's script trust stands on; the workflow
-  verify stages receive the scope as the `verificationStepScope` port of keiko-workflows. A host
-  whose probe selects a served container runtime, or no backend at all, is unchanged. `keiko verify`
-  (the CLI on the person's own folder) and the editor's assured pre-filter still have no supervisor
-  there: their steps are denied and the run fails with the D9/D20 reason, never reported as passed or
-  skipped. The `windows-governed-checks` lane proves the verifier and the command on a hosted
-  Windows runner whose Docker is stopped and taken off PATH, and fails on any skipped test.
-  A check task's file changes stay in the private copy and are not kept, as for every governed
-  check; a `run` task (a server, a watcher, a generator) keeps its closed refusal, because it would
-  lose its effects and hold the workspace's check scope for its whole life.
+- **Scope.** This decides repository verification only. It does not decide the Windows tool profile
+  or the runtime confinement of D11 and D18, and D13 still holds.
 - **Open.** The container-backed loop from a Windows checkout, with dependencies installed for the
   container's target, is not yet qualified (#4068 W8).
 
@@ -1593,43 +1568,3 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     pinned from the launch response (`nativeRuntimeProcessBackend.windows-grants.test.ts`) and the
     sweep itself by `gateway_profiles.test.c` on the Windows job.
 - **Scope.** D13 still holds.
-
-## Addendum — macOS governed checks without a container runtime (2026-12-18)
-
-### D22 — A Seatbelt execution-root step settles only once its sandbox member proves its end
-
-- **Problem.** On a Mac without Docker or Podman every governed execution-root step (the verifier's
-  type check, tests, lint and build, the assured pre-filter, the governed command runner) was
-  refused as isolation unavailable, because D9 had withdrawn Seatbelt from that selection until the
-  attested descendant owner of #3899/#3901 was wired through the command lifecycle. That owner has
-  been proven for the native coding runtime since #4521 (ADR-0163 D9); it was never connected to the
-  command boundary, so a typical customer Mac skipped every check (#4878).
-- **Selection.** `selectEnforcingBackend` keeps Linux bubblewrap, then Docker, then Podman. On
-  `darwin` it then selects `seatbelt` for an execution-root run only when the probe reports
-  `seatbeltDescendantOwner` (`/usr/bin/perl`, the OS's own interpreter, is executable). A host that
-  has a container runtime keeps its container path unchanged; no other platform selects Seatbelt for
-  an execution-root run.
-- **Launch.** The execution-root Seatbelt profile is unchanged. The wrapped command starts the step
-  through `/bin/sh` with its sandbox member beside it on descriptor 3, in the same sandbox instance
-  and in a process group of its own (keiko-sandbox `darwin-sandbox-membership.ts`); the step's
-  command keeps its own PID, streams and process group, and descriptor 3 is closed before it runs.
-- **Settlement.** keiko-tools `runCommand` (the one spawn boundary, D2) holds descriptor 3. Once the
-  step's command has exited, the sweep of keiko-sandbox `darwin-descendant-sweep.ts` (moved there
-  from keiko-server so both owners share one proof) ends every process of the instance through the
-  member and proves from kernel facts that none remains. Only then does the step settle with its own
-  result. A sweep that proves nothing (`survivors`, `unproven`, `listing-failed`,
-  `membership-unavailable`) fails the step closed with `CommandDescendantsUnprovenError` and lets go
-  of the streams a survivor may still hold; it never counts as a finished or passed check.
-  Timeouts and cancellation signal the command's process group as before; the sweep then ends what
-  left it.
-- **Evidence.** Each sweep is recorded as `coding-runtime.descendants.swept` under the step's
-  correlation id, by the verifier, the runtime-target probe, the assured pre-filter and the command
-  runner (`onDescendantsSwept` on `RunCommandDeps`).
-- **Proofs.** `exec.darwin-custody.test.ts` pins selection, launch, settlement and the fail-closed
-  outcomes with a scripted member, and on the real macOS kernel ends a detached descendant before
-  the step settles against an unconfined positive control. The macOS native-boundary lane runs the
-  functional Coding Workbench journeys whose verification must pass on a runner without a container
-  runtime; before D22 they were excluded there because that runner refused every check.
-- **Scope.** D9's file, network, signal and process-info restrictions are unchanged. On Windows
-  the same class is closed by D20's governed-command amendment (#4878).
-

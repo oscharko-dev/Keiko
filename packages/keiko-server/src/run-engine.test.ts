@@ -613,8 +613,6 @@ describe("applyRun — verification egress probe threading", () => {
 
     expect(capturedDeps).toBeDefined();
     expect(typeof capturedDeps?.verificationEnforcedNetworkAvailable).toBe("boolean");
-    // #4878: the verify stage also receives the Windows step scope (one helper for both paths).
-    expect(typeof capturedDeps?.verificationStepScope).toBe("function");
   });
 
   it("threads the replayed run's own runId into a probe failure during apply", async () => {

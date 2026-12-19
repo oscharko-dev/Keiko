@@ -61,7 +61,6 @@ import { QueueEventSink } from "./sink.js";
 import {
   executeVerificationEnforced,
   probeNetworkIsolation,
-  workflowVerificationStepScope,
 } from "./editor/verificationExecution.js";
 import type { ExecuteVerificationResult } from "./editor/verificationExecution.js";
 import type { AppliableSnapshot, RunRegistry, RunStatus } from "./runs.js";
@@ -336,22 +335,6 @@ export function probeNetworkIsolationSafely(cwd: string, runId?: string): boolea
   }
 }
 
-// What a workflow's verify stage receives on both paths that reach it (the initial dispatch and the
-// replayed apply): the probe's answer and, since #4878, the Windows step scope every governed check
-// runs in on a host without a container runtime.
-function workflowVerificationDeps(
-  root: string,
-  runId: string | undefined,
-): {
-  readonly verificationEnforcedNetworkAvailable: boolean;
-  readonly verificationStepScope: ReturnType<typeof workflowVerificationStepScope>;
-} {
-  return {
-    verificationEnforcedNetworkAvailable: probeNetworkIsolationSafely(root, runId),
-    verificationStepScope: workflowVerificationStepScope(runId),
-  };
-}
-
 // Starts the underlying run for a workflow request: an AbortController drives cancellation (the
 // workflow honours deps.signal), and the BFF-owned runId is injected as the workflow idSource so the
 // streamed events carry the same runId the registry/SSE key on.
@@ -385,10 +368,14 @@ function dispatchWorkflow(ctx: EngineContext, sink: QueueEventSink, runId: strin
   // Probe THIS host for an enforcing egress backend and hand the answer to the verify stage, the
   // same probe-then-enforce composition the editor verification path uses (ADR-0043 D8). Threads
   // this dispatch's own runId (ADR-0173 D5 / g12) into a probe-failure diagnostic.
+  const verificationEnforcedNetworkAvailable = probeNetworkIsolationSafely(
+    workspaceRoot(ctx.request),
+    runId,
+  );
   const commonDeps = {
     model: ports.model,
     ...(ports.spawn === undefined ? {} : { spawn: ports.spawn }),
-    ...workflowVerificationDeps(workspaceRoot(ctx.request), runId),
+    verificationEnforcedNetworkAvailable,
     sink,
     signal: controller.signal,
     idSource: (): string => runId,
@@ -827,7 +814,7 @@ export async function applyRun(
     // Apply replays an accepted snapshot through the same verify stage the initial dispatch used
     // (dispatchWorkflow above); without this, a governed apply's network:"none" steps see no probe
     // result and are denied even on hosts an enforcing backend IS available on (ADR-0043 D8).
-    ...workflowVerificationDeps(root, runId),
+    verificationEnforcedNetworkAvailable: probeNetworkIsolationSafely(root, runId),
     ...(snapshot.governedHandoff === undefined
       ? {}
       : { workflowHandoff: snapshot.governedHandoff }),

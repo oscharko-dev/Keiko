@@ -90,12 +90,6 @@ export {
   type WindowsTreeKillDisposition,
   type WindowsTreeKillResult,
 } from "./exec.js";
-// #4878: a macOS execution-root step settles only once its descendants are proven ended.
-export {
-  CommandDescendantsUnprovenError,
-  type DarwinStepDescendantPorts,
-  type DescendantSweepEvidence,
-} from "./darwin-step-custody.js";
 
 // ─── Hardened Windows cmd.exe shell invocation (issue #3350, Node CVE-2024-27980) ──
 // Pure decision logic — same category as isCommandAllowed/buildSandboxEnv above — so it lives on

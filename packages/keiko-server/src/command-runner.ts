@@ -57,23 +57,13 @@ import {
   type WorkspaceRootIdentity,
 } from "./workspace-root-identity.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
-import {
-  logCommandDescendantsSwept,
-  logCommandTermination,
-  processServerLogSink,
-} from "./process-log-sink.js";
+import { logCommandTermination, processServerLogSink } from "./process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { WorkspaceRootAccess } from "./task-workspace/workspace-root-access.js";
 // ONE definition of "may this worktree run its repository's scripts" (ADR-0147 D3). The verification
 // runner owns it; this runner asks it rather than restating the rule, so the two governed
 // script-spawn boundaries can never drift apart (PR #3381 review P1).
 import { decideScriptTrust } from "./editor/verificationRunner.js";
-import {
-  withGovernedWindowsStep,
-  type GovernedWindowsStep,
-  type GovernedWindowsStepArgs,
-} from "./editor/verificationExecution.js";
-import type { DescendantSweep } from "@oscharko-dev/keiko-sandbox";
 import { resolveTrustBasisFact, trustBasisFactsMatch } from "./workspace-script-trust.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
@@ -141,8 +131,6 @@ export interface CommandRunnerManagerOptions {
   // buffered sink to assert on the emitted line.
   readonly activityLog?: ServerLogSink | undefined;
   readonly runDeps?: Partial<RunCommandDeps> | undefined;
-  // #4878: the Windows step scope of one task run; tests inject a fake scope.
-  readonly windowsStep?: typeof withGovernedWindowsStep | undefined;
   readonly isWorkspaceTrustedForPackageScripts?: CommandRunnerWorkspaceTrustDecider | undefined;
   // ADR-0147 D3 — the managed worktree root's own explicit human grant; see the verification
   // runner's option of the same name. Defaults fail closed.
@@ -375,9 +363,6 @@ interface CommandSpawnContext {
   readonly input: CommandRunInput;
   readonly rootIdentity: WorkspaceRootIdentity;
   readonly signal: AbortSignal;
-  // #4878: on the Windows step backend the task runs in a private copy of the workspace; the copy's
-  // manifest must be the bytes the real root's script trust stands on at every spawn.
-  readonly stepCopy?: WorkspaceInfo | undefined;
 }
 
 interface CommandScriptTrustFacts {
@@ -396,31 +381,6 @@ function scriptTrustFacts(
         ? resolveTrustBasisFact(repositoryFs, access.repositoryRoot)
         : undefined,
   };
-}
-
-function withoutWindowsStep<T>(
-  _args: GovernedWindowsStepArgs,
-  run: (step: GovernedWindowsStep | undefined) => Promise<T>,
-): Promise<T> {
-  return run(undefined);
-}
-
-// #4878: the Windows step scope a task run passes through; tests inject a fake one.
-function windowsStepScopeOf(opts: CommandRunnerManagerOptions): typeof withGovernedWindowsStep {
-  return opts.windowsStep ?? withGovernedWindowsStep;
-}
-
-// The step copy carries the manifest bytes the real root's script trust stands on; an unreadable
-// manifest on either side never matches.
-function stepCopyMatchesBasis(
-  stepCopy: WorkspaceInfo | undefined,
-  basis: CommandScriptTrustFacts,
-): boolean {
-  if (stepCopy === undefined) return true;
-  return trustBasisFactsMatch(
-    resolveTrustBasisFact(nodeWorkspaceFs, stepCopy.root),
-    basis.workspace,
-  );
 }
 
 function sameScriptTrustFacts(
@@ -462,7 +422,6 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   private readonly activityLog: ServerLogSink;
   private readonly admission: CodingRunnerAdmission;
   private readonly runDeps: Partial<RunCommandDeps>;
-  private readonly windowsStep: typeof withGovernedWindowsStep;
   private readonly isWorkspaceTrustedForPackageScripts: CommandRunnerWorkspaceTrustDecider;
   private readonly worktreeHumanGrant: (canonicalRoot: string) => boolean;
   private readonly runAdmittedManifest: (canonicalRoot: string) => boolean;
@@ -487,7 +446,6 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
       activityLog: this.activityLog,
     });
     this.runDeps = opts.runDeps ?? {};
-    this.windowsStep = windowsStepScopeOf(opts);
     this.isWorkspaceTrustedForPackageScripts =
       opts.isWorkspaceTrustedForPackageScripts ?? ((): boolean => false);
     this.worktreeHumanGrant = opts.isWorktreeTrustedByHumanGrant ?? ((): boolean => false);
@@ -682,32 +640,6 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     };
   }
 
-  // #4878: on Windows without a container runtime only check tasks (tests, builds) run in the step
-  // backend. Their file changes stay in the private copy and are not kept, as for every governed
-  // check; a `run` task (a server, a watcher, a generator) would lose its effects and hold the
-  // workspace's check scope for its whole life, so it keeps its closed refusal.
-  private windowsStepFor(task: CommandTask): typeof withGovernedWindowsStep {
-    return task.kind === "run" ? withoutWindowsStep : this.windowsStep;
-  }
-
-  // The task's spawn deps: on the Windows step backend (#4878) the private copy is the workspace the
-  // task runs in, its fs is the copy's own, and the step supervisor plans the spawn.
-  private stepRunDeps(
-    context: CommandSpawnContext,
-    step: GovernedWindowsStep | undefined,
-    correlationId: string,
-  ): RunCommandDeps {
-    const swept = {
-      onDescendantsSwept: (sweep: DescendantSweep, durationMs: number): void => {
-        logCommandDescendantsSwept(this.activityLog, correlationId, sweep, durationMs);
-      },
-    };
-    if (step === undefined) return { ...this.buildRunDeps(context), ...swept };
-    const stepCopy = step.workspace();
-    const { fs: _realRootFs, ...deps } = this.buildRunDeps({ ...context, stepCopy });
-    return { ...deps, ...step.runDeps, workspace: stepCopy, ...swept };
-  }
-
   private assertSpawnAdmission(context: CommandSpawnContext): void {
     const current = this.assertBoundRoot(context);
     const basis = scriptTrustFacts(current.access, this.fs());
@@ -734,9 +666,6 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     // No further caller or root-resolution callback follows this materialization. Producer-owned
     // manifest facts catch rewrites inside even an allowed callback without a recheck loop.
     if (!sameScriptTrustFacts(basis, scriptTrustFacts(current.access, this.fs()))) {
-      throw new CommandSpawnAdmissionError("script-trust-revoked");
-    }
-    if (!stepCopyMatchesBasis(context.stepCopy, basis)) {
       throw new CommandSpawnAdmissionError("script-trust-revoked");
     }
     this.assertRootIdentity(context.rootIdentity, current.access.canonicalRoot);
@@ -828,33 +757,28 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     startedAt: number,
     rootIdentity: WorkspaceRootIdentity,
   ): Promise<CommandTaskRunResult> {
-    const context = { resolved, input, rootIdentity, signal: entry.controller.signal };
+    const deps = this.buildRunDeps({
+      resolved,
+      input,
+      rootIdentity,
+      signal: entry.controller.signal,
+    });
     const timeoutMs = clampTimeout(input.timeoutMs, this.policy.defaultTimeoutMs);
     const { correlationId } = entry;
     let outcome: SettledOutcome;
     try {
-      const result = await this.windowsStepFor(task)(
+      const result = await runCommand(
         {
-          workspace: resolved.workspace,
-          correlationId,
-          activityLog: this.activityLog,
-          diagnostics: this.diagnostics,
-          platform: this.runDeps.platform,
+          command: task.executable,
+          args: task.args,
+          cwd: undefined,
+          timeoutMs,
+          signal: entry.controller.signal,
+          onTerminated: (evidence): void => {
+            logCommandTermination(this.activityLog, correlationId, evidence);
+          },
         },
-        (step) =>
-          runCommand(
-            {
-              command: task.executable,
-              args: task.args,
-              cwd: undefined,
-              timeoutMs,
-              signal: entry.controller.signal,
-              onTerminated: (evidence): void => {
-                logCommandTermination(this.activityLog, correlationId, evidence);
-              },
-            },
-            this.stepRunDeps(context, step, correlationId),
-          ),
+        deps,
       );
       outcome = outcomeFromResult(result);
     } catch (error) {

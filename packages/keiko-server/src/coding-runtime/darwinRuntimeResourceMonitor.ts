@@ -9,10 +9,8 @@ import {
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import { RUNTIME_CONFINEMENT_FAILED_OPERATION } from "./codingRuntimeActivityOperations.js";
-import type {
-  DarwinProcessIdsReader,
-  ResourceSamplingSandboxMembership,
-} from "@oscharko-dev/keiko-sandbox";
+import type { DarwinProcessIdsReader } from "./darwinProcessTable.js";
+import type { ResourceSamplingSandboxMembership } from "./darwinSandboxMembership.js";
 import type { NativeRuntimeResourceLimitReason } from "./runtimeProcessSupervisor.js";
 
 const SAMPLE_INTERVAL_MS = 1_000;
