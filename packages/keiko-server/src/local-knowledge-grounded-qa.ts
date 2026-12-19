@@ -119,7 +119,7 @@ import {
   currentRedactionSecrets,
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
-import { centralEmbeddingModel } from "./local-knowledge-handlers.js";
+import { activeCentralEmbeddingModel } from "./local-knowledge-handlers.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
@@ -344,10 +344,13 @@ function embeddingRequestForProvider(
 
 // Every Knowledge Pod retrieval path binds the ONE central embedding model (#4821); a pod indexed
 // with another model is refused instead of being queried in its own vector space.
-export function centralEmbeddingModelOption(deps: UiHandlerDeps): {
+export function centralEmbeddingModelOption(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+): {
   readonly centralEmbeddingModel?: CentralEmbeddingModel;
 } {
-  const central = centralEmbeddingModel(currentGatewayConfig(deps));
+  const central = activeCentralEmbeddingModel(currentGatewayConfig(deps), store);
   return central === undefined ? {} : { centralEmbeddingModel: central };
 }
 
@@ -3190,7 +3193,7 @@ function scopedRetrievalDependencies(
     ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
     queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
     vectorIndex: env.vectorIndex,
-    ...centralEmbeddingModelOption(deps),
+    ...centralEmbeddingModelOption(deps, env.store),
   };
 }
 

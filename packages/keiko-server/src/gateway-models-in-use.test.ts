@@ -37,6 +37,7 @@ import {
 } from "./gateway-readiness.js";
 import {
   configuredEmbeddingProviders,
+  openStoreForDeps,
   resolveNewCapsuleEmbeddingIdentity,
   selectEmbeddingModelId,
 } from "./local-knowledge-handlers.js";
@@ -94,9 +95,14 @@ function config(
     readonly litellm?: boolean;
     /** Chat models that claim tool calling without a proof: the Workbench has to prove them. */
     readonly toolCapable?: boolean;
+    /** The one central embedding model (#4821); unnamed, the first embedding model is central. */
+    readonly centralEmbedding?: string;
   } = {},
 ): GatewayConfig {
   return parseGatewayConfig({
+    ...(options.centralEmbedding === undefined
+      ? {}
+      : { retrieval: { embeddingModelId: options.centralEmbedding } }),
     providers: [CHAT_A, CHAT_B, CHAT_C, EMBEDDING_A, EMBEDDING_B].map((modelId) => ({
       modelId,
       baseUrl: ENDPOINT,
@@ -1047,31 +1053,49 @@ it("reads the Workbench profile of a restored selection passively, and of an exp
   expect(gateway.requestsFor(CHAT_C)).toBe(0);
 });
 
-// #4821 (owner decision 2026-12-17): one central embedding model, never a per-pod fallback. The
-// binding proves the central alias itself and refuses when it cannot embed; another alias is never
-// requested in its place.
-it("binds a Knowledge Pod only to the central embedding model, proving it at binding and never falling back", async () => {
+async function bindNewPodEmbedding(
+  deps: UiHandlerDeps,
+): ReturnType<typeof resolveNewCapsuleEmbeddingIdentity> {
+  const env = openStoreForDeps(deps);
+  try {
+    return await resolveNewCapsuleEmbeddingIdentity(deps, env.store);
+  } finally {
+    env.close();
+  }
+}
+
+it("binds a Knowledge Pod only to the central embedding model, proves it at binding, and never binds one that cannot embed", async () => {
   const gateway = gatewayDouble();
+  gateway.rejectEmbedding.add(EMBEDDING_A);
   const deps = composition();
   deps.gatewayConfig?.set(config(), true, "corr-embedding-first-use");
   await vi.waitFor(() => {
     expect(gateway.requestsFor(EMBEDDING_A)).toBeGreaterThan(0);
   });
   await settle();
-  const beforeBinding = gateway.requestsFor(EMBEDDING_A);
-  const bound = await resolveNewCapsuleEmbeddingIdentity(deps);
-  expect(bound.ok, JSON.stringify(bound)).toBe(true);
-  if (bound.ok) expect(bound.identity.modelId).toBe(EMBEDDING_A);
-  // Every binding preflights the alias it binds: the proof is the binding's own, never inherited.
-  expect(gateway.requestsFor(EMBEDDING_A)).toBeGreaterThan(beforeBinding);
-  // A central alias that cannot embed is refused, and no other alias is bound instead.
-  gateway.rejectEmbedding.add(EMBEDDING_A);
-  const another = composition();
-  another.gatewayConfig?.set(config(), true, "corr-embedding-refused");
-  await settle(150);
-  const refused = await resolveNewCapsuleEmbeddingIdentity(another);
-  expect(refused.ok).toBe(false);
+  // Startup probed the embedding in use only; the other alias is listed, never probed.
   expect(gateway.requestsFor(EMBEDDING_B)).toBe(0);
+  // The central model cannot embed: the binding is refused, and the other configured alias is never
+  // bound in its place, nor even asked (#4821: one central model for every pod).
+  const refusedCentral = await bindNewPodEmbedding(deps);
+  expect(refusedCentral.ok).toBe(false);
+  expect(gateway.requestsFor(EMBEDDING_B)).toBe(0);
+  // Naming the healthy alias as the central model binds it, with the binding's own preflight.
+  const central = composition();
+  central.gatewayConfig?.set(config({ centralEmbedding: EMBEDDING_B }), true, "corr-central");
+  await settle(150);
+  const before = gateway.requestsFor(EMBEDDING_B);
+  const bound = await bindNewPodEmbedding(central);
+  expect(bound.ok).toBe(true);
+  if (bound.ok) expect(bound.identity.modelId).toBe(EMBEDDING_B);
+  expect(gateway.requestsFor(EMBEDDING_B)).toBeGreaterThan(before);
+  // A central alias that cannot embed is refused, never bound.
+  gateway.rejectEmbedding.add(EMBEDDING_B);
+  const another = composition();
+  another.gatewayConfig?.set(config({ centralEmbedding: EMBEDDING_B }), true, "corr-refused");
+  await settle(150);
+  const refused = await bindNewPodEmbedding(another);
+  expect(refused.ok).toBe(false);
 });
 
 it("opens the Workbench after a default without a verdict without a single request to a model nobody picked", async () => {

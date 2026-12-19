@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · skills
+Source index · 6d0c959fa · skills
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/skills/JiraStarterTemplates.tsx

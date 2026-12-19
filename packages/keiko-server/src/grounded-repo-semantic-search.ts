@@ -34,6 +34,7 @@ import {
   type OpenAIEmbeddingSuccess,
   type OpenAIEmbeddingOutcome,
   type GatewaySpendReservation,
+  type ModelProviderConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
   type SemanticSearchInput,
@@ -52,6 +53,8 @@ import { isValidScopePath } from "@oscharko-dev/keiko-contracts/connected-contex
 import { raceAbortDeadline } from "./abort-race.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import {
+  activeCentralEmbeddingModel,
+  activeCentralEmbeddingProvider,
   centralEmbeddingModel,
   configuredEmbeddingProviders,
   localKnowledgeEmbeddingAdapterForProvider,
@@ -561,7 +564,7 @@ async function freshPodDocuments(
   let unavailableFileCount = 0;
   for (const document of documents) {
     if (semanticOperationStopped(ctx)) break;
-    const state = await podDocumentFreshness(ctx, pod, document);
+    const state = await podDocumentFreshness(ctx, pod, document); // NOSONAR typescript:S9382 -- the stop check runs before every read
     if (state === "fresh") fresh.push(document);
     else if (state === "stale") stale.push(document);
     else if (state === "unavailable") unavailableFileCount += 1;
@@ -1112,7 +1115,7 @@ async function refreshedSemanticHits(
     if (query === undefined) return [];
     for (const document of stale.slice(0, limit)) {
       if (refreshStopped(ctx, prepared.signal, deadlineAtMs)) break;
-      const hit = await refreshedDocumentHit(ctx, prepared, document, query, deadlineAtMs);
+      const hit = await refreshedDocumentHit(ctx, prepared, document, query, deadlineAtMs); // NOSONAR typescript:S9382 -- the deadline and stop check run before every request
       if (hit !== undefined) hits.push(hit);
     }
   } catch {
@@ -1209,13 +1212,40 @@ function refreshedTextRedactor(
   return (text) => String(redactor(text));
 }
 
+// A repository pod is a Knowledge Pod: it answers with the store's active central model (#4821).
+function repoSemanticEmbeddingModel(
+  config: ReturnType<typeof currentGatewayConfig>,
+  options: ConfiguredRepoSemanticSearchOptions,
+): {
+  readonly provider: ModelProviderConfig | undefined;
+  readonly central: CentralEmbeddingModel | undefined;
+} {
+  const podStore: KnowledgeStore | undefined = options.repositoryPod?.store;
+  if (podStore === undefined) {
+    return {
+      provider: configuredEmbeddingProviders(config)[0],
+      central: centralEmbeddingModel(config),
+    };
+  }
+  if (!podStore._internal.db.isOpen) {
+    // A closed pod store is an unavailable pod, exactly as resolveRepositoryPod reports it. Any
+    // other store failure propagates to the lease's own recorded failure path.
+    observePodDegradation(options, "pod-unavailable");
+    return { provider: undefined, central: undefined };
+  }
+  return {
+    provider: activeCentralEmbeddingProvider(config, podStore),
+    central: activeCentralEmbeddingModel(config, podStore),
+  };
+}
+
 export function configuredRepoSemanticSearchProviderFor(
   deps: UiHandlerDeps,
   signal: AbortSignal | undefined,
   options: ConfiguredRepoSemanticSearchOptions = {},
 ): SemanticSearchProvider | undefined {
   const config = currentGatewayConfig(deps);
-  const provider = configuredEmbeddingProviders(config)[0];
+  const { provider, central } = repoSemanticEmbeddingModel(config, options);
   if (provider === undefined) {
     return undefined;
   }
@@ -1242,7 +1272,7 @@ export function configuredRepoSemanticSearchProviderFor(
       Math.min(MAX_SEMANTIC_CANDIDATES, options.maxCandidates ?? MAX_SEMANTIC_CANDIDATES),
     ),
     localKnowledgeEmbeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
-    centralEmbeddingModel: centralEmbeddingModel(config),
+    centralEmbeddingModel: central,
     reserveRefreshSpend: refreshSpendReserver(
       deps,
       config,

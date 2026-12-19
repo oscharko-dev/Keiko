@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · pods
+Source index · 6d0c959fa · pods
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/connector-windows-context.tsx
@@ -146,17 +146,45 @@ components CapsuleDetailPage
 
 packages/keiko-ui/src/app/local-knowledge/connector-graph.tsx
 components AlertBanner CreateCapsuleDialog DisconnectConfirmDialog DeleteCapsuleSetConfirmDialog EmbeddingGuidanceBadge EmbeddingGuidanceDescription ManualRefreshPanel SetCountsList IndexOrCancelBtn CapsuleRowActions CapsuleRow EmptyState CapsuleSection CapsuleSetRow CapsuleSetSection GraphPageHeader ConnectorGraph
-218 style {NATIVE_DIALOG_STYLE}
-307 style {NATIVE_DIALOG_STYLE}
-364 style {NATIVE_DIALOG_STYLE}
-683 style {NATIVE_FIELDSET_RESET_STYLE}
-877 style display flexDirection gap listStyle padding margin
-887 style display
-988 style display color
-1042 style display flexDirection gap listStyle padding margin
-1052 style display
-1319 style {NATIVE_BLOCK_STYLE}
-1328 style flex minHeight overflowY
+219 style {NATIVE_DIALOG_STYLE}
+308 style {NATIVE_DIALOG_STYLE}
+365 style {NATIVE_DIALOG_STYLE}
+684 style {NATIVE_FIELDSET_RESET_STYLE}
+878 style display flexDirection gap listStyle padding margin
+888 style display
+989 style display color
+1043 style display flexDirection gap listStyle padding margin
+1053 style display
+1320 style {NATIVE_BLOCK_STYLE}
+1330 style flex minHeight overflowY
+
+packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.module.css
+4 local .cmpMigrationBanner  | border=1px solid var(--feedback-warning)
+16 local .cmpMigrationBanner[data-tone="danger"]
+21 local .cmpMigrationTitle
+27 local .cmpMigrationText
+33 local .cmpMigrationActions
+39 local .cmpMigrationPods
+48 local .cmpMigrationPod  | border-left=3px solid var(--border-subtle)
+58 local .cmpMigrationPod[data-tone="ok"]
+62 local .cmpMigrationPod[data-tone="warn"]
+66 local .cmpMigrationPod[data-tone="danger"]
+70 local .cmpMigrationPodName
+75 local .cmpMigrationPodState
+82 local .cmpMigrationDialog.cmpMigrationDialog  | width=min(640px, calc(100vw - 32px))
+86 local .cmpMigrationNote
+92 local .cmpMigrationPodChoices
+100 local .cmpMigrationChoice  | border=1px solid var(--border-subtle)
+110 local .cmpMigrationChoiceLegend
+117 local .cmpMigrationChoiceOption input, .cmpMigrationDelete input
+122 local .cmpMigrationChoiceOption  | min-height=24px
+132 local .cmpMigrationDelete  | border=1px solid var(--feedback-danger)
+143 local .cmpMigrationDeleteWarning, .cmpMigrationError
+151 local .cmpMigrationBanner, .cmpMigrationDelete, .cmpMigrationChoice, .cmpMigrationPod
+
+packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.tsx
+components ProgressList StopButton BannerActions MigrationBanner ConfirmStep ChoiceGroup PodChoiceList ChooseStep StartHint DeleteAcknowledgement StartButton DialogActions DialogError DialogFrame MigrationDialog EmbeddingMigrationPanel
+908 style {NATIVE_DIALOG_STYLE}
 
 packages/keiko-ui/src/app/local-knowledge/detail-help.tsx
 components Explainable

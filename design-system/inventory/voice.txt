@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · voice
+Source index · 6d0c959fa · voice
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/KeikoAvatarScene.module.css

@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · chat
+Source index · 6d0c959fa · chat
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.module.css

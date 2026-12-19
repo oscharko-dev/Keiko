@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · dialogs
+Source index · 6d0c959fa · dialogs
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/modals/CommandPalette.tsx

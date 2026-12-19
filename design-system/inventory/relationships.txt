@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · relationships
+Source index · 6d0c959fa · relationships
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipEdgeBadge.tsx

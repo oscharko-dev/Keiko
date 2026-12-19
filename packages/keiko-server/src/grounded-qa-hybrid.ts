@@ -835,7 +835,7 @@ function defaultConnectorRetrieve(
         embeddingAdapter,
         signal,
         vectorIndex,
-        ...centralEmbeddingModelOption(ctx.deps),
+        ...centralEmbeddingModelOption(ctx.deps, store),
         ...(ctx.correlationId !== undefined
           ? { logContext: { correlationId: ctx.correlationId } }
           : {}),

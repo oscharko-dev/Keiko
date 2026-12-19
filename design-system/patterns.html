@@ -780,6 +780,60 @@
           </div>
         </div>
       </section>
+      <section class="sec" id="embedding-model-change">
+        <div class="sec-head">
+          <div class="num">06 — EMBEDDING MODEL CHANGE</div>
+          <h2>Changing the embedding model</h2>
+          <p>
+            Every Knowledge Pod answers with one central embedding model. When the configured model
+            differs from the one the pods were indexed with, the Knowledge Pods hub shows a quiet,
+            neutral notice above the pod list: <span class="cls">EmbeddingMigrationPanel</span> in
+            <span class="cls">app/local-knowledge/</span>. It names both models and states the
+            consequence in words. While the old model is still configured, the pods indexed with it
+            keep answering. Once it is gone, they cannot answer until they are re-indexed.
+          </p>
+          <p>
+            The notice’s one action opens a dialog in two steps. The first step states one timeline:
+            until the change completes, pods indexed with the old model keep answering only if it
+            remains configured (a pod already left on another model stays unavailable); then
+            re-indexed pods answer with the new one, deleted pods are gone, and pods left as they
+            are stop answering until they are re-indexed. It also states how many pods and documents
+            the change affects. Cancel changes nothing. The second step asks, for all pods at once
+            or pod by pod, for one of three choices: re-index now, delete, or leave as is. Each
+            choice is a radio group with the pod's name and document count as its legend, in the
+            accent colour. A Back button returns to the first step. Start stays disabled until every
+            pod has a choice, and a caption under the choices says why: how many are still open, or
+            that the deletion still needs its confirmation; the disabled button is described by it.
+            A delete choice adds a neutral confirmation that names the pods, says they are deleted
+            as soon as the change starts and that stopping does not bring them back, and a checkbox
+            that must be ticked first. With a delete choice the start button names the number of
+            pods it deletes.
+          </p>
+          <p>
+            While the change runs, the notice lists every pod with its state in words: waiting,
+            re-indexing with passages done out of the total, ready, stopped, failed with the reason
+            and what to do next, or left as is. While a repair re-indexes only pods left behind,
+            every other pod reads already on the active model and keeps answering, in the neutral
+            tone. A coloured edge repeats that state but never carries it alone. A visually hidden
+            status line announces how many chosen pods are ready, or how many failed, without
+            reading every counter on each poll. Stopping leaves the old index in place. If its model
+            is no longer configured, the Pod stays unavailable until re-indexed. A caption says that
+            pods chosen for deletion are already deleted. A failed stop says so in an alert and
+            gives the button back. When the run settles, the pod list reloads.
+          </p>
+          <p>
+            No state is a dead end. A run that settles with a failed pod adds an error icon to the
+            notice, counts the failed pods, and offers Retry: the dialog opens at the second step
+            with every earlier choice preselected, and every pod chosen for re-index is re-indexed
+            again, so no stale work reaches the cutover. A pod left as it is in an earlier change
+            keeps the notice after the change completed: it names those pods and offers to re-index
+            or delete them, with only those two choices and only those pods in the dialog; the
+            server refuses a repair that would touch any other pod. A failed repair offers Retry the
+            same way. A status that cannot be read hides the notice and is reported as a diagnostic,
+            because each pod's own row still shows whether its index matches.
+          </p>
+        </div>
+      </section>
     </main>
 
     <script src="theme-control.js"></script>

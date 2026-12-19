@@ -568,6 +568,7 @@
     "ResponseFormat",
     "ResponseRedactionError",
     "RetentionPolicy",
+    "RetrievalModelsConfig",
     "RetrievalStrategy",
     "runAgent",
     "RunAllResult",

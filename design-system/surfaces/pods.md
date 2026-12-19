@@ -8,6 +8,7 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - Detail, rename and rebind
 - Sets and connector graph
 - Manual refresh and jobs
+- [Embedding model change and recovery](../patterns.html#embedding-model-change)
 
 ## Migration package 5
 
@@ -24,6 +25,8 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - [error.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule/error.tsx)
 - [page.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule/page.tsx)
 - [connector-graph.tsx](../../packages/keiko-ui/src/app/local-knowledge/connector-graph.tsx)
+- [embedding-migration-panel.module.css](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.module.css)
+- [embedding-migration-panel.tsx](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.tsx)
 - [detail-help.tsx](../../packages/keiko-ui/src/app/local-knowledge/detail-help.tsx)
 - [html-manual-pod-refresh.tsx](../../packages/keiko-ui/src/app/local-knowledge/html-manual-pod-refresh.tsx)
 - [manual-pod-job-progress.tsx](../../packages/keiko-ui/src/app/local-knowledge/manual-pod-job-progress.tsx)

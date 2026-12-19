@@ -28,6 +28,8 @@ import type {
   KnowledgePodModelUseOperation,
   KnowledgePodModelUsePolicy,
   ManualRefreshChangeSummary,
+  EmbeddingMigrationPodRequest,
+  EmbeddingMigrationStatusResponse,
 } from "@oscharko-dev/keiko-contracts";
 import {
   KNOWLEDGE_POD_MODEL_USE_OPERATIONS,
@@ -761,5 +763,39 @@ export async function resumeCapsuleLargeDocuments(
   return fetchJson<CapsuleActionResponse>(
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
     { method: "POST", body: JSON.stringify(request) },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// /api/local-knowledge/embedding-migration (#4821)
+// Changing the ONE central embedding model: the status names the active and the configured model
+// and every pod; the start carries the person's choice per pod (re-index now, delete, leave).
+// ---------------------------------------------------------------------------
+
+export async function fetchEmbeddingMigration(options?: {
+  readonly signal?: AbortSignal;
+}): Promise<EmbeddingMigrationStatusResponse> {
+  return fetchJson<EmbeddingMigrationStatusResponse>(
+    "/api/local-knowledge/embedding-migration",
+    options?.signal === undefined ? undefined : { signal: options.signal },
+  );
+}
+
+// `targetModelId` is the model the dialog showed: the server refuses the start when the change
+// would now move to another one, so the person's choices never apply to a model they did not see.
+export async function startEmbeddingMigration(
+  targetModelId: string,
+  pods: readonly EmbeddingMigrationPodRequest[],
+): Promise<EmbeddingMigrationStatusResponse> {
+  return fetchJson<EmbeddingMigrationStatusResponse>("/api/local-knowledge/embedding-migration", {
+    method: "POST",
+    body: JSON.stringify({ targetModelId, pods }),
+  });
+}
+
+export async function cancelEmbeddingMigration(): Promise<EmbeddingMigrationStatusResponse> {
+  return fetchJson<EmbeddingMigrationStatusResponse>(
+    "/api/local-knowledge/embedding-migration/cancel",
+    { method: "POST", body: JSON.stringify({}) },
   );
 }

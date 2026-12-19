@@ -1,4 +1,4 @@
-Source index · 9dd31a0d2 · composer
+Source index · 6d0c959fa · composer
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx

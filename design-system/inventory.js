@@ -7,7 +7,7 @@ import postcss from "postcss";
 import ts from "typescript";
 
 const root = import.meta.dirname;
-const revision = "9dd31a0d2af4294b4a6800288b28ae4dd9aa8c32";
+const revision = "6d0c959fa16d2d362bb8a5b116bd472e611e072e";
 const current = process.argv.includes("--working-tree");
 /** @param {string} path */
 function original(path) {
