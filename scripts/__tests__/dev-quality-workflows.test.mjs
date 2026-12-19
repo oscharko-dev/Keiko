@@ -298,6 +298,7 @@ describe("dev quality workflows", () => {
       with: {
         name: "sonar-dev-coverage",
         "if-no-files-found": "error",
+        overwrite: true,
       },
     });
     expect(
@@ -535,7 +536,9 @@ describe("dev quality workflows", () => {
     ]);
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
     // A skipped pull-request completion must never displace the pending dev analysis.
-    expect(sonarDevWorkflow.concurrency.group).toContain("'sonar-dev-analysis'");
+    expect(sonarDevWorkflow.concurrency.group).toContain(
+      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis'",
+    );
     expect(sonarDevWorkflow.concurrency.group).toContain("sonar-dev-analysis-ignored-{0}");
     expect(sonarDevWorkflow.concurrency["cancel-in-progress"]).toBe(false);
     const steps = job.steps;

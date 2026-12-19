@@ -25,9 +25,10 @@ permissions: {}
 
 # One analysis at a time. SonarCloud refuses a report older than one it already processed for the
 # branch, and GitHub keeps only the newest pending run of a group, which is the newest `dev` head. A
-# pull-request completion gets a group of its own, so its skipped run never displaces a pending one.
+# completion this workflow skips (a pull request, another branch, or a run that did not succeed)
+# gets a group of its own, so its skipped run never displaces a pending analysis.
 concurrency:
-  group: ${{ (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:

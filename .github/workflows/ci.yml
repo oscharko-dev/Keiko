@@ -1325,6 +1325,8 @@ jobs:
             coverage/scripts/lcov.info
             packages/keiko-ui/coverage/lcov.info
           if-no-files-found: error
+          # A re-run of this job in the same run replaces the coverage of the attempt it supersedes.
+          overwrite: true
           retention-days: 7
 
   portable-secure-read:

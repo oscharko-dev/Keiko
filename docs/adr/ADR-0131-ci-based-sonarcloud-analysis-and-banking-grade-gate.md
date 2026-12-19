@@ -298,7 +298,8 @@ the requested commit completed, so every release waited for the scan. On 1.5.18 
   next pull request, as before. It no longer turns the `ci` aggregate red and gates no release.
 - Nothing about pull requests changes: the changed-file analysis of the 2026-12-05 amendment stays
   in `coverage-sonar`, blocking, through the required `ci` aggregate.
-- A manual CI dispatch on `dev` still merges coverage and, once green, is analysed the same way.
+- A manual CI dispatch on `dev` still merges coverage and, once green, is analysed the same way. A
+  `dev` run that ends red is not analysed; the next green run analyses its successor.
 
 ## Consequences
 
