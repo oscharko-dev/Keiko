@@ -88,7 +88,7 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "01a52ba50bd2f0e8c0a8ae23c8d0078a5ec28765975a509f9341f00b14e77676"
+      "sha256": "bbee7da6bbd2f3fdbd71d8a759c51ed7e663e344f178376248734ecb6e448eb1"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
