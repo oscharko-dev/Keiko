@@ -5094,7 +5094,7 @@ describe("desktop chat SSE streaming handler", () => {
             call: () => Promise.resolve(response),
             async *callStream(): AsyncGenerator<GatewayStreamChunk> {
               yield { type: "delta", token: response.content };
-              yield { type: "done", response };
+              yield await Promise.resolve({ type: "done", response });
             },
           };
           const captured = captureRes();

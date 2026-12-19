@@ -73,7 +73,7 @@ function isSameCall(previous: McpWriteApprovalView, next: McpWriteApprovalView):
 export function chatToolExchangeIdentity(exchange: Omit<ChatToolExchange, "approval">): string {
   const { call, result, mutationOutcome, batchProgress, humanInput } = exchange;
   const parts = ["exchange", call.id, result?.status ?? "started", mutationOutcome ?? ""];
-  if (result?.reason !== undefined && result.reason !== null) parts.push(result.reason);
+  if (typeof result?.reason === "string") parts.push(result.reason);
   if (batchProgress !== undefined) parts.push(JSON.stringify(batchProgress));
   if (humanInput !== undefined)
     parts.push("input", humanInput.requestId, humanInput.revision, humanInput.state);
