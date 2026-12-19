@@ -23,7 +23,7 @@ import {
   type Stats,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
 import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
@@ -63,7 +63,10 @@ interface PendingManifestLockRelease {
 // a canonical stamp stays available for the next acquisition even after retries expire.
 const pendingManifestLockReleases = new Map<string, PendingManifestLockRelease>();
 const queuedManifestLockReleases = new Set<string>();
-const MANIFEST_RELEASES_PER_TICK = 8;
+// Private links have unique names. After idle retries expire, their exact stamps are retried
+// in bounded batches by the next updates to the same evidence directory.
+const deferredStagedManifestReleases = new Map<string, Map<string, string>>();
+const MANIFEST_RELEASES_PER_BATCH = 8;
 let manifestReleaseTimer: NodeJS.Timeout | undefined;
 
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
@@ -384,6 +387,7 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
   const pendingReleaseFailure = retryOwnedManifestLockRelease(lockPath);
   if (pendingReleaseFailure !== undefined) throw pendingReleaseFailure;
+  retryDeferredStagedManifestReleases(realBase);
   const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
   let stamp = tryPublishManifestLock(realBase, lockPath);
   while (stamp === undefined) {
@@ -462,7 +466,7 @@ function armManifestReleaseTimer(): void {
 
 function drainManifestReleaseQueue(): void {
   manifestReleaseTimer = undefined;
-  const count = Math.min(queuedManifestLockReleases.size, MANIFEST_RELEASES_PER_TICK);
+  const count = Math.min(queuedManifestLockReleases.size, MANIFEST_RELEASES_PER_BATCH);
   for (let index = 0; index < count; index += 1) {
     const lockPath = queuedManifestLockReleases.values().next().value;
     if (lockPath === undefined) break;
@@ -481,9 +485,26 @@ function retryQueuedManifestLockRelease(lockPath: string): void {
   if (performance.now() < pending.retryUntil) {
     queuedManifestLockReleases.add(lockPath);
   } else if (pending.pathKind === "staged") {
-    // Each private link has a unique name. No future acquisition needs to recover it.
     pendingManifestLockReleases.delete(lockPath);
+    const directory = dirname(lockPath);
+    const deferred = deferredStagedManifestReleases.get(directory) ?? new Map<string, string>();
+    deferred.set(lockPath, pending.stamp);
+    deferredStagedManifestReleases.set(directory, deferred);
   }
+}
+
+function retryDeferredStagedManifestReleases(directory: string): void {
+  const deferred = deferredStagedManifestReleases.get(directory);
+  if (deferred === undefined) return;
+  const count = Math.min(deferred.size, MANIFEST_RELEASES_PER_BATCH);
+  for (let index = 0; index < count; index += 1) {
+    const next = deferred.entries().next().value;
+    if (next === undefined) break;
+    const [path, stamp] = next;
+    deferred.delete(path);
+    if (releaseManifestLock(path, stamp) !== undefined) deferred.set(path, stamp);
+  }
+  if (deferred.size === 0) deferredStagedManifestReleases.delete(directory);
 }
 
 function warnPendingManifestLockRelease(): void {

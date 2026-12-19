@@ -700,6 +700,57 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     },
   );
 
+  it.each(["new lock", "dead owner"])(
+    "reclaims its settled staging link on a later update after idle retries expire (%s)",
+    async (priorLock) => {
+      const dir = freshDir();
+      const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+      const lockPath = join(actualFs.realpathSync(dir), "run-1.lock");
+      let failedStage: Parameters<typeof linkSync>[0] | undefined;
+      let unavailable = true;
+      vi.resetModules();
+      vi.doMock("node:fs", () => ({
+        ...actualFs,
+        default: actualFs,
+        linkSync: (...args: Parameters<typeof linkSync>): void => {
+          actualFs.linkSync(...args);
+          if (args[1] === lockPath && unavailable) failedStage = args[0];
+        },
+        rmSync: (
+          path: Parameters<typeof rmSync>[0],
+          options?: Parameters<typeof rmSync>[1],
+        ): void => {
+          if (unavailable && path === failedStage)
+            throw Object.assign(new Error("synthetic staged path EBUSY"), { code: "EBUSY" });
+          actualFs.rmSync(path, options);
+        },
+      }));
+      const { createNodeEvidenceStore: createStore } = await import("./store.js");
+      const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const store = createStore(dir);
+        store.put("run-1", "[1]");
+        if (priorLock === "dead owner") writeFileSync(lockPath, "2147483646\n");
+        store.update?.("run-1", (existing) => `${existing ?? "[]"}a`);
+        vi.advanceTimersByTime(5_100);
+        expect(vi.getTimerCount()).toBe(0);
+        if (failedStage === undefined) throw new Error("Missing failed staging path");
+        expect(existsSync(failedStage)).toBe(true);
+        expect(store.get("run-1")).toBe("[1]a");
+        unavailable = false;
+        const reopened = createStore(dir);
+        reopened.update?.("run-2", () => "[2]");
+        expect(reopened.get("run-1")).toBe("[1]a");
+        expect(reopened.get("run-2")).toBe("[2]");
+        expect(existsSync(failedStage)).toBe(false);
+      } finally {
+        vi.useRealTimers();
+        warn.mockRestore();
+      }
+    },
+  );
+
   it("wraps a staging failure as EvidenceWriteError and leaves no temp file behind", async () => {
     // Staging the owner stamp can fail for reasons unrelated to contention (disk full, EACCES, a
     // transient fs fault). That throw must not escape the evidence boundary raw: a Node fs error
