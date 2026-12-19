@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { endsSentenceAt, followsShortNumber, sentencesOf } from "./sentences.js";
+import { endsSentenceAt, followsShortNumber, sentenceHolding, sentencesOf } from "./sentences.js";
 
 describe("sentencesOf", () => {
   it.each([
@@ -48,5 +48,16 @@ describe("sentencesOf", () => {
     ]);
     expect(endsSentenceAt("a.b", 1)).toBe(false);
     expect(endsSentenceAt("a b", 1)).toBe(false);
+  });
+});
+
+describe("known sentence boundary gaps (#4205 D8, until S3)", () => {
+  it.each([
+    ["Spanish opening question mark", "Tomo té ¿Y tú?", "Tomo té"],
+    ["Arabic question mark", "هل تحب الشاي؟ أحب القهوة", "أحب القهوة"],
+    ["Thai without a stop", "ฉันชอบชา ฉันไม่ชอบกาแฟ", "ฉันชอบชา"],
+  ])("widens a quote across the %s", (_script, turn, quote) => {
+    expect(sentencesOf(turn)).toEqual([turn]);
+    expect(sentenceHolding(turn, quote)?.text).toBe(turn);
   });
 });

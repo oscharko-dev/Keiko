@@ -97,13 +97,12 @@ verbatim evidence, a subject (`self` or `team`), a type and a relation to the fa
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-Since #4205 L5 no MemoriaViva module reads a language through a word list, regular expression or
-per-language rule, except the secret floor (`secret-patterns.ts`) and explicit remember and forget
-(`intent-explicit.ts`, `memory-target-resolver.ts`) until step 7. The guard
-`scripts/__tests__/memoriaviva-word-list-guard.test.mjs` fails on any other. Consolidation reads no
-negation or "key is value" pattern: a contradiction is the model's to name when it learns the newer
-fact. The rule-override floor (a wish to drop the assistant's rules) is the security package's
-(`requestsRuleOverride`, ADR-0044); the model, not a fixed rule, is to decide what is worth remembering.
+The model decides what is worth remembering and whether a fact contradicts another one.
+The [word-rule guard](../../scripts/__tests__/memoriaviva-word-list-guard.test.mjs) checks
+matcher data for language rules. The only permanent exception is the secret floor
+(`secret-patterns.ts`). Three exceptions expire in #4205 step 7. They cover explicit statements
+(`intent-explicit.ts`), Forget targets (`memory-target-resolver.ts`) and the rule-override check
+(`rule-override-request.ts` in the security package, ADR-0044).
 
 ### 4. Content gates and acceptance
 
@@ -227,7 +226,7 @@ in their original scopes until a person deletes them.
   that are valid and above the stale-confidence threshold, and applies the strict relevance floor:
   a memory is kept only if its semantic score reaches the floor of the embedding model or it shares
   an informative word with the question: three letters or more, and not stated by more than half of
-  the memories weighed together (`commonWordsOf`; no stopword list of any language, see
+  the memories weighed together (`poolWordsOf`; no stopword list of any language, see
   [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
   signal nothing is recalled.
 - **Coding recall.** A Coding run's recall has no semantic score yet (#4859), so it also reads how

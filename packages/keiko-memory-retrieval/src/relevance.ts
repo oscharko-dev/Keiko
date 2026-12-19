@@ -76,24 +76,7 @@ function recordTokens(record: MemoryRecord, commonWords: CommonWords): ReadonlyS
   return tokens;
 }
 
-/**
- * Number of the question's informative words that the record's statement or evidence states, counting a short
- * inflection as the same word ("Tabelle" and "Tabellen"). Tags are not read: they are labels the
- * system set, not words the person said.
- */
-export function sharedInformativeWordCount(
-  queryText: string | undefined,
-  record: MemoryRecord,
-  commonWords: CommonWords = NO_COMMON_WORDS,
-): number {
-  return sharedInformativeWordCountInText(queryText, memoryWordsText(record), commonWords);
-}
-
-/**
- * The same count for any text a memory stands for, such as a fact it superseded or a Coding
- * memory's source parts. A name below three characters ("CI", "Go") is never evidence: its meaning
- * depends on the sentence around it, and such a memory is found by its longer words.
- */
+/** Counts informative words in the statement and evidence, including earlier values for Coding. */
 export function sharedInformativeWordCountInText(
   queryText: string | undefined,
   text: string,
@@ -135,11 +118,6 @@ export function poolWordsOf(texts: readonly string[]): PoolWords {
   const limit = Math.max(COMMON_WORD_MIN_COUNT, Math.floor(texts.length / 2) + 1);
   const statedBy = (word: string): number => documentFrequency.get(word) ?? 0;
   return { isCommon: (word) => statedBy(word) >= limit, statedBy };
-}
-
-/** The words that most of `texts` state. */
-export function commonWordsOf(texts: readonly string[]): CommonWords {
-  return poolWordsOf(texts).isCommon;
 }
 
 // Below this many messages the counts say nothing about a word, so a word alone is no evidence:
