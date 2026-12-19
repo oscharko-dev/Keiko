@@ -1781,7 +1781,28 @@ function chatBelongsToSessionCatalog(previous: SessionState, chat: Chat): boolea
   );
 }
 
-// Creation returns the newest page only. Keep older entries from the same project in History.
+// A project switch can still be loading when New is clicked. Join that load or start a fresh
+// one for the project actually chosen by the server before installing a truncated creation page.
+async function completeCreatedHistory(
+  created: Awaited<ReturnType<typeof createDesktopChat>>,
+  known: readonly Chat[],
+): Promise<typeof created> {
+  if (created.chats.length < 100) return created;
+  try {
+    const history = await sharedFetchChats(created.project.path);
+    return { ...created, chats: historyAfterCreation(history.chats, created) };
+  } catch (error) {
+    // A disconnected refresh must not turn a committed creation into a failed create request.
+    reportClientDiagnostic("Chat history refresh after creation failed.", {
+      kind: "other",
+      correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+      errorKind: bffRequestErrorKind(error),
+      errorEvidence: clientErrorEvidence(error),
+    });
+    return { ...created, chats: historyAfterCreation(known, created) };
+  }
+}
+
 function historyAfterCreation(
   previous: readonly Chat[],
   created: Awaited<ReturnType<typeof createDesktopChat>>,
@@ -1806,7 +1827,7 @@ function sessionAfterChatCreate(
   return {
     ...state,
     projects: Array.from(created.projects),
-    chats: historyAfterCreation(state.chats, created),
+    chats: sortChats(created.chats),
     messages: Array.from(created.messages),
     activeProject: created.project,
     activeChat: created.chat,
@@ -2594,8 +2615,11 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
       messages: [],
     };
   }
-  const created = await createDesktopChat(
-    createChatInput(defaultModel, true, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
+  const created = await completeCreatedHistory(
+    await createDesktopChat(
+      createChatInput(defaultModel, true, DEFAULT_CHAT_TITLE, availableProjectPath(project)),
+    ),
+    sortedChats,
   );
   notifyChatUpsert(created.chat);
   return {
@@ -2605,7 +2629,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
     selectedModelElected: true,
     projects: Array.from(created.projects),
     activeProject: created.project,
-    chats: historyAfterCreation(sortedChats, created),
+    chats: sortChats(created.chats),
     activeChat: created.chat,
     messages: Array.from(created.messages),
   };
@@ -4489,13 +4513,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           ...(creationRequestId === undefined ? {} : { creationRequestId }),
         });
         notifyChatUpsert(created.chat);
+        const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (!current()) {
           reportSupersededChatNavigation();
           return created.chat;
         }
         activeChatIdRef.current = created.chat.id;
         activeProjectPathRef.current = created.project.path;
-        setState((previous) => sessionAfterChatCreate(previous, created, preservedSelection));
+        setState((previous) => sessionAfterChatCreate(previous, complete, preservedSelection));
         return created.chat;
       } catch (error_) {
         if (current()) setError(errorMessage(error_));

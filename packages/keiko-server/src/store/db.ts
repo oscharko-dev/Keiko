@@ -61,6 +61,7 @@ import { createChatReadGrantStore } from "./chatToolReadGrants.js";
 import { createChatMemoryLearningStore } from "./chatMemoryLearning.js";
 import type {
   Chat,
+  ChatPageBoundary,
   ChatMessage,
   ChatTurnAdmission,
   ChatTurnCompletion,
@@ -872,7 +873,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     ): void => {
       deleteProjectRecord(db, options, path, beforeDelete, cleanup);
     },
-    listChats: (projectPath: string, limit?: number, before?: string) =>
+    listChats: (projectPath: string, limit?: number, before?: ChatPageBoundary) =>
       limit === undefined
         ? sqlListChats(db, canonicalProjectPathKey(projectPath))
         : sqlListChatsLimited(db, canonicalProjectPathKey(projectPath), limit, before),

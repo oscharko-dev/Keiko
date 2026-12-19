@@ -22,6 +22,7 @@ import { redact } from "@oscharko-dev/keiko-security";
 import { pathIsDenied } from "../files-deny.js";
 import type {
   Chat,
+  ChatPageBoundary,
   ChatConnectedScope,
   ChatGitChangeDescriptionStatus,
   ChatGitChangeScope,
@@ -576,8 +577,11 @@ const SQL_LIST = `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND
 // would order the tie at random.
 const SQL_LIST_LIMITED =
   `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND ${ORDINARY_CHAT} ` +
-  `AND (? IS NULL OR (updated_at, rowid) < (SELECT updated_at, rowid FROM chats ` +
-  `WHERE project_path = ? AND id = ? AND ${ORDINARY_CHAT})) ` +
+  // Retain the observed time if the boundary moved. If it was removed, replay its timestamp
+  // group so equal-time siblings still reach the client, which merges by identity.
+  `AND (? IS NULL OR (updated_at, rowid) < (SELECT COALESCE(?, updated_at), ` +
+  `COALESCE(chats.rowid, 9223372036854775807) FROM (SELECT 1) LEFT JOIN chats ` +
+  `ON project_path = ? AND id = ? AND ${ORDINARY_CHAT})) ` +
   "ORDER BY updated_at DESC, rowid DESC LIMIT ?";
 // Epic #177 audit: grounded-ask and chat PATCH paths used a project-scan + chat-scan helper that
 // fired O(projects × chats) row fetches per request. The chat id is unique across projects (the
@@ -654,7 +658,7 @@ export function listChatsLimited(
   db: DatabaseSync,
   projectPath: string,
   limit: number,
-  before?: string,
+  before?: ChatPageBoundary,
 ): readonly Chat[] {
   if (!Number.isInteger(limit) || limit <= 0) {
     throw invalidRequest("limit must be a positive integer.");
@@ -662,7 +666,14 @@ export function listChatsLimited(
   return (
     db
       .prepare(SQL_LIST_LIMITED)
-      .all(projectPath, before ?? null, projectPath, before ?? null, limit) as unknown as ChatRow[]
+      .all(
+        projectPath,
+        before?.id ?? null,
+        before?.updatedAt ?? null,
+        projectPath,
+        before?.id ?? null,
+        limit,
+      ) as unknown as ChatRow[]
   ).map(rowToChat);
 }
 

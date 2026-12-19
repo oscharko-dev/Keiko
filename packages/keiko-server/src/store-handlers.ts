@@ -1186,7 +1186,14 @@ export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
       DEFAULT_CHAT_LIST_LIMIT,
       MAX_CHAT_LIST_LIMIT,
     );
-    const before = ctx.url.searchParams.has("before") ? requireQuery(ctx, "before") : undefined;
+    const before = ctx.url.searchParams.has("before")
+      ? {
+          id: requireQuery(ctx, "before"),
+          updatedAt: ctx.url.searchParams.has("beforeUpdatedAt")
+            ? optionalBoundedQueryInteger(ctx, "beforeUpdatedAt", 0, Number.MAX_SAFE_INTEGER)
+            : undefined,
+        }
+      : undefined;
     if (ctx.url.searchParams.has("id")) {
       if (before !== undefined) throw new InvalidRequest("Choose a chat or a page boundary.");
       const selected = findChatById(deps, requireQuery(ctx, "id"));

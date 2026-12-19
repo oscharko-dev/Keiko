@@ -175,6 +175,11 @@ export interface MessageWordCounts {
   readonly documentsStating: (word: string) => number;
 }
 
+export interface ChatPageBoundary {
+  readonly id: string;
+  readonly updatedAt?: number | undefined;
+}
+
 export interface UiStore {
   readonly jiraReportExports?: JiraReportExportStore;
   readonly chatToolReadGrants?: ChatReadGrantStore;
@@ -201,7 +206,11 @@ export interface UiStore {
     cleanup?: ProjectRemovalCleanup,
   ) => void;
 
-  readonly listChats: (projectPath: string, limit?: number, before?: string) => readonly Chat[];
+  readonly listChats: (
+    projectPath: string,
+    limit?: number,
+    before?: ChatPageBoundary,
+  ) => readonly Chat[];
   readonly findChatById: (id: string) => Chat | undefined;
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;
