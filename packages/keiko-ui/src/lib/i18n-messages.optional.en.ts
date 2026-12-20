@@ -3961,6 +3961,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "agentRunWidget.apply.confirmPlural": "Confirm apply ({count} files)",
   "agentRunWidget.apply.apply": "Apply",
   "agentRunWidget.controls.cancel": "Cancel",
+  "gitClientWindow.initialize.action": "Initialize Git repository",
+  "gitClientWindow.initialize.title": "Initialize this folder as a Git repository?",
+  "gitClientWindow.initialize.body":
+    "Keiko creates a local Git repository with the branch main in this folder. Your files stay unchanged and nothing is committed or uploaded.",
+  "gitClientWindow.initialize.busy": "Initializing…",
+  "gitClientWindow.initialize.failed": "The repository could not be initialized. {reason}",
   "gitClientWindow.confirm.branchSwitch.title": "Confirm branch switch",
   "gitClientWindow.confirm.branchSwitch.body":
     "Switch to {branch}? Files in the working tree may change. Open editor buffers will be reconciled after Git succeeds.",
