@@ -22,6 +22,7 @@ import { probeGatewayToolCalling } from "../../../packages/keiko-server/dist/gat
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "../../../packages/keiko-server/dist/coding-app-session/launcherSessionPairingPort.js";
 import { startJiraChatTransports } from "./jira-chat-4081-transport.mjs";
 import { seedBacklogPod, saveBacklogTemplates } from "./jira-chat-4081-backlog.mjs";
+import { attachGitHubFixture } from "./jira-chat-4081-github.mjs";
 
 const directory = process.env.KEIKO_E2E_JIRA_STATE;
 if (!directory) throw new TypeError("KEIKO_E2E_JIRA_STATE is required");
@@ -93,6 +94,7 @@ const deps = buildUiHandlerDeps({
   },
   activityLog: log,
 });
+attachGitHubFixture(deps, configPath, log);
 Object.defineProperty(deps, "chatToolTurnBudget", {
   enumerable: true,
   get: () =>

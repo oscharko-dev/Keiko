@@ -166,6 +166,74 @@ test("ordinary Chat restores a pending approval and completed receipt without du
   expect(counts().confirmations).toBe(before.confirmations + 1);
 });
 
+const GITHUB_POD_NAME = "GitHub documentation fixture";
+const GITHUB_PODS_PATH = "/api/github-connectors/pods";
+const GITHUB_CONNECTIONS_PATH = "/api/github-connectors/connections";
+
+async function createFixtureGitHubPod(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^GitHub\b/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect GitHub" });
+  const form = dialog.getByRole("form", { name: "Create GitHub Pod" });
+  await form.getByLabel("Name", { exact: true }).fill(GITHUB_POD_NAME);
+  await form.getByText("Which token do I create?", { exact: true }).click();
+  await expect(form.getByText("Pull requests: Read-only", { exact: true })).toBeVisible();
+  await form.getByText("Which token do I create?", { exact: true }).click();
+  await expect(form.getByLabel("Address", { exact: true })).toHaveValue("https://github.com");
+  const token = form.getByLabel("Access token", { exact: true });
+  await expect(token).toHaveAttribute("type", "password");
+  await token.fill("synthetic-github-browser-original");
+  await form.getByRole("button", { name: "Verify connection", exact: true }).click();
+  await form.getByRole("checkbox", { name: "keiko-fixture/guide", exact: true }).check();
+  await form.getByRole("button", { name: "Create GitHub Pod", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const row = page.getByTestId("github-pod").filter({ hasText: GITHUB_POD_NAME });
+  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(row.getByText("keiko-fixture/guide", { exact: true })).toBeVisible();
+  return row;
+}
+
+async function githubPodAction(page: Page, row: Locator, action: string): Promise<void> {
+  await row.getByRole("button", { name: `More actions: ${GITHUB_POD_NAME}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
+test("GitHub Pod verifies, changes repositories and token, and retires its last connection", async ({
+  page,
+}) => {
+  await openJiraChat(page, "approval");
+  const row = await createFixtureGitHubPod(page);
+  await githubPodAction(page, row, "Edit GitHub Pod");
+  const form = page.getByRole("form", { name: "Edit GitHub Pod" });
+  await form.getByRole("checkbox", { name: "keiko-fixture/samples", exact: true }).check();
+  await form.getByRole("button", { name: "Save GitHub Pod", exact: true }).click();
+  await expect(
+    row.getByText("keiko-fixture/guide, keiko-fixture/samples", { exact: true }),
+  ).toBeVisible();
+  await githubPodAction(page, row, "Replace token");
+  await row
+    .getByLabel("New access token", { exact: true })
+    .fill("synthetic-github-browser-replacement");
+  await row.getByRole("button", { name: "Save token", exact: true }).click();
+  await expect(row.getByText("GitHub connection verified.", { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await api(page, GITHUB_CONNECTIONS_PATH)).body)
+    .toMatchObject({ connections: [{ accountLogin: "keiko-fixture-user" }] });
+
+  const remove = row.getByRole("button", { name: `Delete ${GITHUB_POD_NAME}`, exact: true });
+  await remove.click();
+  const confirm = row.getByRole("alertdialog", { name: /^Remove this GitHub Pod\?/u });
+  await expect(confirm.getByRole("button", { name: "Keep Pod", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await remove.click();
+  await confirm.getByRole("button", { name: "Remove Pod", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect((await api(page, GITHUB_PODS_PATH)).body).toMatchObject({ pods: [] });
+  expect((await api(page, GITHUB_CONNECTIONS_PATH)).body).toMatchObject({ connections: [] });
+});
+
 test("Stop revokes a restored pending approval and permits a fresh read without writing", async ({
   page,
 }) => {

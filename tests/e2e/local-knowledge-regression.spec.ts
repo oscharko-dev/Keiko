@@ -6,6 +6,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -19,6 +20,7 @@ import type { AtlassianCredentialPublicMetadata } from "@oscharko-dev/keiko-cont
 import type { KnowledgeCapsule } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
 
@@ -710,7 +712,7 @@ async function assertSmallPdfLargeDocumentEvidence(
     ),
   ).toBeVisible();
   await expect(
-    largeDocuments.getByText(/^1 document indexed with partial coverage/u),
+    largeDocuments.getByText(/^1 document processed with partial coverage/u),
   ).toBeVisible();
   await expect(largeDocuments.getByText(/multimodal capability/u)).toBeVisible();
   await assertLargeDocumentResumeControl(request, page, largeDocuments, smallPdfId);
@@ -1473,6 +1475,201 @@ async function uiObserveIndexingOverview(
   // Resume the original journey's unchanged detail/readback and final overview assertions.
   await uiOpenCapsuleDetails(page, capsule.displayName);
 }
+
+async function expectPodTextFits(locator: Locator): Promise<void> {
+  await expect(locator).toBeVisible();
+  await expect
+    .poll(() =>
+      locator.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        const window = element.closest(".window")?.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return [...range.getClientRects()].every(
+          (line) =>
+            line.left >= Math.max(bounds.left, window?.left ?? bounds.left) - 1 &&
+            line.right <= Math.min(bounds.right, window?.right ?? bounds.right) + 1,
+        );
+      }),
+    )
+    .toBe(true);
+}
+
+async function uiAddSpecificDocuments(
+  page: Page,
+  folder: string,
+  capsuleId: string,
+): Promise<void> {
+  const add = page.getByRole("button", { name: "Add documents", exact: true });
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+  await add.click();
+  await page.getByLabel("Folder or file", { exact: true }).fill(folder);
+  await page
+    .getByText("Options: Only some documents, name, code repository", { exact: true })
+    .click();
+  await page
+    .getByLabel("Process only specific documents", { exact: true })
+    .fill("readable.md\nfailed.pdf");
+  const connection = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname ===
+        `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/connection`,
+  );
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const response = await connection;
+  expect(response.status()).toBe(201);
+  expect(response.request().postDataJSON()).toMatchObject({
+    scope: { rootPath: folder, files: ["readable.md", "failed.pdf"] },
+  });
+}
+
+async function uiConfirmRepair(page: Page, request: APIRequestContext, id: string): Promise<void> {
+  const action = page.getByRole("button", { name: "Try again", exact: true });
+  await action.click();
+  const dialog = page.getByRole("dialog", { name: "Repair failed files" });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("pod-page-state")).toContainText("Partly read");
+  await action.click();
+  const finished = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname ===
+        `/api/local-knowledge/capsules/${encodeURIComponent(id)}/reindex`,
+  );
+  await dialog.getByRole("button", { name: "Repair", exact: true }).click();
+  const response = await finished;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).toMatchObject({ capsuleId: id, mode: "repair-failed" });
+  await expect(page.getByTestId("pod-page-state")).toContainText("Ready · 2 documents");
+  expect((await expectIndexed(request, id)).health.failedDocuments).toBe(0);
+}
+
+async function uiUsePodInNewChat(page: Page, name: string, id: string): Promise<void> {
+  const chats = page.getByRole("region", { name: /^Chat(?: —|$)/u });
+  const before = await chats.count();
+  const bound = page.waitForResponse((response) => {
+    const request = response.request();
+    return (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === "/api/chats" &&
+      (
+        request.postDataJSON() as {
+          readonly localKnowledgeScopes?: readonly { kind: string; capsuleId?: string }[];
+        }
+      ).localKnowledgeScopes?.some(
+        (scope) => scope.kind === "capsule" && scope.capsuleId === id,
+      ) === true
+    );
+  });
+  await page.getByRole("button", { name: `Use in chat: ${name}` }).click();
+  const connection = await bound;
+  expect(connection.ok()).toBe(true);
+  await expect(chats).toHaveCount(before + 1);
+  const boundChat = chats.filter({
+    has: page.getByRole("button", { name: `Disconnect ${name} from chat`, exact: true }),
+  });
+  await expect(boundChat).toHaveCount(1);
+  await expect(boundChat.getByRole("textbox", { name: "Chat message" })).toBeFocused();
+}
+
+test("adds specific documents, repairs them, and opens an independent bound Chat", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  await activateChatModel(request);
+  const name = "Review documents";
+  // Only the native OS capability is simulated. The shipped manual controls use the real Pod API.
+  await page.route("**/api/native-file-dialog/capability", (route) =>
+    route.fulfill({ json: { supported: false } }),
+  );
+  await resetWorkspaceState(page);
+  await openLocalKnowledge(page);
+  const capsule = await uiCreateCapsule(page, "Documents before rename");
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-select-repair-"));
+  const unreadable = join(folder, "failed.pdf");
+  try {
+    writeFileSync(join(folder, "readable.md"), "A synthetic instruction with enough text to read.");
+    writeFileSync(unreadable, "%PDF-1.7\nThis synthetic PDF is deliberately incomplete.");
+    writeFileSync(join(folder, "excluded.md"), "This document was outside the explicit selection.");
+    await test.step("rename and process only selected documents", async () => {
+      await uiRenameCapsule(page, capsule.displayName, name);
+      await uiOpenCapsuleDetails(page, name);
+      await uiAddSpecificDocuments(page, folder, capsule.id);
+      await expect(page.getByTestId("pod-page-state")).toContainText("Partly read · 2 documents");
+      const before = await detail(request, capsule.id);
+      expect(before.health).toMatchObject({ documentCount: 2, failedDocuments: 1 });
+    });
+    await test.step("repair the replaced document from the Pod page", async () => {
+      rmSync(unreadable);
+      writeSmallTextLayerPdf(unreadable);
+      await uiConfirmRepair(page, request, capsule.id);
+    });
+    await test.step("bind the repaired Pod to a new Chat", () =>
+      uiUsePodInNewChat(page, name, capsule.id));
+  } finally {
+    try {
+      await apiJson(
+        request,
+        "delete",
+        `/api/local-knowledge/capsules/${encodeURIComponent(capsule.id)}`,
+        {},
+      );
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+test("keeps the complete partly read explanation visible in the overview and pod page", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-readable-status-"));
+  const name = "Partly read display";
+  const id = await createCapsule(request, name);
+  try {
+    writeFileSync(join(folder, "readable.md"), "A synthetic instruction with enough text to read.");
+    writeFileSync(
+      join(folder, "broken.pdf"),
+      "%PDF-1.7\nThis synthetic PDF is deliberately incomplete.",
+    );
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    expect((await detail(request, id)).health.failedDocuments).toBe(1);
+
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    const row = page.getByRole("article", { name: "Knowledge Pod: " + name });
+    await expect(row.getByTestId("pod-row-state")).toHaveText("Partly read");
+    const explanation = row.getByText(/^1 of 2 processed · 1 document could not be read$/u);
+    for (const width of [1029, 640]) {
+      await page.setViewportSize({ width, height: 820 });
+      await expectPodTextFits(explanation);
+    }
+
+    await uiOpenCapsuleDetails(page, name);
+    const detailState = page.getByTestId("pod-page-state");
+    await expect(detailState).toContainText("Partly read · 2 documents");
+    await expectPodTextFits(detailState.locator("span"));
+  } finally {
+    try {
+      await apiJson(
+        request,
+        "delete",
+        "/api/local-knowledge/capsules/" + encodeURIComponent(id),
+        {},
+      );
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
 
 test("keeps document selection and indexing bound to the newly created Knowledge Pod", async ({
   page,
