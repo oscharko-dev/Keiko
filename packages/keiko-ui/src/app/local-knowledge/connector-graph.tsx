@@ -1,18 +1,15 @@
 "use client";
 
-// Issue #197 — Connector graph render layer (CSS classes from globals.css).
+// Issue #197 — Connector graph render layer.
 // State lives in connector-graph-state.ts; types in connector-graph-types.ts.
-//
-// WCAG: lk-btn-primary uses #06281b on var(--accent) (>4.5:1). Danger text is
-// var(--danger) on near-black backgrounds. Focus rings are in globals.css via
-// .lk-btn:focus-visible. Min 30×30 target size exceeds WCAG 2.5.8 (24×24).
 
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import Link from "next/link";
-import { createPortal } from "react-dom";
 import {
   Fragment,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -28,7 +25,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
+import { KnowledgePodDialog } from "./knowledge-pod-dialog";
 import {
   knowledgePodGuidanceText,
   manualRefreshReasonText,
@@ -85,7 +82,10 @@ import {
   type ActionsMenuItem,
 } from "@/app/components/desktop/widgets/shared/ActionsMenu";
 import { CapsuleDetail } from "./[capsuleId]/capsule-detail";
-import type { LocalKnowledgeConnectorDragPayload } from "./connector-drag";
+import {
+  LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT,
+  type LocalKnowledgeConnectorDragPayload,
+} from "./connector-drag";
 import manualRefreshStyles from "./manual-refresh-panel.module.css";
 import setCountsStyles from "./set-counts.module.css";
 import detailStyles from "./capsule-detail.module.css";
@@ -148,7 +148,6 @@ function CreateCapsuleDialog({
   readonly onCancel: () => void;
   readonly onSubmit: (name: string) => Promise<void>;
 }): ReactNode {
-  const titleId = useId();
   const descriptionId = useId();
   const inputId = useId();
   const errorId = useId();
@@ -208,68 +207,52 @@ function CreateCapsuleDialog({
   }
 
   const dialogError = validationError ?? error;
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className="mc-dialog"
-        open
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        <h2 id={titleId} className="mc-dialog-title">
-          {t("localKnowledge.create.title")}
-        </h2>
-        {/* Copy used to promise "creates and indexes it" — POST /capsules only
-            creates a Draft; indexing is a separate step on the capsule page
-            (uiux-fix F032, C232). */}
-        <p id={descriptionId} className="mc-dialog-body">
-          {t("localKnowledge.create.description")}
-        </p>
-        <form onSubmit={(event) => void handleSubmit(event)}>
-          <label className="mc-dialog-field" htmlFor={inputId}>
-            <span className="mc-dialog-label">{t("localKnowledge.create.nameLabel")}</span>
-            <input
-              id={inputId}
-              ref={inputRef}
-              className={podRowStyles.cmpDialogInput}
-              value={name}
-              disabled={busy}
-              autoComplete="off"
-              aria-invalid={dialogError !== null}
-              aria-describedby={dialogError !== null ? errorId : undefined}
-              onChange={(event) => {
-                setName(event.target.value);
-                if (validationError !== null) setValidationError(null);
-              }}
-            />
-          </label>
-          {/* role=alert + field link, matching the Compose dialog (uiux-fix F032, C103). */}
-          {dialogError !== null ? (
-            <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
-              {dialogError}
-            </div>
-          ) : null}
-          <div className="mc-dialog-actions">
-            <button
-              type="button"
-              className="lk-btn lk-btn-ghost"
-              disabled={busy}
-              onClick={onCancel}
-            >
-              {t("common.cancel")}
-            </button>
-            <button type="submit" className="lk-btn lk-btn-primary" disabled={busy}>
-              {busy ? t("localKnowledge.create.creating") : t("localKnowledge.create.submit")}
-            </button>
+  return (
+    <KnowledgePodDialog
+      dialogRef={dialogRef}
+      title={t("localKnowledge.create.title")}
+      descriptionId={descriptionId}
+    >
+      {/* Copy used to promise "creates and indexes it" — POST /capsules only
+          creates a Draft; indexing is a separate step on the capsule page
+          (uiux-fix F032, C232). */}
+      <p id={descriptionId} className="mc-dialog-body">
+        {t("localKnowledge.create.description")}
+      </p>
+      <form onSubmit={(event) => void handleSubmit(event)}>
+        <label className="mc-dialog-field" htmlFor={inputId}>
+          <span className="mc-dialog-label">{t("localKnowledge.create.nameLabel")}</span>
+          <input
+            id={inputId}
+            ref={inputRef}
+            className={podRowStyles.cmpDialogInput}
+            value={name}
+            disabled={busy}
+            autoComplete="off"
+            aria-invalid={dialogError !== null}
+            aria-describedby={dialogError !== null ? errorId : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (validationError !== null) setValidationError(null);
+            }}
+          />
+        </label>
+        {/* role=alert + field link, matching the Compose dialog (uiux-fix F032, C103). */}
+        {dialogError !== null ? (
+          <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
+            {dialogError}
           </div>
-        </form>
-      </dialog>
-    </div>,
-    document.body,
+        ) : null}
+        <div className="mc-dialog-actions">
+          <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("localKnowledge.create.creating") : t("localKnowledge.create.submit")}
+          </Button>
+        </div>
+      </form>
+    </KnowledgePodDialog>
   );
 }
 
@@ -726,14 +709,9 @@ function EmptyState({
         <p className="lk-empty-title">{t("localKnowledge.overview.emptyTitle")}</p>
         <p className="lk-empty-body">{t("localKnowledge.overview.emptyBody")}</p>
       </div>
-      <button
-        type="button"
-        disabled={creating}
-        onClick={onCreateCapsule}
-        className="lk-btn lk-btn-primary"
-      >
+      <Button type="button" disabled={creating} onClick={onCreateCapsule} variant="primary">
         {creating ? t("localKnowledge.create.creating") : t("localKnowledge.overview.createFirst")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1051,7 +1029,8 @@ function CreatePodMenu({
       label={t("localKnowledge.hub.createMenu")}
       items={items}
       disabled={creating}
-      triggerClassName={`lk-btn lk-btn-primary ${podRowStyles.cmpCreateTrigger}`}
+      triggerVariant="primary"
+      triggerClassName={podRowStyles.cmpCreateTrigger}
       trigger={
         <>
           <PlusIcon size={14} />
@@ -1337,6 +1316,18 @@ function OverviewList({
   );
 }
 
+function useOverviewRequest(enabled: boolean, returnToOverview: () => void): void {
+  const onOverviewRequest = useEffectEvent(returnToOverview);
+  useEffect(() => {
+    if (!enabled) return;
+    const handleRequest = (): void => onOverviewRequest();
+    window.addEventListener(LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT, handleRequest);
+    return (): void => {
+      window.removeEventListener(LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT, handleRequest);
+    };
+  }, [enabled]);
+}
+
 export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   const { onOpenCapsule: externalOpenCapsule, showBackToWorkspace = true } = props;
   const t = useTranslate();
@@ -1358,6 +1349,12 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   );
   const graph = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
   const dialogs = useOverviewDialogs();
+
+  function returnToOverview(): void {
+    setActiveCapsuleId(null);
+    graph.reload();
+  }
+  useOverviewRequest(externalOpenCapsule === undefined, returnToOverview);
 
   async function submitCreateCapsule(name: string): Promise<void> {
     let createdId: KnowledgeCapsuleId;
@@ -1382,10 +1379,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
           type="button"
           className={`c-back ${detailStyles.backButton}`}
           aria-label={t("localKnowledge.overview.backToPods.aria")}
-          onClick={() => {
-            setActiveCapsuleId(null);
-            graph.reload();
-          }}
+          onClick={returnToOverview}
         >
           <BackIcon size={14} />
           <span>{t("localKnowledge.overview.backToPods")}</span>
@@ -1395,10 +1389,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
           {...(props.onOpenModelSettings !== undefined
             ? { onOpenModelSettings: props.onOpenModelSettings }
             : {})}
-          onDeleted={() => {
-            setActiveCapsuleId(null);
-            graph.reload();
-          }}
+          onDeleted={returnToOverview}
         />
       </div>
     );

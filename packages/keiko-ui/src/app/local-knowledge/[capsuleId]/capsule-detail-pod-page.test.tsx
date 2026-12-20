@@ -223,19 +223,41 @@ describe("CapsuleDetail — the pod page header", () => {
     const row = use.parentElement;
     expect(remove.parentElement).toBe(row);
     expect(row).toContainElement(more);
-    for (const button of [use, remove]) expect(button).toHaveClass("lk-btn");
+    expect(use).toHaveAttribute("data-variant", "primary");
+    expect(remove).toHaveAttribute("data-variant", "ghost");
     // Renaming is a quiet pencil on the name's line (knowledge-pods.html#pod), not a third button.
     expect(screen.getByRole("heading", { level: 1 }).parentElement).toContainElement(rename);
     expect(row).not.toContainElement(rename);
-    expect(rename).not.toHaveClass("lk-btn");
+    expect(rename).toHaveTextContent(/^$/u);
   });
 
   it("makes Use in chat the primary step only while the pod is ready", async () => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
     const use = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
-    expect(use).toHaveClass("lk-btn-primary");
+    expect(use).toHaveAttribute("data-variant", "primary");
     expect(use).not.toHaveAttribute("aria-disabled");
     expect(use).not.toHaveAttribute("title");
+  });
+
+  it("names a measured processing count once in the header", async () => {
+    const running: CapsuleDetailData = {
+      ...PROCESSING_ONE,
+      indexingJobs: PROCESSING_ONE.indexingJobs.map((job) => ({
+        ...job,
+        totalDocuments: 12,
+        processedDocuments: 9,
+      })),
+    };
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(running)}
+        actionImpls={{ fetchCapsuleDetailImpl: () => Promise.resolve(running) }}
+      />,
+    );
+
+    expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(
+      /^Processing 9 of 12 documents$/u,
+    );
   });
 
   it("makes Pause the one next step while the pod is processed, with no chat to open", async () => {
@@ -269,7 +291,7 @@ describe("CapsuleDetail — the pod page header", () => {
     );
     const resume = await screen.findByRole("button", { name: "Continue" });
     expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Paused/u);
-    expect(resume).toHaveClass("lk-btn-primary");
+    expect(resume).toHaveAttribute("data-variant", "primary");
     // A paused pod answers nothing, so there is no chat to open beside it.
     expect(screen.queryByRole("button", { name: "Use in chat: Fresh Pod" })).toBeNull();
     await user.click(resume);

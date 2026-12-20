@@ -49,7 +49,7 @@ export function useCapsuleDetail(
     (
       error: unknown,
       opts: { readonly quiet?: boolean; readonly keepView?: boolean },
-      scope: NonNullable<typeof activeScope.current>,
+      settled: ReturnType<typeof beginPodSelectionEvidence>,
     ): void => {
       if (opts.quiet === true) return;
       if (opts.keepView === true) {
@@ -58,7 +58,7 @@ export function useCapsuleDetail(
         setLoadError(formatError(error));
         setLoadStatus("error");
       }
-      scope.settled("failed");
+      settled("failed");
     },
     [],
   );
@@ -67,11 +67,12 @@ export function useCapsuleDetail(
     async (opts: { readonly quiet?: boolean; readonly keepView?: boolean } = {}): Promise<void> => {
       const scope = activeScope.current;
       if (scope?.capsuleId !== capsuleId) return;
+      const settled = opts.keepView === true ? beginPodSelectionEvidence() : scope.settled;
       if (capsuleId === "") {
         setData(null);
         setLoadError("No Knowledge Pod selected.");
         setLoadStatus("error");
-        scope.settled("unavailable");
+        settled("unavailable");
         return;
       }
       if (isForegroundLoad(opts)) {
@@ -82,19 +83,19 @@ export function useCapsuleDetail(
       try {
         const result = await fetchImpl(capsuleId);
         if (activeScope.current !== scope) {
-          scope.settled("stale");
+          settled("stale");
           return;
         }
         setData(result);
         setRefreshError(null);
         setLoadStatus("ready");
-        scope.settled("applied");
+        settled("applied");
       } catch (error) {
         if (activeScope.current !== scope) {
-          scope.settled("stale");
+          settled("stale");
           return;
         }
-        settleFailure(error, opts, scope);
+        settleFailure(error, opts, settled);
       }
     },
     [capsuleId, fetchImpl, settleFailure],

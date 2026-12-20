@@ -47,6 +47,8 @@ import {
   NATIVE_FIELDSET_RESET_STYLE,
 } from "@/app/components/desktop/native-element-styles";
 import { Icons } from "@/app/components/desktop/Icons";
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import {
   ActionsMenu,
   type ActionsMenuItem,
@@ -415,16 +417,16 @@ function PauseButton({
   t,
 }: Pick<NextStepProps, "nextStepRef" | "pausing" | "onPause" | "t">): ReactNode {
   return (
-    <button
+    <Button
       ref={nextStepRef}
       type="button"
-      className="lk-btn lk-btn-ghost"
+      variant="ghost"
       aria-busy={pausing}
       disabled={pausing}
       onClick={onPause}
     >
       {t(pausing ? "localKnowledge.pod.action.pausing" : "localKnowledge.pod.action.pause")}
-    </button>
+    </Button>
   );
 }
 
@@ -435,10 +437,10 @@ function ProcessNowButton({
   t,
 }: Pick<NextStepProps, "nextStepRef" | "continueLabel" | "onIndex" | "t">): ReactNode {
   return (
-    <button
+    <Button
       ref={nextStepRef}
       type="button"
-      className="lk-btn lk-btn-primary"
+      variant="primary"
       {...(continueLabel
         ? {}
         : {
@@ -450,7 +452,7 @@ function ProcessNowButton({
       {continueLabel
         ? t("localKnowledge.pod.action.continue")
         : t("localKnowledge.detail.actions.index.button")}
-    </button>
+    </Button>
   );
 }
 
@@ -479,27 +481,19 @@ function SearchModelHint({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <section
-      className={podRowStyles.cmpMsg}
-      data-tone="hint"
+    <InlineMessage
+      title={t("localKnowledge.searchModel.title")}
+      body={t("localKnowledge.searchModel.description")}
+      icon={<SettingsIcon size={16} />}
       data-docs-wide="true"
-      aria-label={t("localKnowledge.searchModel.title")}
-    >
-      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <SettingsIcon size={16} />
-      </span>
-      <div className={podRowStyles.cmpMsgBody}>
-        <p className={podRowStyles.cmpMsgTitle}>{t("localKnowledge.searchModel.title")}</p>
-        <p className={podRowStyles.cmpMsgText}>{t("localKnowledge.searchModel.description")}</p>
-        {onOpenModelSettings === undefined ? null : (
-          <div className={podRowStyles.cmpMsgActions}>
-            <button type="button" className="lk-btn lk-btn-ghost" onClick={onOpenModelSettings}>
-              {t("localKnowledge.searchModel.action")}
-            </button>
-          </div>
-        )}
-      </div>
-    </section>
+      actions={
+        onOpenModelSettings === undefined ? undefined : (
+          <Button variant="ghost" onClick={onOpenModelSettings}>
+            {t("localKnowledge.searchModel.action")}
+          </Button>
+        )
+      }
+    />
   );
 }
 
@@ -561,10 +555,10 @@ function MaintenanceActionsGroup(props: MaintenanceActionsGroupProps): ReactNode
       style={NATIVE_FIELDSET_RESET_STYLE}
     >
       {shown.map((button) => (
-        <button
+        <Button
           key={button.kind}
           type="button"
-          className="lk-btn lk-btn-ghost"
+          variant="ghost"
           data-recommended={recommendedFor(button.kind, props) ? "true" : "false"}
           aria-label={t(button.aria, { name: capsuleDisplayName })}
           title={t(button.help)}
@@ -572,7 +566,7 @@ function MaintenanceActionsGroup(props: MaintenanceActionsGroupProps): ReactNode
           onClick={() => props.onAction(button.kind)}
         >
           {t(button.label)}
-        </button>
+        </Button>
       ))}
     </fieldset>
   );
@@ -637,9 +631,9 @@ function UseInChatButton(
       : "localKnowledge.pod.useInChat.notReady";
   const reason = props.canAnswer ? undefined : t(notReadyKey);
   return (
-    <button
+    <Button
       type="button"
-      className={`lk-btn ${props.canAnswer ? "lk-btn-primary" : "lk-btn-ghost"}`}
+      variant={props.canAnswer ? "primary" : "ghost"}
       aria-label={t("localKnowledge.pod.action.named", {
         action: t("localKnowledge.pod.action.useInChat"),
         name,
@@ -657,7 +651,7 @@ function UseInChatButton(
       }}
     >
       {t("localKnowledge.pod.action.useInChat")}
-    </button>
+    </Button>
   );
 }
 
@@ -673,9 +667,10 @@ function HeaderActions(props: HeaderActionsProps): ReactNode {
   return (
     <div className={`${podRowStyles.cmpPodActions} ${podRowStyles.cmpHeaderActions}`}>
       <HeaderNextStep {...props} />
-      <button
+      <Button
         type="button"
-        className={`lk-btn lk-btn-ghost ${podRowStyles.cmpQuietDestructive}`}
+        variant="ghost"
+        className={podRowStyles.cmpQuietDestructive}
         aria-label={t("localKnowledge.detail.actions.delete.aria", { name })}
         title={t("localKnowledge.detail.help.actionDelete")}
         disabled={props.deleteDisabled}
@@ -683,7 +678,7 @@ function HeaderActions(props: HeaderActionsProps): ReactNode {
       >
         <TrashIcon size={14} />
         <span>{t("common.delete")}</span>
-      </button>
+      </Button>
       <ActionsMenu
         label={t("localKnowledge.pod.action.more", { name })}
         items={headerMenuItems(props)}
@@ -734,13 +729,13 @@ function ConfirmModal({ kind, onConfirm, onCancel }: ConfirmModalProps): ReactNo
           </div>
 
           <div className="dlg-foot">
-            <button type="button" className="dlg-btn" onClick={onCancel}>
+            <Button variant="ghost" onClick={onCancel}>
               {t("common.cancel")}
-            </button>
+            </Button>
             {/* Maintenance keeps every document: a neutral primary, red stays for data loss. */}
-            <button type="button" className="dlg-btn dlg-primary" onClick={onConfirm}>
+            <Button variant="primary" onClick={onConfirm}>
               {confirmButtonLabel(kind, t)}
-            </button>
+            </Button>
           </div>
         </dialog>
       </div>
@@ -799,9 +794,9 @@ function AffectedSetsNotice({
           </div>
         </div>
         <div className="dlg-foot">
-          <button type="button" className="dlg-btn" onClick={onContinue}>
+          <Button variant="ghost" onClick={onContinue}>
             {t("common.continue")}
-          </button>
+          </Button>
         </div>
       </div>
     </div>,
@@ -817,6 +812,8 @@ export interface CapsuleActionsProps {
   readonly capsuleId: KnowledgeCapsuleId;
   readonly capsuleDisplayName: string;
   readonly sourceCount: number;
+  /** The source list rendered by the page after its latest successful read. */
+  readonly sourceSnapshot?: CapsuleDetail["sources"];
   readonly lifecycleState: CapsuleLifecycleState;
   /**
    * The pod's one state as the list row reads it. Decides whether the pod can answer (Use in chat
@@ -1058,11 +1055,10 @@ interface AddedDocuments {
   readonly showSearchModelHint: boolean;
 }
 
-// The next step (Pause while it runs) takes focus exactly once per add, as soon as the re-read
-// shows a source; later source-count changes never pull focus back. A removal makes the
-// confirmation stale.
+// The next step takes focus once per add. The receipt is visible while the page still has
+// the previous source list. A repeated add can bring in a fresh list without changing the count.
 function useAddFocus(
-  sourceCount: number,
+  { sourceCount, sourceSnapshot }: Pick<CapsuleActionsProps, "sourceCount" | "sourceSnapshot">,
   generation: number,
   focusOnceRef: RefObject<boolean>,
   nextStepRef: RefObject<HTMLButtonElement | null>,
@@ -1074,14 +1070,17 @@ function useAddFocus(
     nextStepRef.current?.focus();
   }, [generation, sourceCount, nextStepRef, focusOnceRef]);
 
-  const previousSourceCountRef = useRef(sourceCount);
+  const previous = useRef({ sourceCount, sourceSnapshot });
   useEffect(() => {
-    if (sourceCount < previousSourceCountRef.current) {
+    if (
+      sourceCount !== previous.current.sourceCount ||
+      sourceSnapshot !== previous.current.sourceSnapshot
+    ) {
       clearAdded();
-      focusOnceRef.current = false;
     }
-    previousSourceCountRef.current = sourceCount;
-  }, [sourceCount, clearAdded, focusOnceRef]);
+    if (sourceCount < previous.current.sourceCount) focusOnceRef.current = false;
+    previous.current = { sourceCount, sourceSnapshot };
+  }, [sourceCount, sourceSnapshot, clearAdded, focusOnceRef]);
 }
 
 // What happens after documents were added: processing starts by itself when a search model is
@@ -1097,7 +1096,7 @@ function useAddedDocuments(
   const [generation, setGeneration] = useState(0);
   const searchModelAvailable = props.searchModelAvailable ?? true;
   const clearAdded = useCallback((): void => setAddedSource(null), []);
-  useAddFocus(props.sourceCount, generation, focusOnceRef, nextStepRef, clearAdded);
+  useAddFocus(props, generation, focusOnceRef, nextStepRef, clearAdded);
 
   function handleAdded(label: string): void {
     setAddedSource(label.trim() === "" ? null : label);

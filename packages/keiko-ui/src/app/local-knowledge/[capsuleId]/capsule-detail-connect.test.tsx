@@ -156,8 +156,35 @@ describe("CapsuleDetail — connect a source (#4335)", () => {
 
     releaseReread(CONNECTED_POD);
     expect(ACTIONS.startIndexingImpl).toHaveBeenCalledWith(ID);
+    await screen.findByRole("list", { name: "Knowledge Pod sources" });
+    await waitFor(() => expect(screen.queryByText(/^Added docs\.$/u)).toBeNull());
     const pause = await screen.findByRole("button", { name: /pause/i });
     await waitFor(() => expect(pause).toHaveFocus());
+  });
+
+  it("clears a repeated add after a fresh source list with the same count", async () => {
+    const user = userEvent.setup();
+    connectCapsuleSourceMock.mockResolvedValue({ capsule: CAPSULE });
+    let releaseReread: (detail: CapsuleDetailData) => void = () => undefined;
+    const fetchDetailImpl = vi
+      .fn<() => Promise<CapsuleDetailData>>()
+      .mockResolvedValueOnce(CONNECTED_POD)
+      .mockReturnValueOnce(
+        new Promise<CapsuleDetailData>((resolve) => {
+          releaseReread = resolve;
+        }),
+      )
+      .mockResolvedValue(CONNECTED_POD);
+    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} actionImpls={ACTIONS} />);
+
+    await user.click(await screen.findByRole("button", { name: /^add documents$/i }));
+    await user.type(await screen.findByLabelText(/folder or file/i), "/tmp/docs");
+    await user.click(screen.getByRole("button", { name: /^add$/i }));
+    expect(await screen.findByText(/^Added docs\.$/u)).toBeInTheDocument();
+
+    releaseReread({ ...CONNECTED_POD, sources: [...CONNECTED_POD.sources] });
+    await waitFor(() => expect(screen.queryByText(/^Added docs\.$/u)).toBeNull());
+    expect(screen.getByRole("list", { name: "Knowledge Pod sources" })).toBeVisible();
   });
 
   it("keeps a failed connect visible and shows no confirmation", async () => {

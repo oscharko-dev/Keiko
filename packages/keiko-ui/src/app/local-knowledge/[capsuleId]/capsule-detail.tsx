@@ -71,6 +71,8 @@ import {
   ActionsMenu,
   type ActionsMenuItem,
 } from "@/app/components/desktop/widgets/shared/ActionsMenu";
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import { DisconnectConfirmDialog } from "../disconnect-dialog";
 import { useSourceRemoval } from "./use-source-removal";
 import { CapsuleRename } from "./capsule-rename";
@@ -284,11 +286,11 @@ function MoreRowsButton({
 }): ReactNode {
   if (!showAll && hiddenCount <= 0) return null;
   return (
-    <button type="button" className="lk-btn lk-btn-ghost" onClick={onToggle}>
+    <Button type="button" variant="ghost" onClick={onToggle}>
       {showAll
         ? t("localKnowledge.detail.rows.showFewer", { noun })
         : t("localKnowledge.detail.rows.showMore", { count: hiddenCount, noun })}
-    </button>
+    </Button>
   );
 }
 
@@ -1007,16 +1009,16 @@ function ContextualRetrievalSection({
           }
         />
       </div>
-      <button
+      <Button
         type="button"
-        className="lk-btn lk-btn-ghost"
+        variant="ghost"
         disabled={busy}
         aria-busy={busy}
         title={t("localKnowledge.detail.help.contextSave")}
         onClick={() => void handleSave()}
       >
         {busy ? t("common.saving") : t("localKnowledge.detail.context.save")}
-      </button>
+      </Button>
       {message !== null ? (
         <output className="lkd-status-callout" style={NATIVE_BLOCK_STYLE} data-tone="warn">
           {message}
@@ -1592,38 +1594,33 @@ function IndexingRecoverySection({
   if (recovery.state !== "resumable") return null;
   const title = t("localKnowledge.detail.recovery.title");
   return (
-    <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
-      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <AlertGlyph size={16} />
-      </span>
-      <div className={podRowStyles.cmpMsgBody}>
-        <p className={podRowStyles.cmpMsgTitle}>{title}</p>
-        <p className={podRowStyles.cmpMsgText}>
-          {t("localKnowledge.detail.recovery.resumable", {
-            sources: recovery.sourceCount,
-            processed: recovery.processedDocuments,
-          })}
-        </p>
-        <div className={podRowStyles.cmpMsgActions}>
-          <button
-            type="button"
-            className="lk-btn lk-btn-primary"
-            disabled={busy}
-            aria-label={t("localKnowledge.detail.recovery.resumeAria")}
-            onClick={() => void handleResume()}
-          >
-            {busy
-              ? t("localKnowledge.detail.recovery.resuming")
-              : t("localKnowledge.pod.action.continue")}
-          </button>
+    <InlineMessage
+      tone="warn"
+      title={title}
+      icon={<AlertGlyph size={16} />}
+      body={t("localKnowledge.detail.recovery.resumable", {
+        sources: recovery.sourceCount,
+        processed: recovery.processedDocuments,
+      })}
+      actions={
+        <Button
+          variant="primary"
+          disabled={busy}
+          aria-label={t("localKnowledge.detail.recovery.resumeAria")}
+          onClick={() => void handleResume()}
+        >
+          {busy
+            ? t("localKnowledge.detail.recovery.resuming")
+            : t("localKnowledge.pod.action.continue")}
+        </Button>
+      }
+    >
+      {error !== null ? (
+        <div role="alert" className="lk-alert">
+          {error}
         </div>
-        {error !== null ? (
-          <div role="alert" className="lk-alert">
-            {error}
-          </div>
-        ) : null}
-      </div>
-    </section>
+      ) : null}
+    </InlineMessage>
   );
 }
 
@@ -1800,22 +1797,26 @@ function searchModelMissing(data: CapsuleDetailData): boolean {
   return reason === "gateway-config-missing" || reason === "no-current-embedding-model";
 }
 
-function documentsLine(data: CapsuleDetailData, t: I18nTranslate): string | undefined {
+function podStateSummary(data: CapsuleDetailData, state: PodRowState, t: I18nTranslate): string {
+  const word = t(state.labelKey);
+  if (state.kind === "empty") return word;
   const job = latestJob(data);
-  // One document under way is "1 document", never "0 of 1": its own steps show how far it is.
-  if (job?.status === "running" && job.totalDocuments === 1) {
-    return t("localKnowledge.pod.meta.documents.one");
-  }
-  if (job?.status === "running" && job.totalDocuments > 0) {
+  const runningTotal =
+    state.kind === "processing" && job?.status === "running" ? job.totalDocuments : 0;
+  if (job !== undefined && runningTotal > 1) {
     return t("localKnowledge.pod.state.processingCount", {
       done: completedDocuments(job),
-      total: job.totalDocuments,
+      total: runningTotal,
     });
   }
-  const count = data.health.documentCount;
-  if (count <= 0) return undefined;
-  if (count === 1) return t("localKnowledge.pod.meta.documents.one");
-  return t("localKnowledge.pod.meta.documents.many", { count });
+  // One document under way is "1 document"; its own steps show how far it is.
+  const count = runningTotal === 1 ? 1 : data.health.documentCount;
+  if (count <= 0) return word;
+  const documents =
+    count === 1
+      ? t("localKnowledge.pod.meta.documents.one")
+      : t("localKnowledge.pod.meta.documents.many", { count });
+  return t("localKnowledge.pod.state.line", { state: word, documents });
 }
 
 /**
@@ -1869,12 +1870,7 @@ function PodStateLine({ data }: { readonly data: CapsuleDetailData }): ReactNode
   const t = useTranslate();
   const locale = useLocale();
   const state = podPageState(data);
-  const documents = documentsLine(data, t);
-  const word = t(state.labelKey);
-  const line =
-    documents === undefined || state.kind === "empty"
-      ? word
-      : t("localKnowledge.pod.state.line", { state: word, documents });
+  const line = podStateSummary(data, state, t);
   const processedAt = processedAtSuffix(data, state.kind, locale, t);
   const label = processedAt === undefined ? line : `${line} · ${processedAt}`;
   return (
@@ -1962,25 +1958,17 @@ function PartlyReadHint({
     t,
   );
   return (
-    <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
-      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <AlertGlyph size={16} />
-      </span>
-      <div className={podRowStyles.cmpMsgBody}>
-        <p className={podRowStyles.cmpMsgTitle}>{title}</p>
-        <p className={podRowStyles.cmpMsgText}>{description}</p>
-        <div className={podRowStyles.cmpMsgActions}>
-          <button
-            type="button"
-            className="lk-btn lk-btn-ghost"
-            disabled={disabled}
-            onClick={onRetry}
-          >
-            {t("localKnowledge.pod.action.retry")}
-          </button>
-        </div>
-      </div>
-    </section>
+    <InlineMessage
+      tone="warn"
+      title={title}
+      body={description}
+      icon={<AlertGlyph size={16} />}
+      actions={
+        <Button variant="ghost" disabled={disabled} onClick={onRetry}>
+          {t("localKnowledge.pod.action.retry")}
+        </Button>
+      }
+    />
   );
 }
 
@@ -2490,6 +2478,7 @@ function PodPage(props: PodPageProps): ReactNode {
       capsuleId={capsuleId}
       capsuleDisplayName={data.capsule.displayName}
       sourceCount={data.sources.length}
+      sourceSnapshot={data.sources}
       lifecycleState={data.capsule.lifecycleState}
       podStateKind={podPageState(data).kind}
       vectorCompatible={data.health.vectorCompatible}

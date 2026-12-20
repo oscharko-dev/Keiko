@@ -55,11 +55,9 @@
 
 .cmpMeta {
   display: block;
-  overflow: hidden;
   color: var(--text-secondary);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cmpMark {
@@ -120,29 +118,16 @@
    column of actions lines up from row to row. */
 .cmpNext {
   min-inline-size: 10.5rem;
-  border: 1px solid var(--button-secondary-border);
-  background: var(--button-secondary-surface);
-  color: var(--button-secondary-text);
-  white-space: nowrap;
-}
-
-.cmpNext:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--button-secondary-surface-hover);
 }
 
 /* Delete is an icon button (c-iconbtn--destructive): no frame at rest, neutral colour, red only
    on hover and keyboard focus, where the person is about to act. */
-.cmpTrash {
-  padding: 0;
-  width: 30px;
-  border: 1px solid transparent;
-  background: transparent;
+.cmpTrash[data-variant="ghost"] {
   color: var(--text-secondary);
 }
 
-.cmpTrash:hover:not(:disabled),
-.cmpTrash:focus-visible {
+.cmpTrash[data-variant="ghost"]:hover:not(:disabled),
+.cmpTrash[data-variant="ghost"]:focus-visible {
   background: color-mix(in oklch, var(--feedback-danger) 12%, transparent);
   color: var(--feedback-danger);
 }
@@ -347,9 +332,14 @@
 }
 
 .cmpPodHead > .cmpHeadText {
-  flex: 1;
-  min-width: 12rem;
+  flex: 1 1 12rem;
   gap: 4px;
+}
+
+.cmpPodHead .cmpState {
+  align-items: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cmpPodSection {
@@ -528,62 +518,6 @@
   margin: 0;
   color: var(--text-secondary);
   font-size: 12px;
-}
-
-/* The design system's inline message (design-system/components.css .c-msg): neutral for a calm
-   hint, amber for attention. The level sits on the icon tile only. */
-.cmpMsg {
-  --sev: var(--text-tertiary);
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  padding: 13px 15px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control, 8px);
-  background: var(--surface-primary);
-}
-
-/* Amber names attention on the icon only; the card stays neutral, as .c-msg--warn does. A tinted
-   card is the danger level's alone (design-system/messages.html#mapping). */
-.cmpMsg[data-tone="warn"] {
-  --sev: var(--feedback-warning);
-}
-
-.cmpMsgIcon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--sev, var(--text-tertiary)) 15%, transparent);
-  color: var(--sev, var(--text-tertiary));
-}
-
-.cmpMsgBody {
-  flex: 1;
-  min-width: 0;
-}
-
-.cmpMsgTitle {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.cmpMsgText {
-  margin: 2px 0 0;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.cmpMsgActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
 }
 
 /* The run of a pod being processed (design-system/knowledge-pods.html#mock-long): one accent bar

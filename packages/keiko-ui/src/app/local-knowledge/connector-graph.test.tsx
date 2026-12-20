@@ -23,6 +23,7 @@ import { ApiError } from "@/lib/api";
 import {
   LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT,
   LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE,
+  LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT,
   LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT,
   type LocalKnowledgeConnectorDropDetail,
   type LocalKnowledgeUseInChatDetail,
@@ -49,6 +50,7 @@ import {
 } from "@/lib/client-diagnostics";
 
 const pushMock = vi.fn();
+const emptySearchParams = new URLSearchParams();
 
 type MockLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
   readonly href: string;
@@ -65,6 +67,7 @@ vi.mock("next/link", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
+  useSearchParams: (): URLSearchParams => emptySearchParams,
 }));
 
 const originalPlatform = window.navigator.platform;
@@ -396,6 +399,26 @@ describe("ConnectorGraph — with capsules", () => {
       expect(screen.getByText("Alpha Docs")).toBeInTheDocument();
     });
     expect(screen.getByText("Beta Notes")).toBeInTheDocument();
+  });
+
+  it("returns an already open Pod page to the refreshed overview when Chat requests it", async () => {
+    const user = userEvent.setup();
+    const fetchCapsules = vi
+      .fn(fetchWith([makeCapsule({ displayName: "Pod to process again" })]))
+      .mockImplementationOnce(fetchWith([makeCapsule({ displayName: "Other Pod" })]));
+    render(<ConnectorGraph fetchCapsulesImpl={fetchCapsules} />);
+
+    await user.click(await screen.findByRole("button", { name: "Open Knowledge Pod Other Pod" }));
+    expect(screen.getByRole("button", { name: "Back to all Knowledge Pods" })).toBeVisible();
+    act(() => {
+      window.dispatchEvent(new Event(LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT));
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Open Knowledge Pod Pod to process again" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Back to all Knowledge Pods" })).toBeNull();
+    expect(fetchCapsules).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -2534,7 +2557,7 @@ describe("ConnectorGraph — delete a document pod", () => {
     // No typed name: the dialog has no text field.
     expect(within(dialog).queryByRole("textbox")).toBeNull();
     // The confirm button is the only danger-styled control in the dialog.
-    const danger = dialog.querySelectorAll(".lk-btn-danger");
+    const danger = dialog.querySelectorAll('[data-variant="danger"]');
     expect(danger).toHaveLength(1);
     expect(danger[0]).toHaveTextContent("Delete pod");
     expect(deleteCapsuleImpl).not.toHaveBeenCalled();

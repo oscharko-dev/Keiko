@@ -65,6 +65,43 @@ describe("Knowledge Pod selection evidence", () => {
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("PRIVATE detail unavailable");
   });
 
+  it("records the source refresh and its retry on separate body-free correlations", async () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const base = indexingDetail();
+    const detail: CapsuleDetail = {
+      ...base,
+      capsule: { ...base.capsule, id: capsuleId(), lifecycleState: "ready" },
+      indexingJobs: [],
+    };
+    const fetchImpl = vi
+      .fn<() => Promise<CapsuleDetail>>()
+      .mockResolvedValueOnce(detail)
+      .mockRejectedValueOnce(new Error("PRIVATE source refresh failed"))
+      .mockResolvedValueOnce({ ...detail });
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.loadStatus).toBe("ready"));
+
+    diagnostic.mockClear();
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.refreshError).not.toBeNull());
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.refreshError).toBeNull());
+
+    const [first, failed, second, applied] = diagnostic.mock.calls.map(([, meta]) => meta);
+    expect(diagnostic).toHaveBeenCalledTimes(4);
+    expect(first?.stageReport).toMatchObject({
+      stage: "knowledge pod selection",
+      phase: "started",
+    });
+    expect(failed?.stageReport).toMatchObject({ phase: "settled", navigationOutcome: "failed" });
+    expect(failed?.correlationId).toBe(first?.correlationId);
+    expect(second?.correlationId).not.toBe(first?.correlationId);
+    expect(applied?.stageReport).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
+    expect(applied?.correlationId).toBe(second?.correlationId);
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("PRIVATE source refresh failed");
+  });
+
   it("settles selection only after its actual detail request resolves", async () => {
     const diagnostic = vi.fn<ClientDiagnosticWriter>();
     setClientDiagnosticWriter(diagnostic);
