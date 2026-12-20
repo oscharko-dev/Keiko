@@ -337,15 +337,21 @@ Knowledge Pods hub owns choices and processing after the change. Reranker
 choices come from the gateway's role inventory and use the shared probe before publication. A
 saved Off choice survives connection edits through `rerankerDisabled`.
 
-Gateway Setup uses the same approval before publishing a different search binding. Changing the
-endpoint for the same model ID and removing the search model also require approval. Discovery and
-probes run on the draft. The Setup confirmation repeats verification and checks that the result
-matches the approved binding, saved configuration and Pod inventory before publishing. The server
+Gateway Setup uses the same approval before publishing a different search binding. Setup retains
+an explicit search model while the rebuilt catalog still admits it as an embedding. If it
+disappears or changes role, the fallback or removal requires approval. Changing the endpoint for
+the same search model ID also requires approval. Discovery and probes run on the draft. The Setup
+confirmation repeats verification and checks that the result matches the approved binding, saved
+configuration and Pod inventory before publishing. The server
 keeps only the preview and binding metadata between the requests. A cancelled Setup leaves the
 existing configuration and index untouched. When the last embedding provider is removed, the
 stored active model still defines which Knowledge Pods can answer. A compatible
 Pod can answer keyword searches in Chat and Editor. Dense search resumes after a compatible
 provider is configured or a migration publishes replacement indexes.
+
+Roles compares the saved and accepted search configurations, including automatic model order and
+effective connections after environment overrides. A mismatch requires restarting Keiko to load
+the saved configuration. Roles verifies and publishes the same prepared active configuration.
 
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
@@ -587,6 +593,10 @@ The provider prefilter refuses a ready Pod for that repository when its index us
 embedding model or endpoint. It records `search.central-embedding-refused` under the search
 correlation before any query embedding or live refresh. Repository file keyword search remains
 available through the workspace search path.
+
+Chat records Pod retrieval and context assembly when they occur. The `model-context-sent` audit
+requires an observed provider dispatch. A later epoch refusal preserves that audit and withholds
+the assistant turn.
 
 The first consumption version intersects pod hits with `request.documents`, preserving current
 match validation
