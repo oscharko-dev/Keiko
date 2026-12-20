@@ -539,7 +539,7 @@ describe("Setup verifies the effective reranker before wiring it", () => {
   });
 });
 
-describe("Gateway metadata saves keep temporary reranker settings in memory", () => {
+describe("Gateway metadata saves keep temporary connection settings in memory", () => {
   const modelId = "qwen-chat";
   const savedReranker = {
     modelId: "house-reranker",
@@ -566,6 +566,22 @@ describe("Gateway metadata saves keep temporary reranker settings in memory", ()
     apiKeyHeaderName: "x-api-key",
     timeoutMs: 7_788,
   };
+  const savedEmbedding = {
+    modelId: "vectors-secondary",
+    baseUrl: "https://vectors.example.invalid/v1",
+    apiKeyHeaderName: "authorization",
+    endpointStyle: "openai-compatible",
+    realtimeAuthMode: "api-key",
+  };
+  const liveEmbedding = {
+    modelId: savedEmbedding.modelId,
+    baseUrl: "https://temporary-vectors.example.invalid/v1",
+    apiKey: "synthetic-metadata-temporary-vector-key",
+    apiKeyHeaderName: "x-api-key",
+    endpointStyle: "azure-openai-deployment",
+    apiVersion: "2025-01-01-preview",
+    realtimeAuthMode: "ephemeral-session",
+  };
   const env = {
     KEIKO_RERANKER_MODEL_ID: liveReranker.modelId,
     KEIKO_RERANKER_API: liveReranker.api,
@@ -573,6 +589,12 @@ describe("Gateway metadata saves keep temporary reranker settings in memory", ()
     KEIKO_RERANKER_API_KEY_HEADER_NAME: liveReranker.apiKeyHeaderName,
     KEIKO_RERANKER_TIMEOUT_MS: String(liveReranker.timeoutMs),
     KEIKO_RERANKER_API_KEY: "synthetic-metadata-temporary-key",
+    KEIKO_MODEL_VECTORS_SECONDARY_BASE_URL: liveEmbedding.baseUrl,
+    KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: liveEmbedding.apiKey,
+    KEIKO_MODEL_VECTORS_SECONDARY_API_KEY_HEADER_NAME: liveEmbedding.apiKeyHeaderName,
+    KEIKO_MODEL_VECTORS_SECONDARY_ENDPOINT_STYLE: liveEmbedding.endpointStyle,
+    KEIKO_MODEL_VECTORS_SECONDARY_API_VERSION: liveEmbedding.apiVersion,
+    KEIKO_MODEL_VECTORS_SECONDARY_REALTIME_AUTH_MODE: liveEmbedding.realtimeAuthMode,
   };
   const checkedAt = "2026-08-02T08:00:00.000Z";
   const report: GatewayReadinessReport = {
@@ -605,12 +627,18 @@ describe("Gateway metadata saves keep temporary reranker settings in memory", ()
   }
 
   async function sourceFixture(): Promise<UiHandlerDeps> {
-    const { deps } = await setupFixture(
-      CHAT_AND_RERANKER,
-      answeringRerankPort(),
-      env,
-      savedGateway,
-    );
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), env, {
+      ...savedGateway,
+      providers: [
+        ...savedGateway.providers,
+        {
+          ...savedEmbedding,
+          apiKey: "synthetic-metadata-vector-key",
+          capability: createDefaultEmbeddingCapability(savedEmbedding.modelId),
+        },
+      ],
+      retrieval: { embeddingModelId: savedEmbedding.modelId },
+    });
     return deps;
   }
 
@@ -674,15 +702,32 @@ describe("Gateway metadata saves keep temporary reranker settings in memory", ()
         capabilities: [{ id: modelId, citationBehaviour: "never" }],
       },
     },
-  ])("retains the declared reranker when saving $source", async ({ update, savedChange }) => {
+  ])("retains the declared connections when saving $source", async ({ update, savedChange }) => {
     const deps = await sourceFixture();
     await update(deps);
     const bytes = readFileSync(liveGateway(deps).storagePath, "utf8");
-    const config = JSON.parse(bytes) as unknown;
-    expect(config).toMatchObject(savedChange);
+    const config = JSON.parse(bytes) as {
+      providers: { modelId: string }[];
+      capabilities: { id: string }[];
+    };
+    expect({
+      providers: config.providers.filter((provider) => provider.modelId === modelId),
+      capabilities: config.capabilities.filter((capability) => capability.id === modelId),
+    }).toMatchObject(savedChange);
     expect(config).toMatchObject({ reranker: savedReranker });
+    const storedEmbedding = config.providers.find(
+      (provider) => provider.modelId === savedEmbedding.modelId,
+    );
+    expect(storedEmbedding).toMatchObject(savedEmbedding);
+    expect(storedEmbedding).not.toHaveProperty("apiVersion");
     expect(bytes).not.toContain(env.KEIKO_RERANKER_API_KEY);
+    expect(bytes).not.toContain(liveEmbedding.apiKey);
     expect(currentGatewayConfig(deps)?.reranker).toMatchObject(liveReranker);
+    expect(
+      currentGatewayConfig(deps)?.providers.find(
+        (provider) => provider.modelId === liveEmbedding.modelId,
+      ),
+    ).toMatchObject(liveEmbedding);
   });
 
   const drift = [
@@ -738,6 +783,71 @@ describe("Gateway metadata saves keep temporary reranker settings in memory", ()
     };
     expect(saved.reranker).toEqual(savedReranker);
     expect(currentGatewayConfig(deps)?.reranker).toMatchObject(liveReranker);
+  });
+
+  it("keeps temporary connection fields out of the first environment-only Gateway save", async () => {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), {
+      KEIKO_MODEL_QWEN_CHAT_BASE_URL: savedReranker.baseUrl,
+      KEIKO_MODEL_QWEN_CHAT_API_KEY: "synthetic-bootstrapped-credential",
+      KEIKO_MODEL_QWEN_CHAT_ENDPOINT_STYLE: liveEmbedding.endpointStyle,
+      KEIKO_MODEL_QWEN_CHAT_API_VERSION: liveEmbedding.apiVersion,
+    });
+    const holder = liveGateway(deps);
+    expect(existsSync(holder.storagePath)).toBe(false);
+    expect((await saveSettings(deps)).status).toBe(200);
+    const saved = JSON.parse(readFileSync(holder.storagePath, "utf8")) as {
+      providers: Record<string, unknown>[];
+    };
+    expect(saved.providers[0]).toMatchObject({ modelId, timeoutMs: 40_000 });
+    for (const field of ["baseUrl", "apiKey", "endpointStyle", "apiVersion"])
+      expect(saved.providers[0]).not.toHaveProperty(field);
+    expect(holder.current()?.providers[0]).toMatchObject({
+      baseUrl: savedReranker.baseUrl,
+      endpointStyle: liveEmbedding.endpointStyle,
+      apiVersion: liveEmbedding.apiVersion,
+    });
+  });
+
+  it("keeps an alias discovered only at a temporary endpoint in the runtime catalog", async () => {
+    const alias = "temporary-discovered-chat";
+    const { deps } = await setupFixture(
+      [
+        { model_name: modelId, model_info: { mode: "chat" } },
+        { model_name: alias, model_info: { mode: "chat" } },
+      ],
+      answeringRerankPort(),
+      { KEIKO_MODEL_QWEN_CHAT_BASE_URL: liveEmbedding.baseUrl },
+      {
+        providers: savedGateway.providers.map((provider) => ({
+          ...provider,
+          tokenCounter: "litellm",
+          catalogOrigin: "discovered",
+        })),
+      },
+    );
+    const holder = liveGateway(deps);
+    await deps.waitForStartupGatewayCatalog?.();
+    expect(
+      holder.current()?.providers.find((provider) => provider.modelId === alias),
+    ).toMatchObject({
+      baseUrl: liveEmbedding.baseUrl,
+      apiKeySourceModelId: modelId,
+    });
+    expect((await saveSettings(deps)).status).toBe(200);
+    const bytes = readFileSync(holder.storagePath, "utf8");
+    expect(JSON.parse(bytes) as unknown).toMatchObject({
+      providers: [{ modelId, baseUrl: savedReranker.baseUrl, timeoutMs: 40_000 }],
+    });
+    expect(bytes).not.toContain(alias);
+    expect(holder.current()?.providers.map((provider) => provider.modelId)).toContain(alias);
+    holder.recordVerifiedCapability(alias, { streaming: false }, checkedAt);
+    const result = await handleApplyGatewayVerifiedCapabilities(
+      { ...ctx({ fields: { streaming: false } }), params: { modelId: alias } },
+      deps,
+    );
+    expect(result.status).toBe(409);
+    expect(holder.verifiedCapability(alias)?.fields.streaming).toBe(false);
+    expect(readFileSync(holder.storagePath, "utf8")).toBe(bytes);
   });
 });
 

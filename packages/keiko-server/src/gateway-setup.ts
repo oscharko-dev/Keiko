@@ -4034,6 +4034,7 @@ interface SetupRequest {
   readonly workflowEligibleModelIds: readonly string[];
   readonly workflowEligibleModelIdsConfigured: boolean;
   readonly voiceProviders: readonly SetupVoiceProvider[];
+  readonly voiceConnectionEdits: VoiceConnectionEdits | undefined;
   readonly figmaAccessToken: string | undefined;
   readonly verifyGateway: boolean;
   readonly verifyFigmaCredential: boolean;
@@ -6165,6 +6166,20 @@ function storedRestoreListsForSetup(
   };
 }
 
+function submittedVoiceConnectionEdits(
+  input: SetupRequestAssembly,
+): VoiceConnectionEdits | undefined {
+  const fields = new Set<ProviderConnectionField>(
+    VOICE_CONNECTION_FIELDS.flatMap(([field, fields]) =>
+      hasNonBlankStringField(input.raw, field) ? fields : [],
+    ),
+  );
+  if (fields.size === 0) return undefined;
+  const submitted = submittedVoiceRoleTargets(input.raw, input.current);
+  const targets = submitted.length === 0 ? selectedVoiceProviders(input.current) : submitted;
+  return { fields, modelIds: new Set(targets.map(({ modelId }) => modelId)) };
+}
+
 function assembleSetupRequest(input: SetupRequestAssembly): SetupRequest | RouteResult {
   const voiceModelIdError = validateVoiceModelIdSeparation(
     input.voiceProviders,
@@ -6190,6 +6205,7 @@ function assembleSetupRequest(input: SetupRequestAssembly): SetupRequest | Route
     workflowEligibleModelIds: resolved.workflowEligibleModelIds,
     workflowEligibleModelIdsConfigured: hasListField(input.raw, "workflowEligibleModelIds"),
     voiceProviders: input.voiceProviders,
+    voiceConnectionEdits: submittedVoiceConnectionEdits(input),
     figmaAccessToken: input.figmaAccessToken ?? input.current?.figma?.accessToken,
     verifyGateway: setupRequiresGatewayVerification(
       input.raw,
@@ -8913,19 +8929,25 @@ function fileDeclaredProviderRecords(
 ): ReadonlyMap<string, Record<string, unknown>> | undefined {
   try {
     const parsed: unknown = JSON.parse(readFileSync(storagePath, "utf8"));
-    if (!isRecord(parsed) || !Array.isArray(parsed.providers)) return undefined;
-    return new Map(
-      parsed.providers.flatMap((entry) =>
-        isRecord(entry) && typeof entry.modelId === "string"
-          ? ([[entry.modelId, entry]] as const)
-          : [],
-      ),
-    );
+    return isRecord(parsed) ? declaredProviderRecords(parsed.providers) : undefined;
   } catch {
     // An unreadable or malformed file leaves the durable view exactly as parsed — the same
     // fall-back durableStoredGatewayView makes for that state.
     return undefined;
   }
+}
+
+function declaredProviderRecords(
+  providers: unknown,
+): ReadonlyMap<string, Record<string, unknown>> | undefined {
+  if (!Array.isArray(providers)) return undefined;
+  return new Map(
+    providers.flatMap((entry) =>
+      isRecord(entry) && typeof entry.modelId === "string"
+        ? ([[entry.modelId, entry]] as const)
+        : [],
+    ),
+  );
 }
 
 function validateWorkflowEligibleModelIds(
@@ -9021,7 +9043,7 @@ function saveExistingConfigUpdate(
     request,
     withWorkflowEligibilityPatch(request, current),
   );
-  const savedReranker = readMetadataRerankerSelection(updatedCurrent, gatewayConfig, deps.env);
+  const declarations = readMetadataGatewayDeclarations(updatedCurrent, gatewayConfig, deps.env);
   const rawConfig = applyVoiceProviders(
     rawConfigFromCurrent(updatedCurrent, request.figmaAccessToken, request.timeoutMs),
     request.voiceProviders,
@@ -9029,7 +9051,11 @@ function saveExistingConfigUpdate(
   );
   const prepared = prepareExistingGatewayUpdate(rawConfig, gatewayConfig, deps);
   return publishGatewaySetupWhenApproved(request.embeddingSelection, prepared.active, deps, () => {
-    const update = { ...prepared, raw: withSavedRerankerSelection(prepared.raw, savedReranker) };
+    const raw = withMetadataGatewayDeclarations(prepared.raw, declarations, deps.env, {
+      voiceEdits: request.voiceConnectionEdits,
+      modelIds: request.workflowEligibleModelIdsConfigured ? request.workflowEligibleModelIds : [],
+    });
+    const update = { ...prepared, raw };
     publishExistingGatewayUpdate(update, gatewayConfig, deps, request.correlationId);
     const { config } = prepared;
     logVoiceSetupResolution(config, request.correlationId);
@@ -9526,8 +9552,12 @@ const GATEWAY_METADATA_SOURCE_CHANGED =
   "The saved gateway configuration changed. Reload it before saving changes.";
 
 class GatewayMetadataSourceChangedError extends ConfigInvalidError {
-  constructor() {
-    super(GATEWAY_METADATA_SOURCE_CHANGED);
+  constructor(reason: "source-changed" | "temporary-provider" = "source-changed") {
+    super(
+      reason === "source-changed"
+        ? GATEWAY_METADATA_SOURCE_CHANGED
+        : "Configure the discovered model’s connection in Gateway Setup before saving its settings.",
+    );
   }
 }
 
@@ -9543,49 +9573,237 @@ function gatewayMetadataSourceChanged(
       operation: "gateway.config.save",
       source: "gateway-setup.metadata",
       error,
-      redact: () => GATEWAY_METADATA_SOURCE_CHANGED,
+      redact: () => error.message,
     }),
   );
   return {
     status: 409,
-    body: errorBody("GATEWAY_CONFIG_STALE", GATEWAY_METADATA_SOURCE_CHANGED, correlationId),
+    body: errorBody("GATEWAY_CONFIG_STALE", error.message, correlationId),
   };
 }
 
-interface SavedRerankerSelection {
+const PROVIDER_CONNECTION_ENV = [
+  ["baseUrl", "BASE_URL"],
+  ["apiKey", "API_KEY"],
+  ["apiKeyHeaderName", "API_KEY_HEADER_NAME"],
+  ["endpointStyle", "ENDPOINT_STYLE"],
+  ["apiVersion", "API_VERSION"],
+  ["realtimeAuthMode", "REALTIME_AUTH_MODE"],
+] as const;
+
+const PROVIDER_CONNECTION_FIELDS = [
+  ...PROVIDER_CONNECTION_ENV.map(([field]) => field),
+  "apiKeySecretRef",
+  "apiKeySourceModelId",
+  "credentialOrigin",
+] as const;
+type ProviderConnectionField = (typeof PROVIDER_CONNECTION_FIELDS)[number];
+
+const VOICE_CONNECTION_FIELDS = [
+  ["voiceBaseUrl", ["baseUrl", "credentialOrigin"]],
+  ["voiceApiKey", ["apiKey", "apiKeySecretRef", "apiKeySourceModelId", "credentialOrigin"]],
+  ["voiceApiKeyHeaderName", ["apiKeyHeaderName", "credentialOrigin"]],
+  ["voiceEndpointStyle", ["endpointStyle"]],
+  ["voiceApiVersion", ["apiVersion"]],
+  ["voiceRealtimeAuthMode", ["realtimeAuthMode"]],
+] as const satisfies readonly (readonly [string, readonly ProviderConnectionField[]])[];
+
+interface VoiceConnectionEdits {
+  readonly fields: ReadonlySet<ProviderConnectionField>;
+  readonly modelIds: ReadonlySet<string>;
+}
+
+interface GatewayMetadataDeclarations {
+  readonly providers: ReadonlyMap<string, Record<string, unknown>>;
   readonly reranker: unknown;
   readonly rerankerDisabled: unknown;
 }
 
-function readMetadataRerankerSelection(
+function providerEnvironmentValue(
+  env: EnvSource,
+  modelId: string,
+  suffix: (typeof PROVIDER_CONNECTION_ENV)[number][1],
+): string | undefined {
+  const token = modelId.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+  const perModel = env[`KEIKO_MODEL_${token}_${suffix}`];
+  const value =
+    perModel !== undefined && perModel.length > 0 ? perModel : env[`KEIKO_DEFAULT_${suffix}`];
+  return suffix === "API_KEY_HEADER_NAME" ? value?.trim().toLowerCase() : value;
+}
+
+function hasGatewayProviderOverrides(config: GatewayConfig, env: EnvSource): boolean {
+  return config.providers.some(({ modelId }) =>
+    PROVIDER_CONNECTION_ENV.some(
+      ([, suffix]) => (providerEnvironmentValue(env, modelId, suffix)?.length ?? 0) > 0,
+    ),
+  );
+}
+
+function readMetadataGatewayDeclarations(
   config: GatewayConfig,
   gatewayConfig: RuntimeGatewayConfig,
   env: EnvSource,
-): SavedRerankerSelection | undefined {
+): GatewayMetadataDeclarations | undefined {
   const acceptedDigest = gatewayConfig.storedConfigurationDigest?.();
-  const hasOverrides = [...RERANKER_CONNECTION_OVERRIDES].some(
+  const hasRerankerOverrides = [...RERANKER_CONNECTION_OVERRIDES].some(
     (name) => (env[name]?.length ?? 0) > 0,
   );
-  if (acceptedDigest === undefined && !hasOverrides) return undefined;
+  if (
+    acceptedDigest === undefined &&
+    !hasRerankerOverrides &&
+    !hasGatewayProviderOverrides(config, env)
+  )
+    return undefined;
   const stored = readGatewayConfigurationStorage(gatewayConfig.storagePath);
   if (stored?.digest !== acceptedDigest) throw new GatewayMetadataSourceChangedError();
   if (stored === undefined) {
-    if (config.reranker !== undefined) throw new GatewayMetadataSourceChangedError();
+    if (hasRerankerOverrides && config.reranker !== undefined)
+      throw new GatewayMetadataSourceChangedError();
     return undefined;
   }
-  // The accepted file records operator choices and sealed references before environment overlays.
-  // Keeping the original declaration also supports a credential supplied only by the environment.
-  const source: unknown = JSON.parse(stored.bytes.toString("utf8"));
-  if (!isRecord(source)) throw new GatewayMetadataSourceChangedError();
-  return { reranker: source.reranker, rerankerDisabled: source.rerankerDisabled };
+  return parseMetadataGatewayDeclarations(stored.bytes);
 }
 
-function withSavedRerankerSelection(
-  raw: Record<string, unknown>,
-  saved: SavedRerankerSelection | undefined,
+function parseMetadataGatewayDeclarations(bytes: Buffer): GatewayMetadataDeclarations {
+  // The accepted file records operator choices and sealed references before environment overlays.
+  // Keeping the original declaration also supports a credential supplied only by the environment.
+  const source: unknown = JSON.parse(bytes.toString("utf8"));
+  if (!isRecord(source)) throw new GatewayMetadataSourceChangedError();
+  const providers = declaredProviderRecords(source.providers);
+  if (providers === undefined) throw new GatewayMetadataSourceChangedError();
+  return { providers, reranker: source.reranker, rerankerDisabled: source.rerankerDisabled };
+}
+
+function withoutProviderEnvironmentValues(
+  provider: Record<string, unknown>,
+  modelId: string,
+  env: EnvSource,
+  edited: ReadonlySet<ProviderConnectionField> | undefined,
 ): Record<string, unknown> {
-  if (saved === undefined) return raw;
-  const { reranker: _effective, rerankerDisabled: _disabled, ...metadata } = raw;
+  const transient = new Set<string>();
+  for (const [field, suffix] of PROVIDER_CONNECTION_ENV) {
+    const value = providerEnvironmentValue(env, modelId, suffix);
+    if (value !== undefined && value === provider[field] && edited?.has(field) !== true)
+      transient.add(field);
+  }
+  return Object.fromEntries(Object.entries(provider).filter(([field]) => !transient.has(field)));
+}
+
+function authoredProviderField(
+  field: ProviderConnectionField,
+  provider: Record<string, unknown>,
+  edited: ReadonlySet<ProviderConnectionField> | undefined,
+): boolean {
+  return (
+    edited?.has(field) === true ||
+    (field === "apiVersion" &&
+      edited?.has("endpointStyle") === true &&
+      provider.endpointStyle !== "azure-openai-deployment")
+  );
+}
+
+function providerConnectionForMetadataSave(
+  provider: Record<string, unknown>,
+  modelId: string,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+  voiceEdits: VoiceConnectionEdits | undefined,
+): Record<string, unknown> {
+  const edited = voiceEdits?.modelIds.has(modelId) === true ? voiceEdits.fields : undefined;
+  const original = saved?.providers.get(modelId);
+  if (original === undefined)
+    return withoutProviderEnvironmentValues(provider, modelId, env, edited);
+  const unchanged = new Set<string>(
+    PROVIDER_CONNECTION_FIELDS.filter((field) => !authoredProviderField(field, provider, edited)),
+  );
+  return Object.fromEntries([
+    ...Object.entries(provider).filter(([field]) => !unchanged.has(field)),
+    ...Object.entries(original).filter(([field]) => unchanged.has(field)),
+  ]);
+}
+
+function aliasInheritsTemporaryConnection(
+  modelId: string,
+  provider: Record<string, unknown>,
+  current: ReadonlyMap<string, Record<string, unknown>>,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+): boolean {
+  const sourceId = provider.apiKeySourceModelId;
+  if (typeof sourceId !== "string" || saved?.providers.has(modelId) === true) return false;
+  const source = current.get(sourceId);
+  if (source === undefined) return false;
+  const declared = saved?.providers.get(sourceId);
+  return PROVIDER_CONNECTION_ENV.some(([field, suffix]) => {
+    if (field === "apiKey") return false;
+    const active = source[field];
+    const durable =
+      declared?.[field] ?? (field === "apiKeyHeaderName" ? DEFAULT_API_KEY_HEADER_NAME : undefined);
+    return (
+      active !== undefined &&
+      active === provider[field] &&
+      active !== durable &&
+      active === providerEnvironmentValue(env, sourceId, suffix) &&
+      active !== providerEnvironmentValue(env, modelId, suffix)
+    );
+  });
+}
+
+interface GatewayMetadataSaveScope {
+  readonly voiceEdits?: VoiceConnectionEdits | undefined;
+  readonly modelIds?: readonly string[];
+}
+
+function withMetadataProviders(
+  raw: Record<string, unknown>,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+  scope: GatewayMetadataSaveScope,
+): Record<string, unknown> {
+  const current = declaredProviderRecords(raw.providers);
+  if (current === undefined) return raw;
+  const runtimeOnly = new Set<string>();
+  const providers: Record<string, unknown>[] = [];
+  for (const [modelId, provider] of current) {
+    if (aliasInheritsTemporaryConnection(modelId, provider, current, saved, env))
+      runtimeOnly.add(modelId);
+    else
+      providers.push(
+        providerConnectionForMetadataSave(provider, modelId, saved, env, scope.voiceEdits),
+      );
+  }
+  // An alias listed at an overridden endpoint has no independent durable transport. Preserve it
+  // in the live catalog, and decline a save addressed to it until it has a configured connection.
+  const selected = isRecord(raw.retrieval) ? raw.retrieval.embeddingModelId : undefined;
+  const requested = [...(scope.modelIds ?? []), selected];
+  if (requested.some((id) => typeof id === "string" && runtimeOnly.has(id)))
+    throw new GatewayMetadataSourceChangedError("temporary-provider");
+  const capabilities: readonly unknown[] | undefined = Array.isArray(raw.capabilities)
+    ? raw.capabilities
+    : undefined;
+  return {
+    ...raw,
+    providers,
+    ...(capabilities === undefined
+      ? {}
+      : {
+          capabilities: capabilities.filter(
+            (entry) =>
+              !isRecord(entry) || typeof entry.id !== "string" || !runtimeOnly.has(entry.id),
+          ),
+        }),
+  };
+}
+
+function withMetadataGatewayDeclarations(
+  raw: Record<string, unknown>,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+  scope: GatewayMetadataSaveScope,
+): Record<string, unknown> {
+  const updates = withMetadataProviders(raw, saved, env, scope);
+  if (saved === undefined) return updates;
+  const { reranker: _effective, rerankerDisabled: _disabled, ...metadata } = updates;
   return {
     ...metadata,
     ...(saved.reranker === undefined ? {} : { reranker: saved.reranker }),
@@ -9597,13 +9815,16 @@ function rawConfigForVerifiedCapabilityUpdate(
   updated: GatewayConfig,
   gatewayConfig: RuntimeGatewayConfig,
   deps: UiHandlerDeps,
+  modelId: string,
 ): Record<string, unknown> {
   const configured = gatewayConfig.forPersistence?.(updated) ?? updated;
-  const savedReranker = readMetadataRerankerSelection(configured, gatewayConfig, deps.env);
+  const declarations = readMetadataGatewayDeclarations(configured, gatewayConfig, deps.env);
   const raw = rawConfigFromCurrent(configured, configured.figma?.accessToken);
-  return withSavedRerankerSelection(
+  return withMetadataGatewayDeclarations(
     withPersistedGatewayEgress(raw, gatewayConfig.storagePath, deps),
-    savedReranker,
+    declarations,
+    deps.env,
+    { modelIds: [modelId] },
   );
 }
 
@@ -9617,7 +9838,7 @@ function persistVerifiedCapabilityUpdate(
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): RouteResult {
   try {
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps, modelId);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
   } catch (error) {
     // A live negative tool verdict must take effect even if its durable evidence cannot be saved.
@@ -9902,7 +10123,7 @@ export function persistObservedCitationBehaviour(
   if (stored.citationBehaviour === citationBehaviour) return true;
   const updated = withObservedCitationBehaviour(current, stored, citationBehaviour);
   try {
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps, modelId);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
     refine.call(gatewayConfig, updated, correlationId);
     return true;
@@ -9966,7 +10187,7 @@ function applyContextWindowRefinement(
       return;
     }
     gatewayConfig.refine(updated, correlationId);
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps, modelId);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
   } catch (error) {
     emitServerDiagnostic(
