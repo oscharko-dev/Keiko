@@ -37,9 +37,10 @@ export function permittedJsonPath(file, roots = permittedRoots()) {
  * paths), or undefined. A missing folder throws, as listing it would.
  */
 export function permittedDirectoryPath(directory, roots = permittedRoots()) {
-  const candidate = realpathSync(resolve(directory));
-  if (!statSync(candidate).isDirectory()) return undefined;
-  return insidePermittedRoot(candidate, roots);
+  // Containment is decided before the path is inspected any further.
+  const candidate = insidePermittedRoot(realpathSync(resolve(directory)), roots);
+  if (candidate === undefined || !statSync(candidate).isDirectory()) return undefined;
+  return candidate;
 }
 
 function insidePermittedRoot(candidate, roots) {
