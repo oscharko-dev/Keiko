@@ -34,8 +34,10 @@ described in the [release policy](docs/release/release-policy.md).
   often, without losing exact identifiers. #4882
 - Keiko indexes Knowledge Pods faster when the embedding model accepts several requests at once.
   #4780
-- The Coding Workbench reads npm and Maven packages through an artifact gateway such as Nexus or
-  Artifactory. #4877
+- Keiko works behind an artifact gateway such as Nexus or Artifactory. The update check, the in-app
+  update, the dependency install of governed checks and pip and uv in Coding runs read from the
+  registry you configured instead of the public one. The in-app update no longer fails before npm
+  starts. #4877 #4881
 
 ### Fixed
 
