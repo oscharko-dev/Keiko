@@ -509,6 +509,16 @@ async function activateModel(bff) {
   if (result.status !== 200) throw new Error(`model-activation-failed-${String(result.status)}`);
 }
 
+/** A runtime whose model cannot be activated is closed before the failure is reported. */
+async function activateModelOrClose(bff, close) {
+  try {
+    await activateModel(bff);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
 export async function startRuntime(
   dir,
   {
@@ -516,13 +526,11 @@ export async function startRuntime(
     skillBody = "",
     source = "",
     sourceWitnesses,
-    physicalRecorder = [],
+    physicalRecorder: physical = [],
   } = {},
 ) {
-  if (!Array.isArray(physicalRecorder))
-    throw new TypeError("caller-owned-physical-recorder-required");
+  if (!Array.isArray(physical)) throw new TypeError("caller-owned-physical-recorder-required");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const physical = physicalRecorder;
   const provider = await localProvider(contextWindow),
     state = createChaosState(),
     compactionPrompts = await canonicalCompactionPrompts();
@@ -535,12 +543,7 @@ export async function startRuntime(
     provider,
     contextWindow,
   );
-  try {
-    await activateModel(bff);
-  } catch (error) {
-    await close();
-    throw error;
-  }
+  await activateModelOrClose(bff, close);
   return {
     model: MODEL,
     physical,
