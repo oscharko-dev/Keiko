@@ -1799,7 +1799,8 @@ function focusKnowledgeChatComposer(id: string): () => void {
   const capture = { capture: true, signal: intent.signal };
   document.addEventListener("pointerdown", cancel, capture);
   document.addEventListener("keydown", cancel, capture);
-  window.addEventListener("blur", cancel, capture);
+  // Capturing blur here would also see the trigger's blur when focus moves into the Chat.
+  window.addEventListener("blur", cancel, { signal: intent.signal });
   observer.observe(document.body, { childList: true, subtree: true });
   requestAnimationFrame(focusWhenReady);
   return cancel;
