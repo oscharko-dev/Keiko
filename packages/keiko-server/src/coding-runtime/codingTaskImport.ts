@@ -197,26 +197,34 @@ function exportRole(role: unknown): FileMessage["role"] | "skipped" | undefined 
   return role === "system" ? "skipped" : undefined;
 }
 
-function exportInstant(timestamp: string | undefined): number | undefined {
-  return timestamp === undefined ? undefined : instant(Date.parse(timestamp));
+function exportInstant(timestamp: unknown): number | false | undefined {
+  if (timestamp === undefined) return undefined;
+  return typeof timestamp === "string" ? instant(Date.parse(timestamp)) : false;
+}
+
+function exportAuthor(
+  value: unknown,
+  role: ReturnType<typeof exportRole>,
+  hasAuthors: boolean,
+): CodingTaskAutomaticMessageType | "invalid" | undefined {
+  if (value === undefined) return undefined;
+  return hasAuthors && role === "user" && isCodingTaskAutomaticMessageType(value)
+    ? value
+    : "invalid";
 }
 
 /** One message of Keiko's export; `skipped` for a system line, `undefined` when malformed. */
 function exportMessage(entry: unknown, hasAuthors: boolean): FileMessage | "skipped" | undefined {
   if (!isRecord(entry) || !closedKeys(entry, EXPORT_MESSAGE_KEYS)) return undefined;
-  const { text, timestamp, taskType } = entry;
-  if (typeof text !== "string" || (timestamp !== undefined && typeof timestamp !== "string"))
-    return undefined;
+  const { text } = entry;
+  const timestamp = exportInstant(entry.timestamp);
+  if (typeof text !== "string" || timestamp === false) return undefined;
   const role = exportRole(entry.role);
-  if (
-    taskType !== undefined &&
-    (!hasAuthors || role !== "user" || !isCodingTaskAutomaticMessageType(taskType))
-  )
-    return undefined;
-  if (role === undefined || role === "skipped") return role;
-  if (text.trim().length === 0) return "skipped";
+  const taskType = exportAuthor(entry.taskType, role, hasAuthors);
+  if (role === undefined || taskType === "invalid") return undefined;
+  if (role === "skipped" || text.trim().length === 0) return "skipped";
   return {
-    ...withTime(role, text, exportInstant(timestamp)),
+    ...withTime(role, text, timestamp),
     ...(taskType === undefined ? {} : { taskType }),
   };
 }
@@ -242,13 +250,12 @@ function parseExport(document: Readonly<Record<string, unknown>>): CodingTaskImp
     title: task.title,
     messages: kept,
     skipped,
-    omitted:
-      typeof omittedMessageCount === "number" &&
-      Number.isSafeInteger(omittedMessageCount) &&
-      omittedMessageCount > 0
-        ? omittedMessageCount
-        : 0,
+    omitted: recordedOmissions(omittedMessageCount),
   };
+}
+
+function recordedOmissions(count: unknown): number {
+  return typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
 /** The visible text of an OpenCode message: its text parts, without synthetic or ignored ones. */

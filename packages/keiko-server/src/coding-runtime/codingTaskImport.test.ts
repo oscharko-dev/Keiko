@@ -319,12 +319,8 @@ describe("coding task import", () => {
     expect(result).toMatchObject({ response: { task: { title: "Imported task" } } });
   });
 
-  it("keeps a long message whole and retains every message in an import within the byte bound", async () => {
+  it("keeps a long imported message whole and counts it once", async () => {
     const long = `${"a".repeat(CODING_HISTORY_MESSAGE_MAX_CHARS - 1)}\u{1F600}tail`;
-    const many = Array.from({ length: 204 }, (_, position) => ({
-      role: "user" as const,
-      text: `message ${String(position)}`,
-    }));
     const split = await imported(exportFile([{ role: "user", text: long }]));
     const splitTask = split.result.kind === "imported" ? split.result.response.task : undefined;
     expect(split.result).toMatchObject({ response: { messageCount: 1 } });
@@ -334,7 +330,13 @@ describe("coding task import", () => {
         .join(""),
     ).toBe(long);
     expect(stored(splitTask?.id ?? "")).toHaveLength(1);
+  });
 
+  it("retains every message in an import within the byte bound", async () => {
+    const many = Array.from({ length: 204 }, (_, position) => ({
+      role: "user" as const,
+      text: `message ${String(position)}`,
+    }));
     const { result, sink } = await imported(exportFile(many));
     const task = result.kind === "imported" ? result.response.task : undefined;
     expect(result).toMatchObject({
