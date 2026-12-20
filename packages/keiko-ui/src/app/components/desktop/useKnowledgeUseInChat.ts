@@ -97,3 +97,9 @@ export function useKnowledgeUseInChat({
     if (settle(current, wins, connect)) pending.current = null;
   }, [wins, connect]);
 }
+
+/** Mounts the "Use in chat" bridge; the workspace loads it lazily, outside the first-load bundle. */
+export function KnowledgeUseInChatBridge(props: KnowledgeUseInChatPorts): null {
+  useKnowledgeUseInChat(props);
+  return null;
+}

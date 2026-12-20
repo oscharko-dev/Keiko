@@ -66,7 +66,6 @@ import {
 } from "./figma-image-drag";
 import { isWorkspaceWindowSelectable } from "./hooks/workspaceActions";
 import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-preview-workspace";
-import { useKnowledgeUseInChat } from "./useKnowledgeUseInChat";
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
 import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
@@ -97,6 +96,13 @@ const WorkspaceShader = dynamic(
     ssr: false,
     loading: () => null,
   },
+);
+
+// "Use in chat" from the Knowledge Pods window is only reachable once that lazy window is open, so
+// its bridge loads beside the shell instead of growing the first-load bundle.
+const KnowledgeUseInChatBridge = dynamic(
+  () => import("./useKnowledgeUseInChat").then((mod) => mod.KnowledgeUseInChatBridge),
+  { ssr: false, loading: () => null },
 );
 
 // The empty-state scene is only needed while the workspace has no windows, so its code stays out of
@@ -1237,12 +1243,6 @@ export function Workspace({
     },
     [addKnowledgeConnectorNode, wsRef],
   );
-  useKnowledgeUseInChat({
-    wins,
-    connect: api.connect,
-    openChat: onOpenChatForKnowledge,
-    placeNode: placeKnowledgeNode,
-  });
 
   const addFigmaViewNode = useCallback(
     (payload: FigmaViewDragPayload, clientX: number, clientY: number, rect: DOMRect): void => {
@@ -1544,6 +1544,12 @@ export function Workspace({
         onDrop={onDrop}
       >
         <WorkspaceMarqueeOverlay marquee={marquee} />
+        <KnowledgeUseInChatBridge
+          wins={wins}
+          connect={api.connect}
+          openChat={onOpenChatForKnowledge}
+          placeNode={placeKnowledgeNode}
+        />
         <ConnectAnnouncer
           wins={visibleWins}
           connecting={connecting}

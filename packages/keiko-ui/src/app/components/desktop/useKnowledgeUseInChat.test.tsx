@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   dispatchUseInChat,
@@ -9,7 +9,11 @@ import {
   setClientDiagnosticWriter,
   type ClientDiagnosticWriter,
 } from "@/lib/client-diagnostics";
-import { useKnowledgeUseInChat, type KnowledgeUseInChatPorts } from "./useKnowledgeUseInChat";
+import {
+  KnowledgeUseInChatBridge,
+  useKnowledgeUseInChat,
+  type KnowledgeUseInChatPorts,
+} from "./useKnowledgeUseInChat";
 import type { AppWindow } from "./windows/types";
 
 const PAYLOAD: LocalKnowledgeConnectorDragPayload = {
@@ -131,5 +135,31 @@ describe("useKnowledgeUseInChat", () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe("KnowledgeUseInChatBridge", () => {
+  it("renders nothing and wires the same use-in-chat listener as the hook", () => {
+    const cleanup = withWorkspace();
+    const connect = vi.fn();
+    const openChat = vi.fn(() => "chat-1");
+    const placeNode = vi.fn(() => "node-1");
+    const ports: KnowledgeUseInChatPorts = { wins: [], connect, openChat, placeNode };
+    const view = render(<KnowledgeUseInChatBridge {...ports} />);
+    expect(view.container.childElementCount).toBe(0);
+    act(() => {
+      dispatchUseInChat(PAYLOAD);
+    });
+    expect(openChat).toHaveBeenCalledTimes(1);
+    expect(placeNode).toHaveBeenCalledWith(PAYLOAD);
+    view.rerender(
+      <KnowledgeUseInChatBridge
+        {...ports}
+        wins={[win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]}
+      />,
+    );
+    expect(connect).toHaveBeenCalledWith("node-1", "chat-1");
+    view.unmount();
+    cleanup();
   });
 });
