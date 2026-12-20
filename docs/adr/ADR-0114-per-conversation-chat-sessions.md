@@ -191,6 +191,9 @@ windows.
    16 attachments or when more than 16 document contexts arrive. The draft and staged items
    stay available for editing. The correlated rejection records only the attachment-limit reason
    and standard request status fields.
+   For a final Voice transcript whose captured selection exceeds 16 files, the composer
+   discloses the omission and sends the transcript without reading or consuming those files.
+   The staged selection remains available for a later question (ADR-0154 D1).
    New live messages take the later of wall time and the most recent stored time in their Chat
    inside the write transaction. The existing row order breaks ties after a clock rollback.
    A response version cannot move its answer earlier. Explicit historical inserts keep their
