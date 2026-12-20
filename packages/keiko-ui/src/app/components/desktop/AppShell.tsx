@@ -1773,10 +1773,12 @@ function focusKnowledgeChatComposer(id: string): () => void {
     const focused = document.activeElement;
     const movedFocus =
       focused !== initialFocus && focused !== document.body && !frame.contains(focused);
-    if (frame.hidden || frame.dataset.top === "false" || movedFocus) {
+    if (frame.hidden || movedFocus) {
       cancel();
       return;
     }
+    // Connecting the Pod briefly raises its canvas node. Wait for the workspace to raise the Chat.
+    if (frame.dataset.top === "false") return;
     const composer = frame.querySelector<HTMLElement>("[data-markdown-composer]");
     if (composer === null) return;
     cancel();
