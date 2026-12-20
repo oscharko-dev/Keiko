@@ -1,4 +1,4 @@
-import { PERSISTENT_STREAM_CONNECTION_CEILING } from "../../packages/keiko-ui/src/lib/browser-stream-capacity.js";
+import { directStreamSlotNames } from "../../packages/keiko-ui/src/lib/browser-stream-slots.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -290,10 +290,8 @@ async function occupyStreamSlots(page: Page): Promise<Page> {
           })
           .catch(reject);
       });
-    await Promise.all(
-      Array.from({ length: slots }, (_, index) => hold("keiko:persistent-stream:" + String(index))),
-    );
-  }, PERSISTENT_STREAM_CONNECTION_CEILING);
+    await Promise.all(slots.map(hold));
+  }, directStreamSlotNames());
   await page.bringToFront();
   return holder;
 }
@@ -322,11 +320,8 @@ test("Stop returns a queued Chat question to the saved draft and leaves no trans
     .poll(() =>
       page.evaluate(async (slots) => {
         const { pending } = await navigator.locks.query();
-        return Array.from(
-          { length: slots },
-          (_, i) => "keiko:persistent-stream:" + String(i),
-        ).every((name) => pending?.some((lock) => lock.name === name));
-      }, PERSISTENT_STREAM_CONNECTION_CEILING),
+        return slots.every((name) => pending?.some((lock) => lock.name === name));
+      }, directStreamSlotNames()),
     )
     .toBe(true);
   await page.getByRole("button", { name: "Cancel response", exact: true }).click();
