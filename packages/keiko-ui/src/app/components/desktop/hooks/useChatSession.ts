@@ -30,7 +30,7 @@ import {
   classifyAttachmentMime,
   MAX_ATTACHMENT_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { useLocale, useTranslate } from "@/lib/i18n";
+import { type Locale, useLocale, useTranslate } from "@/lib/i18n";
 import { isSvgFile, SVG_TEXT_MIME } from "../composer/svgAttachment";
 import {
   clearChatScopeTransitions,
@@ -113,6 +113,8 @@ import type {
 import { electConversationDefault, isConversationEligibleModel } from "@/lib/types";
 import { formatUserError } from "../format-error";
 import { canonicalVoiceSha256Hex } from "./canonical-voice-hasher";
+import { voiceAttachmentNotice } from "../voice-attachment-i18n";
+import { exceedsAttachmentLimit } from "./attachment-limits";
 import type { PendingDocument } from "./documentContext";
 import { sleepUnlessAborted } from "./abortable-sleep";
 export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
@@ -1198,6 +1200,24 @@ interface GroundedSendRequest extends Pick<
   readonly retainPendingApproval: boolean;
 }
 
+function sendDelivery(
+  request: SendAttemptRequest,
+  memory: ConversationMemoryRequestWire,
+): Omit<GroundedSendRequest, "correlationId"> {
+  return {
+    retainPendingApproval: request.canonicalTarget === undefined,
+    githubReviewPublication: request.githubReviewPublication,
+    chat: request.chat,
+    expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
+    content: request.content,
+    optimisticId: request.optimisticId,
+    modelId: request.modelId,
+    signal: request.signal,
+    memory,
+    clientTurnId: request.clientTurnId,
+  };
+}
+
 function expectedGroundedScopeIdentity(
   chat: Chat,
   clientTurnId: string | undefined,
@@ -1211,6 +1231,7 @@ interface SendAttemptExecution extends SentAttachmentContext {
 }
 
 interface SentAttachmentContext {
+  readonly voiceAttachmentsOmitted?: boolean;
   readonly disclosures: readonly SentDocumentDisclosure[];
   // #2843 — the staged attachments this attempt actually put on the wire. A settled send releases
   // exactly these, so files staged while the send was in flight (the composer stays editable, F041,
@@ -1245,6 +1266,23 @@ type SendAttemptOutcome =
   | CompletedSendOutcome
   | FailedSendOutcome
   | { readonly status: "cancelled"; readonly beforeDispatch?: true };
+
+const VOICE_ATTACHMENTS_OMITTED = Symbol("voice-attachments-omitted");
+
+function sessionNoticeText(
+  value: string | typeof VOICE_ATTACHMENTS_OMITTED | undefined,
+  locale: Locale,
+): string | undefined {
+  return value === VOICE_ATTACHMENTS_OMITTED ? voiceAttachmentNotice(locale, "omitted") : value;
+}
+
+function reportVoiceAttachmentsOmitted(correlationId = newClientCorrelationId()): string {
+  reportClientDiagnostic("Voice attachments omitted before dispatch.", {
+    composerActivity: "voice-attachments-omitted",
+    correlationId,
+  });
+  return correlationId;
+}
 
 function cancelledBeforeDispatch(correlationId = newClientCorrelationId()): SendAttemptOutcome {
   reportClientDiagnostic("Chat send stopped before dispatch.", {
@@ -3845,7 +3883,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     canonicalVoicePageOutbox.status,
   );
   const [error, setError] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
+  const [sessionNotice, setNotice] = useState<string | typeof VOICE_ATTACHMENTS_OMITTED>();
+  const notice = sessionNoticeText(sessionNotice, uiLanguage);
   // Issue #185 — most recent grounded answer for the active chat. Cleared when the active
   // chat changes (see openChat) so a stale answer never overhangs into another conversation.
   const [latestGrounded, setLatestGrounded] = useState<GroundedAnswerWire | undefined>();
@@ -4168,6 +4207,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // for concurrent-call gating; the state is the source for renders.
   const updateSendStatus = useCallback((next: SendStatus) => {
     if (next === "queued") {
+      setNotice((current) => (current === VOICE_ATTACHMENTS_OMITTED ? undefined : current));
       transcriptRead.current?.controller.abort();
       transcriptRead.current = undefined;
     }
@@ -5358,11 +5398,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     async (request: SendAttemptRequest): Promise<SendAttemptExecution> => {
       const { chat, canonicalTarget, signal, attachmentSnapshot: staged } = request;
       const grounded = hasGroundingScope(chat);
-      // #2843 — the ONLY route without an attachment channel is the grounded one: it derives context
-      // from the repository / Knowledge Pod scope instead. A spoken turn is not a second reason to
-      // drop supplemental context; ADR-0154 D1/D5 require it to carry the same context a typed turn
-      // would, and the queue-captured snapshot binds exactly the files staged at handoff.
-      const documentBundle = grounded
+      // ADR-0154 D1/D5: a settled transcript cannot be discarded. A snapshot too large for
+      // BFF admission stays staged as a whole. Never read or claim delivery of a subset.
+      const voiceAttachmentsOmitted =
+        !grounded && canonicalTarget !== undefined && exceedsAttachmentLimit(staged.length);
+      const omitAttachments = grounded || voiceAttachmentsOmitted;
+      const documentBundle = omitAttachments
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
         : await buildDocumentContext(staged, signal);
       if (signal.aborted) {
@@ -5372,10 +5413,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           consumedAttachmentIds: [],
         };
       }
-      const attachments: readonly ConversationAttachmentDescriptorWire[] = grounded
+      const attachments: readonly ConversationAttachmentDescriptorWire[] = omitAttachments
         ? []
         : buildAttachmentDescriptors(staged);
-      const consumedAttachmentIds = grounded ? [] : staged.map((attachment) => attachment.id);
+      const consumedAttachmentIds = omitAttachments
+        ? []
+        : staged.map((attachment) => attachment.id);
       const memory = canonicalTarget?.memory ?? buildMemoryRequest(chat, request.project);
       // A typed send in this state is rejected before admission (resolveSendMessageAdmission), so
       // only a spoken turn can reach here with files staged. A settled final transcript must never
@@ -5385,34 +5428,31 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
       // the user is told rather than silently ignored.
       if (grounded && staged.length > 0) setError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
-      const delivery = {
-        retainPendingApproval: canonicalTarget === undefined,
-        githubReviewPublication: request.githubReviewPublication,
-        chat,
-        expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
-        content: request.content,
-        optimisticId: request.optimisticId,
-        modelId: request.modelId,
-        signal,
-        memory,
-        clientTurnId: request.clientTurnId,
-      };
+      const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
         return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
       }
+      const correlationId = voiceAttachmentsOmitted
+        ? reportVoiceAttachmentsOmitted(request.correlationId)
+        : request.correlationId;
       const ungroundedRequest: UngroundedSendRequest = {
         ...delivery,
         project: request.project,
         documentContext: documentBundle.entries,
         attachments,
-        ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
+        ...(correlationId === undefined ? {} : { correlationId }),
       };
       const terminal =
         request.forceBuffered || staged.some((attachment) => attachment.kind === "image")
           ? await sendUngroundedBuffered(ungroundedRequest)
           : await sendUngrounded(ungroundedRequest);
-      return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
+      return {
+        terminal,
+        disclosures: documentBundle.disclosures,
+        consumedAttachmentIds,
+        voiceAttachmentsOmitted,
+      };
     },
     [
       buildAttachmentDescriptors,
@@ -5436,6 +5476,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (!mountedRef.current) return;
       releasePendingAttachments(attachments.consumedAttachmentIds);
       if (!ownsDisclosure) return;
+      if (attachments.voiceAttachmentsOmitted === true) setNotice(VOICE_ATTACHMENTS_OMITTED);
       setLastSentDocuments(attachments.disclosures);
       const delivered = new Set(deliveredImageIds);
       setLastSentImages(
@@ -6030,7 +6071,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       importChatTurnRecovery().catch((): undefined => undefined);
       setLatestMemory(undefined);
       try {
-        const { terminal, disclosures, consumedAttachmentIds } = await executeSendAttempt({
+        const { terminal, ...attachments } = await executeSendAttempt({
           chat,
           project,
           content,
@@ -6058,8 +6099,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           draftRevision: clearedDraftRevision,
         });
         const recovery: TypedDraftRecovery = {
-          consumedAttachmentIds,
-          disclosures,
+          ...attachments,
           confirmedAssistantId:
             settled.status === "completed" ? settled.assistantMessageId : undefined,
           pending,

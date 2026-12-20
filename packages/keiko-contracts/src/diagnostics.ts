@@ -450,6 +450,7 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "send-failure-skipped-unproven",
   "send-cancel-requested",
   "send-cancel-before-dispatch",
+  "voice-attachments-omitted",
   "send-refused-while-running",
   "skill-connection-unavailable",
   "chat-navigation-superseded",

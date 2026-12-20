@@ -334,6 +334,7 @@ describe("POST /api/diagnostics/client", () => {
     "send-failure-skipped-unproven",
     "send-cancel-requested",
     "send-cancel-before-dispatch",
+    "voice-attachments-omitted",
     "send-refused-while-running",
     "skill-connection-unavailable",
     "chat-navigation-superseded",

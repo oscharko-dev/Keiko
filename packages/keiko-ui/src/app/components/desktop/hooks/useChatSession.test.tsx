@@ -5366,14 +5366,14 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     objectUrlSpy.mockRestore();
   });
 
-  async function setupUngroundedAttachmentSession(): Promise<
-    ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>
-  > {
+  async function setupUngroundedAttachmentSession(
+    streaming = false,
+  ): Promise<ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>> {
     vi.mocked(fetchModels).mockResolvedValue({
       models: [
         model({
           id: "chat-attachments",
-          streaming: false,
+          streaming,
           supportsImageInput: true,
           supportsDocumentInput: true,
         }),
@@ -5480,6 +5480,118 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(result.current.draft).toBe(saved.text);
     expect(result.current.pendingAttachments).toHaveLength(1);
     expect(writeChatDraft).not.toHaveBeenCalled();
+  });
+
+  async function stageMixedFiles(
+    count: number,
+  ): Promise<Awaited<ReturnType<typeof setupUngroundedAttachmentSession>>["result"]> {
+    // Voice must stay on the buffered route even when every image is omitted.
+    const { result } = await setupUngroundedAttachmentSession(true);
+    const files = Array.from(
+      { length: count - 2 },
+      (_, index) => new File(["ok"], "entry-" + String(index) + ".txt", { type: "text/plain" }),
+    );
+    files.push(new File(["pdf"], "instructions.pdf", { type: "application/pdf" }));
+    files.push(new File(["image"], "last.png", { type: "image/png" }));
+    await act(async () => {
+      for (const file of files)
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+    });
+    expect(result.current.pendingAttachments).toHaveLength(count);
+    vi.mocked(readAttachmentText).mockResolvedValue({
+      outcome: "extracted",
+      text: "instructions",
+      format: "pdf",
+    });
+    vi.mocked(sendDesktopChat).mockImplementation(async (request) => {
+      if ((request.attachments?.length ?? 0) > 16)
+        throw new ApiError("BAD_REQUEST", "Too many attachments.", 400);
+      return {
+        chat: chat({ selectedModel: "chat-attachments" }),
+        messages: [
+          message({ id: "attachment-user", content: request.content }),
+          message({ id: "attachment-assistant", role: "assistant", content: "Attachment answer." }),
+        ],
+        attachmentDeliveries: (request.attachments ?? [])
+          .filter((attachment) => attachment.kind === "image")
+          .map(({ id }) => ({ id, status: "delivered" as const })),
+      };
+    });
+    return result;
+  }
+
+  it("sends an overflowing Voice turn without extracting or consuming any staged file", async () => {
+    const result = await stageMixedFiles(17);
+    const staged = result.current.pendingAttachments;
+    const final = "Voice asks about a staged image";
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    try {
+      await act(async () => {
+        expect(
+          await result.current.enqueueCanonicalVoiceTurn?.(
+            canonicalVoiceTurn(
+              final,
+              "voice-staged-overflow",
+              chat({ selectedModel: "chat-attachments" }),
+            ),
+          ),
+        ).toMatchObject({ status: "completed", assistantMessageId: "attachment-assistant" });
+      });
+      expect(sendDesktopChatStream).not.toHaveBeenCalled();
+      expect(sendDesktopChat).toHaveBeenCalledOnce();
+      const request = vi.mocked(sendDesktopChat).mock.calls[0];
+      expect(request?.[0]).toMatchObject({ content: final, clientTurnId: "voice-staged-overflow" });
+      expect(request?.[0].attachments).toBeUndefined();
+      expect(request?.[0].attachmentIntent).toBeUndefined();
+      expect(request?.[0].documentContext).toBeUndefined();
+      expect(readAttachmentText).not.toHaveBeenCalled();
+      expect(result.current.pendingAttachments).toEqual(staged);
+      expect(result.current.lastSentDocuments).toEqual([]);
+      expect(result.current.lastSentImages).toEqual([]);
+      expect(result.current.messages.filter((row) => row.content === final)).toHaveLength(1);
+      expect(result.current.notice).toBe(
+        "Your spoken question was sent without attachments. The files are still selected. Try again with up to 16.",
+      );
+      expect(result.current.error).toBeUndefined();
+      expect(request?.[2]).toEqual(expect.any(String));
+      expect(diagnostic).toHaveBeenCalledWith("Voice attachments omitted before dispatch.", {
+        composerActivity: "voice-attachments-omitted",
+        correlationId: request?.[2],
+      });
+      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(final);
+      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("instructions.pdf");
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  it.each(["typed", "spoken"])("delivers 16 mixed files on a %s turn", async (source) => {
+    const result = await stageMixedFiles(16);
+    const ids = result.current.pendingAttachments.map(({ id }) => id);
+    const text = "Describe all files";
+    await act(async () => {
+      if (source === "typed") await result.current.sendMessage({ text });
+      else
+        await result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn(
+            text,
+            "voice-exact-limit",
+            chat({ selectedModel: "chat-attachments" }),
+          ),
+        );
+    });
+    expect(sendDesktopChat).toHaveBeenCalledOnce();
+    expect(sendDesktopChatStream).not.toHaveBeenCalled();
+    const request = vi.mocked(sendDesktopChat).mock.calls[0]?.[0];
+    expect(request?.attachments?.map(({ id }) => id)).toEqual(ids);
+    expect(request?.attachmentIntent).toBe("deliver-images-to-selected-model");
+    expect(request?.documentContext).toHaveLength(15);
+    expect(readAttachmentText).toHaveBeenCalledOnce();
+    expect(result.current.pendingAttachments).toEqual([]);
+    expect(result.current.lastSentDocuments).toHaveLength(15);
+    expect(result.current.lastSentImages).toHaveLength(1);
+    expect(result.current.notice).toBeUndefined();
   });
 
   it("keeps all staged files and text when a combined attachment list is refused", async () => {

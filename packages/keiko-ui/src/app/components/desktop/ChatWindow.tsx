@@ -156,6 +156,8 @@ import {
   SentDocumentsNote,
   SentImagesNote,
 } from "./AttachmentStrip";
+import { exceedsAttachmentLimit } from "./hooks/attachment-limits";
+import { voiceAttachmentNotice } from "./voice-attachment-i18n";
 import { isRunSummaryMessage, RunSummaryCard } from "./WorkflowHandoff";
 import { FileIcon } from "./widgets/shared/projectTree";
 import {
@@ -3406,10 +3408,15 @@ function VoiceDialogAttachments({
   readonly onRemove: (id: string) => void;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   if (attachments.length === 0) return null;
   return (
     <div className={styles["cmp-voice-attachments"]}>
-      <p className={styles["cmp-voice-attachments-label"]}>{t("attachment.voiceStaged")}</p>
+      <p className={styles["cmp-voice-attachments-label"]} aria-live="polite">
+        {exceedsAttachmentLimit(attachments.length)
+          ? voiceAttachmentNotice(locale, "staged")
+          : t("attachment.voiceStaged")}
+      </p>
       <AttachmentStrip attachments={attachments} onRemove={onRemove} />
     </div>
   );
