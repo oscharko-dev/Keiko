@@ -78,11 +78,11 @@
         <section id="install" tabindex="-1">
           <h2>Install and start</h2>
           <p>
-            Use Node.js 26.13.1 or later in the 26.x series. In a terminal, install Keiko with npm.
-            Start it from the folder where you want it to keep its local data.
+            Use Node.js 26.13.1 or later in the 26.x series. Open a terminal in the folder where you
+            want Keiko to keep its local data. Run these two commands in order.
           </p>
-          <pre><code>npm install -g @oscharko-dev/keiko
-keiko start</code></pre>
+          <pre class="commands"><code><span>npm install -g @oscharko-dev/keiko</span>
+<span>keiko start</span></code></pre>
           <p>
             If you see <strong>Connect browser</strong>, select it and continue in the connected
             window or follow the approval instructions. If the connection fails, reopen Keiko from
@@ -229,20 +229,20 @@ keiko start</code></pre>
           <h2>Registries and proxies</h2>
           <p>
             Ask your administrator which npm registry and proxy to use. A Nexus repository must
-            carry the package and its dependencies for your platform. Check the active registry
-            locally before installing.
+            carry the package and its dependencies for your platform. Before installing, run these
+            two commands to check the active registry.
           </p>
-          <pre><code>npm config get @oscharko-dev:registry
-npm config get registry</code></pre>
+          <pre class="commands"><code><span>npm config get @oscharko-dev:registry</span>
+<span>npm config get registry</span></code></pre>
           <p>
             If the first command returns <code>undefined</code>, npm uses the default registry shown
             by the second command for Keiko. To update a global npm installation after the new
-            release is available in your registry, finish active work, then run these commands from
-            your usual starting folder.
+            release is available in your registry, finish active work. Then run these three commands
+            in order from your usual starting folder.
           </p>
-          <pre><code>keiko stop
-npm install -g @oscharko-dev/keiko@latest
-keiko start</code></pre>
+          <pre class="commands"><code><span>keiko stop</span>
+<span>npm install -g @oscharko-dev/keiko@latest</span>
+<span>keiko start</span></code></pre>
           <p>
             The npm registry and model gateway serve different purposes. Configure the model
             connection separately in Settings.

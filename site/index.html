@@ -59,9 +59,12 @@
                 <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
               </summary>
               <div class="install-box">
-                <p>Use Node.js 26.13.1 or a later 26.x release. Run each line in your terminal.</p>
-                <pre><code>npm install -g @oscharko-dev/keiko
-keiko start</code></pre>
+                <p>
+                  Use Node.js 26.13.1 or a later 26.x release. Open a terminal. Run these two
+                  commands in order.
+                </p>
+                <pre class="commands"><code><span>npm install -g @oscharko-dev/keiko</span>
+<span>keiko start</span></code></pre>
                 <div class="copy-command">
                   <button type="button" class="c-btn" hidden>
                     <span data-licon="copy" data-size="16" aria-hidden="true"></span>Copy commands</button
@@ -539,33 +542,37 @@ keiko start</code></pre>
                 </div>
                 <div class="body">
                   <div class="path">
-                    <span aria-hidden="true" data-licon="folder" data-size="18"></span> Release
-                    tools
-                    <span aria-hidden="true" data-licon="branch" data-size="18"></span>
-                    fix/approvals
+                    <span class="with-icon"
+                      ><span aria-hidden="true" data-licon="folder" data-size="18"></span>Release
+                      tools</span
+                    >
+                    <span class="with-icon"
+                      ><span aria-hidden="true" data-licon="branch" data-size="18"></span
+                      >fix/approvals</span
+                    >
                   </div>
                   <div class="question" data-show="2.8">Require two approvals. Run the test.</div>
                   <p data-stream="3.1,5.1">
                     I’ll raise the minimum to two, then run the count test.
                   </p>
                   <div class="diff" data-show="5.6" data-point="6.1">
-                    <div class="path">
+                    <div class="path with-icon">
                       <span aria-hidden="true" data-licon="chevron" data-size="16"></span> Edit ·
                       src/release.ts
                     </div>
                     <code data-show="6.1">− return approvals &gt;= 1;</code
                     ><code data-show="6.8">+ return approvals &gt;= 2;</code>
                   </div>
-                  <div class="command" data-show="7.8">
+                  <div class="command with-icon" data-show="7.8">
                     <span aria-hidden="true" data-licon="terminal" data-size="18"></span
                     ><code>npm test -- release</code>
                   </div>
                   <div class="run-state">
-                    <div class="result" data-show="8" data-until="9.8">
+                    <div class="result with-icon" data-show="8" data-until="9.8">
                       <span aria-hidden="true" data-licon="clock" data-size="18"></span> Running
                       test…
                     </div>
-                    <div class="result ok" data-show="9.9">
+                    <div class="result ok with-icon" data-show="9.9">
                       <span aria-hidden="true" data-licon="check" data-size="18"></span> 1 test
                       passed
                     </div>

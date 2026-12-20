@@ -129,6 +129,10 @@ footer {
 .mast {
   position: relative;
   z-index: 3;
+  flex-wrap: wrap;
+}
+.mast .brand {
+  flex: none;
 }
 .sections[open] summary {
   display: none;
@@ -212,6 +216,7 @@ h2 {
   letter-spacing: -0.035em;
   line-height: 1.08;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 h1 {
   font-size: clamp(2.9rem, 4.86vw, 4.65rem);
@@ -301,6 +306,22 @@ code,
   padding: 0.8rem;
   border-inline-start: 2px solid var(--accent-solid);
   background: var(--bg);
+}
+/* Keep the literal newline between commands for clipboard and plain-text selection. */
+.commands > code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  white-space: normal;
+}
+.commands > code > span {
+  white-space: pre-wrap;
+  padding-inline-start: 1.5ch;
+  text-indent: -1.5ch;
+}
+.commands > code > span + span {
+  border-top: 1px solid var(--line-strong);
+  margin-top: 0.45rem;
+  padding-top: 0.45rem;
 }
 .copy-command {
   display: flex;
@@ -698,6 +719,7 @@ small {
   margin: 0 1.45rem 1.35rem;
 }
 .c-composer {
+  container-type: inline-size;
   box-shadow: none;
   border-color: var(--line-strong);
   background: var(--card);
@@ -776,6 +798,8 @@ mark {
   color: var(--fg-muted);
 }
 .diff code:last-of-type {
+  border-end-start-radius: calc(var(--radius-control) - 1px);
+  border-end-end-radius: calc(var(--radius-control) - 1px);
   background: var(--accent-dim);
   color: var(--reading-tint);
 }
@@ -788,6 +812,16 @@ mark {
 }
 .result {
   font-weight: 500;
+}
+.with-icon {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  max-inline-size: 100%;
+}
+.with-icon > [data-licon] {
+  block-size: 1lh;
 }
 .track {
   background: var(--line);
@@ -839,8 +873,7 @@ mark {
   .appbar,
   .zoom,
   .chrome [data-licon="min"],
-  .chrome [data-licon="max"],
-  .context {
+  .chrome [data-licon="max"] {
     display: none;
   }
   .desk {
@@ -870,9 +903,7 @@ mark {
   .c-composer-bar {
     gap: 0.5rem;
   }
-  .c-composer-bar {
-    flex-wrap: wrap;
-  }
+  .c-composer-bar .space,
   .c-composer-bar [data-licon="plug"] {
     display: none;
   }
@@ -892,6 +923,19 @@ mark {
   .terminal code,
   .diff code {
     font-size: 0.79rem;
+  }
+}
+@container (max-width:29rem) {
+  .context {
+    display: none;
+  }
+}
+@container (max-width:14rem) {
+  .c-composer .cmpModelChip {
+    order: -1;
+    flex-basis: 100%;
+    max-inline-size: 100%;
+    justify-content: center;
   }
 }
 @media (max-width: 62rem) {
@@ -914,20 +958,32 @@ mark {
   .sections summary::-webkit-details-marker {
     display: none;
   }
+  .sections [data-licon="chevron"]:empty::before {
+    content: "";
+    inline-size: 0.4rem;
+    block-size: 0.4rem;
+    border-block-end: 1px solid;
+    border-inline-end: 1px solid;
+    transform: rotate(45deg);
+  }
   .sections[open] [data-licon="chevron"] {
     transform: rotate(180deg);
   }
-  .mast nav {
+  .section-links {
     position: absolute;
     inset: calc(100% - 1px) 0 auto;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.4rem;
     background: var(--card);
     padding: 0.75rem;
     border-radius: var(--radius-surface);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-pop);
+  }
+  .mast nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
   }
   .mast nav a {
     padding-inline: 0.625rem;
@@ -1010,9 +1066,11 @@ mark {
 @media (max-width: 38rem) {
   .mast {
     font-size: 0.9rem;
+    row-gap: 0;
+    padding-block: 0.5rem;
   }
-  .mast .repository {
-    display: none;
+  .section-links .repository {
+    justify-content: center;
   }
   .brand {
     font-size: 1.25rem;
@@ -1023,7 +1081,12 @@ mark {
     height: 2.1rem;
   }
   .tools {
-    gap: 0.6rem;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .mast .sections summary {
+    padding-inline: 0;
   }
   .tools a {
     justify-content: center;
@@ -1051,19 +1114,13 @@ mark {
   }
 }
 @media (max-width: 23rem) {
-  .mast {
-    font-size: 0.85rem;
-    gap: 0.1rem;
-    flex-wrap: wrap;
-  }
   .tools {
-    gap: 0.2rem;
+    flex-basis: 100%;
   }
-  .sections summary {
-    padding-inline: 0;
-  }
-  .sections summary [data-licon] {
-    display: none;
+  .install summary {
+    gap: 0.45rem;
+    padding: 0.45rem 0.75rem;
+    height: auto;
   }
   .hero h1 {
     font-size: clamp(2rem, 10vw, 2.4rem);

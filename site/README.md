@@ -34,6 +34,8 @@ The home page, blog covers and documentation use the Keiko SVG logo, Lift glyphs
 
 ## Motion and access
 
+Keep Docs, Blog and the theme switch in the header at narrow widths. The Product disclosure groups the four product sections. At 38rem and below the same GitHub link moves into that disclosure. Without scripts GitHub stays in the header and the native Product disclosure still works. Check keyboard focus while resizing the page, including when GitHub is focused.
+
 Each scene uses HTML and SVG with one 17-second timeline for text, focus cues and movement. Timings in seconds live with the elements in index.html. The first pair in data-stream sets the writing interval. Drafts, commands and responses use word groups, with time weighted by their length. Use data-show and data-until for a panel or a temporary message and data-point for a pointer destination. Keep the reading pause at the end. Reserve layout space for each final frame.
 
 Each of the three named stops in a scene has a data-time position in seconds and a data-description for the polite status announcement. Selecting a stop freezes every effect in the scene. The caption and nearby explanation stay available to screen readers without announcing every letter. Animated replicas are outside the tab order. Each scene pauses outside the viewport, in a hidden tab, on hover and on focus. Pause keeps the scene stopped until Resume. The HTML is the final still when scripts are unavailable or the person requests reduced motion. Check transitions with the OS preference both before and during playback.

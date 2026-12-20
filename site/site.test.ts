@@ -26,6 +26,25 @@ async function open(page: Page, directory: string): Promise<void> {
   });
 }
 
+async function checkDiffCorners(page: Page): Promise<void> {
+  const corners = await page.locator(".workbench .diff").evaluate((box) => {
+    const added = box.querySelector("code:last-of-type");
+    if (!added) throw new Error("Missing added line");
+    const frame = window.getComputedStyle(box);
+    const line = window.getComputedStyle(added);
+    const border = Number.parseFloat(frame.borderBlockEndWidth);
+    return {
+      overflow: frame.overflow,
+      inner: [line.borderEndStartRadius, line.borderEndEndRadius].map(Number.parseFloat),
+      expected: [frame.borderEndStartRadius, frame.borderEndEndRadius].map(
+        (radius) => Number.parseFloat(radius) - border,
+      ),
+    };
+  });
+  assert.equal(corners.overflow, "visible", "The diff must leave room for the pointer");
+  assert.deepEqual(corners.inner, corners.expected, "The added line must fit both inner corners");
+}
+
 async function checkLayout(page: Page): Promise<void> {
   await page.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
   for (const width of [320, 390, 650, 768, 1024, 1440]) {
@@ -47,6 +66,7 @@ async function checkLayout(page: Page): Promise<void> {
       }),
     );
     assert.deepEqual(aligned, [true, true], `Composer alignment at ${String(width)}`);
+    await checkDiffCorners(page);
     if (width !== 320 && width !== 1440) continue;
     await checkPage(page);
   }

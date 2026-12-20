@@ -177,9 +177,6 @@
 .prose code {
   font-size: 0.89em;
 }
-.prose pre code {
-  white-space: pre-wrap;
-}
 .prose pre {
   padding: 1rem 1.2rem;
   margin-block: 1.3rem;
@@ -419,8 +416,9 @@
 }
 .citation .extract {
   top: 8cqi;
-  right: 7%;
-  width: 35%;
+  right: 5%;
+  width: 37%;
+  white-space: normal;
   border-color: var(--accent-line);
 }
 .citation strong {
@@ -622,6 +620,11 @@
 @media (max-width: 23rem) {
   .chapters [data-licon] {
     display: none;
+  }
+}
+@media (max-width: 18rem) {
+  .directory .chapters {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .lesson {

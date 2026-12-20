@@ -32,6 +32,23 @@
       }
     });
   }
+  function installRepositoryLink(menu: HTMLDetailsElement): void {
+    const narrow = window.matchMedia("(max-width: 38rem)");
+    const panel = menu.querySelector(".section-links");
+    const tools = document.querySelector(".mast .tools");
+    const link = tools?.querySelector<HTMLAnchorElement>(".repository");
+    if (!link || !panel || !tools) return;
+    const place = (): void => {
+      const target = narrow.matches ? panel : tools;
+      if (target.contains(link)) return;
+      const focused = document.activeElement === link;
+      if (focused && narrow.matches) menu.open = true;
+      target.append(link);
+      if (focused) link.focus();
+    };
+    narrow.addEventListener("change", place);
+    place();
+  }
   function installNavigation(): void {
     const menu = document.querySelector("details.sections");
     const trigger = menu?.querySelector("summary");
@@ -44,12 +61,13 @@
       if (!(menu instanceof HTMLDetailsElement && trigger)) return;
       const active = document.activeElement;
       if (compact.matches && active === trigger) return;
-      const focusedLink = menu.querySelector("nav")?.contains(active);
+      const focusedLink = menu.querySelector(".section-links")?.contains(active);
       menu.open = !compact.matches || Boolean(focusedLink);
       if (active === trigger) menu.querySelector("a")?.focus();
     }
     compact.addEventListener("change", layout);
     layout();
+    installRepositoryLink(menu);
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && compact.matches && menu.open) {
         close();

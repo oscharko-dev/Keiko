@@ -116,10 +116,12 @@ function masthead(slug: string): string {
         <summary>
           Product <span data-licon="chevron" aria-hidden="true" data-size="15"></span>
         </summary>
-        <nav aria-label="Product">
-          <a href="${home}#pods">Knowledge Pods</a><a href="${home}#chat">Chat</a
-          ><a href="${home}#coding">Coding</a><a href="${home}#enterprise">Enterprise</a>
-        </nav>
+        <div class="section-links">
+          <nav aria-label="Product">
+            <a href="${home}#pods">Knowledge Pods</a><a href="${home}#chat">Chat</a
+            ><a href="${home}#coding">Coding</a><a href="${home}#enterprise">Enterprise</a>
+          </nav>
+        </div>
       </details>
       <div class="tools">
         <a href="docs.html"${currentLink("docs", slug)}>Docs</a><a href="blog.html"${currentLink("blog", slug)}>Blog</a>

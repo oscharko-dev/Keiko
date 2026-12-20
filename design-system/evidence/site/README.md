@@ -2,7 +2,9 @@
 
 These Chromium captures show the [static website](../../../site/README.md) with practice data. The screenshots are lossless WebP at twice the CSS pixel density. The desktop viewport is 1440 × 900. Mobile uses Chromium touch emulation at 390 × 844. The silent recordings show the live Chat answer followed by a scroll through Knowledge Pods, citations and the rule that becomes a Workbench task. The website ships no recordings.
 
-Page views use reduced motion. The demo close-ups show the three selectable stops, using keyboard input on desktop and taps on mobile. The diagram is captured halfway through the scroll. The compact Product menu becomes inline navigation at desktop width.
+Page views use reduced motion. The demo close-ups show the three selectable stops, using keyboard input on desktop and taps on mobile. The diagram is captured halfway through the scroll.
+
+The mobile Product menu groups the four product sections and GitHub. Docs, Blog and the theme switch remain visible. On desktop all navigation links appear in the header. The installation and guide views show the two commands in order, with wrapped lines indented. The guide search uses the example query `proxy`. The captures use a fresh browser profile with no linked accounts or local project data.
 
 | View                    | Desktop light                               | Desktop dark                               | Mobile light                               | Mobile dark                               |
 | ----------------------- | ------------------------------------------- | ------------------------------------------ | ------------------------------------------ | ----------------------------------------- |
