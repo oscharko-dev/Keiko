@@ -179,6 +179,7 @@ export function ToolTextDetail({
     return <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.detailOmitted")}</p>;
   }
   if (facts === undefined) return null;
+  const outputInDetails = isStructuredOutput(facts.output);
   return (
     <>
       {facts.taskPrompt === undefined ? null : (
@@ -186,14 +187,6 @@ export function ToolTextDetail({
           label={t("codingWorkbench.activity.prompt")}
           text={facts.taskPrompt.text}
           truncated={facts.taskPrompt.truncated}
-          t={t}
-        />
-      )}
-      {facts.input === undefined ? null : (
-        <ToolTextBlock
-          label={t("codingWorkbench.activity.input")}
-          text={facts.input.text}
-          truncated={facts.input.truncated}
           t={t}
         />
       )}
@@ -205,13 +198,57 @@ export function ToolTextDetail({
           t={t}
         />
       )}
-      {facts.output === undefined ? null : (
+      {facts.output === undefined || outputInDetails ? null : (
         <ToolOutputBlock tool={tool} output={facts.output} t={t} />
       )}
+      <TechnicalToolDetails tool={tool} t={t} structuredOutput={outputInDetails} />
       {facts.outputShortened === undefined ? null : (
         <ToolOutputShortenedHint shortened={facts.outputShortened} t={t} />
       )}
     </>
+  );
+}
+
+function isStructuredOutput(output: CodingSafeActivityToolOutput | undefined): boolean {
+  const start = output?.head.trimStart();
+  if (output === undefined || start === undefined || !/^[\[{]/u.test(start)) return false;
+  if (output.truncated || output.hiddenLineCount > 0) {
+    return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:["\[\]{}0-9-]|true\b|false\b|null\b|$))/u.test(start);
+  }
+  try {
+    const value: unknown = JSON.parse(output.tail === "" ? start : `${start}\n${output.tail}`);
+    return typeof value === "object" && value !== null;
+  } catch {
+    return false;
+  }
+}
+
+function TechnicalToolDetails({
+  tool,
+  t,
+  structuredOutput,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly t: CodingWorkbenchTranslate;
+  readonly structuredOutput: boolean;
+}): ReactNode {
+  const { input, output } = tool.presentation ?? {};
+  if (input === undefined && !structuredOutput) return null;
+  return (
+    <details className={styles.cmpToolDetails}>
+      <summary>{t("codingWorkbench.activity.technicalDetails")}</summary>
+      {input === undefined ? null : (
+        <ToolTextBlock
+          label={t("codingWorkbench.activity.input")}
+          text={input.text}
+          truncated={input.truncated}
+          t={t}
+        />
+      )}
+      {structuredOutput && output !== undefined ? (
+        <ToolOutputBlock tool={tool} output={output} t={t} />
+      ) : null}
+    </details>
   );
 }
 
@@ -329,7 +366,7 @@ export function CommandOutput({
       </>
     );
   }
-  return (
+  const disclosure = (
     <figure className={styles.cmpCmdOutput} aria-label={t("codingWorkbench.activity.output")}>
       <pre className={styles.cmpCmdOutputText} translate="no">
         {output.head}
@@ -348,6 +385,14 @@ export function CommandOutput({
       )}
       <CommandOutputFooter output={output} shortened={shortened} t={t} />
     </figure>
+  );
+  return isStructuredOutput(output) ? (
+    <details className={styles.cmpToolDetails}>
+      <summary>{t("codingWorkbench.activity.technicalDetails")}</summary>
+      {disclosure}
+    </details>
+  ) : (
+    disclosure
   );
 }
 

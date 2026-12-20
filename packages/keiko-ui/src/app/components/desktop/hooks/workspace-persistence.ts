@@ -149,6 +149,7 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranchRoot",
     "executionLocation",
     "leftRunId",
+    "heldDraftTaskId",
     "taskSeedReference",
     // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
     // reload reconnects each window to its own runs and active workspace.
@@ -285,6 +286,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
+  "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,

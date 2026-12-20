@@ -53,12 +53,35 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Zeitpläne konnten nicht gelesen oder geändert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
+  "codingWorkbench.history.action": "Verlauf",
+  "codingWorkbench.turnSummary.title": "Zusammenfassung",
+  "codingWorkbench.turnSummary.review": "Änderungen prüfen",
+  "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
+  "codingWorkbench.turnSummary.prepareCommitPrompt":
+    "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
+  "codingWorkbench.turnSummary.temporaryDraft":
+    "Diese Anfrage gehört zu diesem Checkout. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
+  "codingWorkbench.turnSummary.checks":
+    "{passed} bestanden · {failed} fehlgeschlagen · {unchecked} nicht geprüft",
+  "codingWorkbench.verification.incomplete": "Fertig, nicht vollständig geprüft",
+  "codingWorkbench.verification.notChecked":
+    "Nicht geprüft: {verifier} – diese Änderung ist nicht verifiziert",
+  "codingWorkbench.verification.recheckPrompt":
+    "Führe die Prüfung „{verifier}“ für diese Änderungen erneut aus.",
+  "codingWorkbench.verification.recheckDraft": "Prüfauftrag in das Eingabefeld übernehmen",
+  "codingWorkbench.verification.recheck": "Erneut prüfen",
+  "codingWorkbench.verification.details": "Details",
+  "codingWorkbench.activity.technicalDetails": "Technische Details",
+  "codingWorkbench.activity.expandAnswer": "Alle anzeigen ({count} Zeilen)",
+  "codingWorkbench.activity.foldAnswer": "Weniger Zeilen anzeigen",
   "codingWorkbench.history.new": "Neue Aufgabe",
   "codingWorkbench.newWorkbench": "Weitere Workbench öffnen",
   "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} ist nicht verfügbar",
   "codingWorkbench.slotUnavailable.body":
     "Keiko erlaubt gerade weniger Coding Workbenches gleichzeitig, als dieses Layout enthält. Schließe dieses Fenster und arbeite in einer anderen Workbench weiter.",
   "codingWorkbench.history.retry": "Erneut versuchen",
+  "codingWorkbench.history.draftHeld":
+    "Öffne die ursprüngliche Aufgabe im Verlauf, um den gespeicherten Entwurf fortzusetzen, oder wähle Neue Aufgabe.",
   "codingWorkbench.history.noBranch": "Ordner",
   "codingWorkbench.history.search": "Coding-Aufgaben suchen",
   "codingWorkbench.history.filter": "Aufgabenstatus",
@@ -143,6 +166,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.finish": "Aufgabe abschließen",
   "codingWorkbench.history.fork": "Aufgabe verzweigen",
   "codingWorkbench.history.showEarlier": "Frühere Nachrichten anzeigen ({count} ausgeblendet)",
+  "codingWorkbench.history.loadEarlier": "Frühere Nachrichten laden",
+  "codingWorkbench.history.earlierFailed":
+    "Frühere Nachrichten konnten nicht geladen werden. Erneut versuchen.",
   "codingWorkbench.history.forkFrom": "Ab hier verzweigen",
   "codingWorkbench.history.forkNotice":
     "Deine nächste Nachricht startet eine neue Aufgabe, die von „{title}“ abzweigt. Die neue Aufgabe behält diesen Verlauf bis zum Verzweigungspunkt und verändert „{title}“ nicht.",

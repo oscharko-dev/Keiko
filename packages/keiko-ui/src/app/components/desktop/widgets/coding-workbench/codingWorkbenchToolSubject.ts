@@ -20,6 +20,7 @@ const SUBJECT_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   webfetch: ["url"],
   websearch: ["query"],
   skill: ["name"],
+  keiko_verification: ["verifierId"],
 };
 
 /** A unified diff's hunk header, at the start of a line. */

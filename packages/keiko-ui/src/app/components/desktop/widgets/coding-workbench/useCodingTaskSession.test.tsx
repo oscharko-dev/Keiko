@@ -1174,6 +1174,129 @@ describe("coding task selection", () => {
 });
 
 describe("leaving the shown task for another existing one", () => {
+  it("preserves the current draft while another task is loading and after its read fails", async () => {
+    const attempted = deferred<CodingHistoryDetail>();
+    const workspace = activeWorkspace();
+    const onDraftReset = vi.fn();
+    const onDraftHeld = vi.fn();
+    read.mockImplementation((id: string) =>
+      id === "chat-two" ? attempted.promise : Promise.resolve(detail),
+    );
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root: "/repo",
+          workspace,
+          selection,
+          onDraftReset,
+          onDraftHeld,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    rerender({ selection: "chat-two" });
+    expect(result.current.pending).toBe(true);
+    expect(onDraftReset).not.toHaveBeenCalled();
+    await act(async () => attempted.reject(new Error("Read failed")));
+    expect(result.current.error).toBe(true);
+    expect(result.current.draftHeld).toBe(true);
+    expect(onDraftHeld).toHaveBeenCalledExactlyOnceWith("chat-one");
+    expect(onDraftReset).not.toHaveBeenCalled();
+    rerender({ selection: "chat-one" });
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    expect(result.current.draftHeld).toBe(false);
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+
+  it("keeps a held draft bound to its task after the Workbench remounts", async () => {
+    read.mockResolvedValue(detail);
+    const onDraftReset = vi.fn();
+    const workspace = activeWorkspace();
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root: "/repo",
+          workspace,
+          selection,
+          heldDraftTaskId: "chat-one",
+          onDraftReset,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    expect(result.current.draftHeld).toBe(true);
+    rerender({ selection: "chat-one" });
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
+    expect(result.current.draftHeld).toBe(false);
+    expect(onDraftReset).not.toHaveBeenCalled();
+  });
+
+  it("reads a remounted draft before accepting the next task and resetting it", async () => {
+    const reset = vi.fn();
+    const handled = vi.fn();
+    const workspace = activeWorkspace();
+    read.mockResolvedValue({ ...detail, task: { ...detail.task, id: "chat-two" } });
+    const { result, rerender } = renderHook(
+      ({ waitingForDraft }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root: "/repo",
+          workspace,
+          selection: "chat-two",
+          heldDraftTaskId: "chat-one",
+          waitingForDraft,
+          onSelectionHandled: handled,
+          onDraftReset: reset,
+        }),
+      { initialProps: { waitingForDraft: true } },
+    );
+    await act(async () => result.current.newTask());
+    expect(result.current.draftHeld).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(handled).not.toHaveBeenCalled();
+    expect(reset).not.toHaveBeenCalled();
+    rerender({ waitingForDraft: false });
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
+    expect(handled).toHaveBeenCalledOnce();
+    expect(reset).toHaveBeenCalledOnce();
+  });
+
+  it("uses the restored run's task as draft owner before its history read has returned", async () => {
+    const old = deferred<CodingHistoryDetail>();
+    const workspace = activeWorkspace();
+    const onDraftHeld = vi.fn();
+    const onDraftReset = vi.fn();
+    read.mockImplementation((id: string) =>
+      id === "chat-one"
+        ? old.promise
+        : Promise.resolve({ ...detail, task: { ...detail.task, id } }),
+    );
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection: string | undefined }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root: "/repo",
+          workspace,
+          selection,
+          onDraftHeld,
+          onDraftReset,
+        }),
+      { initialProps: { selection: undefined as string | undefined } },
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    rerender({ selection: "chat-two" });
+    await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
+    await act(async () => old.resolve(detail));
+    expect(onDraftHeld).toHaveBeenCalledExactlyOnceWith("chat-one");
+    expect(onDraftReset).toHaveBeenCalledOnce();
+    expect(result.current.conversationId).toBe("chat-two");
+  });
+
   // Review 2026-11-29: only New task reset the draft, so a file added to one task rode along into
   // another task picked from Coding History.
   it("resets the draft when Coding History opens another task, never for the shown one", async () => {

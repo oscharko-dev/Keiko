@@ -3777,11 +3777,13 @@ describe("Timeline — verification gap on a failed run", () => {
   }
 
   it.each(Object.entries(GAP_SENTENCES))(
-    "names the gap %s under the ordinary failed-run title, with no check button",
+    "names the gap %s under its settlement title",
     (gap, sentence) => {
       const { container } = renderGap(gap as keyof typeof GAP_SENTENCES);
       expect(container).toHaveTextContent(sentence);
-      expect(container).toHaveTextContent(/Coding run failed/u);
+      expect(container).toHaveTextContent(
+        gap === "check-not-started" ? /Done, not fully verified/u : /Coding run failed/u,
+      );
       expect(container).not.toHaveTextContent(/Changes not checked/u);
       expect(container).not.toHaveTextContent(/internal error/iu);
       expect(screen.queryByRole("button", { name: "Run the check now" })).toBeNull();

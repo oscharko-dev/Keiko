@@ -2,7 +2,15 @@
 "use client";
 
 import { useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
-import { useMemo, useState, type CSSProperties, type ReactNode, type UIEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type UIEvent,
+} from "react";
 import type { GitChangedFile } from "@oscharko-dev/keiko-contracts";
 
 import type { UseCodingWorkbenchChangesResult } from "@/lib/useCodingWorkbenchChanges";
@@ -51,17 +59,34 @@ function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = co
 export function CodingWorkbenchChangesView({
   changes,
   pairing,
+  openRequest = 0,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
+  readonly openRequest?: number | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  if (changes.status === "idle" || changes.status === "loading") return null;
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const details = disclosure.current;
+    if (openRequest === 0 || details === null) return;
+    details.open = true;
+    details.scrollIntoView?.({ block: "nearest" });
+    details.querySelector("summary")?.focus({ preventScroll: true });
+  }, [openRequest]);
+  if (openRequest === 0 && (changes.status === "idle" || changes.status === "loading")) return null;
   // #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
   // shows no card; the run's status line and answer say what the run did.
-  if (changes.status === "ready" && changes.files.length === 0 && !changes.truncated) return null;
+  if (
+    openRequest === 0 &&
+    changes.status === "ready" &&
+    changes.files.length === 0 &&
+    !changes.truncated
+  )
+    return null;
   return (
     <details
+      ref={disclosure}
       className={styles.cmpChangesDisclosure}
       onToggle={() => reportClientDiagnostic("[keiko] coding workbench changes disclosure toggled")}
     >

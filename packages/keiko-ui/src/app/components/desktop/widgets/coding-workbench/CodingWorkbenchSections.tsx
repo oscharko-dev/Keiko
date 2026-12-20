@@ -193,6 +193,9 @@ export interface ComposerHandle {
 }
 
 interface TaskStartSectionProps {
+  readonly workspaceControls?: ReactNode;
+  readonly temporaryDraft?: boolean | undefined;
+  readonly onAttachmentsPresent?: ((present: boolean) => void) | undefined;
   readonly taskIntent: string;
   readonly onTaskIntentChange: (value: string) => void;
   readonly actions: TaskComposerActions;
@@ -761,6 +764,7 @@ function useComposerAttachments(input: TaskStartSectionProps): {
   const model = input.models.find((one) => one.id === input.selectedModelId);
   const attachments = useCodingWorkbenchAttachments({
     enabled:
+      input.temporaryDraft !== true &&
       input.runtimePreference === "managed-gateway" &&
       input.promptInputs?.references === true &&
       referencesOffered(input.runState),
@@ -786,6 +790,11 @@ function useTaskComposerController(
   const picker = useComposerPicker(input, textareaRef, mentions);
   const menu = useComposerMenu(input, t, textareaRef);
   const { model, attachments } = useComposerAttachments(input);
+  const reportAttachments = input.onAttachmentsPresent;
+  const attachmentsPresent = attachments.preparing || attachments.attachments.length > 0;
+  useEffect(() => {
+    reportAttachments?.(attachmentsPresent);
+  }, [reportAttachments, attachmentsPresent]);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
   const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
   const deliveryEnabled = canDeliver(input);
@@ -842,7 +851,6 @@ export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
   );
 }
 
-// The composer keeps its input controls separate from the window's repository and branch selectors.
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
   const wid = useWorkbenchDomId();
   const followUpHelpId = useId();
@@ -1032,8 +1040,9 @@ function ComposerConfigurationControls({
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
-    <div className={`cmp-bar-model ${styles.composerConfiguration} ${COMPOSER_WRAP_CLASS}`}>
+    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
       {leading}
+      {input.workspaceControls}
       <CodingModelControl input={input} t={t} />
       <ModelSpeedGauge />
       <ReasoningControl input={input} efforts={efforts} t={t} />

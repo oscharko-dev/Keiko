@@ -226,6 +226,7 @@ import {
 } from "./CodingWorkbenchLocationNotices";
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
+import { CodingWorkbenchTurnSummary, turnFacts } from "./CodingWorkbenchTurnSummary";
 import {
   changesRefreshSignal,
   changesSignalWithUndo,
@@ -1142,7 +1143,7 @@ function historyRuntimeState(
 ): CodingWorkbenchRuntimeState {
   // A failed read of the previous task is recoverable history context, not authority for starting
   // a fresh run in the already bound workspace. Keep the alert, but do not strand the composer.
-  const canStart = state.canStart && !history.pending;
+  const canStart = state.canStart && !history.pending && history.draftHeld !== true;
   if (history.visibleRun) return { ...state, canStart };
   return {
     ...state,
@@ -1401,6 +1402,73 @@ function draftBaseLoading(persistence: ChatDraftPersistence | undefined): boolea
   return persistence?.phase === "loading";
 }
 
+function waitingForSavedDraft(
+  persistence: ChatDraftPersistence | undefined,
+  heldTaskId: string | undefined,
+  awaitingRunWithDraft: boolean,
+): boolean {
+  const phase = persistence?.phase;
+  return (
+    awaitingRunWithDraft ||
+    phase === "loading" ||
+    (heldTaskId !== undefined && (phase === "unavailable" || phase === "load-failed"))
+  );
+}
+
+function awaitingDraftRun(
+  status: CodingWorkbenchRuntimeState["run"]["status"],
+  draft: string,
+): boolean {
+  return draft !== "" && (status === "loading" || status === "idle");
+}
+
+function nextDraftTask(
+  history: CodingTaskSession,
+  persistedTaskId: string | undefined,
+  empty: boolean,
+  saved: boolean,
+): string | undefined {
+  if (!saved || history.draftHeld === true) return persistedTaskId;
+  const taskId = history.detail?.task.id;
+  if (empty || persistedTaskId === undefined) return taskId;
+  return persistedTaskId;
+}
+
+function usePersistedDraftTask(
+  persistedTaskId: string | undefined,
+  history: CodingTaskSession,
+  draft: string,
+  persistence: ChatDraftPersistence | undefined,
+  publish: ((taskId: string | undefined) => void) | undefined,
+): void {
+  const next = nextDraftTask(history, persistedTaskId, draft === "", reconciledDraft(persistence));
+  useEffect(() => {
+    if (next !== persistedTaskId) publish?.(next);
+  }, [next, persistedTaskId, publish]);
+}
+
+function reconciledDraft(persistence: ChatDraftPersistence | undefined): boolean {
+  return (
+    persistence === undefined ||
+    (persistence.phase === "saved" && !persistence.pending && !persistence.hasUnsavedChanges)
+  );
+}
+
+function holdPreviousDraft(
+  history: CodingTaskSession,
+  owner: string | undefined,
+  draft: string,
+  persistence: ChatDraftPersistence | undefined,
+): CodingTaskSession {
+  if (
+    owner === undefined ||
+    history.detail?.task.id === owner ||
+    (draft === "" && reconciledDraft(persistence))
+  )
+    return history;
+  return { ...history, draftHeld: true, handoff: "task" };
+}
+
 /**
  * The composer's task and follow-up text lives in the window's private server draft (#4271), so a
  * reload while a start is in flight, or before a follow-up is sent, restores what was typed. Without
@@ -1472,6 +1540,8 @@ export function CodingWorkbenchWindow({
   onPinRepository,
   activationTrigger,
   historySelection,
+  heldDraftTaskId,
+  onDraftHoldChange,
   onHistorySelectionHandled,
   onOpenHistory = (): void => undefined,
   onOpenWorkbench,
@@ -1489,6 +1559,8 @@ export function CodingWorkbenchWindow({
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
   readonly historySelection?: string | undefined;
+  readonly heldDraftTaskId?: string | undefined;
+  readonly onDraftHoldChange?: ((taskId: string | undefined) => void) | undefined;
   readonly onHistorySelectionHandled?: (() => void) | undefined;
   readonly onOpenHistory?: (() => void) | undefined;
   /** Opens a further Coding Workbench beside this one, up to the parallel-session limit. */
@@ -1544,7 +1616,7 @@ export function CodingWorkbenchWindow({
     },
     [dismissRefusal, onLeftRun],
   );
-  const history = useCodingTaskSession({
+  const selectedHistory = useCodingTaskSession({
     snapshot: runtimeState.run.value,
     active: activeRunState(runtimeState.run.value?.state),
     workspace: workspaceContext,
@@ -1556,11 +1628,31 @@ export function CodingWorkbenchWindow({
       offeredExecutionLocations(runtimeState),
     ),
     selection: historySelection,
+    heldDraftTaskId,
+    waitingForDraft: waitingForSavedDraft(
+      draftPersistence,
+      heldDraftTaskId,
+      awaitingDraftRun(runtimeState.run.status, draftIntent),
+    ),
+    onDraftHeld: onDraftHoldChange,
     onSelectionHandled: onHistorySelectionHandled,
     onDraftReset,
     leftRun,
     onLeftRun: leaveRun,
   });
+  usePersistedDraftTask(
+    heldDraftTaskId,
+    selectedHistory,
+    draftIntent,
+    draftPersistence,
+    onDraftHoldChange,
+  );
+  const history = holdPreviousDraft(
+    selectedHistory,
+    heldDraftTaskId,
+    draftIntent,
+    draftPersistence,
+  );
   useDismissRefusalOnTaskSwitch(actions.dismissRefusal, selectedRoot, history.detail);
   const taskSeedWaiting = useCodingWorkbenchTaskSeed(
     taskSeed,
@@ -1604,7 +1696,6 @@ export function CodingWorkbenchWindow({
   // Run attribution is answered from the run's OWN workspace for its whole life, never from the
   // live pointer (#3381 review) — see `useCodingWorkbenchRunWorkspace`.
   const runWorkspace = useRunWorkspaceBinding(state, activeWorkspace);
-  useClearTaskIntentOnMutationSuccess(state.mutation, taskIntent, setDraftIntent);
   const focusRef = useRef<HTMLHeadingElement>(null);
   const approvalAction = useRef(false);
   const t = useCodingWorkbenchTranslate();
@@ -2482,9 +2573,10 @@ function EditorBridgeUnavailableNotice({ visible }: { readonly visible: boolean 
 // through as one rest object, so a new column prop is not restated on this hop at all.
 function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchContentProps): ReactNode {
   const { state } = columns;
-  const recovery = recoveryForActiveWorkspace(state.run.value, columns.activeWorkspace);
   const t = useCodingWorkbenchTranslate();
   const shell = useRef<HTMLElement>(null);
+  const [changesRequest, setChangesRequest] = useState(0);
+  const reviewChanges = (): void => setChangesRequest((request) => request + 1);
   const setupStep = modelSetupStep(columns.setup);
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
@@ -2496,31 +2588,24 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
       >
         <h2 className="sr-only">{workbenchLabel}</h2>
         <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-          <WorkbenchHeader columns={columns} />
+          <WorkbenchHeader
+            columns={columns}
+            onChanges={columns.repositoryRoot === null ? undefined : reviewChanges}
+          />
           <div className={styles.body}>
             <WorkbenchAlert message={alert} failure={visibleAlertFailure(state)} />
-            <CodingWorkbenchSetupHint
-              setup={columns.setup}
-              readiness={columns.modelReadiness}
-              activation={columns.modelActivation}
-              onOpenSettings={columns.onOpenSettings}
-              onChooseRepository={(): void => openRepositoryPicker(shell, t)}
+            <WorkbenchColumns
+              {...columns}
+              notices={
+                <WorkbenchNotices
+                  columns={columns}
+                  setupStep={setupStep}
+                  onChooseRepository={(): void => openRepositoryPicker(shell, t)}
+                />
+              }
+              changesRequest={changesRequest}
+              onReviewChanges={reviewChanges}
             />
-            <CodingWorkbenchModelActivation
-              readiness={setupStep === null ? columns.modelReadiness : null}
-              activation={columns.modelActivation}
-              onOpenSettings={columns.onOpenSettings}
-            />
-            <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
-            <WorkbenchStatusNotice state={state} />
-            <WorkspaceHoldNotice
-              hold={columns.activeWorkspace.runHold}
-              refreshing={columns.activeWorkspace.loading}
-              refresh={columns.activeWorkspace.refresh}
-              recoveryVisible={recovery !== null && recovery.recoveryAcknowledged !== true}
-              openHistory={columns.onOpenHistory}
-            />
-            <WorkbenchColumns {...columns} />
           </div>
         </CodingWorkbenchPairingHold>
       </section>
@@ -2528,10 +2613,50 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
   );
 }
 
-function WorkbenchHeader({
+function WorkbenchNotices({
   columns,
+  setupStep,
+  onChooseRepository,
 }: {
   readonly columns: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
+  readonly setupStep: ReturnType<typeof modelSetupStep>;
+  readonly onChooseRepository: () => void;
+}): ReactNode {
+  const { state, activeWorkspace } = columns;
+  const recovery = recoveryForActiveWorkspace(state.run.value, activeWorkspace);
+  return (
+    <>
+      <CodingWorkbenchSetupHint
+        setup={columns.setup}
+        readiness={columns.modelReadiness}
+        activation={columns.modelActivation}
+        onOpenSettings={columns.onOpenSettings}
+        onChooseRepository={onChooseRepository}
+      />
+      <CodingWorkbenchModelActivation
+        readiness={setupStep === null ? columns.modelReadiness : null}
+        activation={columns.modelActivation}
+        onOpenSettings={columns.onOpenSettings}
+      />
+      <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
+      <WorkbenchStatusNotice state={state} />
+      <WorkspaceHoldNotice
+        hold={columns.activeWorkspace.runHold}
+        refreshing={columns.activeWorkspace.loading}
+        refresh={columns.activeWorkspace.refresh}
+        recoveryVisible={recovery !== null && recovery.recoveryAcknowledged !== true}
+        openHistory={columns.onOpenHistory}
+      />
+    </>
+  );
+}
+
+function WorkbenchHeader({
+  columns,
+  onChanges,
+}: {
+  readonly columns: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
+  readonly onChanges: (() => void) | undefined;
 }): ReactNode {
   const { repositoryRoot, runIsActive, runWorkspace, state, activeWorkspace } = columns;
   // A schedule's wake may have started a run here; reading it is background work, so a failed read
@@ -2550,6 +2675,7 @@ function WorkbenchHeader({
           session={columns.history}
           active={runIsActive}
           onHistory={columns.onOpenHistory}
+          onChanges={onChanges}
         />
         <NewWorkbenchButton onOpen={columns.onOpenWorkbench} />
       </div>
@@ -2693,6 +2819,102 @@ function composerDraftOwned(otherDraftOwner: boolean, state: CodingWorkbenchRunt
   return otherDraftOwner || state.mutation.status === "pending";
 }
 
+function summaryWorkspaceKey({
+  state,
+  activeWorkspace,
+  runWorkspace,
+  history,
+  location,
+  selectedBranch,
+}: Pick<
+  WorkbenchContentProps,
+  "state" | "activeWorkspace" | "runWorkspace" | "history" | "location" | "selectedBranch"
+>): string | undefined {
+  const instance = activeWorkspace.activeInstance;
+  const bound = runWorkspace.bound;
+  const snapshot = state.run.value;
+  const task = history.detail?.task;
+  if (instance === null || bound === null || snapshot?.runId === undefined || task === undefined)
+    return undefined;
+  if (!summaryTaskMatches(instance, task, snapshot, bound.workspaceId)) return undefined;
+  if (!summarySelectionMatches(instance, location, selectedBranch)) return undefined;
+  if (liveWorkspaceRootOf(activeWorkspace) !== bound.root) return undefined;
+  return JSON.stringify([snapshot.runId, instance.workspaceId, task.branch]);
+}
+
+function summarySelectionMatches(
+  instance: NonNullable<WorkbenchWorkspaceApi["activeInstance"]>,
+  location: WorkbenchContentProps["location"],
+  selectedBranch: string | undefined,
+): boolean {
+  const execution = instance.executionLocation === "local" ? "local" : "worktree";
+  const branch = execution === "local" ? instance.taskBranch : instance.baseBranch;
+  return location === execution && (selectedBranch === undefined || selectedBranch === branch);
+}
+
+function summaryTaskMatches(
+  instance: NonNullable<WorkbenchWorkspaceApi["activeInstance"]>,
+  task: NonNullable<CodingTaskSession["detail"]>["task"],
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+  boundWorkspaceId: string | null,
+): boolean {
+  return (
+    instance.workspaceKind !== "folder" &&
+    instance.workspaceId === boundWorkspaceId &&
+    instance.workspaceId === snapshot.workspaceId &&
+    instance.workspaceId === task.workspaceId &&
+    instance.repositoryRoot === task.projectPath &&
+    instance.taskBranch === task.branch &&
+    task.id === snapshot.conversationId &&
+    task.latestRunId === snapshot.runId
+  );
+}
+
+interface SummaryDraft {
+  readonly active: boolean;
+  readonly text: string;
+  readonly change: (text: string) => void;
+  readonly insert: (request: string) => void;
+}
+
+function useDockScroll(decisionVisible: boolean): RefObject<HTMLDivElement | null> {
+  const dock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const region = dock.current;
+    if (region !== null) region.scrollTop = decisionVisible ? -region.scrollHeight : 0;
+  }, [decisionVisible]);
+  return dock;
+}
+
+function useBoundSummaryDraft(
+  target: string | undefined,
+  text: string,
+  setText: (text: string) => void,
+  focus: () => void,
+): SummaryDraft {
+  const [offered, setOffered] = useState<{
+    readonly target: string;
+    readonly text: string;
+  } | null>(null);
+  const visible = offered?.target === target ? offered : null;
+  useEffect(() => {
+    if (offered !== null && offered.target !== target) setOffered(null);
+  }, [offered, target]);
+  return {
+    active: visible !== null,
+    text: visible?.text ?? text,
+    change: (next): void => {
+      if (visible === null) setText(next);
+      else setOffered(next === "" ? null : { ...visible, text: next });
+    },
+    insert: (request): void => {
+      if (target === undefined) return;
+      setOffered({ target, text: request });
+      focus();
+    },
+  };
+}
+
 /**
  * A diff line's reference goes after the draft's own words, and the person writes on from there.
  * None while a pending send owns the draft (#4698 review): the reference would keep the delivered
@@ -2718,7 +2940,11 @@ function useAddLineReference(
 }
 
 function WorkbenchColumns(
-  props: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">,
+  props: Omit<WorkbenchContentProps, "alert" | "workbenchLabel"> & {
+    readonly notices: ReactNode;
+    readonly changesRequest: number;
+    readonly onReviewChanges: () => void;
+  },
 ): ReactNode {
   const {
     history,
@@ -2728,10 +2954,10 @@ function WorkbenchColumns(
     selectedBranch,
     location,
     locationState,
-    taskIntent,
+    taskIntent: savedTaskIntent,
     draftOwner,
     draftPersistence,
-    onTaskIntentChange,
+    onTaskIntentChange: setSavedTaskIntent,
     activeRunElsewhere,
     taskSeedWaiting,
     retryHandoffRunStatus,
@@ -2755,6 +2981,7 @@ function WorkbenchColumns(
   const runIsActive = runIsActiveFrom(state);
   const t = useCodingWorkbenchTranslate();
   const composerHandle = useRef<ComposerHandle | null>(null);
+  const [composerHasAttachments, setComposerHasAttachments] = useState(false);
   const draftSettlement = useDraftSettlement(state.mutation);
   const connectors = withPodTools(
     useCodingWorkbenchConnectors(undefined, offeredCodingWorkbenchMcpSelection(state)),
@@ -2765,8 +2992,20 @@ function WorkbenchColumns(
     `${activeWorkspace.activeBinding?.workspaceId ?? ""}:${history.conversationId ?? ""}`,
   );
   const issuePending = issueIntake.state.kind === "loading";
-  const draftOwned = composerDraftOwned(issuePending, state);
-  const configurationLocked = startConfigurationLocked(state, authority.pending, issuePending);
+  const summaryTarget = summaryWorkspaceKey(props);
+  const summaryDraft = useBoundSummaryDraft(
+    summaryTarget,
+    savedTaskIntent,
+    setSavedTaskIntent,
+    () => composerHandle.current?.focus(),
+  );
+  const { text: taskIntent, change: onTaskIntentChange } = summaryDraft;
+  const canOfferSummaryDraft =
+    savedTaskIntent.trim() === "" && !composerHasAttachments && !summaryDraft.active;
+  useClearTaskIntentOnMutationSuccess(state.mutation, taskIntent, onTaskIntentChange);
+  const draftOwned = history.draftHeld === true || composerDraftOwned(issuePending, state);
+  const configurationLocked =
+    history.draftHeld === true || startConfigurationLocked(state, authority.pending, issuePending);
   const addLineReference = useAddLineReference(
     taskIntent,
     onTaskIntentChange,
@@ -2820,6 +3059,11 @@ function WorkbenchColumns(
     active: activeRunState(state.run.value?.state),
     runRoot: runBoundRoot,
   });
+  const dock = useDockScroll(
+    runPendingPermission(state) !== undefined ||
+      questions.questions.length > 0 ||
+      editorBridge.pendingReview !== null,
+  );
   // The session stream is a bounded scroll region below the header; a run's newest activity lands
   // at its end. Follow that growth while the operator is at the bottom, never yank a reader who
   // scrolled up into the history, and start following again for every new run (#3257 Wave 0) and
@@ -2871,6 +3115,7 @@ function WorkbenchColumns(
     bindingPending: workspaceBindingPending,
     runRoot: runBoundRoot,
   });
+  const facts = turnFacts(state.run.value, state.events, activity.feed);
   const pausedRun = state.run.value?.state === "paused" ? state.run.value : undefined;
   const resumeMode = selectedResumeMode(
     resumeSelection,
@@ -2903,8 +3148,29 @@ function WorkbenchColumns(
     resumeMode,
   });
   const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
+  const repositorySelector = (
+    <WorkbenchContextControls
+      repositoryRoot={repositoryRoot}
+      selectedBranch={selectedBranch}
+      runIsActive={runIsActive}
+      runWorkspace={runWorkspace}
+      activeWorkspace={activeWorkspace}
+      mutationPending={history.draftHeld === true || locationMutationPending(state, locationState)}
+      onSelectRepository={onSelectRepository}
+      onSelectBranch={onSelectBranch}
+      location={location}
+      offeredLocations={offeredExecutionLocations(state)}
+      onSelectLocation={onSelectLocation}
+      onOpenGit={onOpenGit}
+      catalogRefresh={catalogRefreshOf(locationState)}
+      requestSelection={locationState.requestSelection}
+    />
+  );
   const taskComposer = (
     <TaskStartSection
+      workspaceControls={repositorySelector}
+      temporaryDraft={summaryDraft.active}
+      onAttachmentsPresent={setComposerHasAttachments}
       taskIntent={taskIntent}
       onTaskIntentChange={onTaskIntentChange}
       actions={taskActions.composer}
@@ -2951,30 +3217,14 @@ function WorkbenchColumns(
       }}
     />
   );
-  const repositorySelector = (
-    <WorkbenchContextControls
-      repositoryRoot={repositoryRoot}
-      selectedBranch={selectedBranch}
-      runIsActive={runIsActive}
-      runWorkspace={runWorkspace}
-      activeWorkspace={activeWorkspace}
-      mutationPending={locationMutationPending(state, locationState)}
-      onSelectRepository={onSelectRepository}
-      onSelectBranch={onSelectBranch}
-      location={location}
-      offeredLocations={offeredExecutionLocations(state)}
-      onSelectLocation={onSelectLocation}
-      onOpenGit={onOpenGit}
-      catalogRefresh={catalogRefreshOf(locationState)}
-      requestSelection={locationState.requestSelection}
-    />
-  );
   // #3873: a run restored after a reload keeps its settlement and its captured conversation.
   const timeline = useRestoredRunTimeline(state.events, state.run.value, activity, history.detail);
   const setupPanel = useRef<HTMLDivElement>(null);
   if (showSetup) {
     return (
       <div className={styles.emptySession} ref={setupPanel} tabIndex={-1}>
+        {props.notices}
+        <ChatDraftStatus persistence={draftPersistence} />
         <CodingWorkbenchRunAnnouncement state={state} researchGrant={research.grant} />
         <TaskSeedWaitingNotice
           notice={taskSeedWaiting}
@@ -2990,7 +3240,10 @@ function WorkbenchColumns(
               runIsActive={runIsActive}
               runWorkspace={runWorkspace}
               activeWorkspace={activeWorkspace}
-              mutationPending={locationMutationPending(state, locationState, bindPending)}
+              mutationPending={
+                history.draftHeld === true ||
+                locationMutationPending(state, locationState, bindPending)
+              }
               onSelectRepository={onSelectRepository}
               onSelectBranch={onSelectBranch}
               location={location}
@@ -3031,6 +3284,7 @@ function WorkbenchColumns(
       awaitingApproval={editorBridge.pendingReview !== null}
       questionPending={questions.questions.length > 0}
       starting={pendingMutation === "start"}
+      showSettledDuration={facts.durationMs === null}
       action={
         <CodingWorkbenchProgress
           state={state.run.value?.state}
@@ -3055,231 +3309,290 @@ function WorkbenchColumns(
     // An undo the server still offers for a settled run is never hidden behind the welcome.
     revert: revert.revert !== null,
   });
+  const undo = (
+    <CodingWorkbenchRevertBar
+      revert={revert.revert}
+      scope={revert.scope}
+      busy={state.mutation.status === "pending"}
+      applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
+      sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
+      onRevert={(action): void => {
+        const run = state.run.value;
+        if (run?.runId !== undefined)
+          void actions.revert(action, { runId: run.runId, revision: run.revision });
+      }}
+    />
+  );
+  const scopedActions =
+    summaryTarget !== undefined &&
+    locationState.ready &&
+    taskBranchMove === null &&
+    !workspaceBindingPending &&
+    !configurationLocked;
+  const opensGit = runBoundRoot !== null && runBoundRoot === repositoryRoot;
+  const prepareCommit =
+    scopedActions &&
+    journeyChanges.status === "ready" &&
+    journeyChanges.files.length > 0 &&
+    (opensGit || canOfferSummaryDraft)
+      ? (): void => {
+          if (opensGit) {
+            onOpenGit({ root: runBoundRoot, binding: "repository" });
+          } else {
+            summaryDraft.insert(t("codingWorkbench.turnSummary.prepareCommitPrompt"));
+          }
+        }
+      : undefined;
+  const showSummary =
+    !runIsActive &&
+    (facts.durationMs !== null || facts.checks.length > 0 || revert.revert !== null);
   return (
     <CodingWorkbenchLineCommentProvider value={addLineReference}>
       <div className={styles.session}>
         <div className={styles.cmpSessionContent}>
-          {showWelcome ? (
-            <WorkbenchWelcome />
-          ) : (
-            <div
-              ref={streamRegionRef}
-              className={styles.sessionStream}
-              role="log"
-              aria-label={t("codingWorkbench.readiness.eventStream.label")}
-              onScroll={onStreamScroll}
-              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable log region must be keyboard-focusable (axe scrollable-region-focusable)
-              tabIndex={0}
-            >
-              <CodingTaskTranscript
-                session={history}
-                shownRun={timeline.shownRun}
-                onFork={runIsActive ? undefined : history.beginFork}
-              />
-              <FreshSessionNotice
-                transcript={{ id: freshSessionNoticeId, noticeRef: freshSessionNotice }}
-                reason={freshSession?.freshSessionReason}
-                historyDispatched={freshSession?.freshSessionHistoryDispatched}
-              />
-              <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
-              <CodingWorkbenchDraftDelivery
-                snapshot={state.run.value ?? undefined}
-                onReviewDescription={descriptionReviewOpener(runBoundRoot, onOpenGit)}
-              />
-              <CodingWorkbenchJourneyOutcome
-                snapshot={state.run.value ?? undefined}
-                outcome={journey.outcome}
-                onRefresh={journey.onRefresh}
-                changedFiles={changedFilesSummary(journeyChanges)}
-                markReadyAvailable={onProposeReady !== undefined}
-                {...optionalMarkReadyHandler(onProposeReady)}
-              />
-              <CodingWorkbenchCommitResult
-                result={state.run.value?.verifiedCommitResult}
-                runId={runId}
-              />
-              <RecoveryPanel
-                state={state}
-                taskIntent={taskIntent}
-                composerHandle={composerHandle}
-                actions={actions}
-                expectedRoot={repositoryRoot}
-                expectedBranch={expectedBranch}
-                onNewTask={() => void history.newTask()}
-                newTaskPending={history.pending}
-                anyToolStarted={anyToolStarted(
-                  activity.status,
-                  activity.feed,
-                  state.run.value?.runId,
-                )}
-              />
-              <ResearchGrantChip
-                grant={research.grant ?? undefined}
-                busy={state.mutation.status === "pending"}
-                onRevoke={() => {
-                  if (research.grant !== null) void actions.revokeResearchGrant(research.grant);
-                }}
-              />
-              <ApprovedSkillsDisclosure
-                status={skills.status}
-                skills={skills.skills ?? undefined}
-                retry={skills.retry}
-              />
-              <CodingWorkbenchMcpServers
-                runId={state.run.value?.runId}
-                revision={state.run.value?.revision}
-              />
-              <CodingWorkbenchRunMemories
-                runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}
-                refresh={runMemoriesRefreshSignal(state.run.value?.state, activity.feed)}
-              />
-              <Timeline
-                active={runIsActive}
-                generating={generatingRunState(state.run.value?.state)}
-                modelHeld={state.run.value?.state === "paused"}
-                events={timeline.events}
-                activity={timeline.activity}
-                questions={questions}
-                focusRef={focusRef}
-                awaitingApprovalCallId={
-                  runPendingPermission(state)?.callId ??
-                  heldChangesetCallId(
+          <div
+            ref={streamRegionRef}
+            className={styles.sessionStream}
+            role="log"
+            aria-label={t("codingWorkbench.readiness.eventStream.label")}
+            onScroll={onStreamScroll}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable log region must be keyboard-focusable (axe scrollable-region-focusable)
+            tabIndex={0}
+          >
+            {props.notices}
+            {showWelcome && props.changesRequest === 0 ? (
+              <WorkbenchWelcome />
+            ) : (
+              <>
+                <CodingTaskTranscript
+                  session={history}
+                  shownRun={timeline.shownRun}
+                  onFork={runIsActive ? undefined : history.beginFork}
+                />
+                <FreshSessionNotice
+                  transcript={{ id: freshSessionNoticeId, noticeRef: freshSessionNotice }}
+                  reason={freshSession?.freshSessionReason}
+                  historyDispatched={freshSession?.freshSessionHistoryDispatched}
+                />
+                <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
+                <CodingWorkbenchDraftDelivery
+                  snapshot={state.run.value ?? undefined}
+                  onReviewDescription={descriptionReviewOpener(runBoundRoot, onOpenGit)}
+                />
+                <CodingWorkbenchJourneyOutcome
+                  snapshot={state.run.value ?? undefined}
+                  outcome={journey.outcome}
+                  onRefresh={journey.onRefresh}
+                  changedFiles={changedFilesSummary(journeyChanges)}
+                  markReadyAvailable={onProposeReady !== undefined}
+                  {...optionalMarkReadyHandler(onProposeReady)}
+                />
+                <CodingWorkbenchCommitResult
+                  result={state.run.value?.verifiedCommitResult}
+                  runId={runId}
+                />
+                <RecoveryPanel
+                  state={state}
+                  taskIntent={taskIntent}
+                  composerHandle={composerHandle}
+                  actions={actions}
+                  expectedRoot={repositoryRoot}
+                  expectedBranch={expectedBranch}
+                  onNewTask={() => void history.newTask()}
+                  newTaskPending={history.pending}
+                  anyToolStarted={anyToolStarted(
+                    activity.status,
                     activity.feed,
                     state.run.value?.runId,
-                    editorBridge.pendingReview !== null,
-                  )
-                }
-                pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
-              />
-              {/* #4586: a decision sits directly below the row it holds back and above the composer,
-                never at the top of a long stream the person would have to scroll back through. */}
-              <PermissionPrompt
-                // A new request is a new decision: remount so the previous request's focused Approve
-                // (and its review state) can never be reused to decide it.
-                key={pendingPermissionKey(state)}
-                state={state}
-                research={research}
-                onDecision={followAfter(followNewest, onDecision)}
-              />
-              <ChangesetReviewPanel
-                review={editorBridge.pendingReview}
-                onApprove={followAfter(followNewest, editorBridge.approve)}
-                onDeny={followAfter(followNewest, editorBridge.deny)}
-                onRetry={editorBridge.retry}
-              />
-              {/* #4586: the run's changes are one card: its file list and the undo of the last
-                turn together, never two summaries one above the other. */}
-              <div className={styles.cmpChangeCard}>
-                <CodingWorkbenchRevertBar
-                  revert={revert.revert}
-                  busy={state.mutation.status === "pending"}
-                  applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
-                  sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-                  onRevert={(action): void => void actions.revert(action)}
+                  )}
                 />
-                <CodingWorkbenchChangesView changes={journeyChanges} pairing={state.pairing} />
-              </div>
-              <JumpToLatest
-                paused={followPaused}
-                rowKeys={feedRowKeys(activity.feed)}
-                onJump={followNewest}
-                t={t}
-              />
-            </div>
-          )}
+                <ResearchGrantChip
+                  grant={research.grant ?? undefined}
+                  busy={state.mutation.status === "pending"}
+                  onRevoke={() => {
+                    if (research.grant !== null) void actions.revokeResearchGrant(research.grant);
+                  }}
+                />
+                <ApprovedSkillsDisclosure
+                  status={skills.status}
+                  skills={skills.skills ?? undefined}
+                  retry={skills.retry}
+                />
+                <CodingWorkbenchMcpServers
+                  runId={state.run.value?.runId}
+                  revision={state.run.value?.revision}
+                />
+                <CodingWorkbenchRunMemories
+                  runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}
+                  refresh={runMemoriesRefreshSignal(state.run.value?.state, activity.feed)}
+                />
+                <Timeline
+                  active={runIsActive}
+                  generating={generatingRunState(state.run.value?.state)}
+                  modelHeld={state.run.value?.state === "paused"}
+                  events={timeline.events}
+                  activity={timeline.activity}
+                  questions={questions}
+                  focusRef={focusRef}
+                  awaitingApprovalCallId={
+                    runPendingPermission(state)?.callId ??
+                    heldChangesetCallId(
+                      activity.feed,
+                      state.run.value?.runId,
+                      editorBridge.pendingReview !== null,
+                    )
+                  }
+                  pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
+                />
+                {/* #4586: the run's changes are one card: its file list and the undo of the last
+                turn together, never two summaries one above the other. */}
+                <div className={styles.cmpChangeCard}>
+                  {showSummary ? (
+                    <CodingWorkbenchTurnSummary
+                      facts={facts}
+                      revert={revert.revert}
+                      onReview={props.onReviewChanges}
+                      onPrepareCommit={prepareCommit}
+                      onRequestCheck={
+                        draftOwned || !scopedActions || !canOfferSummaryDraft
+                          ? undefined
+                          : (verifier): void =>
+                              summaryDraft.insert(
+                                t("codingWorkbench.verification.recheckPrompt", {
+                                  verifier: t(`codingWorkbench.verification.verifier.${verifier}`),
+                                }),
+                              )
+                      }
+                      actions={undo}
+                    />
+                  ) : (
+                    undo
+                  )}
+                  <CodingWorkbenchChangesView
+                    changes={journeyChanges}
+                    pairing={state.pairing}
+                    openRequest={props.changesRequest}
+                  />
+                </div>
+                <JumpToLatest
+                  paused={followPaused}
+                  rowKeys={feedRowKeys(activity.feed)}
+                  onJump={followNewest}
+                  t={t}
+                />
+              </>
+            )}
+          </div>
         </div>
-        <div className={styles.composerDock}>
-          <FreshSessionNotice
-            reason={freshSession?.freshSessionReason}
-            historyDispatched={freshSession?.freshSessionHistoryDispatched}
-          />
-          {/* Readiness can surface a checkout notice after the person already pressed the
+        <div ref={dock} className={styles.composerDock}>
+          <div className={styles.cmpDockContent}>
+            <PermissionPrompt
+              // A new request is a new decision: remount so the previous request's focused Approve
+              // (and its review state) can never be reused to decide it.
+              key={pendingPermissionKey(state)}
+              state={state}
+              research={research}
+              onDecision={followAfter(followNewest, onDecision)}
+            />
+            <ChangesetReviewPanel
+              review={editorBridge.pendingReview}
+              onApprove={followAfter(followNewest, editorBridge.approve)}
+              onDeny={followAfter(followNewest, editorBridge.deny)}
+              onRetry={editorBridge.retry}
+            />
+            <FreshSessionNotice
+              reason={freshSession?.freshSessionReason}
+              historyDispatched={freshSession?.freshSessionHistoryDispatched}
+            />
+            {/* Readiness can surface a checkout notice after the person already pressed the
             repository control; above it, that notice grows the bottom-anchored dock upward
             and leaves the control where the gesture started. */}
-          <LocationBindingNotices locationState={locationState} runHold={activeWorkspace.runHold} />
-          <CodingTaskForkNotice
-            fork={history.fork}
-            completed={completedTaskTitle(history, runIsActive)}
-            onCancel={history.cancelFork}
-          />
-          <FreshSessionJump
-            reason={freshSession?.freshSessionReason}
-            noticeId={freshSessionNoticeId}
-            onJump={() => freshSessionNotice.current?.focus()}
-          />
-          <CodingWorkbenchIssueIntake
-            state={issueIntake.state}
-            onCancel={issueIntake.cancel}
-            onRetry={(): void => composerHandle.current?.submit()}
-            repositoryPath={repositoryRoot ?? ""}
-          />
-          <CodingWorkbenchJiraIssueHint
-            suggestion={
-              runIsActive
-                ? undefined
-                : jiraIssueSuggestion(
-                    taskIntent,
-                    {
-                      pods: connectors.menu.pods,
-                      loading: connectors.menu.podsLoading,
-                      failed: connectors.menu.podsFailed,
-                    },
-                    connectors.jiraPodId,
-                  )
-            }
-            locked={configurationLocked}
-            onChoose={(podId): boolean => {
-              if (!connectors.menu.onPodChange(podId)) return false;
-              // The chosen suggestion leaves; the person writes on in the composer.
-              composerHandle.current?.focus();
-              return true;
-            }}
-          />
-          <CodexSubscriptionAuthCard state={state} actions={actions} />
-          <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
-          <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
-          <TaskSeedWaitingNotice
-            notice={taskSeedWaiting}
-            retryRunStatus={retryHandoffRunStatus}
-            onResolved={(): void => composerHandle.current?.focus()}
-            locked={draftOwned}
-          />
-          <TaskBranchMovedNotice move={taskBranchMove} />
-          <DeploymentCeilingNotice state={state} />
-          <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
-          <div className={styles.cmpRunActions}>
-            <RuntimeControls
-              state={state}
-              resumeMode={resumeMode}
-              resumeModes={resumeModes}
-              onResumeModeChange={(mode): void => {
-                if (pausedRun?.runId === undefined || pausedRun.effectiveMode === undefined) return;
-                setResumeSelection({
-                  runId: pausedRun.runId,
-                  currentMode: pausedRun.effectiveMode,
-                  value: mode,
-                });
+            <LocationBindingNotices locationState={locationState} />
+            <CodingTaskForkNotice
+              fork={history.fork}
+              completed={completedTaskTitle(history, runIsActive)}
+              onCancel={history.cancelFork}
+            />
+            <FreshSessionJump
+              reason={freshSession?.freshSessionReason}
+              noticeId={freshSessionNoticeId}
+              onJump={() => freshSessionNotice.current?.focus()}
+            />
+            <CodingWorkbenchIssueIntake
+              state={issueIntake.state}
+              onCancel={issueIntake.cancel}
+              onRetry={(): void => composerHandle.current?.submit()}
+              repositoryPath={repositoryRoot ?? ""}
+            />
+            <CodingWorkbenchJiraIssueHint
+              suggestion={
+                runIsActive
+                  ? undefined
+                  : jiraIssueSuggestion(
+                      taskIntent,
+                      {
+                        pods: connectors.menu.pods,
+                        loading: connectors.menu.podsLoading,
+                        failed: connectors.menu.podsFailed,
+                      },
+                      connectors.jiraPodId,
+                    )
+              }
+              locked={configurationLocked}
+              onChoose={(podId): boolean => {
+                if (!connectors.menu.onPodChange(podId)) return false;
+                // The chosen suggestion leaves; the person writes on in the composer.
+                composerHandle.current?.focus();
+                return true;
               }}
             />
+            <CodexSubscriptionAuthCard state={state} actions={actions} />
+            <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
+            <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
+            <TaskSeedWaitingNotice
+              notice={taskSeedWaiting}
+              retryRunStatus={retryHandoffRunStatus}
+              onResolved={(): void => composerHandle.current?.focus()}
+              locked={draftOwned}
+            />
+            <TaskBranchMovedNotice move={taskBranchMove} />
+            <DeploymentCeilingNotice state={state} />
+            <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
+            <div className={styles.cmpRunActions}>
+              <RuntimeControls
+                state={state}
+                resumeMode={resumeMode}
+                resumeModes={resumeModes}
+                onResumeModeChange={(mode): void => {
+                  if (pausedRun?.runId === undefined || pausedRun.effectiveMode === undefined)
+                    return;
+                  setResumeSelection({
+                    runId: pausedRun.runId,
+                    currentMode: pausedRun.effectiveMode,
+                    value: mode,
+                  });
+                }}
+              />
+            </div>
+            <CodingWorkbenchInboxPanel
+              runId={runId}
+              running={state.run.value?.state === "running"}
+              offered={offeredCodingWorkbenchPromptInputs(state).delivery}
+              revision={state.run.value?.revision}
+              deliveredSignal={deliveredMessageSignal(activity.feed)}
+              busy={state.mutation.status === "pending"}
+              onAction={(action, itemId): void => void actions.inboxAction(action, itemId)}
+            />
+            {runStatus}
+            {summaryDraft.active ? (
+              <output className={styles.cmpStreamNotice}>
+                {t("codingWorkbench.turnSummary.temporaryDraft")}
+              </output>
+            ) : (
+              <ChatDraftStatus persistence={draftPersistence} />
+            )}
+            {taskComposer}
           </div>
-          <CodingWorkbenchInboxPanel
-            runId={runId}
-            running={state.run.value?.state === "running"}
-            offered={offeredCodingWorkbenchPromptInputs(state).delivery}
-            revision={state.run.value?.revision}
-            deliveredSignal={deliveredMessageSignal(activity.feed)}
-            busy={state.mutation.status === "pending"}
-            onAction={(action, itemId): void => void actions.inboxAction(action, itemId)}
-          />
-          {/* The repository, location and branch the next task runs on head the composer. */}
-          {repositorySelector}
-          {/* #4586: the run's one status line sits where the person reads and types, directly above
-            the composer, instead of a header line far from it and a second "Working" here. Below
-            the repository control, its growth (readiness, a wrapped announcement) never moves that
-            control while a gesture on it is under way, also when a small window overflows the dock. */}
-          {runStatus}
-          <ChatDraftStatus persistence={draftPersistence} />
-          {taskComposer}
         </div>
       </div>
     </CodingWorkbenchLineCommentProvider>

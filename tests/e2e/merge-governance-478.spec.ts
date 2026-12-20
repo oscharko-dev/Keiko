@@ -6,7 +6,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 
 // Issue #478 (Epic #470) — browser evidence that the governed merge command center cannot bypass the
 // readiness/approval gates (AC1/AC2/AC4/AC5). This drives the REAL packaged CLI UI (page.goto("/")) and
-// the REAL window registry. The Git window loads its registered checkout and opens Merge from its toolbar.
+// the REAL window registry. The Git window loads its registered checkout and opens its Merge action.
 // The merge routes are intercepted with deterministic governed JSON (no real gh/GitHub) so the assertion is
 // stable; the integration/contract suites already prove the routes enforce policy. The browser proof here
 // is narrower and load-bearing: a not-mergeable PR leaves the merge button disabled (no client-side "merge
@@ -198,6 +198,16 @@ function ensureEvidenceDir(): void {
   }
 }
 
+test("the Git window opens its Merge pane from a registered checkout", async ({ page }) => {
+  await seedGitWindow(page, createGitEditorWorkspace().root);
+  await page.goto("/");
+  const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
+  await expect(git.getByRole("button", { name: "Branch: main" })).toBeVisible();
+  await git.getByRole("button", { name: "Merge…", exact: true }).click();
+  await expect(git.getByRole("region", { name: "Merge", exact: true })).toBeVisible();
+  await expect(git.getByLabel("Pull request number")).toBeEditable();
+});
+
 function artifactPath(name: ArtifactName): string {
   if (!ARTIFACT_NAMES.includes(name)) {
     throw new Error("Unexpected Issue #478 merge-governance evidence artifact");
@@ -219,7 +229,7 @@ async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise
   await page.goto("/");
   const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
   await expect(git.getByRole("button", { name: "Branch: main" })).toBeVisible();
-  await git.getByRole("button", { name: "Merge", exact: true }).click();
+  await git.getByRole("button", { name: "Merge…", exact: true }).click();
   await expect(git.getByRole("region", { name: "Merge", exact: true })).toBeVisible();
   await expect(page.getByTestId("gm-empty")).toHaveCount(0);
 }
@@ -334,7 +344,7 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
       executeRequests: ledger.executeBodies.length,
     },
     notes: [
-      "Real packaged CLI UI; governedMerge window rendered through the real WindowsRegistry.",
+      "The packaged Git window opens GovernedMergeCard from its Merge toolbar action.",
       "Merge routes intercepted with governed JSON for determinism; routing enforcement is proven by the integration/route/contract suites.",
       "The UI exposes no merge-anyway escape: the Merge button is disabled when not mergeable, and gated behind the eligible-strategy + high-risk confirmation otherwise; it mints the server-issued approval claim via /merge/approve, then always routes through /merge/execute with that claim and renders its governed response verbatim.",
     ],

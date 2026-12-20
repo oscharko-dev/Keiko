@@ -333,10 +333,10 @@ function usePickActions(
   );
   const remove = useCallback(
     (path: string): void => {
-      onDraftChange(removeFileMention(draft, path));
+      onDraftChange(removeFileMention(draft, path, paths));
       textareaRef.current?.focus();
     },
-    [draft, onDraftChange, textareaRef],
+    [draft, onDraftChange, paths, textareaRef],
   );
   return { pick, remove };
 }

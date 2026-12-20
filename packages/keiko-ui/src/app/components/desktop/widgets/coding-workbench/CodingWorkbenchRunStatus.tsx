@@ -22,6 +22,7 @@ import {
 import {
   activeSubagentCount,
   formatRunDuration,
+  verificationDidNotStart,
   startingMcpServerCount,
   nativeRunRetry,
   runSettledAt,
@@ -89,6 +90,22 @@ function ElapsedTime({
       )}
     </span>
   );
+}
+
+function RunDuration({
+  state,
+  starting,
+  showSettledDuration,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
+  readonly showSettledDuration: boolean | undefined;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const elapsed = useRunElapsed(state);
+  if (starting || (elapsed?.settled === true && showSettledDuration === false)) return null;
+  return <ElapsedTime elapsed={elapsed} t={t} />;
 }
 
 // A phase the live status sentence already states (the model gateway outage) is not shown a second
@@ -276,6 +293,7 @@ export interface CodingWorkbenchRunStatusProps {
   readonly starting?: boolean;
   /** The way to an open decision, beside the sentence that names it. */
   readonly action?: ReactNode;
+  readonly showSettledDuration?: boolean;
 }
 
 /**
@@ -330,10 +348,12 @@ export function CodingWorkbenchRunStatus({
   questionPending = false,
   starting = false,
   action = null,
+  showSettledDuration,
 }: CodingWorkbenchRunStatusProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const elapsed = useRunElapsed(state);
   const awaits = { review: awaitingApproval, answer: questionPending };
+  const summary = { state, researchGrant, phase, awaits };
+  const duration = { state, starting, showSettledDuration, t };
   // A new turn's start never shows the previous run's duration beside "Starting".
   return (
     <div
@@ -341,16 +361,12 @@ export function CodingWorkbenchRunStatus({
       data-testid="coding-runtime-status"
       data-working={workingState(state, starting)}
       data-attention={phase === "decision"}
+      data-unverified={verificationDidNotStart(state.run.value)}
     >
       <p className={styles.cmpRunStatusLine}>
         <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
-        <RunStatusSummary
-          state={state}
-          researchGrant={researchGrant}
-          phase={phase}
-          awaits={awaits}
-        />
-        <ElapsedTime elapsed={starting ? null : elapsed} t={t} />
+        <RunStatusSummary {...summary} />
+        <RunDuration {...duration} />
         <ActiveAgent state={state} t={t} />
         <RunPhase phase={phase} state={state} t={t} />
         <FailedCommands count={failedCommandCount} t={t} />

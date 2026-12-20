@@ -290,6 +290,8 @@ function CodingWorkbenchSlotWindow({
         draftKey={context.windowId}
         windowFrontmost={context.windowFrontmost}
         historySelection={historySelection}
+        heldDraftTaskId={typeof cfg.heldDraftTaskId === "string" ? cfg.heldDraftTaskId : undefined}
+        onDraftHoldChange={(heldDraftTaskId): void => context.updateCfg({ heldDraftTaskId })}
         onHistorySelectionHandled={() => context.updateCfg(handledHistoryPatch(restoringHistory))}
         {...windowNavigation(context)}
         leftRun={typeof cfg.leftRunId === "string" ? cfg.leftRunId : undefined}

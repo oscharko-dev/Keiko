@@ -146,6 +146,7 @@ interface RestorableMessage {
   readonly text: string;
   /** Where the message sits in Coding History's list: every older message sits before it. */
   readonly position: number;
+  readonly origin?: "keiko";
 }
 
 // A message holding `text`; when `cut`, the text was shortened to fit. A cut prompt says so on its
@@ -165,6 +166,7 @@ function restoredMessage(
   return {
     messageId: source.messageId,
     role: source.role,
+    ...(source.origin === undefined ? {} : { origin: source.origin }),
     occurredAt: source.occurredAt,
     segments: last === undefined ? segments : [...segments, { ...last, truncated: marked }],
     truncated: marked || (named && whole.truncated),
@@ -218,11 +220,19 @@ function restorableMessage(
   runId: string,
 ): RestorableMessage | undefined {
   if (message.runId !== runId) return undefined;
+  if (message.taskType === "scheduled-continuation") return undefined;
   if (message.role !== "user" && message.role !== "assistant") return undefined;
   const text = stripUnsafeFormatChars(message.content);
   if (text.trim().length === 0) return undefined;
   const occurredAt = new Date(message.timestamp).toISOString();
-  return { messageId: message.id, role: message.role, occurredAt, text, position };
+  return {
+    messageId: message.id,
+    role: message.role,
+    occurredAt,
+    text,
+    position,
+    ...(message.taskType === "keiko-continuation" ? { origin: "keiko" } : {}),
+  };
 }
 
 // The run's restorable messages, newest first, examined one at a time: a consumer that stops early
@@ -401,7 +411,8 @@ export function restoreConversation(
 ): RestoredConversation | null {
   const runId = restorableRunId(snapshot);
   if (snapshot === null || runId === undefined || detail === null) return null;
-  const context = { runId, updatedAt: snapshot.updatedAt, historyCut: detail.truncated };
+  const historyCut = detail.truncated && detail.before === undefined;
+  const context = { runId, updatedAt: snapshot.updatedAt, historyCut };
   const { turns, unplaced, answers } = packedConversation(
     context,
     newestRestorableMessages(detail.messages, runId),
@@ -413,66 +424,60 @@ export function restoreConversation(
     feed,
     answers,
     overflowMessageIds: new Set(overflow.map((message) => message.id)),
-    counts: restoreCounts(feed, overflow, detail.truncated),
+    counts: restoreCounts(feed, overflow, historyCut),
   };
 }
 
-/** The run whose conversation the timeline shows, and the part of it the timeline cannot carry. */
+/** The stored messages members of this timeline already show. */
 export interface ShownRun {
   readonly runId: string;
-  /** Coding History message ids of the run that the transcript shows because the feed has none. */
-  readonly overflowMessageIds: ReadonlySet<string>;
-  /**
-   * The messages of earlier runs of the task that the timeline shows from the feeds it keeps of
-   * them (U-11), as `earlierMessageKey`s; the transcript leaves exactly these out. A feed that
-   * missed a message, or cut its text, leaves that message to the transcript: a repeat is
-   * acceptable, a message shown nowhere is not. Absent: none.
-   */
-  readonly earlierMessageKeys?: ReadonlySet<string>;
+  readonly carriedMessageIds: ReadonlySet<string>;
 }
 
 /**
  * Coding History's message ids are its own, not the feed's, so a message the timeline shows from an
  * earlier run's feed is recognised by the run, the role and the whole text it shows.
  */
-function earlierMessageKey(runId: string, role: ChatMessage["role"], text: string): string {
-  return `${runId}\u0000${role}\u0000${stripUnsafeFormatChars(text).trim()}`;
+function earlierMessageKey(
+  runId: string,
+  role: ChatMessage["role"],
+  text: string,
+  origin?: string,
+): string {
+  return `${runId}\u0000${role}\u0000${origin ?? ""}\u0000${stripUnsafeFormatChars(text).trim()}`;
 }
 
-const NO_MESSAGE_IDS: ReadonlySet<string> = new Set();
-
-/**
- * Whether the transcript shows `message`. Every message of another run belongs to it. Of the shown
- * run's own messages it shows only those the timeline cannot carry, so each message of the run is
- * shown once, in the timeline or in the transcript above it — never in neither (#3876 review).
- */
+/** Older pages can contain messages from the same run that the feed never saw. */
 export function transcriptShows(shownRun: ShownRun | undefined, message: ChatMessage): boolean {
-  return (
-    shownRun === undefined ||
-    (!carriedByEarlierFeed(shownRun, message) &&
-      (message.runId !== shownRun.runId || shownRun.overflowMessageIds.has(message.id)))
-  );
+  return shownRun?.carriedMessageIds.has(message.id) !== true;
 }
 
-// A feed the server holds carries the run's whole conversation, as it always did; a restored feed
-// carries all of it but the overflow.
 function shownRunOf(
   restoration: RestoredConversation | null,
   feed: UseCodingWorkbenchSafeActivityResult["feed"],
-  runId: string | undefined,
-  earlierMessageKeys: ReadonlySet<string>,
+  earlierFeeds: UseCodingWorkbenchSafeActivityResult["earlierFeeds"],
+  history: readonly ChatMessage[],
 ): ShownRun | undefined {
-  const earlier = earlierMessageKeys.size === 0 ? {} : { earlierMessageKeys };
-  if (restoration !== null) {
-    return {
-      runId: restoration.feed.runId,
-      overflowMessageIds: restoration.overflowMessageIds,
-      ...earlier,
-    };
+  const runId = restoration?.feed.runId ?? feed?.runId;
+  if (runId === undefined) return undefined;
+  const liveFeeds = [...(earlierFeeds ?? []), ...(feed === null ? [] : [feed])];
+  const carriedMessageIds = carriedLiveMessageIds(liveFeeds, history);
+  const restored = restoration?.feed.turns.flatMap(({ messages }) => messages) ?? [];
+  for (const message of restored) carriedMessageIds.add(message.messageId);
+  return { runId, carriedMessageIds };
+}
+
+function carriedLiveMessageIds(
+  liveFeeds: readonly AvailableCodingSafeActivityFeed[],
+  history: readonly ChatMessage[],
+): Set<string> {
+  const carried = carriedEarlierMessageKeys(liveFeeds, history);
+  const carriedMessageIds = new Set<string>();
+  for (const message of history) {
+    const key = storedFeedKey(message);
+    if (key !== undefined && carried.has(key)) carriedMessageIds.add(message.id);
   }
-  return feed !== null && runId !== undefined
-    ? { runId, overflowMessageIds: NO_MESSAGE_IDS, ...earlier }
-    : undefined;
+  return carriedMessageIds;
 }
 
 function countKey(counts: Map<string, number>, key: string): void {
@@ -484,11 +489,11 @@ function feedMessageCounts(
 ): Map<string, number> {
   const counts = new Map<string, number>();
   for (const feed of feeds ?? []) {
-    for (const turn of feed.turns) {
+    for (const turn of feed.turns ?? []) {
       for (const message of turn.messages) {
         const text = message.segments.map((segment) => segment.text).join("");
-        if (text.trim().length > 0)
-          countKey(counts, earlierMessageKey(feed.runId, message.role, text));
+        if (text.trim().length > 0 && !message.truncated && message.fullAnswer === undefined)
+          countKey(counts, earlierMessageKey(feed.runId, message.role, text, message.origin));
       }
     }
   }
@@ -498,8 +503,8 @@ function feedMessageCounts(
 function storedMessageCounts(history: readonly ChatMessage[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const message of history) {
-    if (message.runId === undefined) continue;
-    countKey(counts, earlierMessageKey(message.runId, message.role, message.content));
+    const key = storedFeedKey(message);
+    if (key !== undefined) countKey(counts, key);
   }
   return counts;
 }
@@ -520,13 +525,11 @@ function carriedEarlierMessageKeys(
   return keys;
 }
 
-function carriedByEarlierFeed(shownRun: ShownRun, message: ChatMessage): boolean {
-  return (
-    message.runId !== undefined &&
-    shownRun.earlierMessageKeys?.has(
-      earlierMessageKey(message.runId, message.role, message.content),
-    ) === true
-  );
+function storedFeedKey(message: ChatMessage): string | undefined {
+  if (message.runId === undefined || message.taskType === "scheduled-continuation")
+    return undefined;
+  const origin = message.taskType === "keiko-continuation" ? "keiko" : undefined;
+  return earlierMessageKey(message.runId, message.role, message.content, origin);
 }
 
 // One body-free line per distinct restoration: where the run's messages went and what the page said.
@@ -552,7 +555,7 @@ function useReportedRestoration(restoration: RestoredConversation | null): void 
 export interface RestoredRunTimeline {
   readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
   readonly activity: UseCodingWorkbenchSafeActivityResult;
-  /** The run the timeline shows; the transcript hides its messages except the overflow. */
+  /** The timeline messages the transcript can omit. */
   readonly shownRun: ShownRun | undefined;
 }
 
@@ -575,14 +578,9 @@ export function useRestoredRunTimeline(
     [activity.feed, detail, snapshot],
   );
   useReportedRestoration(restoration);
-  const runId = snapshot?.runId;
-  const earlierMessageKeys = useMemo(
-    () => carriedEarlierMessageKeys(activity.earlierFeeds, detail?.messages ?? []),
-    [activity.earlierFeeds, detail?.messages],
-  );
   const shownRun = useMemo(
-    () => shownRunOf(restoration, activity.feed, runId, earlierMessageKeys),
-    [restoration, activity.feed, runId, earlierMessageKeys],
+    () => shownRunOf(restoration, activity.feed, activity.earlierFeeds, detail?.messages ?? []),
+    [restoration, activity.feed, activity.earlierFeeds, detail?.messages],
   );
   const feed = restoration?.feed ?? activity.feed;
   return {

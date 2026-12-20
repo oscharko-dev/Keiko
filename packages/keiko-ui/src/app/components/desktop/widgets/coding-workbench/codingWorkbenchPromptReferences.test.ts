@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../../../../../../tests/support/property-testing";
 
 import {
   canPickReference,
@@ -77,9 +78,59 @@ describe("file mentions in the draft", () => {
     expect(removeFileMention("@a.ts", "a.ts")).toBe("");
     expect(removeFileMention("keep @a.tsx", "a.ts")).toBe("keep @a.tsx");
   });
+
+  it("keeps every character of code and string literals elsewhere in a draft", () => {
+    const code = 'if enabled:\n    if ready:\n        emit("A  B")\n\tpass\n';
+    const inserted = insertFileMention(
+      `${code}@read`,
+      {
+        start: code.length,
+        end: code.length + "@read".length,
+        query: "read",
+      },
+      "README.md",
+    );
+    expect(removeFileMention(inserted.value, "README.md")).toBe(code);
+  });
+
+  it("keeps a longer picked filename that begins with the removed filename", () => {
+    const draft = "Explain @README @README.md and @README.backup.txt";
+    const edited = removeFileMention(draft, "README");
+    expect(edited).toBe("Explain @README.md and @README.backup.txt");
+    expect(referencesInDraft(edited, ["README", "README.md", "README.backup.txt"])).toEqual([
+      { path: "README.md" },
+      { path: "README.backup.txt" },
+    ]);
+  });
+});
+
+it("preserves picked suffixes and verbatim text around a mention", async () => {
+  await checkProperty({
+    name: "workbench file reference removal preserves unrelated draft text",
+    generate: (random) => ({
+      base: `file-${String(random.integer(1, 1000))}`,
+      suffix: random.pick([".md", ".backup.txt", "!", ","]),
+      indentation: random.pick(["  ", "    ", "\t"]),
+    }),
+    property: ({ base, suffix, indentation }) => {
+      const longer = base + suffix;
+      const code = `if ready:\n${indentation}emit("A  B")\n`;
+      const draft = `${code}Use @${base} @${longer}`;
+      const picked = [base, longer];
+      const edited = removeFileMention(draft, base, picked);
+      expect(edited).toBe(`${code}Use @${longer}`);
+      expect(referencesInDraft(edited, picked)).toEqual([{ path: longer }]);
+    },
+  });
 });
 
 describe("references a draft sends", () => {
+  it("recognizes a picker reference followed by a closing bracket and more text", () => {
+    const inserted = insertFileMention("[see @a](url)", { start: 5, end: 7, query: "a" }, "a.ts");
+    expect(inserted.value).toBe("[see @a.ts](url)");
+    expect(referencesInDraft(inserted.value, ["a.ts"])).toEqual([{ path: "a.ts" }]);
+  });
+
   it("sends the picked files the draft still names, once each, in the order picked", () => {
     expect(referencesInDraft("see @b.ts then @a.ts", ["a.ts", "b.ts", "a.ts", "gone.ts"])).toEqual([
       { path: "a.ts" },

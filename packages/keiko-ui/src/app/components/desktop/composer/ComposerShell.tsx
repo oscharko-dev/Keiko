@@ -101,7 +101,7 @@ function ComposerTextarea({
       id={id}
       className="cmp-input"
       ref={textareaRef}
-      rows={2}
+      rows={1}
       value={value}
       aria-label={ariaLabel}
       aria-controls={ariaControls}
@@ -152,7 +152,7 @@ export function ComposerShell({
     <>
       {/* Only a supplied input (the rich editor) pastes Markdown; the fallback textarea does not. */}
       <div
-        className="cmp-input-stack"
+        className={`cmp-input-stack ${styles.cmpComposerInputStack ?? ""}`}
         onPaste={pastedFilesHandler(onPasteFiles, input !== undefined && input !== null)}
       >
         {aboveInput}

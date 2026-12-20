@@ -786,6 +786,26 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByText(/coding task could not be loaded/iu)).toBeInTheDocument();
   });
 
+  it("does not submit the retained draft after a task switch fails", async () => {
+    const callbacks = actions();
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      error: true,
+      draftHeld: true,
+    });
+    renderWorkbench(
+      liveState({ run: { status: "ready", value: null, error: null } }),
+      callbacks,
+      undefined,
+      activeWorkspaceWithBinding("/repos/keiko", "/worktrees/task-1"),
+    );
+    expect(screen.getByLabelText("Task instructions")).toHaveAttribute("readonly");
+    await userEvent.setup().type(screen.getByLabelText("Task instructions"), "Do not send{Enter}");
+    expect(callbacks.start).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^New task$/u })).toBeEnabled();
+  });
+
   // The composer is the sole issue entry point after every terminal outcome. End-to-end issue
   // resolution/authority pins live in CodingWorkbenchSetup.issue-intake.test.tsx.
   it.each(["succeeded", "failed", "cancelled", "taken-over"] as const)(
@@ -1058,12 +1078,11 @@ describe("CodingWorkbenchWindow", () => {
       expect(timeline).toHaveTextContent("Review the repository");
       expect(timeline).not.toHaveTextContent("I read the parser and ran the tests.");
       expect(settledRows()).toHaveLength(1);
-      // The feed the server holds carries the run's whole conversation, so the transcript keeps
-      // hiding the run's own history messages — their ids are not the feed's — and shows the rest.
+      // The retained feed can lack stored messages of the same run. Those remain readable.
       const transcript = screen.getByRole("region", { name: "Previous conversation" });
       expect(transcript).toHaveTextContent("Earlier request");
-      expect(transcript).not.toHaveTextContent("Repair the parser");
-      expect(transcript).not.toHaveTextContent("I read the parser and ran the tests.");
+      expect(transcript).toHaveTextContent("Repair the parser");
+      expect(transcript).toHaveTextContent("I read the parser and ran the tests.");
     });
 
     it("adds no second settlement to a run whose settlement was streamed", () => {
@@ -9452,7 +9471,10 @@ describe("turn revert (B3, S04)", () => {
       expect(liveActions.revert).not.toHaveBeenCalled();
       await user.click(screen.getByRole("button", { name: "Confirm undo" }));
 
-      expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("undo");
+      expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("undo", {
+        runId: "run-1",
+        revision: runningState(state).run.value?.revision,
+      });
     },
   );
 
@@ -9465,7 +9487,10 @@ describe("turn revert (B3, S04)", () => {
     await user.click(screen.getByRole("button", { name: "Restore changes" }));
     await user.click(screen.getByRole("button", { name: "Confirm restore" }));
 
-    expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("restore");
+    expect(liveActions.revert).toHaveBeenCalledExactlyOnceWith("restore", {
+      runId: "run-1",
+      revision: runningState().run.value?.revision,
+    });
   });
 
   it("holds the control while a runtime mutation is in flight", () => {

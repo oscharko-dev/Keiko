@@ -37,7 +37,7 @@ test("keeps live windows when restoring layouts with retired windows @smoke", as
   const restored = page.locator('[data-window-id="history-4876"]');
   await expect(restored).toBeVisible();
   await expect(page.locator('[data-window-id^="retired-"]')).toHaveCount(0);
-  await expect(restored.getByRole("heading", { name: "Chat History" })).toBeVisible();
+  await expect(restored.getByRole("textbox", { name: "Search chat history" })).toBeVisible();
 });
 
 test("the command palette offers Coding History and no placeholder windows @smoke", async ({

@@ -15,7 +15,7 @@
 }
 
 .cmpEditor {
-  min-height: 64px;
+  min-height: var(--composer-input-min-height, 64px);
   max-height: min(420px, 45dvh);
   overflow: auto;
   overscroll-behavior: contain;
@@ -42,6 +42,9 @@
 /* The first line starts where the Workbench composer's first line starts. */
 .cmpEditor > p:first-child {
   margin-top: 0;
+}
+.cmpEditor > p:last-child {
+  margin-bottom: 0;
 }
 .cmpEditor h1 {
   font-size: 24px;

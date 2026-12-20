@@ -10,19 +10,23 @@ import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { Icons } from "../../Icons";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { fetchCodingTask } from "@/lib/coding-history-api";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { bffRequestErrorKind } from "@/lib/http";
 import styles from "./CodingHistory.module.css";
 
 const BranchIcon = Icons.branch;
 
-// A task can hold up to 200 messages of 64 KiB each (Coding History's bound). Mounting every one of
-// them at once costs a long markdown parse for text nobody scrolled to, so only the newest are
-// mounted; the earlier ones open on request, a window at a time.
+// The transcript mounts the newest messages first. Earlier saved pages can be opened on demand.
 export const TRANSCRIPT_WINDOW_MESSAGES = 40;
 
 interface SessionBarProps {
   readonly session: CodingTaskSession;
   readonly active: boolean;
   readonly onHistory: () => void;
+  readonly onChanges?: (() => void) | undefined;
 }
 
 // A fork the person asked for holds the other fork actions; an imported task's implicit one does not.
@@ -46,6 +50,7 @@ function continueActions(
 
 interface SessionAction {
   readonly label: string;
+  readonly caption?: string | undefined;
   readonly icon: (typeof Icons)[keyof typeof Icons];
   readonly run: () => void;
   readonly disabled: boolean;
@@ -122,26 +127,38 @@ function sessionActions(
   session: CodingTaskSession,
   active: boolean,
   onHistory: () => void,
+  onChanges: (() => void) | undefined,
   t: ReturnType<typeof useCodingWorkbenchTranslate>,
 ): readonly SessionAction[] {
   const locked = active || session.pending;
+  const changes = {
+    label: t("codingWorkbench.changes.title"),
+    caption: t("codingWorkbench.changes.title"),
+    icon: Icons.diff,
+    run: onChanges ?? ((): undefined => undefined),
+    disabled: onChanges === undefined,
+  };
   const history = {
     label: t("codingWorkbench.history.title"),
+    caption: t("codingWorkbench.history.action"),
     icon: Icons.codingHistory,
     run: onHistory,
     disabled: false,
   };
   const created = {
     label: t("codingWorkbench.history.new"),
+    caption: t("codingWorkbench.history.new"),
     icon: Icons.plus,
     run: (): void => void session.newTask(),
     disabled: locked || session.newTaskBlockedByRecovery === true,
   };
   // A task that could not be read has nothing to fork, continue or complete: the way out is Coding
   // History or a new task.
-  if (session.detail === null) return [history, created];
+  if (session.detail === null) return [changes, history, created];
   return [
+    changes,
     history,
+    created,
     {
       label: t("codingWorkbench.history.fork"),
       icon: Icons.branch,
@@ -152,16 +169,15 @@ function sessionActions(
     },
     ...continueActions(session, locked, t),
     ...finishActions(session, locked, t),
-    created,
   ];
 }
 
-function TaskSessionActions({ session, active, onHistory }: SessionBarProps): ReactNode {
+function TaskSessionActions({ session, active, onHistory, onChanges }: SessionBarProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const actions = sessionActions(session, active, onHistory, t);
+  const actions = sessionActions(session, active, onHistory, onChanges, t);
   return (
     <div className={styles.cmpSessionActions}>
-      {actions.map(({ label, icon: Icon, run, disabled }) => (
+      {actions.map(({ label, caption, icon: Icon, run, disabled }) => (
         <button
           key={label}
           className={styles.cmpSessionAction}
@@ -169,9 +185,11 @@ function TaskSessionActions({ session, active, onHistory }: SessionBarProps): Re
           onClick={run}
           disabled={disabled}
           aria-label={label}
+          data-caption={caption === undefined ? undefined : "true"}
           title={label}
         >
           <Icon />
+          {caption}
         </button>
       ))}
     </div>
@@ -226,7 +244,6 @@ export function CodingTaskSessionBar(props: SessionBarProps): ReactNode {
   // #3880: an unpaired window cannot read its task; the run status sentence says why.
   const errorHeld = useHeldNotice("task-session", session.error);
   const error = session.error && !errorHeld;
-  if (session.detail === null && !session.pending && !error) return null;
   const marked = withFocusHandover(session, awaitFocus);
   return (
     <div ref={barRef} className={styles.cmpSessionBar}>
@@ -235,7 +252,7 @@ export function CodingTaskSessionBar(props: SessionBarProps): ReactNode {
           {session.detail.task.title}
         </span>
       ) : null}
-      {session.detail !== null || error ? <TaskSessionActions {...props} session={marked} /> : null}
+      <TaskSessionActions {...props} session={marked} />
       {error ? (
         <>
           <p role="alert">{t("codingWorkbench.history.error")}</p>
@@ -243,6 +260,9 @@ export function CodingTaskSessionBar(props: SessionBarProps): ReactNode {
         </>
       ) : null}
       {session.pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
+      {session.draftHeld === true && !session.pending ? (
+        <output>{t("codingWorkbench.history.draftHeld")}</output>
+      ) : null}
     </div>
   );
 }
@@ -258,21 +278,18 @@ export function CodingTaskTranscript({
   readonly session: CodingTaskSession;
   readonly shownRun: ShownRun | undefined;
   /** Forks the task just before a user message; absent while a run is active. */
-  readonly onFork?: ((messageId: string) => void) | undefined;
+  readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
 }): ReactNode {
-  const messages =
-    session.detail?.messages.filter(
-      (message) =>
-        transcriptShows(shownRun, message) || (message.toolTranscript?.exchanges.length ?? 0) > 0,
-    ) ?? [];
-  if (messages.length === 0) return null;
-  // Keyed by task: another task starts again from its newest window.
+  const detail = session.detail;
+  if (detail === null) return null;
   return (
     <TranscriptMessages
-      key={session.detail?.task.id}
-      messages={messages}
+      key={detail.task.id}
+      taskId={detail.task.id}
+      messages={detail.messages}
       shownRun={shownRun}
-      truncated={session.detail?.truncated === true}
+      before={detail.before}
+      truncated={detail.truncated}
       onFork={onFork}
     />
   );
@@ -280,36 +297,169 @@ export function CodingTaskTranscript({
 
 type TranscriptMessage = NonNullable<CodingTaskSession["detail"]>["messages"][number];
 
+interface TranscriptPage {
+  readonly messages: readonly TranscriptMessage[];
+  readonly before: string | undefined;
+}
+
+interface EarlierTranscriptControls extends TranscriptPage {
+  readonly load: (() => Promise<boolean>) | undefined;
+  readonly loading: boolean;
+  readonly failed: boolean;
+}
+
+interface EarlierTranscript extends TranscriptPage {
+  readonly latest: TranscriptPage;
+  readonly requested: boolean;
+  readonly anchor: string | undefined;
+}
+
+function mergeTranscript(
+  previous: readonly TranscriptMessage[],
+  newer: readonly TranscriptMessage[],
+  insertBefore?: string,
+): readonly TranscriptMessage[] {
+  const found =
+    insertBefore === undefined
+      ? previous.length
+      : previous.findIndex((message) => message.id === insertBefore);
+  const at = Math.max(0, found);
+  // SQLite times can tie. Insert this page at its authoritative anchor before sorting by time.
+  const ordered = [...previous.slice(0, at), ...newer, ...previous.slice(at)];
+  const messages = new Map(ordered.map((message) => [message.id, message]));
+  for (const message of newer) messages.set(message.id, message);
+  return [...messages.values()].sort((left, right) => left.timestamp - right.timestamp);
+}
+
+function rebaseTranscript(current: EarlierTranscript, latest: TranscriptPage): EarlierTranscript {
+  if (!current.requested) return startTranscript(latest);
+  const previousIds = new Set(current.latest.messages.map((message) => message.id));
+  const touches =
+    latest.before === current.latest.before ||
+    latest.messages.some((message) => previousIds.has(message.id));
+  return {
+    latest,
+    requested: true,
+    messages: mergeTranscript(current.messages, latest.messages),
+    before: touches ? current.before : latest.before,
+    anchor: touches ? current.anchor : latest.messages[0]?.id,
+  };
+}
+
+function startTranscript(latest: TranscriptPage): EarlierTranscript {
+  return { ...latest, latest, requested: false, anchor: latest.messages[0]?.id };
+}
+
+function prependTranscript(
+  current: EarlierTranscript,
+  page: NonNullable<CodingTaskSession["detail"]>,
+  requestedBefore: string,
+  requestedAnchor: string | undefined,
+): EarlierTranscript {
+  const currentRequest = current.before === requestedBefore;
+  return {
+    ...current,
+    messages: mergeTranscript(current.messages, page.messages, requestedAnchor ?? requestedBefore),
+    before: currentRequest ? page.before : current.before,
+    anchor: currentRequest ? (page.messages[0]?.id ?? current.anchor) : current.anchor,
+  };
+}
+
+function reportEarlierLoadFailure(error: unknown): void {
+  reportClientDiagnostic("[keiko] coding history earlier messages could not be read", {
+    kind: "other",
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+    correlationId: correlationIdOf(error),
+  });
+}
+
+function useEarlierTranscript(taskId: string, latest: TranscriptPage): EarlierTranscriptControls {
+  const [pages, setPages] = useState(() => startTranscript(latest));
+  if (pages.latest.before !== latest.before || pages.latest.messages !== latest.messages) {
+    setPages(rebaseTranscript(pages, latest));
+  }
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => (): void => inFlight.current?.abort(), []);
+  const { before, anchor } = pages;
+  const read = async (): Promise<boolean> => {
+    if (before === undefined || inFlight.current !== null) return false;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    setLoading(true);
+    setFailed(false);
+    setPages((current) => ({ ...current, requested: true }));
+    try {
+      const page = await fetchCodingTask(taskId, undefined, before, controller.signal);
+      if (controller.signal.aborted) return false;
+      if (page.task.id !== taskId || page.before === before) {
+        throw new Error("Coding history response did not advance its request.");
+      }
+      setPages((current) => prependTranscript(current, page, before, anchor));
+      return true;
+    } catch (error) {
+      if (controller.signal.aborted) return false;
+      setFailed(true);
+      reportEarlierLoadFailure(error);
+      return false;
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+      inFlight.current = null;
+    }
+  };
+  return {
+    messages: pages.messages,
+    before,
+    loading,
+    failed,
+    load: before === undefined ? undefined : read,
+  };
+}
+
+function transcriptMessageVisible(
+  shownRun: ShownRun | undefined,
+  message: TranscriptMessage,
+): boolean {
+  return transcriptShows(shownRun, message) || (message.toolTranscript?.exchanges.length ?? 0) > 0;
+}
+
 function TranscriptMessages({
+  taskId,
   messages,
   shownRun,
+  before,
   truncated,
   onFork,
 }: {
+  readonly taskId: string;
   readonly messages: readonly TranscriptMessage[];
   readonly shownRun: ShownRun | undefined;
+  readonly before: string | undefined;
   readonly truncated: boolean;
-  readonly onFork?: ((messageId: string) => void) | undefined;
+  readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const earlier = useEarlierTranscript(taskId, { messages, before });
   const [windowSize, setWindowSize] = useState(TRANSCRIPT_WINDOW_MESSAGES);
-  const hidden = Math.max(0, messages.length - windowSize);
-  const shown = hidden === 0 ? messages : messages.slice(hidden);
+  const visible = earlier.messages.filter((message) => transcriptMessageVisible(shownRun, message));
+  const hidden = Math.max(0, visible.length - windowSize);
+  const showEarlier = (): void => {
+    if (hidden > 0) setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
+    else
+      void earlier.load?.().then((loaded) => {
+        if (loaded) setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
+      });
+  };
+  if (visible.length === 0 && earlier.before === undefined) return null;
   return (
     <section className={styles.cmpTranscript} aria-label={t("codingWorkbench.history.transcript")}>
-      {truncated ? <output>{t("codingWorkbench.history.truncated")}</output> : null}
-      {hidden > 0 ? (
-        <button
-          type="button"
-          className={styles.cmpMessageFork}
-          onClick={(): void => {
-            setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
-          }}
-        >
-          {t("codingWorkbench.history.showEarlier", { count: hidden })}
-        </button>
+      {truncated && before === undefined ? (
+        <output>{t("codingWorkbench.history.truncated")}</output>
       ) : null}
-      {shown.map((message) => (
+      <EarlierMessagesControl earlier={earlier} hidden={hidden} showEarlier={showEarlier} t={t} />
+      {visible.slice(hidden).map((message) => (
         <TranscriptMessageCard
           key={message.id}
           message={message}
@@ -318,6 +468,35 @@ function TranscriptMessages({
         />
       ))}
     </section>
+  );
+}
+
+function EarlierMessagesControl({
+  earlier,
+  hidden,
+  showEarlier,
+  t,
+}: {
+  readonly earlier: ReturnType<typeof useEarlierTranscript>;
+  readonly hidden: number;
+  readonly showEarlier: () => void;
+  readonly t: ReturnType<typeof useCodingWorkbenchTranslate>;
+}): ReactNode {
+  if (hidden === 0 && earlier.before === undefined) return null;
+  return (
+    <>
+      {earlier.failed ? <output>{t("codingWorkbench.history.earlierFailed")}</output> : null}
+      <button
+        type="button"
+        className={styles.cmpMessageFork}
+        disabled={earlier.loading}
+        onClick={showEarlier}
+      >
+        {hidden > 0
+          ? t("codingWorkbench.history.showEarlier", { count: hidden })
+          : t("codingWorkbench.history.loadEarlier")}
+      </button>
+    </>
   );
 }
 
@@ -373,7 +552,7 @@ function TranscriptMessageCard({
 }: {
   readonly message: TranscriptMessage;
   readonly showText: boolean;
-  readonly onFork?: ((messageId: string) => void) | undefined;
+  readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (message.role === "user" && message.taskType === "keiko-continuation")
@@ -396,12 +575,15 @@ function TranscriptMessageCard({
         messageId={message.id}
         turnState={message.turnState}
       />
-      {showText && message.role === "user" && onFork !== undefined ? (
+      {showText &&
+      message.role === "user" &&
+      message.taskType === undefined &&
+      onFork !== undefined ? (
         <button
           type="button"
           className={styles.cmpMessageFork}
           onClick={(): void => {
-            onFork(message.id);
+            onFork(message);
           }}
         >
           <BranchIcon />

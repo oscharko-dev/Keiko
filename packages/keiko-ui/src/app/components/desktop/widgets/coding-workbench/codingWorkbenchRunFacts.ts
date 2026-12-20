@@ -43,6 +43,28 @@ export function settledRunState(state: CodingWorkbenchRuntimeStateName): boolean
   return TERMINAL_RUN_STATES.has(state);
 }
 
+export function verificationDidNotStart(
+  status: Pick<CodingWorkbenchRuntimeSnapshot, "state" | "failureCode" | "verificationGap"> | null,
+): boolean {
+  return (
+    status?.state === "failed" &&
+    status.failureCode === "verification-not-evidenced" &&
+    status.verificationGap === "check-not-started"
+  );
+}
+
+export function verificationCounts(
+  summary: NonNullable<
+    Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
+  >,
+): {
+  readonly failed: number;
+  readonly unrun: number;
+} {
+  const unrun = summary.notRunCount ?? summary.deniedCount ?? 0;
+  return { failed: summary.failedCount - unrun, unrun };
+}
+
 function awaitsDecision(input: CodingWorkbenchRunPhaseInput): boolean {
   const snapshot = input.snapshot;
   if (snapshot === null) return false;

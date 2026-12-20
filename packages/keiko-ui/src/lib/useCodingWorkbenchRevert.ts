@@ -27,10 +27,11 @@ export interface UseCodingWorkbenchRevertInput {
 export interface UseCodingWorkbenchRevertResult {
   /** Counts of the newest turn, or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  readonly scope?: string;
 }
 
 interface ScopedRevert {
-  readonly runId: string | undefined;
+  readonly scope: string;
   readonly value: CodingWorkbenchRuntimeRevertState | null;
 }
 
@@ -43,19 +44,20 @@ export function useCodingWorkbenchRevert(
   input: UseCodingWorkbenchRevertInput,
 ): UseCodingWorkbenchRevertResult {
   const { runId, live, revision, changeSignal } = input;
-  const [scoped, setScoped] = useState<ScopedRevert>({ runId: undefined, value: null });
+  const [scoped, setScoped] = useState<ScopedRevert | null>(null);
   // A re-pair without a page load reads the counts again.
   const redemptions = useCodingAppSessionRedemptions();
+  const scope = JSON.stringify([runId, revision, changeSignal, redemptions]);
 
   useEffect(() => {
     if (runId === undefined || !live) {
-      setScoped({ runId, value: null });
+      setScoped(null);
       return;
     }
-    return startRevertSync(runId, (value) => setScoped({ runId, value }));
-  }, [runId, live, revision, changeSignal, redemptions]);
+    return startRevertSync(runId, (value) => setScoped({ scope, value }));
+  }, [runId, live, scope]);
 
-  return { revert: live && scoped.runId === runId ? scoped.value : null };
+  return live && scoped?.scope === scope ? { revert: scoped.value, scope } : { revert: null };
 }
 
 function startRevertSync(
