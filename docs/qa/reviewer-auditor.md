@@ -27,7 +27,8 @@ paths, tests.
 - **Root cause:** fixed in the one central place every entry path passes through, siblings of the
   same bug class fixed too, and a test that fails without the change.
 - **Simple:** state of the art and production ready, nothing speculative, no second subsystem.
-  Size guide: about 100 changed files per PR, not a hard limit; flag a PR well beyond it.
+  Size guide: 130 to 200 changed files per PR, topics may be combined (`AGENTS.md` §11); flag a
+  PR well beyond it.
 - **Whole system:** architecture (§4), security and privacy, logging (§8) and tests (§7, §10), as
   `AGENTS.md` §11 lists.
 - **UI/UX, very high bar:**
