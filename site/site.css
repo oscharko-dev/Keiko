@@ -176,6 +176,23 @@ nav,
 #theme:hover {
   background: var(--card-2);
 }
+.theme-status {
+  flex: 1 0 100%;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  margin-block-end: var(--space-3);
+  color: var(--fg);
+  font-size: 0.875rem;
+  text-align: end;
+}
+/* Keep the live region available without reserving a blank row. */
+.theme-status:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .opening {
   position: relative;
   isolation: isolate;

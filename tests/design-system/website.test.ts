@@ -86,6 +86,9 @@ it("follows the OS until a choice, preserves keyboard navigation and copies the 
 });
 
 function restrictedStorage(button: HTMLElement): void {
+  const status = element("#theme-status");
+  expect(status.getAttribute("role")).toBe("status");
+  expect(status.textContent).toBe("");
   const deny = (): never => {
     throw new Error("Storage is disabled");
   };
@@ -93,18 +96,20 @@ function restrictedStorage(button: HTMLElement): void {
   window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
   expect(button.getAttribute("aria-pressed")).toBe("true");
   button.click();
-  expect(button.title).toBe("Theme applies to this page only");
+  expect(status.textContent).toBe("Theme applies to this page only.");
+  expect(button.hasAttribute("title")).toBe(false);
   expect(button.getAttribute("aria-pressed")).toBe("false");
   const save = vi.fn();
   vi.stubGlobal("localStorage", { getItem: deny, setItem: save });
   button.click();
   expect(save).toHaveBeenCalledWith("keiko-site-theme", "dark");
-  expect(button.hasAttribute("title")).toBe(false);
+  expect(status.textContent).toBe("");
   vi.stubGlobal("localStorage", { getItem: () => "dark", setItem: deny });
   button.click();
-  expect(button.title).toBe("Theme applies to this page only");
-  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(status.textContent).toBe("Theme applies to this page only.");
   expect(button.hasAttribute("title")).toBe(false);
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(status.textContent).toBe("");
   expect(button.getAttribute("aria-pressed")).toBe("true");
 }
 

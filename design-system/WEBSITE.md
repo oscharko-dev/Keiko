@@ -8,6 +8,10 @@ Use the [product site](../site/README.md) to show a decision a reader can check.
 
 Use the two standard product palettes. `--reading-accent` colours headings, links and navigation markers. `--reading-tint` is the foreground for selected controls, source highlights and additions on a subtle fill. `--reading-ok` is reserved for a confirmed result paired with text. Keep the original surfaces, never reduce text opacity to create hierarchy, and change button ink and fill together. Verify at least 7 to 1 for text and 3 to 1 for focus and control boundaries. Preserve the system palette when forced colours are active.
 
+When the browser cannot store a theme choice, apply it on the current page and show a
+short, polite notice beneath the navigation. Keep it visible to touch users. Clear it after
+a successful save or when a history restoration reapplies the stored choice.
+
 ## Shared material
 
 | Element               | Use                                                                                                                                                                                                                                                                   | Avoid                                                                                        | Access and fallback                                                                                                                                                     |

@@ -16,6 +16,10 @@
     root.dataset.theme = dark ? "dark" : "light";
     document.querySelector("#theme")?.setAttribute("aria-pressed", String(dark));
   }
+  function showThemeStatus(text: string): void {
+    const status = document.getElementById("theme-status");
+    if (status && status.textContent !== text) status.textContent = text;
+  }
   function installThemeButton(): void {
     const button = document.querySelector("#theme");
     if (!button) return;
@@ -26,9 +30,9 @@
       apply();
       try {
         window.localStorage.setItem(key, choice);
-        button.removeAttribute("title");
+        showThemeStatus("");
       } catch {
-        button.setAttribute("title", "Theme applies to this page only");
+        showThemeStatus("Theme applies to this page only.");
       }
     });
   }
@@ -106,7 +110,7 @@
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) {
       choice = readTheme();
-      document.querySelector("#theme")?.removeAttribute("title");
+      showThemeStatus("");
     }
     apply();
   });

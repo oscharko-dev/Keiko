@@ -130,14 +130,36 @@ async function checkDisclosure(page: Page): Promise<void> {
   await page.locator(".tools .repository:focus").waitFor();
 }
 
+async function checkThemeRecovery(page: Page): Promise<void> {
+  const theme = page.locator("#theme");
+  const status = page.locator("#theme-status");
+  const state = await theme.getAttribute("aria-pressed");
+  await page.evaluate(() => {
+    const save = window.localStorage.setItem.bind(window.localStorage);
+    let denied = false;
+    window.Storage.prototype.setItem = (key, value): void => {
+      if (key === "keiko-site-theme" && !denied) {
+        denied = true;
+        throw new DOMException("Storage denied", "SecurityError");
+      }
+      save(key, value);
+    };
+  });
+  await theme.tap();
+  assert.notEqual(await theme.getAttribute("aria-pressed"), state);
+  assert.equal(await status.getAttribute("role"), "status");
+  assert.equal(await status.innerText(), "Theme applies to this page only.");
+  const region = await status.boundingBox();
+  assert.ok(region && region.width > 100 && region.height >= 14);
+  assert.deepEqual(await page.evaluate(checkBounds), []);
+  await theme.press("Space");
+  assert.equal(await theme.getAttribute("aria-pressed"), state);
+  assert.equal(await status.textContent(), "");
+}
+
 async function checkPrimaryActions(page: Page): Promise<void> {
   await page.setViewportSize({ width: 240, height: 640 });
-  const theme = page.locator("#theme");
-  const initial = await theme.getAttribute("aria-pressed");
-  await theme.tap();
-  assert.notEqual(await theme.getAttribute("aria-pressed"), initial);
-  await theme.press("Space");
-  assert.equal(await theme.getAttribute("aria-pressed"), initial);
+  await checkThemeRecovery(page);
   await page.locator(".install summary").tap();
   assert.ok(await page.locator(".copy-command button").isVisible());
   for (const [label, query] of [

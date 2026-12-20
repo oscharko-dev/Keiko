@@ -133,6 +133,7 @@ function masthead(slug: string): string {
           >GitHub <span aria-hidden="true" data-licon="external" data-size="15"></span
         ></a>
       </div>
+      <p class="theme-status" id="theme-status" role="status" aria-atomic="true"></p>
     </header>`;
 }
 
