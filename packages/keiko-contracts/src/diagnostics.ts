@@ -580,6 +580,8 @@ export const CLIENT_MODULE_LOAD_FAILURES = [
   "chat-error-format",
   "chat-turn-recovery",
   "chat-tool-events",
+  "desktop-chat-stream",
+  "desktop-chat-stream-wire",
   "canonical-voice-queue-delivery",
   "run-summary-poll",
   "git-sync",

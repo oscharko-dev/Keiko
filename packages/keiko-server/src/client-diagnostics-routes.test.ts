@@ -857,6 +857,8 @@ describe("POST /api/diagnostics/client", () => {
     "chat-error-format",
     "chat-turn-recovery",
     "chat-tool-events",
+    "desktop-chat-stream",
+    "desktop-chat-stream-wire",
     "canonical-voice-queue-delivery",
     "run-summary-poll",
   ])(
