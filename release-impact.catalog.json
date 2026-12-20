@@ -5901,6 +5901,80 @@
         "reviewedAt": "2026-12-20",
         "rationale": "On 2026-12-20 the repository owner chose to release 1.7.0 from dev at once (decision card in the project thread) so that the fix for five parallel Knowledge Pod chats (#4925) reaches users. A 1.6.1 was not possible: dev holds three feat merges since v1.6.0 (#4899, #4872, #4904), so the release policy derives a minor. It carries #4899, #4872, #4904 (Knowledge Pods part 2 with RAG #4882 and #4780), #4894 (design reference, no product change), #4908 (#4878, #4877), #4897 (#4885, #4900) and #4925. Every series was audited independently before its push. By the owner's explicit exception of 2026-12-20, this release goes out before the RAG release check (no track worse than 1.6.0, 100 answer questions); the check runs the following night on the released version, and any regression it finds ships as a hotfix. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-20-keiko-1.7.1-coding-run-start-memory",
+      "packageVersion": "1.7.1",
+      "releaseTag": "v1.7.1",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "A Coding Workbench run starts again on a computer that has enough free memory, instead of waiting without end. Keiko reaches a package registry listed in NO_PROXY directly, also by IPv6 address.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Fixed: a Coding Workbench run no longer waits without end for free memory on a computer that has enough of it. Keiko asked for about 30 % of the computer's memory before every start, also the first; a run now needs at most about 3 GB free. On macOS, a run waits while the system reports memory pressure. The waiting notice says how much memory is needed and that you can close other apps or cancel. #4905",
+        "Fixed: governed checks reach a package registry listed in NO_PROXY directly also when the entry is an IPv6 address or range, and a host:port entry applies only to that port. #4924 #4885"
+      ],
+      "review": {
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4905#7893742624",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-20",
+        "rationale": "On 2026-12-20 the repository owner ordered an immediate hotfix after the 1.7.0 night test: a single Coding Workbench run waited without end for free memory on a 128 GB Mac (#4905 comment 7892531739). Both changes since v1.7.0 are fix commits (this fix and #4924), so the release policy derives a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
+      }
     }
   ]
 }

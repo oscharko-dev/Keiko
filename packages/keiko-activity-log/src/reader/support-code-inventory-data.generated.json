@@ -1922,6 +1922,7 @@
     "keiko-server/coding-runtime/governedSyncHeads",
     "keiko-server/coding-runtime/governedTaskBranches",
     "keiko-server/coding-runtime/governedToolModelContent",
+    "keiko-server/coding-runtime/hostMemoryPressure",
     "keiko-server/coding-runtime/javaToolOptions",
     "keiko-server/coding-runtime/launchFailure",
     "keiko-server/coding-runtime/linuxPortableSigstore",
