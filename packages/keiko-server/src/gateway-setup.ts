@@ -138,7 +138,10 @@ import { persistSealedGatewayConfig } from "./credentialPersistence.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import { probeGatewayToolCalling, transientGatewayStatus } from "./gateway-tool-calling-probe.js";
 import { requestRerankerProbe, rerankerProbePassed } from "./gateway-reranker-probe.js";
-import { captureGatewayConfiguration } from "./gateway-configuration-stamp.js";
+import {
+  captureGatewayConfiguration,
+  projectConfiguredGateway,
+} from "./gateway-configuration-stamp.js";
 import {
   cancelGatewaySetupEmbeddingSelection,
   publishGatewaySetupWhenApproved,
@@ -1508,6 +1511,7 @@ export function rawConfigFromCurrent(
       : { capabilities: config.capabilities.map(stripDerivedVoicePersonas) }),
     ...(config.reranker === undefined ? {} : { reranker: config.reranker }),
     ...retrievalRoleConfigFields(config),
+    ...(config.retrieval === undefined ? {} : { retrieval: config.retrieval }),
     ...(figmaAccessToken === undefined ? {} : { figma: { accessToken: figmaAccessToken } }),
     ...operatorPolicyBlocks(config),
     ...codingOperatorSwitches(config),
@@ -1518,7 +1522,6 @@ function retrievalRoleConfigFields(config: GatewayConfig | undefined): Record<st
   return {
     ...(config?.grounding === undefined ? {} : { grounding: config.grounding }),
     ...(config?.rerankerDisabled === true ? { rerankerDisabled: true } : {}),
-    ...(config?.retrieval === undefined ? {} : { retrieval: config.retrieval }),
   };
 }
 
@@ -6888,12 +6891,20 @@ function finalRawConfigForSetup(
     ...operatorPolicyBlocks(input.current),
     ...codingOperatorSwitches(input.current),
   };
+  return finishSetupProviders(rawConfigWithOptionalBlocks, input, admittedModels);
+}
+
+function finishSetupProviders(
+  raw: Record<string, unknown>,
+  input: SetupVerificationInput,
+  admittedModels: SetupCandidateModels,
+): Record<string, unknown> {
   // Verbatim restoration reads the DURABLE stored view: restored values are what the FILE
   // holds, so a transient per-model env override neither hides a sharing relationship nor gets
   // baked into the rebuilt persisted config (review finding on #3037).
   const voiceProviders = discoveredVoiceProvidersForSetup(input, admittedModels);
-  return applyStoredDedicatedProviders(
-    applyVoiceProviders(rawConfigWithOptionalBlocks, voiceProviders, input),
+  const rebuilt = applyStoredDedicatedProviders(
+    applyVoiceProviders(raw, voiceProviders, input),
     input.stored,
     [...input.storedOcrModelIds, ...input.storedDedicatedEmbeddingModelIds],
     {
@@ -6904,6 +6915,7 @@ function finalRawConfigForSetup(
       apiVersion: input.apiVersion,
     },
   );
+  return retainAdmittedEmbeddingChoice(rebuilt, input.current?.retrieval?.embeddingModelId);
 }
 
 // The rebuild's reranker block is whatever `admitRerankerCandidates` decided: the reranker an
@@ -7090,6 +7102,17 @@ function rawEmbeddingModelId(provider: unknown): string | undefined {
   return provider.capability.kind === "embedding" && typeof provider.modelId === "string"
     ? provider.modelId
     : undefined;
+}
+
+function retainAdmittedEmbeddingChoice(
+  raw: Record<string, unknown>,
+  modelId: string | undefined,
+): Record<string, unknown> {
+  if (modelId === undefined || !Array.isArray(raw.providers)) return raw;
+  const providers: readonly unknown[] = raw.providers;
+  return providers.some((provider) => rawEmbeddingModelId(provider) === modelId)
+    ? { ...raw, retrieval: { embeddingModelId: modelId } }
+    : raw;
 }
 
 function restoreEmbeddingProviderOrder(
@@ -8714,8 +8737,11 @@ export function durableGatewayConfigForUpdate(
   gatewayConfig: RuntimeGatewayConfig,
   deps: UiHandlerDeps,
   correlationId: string,
-): GatewayConfig {
-  return durableStoredGatewayConfig(gatewayConfig.storagePath, deps, correlationId) ?? current;
+): GatewayConfig | undefined {
+  const { storagePath } = gatewayConfig;
+  return existsSync(storagePath)
+    ? durableStoredGatewayConfig(storagePath, deps, correlationId)
+    : current;
 }
 
 // The persisted file, parsed; undefined when nothing is stored or the file cannot be parsed.
@@ -8929,28 +8955,23 @@ function saveExistingConfigUpdate(
     storedPrimaryGatewayProvider(updatedCurrent),
   );
   const prepared = prepareExistingGatewayUpdate(rawConfig, gatewayConfig, deps);
-  // Metadata edits retain the active selection and the holder's inactive catalog entries.
-  return publishGatewaySetupWhenApproved(
-    request.embeddingSelection,
-    request.embeddingSelection.stamp.current,
-    deps,
-    () => {
-      publishExistingGatewayUpdate(prepared, gatewayConfig, deps, request.correlationId);
-      const { config } = prepared;
-      logVoiceSetupResolution(config, request.correlationId);
-      recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
-      return setupSuccessResult(
-        config,
-        config.providers.map((provider) => provider.modelId),
-        [],
-      );
-    },
-  );
+  return publishGatewaySetupWhenApproved(request.embeddingSelection, prepared.active, deps, () => {
+    publishExistingGatewayUpdate(prepared, gatewayConfig, deps, request.correlationId);
+    const { config } = prepared;
+    logVoiceSetupResolution(config, request.correlationId);
+    recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
+    return setupSuccessResult(
+      config,
+      config.providers.map((provider) => provider.modelId),
+      [],
+    );
+  });
 }
 
-interface PreparedGatewayUpdate {
+export interface PreparedGatewayUpdate {
   readonly raw: Record<string, unknown>;
   readonly config: GatewayConfig;
+  readonly active: GatewayConfig;
 }
 
 export function prepareExistingGatewayUpdate(
@@ -8964,7 +8985,11 @@ export function prepareExistingGatewayUpdate(
     deps.env,
     linkLocalGatewayOverrideOptions(deps.env),
   );
-  return { raw: persisted, config };
+  const active =
+    holder.replaceConfigured === undefined
+      ? config
+      : projectConfiguredGateway(holder.current(), holder.configured?.(), config);
+  return { raw: persisted, config, active };
 }
 
 export function publishExistingGatewayUpdate(

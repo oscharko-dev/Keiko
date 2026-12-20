@@ -31,3 +31,24 @@ export function isCurrentGatewayConfiguration(
     return false;
   return captureGatewayConfiguration(holder).storageDigest === expected.storageDigest;
 }
+
+/** Projects a configured-source update through the runtime's retained active catalog. */
+export function projectConfiguredGateway(
+  current: GatewayConfig | undefined,
+  accepted: GatewayConfig | undefined,
+  next: GatewayConfig,
+): GatewayConfig {
+  const activeIds = new Set(current?.providers.map(({ modelId }) => modelId));
+  const inactive = new Set(
+    accepted?.providers.map(({ modelId }) => modelId).filter((modelId) => !activeIds.has(modelId)),
+  );
+  const providers = next.providers.filter(({ modelId }) => !inactive.has(modelId));
+  const nextActiveIds = new Set(providers.map(({ modelId }) => modelId));
+  return {
+    ...next,
+    providers,
+    ...(next.capabilities === undefined
+      ? {}
+      : { capabilities: next.capabilities.filter(({ id }) => nextActiveIds.has(id)) }),
+  };
+}

@@ -241,6 +241,7 @@ import {
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { correlationIdOrUnknown, newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { logRetrievalModelChanges } from "./gateway-retrieval-model-evidence.js";
+import { projectConfiguredGateway } from "./gateway-configuration-stamp.js";
 import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
 import {
@@ -2258,25 +2259,7 @@ function replaceConfiguredGateway(
   configured: GatewayConfig,
   correlationId?: string,
 ): void {
-  const inactive = new Set(
-    state.configured?.providers
-      .filter(
-        (provider) =>
-          state.config?.providers.some((current) => current.modelId === provider.modelId) !== true,
-      )
-      .map((provider) => provider.modelId),
-  );
-  const providers = configured.providers.filter((provider) => !inactive.has(provider.modelId));
-  const activeIds = new Set(providers.map((provider) => provider.modelId));
-  const active = {
-    ...configured,
-    providers,
-    ...(configured.capabilities === undefined
-      ? {}
-      : {
-          capabilities: configured.capabilities.filter((model) => activeIds.has(model.id)),
-        }),
-  };
+  const active = projectConfiguredGateway(state.config, state.configured, configured);
   setRuntimeGateway(state, active, true, correlationId, configured);
 }
 

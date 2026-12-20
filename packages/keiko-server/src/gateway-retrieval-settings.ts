@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import type {
   GatewayEmbeddingChangePreview,
@@ -9,7 +10,12 @@ import type { GatewayConfig, ModelProviderConfig } from "@oscharko-dev/keiko-mod
 
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { RuntimeGatewayConfig, UiHandlerDeps } from "./deps.js";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "./diagnostics-log.js";
+import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import {
   captureGatewayConfiguration,
   isCurrentGatewayConfiguration,
@@ -26,12 +32,17 @@ import {
   rawConfigFromCurrent,
   readJsonSetupBody,
   storedPrimaryGatewayProvider,
+  type PreparedGatewayUpdate,
 } from "./gateway-setup.js";
 import {
   readEmbeddingSelectionImpact,
   type EmbeddingSelectionImpact,
 } from "./local-knowledge-embedding-migration.js";
-import { centralEmbeddingModel, configuredEmbeddingModelIds } from "./local-knowledge-handlers.js";
+import {
+  centralEmbeddingModel,
+  configuredEmbeddingModelIds,
+  configuredEmbeddingProviders,
+} from "./local-knowledge-handlers.js";
 import { createRequestCancellation } from "./request-cancellation.js";
 import { errorBody } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
@@ -54,6 +65,16 @@ interface PendingEmbeddingSelection {
   readonly generation: number;
   readonly storageDigest: string | undefined;
   readonly targetProvider: string;
+}
+
+interface GatewayRoleDraft {
+  readonly durable: GatewayConfig;
+  readonly raw: Record<string, unknown>;
+}
+
+interface PreparedEmbeddingChoice {
+  readonly update: PreparedGatewayUpdate;
+  readonly target: NonNullable<ReturnType<typeof centralEmbeddingModel>>;
 }
 
 // One outstanding confirmation per gateway. A later preview supersedes it and Cancel consumes it.
@@ -135,6 +156,24 @@ function staleSelection(context: SelectionContext): RouteResult {
   );
 }
 
+function savedGatewayChanged(context: SelectionContext): RouteResult {
+  emitServerDiagnostic(context.deps.diagnostics, {
+    correlationId: context.correlationId,
+    timestamp: new Date().toISOString(),
+    operation: "gateway.retrieval.settings",
+    source: "gateway-retrieval-settings",
+    errorClass: "GatewayConfigurationChanged",
+    message: DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    code: "RETRIEVAL_SELECTION_STALE",
+    httpStatus: 409,
+  });
+  return refused(
+    context,
+    "RETRIEVAL_SELECTION_STALE",
+    "Restart Keiko to apply the saved gateway configuration, then review the model roles again.",
+  );
+}
+
 function migrationRunning(context: SelectionContext): RouteResult {
   return refused(context, "MIGRATION_RUNNING", "A search model change is already running.");
 }
@@ -144,25 +183,99 @@ function unchangedGateway(context: SelectionContext): boolean {
   return isCurrentGatewayConfiguration(context.holder, context);
 }
 
-function targetEmbedding(
-  context: SelectionContext,
-  modelId: string | null,
-): ReturnType<typeof centralEmbeddingModel> {
-  const { retrieval: _priorChoice, ...active } = context.current;
-  if (modelId === null) return centralEmbeddingModel(active);
-  const selected = centralEmbeddingModel({ ...active, retrieval: { embeddingModelId: modelId } });
-  return selected?.modelId === modelId ? selected : undefined;
+function automaticEmbeddingProviders(config: GatewayConfig): readonly ModelProviderConfig[] {
+  const { retrieval: _choice, ...automatic } = config;
+  return configuredEmbeddingProviders(automatic);
 }
 
-function previewEmbedding(context: SelectionContext, modelId: string | null): RouteResult {
-  const target = targetEmbedding(context, modelId);
-  if (target === undefined)
-    return refused(context, "NO_EMBEDDING_MODEL", "Choose an available search model.");
+function sameEmbeddingConnection(
+  accepted: ModelProviderConfig,
+  candidate: ModelProviderConfig | undefined,
+): boolean {
+  return (
+    candidate?.modelId === accepted.modelId &&
+    catalogConnectionMatches(candidate, accepted) &&
+    normalizedEndpointFingerprint(candidate.baseUrl) ===
+      normalizedEndpointFingerprint(accepted.baseUrl)
+  );
+}
+
+function sameSearchConfiguration(
+  accepted: GatewayConfig,
+  candidate: GatewayConfig,
+  selected = accepted.retrieval?.embeddingModelId ?? null,
+): boolean {
+  if (
+    selected !== (candidate.retrieval?.embeddingModelId ?? null) ||
+    !isDeepStrictEqual(accepted.egress, candidate.egress)
+  )
+    return false;
+  const previous = automaticEmbeddingProviders(accepted);
+  const proposed = automaticEmbeddingProviders(candidate);
+  return (
+    previous.length === proposed.length &&
+    previous.every((provider, index) => sameEmbeddingConnection(provider, proposed[index]))
+  );
+}
+
+function matchesSearchConfiguration(
+  context: SelectionContext,
+  update: PreparedGatewayUpdate,
+  selected?: string | null,
+): boolean {
+  return (
+    sameSearchConfiguration(context.configured, update.config, selected) &&
+    sameSearchConfiguration(context.current, update.active, selected)
+  );
+}
+
+function readGatewayRoleDraft(context: SelectionContext): GatewayRoleDraft | RouteResult {
+  const { configured, holder, deps, correlationId } = context;
+  const durable = durableGatewayConfigForUpdate(configured, holder, deps, correlationId);
+  if (durable === undefined) return savedGatewayChanged(context);
+  const raw = rawConfigFromCurrent(durable, durable.figma?.accessToken);
+  // Compare after the durable source is rehydrated with the runtime's transient overrides.
+  const baseline = prepareExistingGatewayUpdate(raw, holder, deps);
+  if (!unchangedGateway(context) || !matchesSearchConfiguration(context, baseline))
+    return savedGatewayChanged(context);
+  return { durable, raw };
+}
+
+function noEmbeddingModel(context: SelectionContext): RouteResult {
+  return refused(context, "NO_EMBEDDING_MODEL", "Choose an available search model.");
+}
+
+function prepareEmbeddingChoice(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+  modelId: string | null,
+): PreparedEmbeddingChoice | RouteResult {
+  if (modelId !== null && !configuredEmbeddingModelIds(context.current).includes(modelId))
+    return noEmbeddingModel(context);
+  const raw = { ...draft.raw };
+  if (modelId === null) delete raw.retrieval;
+  else raw.retrieval = { embeddingModelId: modelId };
+  const update = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
+  if (!matchesSearchConfiguration(context, update, modelId)) return savedGatewayChanged(context);
+  const target = centralEmbeddingModel(update.active);
+  return target === undefined || (modelId !== null && target.modelId !== modelId)
+    ? noEmbeddingModel(context)
+    : { update, target };
+}
+
+function previewEmbedding(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+  modelId: string | null,
+): RouteResult {
+  const choice = prepareEmbeddingChoice(context, draft, modelId);
+  if ("status" in choice) return choice;
+  if (!unchangedGateway(context)) return staleSelection(context);
+  const { target } = choice;
   const impact = readEmbeddingSelectionImpact(context.deps);
   if (impact.running) return migrationRunning(context);
   const previous = impact.active ?? centralEmbeddingModel(context.current);
-  const sameEmbeddingSpace =
-    previous?.modelId === target.modelId && previous.provider === target.provider;
+  const sameEmbeddingSpace = isDeepStrictEqual(previous, target);
   const preview: GatewayEmbeddingChangePreview = {
     revision: randomUUID(),
     fromModelId: previous?.modelId ?? null,
@@ -189,18 +302,7 @@ function unchangedImpact(
   return unchangedGateway(context) && pending.impactRevision === impact.revision && !impact.running;
 }
 
-function rawGatewayUpdate(context: SelectionContext): Record<string, unknown> {
-  const durable = durableGatewayConfigForUpdate(
-    context.configured,
-    context.holder,
-    context.deps,
-    context.correlationId,
-  );
-  return rawConfigFromCurrent(durable, durable.figma?.accessToken);
-}
-
-function applyGatewayUpdate(context: SelectionContext, raw: Record<string, unknown>): RouteResult {
-  const updated = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
+function publishRoleUpdate(context: SelectionContext, updated: PreparedGatewayUpdate): RouteResult {
   publishExistingGatewayUpdate(updated, context.holder, context.deps, context.correlationId);
   return { status: 200, body: retrievalSettings(context.holder) };
 }
@@ -210,7 +312,7 @@ type ConfirmEmbeddingRequest = Extract<
   { action: "confirm-embedding" }
 >;
 
-function confirmedEmbeddingTarget(
+function matchingEmbeddingPreview(
   context: SelectionContext,
   request: ConfirmEmbeddingRequest,
 ): PendingEmbeddingSelection | undefined {
@@ -222,19 +324,23 @@ function confirmedEmbeddingTarget(
     pending.storageDigest !== context.storageDigest
   )
     return undefined;
-  const target = targetEmbedding(context, request.modelId);
-  return target?.provider === pending.targetProvider && target.modelId === pending.preview.toModelId
-    ? pending
-    : undefined;
+  return pending;
 }
 
 async function confirmEmbedding(
   context: SelectionContext,
+  draft: GatewayRoleDraft,
   request: ConfirmEmbeddingRequest,
 ): Promise<RouteResult> {
-  const pending = confirmedEmbeddingTarget(context, request);
+  const pending = matchingEmbeddingPreview(context, request);
   if (pending === undefined) return staleSelection(context);
-  if (!unchangedImpact(context, pending, readEmbeddingSelectionImpact(context.deps)))
+  const choice = prepareEmbeddingChoice(context, draft, request.modelId);
+  if (
+    "status" in choice ||
+    choice.target.modelId !== pending.preview.toModelId ||
+    choice.target.provider !== pending.targetProvider ||
+    !unchangedImpact(context, pending, readEmbeddingSelectionImpact(context.deps))
+  )
     return staleSelection(context);
   const { deps, correlationId, signal } = context;
   const targetId = pending.preview.toModelId;
@@ -242,7 +348,7 @@ async function confirmEmbedding(
     deps,
     correlationId,
     signal,
-  )(context.current, [targetId]);
+  )(choice.update.active, [targetId]);
   if (!verified.includes(targetId))
     return refused(context, "EMBEDDING_PROBE_FAILED", "The search model could not be verified.");
   if (
@@ -250,10 +356,7 @@ async function confirmEmbedding(
     !unchangedImpact(context, pending, readEmbeddingSelectionImpact(deps))
   )
     return staleSelection(context);
-  const raw = rawGatewayUpdate(context);
-  if (request.modelId === null) delete raw.retrieval;
-  else raw.retrieval = { embeddingModelId: request.modelId };
-  const result = applyGatewayUpdate(context, raw);
+  const result = publishRoleUpdate(context, choice.update);
   pendingEmbeddingSelections.delete(context.holder);
   logEmbeddingSelection("confirmed", pending.preview, correlationId);
   return result;
@@ -276,24 +379,24 @@ const RERANKER_CONNECTION_ENV = [
   "KEIKO_RERANKER_API",
 ] as const;
 
-function rerankerConnection(context: SelectionContext): ModelProviderConfig | undefined {
+function rerankerConnection(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+): ModelProviderConfig | undefined {
   if (RERANKER_CONNECTION_ENV.some((key) => (context.deps.env[key]?.trim().length ?? 0) > 0))
     return undefined;
   const live = storedPrimaryGatewayProvider(context.configured);
-  const stored = durableGatewayConfigForUpdate(
-    context.configured,
-    context.holder,
-    context.deps,
-    context.correlationId,
-  );
-  const durable = storedPrimaryGatewayProvider(stored);
+  const durable = storedPrimaryGatewayProvider(draft.durable);
   return live !== undefined && durable !== undefined && catalogConnectionMatches(durable, live)
     ? live
     : undefined;
 }
 
-async function listRerankers(context: SelectionContext): Promise<RouteResult> {
-  const connection = rerankerConnection(context);
+async function listRerankers(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+): Promise<RouteResult> {
+  const connection = rerankerConnection(context, draft);
   if (connection === undefined)
     return refused(
       context,
@@ -311,17 +414,20 @@ async function listRerankers(context: SelectionContext): Promise<RouteResult> {
 
 async function setReranker(
   context: SelectionContext,
+  draft: GatewayRoleDraft,
   modelId: string | null,
 ): Promise<RouteResult> {
   if (modelId === context.current.reranker?.modelId)
     return { status: 200, body: retrievalSettings(context.holder) };
   if (modelId === null) {
-    const raw = rawGatewayUpdate(context);
+    const raw: Record<string, unknown> = { ...draft.raw, rerankerDisabled: true };
     delete raw.reranker;
-    raw.rerankerDisabled = true;
-    return applyGatewayUpdate(context, raw);
+    return publishRerankerUpdate(
+      context,
+      prepareExistingGatewayUpdate(raw, context.holder, context.deps),
+    );
   }
-  const connection = rerankerConnection(context);
+  const connection = rerankerConnection(context, draft);
   if (connection === undefined)
     return refused(
       context,
@@ -337,7 +443,7 @@ async function setReranker(
       "RERANKER_MODEL_UNAVAILABLE",
       "Choose a reranker the gateway currently offers.",
     );
-  const raw = rawGatewayUpdate(context);
+  const raw = { ...draft.raw };
   delete raw.rerankerDisabled;
   const { baseUrl, apiKey, apiKeyHeaderName, timeoutMs } = connection;
   raw.reranker = {
@@ -349,29 +455,39 @@ async function setReranker(
     credentialOrigin: "gateway-connection",
   };
   const updated = prepareExistingGatewayUpdate(raw, holder, deps);
-  const passed = await gatewayRerankerProbe(deps, correlationId, signal)(updated.config);
+  if (!matchesSearchConfiguration(context, updated)) return savedGatewayChanged(context);
+  const passed = await gatewayRerankerProbe(deps, correlationId, signal)(updated.active);
   if (!unchangedGateway(context)) return staleSelection(context);
   if (!passed)
     return refused(context, "RERANKER_PROBE_FAILED", "The reranker could not be verified.");
-  publishExistingGatewayUpdate(updated, holder, deps, correlationId);
-  return { status: 200, body: retrievalSettings(holder) };
+  return publishRerankerUpdate(context, updated);
+}
+
+function publishRerankerUpdate(
+  context: SelectionContext,
+  updated: PreparedGatewayUpdate,
+): RouteResult {
+  if (!unchangedGateway(context) || !matchesSearchConfiguration(context, updated))
+    return staleSelection(context);
+  return publishRoleUpdate(context, updated);
 }
 
 async function runRoleRequest(
   context: SelectionContext,
   request: GatewayRetrievalSettingsRequest,
 ): Promise<RouteResult> {
+  if (request.action === "cancel-embedding") return cancelEmbedding(context, request.revision);
+  const draft = readGatewayRoleDraft(context);
+  if ("status" in draft) return draft;
   switch (request.action) {
     case "preview-embedding":
-      return previewEmbedding(context, request.modelId);
+      return previewEmbedding(context, draft, request.modelId);
     case "confirm-embedding":
-      return confirmEmbedding(context, request);
-    case "cancel-embedding":
-      return cancelEmbedding(context, request.revision);
+      return confirmEmbedding(context, draft, request);
     case "list-rerankers":
-      return listRerankers(context);
+      return listRerankers(context, draft);
     case "set-reranker":
-      return setReranker(context, request.modelId);
+      return setReranker(context, draft, request.modelId);
   }
 }
 

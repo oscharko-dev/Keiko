@@ -33,6 +33,7 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 
 import { deferred } from "./_support.js";
 import { buildUiHandlerDeps, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { normalizeDiscoveryPayloadForSetup } from "./gateway-setup.js";
 import {
   activeCentralEmbeddingProvider,
@@ -92,27 +93,46 @@ function provider(modelId: string): { modelId: string; baseUrl: string; apiKey: 
   return { modelId, baseUrl: BASE_URL, apiKey: "synthetic-retrieval-credential" };
 }
 
-function retrievalSettingsFixture(): { deps: UiHandlerDeps; configPath: string } {
+interface FixtureGatewayConfig {
+  readonly providers: readonly (ReturnType<typeof provider> & {
+    readonly capability?: ReturnType<typeof createDefaultEmbeddingCapability>;
+  })[];
+  readonly retrieval?: { readonly embeddingModelId: string };
+  readonly grounding: { readonly maxRerankCandidates: number };
+}
+
+function fixtureGatewayConfig(
+  embeddingModels = [BEFORE, AFTER],
+  embeddingChoice?: string,
+): FixtureGatewayConfig {
+  return {
+    providers: [
+      provider("work-chat"),
+      ...embeddingModels.map((id) => ({
+        ...provider(id),
+        capability: createDefaultEmbeddingCapability(id),
+      })),
+    ],
+    ...(embeddingChoice === undefined ? {} : { retrieval: { embeddingModelId: embeddingChoice } }),
+    grounding: { maxRerankCandidates: 20 },
+  };
+}
+
+function retrievalSettingsFixture(
+  env: Readonly<Record<string, string>> = {},
+  embeddingChoice?: string,
+): { deps: UiHandlerDeps; configPath: string } {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-retrieval-settings-"));
   tempDirectories.push(dir);
   const configPath = join(dir, "keiko.config.json");
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      providers: [
-        provider("work-chat"),
-        { ...provider(BEFORE), capability: createDefaultEmbeddingCapability(BEFORE) },
-        { ...provider(AFTER), capability: createDefaultEmbeddingCapability(AFTER) },
-      ],
-      grounding: { maxRerankCandidates: 20 },
-    }),
-  );
+  writeFileSync(configPath, JSON.stringify(fixtureGatewayConfig(undefined, embeddingChoice)));
   const deps = buildUiHandlerDeps({
     configPath,
     evidenceDir: join(dir, "evidence"),
     env: {
       KEIKO_PROVIDER_CREDENTIALS_KEY: Buffer.alloc(32, 0x41).toString("base64"),
       KEIKO_OS_KEYCHAIN: "off",
+      ...env,
     },
     uiDbPath: join(dir, "ui.db"),
     gatewaySetupTester: (_config, ids) => Promise.resolve(ids),
@@ -251,6 +271,108 @@ describe("Gateway Setup central embedding confirmation", () => {
       }
     },
   );
+
+  it.each([null, BEFORE])(
+    "requires consent before removing the explicitly selected embedding and switching to %s",
+    async (replacement) => {
+      const { deps, configPath } = retrievalSettingsFixture();
+      try {
+        const { revision } = await previewEmbedding(deps);
+        expect(
+          (await changeRoles(deps, { action: "confirm-embedding", modelId: AFTER, revision }))
+            .status,
+        ).toBe(200);
+        const accepted = currentGatewayConfig(deps);
+        const original = readFileSync(configPath, "utf8");
+        const body = {
+          baseUrl: BASE_URL,
+          apiKey: "synthetic-replacement-credential",
+          deploymentNames: replacement === null ? ["work-chat"] : ["work-chat", replacement],
+          ...(replacement === null ? {} : { embeddingModelIds: [replacement] }),
+        };
+        const result = await postGateway(deps, SETUP_PATH, body);
+        expect(result.status).toBe(202);
+        const { embeddingChange } = result.body as GatewaySetupEmbeddingChangeResponse;
+        expect(embeddingChange).toMatchObject({ fromModelId: AFTER, toModelId: replacement });
+        expect(currentGatewayConfig(deps)).toBe(accepted);
+        expect(readFileSync(configPath, "utf8")).toBe(original);
+        const confirmed = await postGateway(deps, SETUP_PATH, {
+          ...body,
+          embeddingSelection: { action: "confirm", revision: embeddingChange.revision },
+        });
+        expect(confirmed.status).toBe(200);
+        expect(centralEmbeddingModel(currentGatewayConfig(deps))?.modelId ?? null).toBe(
+          replacement,
+        );
+        expect(JSON.parse(readFileSync(configPath, "utf8")) as unknown).not.toHaveProperty(
+          "retrieval",
+        );
+      } finally {
+        await deps.dispose?.();
+      }
+    },
+  );
+
+  it("retains the explicit choice when the rebuilt gateway still admits it as an embedding", async () => {
+    const { deps, configPath } = retrievalSettingsFixture({}, AFTER);
+    try {
+      const result = await postGateway(deps, SETUP_PATH, {
+        baseUrl: BASE_URL,
+        apiKey: "synthetic-replacement-credential",
+        deploymentNames: ["work-chat", BEFORE, AFTER],
+        embeddingModelIds: [BEFORE, AFTER],
+      });
+      expect(result.status).toBe(200);
+      expect(centralEmbeddingModel(currentGatewayConfig(deps))?.modelId).toBe(AFTER);
+      expect(JSON.parse(readFileSync(configPath, "utf8")) as unknown).toMatchObject({
+        retrieval: { embeddingModelId: AFTER },
+      });
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("clears the approved choice when its alias remains available only as a chat model", async () => {
+    const { deps, configPath } = retrievalSettingsFixture({}, AFTER);
+    Object.assign(deps, {
+      gatewayModelDiscovery: () =>
+        Promise.resolve(
+          normalizeDiscoveryPayloadForSetup({
+            data: ["work-chat", AFTER].map((model_name) => ({
+              model_name,
+              model_info: { mode: "chat" },
+            })),
+          }),
+        ),
+    });
+    try {
+      const body = {
+        baseUrl: BASE_URL,
+        apiKey: "synthetic-replacement-credential",
+        deploymentNames: ["work-chat", AFTER],
+      };
+      const result = await postGateway(deps, SETUP_PATH, body);
+      expect(result.status).toBe(202);
+      const { embeddingChange } = result.body as GatewaySetupEmbeddingChangeResponse;
+      expect(embeddingChange).toMatchObject({ fromModelId: AFTER, toModelId: null });
+      expect(
+        (
+          await postGateway(deps, SETUP_PATH, {
+            ...body,
+            embeddingSelection: { action: "confirm", revision: embeddingChange.revision },
+          })
+        ).status,
+      ).toBe(200);
+      expect(currentGatewayConfig(deps)?.providers.some(({ modelId }) => modelId === AFTER)).toBe(
+        true,
+      );
+      expect(JSON.parse(readFileSync(configPath, "utf8")) as unknown).not.toHaveProperty(
+        "retrieval",
+      );
+    } finally {
+      await deps.dispose?.();
+    }
+  });
 });
 
 describe("central retrieval settings", () => {
@@ -362,6 +484,133 @@ describe("central retrieval settings", () => {
         ).status,
       ).toBe(409);
       expect(readFileSync(configPath, "utf8")).toBe(edited);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("refuses an embedding preview when its alias moved in the saved gateway file", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    const record = vi.fn<(event: ServerDiagnosticRecord) => void>();
+    Object.assign(deps, { diagnostics: { record } });
+    try {
+      const original = currentGatewayConfig(deps);
+      const config = fixtureGatewayConfig();
+      const edited = JSON.stringify({
+        ...config,
+        providers: config.providers.map((candidate) =>
+          candidate.modelId === AFTER
+            ? { ...candidate, baseUrl: "https://different.example.invalid/v1" }
+            : candidate,
+        ),
+      });
+      writeFileSync(configPath, edited);
+      expect(
+        await changeRoles(deps, { action: "preview-embedding", modelId: AFTER }),
+      ).toMatchObject({
+        status: 409,
+        body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
+      });
+      expect(currentGatewayConfig(deps)).toBe(original);
+      expect(readFileSync(configPath, "utf8")).toBe(edited);
+      const diagnostic = record.mock.calls.find(
+        ([event]) => event.code === "RETRIEVAL_SELECTION_STALE",
+      )?.[0];
+      expect(diagnostic).toMatchObject({
+        correlationId: "retrieval-settings-test",
+        httpStatus: 409,
+      });
+      expect(JSON.stringify(diagnostic)).not.toContain("different.example.invalid");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it.each([
+    { label: "selection", accepted: undefined, saved: fixtureGatewayConfig(undefined, AFTER) },
+    {
+      label: "automatic order",
+      accepted: BEFORE,
+      saved: fixtureGatewayConfig([AFTER, BEFORE], BEFORE),
+    },
+  ])(
+    "refuses to publish a reranker change over a different saved embedding $label",
+    async ({ accepted, saved }) => {
+      const { deps, configPath } = retrievalSettingsFixture({}, accepted);
+      try {
+        const original = currentGatewayConfig(deps);
+        const edited = JSON.stringify(saved);
+        writeFileSync(configPath, edited);
+        expect(await changeRoles(deps, { action: "set-reranker", modelId: null })).toMatchObject({
+          status: 409,
+          body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
+        });
+        expect(currentGatewayConfig(deps)).toBe(original);
+        expect(readFileSync(configPath, "utf8")).toBe(edited);
+      } finally {
+        await deps.dispose?.();
+      }
+    },
+  );
+
+  it("probes the published provider using transient credentials without saving the overrides", async () => {
+    const endpoint = "https://environment.example.invalid/v1";
+    const apiKey = "synthetic-environment-only-credential";
+    const { deps, configPath } = retrievalSettingsFixture({
+      KEIKO_MODEL_VECTORS_SECONDARY_BASE_URL: endpoint,
+      KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: apiKey,
+    });
+    const probe = vi.fn<NonNullable<UiHandlerDeps["gatewayEmbeddingProbe"]>>((_config, ids) =>
+      Promise.resolve(ids),
+    );
+    Object.assign(deps, { gatewayEmbeddingProbe: probe });
+    try {
+      const { revision } = await previewEmbedding(deps);
+      expect(
+        (await changeRoles(deps, { action: "confirm-embedding", revision, modelId: AFTER })).status,
+      ).toBe(200);
+      expect(probe).toHaveBeenCalledOnce();
+      const probed = probe.mock.calls[0]?.[0].providers.find(({ modelId }) => modelId === AFTER);
+      expect(probed).toMatchObject({ baseUrl: endpoint, apiKey });
+      expect(currentGatewayConfig(deps)?.providers.find(({ modelId }) => modelId === AFTER)).toBe(
+        probed,
+      );
+      const persisted = readFileSync(configPath, "utf8");
+      expect(persisted).not.toContain(apiKey);
+      expect(persisted).not.toContain(endpoint);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps a catalog-pruned embedding inactive when confirming the Automatic choice", async () => {
+    const { deps, configPath } = retrievalSettingsFixture({}, AFTER);
+    try {
+      const holder = deps.gatewayConfig;
+      const configured = holder?.configured?.();
+      if (holder === undefined || configured === undefined)
+        throw new Error("Expected a gateway catalog.");
+      const active = {
+        ...configured,
+        providers: configured.providers.filter(({ modelId }) => modelId !== BEFORE),
+        capabilities: configured.capabilities?.filter(({ id }) => id !== BEFORE),
+      };
+      expect(holder.replaceCatalog?.(active, holder.generation())).toBe(true);
+      const preview = await changeRoles(deps, { action: "preview-embedding", modelId: null });
+      expect(preview.status).toBe(200);
+      const { revision, toModelId } = preview.body as GatewayEmbeddingChangePreview;
+      expect(toModelId).toBe(AFTER);
+      const confirm = await changeRoles(deps, {
+        action: "confirm-embedding",
+        revision,
+        modelId: null,
+      });
+      expect(confirm.status).toBe(200);
+      expect(centralEmbeddingModel(holder.current())?.modelId).toBe(AFTER);
+      expect(holder.current()?.providers.some(({ modelId }) => modelId === BEFORE)).toBe(false);
+      expect(JSON.parse(readFileSync(configPath, "utf8")) as unknown).not.toHaveProperty(
+        "retrieval",
+      );
     } finally {
       await deps.dispose?.();
     }
