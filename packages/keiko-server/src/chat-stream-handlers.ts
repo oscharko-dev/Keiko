@@ -1,3 +1,4 @@
+import { chatToolExchangeIdentity } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-server-question";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import {
   PARALLEL_SESSION_LIMIT_ENV,
@@ -78,6 +79,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   commitChatAfterTurn,
+  completedChatContent,
   buildGatewayAssembly,
   prepareDesktopChatPrompt,
   assemblyWithConversationImages,
@@ -333,7 +335,7 @@ async function persistStreamedTurn(
   correlationId: string,
 ): Promise<DesktopChatSendResponse | undefined> {
   const { request, chat, modelId, memoryContext: context } = prepared;
-  const redactedContent = currentContentRedactor(deps)(turn.response.content) as string;
+  const redactedContent = completedChatContent(deps, turn.response, modelId);
   const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
   if (signal.aborted) return undefined;
   const createdAssistant = createAssistantMessage(
@@ -1011,15 +1013,8 @@ export function toolEventIdentity(event: DesktopChatStreamEvent): string | undef
       return `read:${event.data.grant.grantId}:${event.data.grant.state}`;
     case "tool-write-approval":
       return `write:${event.data.approval.approvalId}:${event.data.approval.state}`;
-    case "tool-exchange": {
-      const { call, result, mutationOutcome, batchProgress } = event.data.exchange;
-      // Each counted page of a running batch is its own frame; a repeated state is not.
-      const page =
-        batchProgress === undefined
-          ? ""
-          : `:${[batchProgress.phase, batchProgress.draftedCount, batchProgress.failedCount].join(":")}`;
-      return `exchange:${call.id}:${result?.status ?? "started"}:${mutationOutcome ?? ""}${page}`;
-    }
+    case "tool-exchange":
+      return chatToolExchangeIdentity(event.data.exchange);
     default:
       return undefined;
   }

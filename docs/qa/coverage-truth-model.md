@@ -13,12 +13,12 @@ governing principle (one verdict, one place).
 
 | Question                                                        | Measuring artifact (produced once)                                                                                             | Enforcement point (evaluated once)                                                                                                                 | Threshold                                                          | Tolerance                                            |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
-| Does a workspace package hold its **lines** floor?              | `coverage/packages/coverage-summary.json` (merged from four shards) + `packages/keiko-ui/coverage/coverage-summary.json`       | `check:coverage:quality` → package ratchet                                                                                                         | `min(85, recorded baseline)`, or 85 where no baseline exists       | 0.1pp when ratcheted below target, 0.004pp otherwise |
+| Does a workspace package hold its **lines** floor?              | `coverage/packages/coverage-summary.json` (merged from six shards) + `packages/keiko-ui/coverage/coverage-summary.json`        | `check:coverage:quality` → package ratchet                                                                                                         | `min(85, recorded baseline)`, or 85 where no baseline exists       | 0.1pp when ratcheted below target, 0.004pp otherwise |
 | …its **statements**, **branches**, **functions** floor?         | same two summaries, same parse                                                                                                 | `check:coverage:quality` → package ratchet (`--all-metrics`)                                                                                       | as above, per metric                                               | as above                                             |
 | Does `keiko-ui` hold its **release lines target**?              | `packages/keiko-ui/coverage/coverage-summary.json`                                                                             | `check:coverage:quality` → `--release-target keiko-ui=88`                                                                                          | 88, strict (no ratchet)                                            | 0.004pp                                              |
 | Does `keiko-cli` hold its **release lines target**?             | `coverage/packages/coverage-summary.json`                                                                                      | `check:coverage:quality` → `--release-target keiko-cli=87`                                                                                         | 87, strict (no ratchet)                                            | 0.004pp                                              |
-| Did a **governed file** regress?                                | same two summaries, same parse                                                                                                 | `check:coverage:quality` → `--enforce-file-floors` against `fileFloors` in [`package-coverage-baseline.json`](package-coverage-baseline.json)      | per entry; `ratcheted` = recorded measurement, `absolute` = policy | `ratcheted` 0.5pp, `absolute` 0pp                    |
-| Do the **10 gate scripts** hold their four-metric floors?       | `coverage/packages/coverage-summary.json`                                                                                      | same engine — `governance: "absolute"` entries in the same store                                                                                   | branches 85 / functions 90 / lines 90 / statements 90              | 0pp                                                  |
+| Did a **governed file** regress?                                | package and UI summaries, plus the governed script entries from `coverage/scripts/coverage-summary.json`                       | `check:coverage:quality` → `--enforce-file-floors` against `fileFloors` in [`package-coverage-baseline.json`](package-coverage-baseline.json)      | per entry; `ratcheted` = recorded measurement, `absolute` = policy | `ratcheted` 0.5pp, `absolute` 0pp                    |
+| Do the **governed gate scripts** hold their four-metric floors? | `coverage/scripts/coverage-summary.json`                                                                                       | same engine — `governance: "absolute"` entries in the same store                                                                                   | branches 85 / functions 90 / lines 90 / statements 90              | 0pp                                                  |
 | Is **new code** covered?                                        | `coverage/packages/lcov.info`, `packages/keiko-ui/coverage/lcov.info`, `coverage/scripts/lcov.info` (merged from three shards) | SonarCloud `Keiko Banking Grade` (`new_coverage`), arbitrated by `check-sonar-pr-quality-gate.mjs` — locally mirrored by `check:coverage:new-code` | 85 (`KEIKO_REPOSITORY_GATE_CONTRACT.newCodeCoverageMinimum`)       | none                                                 |
 | Is every changed production source **mapped into LCOV** at all? | the same three LCOV reports                                                                                                    | `check-lcov-source-mapping.mjs`                                                                                                                    | every coverable source needs an `SF:` record                       | none                                                 |
 
@@ -55,17 +55,13 @@ keiko-ui new code) and was corrected in ADR-0158.
 
 | Suite    | Configuration                                 | Job                            | Evidence handed on                                                    |
 | -------- | --------------------------------------------- | ------------------------------ | --------------------------------------------------------------------- |
-| packages | `vitest.coverage.packages.config.ts`          | `coverage-packages` (4 shards) | vitest blob reports, merged by `coverage-sonar` with `--mergeReports` |
+| packages | `vitest.coverage.packages.config.ts`          | `coverage-packages` (6 shards) | vitest blob reports, merged by `coverage-sonar` with `--mergeReports` |
 | keiko-ui | `packages/keiko-ui/vitest.coverage.config.ts` | `coverage-ui`                  | `lcov.info` + `coverage-summary.json` artifact                        |
 | scripts  | `vitest.coverage.scripts.config.ts`           | `coverage-scripts` (3 shards)  | vitest blob reports, merged by `coverage-sonar` with `--mergeReports` |
 
 `coverage-sonar` downloads all three, reassembles the package and script summaries from their blobs, and is the only job that
 evaluates anything. No other job measures coverage — the `ui` job used to run the keiko-ui suite a
 second time and judge its own discarded copy; ADR-0158 D4 removed it.
-
-Note that `scripts/__tests__/**` test _files_ execute in two suites (the packages suite measures the
-gate scripts they cover; the scripts suite measures the rest of `scripts/`). Those are two suites
-with two different coverage scopes, not one suite running twice.
 
 ## No vitest configuration judges
 
@@ -87,12 +83,45 @@ Per-file floors go in `fileFloors`. All four metrics are expressible there.
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Raise a package floor after adding tests | `npm run check:coverage:write-baseline` — re-derives package values and `ratcheted` file floors from the current measurement               |
 | Govern a new critical file               | Let `check:coverage:write-baseline` record it (files at or below 50% lines are recorded automatically), or add an `absolute` entry by hand |
-| Change a gate script's floor             | Edit its `absolute` entry in `fileFloors`; `check-package-coverage.test.mjs` pins the ten current values and will name the change          |
+| Change a gate script's floor             | Edit its `absolute` entry in `fileFloors`; `check-package-coverage.test.mjs` pins the current values and will name the change              |
 | Lower any floor or widen any tolerance   | Don't. If a floor is genuinely wrong, that is an issue with a rationale, not a baseline edit                                               |
 
 `check:coverage:write-baseline` never erases an `absolute` entry: those encode policy rather than
-measurement, and all ten gate scripts sit far above the ratchet threshold that decides which files
+measurement, and the gate scripts sit far above the ratchet threshold that decides which files
 get recorded, so a measurement-only regeneration would drop every one of them.
+
+## Pull-request selection
+
+The `Change scope` job reads the exact Node pin, verifies Node and npm, and runs
+`scripts/select-ci-tests.mjs` from the same base revision of the pull request.
+For an eligible workspace source change it measures the changed
+workspace and every reverse dependency. Root integration tests still run because npm
+workspace dependencies do not describe them. Browser journeys and platform qualification
+keep their existing owning lanes. Full Vitest coverage for a verified documentation
+or back-end change preserves the existing platform and browser classification.
+The gate applies every existing package, file and release floor for the measured
+workspaces. Only full runs can rewrite the baseline or refresh its source inventory.
+In a full run, script tests run once in their
+own lane, which supplies the absolute script floors and SonarCloud's script coverage. A byte-identical
+merge to `dev` can combine still-available scoped blobs with the omitted tests'
+coverage, avoiding a second execution of previously measured tests. Scoped reuse
+requires a single unexpired plan artifact matching the receipt's exact package list.
+Missing or mismatched evidence restores full measurement.
+
+Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs.
+The nightly CI run and release cuts always use full coverage. Repository-wide inputs,
+workspace manifests, lockfiles, release and updater paths, security and data handling,
+and changes outside the source allowlist also use full coverage.
+
+A scoped run keeps its skipped Vitest file inventory for 30 days. A green test
+control that freshly measures the full suite settles eligible scoped evidence for later
+runs in that interval only when the green commit is an ancestor of the current control.
+An unavailable commit leaves the evidence open. A dev coverage supplement can report escapes in the tests it
+measures. When the next eligible
+full control fails, its job summary names matching skipped files and source runs.
+A failure on the same candidate or identical integrated tree confirms an escape.
+A failure on a later tree is flagged as a candidate until its cause is reproduced.
+The scheduled control has distinct check names from the required release checks.
 
 ## Running it locally
 

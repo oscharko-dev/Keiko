@@ -22,6 +22,7 @@ on:
     branches:
       - dev
   workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
@@ -82,10 +83,13 @@ jobs:
     permissions:
       contents: read
     outputs:
-      documentation-only: ${{ steps.classify.outputs.documentation-only }}
-      windows-relevant: ${{ steps.classify.outputs.windows-relevant }}
-      cross-platform-os: ${{ steps.classify.outputs.cross-platform-os }}
-      browser-engines-relevant: ${{ steps.classify.outputs.browser-engines-relevant }}
+      documentation-only: ${{ steps.select.outputs.documentation-only || steps.classify.outputs.documentation-only }}
+      windows-relevant: ${{ steps.select.outputs.windows-relevant || steps.classify.outputs.windows-relevant }}
+      cross-platform-os: ${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}
+      browser-engines-relevant: ${{ steps.select.outputs.browser-engines-relevant || steps.classify.outputs.browser-engines-relevant }}
+      test-packages: ${{ steps.select.outputs.test-packages }}
+      test-scope: ${{ steps.select.outputs.test-scope || 'full' }}
+      test-ui: ${{ steps.select.outputs.test-ui }}
     steps:
       # The classifier decides whether the cross-platform matrix runs, so a pull request must not be
       # able to edit its own classifier and suppress the native install checks (CWE-807). The code
@@ -96,6 +100,30 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - id: base-runtime
+        name: Read the exact Node pin from the checked-out toolchain gate
+        run: |
+          set -euo pipefail
+          pin=$(sed -nE 's/^export const EXPECTED_NODE_BASELINE = "([0-9]+\.[0-9]+\.[0-9]+)";$/\1/p' scripts/check-runtime-toolchain.mjs)
+          [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "node=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.base-runtime.outputs.node }}
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Fetch the pull-request candidate as data for the base selector
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$KEIKO_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             ! git cat-file -e "$KEIKO_CANDIDATE_SHA^{commit}" 2>/dev/null &&
+             ! git fetch --no-tags --no-recurse-submodules origin "$KEIKO_CANDIDATE_SHA"; then
+            echo "Candidate object unavailable. Change scope will run the full test plan."
+          fi
       - id: classify
         env:
           KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -140,6 +168,47 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           fi
 
+      - name: Select tests from the trusted workspace graph
+        id: select
+        env:
+          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CHANGE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KEIKO_CANDIDATE_SHA: ${{ github.sha }}
+          KEIKO_CI_FULL_TESTS: ${{ vars.KEIKO_CI_FULL_TESTS }}
+        run: |
+          set -euo pipefail
+          if [ -f scripts/select-ci-tests.mjs ]; then
+            node scripts/select-ci-tests.mjs
+          else
+            # The first PR that introduces the selector still uses full CI.
+            {
+              echo 'documentation-only=false'
+              echo 'windows-relevant=true'
+              echo 'cross-platform-os=["macos-latest","windows-latest"]'
+              echo 'browser-engines-relevant=true'
+            } >> "$GITHUB_OUTPUT"
+          fi
+          mkdir -p "$RUNNER_TEMP/ci-test-plan"
+          printf '%s\n' "${KEIKO_CANDIDATE_SHA}" > "$RUNNER_TEMP/ci-test-plan/commit.txt"
+      - name: Record the test scope for evidence reuse
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-test-plan-${{ steps.select.outputs.test-scope || 'full' }}
+          path: ${{ runner.temp }}/ci-test-plan/commit.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      - name: Record the test files skipped for this candidate
+        if: ${{ steps.select.outputs.test-packages != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-skipped-tests-v1
+          path: ${{ runner.temp }}/ci-skipped-tests/skipped.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
   # Reuse proven evidence; never re-measure identical bytes.
   #
   # `dev` is protected with linear history and signed squash merges, and branch protection only
@@ -155,6 +224,7 @@ jobs:
   # scripts/resolve-verified-tree-evidence.mjs for the closed list, and ADR-0178 for the decision.
   verified-tree:
     name: Verified tree
+    needs: change-scope
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -168,6 +238,9 @@ jobs:
       evidence-head-sha: ${{ steps.resolve.outputs.evidence-head-sha }}
       evidence-tree-sha: ${{ steps.resolve.outputs.evidence-tree-sha }}
       coverage-reusable: ${{ steps.coverage.outputs.coverage-reusable }}
+      coverage-pr-packages: ${{ steps.coverage.outputs.coverage-pr-packages }}
+      coverage-pr-ui: ${{ steps.coverage.outputs.coverage-pr-ui }}
+      coverage-complement: ${{ steps.coverage.outputs.coverage-complement }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,10 +293,12 @@ jobs:
           KEIKO_REPOSITORY: ${{ github.repository }}
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
+          KEIKO_TEST_SCOPE: ${{ needs.change-scope.outputs.test-scope }}
+          KEIKO_TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
         run: node scripts/resolve-verified-tree-evidence.mjs
       # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
-      # re-running the ten coverage suites, but only while every artifact is still there. Any other
-      # answer, an unreadable one included, leaves `coverage-reusable` false and the suites run.
+      # re-running the ten coverage suites. For scoped evidence (#4900), re-measure only the
+      # complement. An unreadable or incomplete receipt falls back to full coverage.
       - id: coverage
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}
         # A failed step leaves the output empty, which already means "run the suites"; it must not
@@ -232,6 +307,8 @@ jobs:
         env:
           KEIKO_EVENT_NAME: ${{ github.event_name }}
           KEIKO_EVIDENCE_RUN_ID: ${{ steps.resolve.outputs.evidence-run-id }}
+          KEIKO_EVIDENCE_HEAD_SHA: ${{ steps.resolve.outputs.evidence-head-sha }}
+          KEIKO_EVIDENCE_TREE_SHA: ${{ steps.resolve.outputs.evidence-tree-sha }}
           KEIKO_REF: ${{ github.ref }}
           KEIKO_REPOSITORY: ${{ github.repository }}
           KEIKO_TOKEN: ${{ github.token }}
@@ -627,11 +704,11 @@ jobs:
   # compare a fraction of the suite against the whole suite's floors.
   coverage-packages:
     name: Coverage shard (packages ${{ matrix.shard }}/6)
-    needs: verified-tree
+    needs: [change-scope, verified-tree]
     # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
     # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
     # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.verified-tree.outputs.coverage-complement != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -732,8 +809,20 @@ jobs:
         # Raising the limit would have been the wrong direction: it lets each worker grow further
         # before collecting, which increases the pressure that causes the kill.
         env:
+          KEIKO_CI_COMPLEMENT_PACKAGES: ${{ needs.verified-tree.outputs.coverage-complement }}
+          KEIKO_CI_TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
+          KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/packages-${{ matrix.shard }}.json
           NODE_OPTIONS: --max-old-space-size=3072
-        run: npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions
+        run: npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
+      - name: Upload full-run failure inventory
+        if: ${{ !cancelled() && needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-test-failures-packages-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ci-test-failures/packages-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
       - name: Upload package coverage shard evidence
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -753,9 +842,9 @@ jobs:
 
   coverage-ui:
     name: Coverage suite (keiko-ui)
-    needs: verified-tree
+    needs: [change-scope, verified-tree]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -807,7 +896,18 @@ jobs:
       # its final LCOV and summary directly and the finalizing job only relocates them.
       - name: Measure keiko-ui coverage
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: npm run test:coverage:ui
+        env:
+          KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/ui.json
+        run: npm run test:coverage:ui -- --reporter=default --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
+      - name: Upload full-run failure inventory
+        if: ${{ !cancelled() && needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-test-failures-ui
+          path: ${{ runner.temp }}/ci-test-failures/ui.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
       - name: Upload keiko-ui coverage evidence
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -824,9 +924,9 @@ jobs:
 
   coverage-scripts:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
-    needs: verified-tree
+    needs: [change-scope, verified-tree]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-packages == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -887,7 +987,18 @@ jobs:
         # is bounded below by its longest file, near 13-14 min plus setup against the 30-minute limit
         # above, which is deliberately NOT raised. The npm script carries `default` and `blob`; the
         # annotation reporter is added here for the same reason as in `coverage-packages`.
-        run: npm run test:coverage:scripts:shard -- --shard=${{ matrix.shard }}/3 --reporter=github-actions
+        env:
+          KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/scripts-${{ matrix.shard }}.json
+        run: npm run test:coverage:scripts:shard -- --shard=${{ matrix.shard }}/3 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
+      - name: Upload full-run failure inventory
+        if: ${{ !cancelled() && needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-test-failures-scripts-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ci-test-failures/scripts-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
       - name: Upload script coverage shard evidence
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -926,6 +1037,7 @@ jobs:
     # the coverage suites run here as before.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
     needs:
+      - change-scope
       - verified-tree
       - coverage-packages
       - coverage-scripts
@@ -956,11 +1068,58 @@ jobs:
       # `actions: read` only downloads the proving run's coverage on a proven `dev` tree (#4796).
       actions: read
       contents: read
+      pull-requests: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          # Pinned to the run's immutable commit, not the moving ref the single job could safely
+          # use: the measuring checkouts feed one merged verdict, and `refs/pull/N/merge` is rewritten
+          # whenever the head or base moves. Skew would have the shards measure one tree while the
+          # gates and the scanner judge another, with nothing to detect it (Issue #2704).
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Download full-run failure inventories
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-test-failures-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/ci-test-failures
+      - name: Compare full-run failures with skipped PR tests
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        env:
+          KEIKO_CI_REPORT_PACKAGES: ${{ needs.verified-tree.outputs.coverage-complement != '[]' }}
+          KEIKO_CI_REPORT_UI: ${{ needs.verified-tree.outputs.coverage-pr-ui != 'true' }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/report-ci-test-escapes.mjs "$RUNNER_TEMP/ci-test-failures"
+      - name: Record a complete green full-test control
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-pr-packages != 'true' && needs.coverage-packages.result == 'success' && needs.coverage-scripts.result == 'success' && needs.coverage-ui.result == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-green-test-control-v1
+          path: ${{ runner.temp }}/control.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
       - name: Require every coverage suite to have executed
         env:
           COVERAGE_REUSED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
           EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
+          TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
+          TEST_PACKAGE_COMPLEMENT: ${{ needs.verified-tree.outputs.coverage-complement }}
+          TEST_PR_UI: ${{ needs.verified-tree.outputs.coverage-pr-ui }}
           PACKAGES_RESULT: ${{ needs.coverage-packages.result }}
           SCRIPTS_RESULT: ${{ needs.coverage-scripts.result }}
           UI_RESULT: ${{ needs.coverage-ui.result }}
@@ -986,8 +1145,14 @@ jobs:
           fi
           unexecuted=0
           for entry in "packages:${PACKAGES_RESULT}" "keiko-ui:${UI_RESULT}" "scripts:${SCRIPTS_RESULT}"; do
-            if [ "${entry#*:}" != "success" ]; then
-              echo "Coverage suite '${entry%%:*}' did not succeed: ${entry#*:}"
+            expected=success
+            if [[ "${entry%%:*}" == "scripts" && -n "${TEST_PACKAGES:-}" ]] ||
+               [[ "${entry%%:*}" == "packages" && "${TEST_PACKAGE_COMPLEMENT:-}" == "[]" ]] ||
+               [[ "${entry%%:*}" == "keiko-ui" && ( "${TEST_UI:-}" == "false" || "${TEST_PR_UI:-}" == "true" ) ]]; then
+              expected=skipped
+            fi
+            if [ "${entry#*:}" != "$expected" ]; then
+              echo "Coverage suite '${entry%%:*}' was ${entry#*:}; expected $expected for this plan."
               unexecuted=1
             fi
           done
@@ -997,26 +1162,7 @@ jobs:
             echo "never let this context pass with a coverage suite unexecuted."
             exit 1
           fi
-          echo "Every coverage suite succeeded."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          # Pinned to the run's immutable commit, not the moving ref the single job could safely
-          # use: the measuring checkouts feed one merged verdict, and `refs/pull/N/merge` is rewritten
-          # whenever the head or base moves. Skew would have the shards measure one tree while the
-          # gates and the scanner judge another, with nothing to detect it (Issue #2704).
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.13.1"
-          package-manager-cache: false
-      - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/check-ci-merge-candidate.mjs
+          echo "Every selected coverage suite succeeded."
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Restore and maintain the npm download cache
@@ -1031,7 +1177,7 @@ jobs:
       # structural rather than a convention: a per-file floor read off one shard's partial summary
       # would silently under-report, so no gate below ever sees a shard-local view.
       - name: Download package coverage shard evidence
-        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-complement != '[]' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # The reporter default directory the shard script writes to, so that script followed by
@@ -1051,14 +1197,24 @@ jobs:
           path: .vitest-reports
           pattern: coverage-blob-packages-*
           merge-multiple: true
+      - name: Download scoped package coverage shard evidence from the proving run
+        if: ${{ needs.verified-tree.outputs.coverage-pr-packages == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          path: .vitest-reports-pr
+          pattern: coverage-blob-packages-*
+          merge-multiple: true
       - name: Download keiko-ui coverage evidence
-        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-report-ui
           path: packages/keiko-ui/coverage
       - name: Download keiko-ui coverage evidence from the proving run
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') || needs.verified-tree.outputs.coverage-pr-ui == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
@@ -1067,7 +1223,7 @@ jobs:
           name: coverage-report-ui
           path: packages/keiko-ui/coverage
       - name: Download script coverage shard evidence
-        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.change-scope.outputs.test-packages == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # A SEPARATE directory from the package blobs: `test:coverage:packages:merge` reads
@@ -1092,9 +1248,15 @@ jobs:
         # one fail-open primitive in this chain. Counting the blobs binds the hardcoded `/4` in the
         # shard command to the matrix: if the two ever drift, a PARTIAL merge would otherwise be
         # judged as if it were complete.
+        env:
+          TEST_PACKAGE_COMPLEMENT: ${{ needs.verified-tree.outputs.coverage-complement }}
         run: |
           set -euo pipefail
           expected=6
+          mkdir -p .vitest-reports
+          if [ "${TEST_PACKAGE_COMPLEMENT:-}" = "[]" ]; then
+            expected=0
+          fi
           actual=$(find .vitest-reports -maxdepth 1 -name 'blob-*.json' -type f | wc -l | tr -d ' ')
           if [ "$actual" -ne "$expected" ]; then
             echo "Expected $expected package coverage shard blobs, found $actual."
@@ -1102,8 +1264,22 @@ jobs:
             exit 1
           fi
           echo "All $expected package coverage shard blobs are present."
+      - name: Add proven scoped package blobs to the complement
+        if: ${{ needs.verified-tree.outputs.coverage-pr-packages == 'true' }}
+        run: |
+          set -euo pipefail
+          expected=6
+          actual=$(find .vitest-reports-pr -maxdepth 1 -name 'blob-*.json' -type f | wc -l | tr -d ' ')
+          if [ "$actual" -ne "$expected" ]; then
+            echo "Expected $expected proven package coverage shard blobs, found $actual."
+            exit 1
+          fi
+          for blob in .vitest-reports-pr/blob-*.json; do
+            mv -- "$blob" ".vitest-reports/pr-${blob##*/}"
+          done
+          rmdir .vitest-reports-pr
       - name: Verify every script coverage shard delivered its evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.change-scope.outputs.test-packages == '' }}
         # Same fail-open `pattern:` primitive as the package shards: the count binds the hardcoded
         # `/3` in the shard command to the matrix, so a partial set is never judged as complete.
         run: |
@@ -1128,9 +1304,10 @@ jobs:
         # a job that also holds the downloaded artifacts.
         env:
           NODE_OPTIONS: --max-old-space-size=3072
+          KEIKO_CI_TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
         run: npm run test:coverage:packages:merge
       - name: Reassemble merged script coverage
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.change-scope.outputs.test-packages == '' }}
         # Vitest's own blob merge with the scripts configuration, so `coverage/scripts/lcov.info`
         # and `coverage-summary.json` are regenerated from the merged coverage map, not
         # concatenated.
@@ -1147,12 +1324,15 @@ jobs:
         run: rm -rf .vitest-reports .vitest-reports-scripts
       - name: Coverage quality gates
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        env:
+          KEIKO_CI_TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
         run: npm run check:coverage:quality
       - name: Verify governed Sonar analysis scope
         run: npm run check:sonar-scope
       - name: Verify changed production sources are mapped into LCOV
         if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
         env:
+          KEIKO_CI_TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-lcov-source-mapping.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
@@ -1175,6 +1355,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
         id: sonar-pull-request-scope
         env:
+          KEIKO_CI_TEST_PACKAGES: ${{ needs.change-scope.outputs.test-packages }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SONAR_TOKEN_AVAILABLE: ${{ secrets.SONAR_TOKEN != '' }}

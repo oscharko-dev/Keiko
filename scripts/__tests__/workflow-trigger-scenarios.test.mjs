@@ -23,6 +23,22 @@ function loadWorkflow(name) {
   return parse(readFileSync(join(workflowsDir, name), "utf8"));
 }
 
+describe("nightly test-selection control", () => {
+  it("calls the shared CI matrix through a distinct check context namespace", () => {
+    const workflow = parse(
+      readFileSync(
+        new URL("../../.github/workflows/nightly-test-control.yml", import.meta.url),
+        "utf8",
+      ),
+    );
+    const control = workflow.jobs["full-control"];
+    expect(workflow.on.schedule).toHaveLength(1);
+    expect(control.name).toBe("Nightly full control");
+    expect(control.uses).toBe("./.github/workflows/ci.yml");
+    expect(control.secrets).toBeUndefined();
+  });
+});
+
 describe("CI pull-request lifecycle admission", () => {
   const workflow = loadWorkflow("ci.yml");
   it.each(Object.entries(workflow.jobs))(

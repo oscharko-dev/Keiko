@@ -11,6 +11,7 @@ import {
   type JiraTemplateRuleId,
   JIRA_ATTACHMENTS_UNAVAILABLE_MESSAGE,
   JIRA_EXISTING_LINKS_MISSING_MESSAGE,
+  JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
   JIRA_ATTACHMENT_OPERATIONS,
   isJiraReleaseScopeRefusal,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
@@ -894,7 +895,9 @@ function problemsOf(
     ...messages.flatMap((entry): JiraOutcomeProblem[] => {
       const message = text(entry);
       if (message === undefined) return [];
-      // The model's sentence about missing links on an existing draft item is worded from the catalog.
+      // Localize only Keiko's link guidance. Jira may report a refusal on the same item.
+      if (message === JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE)
+        return [{ ...own, message, messageKey: "chat.jira.outcome.failure.unavailable" }];
       return message === JIRA_EXISTING_LINKS_MISSING_MESSAGE
         ? [{ ...own, message, messageKey: "chat.jira.outcome.linksMissing" }]
         : [{ ...own, message }];

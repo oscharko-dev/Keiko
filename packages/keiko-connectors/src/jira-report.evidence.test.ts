@@ -14,6 +14,7 @@ import { CONTEXT, NOW, idOf, record, reportOf } from "./jira-report.harness.js";
 import {
   ACCEPTANCE,
   DECOY_BLOB,
+  EPIC_LINK,
   POINTS,
   fixtureJira,
   response,
@@ -672,6 +673,26 @@ function orphanKeys(result: ManagedMcpToolResult): string[] {
 }
 
 describe("an issue key in a business field is no parent without role evidence (D9)", () => {
+  it.each(["REP-1", "REP-10"])(
+    "keeps the Story's Epic Link when %s omits that field",
+    async (key) => {
+      const options = { issues: syntheticProject(12), pageClamp: 3 };
+      const control = await run(options);
+      const { result, report } = await run(options, {
+        rewrite: (path, body) => {
+          if (path === "search")
+            for (const issue of issuesOf(body))
+              if (issue.key === key) Reflect.deleteProperty(fieldsOf(issue), EPIC_LINK);
+          return body;
+        },
+      });
+      expect(result.data.status).toBe("complete");
+      expect(report?.rows.find((row) => row.issue.key === "REP-5")?.issue.parentKey).toBe("REP-3");
+      expect(reportOf(result).coverage).toEqual(reportOf(control.result).coverage);
+      expect(reportOf(result).hierarchy).toEqual(reportOf(control.result).hierarchy);
+    },
+  );
+
   const issues = syntheticProject(30);
   const mention = (hold: (key: string) => boolean): Rewrite => {
     return (path, body) => {

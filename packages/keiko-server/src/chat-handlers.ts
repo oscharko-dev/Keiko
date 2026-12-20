@@ -280,6 +280,7 @@ import {
 } from "./diagnostics-log.js";
 import { emitGatewayErrorDiagnostic } from "./gateway-error-diagnostic.js";
 import {
+  assertFinishedAssistantAnswer,
   assertUsableAssistantContent,
   isLegacyEmptyAssistantPlaceholder,
 } from "./assistant-response.js";
@@ -691,6 +692,7 @@ export type SendDesktopChatRequest = Omit<
   "modelId" | "memory" | "documentContext" | "attachments" | "discussionMode"
 > & {
   readonly modelId: DesktopChatSendRequestWire["modelId"];
+  readonly turnModelOnly?: boolean;
   // Issue #148 — client-extracted document text. Already redacted by keiko-workspace at the
   // extraction boundary; the server passes these into a structured prompt block but does NOT
   // re-extract from disk (server-side modality enforcement is owned by issue #149).
@@ -714,6 +716,7 @@ export type SendDesktopChatRequest = Omit<
 };
 
 interface RegenerateDesktopChatRequest {
+  readonly turnModelOnly: boolean;
   readonly chatId: string;
   readonly projectPath: string;
   readonly assistantMessageId: string;
@@ -961,7 +964,16 @@ function sendContent(input: unknown): string | RouteResult {
   return content;
 }
 
-function sendRequestFromBody(body: Record<string, unknown>): SendDesktopChatRequest | RouteResult {
+// The desktop picker persists its choice separately. A queued inference request carries
+// its earlier model for that one turn and cannot change the picker on completion.
+function turnModelOnly(ctx: RouteContext): boolean {
+  return ctx.req.headers["x-keiko-chat-model-scope"] === "turn";
+}
+
+function sendRequestFromBody(
+  body: Record<string, unknown>,
+  ctx: RouteContext,
+): SendDesktopChatRequest | RouteResult {
   const chatId = typeof body.chatId === "string" ? body.chatId : "";
   const projectPath = typeof body.projectPath === "string" ? body.projectPath : "";
   if (chatId.length === 0 || projectPath.length === 0) {
@@ -975,6 +987,7 @@ function sendRequestFromBody(body: Record<string, unknown>): SendDesktopChatRequ
     chatId,
     projectPath,
     content,
+    turnModelOnly: turnModelOnly(ctx),
     modelId: typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined,
     documentContext: parseDocumentContext(body.documentContext),
     attachments: parseAttachments(body.attachments),
@@ -996,6 +1009,7 @@ function parseDiscussionMode(value: unknown): DiscussionMode | undefined {
 
 function regenerateRequestFromBody(
   body: Record<string, unknown>,
+  ctx: RouteContext,
 ): RegenerateDesktopChatRequest | RouteResult {
   const chatId = typeof body.chatId === "string" ? body.chatId : "";
   const projectPath = typeof body.projectPath === "string" ? body.projectPath : "";
@@ -1013,6 +1027,7 @@ function regenerateRequestFromBody(
     chatId,
     projectPath,
     assistantMessageId,
+    turnModelOnly: turnModelOnly(ctx),
     modelId: typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined,
     memory,
   };
@@ -2032,7 +2047,9 @@ function chatUpdateAfterTurn(
       ? request.content.slice(0, 60)
       : undefined;
   const selectedModel =
-    current.selectedModel === admittedChat.selectedModel && current.selectedModel !== modelId
+    request.turnModelOnly !== true &&
+    current.selectedModel === admittedChat.selectedModel &&
+    current.selectedModel !== modelId
       ? modelId
       : undefined;
   if (title === undefined && selectedModel === undefined) return undefined;
@@ -2456,6 +2473,7 @@ function regenerateMemoryRequest(
     projectPath: request.projectPath,
     content: turn.user.content,
     modelId: request.modelId,
+    turnModelOnly: request.turnModelOnly,
     documentContext: [],
     attachments: [],
     memory: request.memory,
@@ -3104,6 +3122,21 @@ function callBufferedWithinWindow(
 
 type BufferedTurnContext = PreparedDesktopChatSend;
 
+type ChatCompletion = Pick<NormalizedResponse, "content" | "finishReason"> &
+  Partial<Pick<NormalizedResponse, "usage">>;
+
+/** Only a finished answer may enter Chat history, response versions or memory. */
+export function completedChatContent(
+  deps: UiHandlerDeps,
+  response: ChatCompletion,
+  modelId: string,
+): string {
+  assertFinishedAssistantAnswer(response);
+  const content = currentContentRedactor(deps)(response.content) as string;
+  assertUsableAssistantContent(content, modelId);
+  return content;
+}
+
 interface BufferedCompactionContext {
   readonly assembly: ReturnType<typeof buildGatewayAssembly>;
   readonly messageCount: number;
@@ -3118,7 +3151,7 @@ async function finalizeAndRecordBufferedTurn(
   memory: ConversationMemoryResultWire,
   result: {
     userMessage: ChatMessage;
-    response: Pick<NormalizedResponse, "content"> & { usage?: NormalizedResponse["usage"] };
+    response: ChatCompletion;
   },
   abortSignal: AbortSignal,
   compaction: BufferedCompactionContext,
@@ -3205,7 +3238,7 @@ async function finalizeBufferedTurn(
   memory: ConversationMemoryResultWire,
   result: {
     userMessage: ChatMessage;
-    response: Pick<NormalizedResponse, "content"> & { usage?: NormalizedResponse["usage"] };
+    response: ChatCompletion;
   },
   abortSignal: AbortSignal,
   correlationId: string | undefined,
@@ -3213,8 +3246,7 @@ async function finalizeBufferedTurn(
   const { request, modelId, memoryContext } = turn;
   // Issue #631 — redact the model's raw content before persisting and before returning it to the
   // browser, mirroring the grounded-QA path which already applies deps.redactor here.
-  const redactedContent = currentContentRedactor(deps)(result.response.content) as string;
-  assertUsableAssistantContent(redactedContent, modelId);
+  const redactedContent = completedChatContent(deps, result.response, modelId);
   const memoryActions = await collectMemoryActions(
     deps,
     request,
@@ -3343,9 +3375,10 @@ function descriptionTurnResponse(
   usage:
     | import("@oscharko-dev/keiko-model-gateway").PrDescription.PrDescriptionGenerationUsage
     | undefined,
-): Pick<NormalizedResponse, "content"> & { usage?: NormalizedResponse["usage"] } {
+): ChatCompletion {
   return {
     content,
+    finishReason: "stop",
     ...(usage === undefined
       ? {}
       : {
@@ -3693,7 +3726,7 @@ export async function parseDesktopChatSend(
 ): Promise<ParsedDesktopChatSend | RouteResult> {
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
-  const parsedRequest = sendRequestFromBody(body);
+  const parsedRequest = sendRequestFromBody(body, ctx);
   if (isRouteResult(parsedRequest)) return parsedRequest;
   const hasImages = parsedRequest.attachments.some((attachment) => attachment.kind === "image");
   const session = hasImages ? resolveAppSessionReadAuthority(deps, ctx.req) : undefined;
@@ -4787,7 +4820,7 @@ async function parseDesktopChatRegenerate(
 ): Promise<ParsedDesktopChatRegenerate | RouteResult> {
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
-  const request = regenerateRequestFromBody(body);
+  const request = regenerateRequestFromBody(body, ctx);
   if (isRouteResult(request)) return request;
   const normalizedProjectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(normalizedProjectPath)) return normalizedProjectPath;
@@ -4954,8 +4987,7 @@ function commitRegeneratedChatTurn(
 ): RouteResult {
   const { memory, response } = delivered;
   const { chat, modelId, memoryRequest } = prepared;
-  const redactedContent = currentContentRedactor(deps)(response.content) as string;
-  assertUsableAssistantContent(redactedContent, modelId);
+  const redactedContent = completedChatContent(deps, response, modelId);
   const currentAssistant = validateRegenerateCommit(deps, prepared);
   if (isRouteResult(currentAssistant)) return currentAssistant;
   const assistantMessage = deps.store.createAssistantResponseVersion(

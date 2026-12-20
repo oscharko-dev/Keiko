@@ -29,9 +29,11 @@ export function ConnectDialog({
   useDialogTabTrap(dialogRef);
   useModalInteractionLock();
   useConfirmDialogEscape(dialogRef, onClose);
-  // The keyboard starts in the first field, so typing and Escape work at once.
+  // The keyboard starts in the first field, so typing and Escape work at once. A focus that already
+  // moved into the dialog before this effect ran (a fast Tab after a lazy mount) keeps its place.
   useEffect(() => {
     const dialog = dialogRef.current;
+    if (dialog?.contains(document.activeElement) === true) return;
     const first = dialog?.querySelector<HTMLElement>("input, select, textarea, button");
     (first ?? dialog)?.focus();
   }, []);

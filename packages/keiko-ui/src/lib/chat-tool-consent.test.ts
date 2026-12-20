@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import * as api from "./api";
@@ -47,6 +50,18 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+it("keeps consent polling and streamed tool projections off the initial desktop path", () => {
+  const hook = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../app/components/desktop/hooks/useChatSession.ts",
+  );
+  const source = readFileSync(hook, "utf8");
+  for (const name of ["chat-tool-consent", "chat-tool-events"]) {
+    expect(source.includes(`from "@/lib/${name}"`)).toBe(false);
+    expect(source.includes(`import("@/lib/${name}")`)).toBe(true);
+  }
+});
+
 describe("buffered Chat consent observation", () => {
   it("records a correlated body-free observation failure and retries only the read", async () => {
     vi.useFakeTimers();
@@ -383,4 +398,52 @@ it("publishes each counted page of a running draft batch while its call stays un
     widerPage,
   ]);
   stop();
+});
+
+it("publishes the Jira form and revisions after a poll saw the same call start", async () => {
+  vi.useFakeTimers();
+  const call = { id: "call-1", name: "jira_login", arguments: {} };
+  const snapshot = (revision?: string): ChatMessage => ({
+    ...message,
+    toolTranscript: {
+      schemaVersion: 1,
+      exchanges: [
+        {
+          call,
+          ...(revision === undefined
+            ? {}
+            : {
+                humanInput: {
+                  requestId: `jhi_${"a".repeat(64)}`,
+                  revision,
+                  purpose: "login",
+                  state: "awaiting-input",
+                  expiresAt: 100000,
+                  fields: ["password"],
+                  optionalFields: [],
+                },
+              }),
+        },
+      ],
+    },
+  });
+  const started = snapshot();
+  const requested = snapshot("12345678-1234-4123-8123-123456789abc");
+  const revised = snapshot("87654321-1234-4123-8123-123456789abc");
+  vi.spyOn(api, "fetchChatMessages")
+    .mockResolvedValueOnce({ messages: [started] })
+    .mockResolvedValueOnce({ messages: [requested] })
+    .mockResolvedValueOnce({ messages: [requested] })
+    .mockResolvedValue({ messages: [revised] });
+  const publish = vi.fn();
+  const stop = watchChatToolConsent(
+    chat,
+    "/repo",
+    () => Promise.resolve("scoped-digest"),
+    new AbortController().signal,
+    publish,
+  );
+  await vi.advanceTimersByTimeAsync(4500);
+  stop();
+  expect(publish.mock.calls.map(([entry]) => entry)).toEqual([started, requested, revised]);
 });

@@ -7,6 +7,7 @@ import {
   type ChatToolMutationIntent,
   type ChatToolMutationRecord,
   type ChatToolMutationStore,
+  type JiraDraftIssueReceipt,
 } from "@oscharko-dev/keiko-connector-runtime/journal";
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -119,6 +120,17 @@ export function createChatToolMutationStore(
     settleManagedNonEffect: mapError(store.settleManagedNonEffect.bind(store)),
     acknowledgeManagedReadback: mapError(store.acknowledgeManagedReadback.bind(store)),
     gitHubCreationReceipt: mapError(store.gitHubCreationReceipt.bind(store)),
+    findJiraDraftRecord: mapError(store.findJiraDraftRecord.bind(store)),
+    jiraDraftIssueReceipt: (invocationId): JiraDraftIssueReceipt | undefined => {
+      const row = db
+        .prepare(
+          "SELECT issue_key AS issueKey, issue_id AS issueId FROM chat_tool_jira_draft_receipts WHERE invocation_id = ?",
+        )
+        .get(invocationId);
+      return typeof row?.issueKey === "string" && typeof row.issueId === "string"
+        ? { issueKey: row.issueKey, issueId: row.issueId }
+        : undefined;
+    },
     gitHubNativeEffectId: mapError(store.gitHubNativeEffectId.bind(store)),
     beginDispatch: mapError(store.beginDispatch.bind(store)),
     acknowledge: mapError(store.acknowledge.bind(store)),

@@ -2860,6 +2860,111 @@ describe("GET /api/chats", () => {
     expect(body.chats.map((chat) => chat.title)).toEqual(["Chat 2", "Chat 1"]);
   });
 
+  it("seeks history past a deleted boundary even when an unread chat becomes recent", async () => {
+    store.createProject(projDir);
+    const first = store.createChat(projDir, "First", "m1");
+    const second = store.createChat(projDir, "Second", "m1");
+    const boundary = store.createChat(projDir, "Boundary", "m1");
+    const newest = store.createChat(projDir, "Newest", "m1");
+    const path = `/api/chats?projectPath=${encodeURIComponent(projDir)}&history=1&limit=2`;
+    const recent = await browser.fetch(url(path));
+    const page = (await recent.json()) as { chats: { id: string }[]; nextCursor: string };
+    expect(page.chats.map((chat) => chat.id)).toEqual([newest.id, boundary.id]);
+    store.deleteChat(boundary.id);
+    store.updateChat(first.id, { title: "Now recent" });
+    store.createChat(projDir, "Inserted between pages", "m1");
+    const older = await browser.fetch(url(`${path}&cursor=${page.nextCursor}`));
+    expect(older.status).toBe(200);
+    const final: unknown = await older.json();
+    expect(final).toMatchObject({
+      chats: [{ id: second.id }, { id: first.id, title: "Now recent" }],
+    });
+    expect(page.nextCursor).toMatch(/^[1-9]\d*$/);
+    expect(final).not.toHaveProperty("nextCursor");
+  });
+
+  it("seeks history using the project index without sorting the catalog", async () => {
+    store.createProject(projDir);
+    store.createChat(projDir, "Earlier", "m1");
+    store.createChat(projDir, "Later", "m1");
+    const path = `/api/chats?projectPath=${encodeURIComponent(projDir)}&history=1&limit=1`;
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      for (const suffix of ["", "&cursor=2"]) {
+        prepare.mockClear();
+        const res = await browser.fetch(url(path + suffix));
+        expect(res.status).toBe(200);
+        const index = prepare.mock.calls.findIndex(([sql]) =>
+          sql.includes("FROM chats WHERE project_path"),
+        );
+        const sql = prepare.mock.calls[index]?.[0];
+        const db = prepare.mock.contexts[index];
+        if (sql === undefined || !(db instanceof DatabaseSync))
+          throw new Error("Missing history query");
+        const plan = db
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all()
+          .map((row) => row.detail);
+        expect(plan).toContainEqual(expect.stringContaining("USING INDEX idx_chats_project_path"));
+        if (suffix !== "") expect(plan).toContainEqual(expect.stringContaining("rowid<?"));
+        expect(plan).not.toContainEqual(expect.stringContaining("TEMP B-TREE"));
+      }
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
+  it.each([
+    "before=boundary",
+    "before=boundary&beforeUpdatedAt=",
+    "beforeUpdatedAt=1",
+    "history=1&history=1",
+    "history=1&cursor=1&cursor=2",
+    "history=1&before=boundary",
+    "history=1&id=chat",
+    "history=1&cursor=",
+    "history=1&cursor=0",
+    "history=1&cursor=-1",
+    "history=1&cursor=1.5",
+    "history=1&cursor=9007199254740992",
+    "history=1&limit=",
+    "history=2",
+    "cursor=1",
+  ])("rejects invalid chat pagination %s", async (query) => {
+    store.createProject(projDir);
+    const res = await browser.fetch(
+      url(`/api/chats?projectPath=${encodeURIComponent(projDir)}&${query}`),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("pages past the default history window to older active and deleted chats", async () => {
+    store.createProject(projDir);
+    const active = store.createChat(projDir, "Earlier active", "m1");
+    const deleted = store.createChat(projDir, "Earlier deleted", "m1");
+    store.updateChat(deleted.id, { status: "closed" });
+    for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++)
+      store.createChat(projDir, `Recent ${String(i)}`, "m1");
+    const path = `/api/chats?projectPath=${encodeURIComponent(projDir)}&history=1`;
+    interface Page {
+      chats: { id: string; status?: string }[];
+      nextCursor?: string;
+    }
+    const list = async (suffix: string): Promise<Page> => {
+      const result = await browser.fetch(url(path + suffix));
+      expect(result.status).toBe(200);
+      return (await result.json()) as Page;
+    };
+    const recent = await list("");
+    if (recent.nextCursor === undefined) throw new Error("Missing history cursor");
+    expect(recent.chats).toHaveLength(DEFAULT_CHAT_LIST_PAGE);
+    const earlier = await list(`&cursor=${recent.nextCursor}`);
+    expect(earlier.chats.map((entry) => entry.id)).toEqual([deleted.id, active.id]);
+    expect(earlier.chats[0]?.status).toBe("closed");
+    expect(earlier.nextCursor).toBeUndefined();
+    expect(await list("&cursor=1")).toEqual({ chats: [] });
+  });
+
   it("keeps a newly created chat in the default page once the limit is exceeded", async () => {
     store.createProject(projDir);
     for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++) {

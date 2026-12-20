@@ -1294,13 +1294,34 @@ export async function fetchChats(
   correlationId?: string,
   chatId?: string,
 ): Promise<ChatsResponse> {
-  const selected = chatId === undefined ? "" : `&id=${encodeURIComponent(chatId)}`;
-  return fetchJson(
-    `/api/chats?projectPath=${encodeURIComponent(projectPath)}${selected}`,
-    undefined,
-    undefined,
-    correlationId,
-  );
+  const path = `/api/chats?projectPath=${encodeURIComponent(projectPath)}`;
+  const load = (query: string): Promise<ChatsResponse & { readonly nextCursor?: string }> =>
+    fetchJson(path + query, undefined, undefined, correlationId);
+  if (chatId !== undefined) return load(`&id=${encodeURIComponent(chatId)}`);
+
+  // A chat can move in recency order while History loads. Seek by stable server identity,
+  // then order for display once, preserving the server's tie order across both tabs.
+  const chats: ChatsResponse["chats"][number][] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const continuation = cursor === undefined ? "" : `&cursor=${cursor}`;
+    const page = await load(`&history=1&limit=100${continuation}`);
+    chats.push(...page.chats);
+    if (page.nextCursor === undefined) break;
+    cursor = nextHistoryCursor(page.nextCursor, cursor);
+  }
+  return { chats: chats.toSorted((left, right) => right.updatedAt - left.updatedAt) };
+}
+
+function nextHistoryCursor(value: string, previous: string | undefined): string {
+  if (
+    typeof value !== "string" ||
+    !/^[1-9]\d*$/u.test(value) ||
+    !Number.isSafeInteger(Number(value)) ||
+    (previous !== undefined && Number(value) >= Number(previous))
+  )
+    throw new TypeError("Invalid chat history cursor.");
+  return value;
 }
 
 export interface CreateChatInput {
@@ -1530,6 +1551,9 @@ export async function createDesktopChat(
 
 export type SendDesktopChatInput = DesktopChatSendRequestWire;
 
+// Only the picker writes the Chat's model preference. Inference uses the captured model once.
+export const CHAT_TURN_MODEL_HEADERS = { "x-keiko-chat-model-scope": "turn" } as const;
+
 // Issue #152 — accepts an optional AbortSignal so the Conversation Center can
 // cancel an in-flight ungrounded send. RequestInit.signal is `AbortSignal |
 // null` under exactOptionalPropertyTypes; convert at the boundary so callers
@@ -1573,6 +1597,7 @@ export async function sendDesktopChat(
       body: JSON.stringify(input),
       signal: signal ?? null,
       headers: {
+        ...CHAT_TURN_MODEL_HEADERS,
         ...pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
         ...chatModelStatusHeaders(signal),
       },
@@ -1654,7 +1679,7 @@ export async function regenerateDesktopChat(
     method: "POST",
     body: JSON.stringify(input),
     signal: signal ?? null,
-    headers: chatModelStatusHeaders(signal),
+    headers: { ...CHAT_TURN_MODEL_HEADERS, ...chatModelStatusHeaders(signal) },
   });
 }
 

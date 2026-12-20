@@ -74,6 +74,7 @@ import {
   type WorkflowStatus,
 } from "./store/index.js";
 import {
+  MAX_CHAT_LIST_LIMIT,
   MAX_GIT_CHANGE_SCOPES,
   parseChatGitChangeScope,
   previewChatScopeUpdate,
@@ -137,7 +138,6 @@ import {
 const MAX_STORE_BODY_BYTES = 256_000;
 const SELECTED_SCOPE_KIND_SET: ReadonlySet<SelectedScopeKind> = new Set(SELECTED_SCOPE_KINDS);
 export const DEFAULT_CHAT_LIST_LIMIT = 100;
-const MAX_CHAT_LIST_LIMIT = 200;
 const DEFAULT_MESSAGE_LIST_LIMIT = 200;
 const MAX_MESSAGE_LIST_LIMIT = 500;
 
@@ -455,6 +455,10 @@ function optionalBoundedQueryInteger(
 ): number {
   const raw = ctx.url.searchParams.get(name);
   if (raw === null || raw.length === 0) return fallback;
+  return boundedQueryInteger(raw, name, max);
+}
+
+function boundedQueryInteger(raw: string, name: string, max: number): number {
   if (!/^\d+$/.test(raw)) {
     throw new InvalidRequest(`Query "${name}" must be a positive integer.`);
   }
@@ -1177,25 +1181,46 @@ function runHandlerSync(worker: () => RouteResult): RouteResult {
 // Route 17 — GET /api/chats?projectPath=...
 // ──────────────────────────────────────────────────────────────────────────
 
+function validateChatPagination(params: URLSearchParams): void {
+  for (const key of ["history", "cursor", "id", "limit"]) {
+    if (params.getAll(key).length > 1 || params.get(key) === "")
+      throw new InvalidRequest(`Query "${key}" requires a single value.`);
+  }
+  if (params.has("before") || params.has("beforeUpdatedAt"))
+    throw new InvalidRequest("Use history and cursor for chat pagination.");
+  if (params.has("history")) {
+    if (params.get("history") !== "1" || params.has("id"))
+      throw new InvalidRequest("Choose a chat or history.");
+  } else if (params.has("cursor")) {
+    throw new InvalidRequest("A cursor requires history.");
+  }
+}
+
 export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const projectPath = requireProjectPathQuery(ctx);
+    const params = ctx.url.searchParams;
+    validateChatPagination(params);
     const limit = optionalBoundedQueryInteger(
       ctx,
       "limit",
       DEFAULT_CHAT_LIST_LIMIT,
       MAX_CHAT_LIST_LIMIT,
     );
-    if (ctx.url.searchParams.has("id")) {
+    if (params.has("id")) {
       const selected = findChatById(deps, requireQuery(ctx, "id"));
       const chats =
         selected?.projectPath === projectPath ? [chatWithToolModePolicy(selected, deps)] : [];
       return { status: 200, body: { chats } };
     }
-    const chats = deps.store
-      .listChats(projectPath, limit)
-      .map((chat) => chatWithToolModePolicy(chat, deps));
-    return { status: 200, body: { chats } };
+    const cursor = params.has("cursor")
+      ? boundedQueryInteger(requireQuery(ctx, "cursor"), "cursor", Number.MAX_SAFE_INTEGER)
+      : undefined;
+    const page = params.has("history")
+      ? deps.store.listChatHistory(projectPath, limit, cursor)
+      : { chats: deps.store.listChats(projectPath, limit) };
+    const chats = page.chats.map((chat) => chatWithToolModePolicy(chat, deps));
+    return { status: 200, body: { ...page, chats } };
   });
 }
 

@@ -22,6 +22,7 @@ import { redact } from "@oscharko-dev/keiko-security";
 import { pathIsDenied } from "../files-deny.js";
 import type {
   Chat,
+  ChatHistoryPage,
   ChatConnectedScope,
   ChatGitChangeDescriptionStatus,
   ChatGitChangeScope,
@@ -63,6 +64,7 @@ const SELECTED_SCOPE_KIND_SET: ReadonlySet<SelectedScopeKind> = new Set(SELECTED
 // A chat title is a short human label for a conversation. The only previous bound was the
 // 256 KB request-body cap, which is not a title bound at all.
 export const MAX_CHAT_TITLE_LEN = 256;
+export const MAX_CHAT_LIST_LIMIT = 200;
 
 const MAX_SELECTED_MODEL_LEN = 160;
 // A registry id may end in a gateway region qualifier. Keep email domains, URLs and
@@ -577,6 +579,12 @@ const SQL_LIST = `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND
 const SQL_LIST_LIMITED =
   `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND ${ORDINARY_CHAT} ` +
   "ORDER BY updated_at DESC, rowid DESC LIMIT ?";
+// SQLite's project index ends in rowid. A strict seek survives boundary deletion and edits
+// to unread rows, including a change to updated_at. The client sorts the full history by recency.
+const SQL_HISTORY =
+  `SELECT rowid AS position, ${SELECT_COLUMNS} FROM chats ` +
+  `WHERE project_path = ? AND ${ORDINARY_CHAT} `;
+const SQL_HISTORY_ORDER = "ORDER BY rowid DESC LIMIT ?";
 // Epic #177 audit: grounded-ask and chat PATCH paths used a project-scan + chat-scan helper that
 // fired O(projects × chats) row fetches per request. The chat id is unique across projects (the
 // schema enforces it via the chats.id primary key), so a single-row lookup is correct and bounded.
@@ -659,6 +667,29 @@ export function listChatsLimited(
   return (db.prepare(SQL_LIST_LIMITED).all(projectPath, limit) as unknown as ChatRow[]).map(
     rowToChat,
   );
+}
+
+export function listChatHistory(
+  db: DatabaseSync,
+  projectPath: string,
+  limit: number,
+  cursor?: number,
+): ChatHistoryPage {
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > MAX_CHAT_LIST_LIMIT)
+    throw invalidRequest("History requires a bounded positive page size.");
+  if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0))
+    throw invalidRequest("History requires a positive cursor.");
+  const rows = (cursor === undefined
+    ? db.prepare(SQL_HISTORY + SQL_HISTORY_ORDER).all(projectPath, limit + 1)
+    : db
+        .prepare(SQL_HISTORY + "AND rowid < ? " + SQL_HISTORY_ORDER)
+        .all(projectPath, cursor, limit + 1)) as unknown as (ChatRow & { position: number })[];
+  const page = rows.slice(0, limit);
+  const chats = page.map(rowToChat);
+  const last = page.at(-1);
+  return last !== undefined && rows.length > limit
+    ? { chats, nextCursor: String(last.position) }
+    : { chats };
 }
 
 export function findChatById(db: DatabaseSync, id: string): Chat | undefined {

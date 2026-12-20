@@ -7,7 +7,14 @@ import connectorRuntime from "./packages/keiko-connector-runtime/package.json" w
 import connectors from "./packages/keiko-connectors/package.json" with { type: "json" };
 import mcp from "./packages/keiko-mcp/package.json" with { type: "json" };
 
-import { PACKAGE_COVERAGE_GATE_SCRIPTS } from "./scripts/lib/package-coverage-gate-scripts.mjs";
+import {
+  coverageSelection,
+  ROOT_TEST_GLOB,
+  workspaceTestGlobs,
+} from "./scripts/lib/ci-test-selection.mjs";
+
+const complement = coverageSelection(process.env.KEIKO_CI_COMPLEMENT_PACKAGES ?? "");
+const selection = complement ?? coverageSelection();
 
 function sourceAliases(
   directory: string,
@@ -40,14 +47,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: [
-      "tests/**/*.test.ts",
-      "packages/*/src/**/*.test.ts",
-      // The editor package owns React/Monaco component shells with file-level jsdom tests. Include
-      // them in package coverage so the branch ratchet measures the lifecycle code it gates.
-      "packages/keiko-editor/src/**/*.test.tsx",
-      "scripts/__tests__/**/*.test.mjs",
-    ],
+    include: [...(complement === null ? [ROOT_TEST_GLOB] : []), ...workspaceTestGlobs(selection)],
     exclude: ["**/node_modules/**", "tests/fixtures/**", "packages/keiko-ui/**"],
     // #3532: explicit Activity Log test-writer injection, identical to the root suite.
     setupFiles: [
@@ -79,11 +79,10 @@ export default defineConfig({
       // computed and regenerated (the reality-guard tests depend on a fresh summary existing).
       reportOnFailure: true,
       reportsDirectory: "coverage/packages",
-      include: [
-        "packages/*/src/**/*.{ts,tsx}",
-        "src/**/*.{ts,tsx}",
-        ...PACKAGE_COVERAGE_GATE_SCRIPTS,
-      ],
+      // Keep reached-source counters in the shard blobs so an identical dev
+      // tree can combine the PR results with its complement. Only the chosen
+      // workspaces are judged and passed to the changed-file scanner on the PR.
+      include: ["src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
       exclude: [
         "packages/keiko-ui/**",
         "**/*.test.*",

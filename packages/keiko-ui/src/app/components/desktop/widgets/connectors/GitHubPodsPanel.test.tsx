@@ -19,6 +19,7 @@ import {
 } from "@/lib/github-connectors-api";
 import {
   createGitHubPod,
+  findGitHubRepository,
   listGitHubPods,
   listGitHubRepositories,
   removeGitHubPod,
@@ -44,6 +45,7 @@ type Rotation = Awaited<ReturnType<typeof rotateGitHubToken>>;
 vi.mock("@/lib/github-pods-api", async (original) => ({
   ...(await original<typeof import("@/lib/github-pods-api")>()),
   createGitHubPod: vi.fn(),
+  findGitHubRepository: vi.fn(),
   listGitHubPods: vi.fn(),
   listGitHubRepositories: vi.fn(),
   removeGitHubPod: vi.fn(),
@@ -463,6 +465,43 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       labels.place,
     ]);
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it.each([
+    { renamed: { ...ONE, name: "renamed" }, lookup: false },
+    { renamed: { ...ONE, owner: "team" }, lookup: false },
+    { renamed: { ...ONE, name: "renamed" }, lookup: true },
+  ])("saves a renamed repository $renamed (by name: $lookup)", async ({ renamed, lookup }) => {
+    const user = userEvent.setup();
+    await showPods(locale);
+    vi.mocked(listGitHubRepositories).mockResolvedValue({
+      status: "listed",
+      repositories: [renamed, TWO],
+    });
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    const name = `${renamed.owner}/${renamed.name}`;
+    const repo = await edit.findByRole("checkbox", { name });
+    if (lookup) {
+      vi.mocked(findGitHubRepository).mockResolvedValue({ status: "found", repository: renamed });
+      const field = locale === "en" ? "Add a repository by name" : "Repository per Name hinzufügen";
+      const input = edit.getByRole("textbox", { name: field });
+      await user.type(input, name + "{Enter}");
+      await vi.waitFor(() => expect(input).toHaveValue(""));
+    } else {
+      await user.click(repo);
+      await user.click(repo);
+      await user.selectOptions(edit.getByLabelText(labels.primary), String(ONE.id));
+    }
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(updateGitHubPod).toHaveBeenCalledExactlyOnceWith(POD.id, {
+      expectedRevision: POD.revision,
+      displayName: POD.displayName,
+      connection: POD.connection,
+      repositories: expect.arrayContaining([renamed, TWO]),
+      defaultRepositoryId: ONE.id,
+      templateSource: { kind: "repository" },
+    });
   });
 
   it("renames a Pod without resending the repository selection", async () => {

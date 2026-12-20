@@ -42,6 +42,8 @@ export interface JiraFieldMetadata {
   readonly hasDefaultValue: boolean;
   readonly kind: JiraFieldKind;
   readonly richText: boolean;
+  /** A declared Jira Epic Link can carry a parent even when its value type is opaque. */
+  readonly epicLink?: true;
   readonly operations: readonly JiraFieldOperation[];
   readonly allowedValues?: readonly JiraFieldReference[];
   /** Jira's declared schema type (`string`, `array:string`, `any`, …) so a caller can shape an

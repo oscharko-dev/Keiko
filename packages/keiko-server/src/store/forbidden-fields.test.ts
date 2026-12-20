@@ -250,6 +250,7 @@ const EXPECTED_TABLES = new Set([
   "chat_history_fragments_config",
   "chat_tool_mutations",
   "chat_tool_github_receipts",
+  "chat_tool_jira_draft_receipts",
   "chat_tool_read_grants",
   "chat_drafts",
   "coding_workbench_drafts",
@@ -874,6 +875,11 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
         "invocation_id",
         "native_effect_id",
         "native_resource_number",
+      ]);
+      expect(columnNames(inspector, "chat_tool_jira_draft_receipts")).toEqual([
+        "invocation_id",
+        "issue_key",
+        "issue_id",
       ]);
       expect(inspector.prepare("PRAGMA foreign_key_list(chat_tool_github_receipts)").all()).toEqual(
         [

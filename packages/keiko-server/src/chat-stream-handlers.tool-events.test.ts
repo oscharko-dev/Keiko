@@ -1,4 +1,7 @@
-import type { ChatToolBatchProgress } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  ChatToolBatchProgress,
+  ChatToolExchange,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { isDesktopChatStreamEvent } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
 import { describe, expect, it } from "vitest";
 import { jiraOperationNameKey } from "@oscharko-dev/keiko-connectors/jira-discovery";
@@ -45,6 +48,56 @@ function frames(states: readonly ChatMessage[]): readonly string[] {
     }
   return [...sent];
 }
+
+const input = {
+  requestId: `jhi_${"a".repeat(64)}`,
+  revision: "12345678-1234-4123-8123-123456789abc",
+  purpose: "login",
+  state: "awaiting-input",
+  expiresAt: 100000,
+  fields: ["password"],
+  optionalFields: [],
+} as const;
+
+function jiraMessage(humanInput?: ChatToolExchange["humanInput"]): ChatMessage {
+  const call = { id: "call-1", name: "jira_login", arguments: {} };
+  return {
+    ...message(undefined),
+    toolTranscript: {
+      schemaVersion: 1,
+      exchanges: [{ call, ...(humanInput === undefined ? {} : { humanInput }) }],
+    },
+  };
+}
+
+it("streams a requested Jira form, revisions and state changes once on the same call", () => {
+  const revised = { ...input, revision: "87654321-1234-4123-8123-123456789abc" };
+  const replaced = { ...revised, requestId: `jhi_${"b".repeat(64)}` };
+  const snapshots = [
+    jiraMessage(),
+    jiraMessage(input),
+    jiraMessage(input),
+    jiraMessage(revised),
+    jiraMessage(replaced),
+    jiraMessage({ ...replaced, state: "ready" }),
+  ];
+  const identities = frames(snapshots);
+  expect(identities).toHaveLength(5);
+  expect(identities.join(" ")).not.toContain("password");
+});
+
+it("admits only a closed Jira view for its own streamed operation", () => {
+  const [event] = toolTranscriptEvents(jiraMessage(input));
+  if (event?.event !== "tool-exchange") throw new Error("Missing tool exchange");
+  expect(isDesktopChatStreamEvent(event)).toBe(true);
+  for (const humanInput of [null, { ...input, extra: true }, { ...input, revision: "" }]) {
+    const exchange = { ...event.data.exchange, humanInput };
+    expect(isDesktopChatStreamEvent({ ...event, data: { ...event.data, exchange } })).toBe(false);
+  }
+  const call = { ...event.data.exchange.call, name: "jira_issue" };
+  const exchange = { ...event.data.exchange, call };
+  expect(isDesktopChatStreamEvent({ ...event, data: { ...event.data, exchange } })).toBe(false);
+});
 
 describe("tool-exchange frames of a running draft batch", () => {
   it("writes one frame per counted page, none for a repeated state, and one for the settled call", () => {

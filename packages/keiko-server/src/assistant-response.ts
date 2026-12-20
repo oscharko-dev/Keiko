@@ -1,4 +1,4 @@
-import { ProviderError } from "@oscharko-dev/keiko-model-gateway";
+import { ProviderError, type NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 
 const EMPTY_ASSISTANT_RESPONSE_STATUS = 200;
 const LEGACY_EMPTY_ASSISTANT_PLACEHOLDER = "The model returned an empty response.";
@@ -10,6 +10,14 @@ export function isLegacyEmptyAssistantPlaceholder(message: {
   return (
     message.role === "assistant" && message.content.trim() === LEGACY_EMPTY_ASSISTANT_PLACEHOLDER
   );
+}
+
+export function assertFinishedAssistantAnswer(
+  response: Pick<NormalizedResponse, "finishReason">,
+): void {
+  if (response.finishReason !== "stop") {
+    throw new ProviderError("The provider did not finish the chat answer.", 200);
+  }
 }
 
 export function assertUsableAssistantContent(content: string, modelId: string): void {

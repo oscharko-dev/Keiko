@@ -149,14 +149,20 @@ const COND_OR_DEV_PUSH = () =>
 // still there, `Coverage and SonarCloud` merges those blobs and the ten suites do not run again.
 const DEV_PUSH_WITHOUT_REUSABLE_COVERAGE =
   "(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')";
-const COND_OR_UNREUSED_DEV_PUSH = () =>
+const WITH_NEW_PACKAGES = "needs.verified-tree.outputs.coverage-complement != '[]'";
+const WITH_NEW_UI = "needs.verified-tree.outputs.coverage-pr-ui != 'true'";
+const WITH_SELECTED_UI = "needs.change-scope.outputs.test-ui != 'false'";
+const WITH_SELECTED_SCRIPTS = "needs.change-scope.outputs.test-packages == ''";
+const COND_OR_UNREUSED_DEV_PUSH = (scope = "") =>
   "${{ !cancelled() && " +
   LIVE_PR +
   " && (" +
   GUARD +
   " || " +
   DEV_PUSH_WITHOUT_REUSABLE_COVERAGE +
-  ") }}";
+  ")" +
+  (scope ? " && " + scope : "") +
+  " }}";
 
 /**
  * The EXACT condition each gated job must carry. A substring check would also accept a
@@ -167,9 +173,9 @@ const EXPECTED_CONDITIONS = Object.freeze({
   "semantic-duplication": COND(),
   "core-quality": COND(),
   "sonar-rules-engine": COND(),
-  "coverage-packages": COND_OR_UNREUSED_DEV_PUSH(),
-  "coverage-ui": COND_OR_UNREUSED_DEV_PUSH(),
-  "coverage-scripts": COND_OR_UNREUSED_DEV_PUSH(),
+  "coverage-packages": COND_OR_UNREUSED_DEV_PUSH(WITH_NEW_PACKAGES),
+  "coverage-ui": COND_OR_UNREUSED_DEV_PUSH(`${WITH_SELECTED_UI} && ${WITH_NEW_UI}`),
+  "coverage-scripts": COND_OR_UNREUSED_DEV_PUSH(WITH_SELECTED_SCRIPTS),
   "coverage-sonar": COND_OR_DEV_PUSH(),
   "build-scan-sbom-smoke": COND(EDITOR_CLAUSE),
   "cross-platform-smoke": COND(DOC_ONLY_CLAUSE),
@@ -466,7 +472,7 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
       (step) => step.name === "Run complete test shard for editor fast-path PRs",
     );
     expect(coverage.run).toBe(
-      "npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions",
+      "npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs",
     );
     expect(coverage.if).toBe(
       "${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}",
@@ -492,17 +498,53 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
     ]);
   });
 
-  it("partitions the identical actual root and coverage inventories exactly once", () => {
+  it("covers exactly the same package and integration files with a scoped PR and its complement", () => {
+    const code = `
+      import { readdirSync } from "node:fs";
+      import { createVitest } from "vitest/node";
+      const chosen = ["keiko-cli", "keiko-editor", "keiko-server", "keiko-ui"];
+      const complement = readdirSync("packages").filter((name) => !chosen.includes(name));
+      const inventories = [];
+      for (const [packages, remainder] of [["", ""], [JSON.stringify(chosen), ""], ["", JSON.stringify(complement)]]) {
+        process.env.KEIKO_CI_TEST_PACKAGES = packages;
+        process.env.KEIKO_CI_COMPLEMENT_PACKAGES = remainder;
+        const ctx = await createVitest("test", { watch: false, run: true, config: "vitest.coverage.packages.config.ts" });
+        try {
+          inventories.push((await ctx.globTestSpecifications()).map(({ moduleId }) => moduleId));
+        } finally { await ctx.close(); }
+      }
+      process.stdout.write(JSON.stringify(inventories));
+    `;
+    const [full, selected, remainder] = JSON.parse(
+      execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: 10_000,
+      }),
+    );
+    expect(selected.length).toBeGreaterThan(0);
+    expect(remainder.length).toBeGreaterThan(0);
+    const combined = [...selected, ...remainder];
+    expect(new Set(combined).size).toBe(combined.length);
+    expect(combined.toSorted()).toEqual(full.toSorted());
+  });
+
+  it("partitions the actual root inventory across package and script coverage exactly once", () => {
     const code = `
       import { createVitest, parseCLI } from "vitest/node";
       const inventories = [];
-      for (const config of ["vitest.config.ts", "vitest.coverage.packages.config.ts"]) {
+      for (const [config, shardCount] of [
+        ["vitest.config.ts", ${jobs["coverage-packages"].strategy.matrix.shard.length}],
+        ["vitest.coverage.packages.config.ts", ${jobs["coverage-packages"].strategy.matrix.shard.length}],
+        ["vitest.coverage.scripts.config.ts", ${jobs["coverage-scripts"].strategy.matrix.shard.length}],
+      ]) {
         const ctx = await createVitest("test", { watch: false, run: true, config });
         try {
           const specs = await ctx.globTestSpecifications();
           const Sequencer = ctx.config.sequence.sequencer;
           const shards = [];
-          const matrix = ${JSON.stringify(jobs["coverage-packages"].strategy.matrix.shard)};
+          const matrix = Array.from({ length: shardCount }, (_, index) => index + 1);
           for (const index of matrix) {
             const cli = parseCLI("vitest run --shard=" + index + "/" + matrix.length);
             if (cli.options.shard !== index + "/" + matrix.length) throw new Error("Shard forwarding failed");
@@ -526,8 +568,11 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
         stdio: ["ignore", "pipe", "pipe"],
       }),
     );
-    expect(inventories).toHaveLength(2);
-    expect(inventories[0].full.toSorted()).toEqual(inventories[1].full.toSorted());
+    expect(inventories).toHaveLength(3);
+    const [root, packages, scripts] = inventories;
+    const combined = [...packages.full, ...scripts.full];
+    expect(new Set(combined).size).toBe(combined.length);
+    expect(root.full.toSorted()).toEqual(combined.toSorted());
     for (const proof of inventories) {
       const selected = proof.shards.flat();
       expect(proof.full.length).toBeGreaterThan(0);
@@ -761,8 +806,11 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
   const REUSED =
     "github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true'";
   const steps = jobs["coverage-sonar"].steps;
-  const downloads = steps.filter((step) =>
-    String(step.uses ?? "").startsWith("actions/download-artifact@"),
+  const downloads = steps.filter(
+    (step) =>
+      String(step.uses ?? "").startsWith("actions/download-artifact@") &&
+      step.with?.pattern !== "ci-test-failures-*" &&
+      step.with?.path !== ".vitest-reports-pr",
   );
 
   it("publishes coverage-reusable from the verified-tree job, resolved only on a proven dev push", () => {
@@ -784,16 +832,37 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     expect(fromRun).toHaveLength(3);
     expect(local).toHaveLength(3);
     for (const step of fromRun) {
-      expect(step.if).toBe("${{ " + REUSED + " }}");
+      const condition =
+        step.with.name === "coverage-report-ui"
+          ? "${{ (" + REUSED + ") || needs.verified-tree.outputs.coverage-pr-ui == 'true' }}"
+          : "${{ " + REUSED + " }}";
+      expect(step.if).toBe(condition);
       expect(step.with["run-id"]).toBe("${{ needs.verified-tree.outputs.evidence-run-id }}");
       expect(step.with.repository).toBe("${{ github.repository }}");
     }
-    for (const step of local)
-      expect(step.if).toBe("${{ " + EDITOR_CLAUSE + " && !(" + REUSED + ") }}");
-    expect(jobs["coverage-sonar"].permissions).toEqual({ actions: "read", contents: "read" });
+    for (const [step, scope] of [
+      [local[0], " && " + WITH_NEW_PACKAGES],
+      [local[1], " && " + WITH_SELECTED_UI + " && " + WITH_NEW_UI],
+      [local[2], " && " + WITH_SELECTED_SCRIPTS],
+    ]) {
+      expect(step.if).toBe("${{ " + EDITOR_CLAUSE + " && !(" + REUSED + ")" + scope + " }}");
+    }
+    expect(jobs["coverage-sonar"].permissions).toEqual({
+      actions: "read",
+      contents: "read",
+      "pull-requests": "read",
+    });
   });
 
-  it("accepts skipped suites only under the reuse claim, and then nothing but skipped", () => {
+  it("records fresh green controls only after measuring the whole suite in this run", () => {
+    const receipt = steps.find((step) => step.name === "Record a complete green full-test control");
+    expect(receipt.if).toContain("needs.verified-tree.outputs.coverage-pr-packages != 'true'");
+    for (const suite of ["packages", "ui", "scripts"]) {
+      expect(receipt.if).toContain(`needs.coverage-${suite}.result == 'success'`);
+    }
+  });
+
+  it("accepts skips only for an explicitly omitted suite or proven reuse", () => {
     const gate = steps.find(
       (step) => step.name === "Require every coverage suite to have executed",
     );
@@ -831,6 +900,27 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
       UI_RESULT: "success",
     };
     expect(run(executed)).toBe(0);
+    expect(
+      run({
+        ...executed,
+        TEST_PACKAGE_COMPLEMENT: '["keiko-cli"]',
+        TEST_PR_UI: "true",
+        UI_RESULT: "skipped",
+      }),
+    ).toBe(0);
+    expect(run({ ...executed, TEST_PACKAGE_COMPLEMENT: "[]", PACKAGES_RESULT: "skipped" })).toBe(0);
+
+    const scoped = {
+      ...executed,
+      TEST_PACKAGES: '["keiko-editor"]',
+      TEST_UI: "false",
+      SCRIPTS_RESULT: "skipped",
+      UI_RESULT: "skipped",
+    };
+    expect(run(scoped)).toBe(0);
+    expect(run({ ...scoped, PACKAGES_RESULT: "skipped" })).toBe(1);
+    expect(run({ ...scoped, TEST_UI: "true" })).toBe(1);
+    expect(run({ ...scoped, UI_RESULT: "failure" })).toBe(1);
     for (const result of ["skipped", "failure", "cancelled"]) {
       expect(run({ ...executed, SCRIPTS_RESULT: result }), result).toBe(1);
     }

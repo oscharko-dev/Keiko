@@ -74,7 +74,7 @@ function artifact(treeSha, runId = RUN_ID, baseSha = BASE) {
 function stubGitHub({
   runs = [{ id: RUN_ID, conclusion: "success" }],
   jobs = EVERY_REUSED_JOB,
-  artifacts = [artifact(TREE)],
+  artifacts = [artifact(TREE), { name: "ci-test-plan-full", workflow_run: { id: RUN_ID } }],
 } = {}) {
   const calls = [];
   globalThis.fetch = vi.fn(async (url) => {
@@ -199,6 +199,7 @@ describe("resolveEvidence for a pull-request edit", () => {
     process.env.KEIKO_HEAD_SHA = "a".repeat(40);
     process.env.KEIKO_TOKEN = TOKEN;
     process.env.KEIKO_CANDIDATE_TREE_SHA = TREE;
+    process.env.KEIKO_TEST_SCOPE = "full";
   });
 
   afterEach(() => {
@@ -216,6 +217,23 @@ describe("resolveEvidence for a pull-request edit", () => {
       headSha: HEAD,
       treeSha: TREE,
     });
+  });
+
+  it("reuses scope-matched evidence but refuses it after the full-run switch", async () => {
+    useEvent(editEvent());
+    const scope = "1".repeat(64);
+    process.env.KEIKO_TEST_SCOPE = scope;
+    process.env.KEIKO_TEST_UI = "false";
+    stubGitHub({
+      artifacts: [artifact(TREE), { name: `ci-test-plan-${scope}`, workflow_run: { id: RUN_ID } }],
+      jobs: EVERY_REUSED_JOB.filter(
+        ({ name }) =>
+          !name.startsWith("Coverage shard (scripts ") && name !== "Coverage suite (keiko-ui)",
+      ),
+    });
+    expect((await resolveEvidence()).verified).toBe(true);
+    process.env.KEIKO_TEST_SCOPE = "full";
+    expect((await resolveEvidence()).verified).toBe(false);
   });
 
   it("looks up only successful pull-request runs of the edited head", async () => {

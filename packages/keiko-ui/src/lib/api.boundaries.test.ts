@@ -21,6 +21,7 @@ import {
   patchChatMessage,
   projectResponseWarningMessage,
   runGatewayReadiness,
+  regenerateDesktopChat,
   sendDesktopChat,
   sendDesktopChatStream,
   setupGateway,
@@ -88,6 +89,82 @@ describe("API BFF boundary helpers", () => {
     vi.unstubAllGlobals();
   });
 
+  it("loads both history tabs across all project pages with a stable boundary", async () => {
+    const rows = Array.from({ length: 202 }, (_, index) => ({
+      ...(okBody().chat as object),
+      id: `chat&${String(index)}`,
+      title: `Topic ${String(index)}`,
+      updatedAt: 1,
+      ...(index === 201 ? { status: "closed" } : {}),
+    }));
+    const fetchMock = vi.fn<typeof fetch>((input) => {
+      const params = new URL(String(input), "https://example.invalid").searchParams;
+      expect(params.get("history")).toBe("1");
+      expect(params.get("limit")).toBe("100");
+      const offset = rows.length - Number(params.get("cursor") ?? rows.length + 1) + 1;
+      const nextCursor = offset + 100 < rows.length ? String(rows.length - offset - 99) : undefined;
+      return Promise.resolve(jsonResponse({ chats: rows.slice(offset, offset + 100), nextCursor }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await fetchChats("/repo");
+    expect(result.chats).toHaveLength(202);
+    expect(result.chats.slice(-2)).toEqual(rows.slice(-2));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("advances through a repeated timestamp group when a later boundary was deleted", async () => {
+    const rows = Array.from({ length: 202 }, (_, i) => ({
+      ...(okBody().chat as object),
+      id: String(i),
+      updatedAt: 1,
+    }));
+    const request = vi.fn<typeof fetch>((input) => {
+      const params = new URL(String(input), "https://example.invalid").searchParams;
+      expect(params.get("history")).toBe("1");
+      const cursor = params.get("cursor");
+      if (cursor === "3") rows.splice(199, 1);
+      const available = rows.filter(({ id }) => 202 - Number(id) < Number(cursor ?? "203"));
+      const nextCursor =
+        available.length > 100 ? String(202 - Number(available[99]?.id)) : undefined;
+      return Promise.resolve(jsonResponse({ chats: available.slice(0, 100), nextCursor }));
+    });
+    vi.stubGlobal("fetch", request);
+    const result = await fetchChats("/repo");
+    expect(result.chats.slice(-2).map((row) => row.id)).toEqual(["200", "201"]);
+  });
+
+  it("keeps a chat touched during the history walk and orders equal times stably", async () => {
+    const row = okBody().chat as object;
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          chats: [
+            { ...row, id: "first", updatedAt: 10 },
+            { ...row, id: "second", updatedAt: 10 },
+          ],
+          nextCursor: "5",
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ chats: [{ ...row, id: "touched", updatedAt: 20 }] }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchChats("/repo");
+    expect(result.chats.map(({ id }) => id)).toEqual(["touched", "first", "second"]);
+    expect(request.mock.calls[1]?.[0]).toBe(
+      "/api/chats?projectPath=%2Frepo&history=1&limit=100&cursor=5",
+    );
+  });
+
+  it.each(["5", "6", "0", "invalid"])("rejects a stalled or invalid cursor %s", async (cursor) => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ chats: [], nextCursor: "5" }))
+      .mockResolvedValueOnce(jsonResponse({ chats: [], nextCursor: cursor }));
+    vi.stubGlobal("fetch", request);
+    await expect(fetchChats("/repo")).rejects.toThrow(/cursor/iu);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("selects a chat by encoded identity without requesting a larger list page", async () => {
     const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse({ chats: [] })));
     vi.stubGlobal("fetch", fetchMock);
@@ -95,6 +172,18 @@ describe("API BFF boundary helpers", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "/api/chats?projectPath=%2Fworkspace%2Fwith%20space&id=chat%26one",
     );
+  });
+
+  it("scopes the browser model to the current send or regeneration", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse(okBody())));
+    vi.stubGlobal("fetch", fetchMock);
+    const input = { chatId: "chat-1", projectPath: "/repo", modelId: "model-a" };
+    await sendDesktopChat({ ...input, content: "question" });
+    await regenerateDesktopChat({ ...input, assistantMessageId: "reply" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.headers).toMatchObject({ "x-keiko-chat-model-scope": "turn" });
+    }
   });
 
   it("keeps a caller-supplied voice turn correlation on both chat transports", async () => {
@@ -415,6 +504,7 @@ describe("API BFF boundary helpers", () => {
         method: "POST",
         headers: expect.objectContaining({
           Accept: "text/event-stream",
+          "x-keiko-chat-model-scope": "turn",
           "X-Keiko-CSRF": "1",
         }),
       }),

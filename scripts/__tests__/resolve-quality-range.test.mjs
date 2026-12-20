@@ -57,15 +57,16 @@ describe("immutable quality range resolution", () => {
     },
   );
 
-  it("uses the selected head parent for a manual run without an event base", () => {
+  it.each(["workflow_dispatch", "schedule"])("uses the selected tip parent for %s", (eventName) => {
     const git = vi.fn((args) => {
       if (args[0] === "rev-parse") return BASE;
       if (args[0] === "merge-base" && args[1] !== "--is-ancestor") return BASE;
       return "";
     });
-    expect(
-      resolveQualityRange({ base: undefined, eventName: "workflow_dispatch", head: HEAD }, git),
-    ).toEqual({ base: BASE, head: HEAD });
+    expect(resolveQualityRange({ base: undefined, eventName, head: HEAD }, git)).toEqual({
+      base: BASE,
+      head: HEAD,
+    });
     expect(git).toHaveBeenCalledWith(["rev-parse", "--verify", `${HEAD}^`]);
   });
 

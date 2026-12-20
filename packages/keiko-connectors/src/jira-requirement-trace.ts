@@ -5,9 +5,11 @@
 // offers, and says exactly what it applied: a label the screen cannot take or a description it
 // cannot write is reported as dropped, never counted as traced.
 
-import type {
-  JiraFieldMetadata,
-  JiraMutationAttempt,
+import {
+  JIRA_REQUIREMENT_TRACE_FOOTER_START,
+  JIRA_REQUIREMENT_TRACE_FOOTER_END,
+  type JiraFieldMetadata,
+  type JiraMutationAttempt,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
@@ -75,6 +77,28 @@ function ownedFooterBlock(
   if (starts.length !== 1 || ends.length !== 1 || start === undefined || end === undefined)
     return undefined;
   return end > start + trace.footerStart.length ? [start, end + trace.footerEnd.length] : undefined;
+}
+
+/** Replay the writer's replacement on the submitted text. Everything outside the one
+ * owned block must match, including any text after it. Plain descriptions compare exactly. */
+export function matchesTracedDescription(stored: string, submitted: string): boolean {
+  if (stored === submitted) return true;
+  const markers = {
+    footerStart: JIRA_REQUIREMENT_TRACE_FOOTER_START,
+    footerEnd: JIRA_REQUIREMENT_TRACE_FOOTER_END,
+  };
+  const block = ownedFooterBlock(stored, markers);
+  if (block === undefined) {
+    // When the submitted markers are ambiguous the writer can only append.
+    // The full submitted prefix fixes the boundary of the one added block.
+    if (ownedFooterBlock(submitted, markers) !== undefined) return false;
+    const appended = stored.slice(submitted.trimEnd().length + 2);
+    const suffix = ownedFooterBlock(appended, markers);
+    if (suffix?.[0] !== 0 || suffix[1] !== appended.length) return false;
+    return descriptionWithFooter(submitted, { ...markers, footer: appended }) === stored;
+  }
+  const footer = stored.slice(block[0], block[1]);
+  return descriptionWithFooter(submitted, { ...markers, footer }) === stored;
 }
 
 function appendFooter(text: string, footer: string): string {

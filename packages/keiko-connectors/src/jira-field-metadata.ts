@@ -19,7 +19,7 @@ import { composePlainTextToAdf } from "./plain-text-to-adf.js";
 
 export const JIRA_METADATA_MAX_FIELDS = 500;
 export const JIRA_METADATA_MAX_UPDATES = 50;
-const MAX_VALUES = 100;
+export const JIRA_METADATA_MAX_VALUES = 100;
 const FIELD_ID = new RegExp(JIRA_FIELD_ID_PATTERN, "u");
 const FORBIDDEN = new Set(["constructor", "prototype", "__proto__"]);
 const CUSTOM_PREFIX = "com.atlassian.jira.plugin.system.customfieldtypes:";
@@ -247,6 +247,7 @@ function metadataField(value: unknown): JiraFieldMetadata | undefined {
     return undefined;
   return metadataFieldDetails(raw.fieldId, raw.name, raw.required, raw);
 }
+export const EPIC_LINK_FIELD_TYPE = "com.pyxis.greenhopper.jira:gh-epic-link";
 function metadataFieldDetails(
   id: string,
   name: string,
@@ -269,6 +270,7 @@ function metadataFieldDetails(
     hasDefaultValue: raw.hasDefaultValue === true,
     ...definition,
     ...(schemaType === undefined ? {} : { schemaType }),
+    ...(schema.custom === EPIC_LINK_FIELD_TYPE ? { epicLink: true as const } : {}),
     richText:
       id === "description" || id === "environment" || schema.custom === `${CUSTOM_PREFIX}textarea`,
     operations: supportedOperations(id, definition.kind, operations),
@@ -550,7 +552,10 @@ function opaqueShape(value: unknown, depth: number): boolean {
   if (scalar !== undefined) return scalar;
   if (depth >= OPAQUE_MAX_DEPTH) return false;
   if (Array.isArray(value))
-    return value.length <= MAX_VALUES && value.every((item) => opaqueShape(item, depth + 1));
+    return (
+      value.length <= JIRA_METADATA_MAX_VALUES &&
+      value.every((item) => opaqueShape(item, depth + 1))
+    );
   const raw = asRecord(value);
   if (raw === undefined || Object.keys(raw).length > 50) return false;
   return Object.entries(raw).every(
@@ -586,7 +591,11 @@ function arrayValue(
   deployment: AtlassianConnectorDeployment,
 ): ValueResult {
   const input = asArray(value);
-  if (input === undefined || input.length > MAX_VALUES || (field.required && input.length === 0))
+  if (
+    input === undefined ||
+    input.length > JIRA_METADATA_MAX_VALUES ||
+    (field.required && input.length === 0)
+  )
     return INVALID;
   const result: unknown[] = [];
   for (const entry of input) {

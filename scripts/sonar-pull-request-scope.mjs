@@ -25,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { coverageSelection, selectLcovReports } from "./lib/ci-test-selection.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   readPathListProperty,
@@ -130,11 +131,20 @@ function changedPaths({ base, execute, head, root }) {
   );
 }
 
-function writeFilteredLcovReports({ makeDirectory, properties, read, root, sources, write }) {
+function writeFilteredLcovReports({
+  makeDirectory,
+  properties,
+  read,
+  root,
+  selection,
+  sources,
+  write,
+}) {
   const analysed = new Set(sources);
   const reports = [];
   makeDirectory(resolve(root, LCOV_SCOPE_DIRECTORY), { recursive: true });
-  for (const [index, reportPath] of readLcovReportPaths(properties).entries()) {
+  const reportPaths = selectLcovReports(readLcovReportPaths(properties), selection);
+  for (const [index, reportPath] of reportPaths.entries()) {
     const { text } = filterLcovReport(read(resolve(root, reportPath), "utf8"), analysed);
     if (text.length === 0) continue;
     const target = `${LCOV_SCOPE_DIRECTORY}/lcov-${String(index)}.info`;
@@ -182,6 +192,7 @@ function resolveScopeInput(input) {
     directory: input.directory,
     head: input.head,
     root: input.root ?? process.cwd(),
+    selection: input.selection ?? null,
   };
 }
 
@@ -246,6 +257,7 @@ export async function executePullRequestScopeCli(input = {}) {
       head: optionValue(argv, "--head"),
       credentialExpected: env.SONAR_TOKEN_EXPECTED !== "false",
       tokenAvailable: env.SONAR_TOKEN_AVAILABLE === "true",
+      selection: coverageSelection(env.KEIKO_CI_TEST_PACKAGES ?? ""),
     });
   } catch (error) {
     (input.error ?? console.error)(

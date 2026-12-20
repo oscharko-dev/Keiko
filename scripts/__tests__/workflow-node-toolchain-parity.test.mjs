@@ -1,4 +1,14 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
@@ -188,6 +198,38 @@ describe("workflow Node toolchain parity rejects", () => {
 });
 
 describe("workflow Node toolchain parity", () => {
+  it("selects the exact base runtime even when the candidate advances the baseline", () => {
+    const { steps } = parse(readFileSync(join(WORKFLOW_DIR, "ci.yml"), "utf8")).jobs[
+      "change-scope"
+    ];
+    const { setupNode, gates } = classify(steps);
+    const setup = setupNode[0];
+    expect(steps[setup].with["node-version"]).toBe("${{ steps.base-runtime.outputs.node }}");
+    const pin = steps[setup - 1];
+    expect(pin.id).toBe("base-runtime");
+    expect(steps[setup - 2].with.ref).toContain("github.event.pull_request.base.sha");
+    expect(gates).toEqual([setup + 1]);
+    const cwd = mkdtempSync(join(tmpdir(), "keiko-selector-runtime-"));
+    try {
+      mkdirSync(join(cwd, "scripts"));
+      const gate = readFileSync(join(repoRoot, "scripts", GATE_SCRIPT), "utf8");
+      for (const version of [EXPECTED_NODE_BASELINE, "26.0.0"]) {
+        writeFileSync(
+          join(cwd, "scripts", GATE_SCRIPT),
+          gate.replaceAll(EXPECTED_NODE_BASELINE, version),
+        );
+        execFileSync("bash", ["-euc", pin.run], {
+          cwd,
+          env: { ...process.env, GITHUB_OUTPUT: "output" },
+        });
+        expect(readFileSync(join(cwd, "output"), "utf8").trim()).toBe(`node=${version}`);
+        rmSync(join(cwd, "output"));
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("finds the Node setup steps at all, so a parsing regression cannot pass this file vacuously", () => {
     // Without this, a YAML shape change that made `stepGroups` return nothing would turn every
     // assertion below into a loop over an empty array and report success.
@@ -231,8 +273,9 @@ describe("workflow Node toolchain parity", () => {
     // #4851 retires the three Linux portable release jobs and adds the release-inputs job.
     // The whole-project dev SonarCloud analysis, moved out of CI's coverage-sonar job (#4812,
     // sonar-dev-analysis.yml), adds one.
+    // The test selector on the base checkout in change-scope (#4900) adds one.
     // The Windows governed-checks lane without a container runtime (#4878) adds one.
-    expect(withSetupNode).toHaveLength(59);
+    expect(withSetupNode).toHaveLength(60);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {
@@ -240,7 +283,10 @@ describe("workflow Node toolchain parity", () => {
       for (const index of classify(group.steps).setupNode) {
         const step = group.steps[index];
         expect(
-          String(step.with?.["node-version"]) === EXPECTED_NODE_BASELINE,
+          step.with?.["node-version"] ===
+            (group.label === ".github/workflows/ci.yml:change-scope"
+              ? "${{ steps.base-runtime.outputs.node }}"
+              : EXPECTED_NODE_BASELINE),
           `${group.label} step ${index}`,
         ).toBe(true);
       }
