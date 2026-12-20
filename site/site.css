@@ -613,9 +613,6 @@ figcaption {
 .ok {
   color: var(--feedback-success);
 }
-.sources .c-pill {
-  white-space: normal;
-}
 .decision .file {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -1108,6 +1105,7 @@ mark {
   color: var(--accent-text);
 }
 .sources .c-pill {
+  white-space: normal;
   font-size: 0.8rem;
 }
 .chat-title,
@@ -1121,7 +1119,8 @@ mark {
   border-radius: 0.3rem;
 }
 .workspace .source {
-  text-transform: uppercase;
+  flex-wrap: wrap;
+  color: var(--fg-muted);
   letter-spacing: 0.035em;
 }
 .workspace .source-file {
@@ -1178,11 +1177,6 @@ code {
 }
 .workspace .question {
   background: var(--card-2);
-}
-.workspace .source {
-  flex-wrap: wrap;
-  text-transform: none;
-  color: var(--fg-muted);
 }
 .workspace .source strong {
   font-weight: inherit;

@@ -67,10 +67,18 @@ async function copyAsset(root: string, output: string, name: string): Promise<vo
   await copyFile(await regular(root, name), join(output, name), constants.COPYFILE_EXCL);
 }
 
+// A failed copy must settle alongside its siblings before the caller removes
+// the incomplete directory. Preserve the original file error for the author.
+async function writeGroup(names: string[], write: (name: string) => Promise<void>): Promise<void> {
+  const results = await Promise.allSettled(names.map(write));
+  const failed = results.find((item) => item.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 export async function publishPages(root: string, directory: string): Promise<void> {
   const { posts, media } = await readPublication(root);
   const pages = filenames(["index", "docs", "blog", ...posts], /^[a-z0-9-]+$/u);
-  for (const slug of pages) {
+  await writeGroup(pages, async (slug) => {
     const name = slug + ".html";
     const html = await readFile(await regular(root, name), "utf8");
     await writeFile(
@@ -78,12 +86,12 @@ export async function publishPages(root: string, directory: string): Promise<voi
       html.replaceAll("../design-system/", "./design-system/"),
       { flag: "wx" },
     );
-  }
+  });
   if (!media.length) return;
   const source = await localFolder(root, "media");
   const target = join(directory, "media");
   await mkdir(target);
-  for (const name of media) await copyAsset(source, target, name);
+  await writeGroup(media, (name) => copyAsset(source, target, name));
 }
 
 async function publishAssets(root: string, directory: string): Promise<void> {
@@ -92,12 +100,12 @@ async function publishAssets(root: string, directory: string): Promise<void> {
   const artwork = await localFolder(source, "assets");
   await localFolder(artwork, "fonts");
   await mkdir(join(target, "assets", "fonts"), { recursive: true });
-  for (const name of assets) await copyAsset(source, target, name);
-  for (const name of ["site.css", "library.css"]) await copyAsset(root, directory, name);
-  for (const script of ["demos", "theme", "guide"]) {
+  await writeGroup(assets, (name) => copyAsset(source, target, name));
+  await writeGroup(["site.css", "library.css"], (name) => copyAsset(root, directory, name));
+  await writeGroup(["demos", "theme", "guide"], async (script) => {
     const input = await readFile(await regular(root, script + ".ts"), "utf8");
     await writeFile(join(directory, script + ".js"), stripTypeScriptTypes(input), { flag: "wx" });
-  }
+  });
 }
 
 export async function exportSite(directory: string): Promise<void> {
