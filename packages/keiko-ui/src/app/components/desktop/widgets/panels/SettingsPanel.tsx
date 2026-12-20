@@ -112,6 +112,7 @@ import {
 } from "../../workspace-appearance";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
+import { helpTarget } from "../../help/helpTarget";
 import editorStyles from "./EditorSettingsPanel.module.css";
 
 // The gateway setup dialog is reached only by an explicit gesture (`setupOpen`), exactly like the
@@ -2209,6 +2210,7 @@ export function SettingsPanel({
             // toggle-button pattern, same as the density buttons in
             // RelationshipListPanel (state was previously CSS-only via data-on).
             aria-pressed={tab === id}
+            {...(id === "models" ? helpTarget("settings.tabs.models") : {})}
             // GEN-UI-A11Y-010: onClick alone drives the tab switch — the extra
             // onPointerDown duplicated the state update (double setTab) without
             // adding keyboard reach, so it is removed.

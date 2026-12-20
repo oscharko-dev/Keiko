@@ -106,7 +106,11 @@ describe("WindowFrame help button", () => {
     fireEvent.click(await screen.findByRole("button", { name: helpLabel("localKnowledge") }));
     // The guide opens once the lazy help module is in, outside the first page load.
     await vi.waitFor(() => {
-      expect(add).toHaveBeenCalledWith("help", { topic: "localKnowledge" });
+      // The guide learns which window asked, so it points at that window's controls (#4710).
+      expect(add).toHaveBeenCalledWith("help", {
+        topic: "localKnowledge",
+        sourceWindowId: "localKnowledge-1",
+      });
     });
   });
 
@@ -119,8 +123,14 @@ describe("WindowFrame help button", () => {
     fireEvent(inner, f1);
     expect(f1.defaultPrevented).toBe(true);
     await vi.waitFor(() => {
-      expect(add).toHaveBeenCalledWith("help", { topic: "files" });
+      expect(add).toHaveBeenCalledWith("help", { topic: "files", sourceWindowId: "files-1" });
     });
+  });
+
+  it.each(windowTypes)("tells a guide which kind of window the %s frame is", (type) => {
+    const section = renderFrame(type);
+    expect(section.dataset.windowType).toBe(type);
+    expect(section.dataset.windowId).toBe(`${type}-1`);
   });
 
   it("keeps the Help window in front when F1 follows a click into a text field", async () => {
@@ -149,7 +159,7 @@ describe("WindowFrame help button", () => {
       vi.runAllTimers();
       vi.useRealTimers();
       await vi.waitFor(() => {
-        expect(add).toHaveBeenCalledWith("help", { topic: "files" });
+        expect(add).toHaveBeenCalledWith("help", { topic: "files", sourceWindowId: "files-1" });
       });
       expect(activateWindow).not.toHaveBeenCalled();
     } finally {

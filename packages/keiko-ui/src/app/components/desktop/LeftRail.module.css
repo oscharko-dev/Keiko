@@ -79,3 +79,16 @@
     box-shadow: inset 0 0 0 2px MarkText;
   }
 }
+
+/* A rail button a guide step points at (#4710); the same ring a pointed control in a window gets
+   (help/WindowFrameHelp.module.css). The ring sits inside the button: the rail clips what leaves it. */
+.cmpHelpTarget[data-help-pointing] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .cmpHelpTarget[data-help-pointing] {
+    outline-color: Highlight;
+  }
+}

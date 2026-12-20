@@ -79,6 +79,7 @@ import { WORKSPACE_FILE_MUTATED_EVENT, workspaceFileMutationDetail } from "./wor
 import selectableTextStyles from "./shared/selectableText.module.css";
 import presentationStyles from "./FilesPresentation.module.css";
 import { ProjectTreeRoot } from "./ProjectTreeRoot";
+import { helpTarget } from "../../help/helpTarget";
 import { FilesAppDataNotice } from "../../AppDataNotice";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -2624,6 +2625,7 @@ export function FilesWidget({
           onClick={() => startNewEntry("new-file", currentDirectoryPath)}
           title={t("filesWidget.newFile")}
           aria-label={t("filesWidget.newFile")}
+          {...helpTarget("filesWidget.newFile")}
         >
           <FileGlyphIcon size={13} />
         </button>
@@ -2634,6 +2636,7 @@ export function FilesWidget({
           onClick={() => startNewEntry("new-folder", currentDirectoryPath)}
           title={t("filesWidget.newFolder")}
           aria-label={t("filesWidget.newFolder")}
+          {...helpTarget("filesWidget.newFolder")}
         >
           <FolderIcon size={13} />
         </button>
@@ -2871,6 +2874,7 @@ export function FilesWidget({
         onClick={refreshCurrentDirectory}
         title={t("filesWidget.refresh")}
         aria-label={t("filesWidget.refresh")}
+        {...helpTarget("filesWidget.refresh")}
       >
         <ResetIcon size={13} />
       </button>

@@ -270,6 +270,7 @@ import type {
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
+import { helpTarget } from "./help/helpTarget";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -823,6 +824,7 @@ function MessageRegenerateButton({
           className="ai-stop"
           aria-label={regenerating ? t("chat.regenerate.cancel") : t("chat.regenerate.action")}
           aria-busy={regenerating ? "true" : undefined}
+          {...helpTarget("chat.regenerate.action")}
           onClick={handleClick}
         >
           {regenerating ? t("chat.regenerate.cancelShort") : t("chat.regenerate.short")}
@@ -2496,6 +2498,7 @@ function ComposerContextControls({
       <div
         className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
         data-tip={controlsNarrow ? compactModelTip : undefined}
+        {...helpTarget("chat.model.change")}
       >
         <KeikoSelect
           triggerClassName={MODEL_CHIP_SELECT_CLASS}
@@ -2762,6 +2765,7 @@ function ComposerStopButton({
       className={styles.cmpStop}
       aria-label={t("chat.send.cancel")}
       data-tip={t("chat.send.cancel")}
+      {...helpTarget("chat.send.cancel")}
       onClick={(event) => cancelComposerSend(event, cancelSend)}
     >
       <StopIcon size={14} />
@@ -4299,6 +4303,7 @@ function ComposerCoreImpl({
       data-voice-aura={voiceAuraDataAttributes.dataVoiceAura}
       data-voice-aura-state={voiceAuraDataAttributes.dataVoiceAuraState}
       data-voice-aura-intensity={voiceAuraDataAttributes.dataVoiceAuraIntensity}
+      {...helpTarget("chat.composer.placeholder")}
     >
       <div
         ref={normalLayerRef}
@@ -5028,6 +5033,7 @@ function LocalKnowledgeScopeControl({
     <div
       className={`scope-grounding ${scopeNoticeStyles.cmpGrounding}`}
       data-connected={connected ? "true" : "false"}
+      {...helpTarget("chat.grounding.label")}
     >
       <span className="scope-grounding-label mono">{terminology.label}</span>
       <GroundingModeSelect

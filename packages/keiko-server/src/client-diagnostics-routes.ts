@@ -92,6 +92,8 @@ import {
   CLIENT_CHAT_HISTORY_DELETION_ACTIONS,
   CLIENT_BROWSER_APPROVAL_OUTCOMES,
   CLIENT_WINDOW_HELP_ACTIONS,
+  CLIENT_WINDOW_HELP_POINT_MODES,
+  CLIENT_WINDOW_HELP_POINT_OUTCOMES,
   CLIENT_WINDOW_HELP_READ_MODES,
   CLIENT_WINDOW_HELP_TOPICS,
   CLIENT_WINDOW_HELP_TRIGGERS,
@@ -756,6 +758,19 @@ const CLIENT_STAGE_FIELDS = {
   },
   helpStepCount: { type: "integer", dataClass: "count", required: false },
   helpStepsReached: { type: "integer", dataClass: "count", required: false },
+  helpPointMode: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_POINT_MODES,
+  },
+  helpStep: { type: "integer", dataClass: "count", required: false },
+  helpPointOutcome: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_POINT_OUTCOMES,
+  },
 } as const;
 
 const CLIENT_STAGE_STARTED_OPERATION = defineActivityLogOperation({
@@ -2918,11 +2933,33 @@ function windowHelpReadingActivityFields(
   };
 }
 
+function windowHelpPointingActivityFields(
+  pointing: ClientWindowHelpEvidence["pointing"],
+): Pick<
+  ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
+  "helpPointMode" | "helpStep" | "helpPointOutcome"
+> {
+  if (pointing === undefined) return {};
+  return {
+    helpPointMode: pointing.mode,
+    helpStep: pointing.step,
+    ...(pointing.outcome === undefined ? {} : { helpPointOutcome: pointing.outcome }),
+  };
+}
+
 function windowHelpActivityFields(
   evidence: ClientWindowHelpEvidence | undefined,
 ): Pick<
   ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
-  "helpAction" | "helpTopic" | "helpTrigger" | "helpReadMode" | "helpStepCount" | "helpStepsReached"
+  | "helpAction"
+  | "helpTopic"
+  | "helpTrigger"
+  | "helpReadMode"
+  | "helpStepCount"
+  | "helpStepsReached"
+  | "helpPointMode"
+  | "helpStep"
+  | "helpPointOutcome"
 > {
   if (evidence === undefined) return {};
   return {
@@ -2930,6 +2967,7 @@ function windowHelpActivityFields(
     helpTopic: evidence.topic,
     ...(evidence.trigger === undefined ? {} : { helpTrigger: evidence.trigger }),
     ...windowHelpReadingActivityFields(evidence.reading),
+    ...windowHelpPointingActivityFields(evidence.pointing),
   };
 }
 

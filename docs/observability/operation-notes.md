@@ -2523,6 +2523,18 @@ including pauses. A `read` carries no `helpTrigger` and no `navigationOutcome`. 
 again is a new session with its own correlation id. A started line without its settled line means the
 page itself went away while Keiko was reading.
 
+Pointing at the real controls a guide step names (#4710) is one more pair on the same stage with
+`helpAction` `point`: `client.stage.started` when the step's controls are marked, while Keiko reads
+or answers from the step (`helpPointMode` `reading`) or because the person asked to be shown it
+(`selected`). Both lines carry `helpTopic` and `helpStep`, the step's number in its guide. The
+settled line follows once the workspace has had a moment to settle, or when pointing ends before
+that, and adds `helpPointOutcome`: `shown` (at least one control is marked and in view), `covered`
+(marked, but something lies over every one), `not-visible` (the window is open but shows none of
+them, for example behind another tab) or `no-window` (no window that carries them is open). Its
+`durationMs` is the time until then. A control that appears later is marked without a second pair. A
+`point` carries no `helpTrigger`, no `navigationOutcome` and no reading fields, and no control name,
+label or window id enters these lines. Pointing only marks: it opens, clicks and focuses nothing.
+
 The orb reads aloud when the gateway offers speech output with a mapped voice (#4655); otherwise, and
 after a voice failed, it shows the steps as text. The speech requests and their failures are the chat's
 own read-aloud lines. A spoken question is the chat's batch dialogue: its `voice.dialogue.stage` lines

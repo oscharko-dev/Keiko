@@ -1951,6 +1951,12 @@ describe("FilesWidget", () => {
     }
     render(<Host />);
     expect(screen.getByRole("group", { name: "Folder root" })).toBeInTheDocument();
+    // The guide points at the folder bar's button by this id (#4710).
+    expect(
+      screen
+        .getByRole("group", { name: "Folder root" })
+        .querySelector('[data-help-target="filesWidget.rootBar.open"]'),
+    ).toHaveAccessibleName("Open");
     expect(screen.queryByRole("form", { name: "Folder root" })).toBeNull();
     await userEvent.click(await screen.findByRole("treeitem", { name: /^src$/i }));
     await screen.findByText("a.ts");
@@ -2012,6 +2018,15 @@ describe("FilesWidget", () => {
     await screen.findByText("Empty folder.");
     await userEvent.click(project);
     expect(screen.queryByText("Empty folder.")).toBeNull();
+    // The guide points at these controls by these ids (#4710).
+    for (const [target, name] of [
+      ["filesWidget.newFolder", "New folder"],
+      ["filesWidget.newFile", "New file"],
+      ["filesWidget.refresh", "Refresh folder"],
+    ] as const)
+      expect(document.querySelector(`[data-help-target="${target}"]`), target).toHaveAccessibleName(
+        name,
+      );
     await userEvent.click(screen.getByRole("button", { name: "New folder" }));
     expect(project).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("textbox", { name: "New folder name" })).toBeVisible();

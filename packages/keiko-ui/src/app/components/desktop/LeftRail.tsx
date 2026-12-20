@@ -9,6 +9,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import styles from "./LeftRail.module.css";
 import { Icons, type IconName } from "./Icons";
+import { helpTarget } from "./help/helpTarget";
 import type { Theme } from "./hooks/useTheme";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -71,12 +72,13 @@ function RailButton({
   return (
     <button
       type="button"
-      className="rail-btn"
+      className={`rail-btn ${styles.cmpHelpTarget}`}
       data-active={active ? "true" : "false"}
       data-side="left"
       aria-label={label}
       aria-pressed={active}
       data-tip={label}
+      {...(tool.id === "codingHistory" ? helpTarget("rail.codingHistory") : {})}
       onClick={onClick}
     >
       <Icon size={19} />
@@ -285,12 +287,13 @@ function LeftRailImpl({
       </button>
       <button
         type="button"
-        className="rail-btn"
+        className={`rail-btn ${styles.cmpHelpTarget}`}
         data-side="left"
         data-active={openTools.has("settings") ? "true" : "false"}
         aria-label={t("rail.settings")}
         aria-pressed={openTools.has("settings")}
         data-tip={t("rail.settings")}
+        {...helpTarget("rail.settings")}
         onClick={() => onTool("settings")}
       >
         <SettingsIcon size={19} />

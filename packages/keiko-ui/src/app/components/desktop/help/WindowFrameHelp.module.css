@@ -13,3 +13,34 @@
   opacity: 0;
   pointer-events: none;
 }
+
+/* A control a guide step points at (#4710): the guide sets the attribute on the real control while
+   Keiko reads the step or the person asks to be shown it. The ring is drawn outside the control and
+   changes nothing about its size or place. */
+.cmpWithHelp [data-help-pointing] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  animation: cmpHelpPointing 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes cmpHelpPointing {
+  from {
+    outline-offset: 2px;
+  }
+
+  to {
+    outline-offset: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpWithHelp [data-help-pointing] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cmpWithHelp [data-help-pointing] {
+    outline-color: Highlight;
+  }
+}

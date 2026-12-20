@@ -404,7 +404,12 @@ describe("workspace-persistence", () => {
 
   it("retains only a known Help window topic", () => {
     const [kept] = sanitizePersistedWindows([
-      win({ id: "help", type: "help", cfg: { topic: "localKnowledge", extra: "x" } }),
+      win({
+        id: "help",
+        type: "help",
+        // The window a guide was asked from is this session's: its id means nothing after a reload.
+        cfg: { topic: "localKnowledge", extra: "x", sourceWindowId: "localKnowledge-1" },
+      }),
     ]);
     expect(kept?.cfg).toEqual({ topic: "localKnowledge" });
     for (const topic of ["terminal", "help", "", "../chat", 1, true, { topic: "chat" }]) {

@@ -84,6 +84,7 @@ import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import styles from "./CodingWorkbenchWindow.module.css";
 import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
+import { helpTarget } from "../../help/helpTarget";
 import { useConnectorWindows } from "../../connector-windows-context";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
@@ -1067,7 +1068,10 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
   const naming = modelChipNaming(input, t);
   return (
-    <div className={`cmp-model mono ${composerParts.cmpModelChip ?? ""}`}>
+    <div
+      className={`cmp-model mono ${composerParts.cmpModelChip ?? ""}`}
+      {...helpTarget("codingWorkbench.composer.model.label")}
+    >
       <KeikoSelect
         triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
@@ -1176,6 +1180,7 @@ function AuthorityControl({ input, t }: ControlProps): ReactNode {
   return (
     <div
       className={`cmp-model ${styles.authorityControl}`}
+      {...helpTarget("codingWorkbench.composer.authority.label")}
       {...(confirmed && input.autonomyMode === "autonomous-delivery"
         ? { "data-full-access": "true" }
         : {})}
@@ -1380,6 +1385,7 @@ function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
       data-tip={label}
       aria-label={label}
       aria-disabled={controller.submitBlocked}
+      {...helpTarget("codingWorkbench.task.start")}
       aria-describedby={
         controller.submitFeedback === null ? undefined : controller.submitFeedbackId
       }

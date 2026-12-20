@@ -27,7 +27,9 @@ function reportHelpStage(
 
 /**
  * Opens the Help window on the guide for `topic`, or focuses (and restores) the one already open for
- * it: there is one Help window per topic.
+ * it: there is one Help window per topic. `sourceWindowId` names the window the person asked from,
+ * so the guide points at the controls of that window (#4710); a guide opened again from another
+ * window of its kind follows to that one.
  *
  * Records a body-free started/settled stage pair with the closed topic and trigger, never a text.
  */
@@ -35,11 +37,12 @@ export function openWindowHelp(
   api: Pick<WorkspaceApi, "add">,
   topic: HelpTopic,
   trigger: WindowHelpTrigger,
+  sourceWindowId?: string,
 ): string | null {
   const correlationId = newClientCorrelationId();
   const windowHelp: ClientWindowHelpEvidence = { action: "open", topic, trigger };
   reportHelpStage(correlationId, windowHelp);
-  const id = api.add("help", { topic });
+  const id = api.add("help", sourceWindowId === undefined ? { topic } : { topic, sourceWindowId });
   reportHelpStage(correlationId, windowHelp, id === null ? "unavailable" : "applied");
   return id;
 }

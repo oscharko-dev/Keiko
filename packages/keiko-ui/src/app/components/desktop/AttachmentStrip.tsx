@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icons } from "./Icons";
+import { helpTarget } from "./help/helpTarget";
 import { NATIVE_LIST_KEEP_PADDING_STYLE } from "./native-element-styles";
 import { formatBytes } from "@/lib/format";
 
@@ -323,6 +324,7 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
         className="cmp-icon cmp-tip-start"
         aria-label={t("attachment.attachFile")}
         data-tip={t("attachment.attachFile")}
+        {...helpTarget("attachment.attachFile")}
         onClick={handleClick}
       >
         <PlusIcon size={16} />

@@ -377,6 +377,15 @@ describe("Coding Workbench composer", () => {
 
     expect(screen.queryByRole("combobox", { name: "Model source" })).toBeNull();
 
+    // The guide points at the model picker and the rights picker by these ids (#4710).
+    expect(
+      screen
+        .getByRole("combobox", { name: "Coding model: gpt-5.4" })
+        .closest('[data-help-target="codingWorkbench.composer.model.label"]'),
+    ).not.toBeNull();
+    expect(
+      document.querySelector('[data-help-target="codingWorkbench.composer.authority.label"]'),
+    ).not.toBeNull();
     await user.click(screen.getByRole("combobox", { name: "Coding model: gpt-5.4" }));
     await user.click(screen.getByRole("option", { name: "gpt-5.5" }));
     await user.click(screen.getByRole("combobox", { name: "Run authority" }));

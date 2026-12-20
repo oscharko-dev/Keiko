@@ -8819,7 +8819,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["open", "close", "read"],
+        values: ["open", "close", "read", "point"],
       },
       helpTopic: {
         type: "string",
@@ -8862,6 +8862,23 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      helpPointMode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["reading", "selected"],
+      },
+      helpStep: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      helpPointOutcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["shown", "covered", "not-visible", "no-window"],
       },
       browserOutcome: {
         type: "string",
@@ -9086,7 +9103,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["open", "close", "read"],
+        values: ["open", "close", "read", "point"],
       },
       helpTopic: {
         type: "string",
@@ -9129,6 +9146,23 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      helpPointMode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["reading", "selected"],
+      },
+      helpStep: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      helpPointOutcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["shown", "covered", "not-visible", "no-window"],
       },
     },
     causal: "correlation",

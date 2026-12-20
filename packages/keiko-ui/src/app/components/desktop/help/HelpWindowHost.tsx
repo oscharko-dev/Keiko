@@ -16,6 +16,7 @@ export function HelpWindowHost({
   return (
     <HelpWindow
       topic={cfg.topic}
+      sourceWindowId={typeof cfg.sourceWindowId === "string" ? cfg.sourceWindowId : null}
       onTopicChange={(topic) => {
         // One Help window per topic: a guide links to another topic's window. A window restored
         // without a known topic shows the chooser and becomes the chosen guide itself.

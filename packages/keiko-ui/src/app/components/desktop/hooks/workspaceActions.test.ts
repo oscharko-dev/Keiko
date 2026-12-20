@@ -1920,6 +1920,81 @@ describe("makeMutations.add — one Help window per topic (#4649)", () => {
     expect(reopened?.z).toBeGreaterThan(other?.z ?? Infinity);
     expect(reopened?.cfg["topic"]).toBe("chat");
   });
+
+  // The open guide points at the controls of the window it was last asked from (#4710).
+  it("follows to the window the guide is asked from again", () => {
+    const h = harness();
+    const guide = h.add("help", { topic: "chat", sourceWindowId: "chat-1" });
+    expect(h.add("help", { topic: "chat", sourceWindowId: "chat-2" })).toBe(guide);
+    expect(h.guides()).toHaveLength(1);
+    expect(h.guides()[0]?.cfg).toEqual({ topic: "chat", sourceWindowId: "chat-2" });
+    // Asked from a link in another guide, it keeps the window it knew.
+    expect(h.add("help", { topic: "chat" })).toBe(guide);
+    expect(h.guides()[0]?.cfg).toEqual({ topic: "chat", sourceWindowId: "chat-2" });
+  });
+
+  // A guide that covers the window it explains hides the controls it points at (#4710).
+  describe("opens beside the window it was asked from", () => {
+    const HELP = WIN_TYPES.help;
+
+    function guideFor(source: Partial<AppWindow>): {
+      readonly guide: AppWindow | undefined;
+      readonly fallback: AppWindow | undefined;
+    } {
+      const h = harness();
+      const files = h.add("files");
+      if (files === null) throw new Error("no source window");
+      h.update(files, { y: 80, h: 500, ...source });
+      h.add("help", { topic: "files", sourceWindowId: files });
+      // The place a guide gets when it was not asked from a window: the ordinary cascade.
+      const plain = harness();
+      plain.add("files");
+      plain.add("help", { topic: "files" });
+      return { guide: h.guides()[0], fallback: plain.guides()[0] };
+    }
+
+    it("to its right when the view has room there", () => {
+      const { guide } = guideFor({ x: 100, w: 600 });
+      expect(guide).toMatchObject({ x: 716, y: 80, w: HELP.w, h: HELP.h });
+    });
+
+    it("to its left when only that side has room", () => {
+      const { guide } = guideFor({ x: 900, w: 600 });
+      expect(guide).toMatchObject({ x: 900 - 16 - HELP.w, y: 80 });
+    });
+
+    it("stays inside the view when the source sits low", () => {
+      const { guide } = guideFor({ x: 100, w: 600, y: 700, h: 280 });
+      expect(guide).toMatchObject({ x: 716, y: 1000 - HELP.h - 16 });
+    });
+
+    it.each([
+      ["right edge when there is more room on the right", { x: 100, w: 1100 }, 1600 - HELP.w - 16],
+      ["left edge when there is more room on the left", { x: 300, w: 1100 }, 16],
+    ] as const)("leans to the view's %s", (_case, source, x) => {
+      // Neither side holds the whole guide: it covers as little of the source as it can.
+      expect(guideFor(source).guide).toMatchObject({ x, y: 80 });
+    });
+
+    it.each([
+      ["the source is minimized", { x: 100, w: 600, minimized: true }],
+      ["the source fills the workspace", { x: 100, w: 600, max: true }],
+    ] as const)("takes the ordinary place when %s", (_case, source) => {
+      const { guide, fallback } = guideFor(source);
+      expect(fallback).toBeDefined();
+      expect({ x: guide?.x, y: guide?.y }).toEqual({ x: fallback?.x, y: fallback?.y });
+    });
+
+    it("takes the ordinary place when the window it names is not open", () => {
+      const h = harness();
+      h.add("files");
+      h.add("help", { topic: "files", sourceWindowId: "files-gone" });
+      const plain = harness();
+      plain.add("files");
+      plain.add("help", { topic: "files" });
+      expect(h.guides()[0]).toMatchObject({ x: plain.guides()[0]?.x, y: plain.guides()[0]?.y });
+    });
+  });
 });
 
 describe("makeMutations.add — QI run-card dedup (#270)", () => {

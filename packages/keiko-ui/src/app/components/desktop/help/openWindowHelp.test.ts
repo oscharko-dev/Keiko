@@ -51,6 +51,18 @@ describe("openWindowHelp", () => {
     },
   );
 
+  it("hands the guide the window it was asked from, and logs nothing about it", () => {
+    const add = vi.fn(() => "help-1");
+    openWindowHelp({ add }, "chat", "f1", "chat-7");
+    expect(add).toHaveBeenCalledWith("help", { topic: "chat", sourceWindowId: "chat-7" });
+    expect(JSON.stringify(report.mock.calls)).not.toContain("chat-7");
+    expect(report.mock.calls[1]?.[1]?.stageReport?.windowHelp).toEqual({
+      action: "open",
+      topic: "chat",
+      trigger: "f1",
+    });
+  });
+
   it("settles as unavailable when the workspace cannot open a window", () => {
     const add = vi.fn(() => null);
     expect(openWindowHelp({ add }, "chat", "click")).toBeNull();

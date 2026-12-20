@@ -39,6 +39,8 @@ import {
   CLIENT_STAGE_DURATION_MS_MAX,
   CLIENT_STAGE_IDS,
   CLIENT_WINDOW_HELP_TOPICS,
+  CLIENT_WINDOW_HELP_POINT_MODES,
+  CLIENT_WINDOW_HELP_POINT_OUTCOMES,
   CLIENT_WINDOW_HELP_READ_MODES,
   CLIENT_WINDOW_HELP_STEPS_MAX,
   CLIENT_WINDOW_HELP_TRIGGERS,
@@ -874,6 +876,58 @@ describe("isClientStageIngestRequest", () => {
     { action: "open", topic: "chat", trigger: "click", reading: { mode: "text", stepCount: 5 } },
     { action: "close", topic: "chat", reading: { mode: "text", stepCount: 5 } },
   ])("refuses read evidence outside the closed shape (%j)", (windowHelp) => {
+    expect(
+      isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
+    ).toBe(false);
+  });
+
+  it.each(CLIENT_WINDOW_HELP_POINT_MODES)(
+    "accepts pointing at a step in %s mode, and its outcome once it settles (#4710)",
+    (mode) => {
+      const point = (base: Record<string, unknown>, pointing: unknown): boolean =>
+        isClientStageIngestRequest({
+          ...base,
+          stage: "window help",
+          windowHelp: { action: "point", topic: "chat", pointing },
+        });
+      expect(point(startedRequest(), { mode, step: 1 })).toBe(true);
+      for (const outcome of CLIENT_WINDOW_HELP_POINT_OUTCOMES)
+        expect(point(settledRequest(), { mode, step: 6, outcome })).toBe(true);
+
+      // The outcome belongs to the settled phase alone.
+      expect(point(startedRequest(), { mode, step: 1, outcome: "shown" })).toBe(false);
+      expect(point(settledRequest(), { mode, step: 1 })).toBe(false);
+      expect(point(settledRequest(), { mode, step: 1, outcome: "clicked" })).toBe(false);
+    },
+  );
+
+  it.each([
+    { action: "point", topic: "chat" },
+    { action: "point", topic: "chat", pointing: "selected" },
+    { action: "point", topic: "chat", pointing: { mode: "hover", step: 1 } },
+    { action: "point", topic: "chat", pointing: { mode: "selected", step: 0 } },
+    { action: "point", topic: "chat", pointing: { mode: "selected", step: 1.5 } },
+    {
+      action: "point",
+      topic: "chat",
+      pointing: { mode: "selected", step: CLIENT_WINDOW_HELP_STEPS_MAX + 1 },
+    },
+    {
+      action: "point",
+      topic: "chat",
+      pointing: { mode: "selected", step: 1, control: "Private control name" },
+    },
+    { action: "point", topic: "chat", trigger: "click", pointing: { mode: "selected", step: 1 } },
+    {
+      action: "point",
+      topic: "chat",
+      pointing: { mode: "selected", step: 1 },
+      reading: { mode: "text", stepCount: 5 },
+    },
+    { action: "open", topic: "chat", trigger: "click", pointing: { mode: "selected", step: 1 } },
+    { action: "read", topic: "chat", reading: { mode: "text", stepCount: 5 }, pointing: {} },
+    { action: "close", topic: "chat", pointing: { mode: "selected", step: 1 } },
+  ])("refuses pointing evidence outside the closed shape (%j)", (windowHelp) => {
     expect(
       isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
     ).toBe(false);

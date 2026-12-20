@@ -9943,9 +9943,27 @@
               "required": false
             },
             {
+              "name": "helpPointMode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpPointOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "helpReadMode",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpStep",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -10087,9 +10105,27 @@
               "required": false
             },
             {
+              "name": "helpPointMode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpPointOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "helpReadMode",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpStep",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

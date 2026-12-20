@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { Icons } from "../../Icons";
 import type { FilesNavigation } from "./useFilesNavigation";
+import { helpTarget } from "../../help/helpTarget";
 import styles from "./FilesRootBar.module.css";
 
 const BackIcon = Icons.back;
@@ -119,6 +120,7 @@ function RootPath({ opening, draft, editable, onDraftChange }: RootPathProps): R
           disabled={opening}
           className="files-root-open"
           title={t("filesWidget.rootBar.openFolderTitle")}
+          {...helpTarget("filesWidget.rootBar.open")}
         >
           {t(opening ? "editor.empty.opening" : "filesWidget.rootBar.open")}
         </button>

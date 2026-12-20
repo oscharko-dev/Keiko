@@ -900,11 +900,13 @@ function raiseWindowForInteraction(api: WorkspaceApi, id: string): void {
 // earlier click into this window must not put the window back over the guide it just opened.
 function openHelpForInteraction(
   api: WorkspaceApi,
-  topic: HelpTopic,
+  request: { readonly topic: HelpTopic; readonly windowId: string },
   trigger: WindowHelpTrigger,
 ): void {
   noteWindowInteraction();
-  void loadHelpModule().then((help) => help?.openWindowHelp(api, topic, trigger));
+  void loadHelpModule().then((help) =>
+    help?.openWindowHelp(api, request.topic, trigger, request.windowId),
+  );
 }
 
 // Only a window showing its content offers its guide; a compact or "too small" body does not.
@@ -916,12 +918,13 @@ function frameHelpTopic(bodyMode: BodySelection["mode"], type: WindowType): Help
 function handleHelpKey(
   e: ReactKeyboardEvent<HTMLElement>,
   api: WorkspaceApi,
-  topic: HelpTopic | null,
+  help: { readonly topic: HelpTopic | null; readonly windowId: string },
 ): boolean {
+  const { topic, windowId } = help;
   if (e.key !== "F1" || topic === null) return false;
   e.preventDefault();
   e.stopPropagation();
-  openHelpForInteraction(api, topic, "f1");
+  openHelpForInteraction(api, { topic, windowId }, "f1");
   return true;
 }
 
@@ -933,10 +936,12 @@ function windowFrameClassName(helpTopic: HelpTopic | null): string {
 function FrameHelpButton({
   api,
   topic,
+  windowId,
   windowTitle,
 }: {
   readonly api: WorkspaceApi;
   readonly topic: HelpTopic | null;
+  readonly windowId: string;
   readonly windowTitle: string;
 }): ReactNode {
   if (topic === null) return null;
@@ -945,7 +950,7 @@ function FrameHelpButton({
       topic={topic}
       windowTitle={windowTitle}
       onOpen={(chosen) => {
-        openHelpForInteraction(api, chosen, "click");
+        openHelpForInteraction(api, { topic: chosen, windowId }, "click");
       }}
     />
   );
@@ -1500,7 +1505,7 @@ function WindowFrameImpl({
   const helpTopic = frameHelpTopic(bodyMode, win.type);
   const onSectionKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLElement>): void => {
-      if (handleHelpKey(e, api, helpTopic)) return;
+      if (handleHelpKey(e, api, { topic: helpTopic, windowId: win.id })) return;
       if (e.target !== e.currentTarget) return;
       if (e.key === " " || e.code === "Space") {
         e.preventDefault();
@@ -1592,6 +1597,8 @@ function WindowFrameImpl({
       data-selected={booleanDataAttribute(selected)}
       data-dragging={booleanDataAttribute(draggingWindow)}
       data-window-id={win.id}
+      // The kind of window, so a guide finds the window whose controls it points at (#4710).
+      data-window-type={win.type}
       hidden={win.minimized === true}
       style={sectionStyle}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- window regions are keyboard-reachable so Space can toggle multi-selection without a drag gesture
@@ -1773,7 +1780,7 @@ function WindowFrameImpl({
           </WindowContentZoomProvider>
         </div>
       </div>
-      <FrameHelpButton api={api} topic={helpTopic} windowTitle={windowTitle} />
+      <FrameHelpButton api={api} topic={helpTopic} windowId={win.id} windowTitle={windowTitle} />
       {resizeHandlesAllowed(win.max, layoutLocked)
         ? HANDLES.map((d: Handle) => (
             // GEN-UI-INTERACTION-007 — the resize handles are pointer-only affordances;
