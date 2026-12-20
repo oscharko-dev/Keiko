@@ -86,7 +86,8 @@ describe("caller-owned physical observations survive construction", () => {
     "retains the actual contained HTTP exchange when constructor refuses: %s",
     async (refuse) => {
       const failure = new Error("synthetic-session-refusal"),
-        physical = [];
+        physical = [],
+        request = vi.fn().mockResolvedValue({ status: 200 });
       ports.session.mockImplementation(async (_url, env) => {
         const config = JSON.parse(readFileSync(env.KEIKO_CONFIG_FILE, "utf8"));
         proxyUrl = `${config.providers[0].baseUrl}/chat/completions`;
@@ -97,7 +98,7 @@ describe("caller-owned physical observations survive construction", () => {
         expect(response.status).toBe(200);
         await response.text();
         if (refuse) throw failure;
-        return { request: vi.fn() };
+        return { request };
       });
       const [result] = await Promise.allSettled([
         startRuntime(directory, { physicalRecorder: physical }),
@@ -109,6 +110,12 @@ describe("caller-owned physical observations survive construction", () => {
         expect(result.status).toBe("fulfilled");
         runtime = result.value;
         expect(runtime.physical).toBe(physical);
+        expect(request).toHaveBeenCalledWith(
+          "POST",
+          "/api/gateway/readiness",
+          { modelId: runtime.model },
+          { timeoutMs: 600000 },
+        );
       }
       expect(physical).toHaveLength(1);
       expect(physical[0]).toMatchObject({
@@ -120,6 +127,18 @@ describe("caller-owned physical observations survive construction", () => {
       expect(physical[0].requestDigest).toMatch(/^[a-f0-9]{64}$/u);
     },
   );
+
+  it("closes the runtime when the chat model cannot be activated", async () => {
+    ports.session.mockImplementation(async (_url, env) => {
+      const config = JSON.parse(readFileSync(env.KEIKO_CONFIG_FILE, "utf8"));
+      proxyUrl = `${config.providers[0].baseUrl}/chat/completions`;
+      return { request: vi.fn().mockResolvedValue({ status: 503 }) };
+    });
+    await expect(startRuntime(directory, { physicalRecorder: [] })).rejects.toThrow(
+      "model-activation-failed-503",
+    );
+    await expect(globalThis.fetch(proxyUrl)).rejects.toThrow();
+  });
 
   it("rejects a malformed recorder before setup or a child can begin", async () => {
     await expect(startRuntime(directory, { physicalRecorder: {} })).rejects.toThrow(
