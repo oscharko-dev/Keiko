@@ -370,7 +370,6 @@
         "changesPath",
         "changesRevision",
         "changesSpacer",
-        "composerConfiguration",
         "composerContext",
         "composerDock",
         "contextBar",

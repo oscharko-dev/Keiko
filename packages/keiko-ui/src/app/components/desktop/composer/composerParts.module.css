@@ -8,21 +8,22 @@
   max-inline-size: 100%;
 }
 
-/* Both composers start from one visible line and grow with their content. */
-:global(.cmp-box:not(.cmp-box-voice-dialog)):has(> .cmpComposerInputStack) {
-  gap: var(--space-1);
-  padding-block: 6px;
+/* Matches the compact spacing of the Chat composer. */
+.cmpComposerCompactBox.cmpComposerCompactBox {
+  gap: var(--space-2);
+  padding: var(--space-3);
 }
 
 .cmpComposerFooter {
-  padding-block-start: 2px;
+  padding-block-start: var(--space-1);
 }
 
+/* Both composers start from one visible line and grow with their content. */
 .cmpComposerInputStack {
   --composer-input-min-height: calc(1lh + var(--space-2));
 }
 
-.cmpComposerInputStack :global(.cmp-input) {
+.cmpComposerTextarea {
   min-block-size: var(--composer-input-min-height, calc(1lh + var(--space-2)));
 }
 

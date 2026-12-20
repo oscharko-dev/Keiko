@@ -1,6 +1,5 @@
 :global(.window):has(.shell) {
   background: var(--surface-primary);
-  container-type: size;
 }
 
 /* The Workbench scrolls inside its session stream; the window body only frames it. `clip`, unlike
@@ -423,7 +422,9 @@
   min-width: 0;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) fit-content(max(3.75rem, calc(100% - 75cqh)));
+  /* The compact dock gives the transcript the remaining height. If the composer wraps or
+     readiness expands, the dock has room to show its controls and scrolls long notices. */
+  grid-template-rows: minmax(3rem, 1fr) fit-content(50%);
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
@@ -460,7 +461,7 @@
    dropping the 760 px column) and keeps row facts and chevrons next to what they describe instead
    of at the far edge of a wide window. `--workbench-column` is set on `.session`. */
 .sessionStream > * {
-  width: min(100%, var(--workbench-column, 64rem));
+  width: min(100%, var(--workbench-column, 70rem));
   flex: 0 0 auto;
 }
 
@@ -664,7 +665,7 @@ output.summary {
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   /* The stream's reading column, inside the stream's gutter (#4586). */
-  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 70rem));
   min-width: 0;
   min-height: 0;
   max-height: 100%;
@@ -1326,8 +1327,8 @@ output.summary {
   padding-block: var(--space-2);
 }
 
-.timelineBody[data-message-role="assistant"] :global(.sm-p) {
-  max-inline-size: 72ch;
+.timelineBody[data-message-role="assistant"] {
+  --workbench-answer-prose-width: 72ch;
 }
 
 .timelineBody[data-message-role="user"] {
@@ -1394,6 +1395,7 @@ output.summary {
 }
 
 .messageText :global(.sm-p) {
+  max-inline-size: var(--workbench-answer-prose-width, none);
   margin-block-end: var(--space-3);
 }
 

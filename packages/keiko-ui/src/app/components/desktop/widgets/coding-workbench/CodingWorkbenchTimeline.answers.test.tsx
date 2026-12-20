@@ -139,6 +139,10 @@ function copyButton(): HTMLElement {
   return screen.getByRole("button", { name: "Copy answer as Markdown" });
 }
 
+function foldedAnswerControl(): Promise<HTMLElement> {
+  return screen.findByRole("button", { name: /^Show all \(\d+ lines\)$/u });
+}
+
 // The copy's own status region, beside its button: the timeline has other status regions.
 function copyStatus(): HTMLElement {
   const status = document.querySelector<HTMLElement>(".chat-msg-copy-wrap output");
@@ -176,7 +180,9 @@ describe("CodingWorkbenchTimeline complete answers", () => {
   it("shows a 100+ KiB answer live, whole, unmarked, read page by page from where it ends", async () => {
     expect(LONG_ANSWER.length).toBeGreaterThan(100 * 1024);
     servePages(LONG_ANSWER);
-    const { container } = render(<LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} />);
+    const { container } = render(
+      <LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} generating />,
+    );
 
     await waitFor(() => {
       expect(answerText(container)).toContain("final-line-of-the-answer");
@@ -197,9 +203,21 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     const answer = LONG_ANSWER.slice(0, 2_000).concat("\nfinal-line-of-the-answer");
     servePages(answer);
     const { container } = render(<LiveTimeline feed={feedOf(namedMessage(answer, 600))} />);
+    const expand = await foldedAnswerControl();
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(answerText(container)).not.toContain("final-line-of-the-answer");
+    fireEvent.click(await screen.findByRole("button", { name: "Copy answer as Markdown" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(answer);
+    });
+    fireEvent.click(expand);
     await waitFor(() => {
       expect(answerText(container)).toContain("final-line-of-the-answer");
     });
+    expect(screen.getByRole("button", { name: "Show fewer lines" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(pageRequest).toHaveBeenCalled();
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -215,17 +233,19 @@ describe("CodingWorkbenchTimeline complete answers", () => {
   });
 
   it("reads on from where the held text ends while a streaming answer grows", async () => {
-    const first = LONG_ANSWER.slice(0, 40_000);
+    const prefix = LONG_ANSWER.slice(0, 40_000);
+    const first = `${prefix}\n\nfirst-stream-boundary\n\n`;
     servePages(first);
     const { container, rerender } = render(
-      <LiveTimeline feed={feedOf(namedMessage(first, 16_000))} />,
+      <LiveTimeline feed={feedOf(namedMessage(first, 16_000))} generating />,
     );
     await waitFor(() => {
-      expect(answerText(container)).toContain(first.slice(-20).trim());
+      expect(answerText(container)).toContain("first-stream-boundary");
     });
 
-    servePages(LONG_ANSWER);
-    rerender(<LiveTimeline feed={feedOf(namedMessage(LONG_ANSWER, 16_000))} />);
+    const complete = first + LONG_ANSWER.slice(prefix.length);
+    servePages(complete);
+    rerender(<LiveTimeline feed={feedOf(namedMessage(complete, 16_000))} generating />);
     await waitFor(() => {
       expect(answerText(container)).toContain("final-line-of-the-answer");
     });
@@ -254,6 +274,7 @@ describe("CodingWorkbenchTimeline complete answers", () => {
     servePages(kept, true);
     const { container } = render(<LiveTimeline feed={feedOf(namedMessage(kept, 16_000, true))} />);
 
+    fireEvent.click(await foldedAnswerControl());
     await waitFor(() => {
       expect(answerText(container)).toContain("kept-end");
     });
@@ -269,6 +290,7 @@ describe("CodingWorkbenchTimeline answer reading edge cases", () => {
     // The feed still names the answer as whole; only its pages already know the cut.
     const { container } = render(<LiveTimeline feed={feedOf(namedMessage(kept, 16_000))} />);
 
+    fireEvent.click(await foldedAnswerControl());
     await waitFor(() => {
       expect(answerText(container)).toContain("kept-end");
     });

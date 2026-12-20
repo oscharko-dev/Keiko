@@ -2020,9 +2020,8 @@ function AssistantAnswer({
   const deferredSource = useDeferredValue(shown.source);
   const fold = useAnswerFold(live ? deferredSource : shown.source, live);
   if (shown.state === "cut" && shown.source.trim() === "") return <MessageShedNote t={t} />;
-  // While the answer still streams, SafeMarkdown renders its code without highlighting or list
-  // evidence on every update; the finished answer renders in full as soon as it is finished — also
-  // while the run waits for the operator's decision.
+  // SafeMarkdown defers code highlighting and list evidence while the answer streams. Once the
+  // answer settles, those features are available and long answers can be expanded.
   return (
     <>
       <SafeMarkdownBoundary

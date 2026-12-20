@@ -2,7 +2,7 @@ import dynamic from "next/dynamic";
 import { clientOnlyComponent } from "@/lib/client-only-component";
 import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import { gitObjectId } from "./gitObjectId";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ComponentType, type ReactNode } from "react";
 import type { Chat } from "@/lib/types";
 import { registerWindowRender } from "../windows/WindowsRegistry";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
@@ -19,137 +19,101 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 
 const windowChunkFallback = createWindowChunkFallback("window chunk"); // i18n-exempt: diagnostic stage id, never rendered
-const BoundRootTarget = dynamic(
-  () => import("./BoundRootTarget").then((mod) => mod.BoundRootTarget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ChatWindowSessionHost = dynamic(
-  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.ChatWindowSessionHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ChatHistoryPanel = dynamic(
-  () => import("./panels/ChatHistoryPanel").then((mod) => mod.ChatHistoryPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const SearchPanel = dynamic(() => import("./panels/SearchPanel").then((mod) => mod.SearchPanel), {
-  ssr: false,
-  loading: windowChunkFallback,
+type WindowLoaders = Readonly<Record<string, () => Promise<object>>>;
+
+type WindowSources<Loaders extends WindowLoaders> = {
+  readonly [Name in keyof Loaders]: () => Promise<Record<Name, ComponentType<never>>>;
+};
+
+type LazyWindows<Loaders extends WindowLoaders> = {
+  readonly [Name in keyof Loaders]: Awaited<ReturnType<Loaders[Name]>> extends Record<
+    Name,
+    infer Window
+  >
+    ? Window
+    : never;
+};
+
+// Literal imports keep the individual windows in their own on-demand chunks.
+function windowChunks<const Loaders extends WindowLoaders>(
+  sources: Loaders & WindowSources<Loaders>,
+): LazyWindows<Loaders> {
+  const validatedSources: WindowSources<Loaders> = sources;
+  const names = Object.keys(sources) as (keyof Loaders)[];
+  const entries = names.map((name) => {
+    const component = dynamic<never>(
+      () => validatedSources[name]().then((module) => module[name]),
+      { ssr: false, loading: windowChunkFallback },
+    );
+    return [name, component] as const;
+  });
+  // Each loader is checked against its own key, which Object.fromEntries cannot express.
+  return Object.fromEntries(entries) as LazyWindows<Loaders>;
+}
+
+const {
+  BoundRootTarget,
+  ChatWindowSessionHost,
+  ChatHistoryPanel,
+  SearchPanel,
+  ProblemsPanel,
+  DebugPanelSessionHost,
+  PromptEnhancerPanel,
+  InspectorPanel,
+  TimelinePanel,
+  SettingsPanel,
+  UpdateWindow,
+  FilesWindowSessionHost,
+  CodingWorkbenchWindowHost: CodingWorkbenchWindow,
+  WorkspaceTrustPanel,
+  GitClientWindow,
+  GovernedPullRequestCard,
+  AgentRunWidget,
+  AtlassianConnectorsPanel,
+  ConnectorPickerWidget,
+  PdfCitationPreviewWindow,
+  FigmaSnapshotWindow,
+  FigmaJsonSourceWindow,
+  FigmaImageSourceWindow,
+  QiHubWindowHost,
+  QiRunWindowHost,
+  RelationshipsView,
+  MemoriaVivaWindow,
+  ConnectorGraph,
+} = windowChunks({
+  BoundRootTarget: () => import("./BoundRootTarget"),
+  ChatWindowSessionHost: () => import("./SelectionAwareWorkspaceHosts"),
+  ChatHistoryPanel: () => import("./panels/ChatHistoryPanel"),
+  SearchPanel: () => import("./panels/SearchPanel"),
+  ProblemsPanel: () => import("./panels/ProblemsPanel"),
+  DebugPanelSessionHost: () => import("./DebugPanelSessionHost"),
+  PromptEnhancerPanel: () => import("./panels/PromptEnhancerPanel"),
+  InspectorPanel: () => import("./panels/InspectorPanel"),
+  TimelinePanel: () => import("./panels/TimelinePanel"),
+  SettingsPanel: () => import("./panels/SettingsPanel"),
+  UpdateWindow: () => import("../update/UpdateWindow"),
+  FilesWindowSessionHost: () => import("./SelectionAwareWorkspaceHosts"),
+  CodingWorkbenchWindowHost: () => import("./coding-workbench/CodingWorkbenchWindowHost"),
+  WorkspaceTrustPanel: () => import("../workspace-trust/WorkspaceTrustPanel"),
+  GitClientWindow: () => import("./cards/git-client/GitClientWindow"),
+  GovernedPullRequestCard: () => import("./cards/GovernedPullRequestCard"),
+  AgentRunWidget: () => import("./cards/AgentRunWidget"),
+  AtlassianConnectorsPanel: () => import("./connectors/AtlassianConnectorsPanel"),
+  ConnectorPickerWidget: () => import("./cards/ConnectorPickerWidget"),
+  PdfCitationPreviewWindow: () => import("./cards/PdfCitationPreviewWindow"),
+  FigmaSnapshotWindow: () => import("./figma/FigmaSnapshotWindow"),
+  FigmaJsonSourceWindow: () => import("./figma/FigmaJsonSourceWindow"),
+  FigmaImageSourceWindow: () => import("./figma/FigmaImageSourceWindow"),
+  QiHubWindowHost: () => import("./quality-intelligence/QiHubWindowHost"),
+  QiRunWindowHost: () => import("./quality-intelligence/QiRunWindowHost"),
+  RelationshipsView: () => import("../../../relationships/RelationshipsView"),
+  MemoriaVivaWindow: () => import("../../../memoriaviva/components/MemoriaVivaWindow"),
+  ConnectorGraph: () => import("../../../local-knowledge/connector-graph"),
 });
-const ProblemsPanel = dynamic(
-  () => import("./panels/ProblemsPanel").then((mod) => mod.ProblemsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const DebugPanelSessionHost = dynamic(
-  () => import("./DebugPanelSessionHost").then((mod) => mod.DebugPanelSessionHost),
-  {
-    ssr: false,
-    loading: windowChunkFallback,
-  },
-);
-const PromptEnhancerPanel = dynamic(
-  () => import("./panels/PromptEnhancerPanel").then((mod) => mod.PromptEnhancerPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const InspectorPanel = dynamic(
-  () => import("./panels/InspectorPanel").then((mod) => mod.InspectorPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-type TimelinePanelModule = typeof import("./panels/TimelinePanel");
-const TimelinePanel = dynamic(
-  (): Promise<TimelinePanelModule["TimelinePanel"]> =>
-    import("./panels/TimelinePanel").then(
-      (mod): TimelinePanelModule["TimelinePanel"] => mod.TimelinePanel,
-    ),
-  {
-    ssr: false,
-    loading: windowChunkFallback,
-  },
-);
-const SettingsPanel = dynamic(
-  () => import("./panels/SettingsPanel").then((mod) => mod.SettingsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const UpdateWindow = dynamic(
-  () => import("../update/UpdateWindow").then((mod) => mod.UpdateWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FilesWindowSessionHost = dynamic(
-  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.FilesWindowSessionHost),
-  { ssr: false, loading: windowChunkFallback },
-);
+
 const CodingHistoryWindowHost = dynamic(
   () => import("./coding-workbench/CodingHistoryPanel").then((mod) => mod.CodingHistoryWindowHost),
   { ssr: false },
-);
-const CodingWorkbenchWindow = dynamic(
-  () =>
-    import("./coding-workbench/CodingWorkbenchWindowHost").then(
-      (mod) => mod.CodingWorkbenchWindowHost,
-    ),
-  { ssr: false, loading: windowChunkFallback },
-);
-const WorkspaceTrustPanel = dynamic(
-  () => import("../workspace-trust/WorkspaceTrustPanel").then((mod) => mod.WorkspaceTrustPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const GitClientWindow = dynamic(
-  () => import("./cards/git-client/GitClientWindow").then((mod) => mod.GitClientWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const GovernedPullRequestCard = dynamic(
-  () => import("./cards/GovernedPullRequestCard").then((mod) => mod.GovernedPullRequestCard),
-  { ssr: false, loading: windowChunkFallback },
-);
-const AgentRunWidget = dynamic(
-  () => import("./cards/AgentRunWidget").then((mod) => mod.AgentRunWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const AtlassianConnectorsPanel = dynamic(
-  () => import("./connectors/AtlassianConnectorsPanel").then((mod) => mod.AtlassianConnectorsPanel),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ConnectorPickerWidget = dynamic(
-  () => import("./cards/ConnectorPickerWidget").then((mod) => mod.ConnectorPickerWidget),
-  { ssr: false, loading: windowChunkFallback },
-);
-const PdfCitationPreviewWindow = dynamic(
-  () => import("./cards/PdfCitationPreviewWindow").then((mod) => mod.PdfCitationPreviewWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FigmaSnapshotWindow = dynamic(
-  () => import("./figma/FigmaSnapshotWindow").then((mod) => mod.FigmaSnapshotWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FigmaJsonSourceWindow = dynamic(
-  () => import("./figma/FigmaJsonSourceWindow").then((mod) => mod.FigmaJsonSourceWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const FigmaImageSourceWindow = dynamic(
-  () => import("./figma/FigmaImageSourceWindow").then((mod) => mod.FigmaImageSourceWindow),
-  { ssr: false, loading: windowChunkFallback },
-);
-const QiHubWindowHost = dynamic(
-  () => import("./quality-intelligence/QiHubWindowHost").then((mod) => mod.QiHubWindowHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const QiRunWindowHost = dynamic(
-  () => import("./quality-intelligence/QiRunWindowHost").then((mod) => mod.QiRunWindowHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const RelationshipsView = dynamic(
-  () => import("../../../relationships/RelationshipsView").then((mod) => mod.RelationshipsView),
-  { ssr: false, loading: windowChunkFallback },
-);
-const MemoriaVivaWindow = dynamic(
-  () =>
-    import("../../../memoriaviva/components/MemoriaVivaWindow").then(
-      (mod) => mod.MemoriaVivaWindow,
-    ),
-  { ssr: false, loading: windowChunkFallback },
-);
-const ConnectorGraph = dynamic(
-  () => import("../../../local-knowledge/connector-graph").then((mod) => mod.ConnectorGraph),
-  { ssr: false, loading: windowChunkFallback },
 );
 
 // The editor open path renders without Suspense so an opening file never waits out React's

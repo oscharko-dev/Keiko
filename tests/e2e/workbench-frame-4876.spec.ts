@@ -16,7 +16,9 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   page,
 }) => {
   await registerCheckout(page);
-  await page.addInitScript(() => localStorage.setItem("keiko.locale", "en"));
+  await page.addInitScript(() => {
+    localStorage.setItem("keiko.locale", "en");
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
 
@@ -39,6 +41,11 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(form.getByRole("combobox", { name: "Work in" })).toContainText("Local");
   await expect(repo).toBeInViewport({ ratio: 1 });
   await expect(window.getByText(/The selected checkout could not be opened/u)).toHaveCount(0);
+  await repo.click();
+  const repositories = page.getByRole("listbox", { name: "Choose coding repository" });
+  await expect(repositories.getByRole("option", { name: "Workbench frame fixture" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(repositories).toBeHidden();
 
   await window.getByRole("button", { name: "Changes", exact: true }).click();
   await expect(window.getByText("Start a run to inspect its workspace changes.")).toBeVisible();
