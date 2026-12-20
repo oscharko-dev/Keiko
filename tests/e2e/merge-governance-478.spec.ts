@@ -1,13 +1,13 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
+import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
 // Issue #478 (Epic #470) — browser evidence that the governed merge command center cannot bypass the
 // readiness/approval gates (AC1/AC2/AC4/AC5). This drives the REAL packaged CLI UI (page.goto("/")) and
-// the REAL window registry: the governedMerge window is seeded into the app's own keiko.workspace.v4
-// persistence key, so the app renders GovernedMergeCard exactly as a launcher would. The two governed
-// merge routes are intercepted with deterministic governed JSON (no real gh/GitHub) so the assertion is
+// the REAL window registry. The Git window loads its registered checkout and opens Merge from its toolbar.
+// The merge routes are intercepted with deterministic governed JSON (no real gh/GitHub) so the assertion is
 // stable; the integration/contract suites already prove the routes enforce policy. The browser proof here
 // is narrower and load-bearing: a not-mergeable PR leaves the merge button disabled (no client-side "merge
 // anyway" escape), and a mergeable-but-high-risk PR can reach the governed execute route ONLY after the
@@ -157,37 +157,36 @@ async function interceptGovernedMergeRoutes(page: Page, ledger: RouteLedger): Pr
   });
 }
 
-// Seed the governedMerge window through the app's REAL persistence key so the REAL registry renders
-// GovernedMergeCard with a concrete project reference. The projectId is an opaque, slash-free token that
-// survives sanitisation and yields a non-empty projectId (leaving the empty state). Mirrors the #477
-// evidence harness.
-const PROJECT_REFERENCE = "issue-478-governed-project";
+const GIT_WINDOW_ID = "issue-478-governed-git";
 
-async function seedGovernedMergeWindow(page: Page): Promise<void> {
+async function seedGitWindow(page: Page, root: string): Promise<void> {
+  const project = await page.request.post("/api/projects", {
+    headers: { "X-Keiko-CSRF": "1" },
+    data: { path: root, name: "Governed merge fixture" },
+  });
+  expect(project.ok(), await project.text()).toBe(true);
   await page.addInitScript(
-    ({ argument: projectRef, storageKeys }) => {
+    ({ argument: { root, id }, storageKeys }) => {
+      window.localStorage.setItem("keiko.locale", "en");
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
           {
-            id: "issue-478-governed-merge",
-            type: "governedMerge",
+            id,
+            type: "governedGit",
             x: 24,
             y: 24,
             w: 600,
             h: 860,
             z: 20,
-            cfg: {
-              projectPath: projectRef,
-              headBranchName: "claude/issue-478-merge-governance",
-            },
+            cfg: { projectPath: root },
             max: true,
           },
         ]),
       );
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, PROJECT_REFERENCE),
+    await workspaceStorageArgs(page, { root, id: GIT_WINDOW_ID }),
   );
 }
 
@@ -216,21 +215,20 @@ function artifactPath(name: ArtifactName): string {
 
 async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise<void> {
   await interceptGovernedMergeRoutes(page, ledger);
-  await seedGovernedMergeWindow(page);
+  await seedGitWindow(page, createGitEditorWorkspace().root);
   await page.goto("/");
-  await expect(page.locator("body")).toBeVisible();
-  // The window's title heading is "Merge" (GovernedMergeCard; WindowsRegistry `governedMerge`). The
-  // "Merge command center" wording this locator used to look for was retired when the repository-centered
-  // desktop workflow (#1652, d0e7df528) renamed the window; `exact` keeps the "Merge target" and
-  // "Strategy" section headings from matching.
-  await expect(page.getByRole("heading", { name: "Merge", exact: true })).toBeVisible();
+  const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
+  await expect(git.getByRole("button", { name: "Branch: main" })).toBeVisible();
+  await git.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(git.getByRole("region", { name: "Merge", exact: true })).toBeVisible();
   await expect(page.getByTestId("gm-empty")).toHaveCount(0);
 }
 
 async function fillTarget(page: Page, pr: string): Promise<void> {
   await page.getByLabel("Repository (owner/repo)").fill("oscharko-dev/Keiko");
   await page.getByLabel("Pull request number").fill(pr);
-  await page.getByLabel("Base branch").fill("main");
+  await page.getByLabel("Head branch", { exact: true }).fill("claude/issue-478-merge-governance");
+  await page.getByLabel("Base branch", { exact: true }).fill("main");
 }
 
 // The no-bypass proof: a not-mergeable PR surfaces the governed readiness block AND keeps the Merge button
@@ -311,7 +309,7 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
       "/api/git-delivery/merge/execute",
     ],
     windowRegistration: {
-      kind: "governedMerge",
+      kind: "governedGit",
       seededVia: "keiko.workspace.v4",
       renderedBy: "GovernedMergeCard",
     },
@@ -344,6 +342,8 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
   };
   writeFileSync(artifactPath("manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
+
+test.afterEach(cleanupEditorWorkspaces);
 
 test("Issue #478 — browser merge path cannot bypass governed readiness/approval gates", async ({
   page,

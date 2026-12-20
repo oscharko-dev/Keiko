@@ -1305,11 +1305,11 @@ describe("AppShell grounding connections", () => {
       { selectedKind: "capsule", selectedId: "cap-1" },
       "connector-window",
     );
-    const browser = win("browser", {}, "browser-window");
+    const git = win("governedGit", {}, "git-window");
     const connections: Connection[] = [
       { id: "files-chat", a: "files-window", b: "chat-window" },
       { id: "connector-chat", a: "connector-window", b: "chat-window" },
-      { id: "browser-chat", a: "browser-window", b: "chat-window" },
+      { id: "git-chat", a: "git-window", b: "chat-window" },
     ];
     const oldChat = chat({ id: "chat-old", connectedScopes: [fileScope("/repo")] });
     const newChat = chat({ id: "chat-new", connectedScopes: [] });
@@ -1317,7 +1317,7 @@ describe("AppShell grounding connections", () => {
     if (session === undefined) throw new Error("missing test session");
     mocks.state.session = { ...session, activeChat: oldChat, chats: [oldChat, newChat] };
     mocks.state.workspaceResult = workspaceResult(
-      [win("chat", { chatId: "chat-old" }, "chat-window"), files, connector, browser],
+      [win("chat", { chatId: "chat-old" }, "chat-window"), files, connector, git],
       connections,
       api,
     );
@@ -1328,7 +1328,7 @@ describe("AppShell grounding connections", () => {
     mocks.updateChatConnectedScopes.mockClear();
 
     mocks.state.workspaceResult = workspaceResult(
-      [win("chat", { chatId: "chat-new" }, "chat-window"), files, connector, browser],
+      [win("chat", { chatId: "chat-new" }, "chat-window"), files, connector, git],
       connections,
       api,
     );
@@ -1337,7 +1337,7 @@ describe("AppShell grounding connections", () => {
     await waitFor((): void => expect(api.removeConn).toHaveBeenCalledTimes(2));
     expect(api.removeConn).toHaveBeenCalledWith("files-chat", { unbind: false });
     expect(api.removeConn).toHaveBeenCalledWith("connector-chat", { unbind: false });
-    expect(api.removeConn).not.toHaveBeenCalledWith("browser-chat", expect.anything());
+    expect(api.removeConn).not.toHaveBeenCalledWith("git-chat", expect.anything());
     expect(mocks.updateChatConnectedScopes).not.toHaveBeenCalled();
     expect(api.updateConnBoundScope).not.toHaveBeenCalled();
   });
