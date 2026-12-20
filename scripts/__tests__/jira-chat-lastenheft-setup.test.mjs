@@ -71,6 +71,8 @@ function uiFixture(options = {}) {
     actions: [],
     responses: [],
     sourceSelectionVisible: false,
+    addFormOpen: false,
+    addOptionsOpen: false,
     indexed: false,
     jobStarted: false,
     grounding: "",
@@ -102,6 +104,23 @@ function uiFixture(options = {}) {
     state.indexed = (options.jobStatus ?? "succeeded") === "succeeded";
     respond("POST", `${capsulePath}/index`, {}, 202, { jobId: "private-job-1" });
   }
+  function addSource(capsulePath) {
+    // "Add documents" (path entry on a host without a system dialog): the add connects the
+    // source and processing starts by itself (design-system/knowledge-pods.html).
+    const files = state.fields["Process only specific documents"];
+    const scope = files
+      ? { kind: "files", rootPath: state.fields["Folder or file"], files: files.split("\n") }
+      : { kind: "folder", rootPath: state.fields["Folder or file"], recursive: true };
+    expect(state.addFormOpen).toBe(true);
+    expect(scope.rootPath).toBeDefined();
+    state.addFormOpen = false;
+    state.addOptionsOpen = false;
+    delete state.fields["Folder or file"];
+    delete state.fields["Process only specific documents"];
+    state.scopes.push(scope);
+    respond("POST", `${capsulePath}/connection`, { scope }, 201, {});
+    startIndexing(capsulePath);
+  }
   async function click(role, name) {
     state.actions.push({ role, name });
     const capsulePath = "/api/local-knowledge/capsules/private-capsule-1";
@@ -113,16 +132,18 @@ function uiFixture(options = {}) {
       respond("POST", "/api/local-knowledge/capsules", { displayName: state.name }, 201, {
         capsule: capsuleDetail(state, options).capsule,
       });
+    } else if (role === "button" && name === "Add documents") {
+      expect(state.addFormOpen).toBe(false);
+      state.addFormOpen = true;
+    } else if (
+      role === "button" &&
+      name === "Options: Only some documents, name, code repository"
+    ) {
+      expect(state.addFormOpen).toBe(true);
+      expect(state.addOptionsOpen).toBe(false);
+      state.addOptionsOpen = true;
     } else if (name === "Add") {
-      // "Add documents" (path entry on a host without a system dialog): the add connects the
-      // source and processing starts by itself (design-system/knowledge-pods.html).
-      const files = state.fields["Process only specific documents"];
-      const scope = files
-        ? { kind: "files", rootPath: state.fields["Source path"], files: files.split("\n") }
-        : { kind: "folder", rootPath: state.fields["Source path"], recursive: true };
-      state.scopes.push(scope);
-      respond("POST", `${capsulePath}/connection`, { scope }, 201, {});
-      startIndexing(capsulePath);
+      addSource(capsulePath);
     } else if (name === "Process this Knowledge Pod now") {
       startIndexing(capsulePath);
     } else if (role === "option") {
@@ -133,6 +154,11 @@ function uiFixture(options = {}) {
     return {
       click: () => click(role, name),
       fill: async (value) => {
+        if (role === "label" && scope === "page") {
+          expect(["Folder or file", "Process only specific documents"]).toContain(name);
+          expect(state.addFormOpen).toBe(true);
+          if (name === "Process only specific documents") expect(state.addOptionsOpen).toBe(true);
+        }
         state.fields[name] = value;
       },
       filter: ({ hasText }) => locator("summary", hasText),

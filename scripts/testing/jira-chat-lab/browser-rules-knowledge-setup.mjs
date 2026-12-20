@@ -209,14 +209,21 @@ export function browserKnowledgeDocuments(workspace) {
   };
 }
 
-// Where no system dialog exists (the Linux lab), the pod page offers path entry, open, under
-// "Add documents"; processing starts by itself after each add, and the next add waits for it.
+// The Linux lab opens Add documents to enter a path. Selected files are under Options.
 async function connectBrowserSource(page, capsuleId, scope, signal) {
-  const files = scope.kind === "files" ? scope.files : undefined;
-  await page.getByLabel("Source path", { exact: true }).fill(scope.rootPath);
-  await page
-    .getByLabel("Process only specific documents", { exact: true })
-    .fill(files === undefined ? "" : files.join("\n"));
+  await page.getByRole("button", { name: "Add documents", exact: true, expanded: false }).click();
+  await page.getByLabel("Folder or file", { exact: true }).fill(scope.rootPath);
+  if (scope.kind === "files") {
+    await page
+      .getByRole("button", {
+        name: "Options: Only some documents, name, code repository",
+        exact: true,
+      })
+      .click();
+    await page
+      .getByLabel("Process only specific documents", { exact: true })
+      .fill(scope.files.join("\n"));
+  }
   const path = `/api/local-knowledge/capsules/${capsuleId}`;
   const admitted = page.waitForResponse(
     (response) =>
