@@ -34,6 +34,8 @@ import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no
 import {
   resolveCostClass,
   type ChatMessage as GatewayChatMessage,
+  type GatewayCallRequest,
+  type GatewayStreamChunk,
   type NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
@@ -41,6 +43,7 @@ import { persistConnectedContextEvidence } from "@oscharko-dev/keiko-evidence";
 import {
   createSqliteAuditSink,
   getCapsule,
+  readActiveCentralEmbeddingEpoch,
   readCitationExcerpt,
   resolveScopeModelUsePolicy,
   runLocalKnowledgeRetrieval,
@@ -53,7 +56,6 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSourceId,
   RetrievalReference,
-  UncertaintyMarker,
 } from "@oscharko-dev/keiko-contracts";
 import {
   rerankAndSelect,
@@ -93,6 +95,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import { type RouteResult, errorBody } from "./routes.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { correlationIdOrUnknown } from "./correlation.js";
 
 import {
   type Redactor,
@@ -309,6 +313,7 @@ export interface HybridGroundedAskCtx extends GroundedRetrievalContinuityInput {
   // ADR-0173 D5: the request-scoped correlation id, threaded from PreparedGroundedAsk into the
   // GatewayCallRequest.logContext the hybrid answerer stamps onto its model.call.
   readonly correlationId?: string | undefined;
+  readonly assertConnectorEpoch?: () => void;
   readonly folderRetriever?: FolderRetriever;
   readonly connectorRetrieve?: ConnectorRetrieve;
   readonly answer?: HybridAnswerer;
@@ -791,6 +796,72 @@ function resolveConnectorScopes(
   return resolved;
 }
 
+interface ConnectorQuestionPlan {
+  readonly scopes: readonly ChatLocalKnowledgeScope[];
+  readonly resolved: readonly SelectedLocalKnowledgeScope[];
+  readonly embedding: ReturnType<typeof centralEmbeddingModelOption>;
+  readonly isCurrent: () => boolean;
+}
+
+function planConnectorQueries(
+  ctx: HybridGroundedAskCtx,
+  store: KnowledgeStore,
+  scopes: readonly ChatLocalKnowledgeScope[],
+): ConnectorQuestionPlan | RouteResult {
+  const hasConnectors = scopes.length > 0;
+  const epoch = hasConnectors ? readActiveCentralEmbeddingEpoch(store) : 0;
+  const configurationGeneration = ctx.deps.gatewayConfig?.generation();
+  const embedding = hasConnectors ? centralEmbeddingModelOption(ctx.deps, store) : {};
+  const resolved = resolveConnectorScopes(scopes, store);
+  if ("status" in resolved) return resolved;
+  return {
+    scopes,
+    resolved,
+    embedding,
+    isCurrent: () =>
+      !hasConnectors ||
+      (ctx.deps.gatewayConfig?.generation() === configurationGeneration &&
+        readActiveCentralEmbeddingEpoch(store) === epoch),
+  };
+}
+
+class ConnectorEmbeddingChanged extends Error {
+  public readonly code = "GROUNDING_SCOPE_CHANGED";
+
+  public constructor() {
+    super(
+      "The Knowledge Pods search model changed while the question was in progress. Ask again using the current indexes.",
+    );
+    this.name = "ConnectorEmbeddingChanged";
+  }
+}
+
+function assertConnectorEpoch(plan: ConnectorQuestionPlan): void {
+  if (!plan.isCurrent()) throw new ConnectorEmbeddingChanged();
+}
+
+function recordConnectorEmbeddingChange(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  error: ConnectorEmbeddingChanged,
+  retrying: boolean,
+): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    ...serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "POST /api/chats/messages/grounded",
+      source: retrying
+        ? "grounded.qa.embedding-epoch-retried"
+        : "grounded.qa.embedding-epoch-changed",
+      error,
+      redact: (value) => redactString(deps.redactor, value),
+    }),
+    errorClass: "invalid-request",
+    diagnosticOutcome: retrying ? "routine" : "request-refused",
+    ...(retrying ? {} : { httpStatus: 409 }),
+  });
+}
+
 // Per-connector share of the candidate budget, mirroring splitExplorationBudget on the folder side
 // (above): without this, topK stayed fixed per connector regardless of connector count, so raw
 // candidate volume scaled as numConnectors * topK (up to maxLocalKnowledgeSources * 100) instead of
@@ -821,11 +892,11 @@ type RetrievalQueryShape = Parameters<typeof runLocalKnowledgeRetrieval>[1];
 
 function defaultConnectorRetrieve(
   ctx: HybridGroundedAskCtx,
-  connectorScopeCount: number,
+  plan: ConnectorQuestionPlan,
   vectorIndex: VectorIndexOptions,
 ): ConnectorRetrieve {
+  const embeddingAdapter = createEmbeddingAdapter(ctx.deps);
   return async (store, scope, _selected, signal = ctx.signal): Promise<RetrievalResult> => {
-    const embeddingAdapter = createEmbeddingAdapter(ctx.deps);
     if ("status" in embeddingAdapter) {
       throw new EmbeddingAdapterError(embeddingAdapter);
     }
@@ -835,12 +906,12 @@ function defaultConnectorRetrieve(
         embeddingAdapter,
         signal,
         vectorIndex,
-        ...centralEmbeddingModelOption(ctx.deps, store),
+        ...plan.embedding,
         ...(ctx.correlationId !== undefined
           ? { logContext: { correlationId: ctx.correlationId } }
           : {}),
       },
-      connectorQuery(scope, ctx.retrievalContent ?? ctx.content, connectorScopeCount),
+      connectorQuery(scope, ctx.retrievalContent ?? ctx.content, plan.scopes.length),
     );
   };
 }
@@ -918,20 +989,20 @@ async function retrieveConnectors(
   ctx: HybridGroundedAskCtx,
   store: KnowledgeStore,
   vectorIndex: VectorIndexOptions,
-  connectorScopes: readonly ChatLocalKnowledgeScope[],
-  resolved: readonly SelectedLocalKnowledgeScope[],
-): Promise<ConnectorRetrieval | RouteResult> {
-  const retrieve =
-    ctx.connectorRetrieve ?? defaultConnectorRetrieve(ctx, connectorScopes.length, vectorIndex);
-  const labels = connectorLabels(resolved.map((s) => s.scopeLabel));
+  plan: ConnectorQuestionPlan,
+): Promise<ConnectorRetrieval> {
+  if (plan.scopes.length === 0) return { retrieved: [], skipped: [] };
+  const retrieve = ctx.connectorRetrieve ?? defaultConnectorRetrieve(ctx, plan, vectorIndex);
+  const labels = connectorLabels(plan.resolved.map((scope) => scope.scopeLabel));
   // Index-addressed slots keep the emitted order identical to the scope order regardless of
   // which worker finishes first — evidence and labels stay deterministic.
   const slots = await mapWithConcurrency(
-    connectorScopes,
+    plan.scopes,
     MAX_CONNECTOR_RETRIEVAL_CONCURRENCY,
     async (scope, index, signal): Promise<ConnectorSlot> => {
       ensureNotCancelled(signal);
-      const selected = resolved[index];
+      if (!plan.isCurrent()) return undefined;
+      const selected = plan.resolved[index];
       const label = labels[index];
       if (selected === undefined || label === undefined) return undefined;
       return retrieveConnectorIntoSlot(retrieve, store, signal, { scope, selected, label });
@@ -1721,61 +1792,43 @@ function hybridEntailmentStage(
       );
 }
 
-function answerWithHybridMarkers(
+async function evaluateHybridUncertainty(
   ctx: HybridGroundedAskCtx,
-  answer: HybridGroundedAnswer,
-  markers: readonly UncertaintyMarker[],
-): HybridGroundedAnswer {
-  if (markers.length === 0) return answer;
-  return {
-    ...answer,
-    uncertainty: [
-      ...answer.uncertainty,
-      ...markers.map((marker) => ({
-        kind: marker.kind,
-        claim: redactString(currentContentRedactor(ctx.deps), marker.claim),
-      })),
-    ],
-  };
-}
-
-async function applyHybridEntailment(
-  ctx: HybridGroundedAskCtx,
-  answer: HybridGroundedAnswer,
   answerContent: string,
-  folders: readonly RetrievedFolder[],
-  connectors: readonly RetrievedConnector[],
+  sources: Pick<RetrievedSources, "folders" | "connectors">,
   selected: readonly SelectedCandidate<HybridPayload>[],
-): Promise<HybridGroundedAnswer> {
-  const capsules = connectors.flatMap((src) => src.selected.capsules);
+): Promise<readonly GroundedUncertainty[]> {
+  ctx.assertConnectorEpoch?.();
+  const capsules = sources.connectors.flatMap((src) => src.selected.capsules);
   const stage = hybridEntailmentStage(ctx, capsules);
-  if (stage === undefined) {
-    return answer;
-  }
-  const sentPacks = sentFolderPacks(folders, selected);
+  if (stage === undefined) return [];
+  const sentPacks = sentFolderPacks(sources.folders, selected);
+  const redactor = currentContentRedactor(ctx.deps);
+  const numeric = numericEntailmentEvidence(selected);
   if (stage.evaluateHybrid !== undefined) {
-    const markers = await stage.evaluateHybrid(
-      answerContent,
-      sentPacks,
-      numericEntailmentEvidence(selected),
-      Date.now(),
-    );
-    return answerWithHybridMarkers(ctx, answer, markers);
+    const markers = await stage.evaluateHybrid(answerContent, sentPacks, numeric, Date.now());
+    return markers.map((marker) => ({
+      kind: marker.kind,
+      claim: redactString(redactor, marker.claim),
+    }));
   }
-  const folderEntailment = await appendGroundedAnswerEntailment(
-    answer,
+  const empty: { readonly uncertainty: readonly GroundedUncertainty[] } = { uncertainty: [] };
+  const folder = await appendGroundedAnswerEntailment(
+    empty,
     stage,
     answerContent,
     sentPacks,
-    currentContentRedactor(ctx.deps),
+    redactor,
   );
-  return appendGroundedAnswerNumericEntailment(
-    folderEntailment,
+  ctx.assertConnectorEpoch?.();
+  const all = await appendGroundedAnswerNumericEntailment(
+    folder,
     stage,
     answerContent,
-    numericEntailmentEvidence(selected),
-    currentContentRedactor(ctx.deps),
+    numeric,
+    redactor,
   );
+  return all.uncertainty;
 }
 
 // ─── Evidence persistence ─────────────────────────────────────────────────────
@@ -2325,6 +2378,45 @@ interface AnswerMeta {
   readonly connectorResult: ConnectorRetrieval;
 }
 
+function connectorEpochGuardedRequest(
+  request: GatewayCallRequest,
+  assertCurrent: () => void,
+): GatewayCallRequest {
+  assertCurrent();
+  const refresh = request.refreshAttemptMessages;
+  return {
+    ...request,
+    refreshAttemptMessages: (messages): GatewayCallRequest["messages"] => {
+      const current = refresh === undefined ? messages : refresh(messages);
+      assertCurrent();
+      return current;
+    },
+  };
+}
+
+function withConnectorEpoch(model: ModelPort, assertCurrent: (() => void) | undefined): ModelPort {
+  if (assertCurrent === undefined) return model;
+  const call: ModelPort["call"] = async (request, signal) => {
+    try {
+      return await model.call(connectorEpochGuardedRequest(request, assertCurrent), signal);
+    } finally {
+      assertCurrent();
+    }
+  };
+  if (model.callStream === undefined) return { call };
+  const stream = model.callStream.bind(model);
+  return {
+    call,
+    callStream: async function* (request, signal): AsyncIterable<GatewayStreamChunk> {
+      try {
+        yield* stream(connectorEpochGuardedRequest(request, assertCurrent), signal);
+      } finally {
+        assertCurrent();
+      }
+    },
+  };
+}
+
 function resolveHybridAnswerer(ctx: HybridGroundedAskCtx): ResolvedAnswerer | RouteResult {
   if (ctx.answer !== undefined) return { answer: ctx.answer };
   const readinessAdmission =
@@ -2343,7 +2435,7 @@ function resolveHybridAnswerer(ctx: HybridGroundedAskCtx): ResolvedAnswerer | Ro
   return {
     answer: createHybridAnswerer(
       withMarkdownSkillAdmission(
-        model,
+        withConnectorEpoch(model, ctx.assertConnectorEpoch),
         ctx.deps.store.markdownSkills,
         ctx.userMessage?.id,
         ctx.deps.markdownSkillAuthority,
@@ -2364,6 +2456,7 @@ async function noEvidenceAssistant(
   | RouteResult
 > {
   ensureNotCancelled(ctx.signal);
+  ctx.assertConnectorEpoch?.();
   if (
     ctx.answerOnlyContextAvailable !== true &&
     currentOwnAssessmentPolicy(ctx.deps) !== "allowed"
@@ -2408,43 +2501,22 @@ async function assembleHybridNoEvidenceRoute(
   if ("status" in outcome) return outcome;
   const { assistant, promptCtx } = outcome;
   ensureNotCancelled(ctx.signal);
-  const redactor = currentContentRedactor(ctx.deps);
-  const content = redactString(redactor, assistant.content);
-  ensureNotCancelled(ctx.signal);
-  const [userMessage, assistantMessage] = persistGroundedExchange(
-    ctx.deps,
-    ctx.chat.id,
-    redactString(redactor, ctx.content),
-    content,
-    ctx.userMessage,
-  );
-  const answer = assembleHybridAnswer({
+  const sources = noEvidenceSources(meta);
+  const uncertainty =
+    ctx.answerOnlyContextAvailable === true
+      ? await evaluateHybridUncertainty(ctx, assistant.content, sources, selected)
+      : [];
+  return publishHybridAnswer({
     ctx: promptCtx,
-    sources: noEvidenceSources(meta),
+    sources,
     store,
     selected,
     limits,
-    assistant: { ...assistant, content },
+    assistant,
     reranker,
-    ids: { userMessageId: userMessage.id, assistantMessageId: assistantMessage.id },
     sourceEvidenceAvailable: false,
+    uncertainty,
   });
-  const finalAnswer =
-    ctx.answerOnlyContextAvailable === true
-      ? await applyHybridEntailment(
-          ctx,
-          answer,
-          assistant.content,
-          meta.folderResult.retrieved,
-          meta.connectorResult.retrieved,
-          selected,
-        )
-      : answer;
-  ensureNotCancelled(ctx.signal);
-  const previewCitations = selectedConnectorPreviewCitations(store, selected, redactor);
-  const completedAnswer = withHybridAnswerDuration(finalAnswer, ctx);
-  ctx.deps.store.attachGroundedAnswer(assistantMessage.id, completedAnswer, previewCitations);
-  return { status: 200, body: completedAnswer };
 }
 
 function withHybridAnswerDuration(
@@ -2635,14 +2707,14 @@ async function retrieveHybridSources(
   store: KnowledgeStore,
   vectorIndex: VectorIndexOptions,
   capped: CappedSources,
-  resolved: readonly SelectedLocalKnowledgeScope[],
+  plan: ConnectorQuestionPlan,
   query: RetrievalQuery,
 ): Promise<{
   readonly folderResult: FolderRetrieval;
-  readonly connectorResult: ConnectorRetrieval | RouteResult;
+  readonly connectorResult: ConnectorRetrieval;
 }> {
   let folderResult: FolderRetrieval | undefined;
-  let connectorResult: ConnectorRetrieval | RouteResult | undefined;
+  let connectorResult: ConnectorRetrieval | undefined;
   await mapWithConcurrency(
     ["folders", "connectors"] as const,
     2,
@@ -2656,13 +2728,7 @@ async function retrieveHybridSources(
           ctx.folderRetriever ?? defaultRetriever(ctx.signal, ctx.deps, ctx.correlationId),
         );
       } else {
-        connectorResult = await retrieveConnectors(
-          child,
-          store,
-          vectorIndex,
-          capped.connectorScopes,
-          resolved,
-        );
+        connectorResult = await retrieveConnectors(child, store, vectorIndex, plan);
       }
     },
     ctx.signal,
@@ -2672,6 +2738,53 @@ async function retrieveHybridSources(
   return { folderResult, connectorResult };
 }
 
+async function settleConnectorAcquisition(
+  ctx: HybridGroundedAskCtx,
+  store: KnowledgeStore,
+  vectorIndex: VectorIndexOptions,
+  initial: { readonly plan: ConnectorQuestionPlan; readonly result: ConnectorRetrieval },
+): Promise<
+  { readonly plan: ConnectorQuestionPlan; readonly result: ConnectorRetrieval } | RouteResult
+> {
+  if (initial.plan.isCurrent()) return initial;
+  recordConnectorEmbeddingChange(
+    ctx.deps,
+    ctx.correlationId,
+    new ConnectorEmbeddingChanged(),
+    true,
+  );
+  // Only the read phase may retry. Re-resolve every scope and retain the independent folder work.
+  const plan = planConnectorQueries(ctx, store, initial.plan.scopes);
+  if ("status" in plan) return plan;
+  const result = await retrieveConnectors(ctx, store, vectorIndex, plan);
+  assertConnectorEpoch(plan);
+  return { plan, result };
+}
+
+function hybridAnswerMeta(
+  ctx: HybridGroundedAskCtx,
+  capped: CappedSources,
+  folders: FolderRetrieval,
+  connectors: ConnectorRetrieval,
+): AnswerMeta {
+  return {
+    folderScopeCount: capped.allFolderCount,
+    connectorScopeCount: capped.allConnectorCount,
+    folderResult: {
+      ...folders,
+      skipped: [
+        ...(ctx.preSkippedFolders ?? []),
+        ...capped.overCapFolderSkipped,
+        ...folders.skipped,
+      ],
+    },
+    connectorResult: {
+      ...connectors,
+      skipped: [...capped.overCapConnectorSkipped, ...connectors.skipped],
+    },
+  };
+}
+
 async function runHybridWithStore(
   ctx: HybridGroundedAskCtx,
   store: KnowledgeStore,
@@ -2679,50 +2792,40 @@ async function runHybridWithStore(
 ): Promise<RouteResult> {
   const limits = currentGroundingLimits(ctx.deps);
   const capped = capSourcesToLimits(ctx, limits);
-  const resolved = resolveConnectorScopes(capped.connectorScopes, store);
-  if ("status" in resolved) return resolved;
+  const plan = planConnectorQueries(ctx, store, capped.connectorScopes);
+  if ("status" in plan) return plan;
   const query = buildQuery(ctx.retrievalContent ?? ctx.content, () => Date.now());
-  const { folderResult: rawFolderResult, connectorResult } = await retrieveHybridSources(
+  const { folderResult, connectorResult } = await retrieveHybridSources(
     ctx,
     store,
     vectorIndex,
     capped,
-    resolved,
+    plan,
     query,
   );
   ensureNotCancelled(ctx.signal);
-  // Merge upfront-skipped folders (inaccessible/denied at canonicalization), over-cap folder skips,
-  // and retrieval-time folder skips so all omissions appear in the assembled uncertainty entries.
-  const folderResult: FolderRetrieval = {
-    ...rawFolderResult,
-    skipped: [
-      ...(ctx.preSkippedFolders ?? []),
-      ...capped.overCapFolderSkipped,
-      ...rawFolderResult.skipped,
-    ],
+  const acquisition = await settleConnectorAcquisition(ctx, store, vectorIndex, {
+    plan,
+    result: connectorResult,
+  });
+  if ("status" in acquisition) return acquisition;
+  const assertCurrent = (): void => {
+    assertConnectorEpoch(acquisition.plan);
   };
-  if ("status" in connectorResult) return connectorResult;
-  const connectorResultWithOverCap: ConnectorRetrieval =
-    capped.overCapConnectorSkipped.length > 0
-      ? {
-          ...connectorResult,
-          skipped: [...capped.overCapConnectorSkipped, ...connectorResult.skipped],
-        }
-      : connectorResult;
   const answerCtx = {
     ...ctx,
+    ...(acquisition.plan.scopes.length > 0 ? { assertConnectorEpoch: assertCurrent } : {}),
     folderOmissionMetadata: folderOmissionMetadata(
       folderResult.retrieved,
       currentContentRedactor(ctx.deps),
     ),
     folderOmissionPacks: folderResult.retrieved,
   };
-  return await answerAndAssemble(answerCtx, store, {
-    folderScopeCount: capped.allFolderCount,
-    connectorScopeCount: capped.allConnectorCount,
-    folderResult,
-    connectorResult: connectorResultWithOverCap,
-  });
+  return await answerAndAssemble(
+    answerCtx,
+    store,
+    hybridAnswerMeta(ctx, capped, folderResult, acquisition.result),
+  );
 }
 
 function folderOmissionMetadata(
@@ -2748,6 +2851,7 @@ async function selectHybridPromptCandidates(
   connectors: readonly RetrievedConnector[],
   limits: ReturnType<typeof currentGroundingLimits>,
 ): Promise<HybridRerankedSelection> {
+  ctx.assertConnectorEpoch?.();
   const externalRerankingDenied = connectorsDenyExternalReranking(connectors);
   const preliminary = buildUnifiedSelection(
     ctx,
@@ -2776,6 +2880,7 @@ async function selectHybridPromptCandidates(
     externalRerankingDenied,
   );
   ensureNotCancelled(ctx.signal);
+  ctx.assertConnectorEpoch?.();
   return {
     selected: externalRerankingDenied
       ? hydrateConnectorSelections(
@@ -2812,7 +2917,6 @@ async function answerAndAssemble(
   if ("status" in answerer) return answerer;
   const { assistant, sent, promptCtx } = await answerHybridWithinWindow(ctx, answerer, selected);
   ensureNotCancelled(ctx.signal);
-  const [userMessage, assistantMessage] = persistHybridGroundedExchange(ctx, assistant.content);
   // Citations and the prompt share follow the candidates the model was actually shown.
   return finalizeHybridAnswer(promptCtx, store, meta, {
     selected: sent,
@@ -2820,7 +2924,6 @@ async function answerAndAssemble(
     limits,
     assistant,
     reranker,
-    ids: { userMessageId: userMessage.id, assistantMessageId: assistantMessage.id },
   });
 }
 
@@ -2926,6 +3029,7 @@ async function answerHybridWithinWindow(
   const reservedBefore = answerer.answer.reservedSynthesisOutputTokens?.();
   const completedBefore = answerer.answer.completedSynthesisCalls?.();
   const fitted = await fitHybridWithinWindow(ctx, answerer, selected);
+  ctx.assertConnectorEpoch?.();
   const assistant = {
     ...fitted.assistant,
     ...pluralSynthesisCountFields(
@@ -3024,6 +3128,7 @@ async function hybridAnswerAttempt(
   const sent = hybridCandidatesWithinWindow(promptCtx, selected);
   const user = hybridUserMessage(promptCtx, sent);
   const system = hybridSystemPrompt(ctx.deps);
+  ctx.assertConnectorEpoch?.();
   logFittedHybridSelection(promptCtx, sent, system, user);
   observePlan({ sent, promptCtx });
   const assistant = normalizeGroundedAnswerPayload(
@@ -3158,6 +3263,7 @@ async function repairHybridAnswer(
             original: string,
             options: GroundedAnswerOptions,
           ): Promise<GroundedAnswerPayload> => {
+            ctx.assertConnectorEpoch?.();
             const result = normalizeGroundedAnswerPayload(await repair(original, options));
             budgetRefused = result.modelInvoked === false;
             return result;
@@ -3204,7 +3310,6 @@ interface HybridFinalizeInput {
   readonly limits: ReturnType<typeof currentGroundingLimits>;
   readonly assistant: GroundedAnswerResult;
   readonly reranker: GroundedRerankerDiagnostics;
-  readonly ids: { readonly userMessageId: string; readonly assistantMessageId: string };
 }
 
 // Assemble the hybrid answer, judge its selected folder and connector evidence (#2563, #2947), and
@@ -3215,42 +3320,49 @@ async function finalizeHybridAnswer(
   meta: AnswerMeta,
   input: HybridFinalizeInput,
 ): Promise<RouteResult> {
-  const { selected, availableReferenceCount, limits, assistant, reranker, ids } = input;
-  const folders = fittedFolderDiagnostics(meta.folderResult.retrieved, selected);
-  const answer = assembleHybridAnswer({
+  const sources: RetrievedSources = {
+    folders: fittedFolderDiagnostics(meta.folderResult.retrieved, input.selected),
+    connectors: meta.connectorResult.retrieved,
+    skipped: meta.connectorResult.skipped,
+    skippedFolders: meta.folderResult.skipped,
+    folderSourceCount: meta.folderScopeCount,
+    connectorSourceCount: meta.connectorScopeCount,
+  };
+  const uncertainty = await evaluateHybridUncertainty(
     ctx,
-    sources: {
-      folders,
-      connectors: meta.connectorResult.retrieved,
-      skipped: meta.connectorResult.skipped,
-      skippedFolders: meta.folderResult.skipped,
-      folderSourceCount: meta.folderScopeCount,
-      connectorSourceCount: meta.connectorScopeCount,
-    },
-    store,
-    selected,
-    availableReferenceCount,
-    limits,
-    assistant,
-    reranker,
-    ids,
-  });
-  const finalAnswer = await applyHybridEntailment(
-    ctx,
-    answer,
-    assistant.content,
-    folders,
-    meta.connectorResult.retrieved,
-    selected,
+    input.assistant.content,
+    sources,
+    input.selected,
   );
+  return publishHybridAnswer({ ctx, store, sources, ...input, uncertainty });
+}
+
+function publishHybridAnswer(
+  input: Omit<AssembleHybridAnswerInput, "ids"> & {
+    readonly uncertainty: readonly GroundedUncertainty[];
+  },
+): RouteResult {
+  const { ctx, store, selected, assistant, uncertainty } = input;
   ensureNotCancelled(ctx.signal);
+  // No provider awaits between this check and the message, evidence, and citation writes.
+  ctx.assertConnectorEpoch?.();
+  const [user, message] = persistHybridGroundedExchange(ctx, assistant.content);
+  const answer = assembleHybridAnswer({
+    ...input,
+    ids: { userMessageId: user.id, assistantMessageId: message.id },
+  });
   const previewCitations = selectedConnectorPreviewCitations(
     store,
     selected,
     currentContentRedactor(ctx.deps),
   );
-  const completedAnswer = withHybridAnswerDuration(finalAnswer, ctx);
-  ctx.deps.store.attachGroundedAnswer(ids.assistantMessageId, completedAnswer, previewCitations);
+  const completedAnswer = withHybridAnswerDuration(
+    uncertainty.length === 0
+      ? answer
+      : { ...answer, uncertainty: [...answer.uncertainty, ...uncertainty] },
+    ctx,
+  );
+  ctx.deps.store.attachGroundedAnswer(message.id, completedAnswer, previewCitations);
   return { status: 200, body: completedAnswer };
 }
 
@@ -3274,6 +3386,10 @@ function mapHybridError(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
 ): RouteResult {
+  if (error instanceof ConnectorEmbeddingChanged) {
+    recordConnectorEmbeddingChange(deps, correlationId, error, false);
+    return { status: 409, body: errorBody(error.code, error.message, correlationId) };
+  }
   const gatewayResult = mappedGatewayError(error, deps, correlationId);
   if (gatewayResult !== undefined) return gatewayResult;
   // GRD-016: mirror the single-source and multi-source paths — a vague/no-anchor question

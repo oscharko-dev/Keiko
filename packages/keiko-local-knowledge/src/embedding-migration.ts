@@ -73,13 +73,33 @@ type Db = KnowledgeStore["_internal"]["db"];
 
 export type { EmbeddingMigrationChoice, EmbeddingMigrationPodState, EmbeddingMigrationTarget };
 
-export function readActiveCentralEmbedding(
+interface ActiveCentralEmbedding extends CentralEmbeddingModelRef {
+  readonly epoch: number;
+}
+
+function readActiveCentralEmbeddingRecord(
   store: KnowledgeStore,
-): CentralEmbeddingModelRef | undefined {
+): ActiveCentralEmbedding | undefined {
   const value = readMeta(store._internal.db, ACTIVE_KEY);
   if (value === undefined) return undefined;
   if (!isModelRef(value)) throw new KnowledgeStoreError(`Corrupt schema_meta for ${ACTIVE_KEY}.`);
-  return { modelId: value.modelId, provider: value.provider };
+  const epoch = "epoch" in value ? value.epoch : 0;
+  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
+    throw new KnowledgeStoreError(`Corrupt schema_meta epoch for ${ACTIVE_KEY}.`);
+  }
+  return { modelId: value.modelId, provider: value.provider, epoch };
+}
+
+export function readActiveCentralEmbedding(
+  store: KnowledgeStore,
+): CentralEmbeddingModelRef | undefined {
+  const active = readActiveCentralEmbeddingRecord(store);
+  return active === undefined ? undefined : { modelId: active.modelId, provider: active.provider };
+}
+
+// Advances on publication, even if a later cutover returns to the same model and endpoint.
+export function readActiveCentralEmbeddingEpoch(store: KnowledgeStore): number {
+  return readActiveCentralEmbeddingRecord(store)?.epoch ?? 0;
 }
 
 // The first time a store is asked, it records its active model. A store that already holds pods
@@ -92,18 +112,21 @@ export function adoptActiveCentralEmbedding(
   configured: CentralEmbeddingModelRef,
 ): CentralEmbeddingModelRef {
   const db = store._internal.db;
-  const existing = readActiveCentralEmbedding(store);
+  const existing = readActiveCentralEmbeddingRecord(store);
   const podModel = mostCommonPodModel(store);
   if (podModel === undefined && readMigrationTarget(db) === undefined) {
     const followed = { modelId: configured.modelId, provider: configured.provider };
     if (existing === undefined || !sameModelRef(existing, followed)) {
-      writeMeta(db, ACTIVE_KEY, followed);
+      writeMeta(db, ACTIVE_KEY, {
+        ...followed,
+        epoch: existing === undefined ? 0 : existing.epoch + 1,
+      });
     }
     return followed;
   }
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) return { modelId: existing.modelId, provider: existing.provider };
   const adopted = podModel ?? { modelId: configured.modelId, provider: configured.provider };
-  writeMeta(db, ACTIVE_KEY, adopted);
+  writeMeta(db, ACTIVE_KEY, { ...adopted, epoch: 0 });
   return adopted;
 }
 
@@ -550,7 +573,7 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
       modelId: checked.target.identity.modelId,
       provider: checked.target.identity.provider,
     };
-    writeMeta(db, ACTIVE_KEY, active);
+    writeMeta(db, ACTIVE_KEY, { ...active, epoch: readActiveCentralEmbeddingEpoch(store) + 1 });
     db.prepare("DELETE FROM schema_meta WHERE key = :k").run({ k: TARGET_KEY });
     db.exec("DELETE FROM embedding_migration_pods");
     db.exec("DELETE FROM vectors_shadow");

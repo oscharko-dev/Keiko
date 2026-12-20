@@ -32,6 +32,7 @@ import type {
 import type {
   ChunkId,
   DocumentId,
+  EmbeddingModelIdentity,
   KnowledgeCapsuleId,
   KnowledgePodModelUsePolicy,
   KnowledgeSourceId,
@@ -46,10 +47,14 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 
 import {
+  cutOverEmbeddingMigration,
   openKnowledgeStore,
   persistHtmlManualSourceMetadata,
+  reembedPodIntoShadow,
   resolveKnowledgeStorePath,
+  startEmbeddingMigration,
   updateCapsuleState,
+  type KnowledgeStore,
   type RetrievalResult,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
@@ -76,6 +81,7 @@ import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
   parseGatewayConfig,
   type GatewayCallRequest,
+  type OpenAIEmbeddingOutcome,
   type ModelCapability,
   type NormalizedResponse,
   type RerankOutcome,
@@ -123,6 +129,10 @@ const dataOnlyDifferential = vi.hoisted(() => ({
   serial: 0,
   packs: [] as unknown[],
 }));
+const connectorReadGate = vi.hoisted(() => ({
+  afterRead: undefined as
+    ((result: RetrievalResult, modelId: string | undefined) => Promise<void>) | undefined,
+}));
 vi.mock("node:crypto", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:crypto")>();
   return {
@@ -139,6 +149,13 @@ vi.mock("@oscharko-dev/keiko-local-knowledge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@oscharko-dev/keiko-local-knowledge")>();
   return {
     ...actual,
+    runLocalKnowledgeRetrieval: async (
+      ...args: Parameters<typeof actual.runLocalKnowledgeRetrieval>
+    ): ReturnType<typeof actual.runLocalKnowledgeRetrieval> => {
+      const result = await actual.runLocalKnowledgeRetrieval(...args);
+      await connectorReadGate.afterRead?.(result, args[0].centralEmbeddingModel?.modelId);
+      return result;
+    },
     runGroundedAnswer: async (
       ...args: Parameters<typeof actual.runGroundedAnswer>
     ): ReturnType<typeof actual.runGroundedAnswer> => {
@@ -216,6 +233,7 @@ beforeEach(() => {
 
 afterEach(() => {
   dataOnlyDifferential.enabled = false;
+  connectorReadGate.afterRead = undefined;
   vi.useRealTimers();
   resetServerLogger();
   store.close();
@@ -4059,6 +4077,331 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
 });
 
 // ─── Case 4c: Configured model reranker over hybrid candidates ────────────────
+
+// The old and replacement indexes share the question vocabulary but have distinct live rows.
+const CUTOVER_OLD: EmbeddingModelIdentity = {
+  modelId: "text-embedding-3-small",
+  provider: "openai",
+  vectorDimensions: 1536,
+  vectorMetric: "cosine",
+};
+const CUTOVER_NEW: EmbeddingModelIdentity = {
+  ...CUTOVER_OLD,
+  modelId: "text-embedding-3-large",
+};
+const CUTOVER_QUESTION = "What does the handover policy establish?";
+const HOLDOVER_WITNESS = "Holdover witness";
+const REPLACEMENT_WITNESS = "Replacement witness";
+
+async function seedCutoverPods(
+  knowledgeStore: KnowledgeStore,
+  count: number,
+): Promise<readonly KnowledgeCapsuleId[]> {
+  const ids: KnowledgeCapsuleId[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const label = `Handover Pod ${String(index + 1)}`;
+    const witness = index === count - 1 ? REPLACEMENT_WITNESS : HOLDOVER_WITNESS;
+    const pod = await seedCapsuleWithVectors(knowledgeStore, {
+      displayName: label,
+      ...seedIds(label),
+      documentId: `doc-handover-${String(index)}`,
+      identity: CUTOVER_OLD,
+      text: `The handover policy is documented. ${witness} ${String(index + 1)}.`,
+      chunkingOptions: { maxTokens: 128, minTokens: 0, overlapTokens: 0 },
+    });
+    updateCapsuleState(knowledgeStore, pod.capsuleId, "ready");
+    ids.push(pod.capsuleId);
+  }
+  return ids;
+}
+
+async function prepareCutover(
+  knowledgeStore: KnowledgeStore,
+  pods: readonly KnowledgeCapsuleId[],
+  target: EmbeddingModelIdentity,
+): Promise<void> {
+  const moved = pods.at(-1);
+  if (moved === undefined) throw new TypeError("Expected a Pod to re-index");
+  startEmbeddingMigration(
+    knowledgeStore,
+    target,
+    pods.map((capsuleId) => ({
+      capsuleId,
+      choice: capsuleId === moved ? "reindex" : "leave",
+    })),
+  );
+  const prepared = await reembedPodIntoShadow(knowledgeStore, moved, {
+    adapter: scriptedAdapter({ identity: target }),
+    batchSize: 64,
+    concurrency: 1,
+    now: () => NOW,
+    idSource: () => "hybrid-shadow-fixture",
+  });
+  expect(prepared).toMatchObject({ state: "ready" });
+}
+
+function cutoverDeps(rerankRequest?: NonNullable<UiHandlerDeps["rerankRequest"]>): UiHandlerDeps {
+  const baseUrl = "https://handover-provider.example.test/v1";
+  const config = parseGatewayConfig({
+    providers: [CUTOVER_OLD, CUTOVER_NEW].map(({ modelId }) => ({
+      modelId,
+      baseUrl,
+      apiKey: "fixture-embedding-key",
+    })),
+    groundedAnswers: { ownAssessment: "disabled" },
+    ...(rerankRequest === undefined
+      ? {}
+      : {
+          reranker: {
+            modelId: "reranker-handover",
+            baseUrl,
+            apiKey: "fixture-reranker-key",
+            timeoutMs: 1000,
+          },
+        }),
+  });
+  const old = scriptedAdapter({ identity: CUTOVER_OLD });
+  const replacement = scriptedAdapter({ identity: CUTOVER_NEW });
+  return hybridDeps({
+    config,
+    configPresent: true,
+    localKnowledgeEmbeddingRequest: (call): Promise<OpenAIEmbeddingOutcome> =>
+      (call.modelId === CUTOVER_NEW.modelId ? replacement : old).request(call),
+    ...(rerankRequest === undefined ? {} : { rerankRequest }),
+  });
+}
+
+function askDuringCutover(
+  pods: readonly KnowledgeCapsuleId[],
+  deps: UiHandlerDeps,
+  prompts: string[],
+  entailmentStageFactory?: NonNullable<HybridSeam["entailmentStageFactory"]>,
+): { readonly chatId: string; readonly pending: ReturnType<typeof handleGroundedAsk> } {
+  const chatId = makeHybridChat(
+    [],
+    pods.map((capsuleId) => ({ kind: "capsule", capsuleId, connectedAtMs: NOW })),
+  );
+  return {
+    chatId,
+    pending: handleGroundedAsk(
+      {
+        ...routeCtx(JSON.stringify({ chatId, content: CUTOVER_QUESTION })),
+        correlationId: "hybrid-cutover-fixture",
+      },
+      deps,
+      undefined,
+      undefined,
+      {
+        answer: (_system, user) => {
+          prompts.push(user);
+          return Promise.resolve("The handover policy is documented [1].");
+        },
+        ...(entailmentStageFactory === undefined ? {} : { entailmentStageFactory }),
+      },
+    ),
+  };
+}
+
+describe("hybrid central embedding cutover (#4821)", () => {
+  it("re-acquires every connector after a cutover between retrieval waves", async () => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 5);
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const oldWave = deferred<boolean>();
+      const oldEvidence: RetrievalResult[] = [];
+      connectorReadGate.afterRead = async (result, modelId): Promise<void> => {
+        if (modelId !== CUTOVER_OLD.modelId || oldEvidence.length >= 4) return;
+        oldEvidence.push(result);
+        if (oldEvidence.length === 4) oldWave.resolve(true);
+        await resume.promise;
+      };
+      const prompts: string[] = [];
+      const { pending } = askDuringCutover(pods, cutoverDeps(), prompts);
+      try {
+        expect(await Promise.race([oldWave.promise, pending.then(() => false)])).toBe(true);
+        expect(oldEvidence.map((outcome) => outcome.references.length)).toEqual([1, 1, 1, 1]);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({
+          ok: true,
+          movedPodCount: 1,
+          leftPodCount: 4,
+        });
+      } finally {
+        resume.resolve(undefined);
+      }
+      const result = await pending;
+      expect(result.status).toBe(200);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain(REPLACEMENT_WITNESS);
+      expect(prompts[0]).not.toContain(HOLDOVER_WITNESS);
+      const answer = asHybrid(result.body as GroundedAnswer);
+      expect(
+        answer.retrievalActivity?.pods.filter((pod) =>
+          pod.reasonCodes.includes("reindex-required"),
+        ),
+      ).toHaveLength(4);
+    } finally {
+      knowledgeStore.close();
+    }
+  });
+
+  it("discards a synthesized answer if the epoch changes before citation judgment settles", async () => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 2);
+      const entered = deferred<boolean>();
+      const prompts: string[] = [];
+      const record = vi.fn<NonNullable<UiHandlerDeps["diagnostics"]>["record"]>();
+      const { chatId, pending } = askDuringCutover(
+        pods,
+        { ...cutoverDeps(), diagnostics: { record } },
+        prompts,
+        () => ({
+          evaluate: (): Promise<readonly UncertaintyMarker[]> => Promise.resolve([]),
+          evaluateNumeric: (): Promise<readonly UncertaintyMarker[]> => Promise.resolve([]),
+          evaluateHybrid: async (): Promise<readonly UncertaintyMarker[]> => {
+            entered.resolve(true);
+            await resume.promise;
+            return [];
+          },
+        }),
+      );
+      try {
+        expect(await Promise.race([entered.promise, pending.then(() => false)])).toBe(true);
+        expect(prompts).toHaveLength(1);
+        await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({
+        status: 409,
+        body: { error: { code: "GROUNDING_SCOPE_CHANGED" } },
+      });
+      expect(store.listMessages(chatId).map(({ role }) => role)).toEqual(["user"]);
+      const refusal = record.mock.calls
+        .map(([event]) => event)
+        .find((event) => event.source === "grounded.qa.embedding-epoch-changed");
+      expect(refusal).toMatchObject({
+        correlationId: "hybrid-cutover-fixture",
+        httpStatus: 409,
+        diagnosticOutcome: "request-refused",
+      });
+      expect(JSON.stringify(refusal)).not.toContain(HOLDOVER_WITNESS);
+    } finally {
+      knowledgeStore.close();
+    }
+  });
+
+  it("checks the epoch again at a deferred physical answer send", async () => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 2);
+      const chatId = makeHybridChat(
+        [],
+        pods.map((capsuleId) => ({
+          kind: "capsule",
+          capsuleId,
+          connectedAtMs: NOW,
+        })),
+      );
+      const chat = store.findChatById(chatId);
+      if (chat === undefined) throw new TypeError("Expected hybrid Chat");
+      const waitingToSend = deferred<boolean>();
+      let sends = 0;
+      const model: ModelPort = {
+        call: async (request): Promise<NormalizedResponse> => {
+          expect(request.messages.at(-1)?.content).toContain(HOLDOVER_WITNESS);
+          waitingToSend.resolve(true);
+          await resume.promise;
+          request.refreshAttemptMessages?.(request.messages);
+          sends += 1;
+          throw new Error("Provider sent stale evidence");
+        },
+      };
+      const pending = runHybridGroundedAsk({
+        chat,
+        content: CUTOVER_QUESTION,
+        modelId: CHAT_MODEL,
+        contextProfile: undefined,
+        deps: { ...cutoverDeps(), modelPortFactory: () => model },
+        signal: new AbortController().signal,
+      });
+      try {
+        expect(await Promise.race([waitingToSend.promise, pending.then(() => false)])).toBe(true);
+        await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({ status: 409 });
+      expect(sends).toBe(0);
+      expect(store.listMessages(chatId)).toHaveLength(0);
+    } finally {
+      knowledgeStore.close();
+    }
+  });
+
+  it.each([true, false])(
+    "blocks preassembled evidence after an ABA cutover when the reranker succeeds: %s",
+    async (rerankerSucceeds) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      const resume = deferred<undefined>();
+      try {
+        const pods = await seedCutoverPods(knowledgeStore, 2);
+        const rerankEntered = deferred<boolean>();
+        const prompts: string[] = [];
+        const { chatId, pending } = askDuringCutover(
+          pods,
+          cutoverDeps(async (request) => {
+            expect(request.documents.join(" ")).toContain(REPLACEMENT_WITNESS);
+            rerankEntered.resolve(true);
+            await resume.promise;
+            return rerankerSucceeds
+              ? {
+                  ok: true,
+                  value: { modelId: request.modelId, results: [{ index: 0, relevanceScore: 0.9 }] },
+                }
+              : { ok: false, kind: "transport" };
+          }),
+          prompts,
+        );
+        try {
+          expect(await Promise.race([rerankEntered.promise, pending.then(() => false)])).toBe(true);
+          await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+          expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({
+            ok: true,
+            active: { modelId: CUTOVER_NEW.modelId },
+          });
+          await prepareCutover(knowledgeStore, pods, CUTOVER_OLD);
+          expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({
+            ok: true,
+            active: { modelId: CUTOVER_OLD.modelId },
+          });
+        } finally {
+          resume.resolve(undefined);
+        }
+        const result = await pending;
+        expect(prompts).toEqual([]);
+        expect(result.status).toBe(409);
+        expect(store.listMessages(chatId).map(({ role }) => role)).toEqual(["user"]);
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
+});
 
 describe("hybrid model reranker", () => {
   it("passes the resolved follow-up to real connector retrieval without answer-only memory", async () => {

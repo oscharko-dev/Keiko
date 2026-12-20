@@ -284,6 +284,13 @@ one admitted embedding space. Callers that name no central model (offline evalua
 per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
 model (#4821)").
 
+Each cutover advances an epoch in the same store transaction as the active model and indexes.
+A hybrid question pins one epoch and active identity across its connector queries. If a cutover
+interrupts acquisition, it can repeat the connector reads under the new epoch while keeping
+independent folder results. A change after acquisition invalidates the selected evidence before a
+provider send or answer publication, including a return to the same model through two cutovers.
+The answer does not replay a model or tool turn after an epoch change.
+
 The central model is the store's **active** model, recorded when the store is first asked (its
 pods' most common model, or the configured one while it holds no pods). A changed configuration
 names only the target: the pods are re-embedded into a shadow table while the old index answers,
