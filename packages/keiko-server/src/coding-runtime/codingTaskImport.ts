@@ -2,8 +2,9 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   CODING_TASK_EXPORT_SCHEMA,
   CODING_TASK_EXPORT_SCHEMA_VERSION,
-  CODING_TASK_IMPORT_MAX_MESSAGES,
+  isCodingTaskAutomaticMessageType,
   type CodingHistoryTask,
+  type CodingTaskAutomaticMessageType,
   type CodingTaskImportResponse,
   type CodingTaskImportSource,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -18,6 +19,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
 import {
   codingHistoryChunkEnd,
+  codingHistoryChunkSourceId,
   type CodingHistoryImportedMessage,
 } from "../store/codingHistory.js";
 import {
@@ -31,8 +33,8 @@ import {
  * export, and of OpenCode's `session import`. The human picks a file; it becomes a new task of this
  * operator in the active workspace. Two files are read: Keiko's own task export, and the transcript
  * an earlier OpenCode release wrote with `opencode export`. The file is untrusted historical data:
- * only the conversation's text is taken, each string is stripped of invisible format characters and
- * redacted again, and the task never carries the file's ids, runs, paths, tools or settings. It has
+ * the conversation keeps its text and declared authors. Each string is stripped of invisible format
+ * characters and redacted again. The imported task has no file-supplied ids, paths, tools or settings. It has
  * no run of its own, so continuing it starts a fork that carries the conversation as context.
  */
 
@@ -128,6 +130,7 @@ interface FileMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly timestamp?: number;
+  readonly taskType?: CodingTaskAutomaticMessageType;
 }
 
 export type CodingTaskImportParse =
@@ -138,11 +141,12 @@ export type CodingTaskImportParse =
       readonly messages: readonly FileMessage[];
       /** Messages the file holds that carry no conversation text: system lines, tool-only turns. */
       readonly skipped: number;
+      readonly omitted?: number;
     }
   | { readonly kind: "refused"; readonly reason: "invalid-document" | "unsupported-version" };
 
 const INVALID = { kind: "refused", reason: "invalid-document" } as const;
-// The keys Keiko's own export writes (schema version 1); a file with any other key was not written
+// The keys Keiko's own export writes; a file with any other key was not written
 // by this export and is refused rather than half-read.
 const EXPORT_KEYS: ReadonlySet<string> = new Set([
   "schema",
@@ -162,6 +166,7 @@ const EXPORT_MESSAGE_KEYS: ReadonlySet<string> = new Set([
   "text",
   "timestamp",
   "runId",
+  "taskType",
 ]);
 // The latest instant a JavaScript date can hold.
 const MAX_INSTANT = 8.64e15;
@@ -197,28 +202,36 @@ function exportInstant(timestamp: string | undefined): number | undefined {
 }
 
 /** One message of Keiko's export; `skipped` for a system line, `undefined` when malformed. */
-function exportMessage(entry: unknown): FileMessage | "skipped" | undefined {
+function exportMessage(entry: unknown, hasAuthors: boolean): FileMessage | "skipped" | undefined {
   if (!isRecord(entry) || !closedKeys(entry, EXPORT_MESSAGE_KEYS)) return undefined;
-  const { text, timestamp } = entry;
+  const { text, timestamp, taskType } = entry;
   if (typeof text !== "string" || (timestamp !== undefined && typeof timestamp !== "string"))
     return undefined;
   const role = exportRole(entry.role);
+  if (
+    taskType !== undefined &&
+    (!hasAuthors || role !== "user" || !isCodingTaskAutomaticMessageType(taskType))
+  )
+    return undefined;
   if (role === undefined || role === "skipped") return role;
   if (text.trim().length === 0) return "skipped";
-  return withTime(role, text, exportInstant(timestamp));
+  return {
+    ...withTime(role, text, exportInstant(timestamp)),
+    ...(taskType === undefined ? {} : { taskType }),
+  };
 }
 
 function parseExport(document: Readonly<Record<string, unknown>>): CodingTaskImportParse {
-  if (document.schemaVersion !== CODING_TASK_EXPORT_SCHEMA_VERSION)
-    return { kind: "refused", reason: "unsupported-version" };
-  const { task, messages } = document;
+  const { schemaVersion, omittedMessageCount, task, messages } = document;
+  const hasAuthors = schemaVersion === CODING_TASK_EXPORT_SCHEMA_VERSION;
+  if (schemaVersion !== 1 && !hasAuthors) return { kind: "refused", reason: "unsupported-version" };
   if (!closedKeys(document, EXPORT_KEYS) || !isRecord(task) || !Array.isArray(messages))
     return INVALID;
   if (typeof task.title !== "string") return INVALID;
   const kept: FileMessage[] = [];
   let skipped = 0;
   for (const entry of messages as readonly unknown[]) {
-    const message = exportMessage(entry);
+    const message = exportMessage(entry, hasAuthors);
     if (message === undefined) return INVALID;
     if (message === "skipped") skipped += 1;
     else kept.push(message);
@@ -229,6 +242,12 @@ function parseExport(document: Readonly<Record<string, unknown>>): CodingTaskImp
     title: task.title,
     messages: kept,
     skipped,
+    omitted:
+      typeof omittedMessageCount === "number" &&
+      Number.isSafeInteger(omittedMessageCount) &&
+      omittedMessageCount > 0
+        ? omittedMessageCount
+        : 0,
   };
 }
 
@@ -288,7 +307,8 @@ export interface CodingTaskImportTask {
 
 interface BuiltImport {
   readonly task: CodingTaskImportTask;
-  readonly omitted: number;
+  readonly messageCount: number;
+  readonly skippedAfterCleaning: number;
   readonly redacted: number;
 }
 
@@ -311,11 +331,21 @@ function importedTitle(title: string | undefined, clean: (value: string) => stri
 }
 
 /** A message longer than one stored message is kept whole as consecutive stored messages. */
-function chunked(message: FileMessage, text: string): readonly CodingHistoryImportedMessage[] {
+function chunked(
+  message: FileMessage,
+  text: string,
+  index: number,
+): readonly CodingHistoryImportedMessage[] {
   const chunks: CodingHistoryImportedMessage[] = [];
+  const sourceId = `imported-${String(index)}`;
   for (let offset = 0; offset < text.length;) {
     const end = codingHistoryChunkEnd(text, offset);
-    chunks.push({ role: message.role, content: text.slice(offset, end) });
+    chunks.push({
+      role: message.role,
+      sourceId: codingHistoryChunkSourceId(sourceId, offset),
+      content: text.slice(offset, end),
+      ...(message.taskType === undefined ? {} : { taskType: message.taskType }),
+    });
     offset = end;
   }
   return chunks;
@@ -348,15 +378,18 @@ function buildImport(
 ): BuiltImport {
   const clean = cleaner(redactText);
   let redacted = 0;
-  const stored = parsed.messages.flatMap((message) => {
+  let messageCount = 0;
+  const stored = parsed.messages.flatMap((message, index) => {
     const text = clean(message.text);
     if (text !== message.text) redacted += 1;
-    return chunked(message, text).map((chunk) => ({ message, stored: chunk }));
+    if (text.trim().length === 0) return [];
+    messageCount += 1;
+    return chunked(message, text, index).map((chunk) => ({ message, stored: chunk }));
   });
-  const kept = stored.slice(Math.max(0, stored.length - CODING_TASK_IMPORT_MAX_MESSAGES));
   return {
-    task: { title: importedTitle(parsed.title, clean), messages: ordered(kept, now) },
-    omitted: stored.length - kept.length,
+    task: { title: importedTitle(parsed.title, clean), messages: ordered(stored, now) },
+    messageCount,
+    skippedAfterCleaning: parsed.messages.length - messageCount,
     redacted,
   };
 }
@@ -414,19 +447,20 @@ async function importFile(
   }
   const parsed = parseCodingTaskImport(value);
   if (parsed.kind === "refused") return recordRefusal(log, request, parsed.reason, { byteCount });
-  const { source, skipped } = parsed;
+  const { source } = parsed;
   const built = buildImport(parsed, ports.redactText, ports.now());
+  const skippedMessageCount = parsed.skipped + built.skippedAfterCleaning;
   if (built.task.messages.length === 0)
     return recordRefusal(log, request, "empty", {
       source,
       byteCount,
-      skippedMessageCount: skipped,
+      skippedMessageCount,
     });
   const task = store(built.task);
   const counts = {
-    messageCount: built.task.messages.length,
-    omittedMessageCount: built.omitted,
-    skippedMessageCount: skipped,
+    messageCount: built.messageCount,
+    omittedMessageCount: parsed.omitted ?? 0,
+    skippedMessageCount,
   };
   recordImport(log, "completed", {
     correlationId: request.correlationId,
