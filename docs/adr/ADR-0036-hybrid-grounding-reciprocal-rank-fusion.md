@@ -290,9 +290,11 @@ A grounded Chat pins the epoch and active identity across its initial Pod retrie
 and again before it publishes passages. If a cutover interrupts hybrid acquisition, Keiko can
 repeat the connector reads under the new epoch while keeping independent folder results. After
 acquisition, each answer, citation judgment and reranker batch checks the epoch at physical
-dispatch, including retries. A change invalidates pending evidence and prevents answer publication,
-even if a second cutover has returned to the original model. Any new question starts with the
-current indexes.
+dispatch, including retries. The canonical turn checks the epoch again before enriching the answer
+with memory and immediately before making the assistant message visible. A change discards the
+staged answer and citations, even if a second cutover has returned to the original model.
+Retrieval and model-use audit lines record work that already occurred. A new question starts with
+the current indexes.
 
 The central model is the store's **active** model, recorded when the store is first asked (its
 pods' most common model, or the configured one while it holds no pods). A changed configuration

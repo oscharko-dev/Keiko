@@ -317,6 +317,7 @@ export interface HybridGroundedAskCtx extends GroundedRetrievalContinuityInput {
   // ADR-0173 D5: the request-scoped correlation id, threaded from PreparedGroundedAsk into the
   // GatewayCallRequest.logContext the hybrid answerer stamps onto its model.call.
   readonly correlationId?: string | undefined;
+  readonly onKnowledgeEmbeddingEpoch?: ((epoch: KnowledgeEmbeddingEpoch) => void) | undefined;
   readonly assertEvidenceCurrent?: () => void;
   readonly folderRetriever?: FolderRetriever;
   readonly connectorRetrieve?: ConnectorRetrieve;
@@ -2745,10 +2746,10 @@ async function runHybridWithStore(
   });
   if ("status" in acquisition) return acquisition;
   const acquired = acquisition.plan.epoch;
-  const assertEvidenceCurrent =
-    acquired === undefined
-      ? undefined
-      : bindKnowledgeEvidenceEpoch(ctx.deps, store, acquired).assertCurrent;
+  const binding =
+    acquired === undefined ? undefined : bindKnowledgeEvidenceEpoch(ctx.deps, store, acquired);
+  if (binding !== undefined) ctx.onKnowledgeEmbeddingEpoch?.(binding.epoch);
+  const assertEvidenceCurrent = binding?.assertCurrent;
   const answerCtx = {
     ...ctx,
     ...(assertEvidenceCurrent === undefined ? {} : { assertEvidenceCurrent }),

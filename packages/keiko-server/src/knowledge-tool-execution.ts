@@ -129,13 +129,16 @@ function knowledgeToolDiagnostic(
   context: RequirementsToolContext,
   error: unknown,
 ): ReturnType<typeof serverDiagnosticFromError> {
-  return serverDiagnosticFromError({
+  const diagnostic = serverDiagnosticFromError({
     correlationId: correlationIdOrUnknown(context.correlationId),
     operation: "knowledge.documents",
     source: "knowledge-tool-execution",
     error,
     redact: () => "server-operation-failed",
   });
+  return error instanceof KnowledgeEmbeddingEpochChanged
+    ? { ...diagnostic, errorClass: "validation-failed", diagnosticOutcome: "request-refused" }
+    : diagnostic;
 }
 
 function retrievalEpochFailure(): KnowledgeToolRead {

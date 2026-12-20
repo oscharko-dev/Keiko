@@ -82,6 +82,7 @@ import type { EntailmentStage } from "./grounded-entailment-stage.js";
 import { ClarificationNeededError } from "./grounded-orchestrator.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
+  createDefaultChatCapability,
   parseGatewayConfig,
   requestLiteLLMRerank,
   type GatewayCallRequest,
@@ -103,7 +104,9 @@ import {
   type HybridGroundedAskCtx,
 } from "./grounded-qa-hybrid.js";
 import { normalizeGroundedAnswerPayload } from "./grounded-answer.js";
-import { createInMemoryUiStore, type UiStore } from "./store/index.js";
+import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "./store/index.js";
+import { createMemoryVault } from "@oscharko-dev/keiko-memory-vault";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
 import { createKnowledgeRequirementsProvider } from "./requirementsTool.js";
@@ -120,13 +123,21 @@ import { mockRequest, mockResponse } from "./_support.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
-import { createServerLogger, setServerLogger } from "./observability/index.js";
+import {
+  closeFileServerLogSinks,
+  createServerLogger,
+  setServerLogger,
+} from "./observability/index.js";
+import { lookupGroundedTurn } from "./grounded-turn-registry.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { WorkspaceNotFoundError } from "@oscharko-dev/keiko-workspace";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
+  expectRegisteredActivityLogLine,
+  persistedActivityLogLines,
+  readPersistedActivityLog,
 } from "../../../tests/support/activity-log-proof.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -146,6 +157,25 @@ const connectorReadGate = vi.hoisted(() => ({
   afterRead: undefined as
     ((result: RetrievalResult, modelId: string | undefined) => Promise<void>) | undefined,
 }));
+const memoryDeliveryGate = vi.hoisted(() => ({
+  pause: undefined as (() => Promise<void>) | undefined,
+}));
+vi.mock("./memory-turn-enablement.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./memory-turn-enablement.js")>();
+  return {
+    ...actual,
+    answerMemoryResult: async (
+      ...args: Parameters<typeof actual.answerMemoryResult>
+    ): ReturnType<typeof actual.answerMemoryResult> => {
+      const delivery = await actual.answerMemoryResult(...args);
+      // The precomputed recall reaches this port during canonical answer enrichment.
+      if (args[2] !== undefined && memoryDeliveryGate.pause !== undefined) {
+        await memoryDeliveryGate.pause();
+      }
+      return delivery;
+    },
+  };
+});
 vi.mock("node:crypto", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:crypto")>();
   return {
@@ -255,6 +285,7 @@ afterEach(() => {
   dataOnlyDifferential.enabled = false;
   connectorReadGate.afterRead = undefined;
   toolGroupGate.afterRead = undefined;
+  memoryDeliveryGate.pause = undefined;
   vi.useRealTimers();
   resetServerLogger();
   store.close();
@@ -4223,6 +4254,198 @@ function askDuringCutover(
   };
 }
 
+function canonicalCutoverConfig(): NonNullable<UiHandlerDeps["config"]> {
+  const config = cutoverDeps().config;
+  if (config === undefined) throw new TypeError("Expected fixture embedding configuration");
+  return {
+    ...config,
+    providers: [
+      ...config.providers,
+      {
+        modelId: CHAT_MODEL,
+        baseUrl: "https://handover-chat.example.invalid/v1",
+        apiKey: "fixture-chat-key",
+        timeoutMs: 1000,
+        maxRetries: 0,
+        retryBaseDelayMs: 1,
+      },
+    ],
+    capabilities: [...(config.capabilities ?? []), createDefaultChatCapability(CHAT_MODEL)],
+  };
+}
+
+function canonicalCutoverChat(
+  chatStore: UiStore,
+  knowledgeStore: KnowledgeStore,
+  pods: readonly KnowledgeCapsuleId[],
+  mode: "scoped" | "hybrid",
+): { readonly id: string; readonly projectPath: string } {
+  const root = tempRoot(`canonical-${mode}-project`);
+  const project = chatStore.createProject(root, "Canonical Chat");
+  const chat = chatStore.createChat(project.path, "Cutover confirmation", CHAT_MODEL);
+  const scopes: readonly ChatLocalKnowledgeScope[] =
+    mode === "scoped"
+      ? [
+          {
+            kind: "capsule-set",
+            connectedAtMs: NOW,
+            capsuleSetId: createCapsuleSet(knowledgeStore, {
+              id: "canonical-cutover-set" as CapsuleSetId,
+              displayName: "Handover Set",
+              tags: [],
+              capsuleIds: pods,
+            }).id,
+          },
+        ]
+      : pods.map((capsuleId) => ({ kind: "capsule", capsuleId, connectedAtMs: NOW }));
+  return chatStore.updateChat(chat.id, { localKnowledgeScopes: scopes });
+}
+
+function canonicalCutoverRoute(chatId: string, projectPath: string): RouteContext {
+  return {
+    ...routeCtx(
+      JSON.stringify({
+        chatId,
+        content: CUTOVER_QUESTION,
+        modelId: CHAT_MODEL,
+        clientTurnId: "canonical-cutover-turn",
+        memory: {
+          enabled: true,
+          mode: "governed-assist",
+          budgetTokens: 1200,
+          context: {
+            userId: "local-operator",
+            workspaceId: projectPath,
+            projectId: projectPath,
+            conversationId: chatId,
+          },
+        },
+      }),
+    ),
+    correlationId: "canonical-grounded-epoch",
+  };
+}
+
+it.each(["scoped", "hybrid"] as const)(
+  "withholds canonical %s publication after a cutover during final memory enrichment",
+  async (mode) => {
+    const dbPath = join(tmp, "canonical-ui.db");
+    const persistedChat = withMemoryAllowed(createNodeUiStore(dbPath));
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const vault = createMemoryVault({
+      memoryDir: tempRoot("canonical-memory"),
+      redactString: (value) => value,
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 2);
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const chat = canonicalCutoverChat(persistedChat, knowledgeStore, pods, mode);
+      const bufferedLog = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink: bufferedLog, level: "debug" }));
+      const synthesisRequests: GatewayCallRequest[] = [];
+      const deps: UiHandlerDeps = {
+        ...cutoverDeps(),
+        config: canonicalCutoverConfig(),
+        store: persistedChat,
+        uiDbPath: dbPath,
+        memoryVault: vault,
+        modelPortFactory: () => ({
+          call: (request): Promise<NormalizedResponse> => {
+            const rewriting =
+              request.messages[0]?.content.startsWith("Rewrite broad retrieval questions") === true;
+            if (!rewriting) synthesisRequests.push(request);
+            return Promise.resolve({
+              modelId: CHAT_MODEL,
+              content: rewriting ? '{"queries":[]}' : "The handover policy is documented [1].",
+              toolCalls: [],
+              structuredOutput: null,
+              finishReason: "stop",
+              usage: {
+                requestId: "canonical-epoch-answer",
+                promptTokens: 1,
+                completionTokens: 1,
+                latencyMs: 1,
+                costClass: "low",
+              },
+            });
+          },
+        }),
+      };
+      const enrichment = deferred<boolean>();
+      memoryDeliveryGate.pause = async (): Promise<void> => {
+        enrichment.resolve(true);
+        await resume.promise;
+      };
+      const staged = vi.spyOn(persistedChat, "attachGroundedAnswer");
+      const complete = vi.spyOn(persistedChat, "completeChatTurn");
+      const pending = handleGroundedAsk(canonicalCutoverRoute(chat.id, chat.projectPath), deps);
+      let stagedId: string | undefined;
+      try {
+        expect(await Promise.race([enrichment.promise, pending.then(() => false)])).toBe(true);
+        const firstStage = staged.mock.calls[0];
+        expect(firstStage?.[1]).toMatchObject({
+          content: "The handover policy is documented [1].",
+        });
+        expect(firstStage?.[2]?.length).toBeGreaterThan(0);
+        stagedId = firstStage?.[0];
+        expect(complete).not.toHaveBeenCalled();
+        expect(persistedChat.listMessages(chat.id).map((message) => message.role)).toEqual([
+          "user",
+        ]);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({
+          ok: true,
+          movedPodCount: 1,
+          leftPodCount: 1,
+        });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({
+        status: 409,
+        body: {
+          error: { code: "GROUNDING_SCOPE_CHANGED", correlationId: "canonical-grounded-epoch" },
+        },
+      });
+      expect(complete).not.toHaveBeenCalled();
+      expect(synthesisRequests).toHaveLength(1);
+      expect(bufferedLog.events.filter((event) => event.op === "chat.response.message")).toEqual(
+        [],
+      );
+      expect(bufferedLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "chat.send.rejected",
+          status: 409,
+          correlationId: "canonical-grounded-epoch",
+        }),
+      );
+      const reopened = createNodeUiStore(dbPath);
+      try {
+        expect(reopened.listMessages(chat.id)).toMatchObject([
+          { role: "user", content: CUTOVER_QUESTION },
+        ]);
+        if (stagedId === undefined) throw new TypeError("Expected a staged answer id");
+        expect(reopened.findMessageById(stagedId)).toBeUndefined();
+        expect(reopened.findGroundedPreviewCitations(stagedId)).toBeUndefined();
+        expect(lookupGroundedTurn(stagedId)).toBeUndefined();
+        expect(reopened.memoryLearning?.hasPendingMarkedUser(chat.id)).toBe(false);
+      } finally {
+        reopened.close();
+      }
+      // A refused publication must not erase the fact that the model already received evidence.
+      expect(pods.flatMap(auditReferenceCountsFor)).toContainEqual(
+        expect.objectContaining({ kind: "model-context-sent" }),
+      );
+    } finally {
+      vault.close();
+      persistedChat.close();
+      knowledgeStore.close();
+    }
+  },
+);
+
 describe("hybrid central embedding cutover (#4821)", () => {
   it("re-acquires every connector after a cutover between retrieval waves", async () => {
     const knowledgeStore = openKnowledgeStore({
@@ -4307,6 +4530,8 @@ describe("hybrid central embedding cutover (#4821)", () => {
         const turn = createKnowledgeRetrievalTurn();
         const readout = knowledgeCitationReadout(turn);
         readout.open(1);
+        const diagnosticDir = tempRoot("epoch-refusal-log");
+        vi.stubEnv("KEIKO_STATE_DIR", diagnosticDir);
         const tool = createKnowledgeRequirementsProvider(cutoverDeps())
           .tools()
           .find(({ name }) => name === "knowledge.documents");
@@ -4350,7 +4575,25 @@ describe("hybrid central embedding cutover (#4821)", () => {
         expect(result.data).not.toHaveProperty("items");
         expect(readout.passages().every((passage) => passage === undefined)).toBe(true);
         expect(turn.searches).toBe(0);
+        const diagnostics = persistedActivityLogLines(
+          readPersistedActivityLog(diagnosticDir),
+          "server.diagnostic.failure",
+        );
+        expect(diagnostics).toHaveLength(1);
+        const line = diagnostics[0] ?? "";
+        expect(expectRegisteredActivityLogLine("server.diagnostic.failure", line)).toMatchObject({
+          level: "warn",
+          errorKind: "validation-failed",
+          diagnosticOutcome: "request-refused",
+          code: "GROUNDING_SCOPE_CHANGED",
+          correlationId: "hybrid-tool-group-cutover",
+          diagnosticOperation: "knowledge.documents",
+        });
+        expect(line).not.toContain(CUTOVER_QUESTION);
+        expect(line).not.toContain(REPLACEMENT_WITNESS);
       } finally {
+        closeFileServerLogSinks();
+        vi.unstubAllEnvs();
         knowledgeStore.close();
       }
     },

@@ -3223,16 +3223,12 @@ function createScopedAnswerGenerator(
   );
 }
 
-// The trailing three positional parameters `runScopedGroundedAnswer` used to take (signal,
-// readinessAdmission, correlationId) bundled into one object so the function itself stays under
-// the repository's 7-parameter ceiling (Sonar S107) as ADR-0173 D5 g9's correlationId threading
-// added an 8th. Grouped together because all three travel together for the lifetime of a single
-// grounded-ask attempt, unlike `chat`/`input`/`deps`/`env`/`selected`, which each name a different
-// piece of state.
+/** Request-local state shared by retrieval and answer preparation. */
 interface ScopedGroundedAnswerContext {
   readonly signal: AbortSignal;
   readonly readinessAdmission: ConversationReadinessAdmission;
   readonly correlationId: string | undefined;
+  readonly onKnowledgeEmbeddingEpoch?: ((epoch: KnowledgeEmbeddingEpoch) => void) | undefined;
 }
 
 interface ScopedEvidenceAnswerContext extends ScopedGroundedAnswerContext {
@@ -3355,6 +3351,7 @@ async function runScopedGroundedAnswer(
   const modelId = input.modelId ?? chat.selectedModel;
   const ports = scopedGroundedPorts(deps, env.store, modelId, context.readinessAdmission);
   if ("status" in ports) return ports;
+  context.onKnowledgeEmbeddingEpoch?.(ports.epoch);
   const { model, assertCurrent } = ports;
   const limits = currentGroundingLimits(deps);
   const generation = generatorContext(chat, input, deps, correlationId);
@@ -3474,6 +3471,7 @@ export async function handleLocalKnowledgeGroundedAsk(
   signal: AbortSignal,
   readinessAdmission?: ConversationReadinessAdmission,
   correlationId?: string,
+  onKnowledgeEmbeddingEpoch?: (epoch: KnowledgeEmbeddingEpoch) => void,
 ): Promise<RouteResult> {
   const modelId = input.modelId ?? chat.selectedModel;
   const effectiveAdmission = localKnowledgeReadinessAdmission(deps, modelId, readinessAdmission);
@@ -3491,6 +3489,7 @@ export async function handleLocalKnowledgeGroundedAsk(
       signal,
       readinessAdmission: effectiveAdmission,
       correlationId,
+      onKnowledgeEmbeddingEpoch,
     });
     if ("status" in answer) return answer;
     return { status: 200, body: answer };
