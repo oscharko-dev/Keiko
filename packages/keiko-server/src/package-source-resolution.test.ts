@@ -134,6 +134,26 @@ describe("verifierDependencyRegistry (#4877)", () => {
     expect(verifierDependencyRegistry({}, { ...proxy, noProxy: ["*"] }, options())).toBeUndefined();
   });
 
+  it("honours IPv6 literal, address-range and host:port NO_PROXY rules for the registry (FU-1219-05.3)", () => {
+    const proxy = { httpsProxy: "http://proxy.example.test:3128" };
+    const through = (noProxy: string[], registry: string): unknown =>
+      verifierDependencyRegistry({}, { ...proxy, noProxy }, options(`registry=${registry}`));
+    expect(through(["::1"], "https://[::1]/npm/")).toEqual({ url: "https://[::1]/npm/" });
+    expect(through(["*.example.test"], "https://nexus.example.test/npm/")).toEqual({
+      url: "https://nexus.example.test/npm/",
+    });
+    expect(through(["10.0.0.0/8"], "https://10.1.2.3/npm/")).toEqual({
+      url: "https://10.1.2.3/npm/",
+    });
+    expect(through(["nexus.example.test:8443"], "https://nexus.example.test:8443/npm/")).toEqual({
+      url: "https://nexus.example.test:8443/npm/",
+    });
+    expect(through(["nexus.example.test:9999"], "https://nexus.example.test:8443/npm/")).toEqual({
+      url: "https://nexus.example.test:8443/npm/",
+      upstreamProxy: proxy.httpsProxy,
+    });
+  });
+
   it("calls a refused registry unusable rather than using the public one", () => {
     expect(verifierDependencyRegistry({}, undefined, options("registry=https://${X}/npm/"))).toBe(
       "unusable",

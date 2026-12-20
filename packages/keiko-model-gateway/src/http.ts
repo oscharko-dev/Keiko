@@ -956,12 +956,13 @@ function noProxyRuleMatches(rule: string, host: string, hostPort: string): boole
   if (rule === "*") return true;
   if (noProxyRangeMatches(rule, host)) return true;
   if (rule.includes(":") && normalizeHost(rule) === hostPort) return true;
-  const domain = rule.startsWith(".") ? rule.slice(1) : rule;
+  const domain = rule.replace(/^\*?\./u, "");
   if (host === domain) return true;
   return host.endsWith(`.${domain}`);
 }
 
-function noProxyMatches(url: URL, rules: readonly string[] | undefined): boolean {
+/** Whether `NO_PROXY` rules exempt the target: names, domains, `host:port` and address ranges. */
+export function noProxyMatches(url: URL, rules: readonly string[] | undefined): boolean {
   if (rules === undefined || rules.length === 0) return false;
   const host = normalizeHost(url.hostname);
   const hostPort = `${host}:${targetPort(url)}`;
