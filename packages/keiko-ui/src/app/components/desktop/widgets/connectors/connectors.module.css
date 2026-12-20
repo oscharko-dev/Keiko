@@ -511,14 +511,14 @@
 /* Forced colours: the accent fill and its dark ink are theme colours, so the connect forms' primary
    step names the person's own system pair, as the shared Button does (Button.module.css). */
 @media (forced-colors: active) {
-  .scope :global(.lk-btn-primary),
-  .scope :global(.lk-btn-primary:hover:not(:disabled)) {
+  button.cmpPrimaryStep,
+  button.cmpPrimaryStep:hover:not(:disabled) {
     border-color: ButtonText;
     color: ButtonText;
     background: ButtonFace;
   }
 
-  .scope :global(.lk-btn-primary:disabled) {
+  button.cmpPrimaryStep:disabled {
     border-color: GrayText;
     color: GrayText;
   }

@@ -264,7 +264,7 @@
 .cmpFrame {
   --cmp-frame-radius: var(--radius-md, 10px);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--cmp-frame-radius);
+  border-radius: var(--cmp-frame-radius, 10px);
   background: var(--surface-primary);
 }
 
@@ -285,7 +285,8 @@
 .cmpFrame > :empty:first-child + .cmpGroup,
 .cmpFrame > :first-child .cmpGroup:first-child,
 .cmpFrame > .cmpGroup:first-child {
-  border-radius: calc(var(--cmp-frame-radius) - 1px) calc(var(--cmp-frame-radius) - 1px) 0 0;
+  border-radius: calc(var(--cmp-frame-radius, 10px) - 1px) calc(var(--cmp-frame-radius, 10px) - 1px)
+    0 0;
 }
 
 /* The dialogs' one-line name field: the shell's field look (globals.css .mc-dialog-textarea). */

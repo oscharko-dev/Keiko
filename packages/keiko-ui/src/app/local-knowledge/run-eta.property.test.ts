@@ -166,10 +166,13 @@ it("shows the estimate of a steady run whose count advances in batches", async (
         if (at < ETA_MIN_OBSERVED_MS || done < total * ETA_MIN_FRACTION || done >= total) continue;
         if (rises < 2) continue;
         checked += 1;
+        // A plain comparison per reading: thousands of readings per run make `expect` here the
+        // test's whole cost, which under coverage instrumentation outran the test timeout.
         const ms = remainingMs(measure);
-        expect(ms).toBeDefined();
         const truth = (total - done) / (batch / every);
-        expect(Math.abs((ms ?? 0) - truth)).toBeLessThanOrEqual(truth * ETA_MAX_RATE_DEVIATION);
+        if (ms === undefined || !(Math.abs(ms - truth) <= truth * ETA_MAX_RATE_DEVIATION)) {
+          expect({ at, done, total, ms, truth }).toBeUndefined();
+        }
       }
     },
   });
