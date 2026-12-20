@@ -5894,7 +5894,7 @@
         "Fixed: Jira drafts created from Chat keep their epic links and parents and are not created twice after an interruption. #4885"
       ],
       "review": {
-        "approvalReference": "PENDING",
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4925#7889018947",
         "humanApproved": true,
         "reviewer": "release-owner",
         "status": "reviewed",
