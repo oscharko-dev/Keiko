@@ -13,7 +13,8 @@ npm run fix:generated      # regenerate, then review and commit the listed files
 npm run verify:generated   # the same, and FAIL when any file changed
 ```
 
-Both run [`scripts/fix-gate-drift.mjs`](../../scripts/fix-gate-drift.mjs). `verify:generated` runs
+They need the release tags locally (`git fetch --tags`): the support inventories capture every
+supported release. Both run [`scripts/fix-gate-drift.mjs`](../../scripts/fix-gate-drift.mjs). `verify:generated` runs
 in the pre-push hook ([`.githooks/pre-push`](../../.githooks/pre-push)), in CI (Core quality, step
 "Generated and derived files are current") and inside `npm run set-version`. Hand-editing a value in
 the first table is never the fix: run the generator.
@@ -67,6 +68,8 @@ These run after the repairs, offline and in seconds. A failure names what to do;
 | Editor release evidence (`docs/release/1209-bundle-evidence.json`)                                                                              | needs the production UI build                                                            | `check:editor-release-evidence` (Build, scan, SBOM, smoke)      |
 | Root package surface contract                                                                                                                   | needs the staged publish package                                                         | `check:package-surface:assembled`                               |
 | Windows Authenticode verifier (`*.generated.ts`)                                                                                                | needs the Windows .NET toolchain                                                         | Windows governed checks                                         |
+| Release-impact catalog, `docs/PUBLIC_API_SURFACE.md`                                                                                            | curated text, reviewed with the change                                                   | `check:release-impact`; review                                  |
+| knip and dependency-hygiene ignore lists                                                                                                        | reviewed exceptions, never derived                                                       | `check:knip`, `check:dependency-hygiene`                        |
 | `package-lock.json`                                                                                                                             | needs the registry                                                                       | `npm ci`; `npm run set-version` refreshes it                    |
 | Vitest file durations (`scripts/lib/vitest-file-durations.json`)                                                                                | measured from green CI runs; a missing file only moves shards and fails nothing          | none needed                                                     |
 | Coverage percentages and floors, mutation and performance baselines, i18n literals and duplicates a change adds, approvals and risk acceptances | measurements or decisions: a script must never record them                               | their own gates                                                 |

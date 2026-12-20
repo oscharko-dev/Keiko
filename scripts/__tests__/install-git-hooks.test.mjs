@@ -232,7 +232,9 @@ describe(".githooks/pre-push", () => {
       const line = `refs/heads/feat ${fixture.head} refs/heads/feat ${ZERO_SHA}\n`;
       const result = runHook(fixture, line, "0", "1");
       expect(result).toMatchObject({ status: 1, scans: 0, verifications: ["verified --verify"] });
-      expect(result.stderr).toContain("pre-push: FAIL - commit the regenerated files above");
+      expect(result.stderr).toContain(
+        "pre-push: FAIL - commit the regenerated files above, or fix the failed repair",
+      );
     });
   });
 

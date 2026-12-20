@@ -47,7 +47,7 @@ fi
 repo_root="$(git rev-parse --show-toplevel)"
 printf 'pre-push: generated and derived files (npm run verify:generated)\n'
 if ! (cd "${repo_root}" && node scripts/fix-gate-drift.mjs --verify); then
-  printf 'pre-push: FAIL - commit the regenerated files above, then push again.\n' >&2
+  printf 'pre-push: FAIL - commit the regenerated files above, or fix the failed repair or check it names, then push again.\n' >&2
   exit 1
 fi
 

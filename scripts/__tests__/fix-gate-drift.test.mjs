@@ -55,14 +55,26 @@ describe("drift repairs", () => {
   });
 
   it("never records a baseline; it only re-derives counts or shrinks a ledger", () => {
-    // The only baseline arguments a repair may carry: a shrink-only prune, or the coverage
-    // baseline's source-count refresh, which re-derives `files` and keeps every measured value.
-    const allowed = new Set(["--prune-baseline", "--prune-register", "--refresh-source-inventory"]);
+    // The one repair that writes a baseline file re-derives the coverage `files` counts and keeps
+    // every measured value; it is pinned by its exact arguments. Every other repair that names a
+    // baseline or register only prunes it and carries no writing flag.
+    const coverage = DRIFT_REPAIRS.filter((repair) => repair.args.includes("--write-baseline"));
+    expect(coverage.map((repair) => [repair.script, ...repair.args])).toStrictEqual([
+      [
+        "scripts/check-package-coverage.mjs",
+        "--baseline",
+        "docs/qa/package-coverage-baseline.json",
+        "--write-baseline",
+        "docs/qa/package-coverage-baseline.json",
+        "--refresh-source-inventory",
+      ],
+    ]);
     for (const { script, args } of DRIFT_REPAIRS) {
-      const command = [script, ...args].join(" ");
-      expect(command).not.toMatch(/--save-baseline|--write-baseline(?!\s+\S+\s+--refresh)/u);
-      if (!/baseline/iu.test(command)) continue;
-      expect(args.some((arg) => allowed.has(arg))).toBe(true);
+      expect(args).not.toContain("--save-baseline");
+      if (args.includes("--write-baseline")) continue;
+      if (!/baseline|register/iu.test([script, ...args].join(" "))) continue;
+      expect(args.filter((arg) => arg.startsWith("--prune-"))).toHaveLength(1);
+      expect(args.some((arg) => /^--(write|save|fix|update)/u.test(arg))).toBe(false);
     }
   });
 
