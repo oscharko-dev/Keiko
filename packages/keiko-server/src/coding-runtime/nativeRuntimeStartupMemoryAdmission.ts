@@ -52,6 +52,8 @@ export interface RuntimeStartupMemoryAdmission {
 interface StartupMemoryAdmissionOptions {
   readonly physicalBytes: number;
   readonly availableBytes: () => number;
+  /** The OS's own memory-pressure signal, where it has one: warn or critical holds every start. */
+  readonly pressured?: () => boolean;
   readonly activityLog: ServerLogSink;
 }
 
@@ -62,15 +64,29 @@ interface StartupWaiter {
   reason?: WaitReason;
 }
 
-interface StartupMemoryBudget {
+export interface StartupMemoryBudget {
   readonly headroomBytes: number;
   readonly reservationBytes: number;
 }
 
-function startupMemoryBudget(physicalBytes: number): StartupMemoryBudget | undefined {
+const GIB = 1024 ** 3;
+/** The host keeps at most this much free beside starting runs, whatever its size. */
+export const HOST_HEADROOM_CAP_BYTES = 2 * GIB;
+/** One native runtime start reserves at most this much while it starts. */
+export const RUN_START_RESERVATION_CAP_BYTES = GIB;
+
+/**
+ * Proportional shares bound small hosts; absolute caps bound large ones. 1.7.0 asked a quarter of
+ * physical memory plus a fifth of the rest for every start, also the first: 51 GB on a 128 GB Mac
+ * and 6.4 GB on 16 GB, so a single run waited without end on a host that was not short of memory.
+ */
+export function startupMemoryBudget(physicalBytes: number): StartupMemoryBudget | undefined {
   if (!Number.isSafeInteger(physicalBytes) || physicalBytes <= 0) return undefined;
-  const headroomBytes = Math.ceil(physicalBytes / 4);
-  const reservationBytes = Math.floor((physicalBytes - headroomBytes) / MAX_PARALLEL_SESSION_LIMIT);
+  const headroomBytes = Math.min(Math.ceil(physicalBytes / 4), HOST_HEADROOM_CAP_BYTES);
+  const reservationBytes = Math.min(
+    Math.floor((physicalBytes - headroomBytes) / MAX_PARALLEL_SESSION_LIMIT),
+    RUN_START_RESERVATION_CAP_BYTES,
+  );
   return reservationBytes > 0 ? { headroomBytes, reservationBytes } : undefined;
 }
 
@@ -140,8 +156,9 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     } catch {
       for (const waiter of this.waiters) recordQueued(waiter, "observation-unavailable");
     }
+    const pressured = this.options.pressured?.() === true;
     for (const waiter of this.waiters) {
-      const reason = this.waitReason(availableBytes);
+      const reason = this.waitReason(availableBytes, pressured);
       if (reason === undefined) this.admit(waiter);
       else recordQueued(waiter, reason);
     }
@@ -152,12 +169,12 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     }
   }
 
-  private waitReason(availableBytes: number): WaitReason | undefined {
+  private waitReason(availableBytes: number, pressured: boolean): WaitReason | undefined {
     const budget = this.budget;
     if (budget === undefined || !Number.isSafeInteger(availableBytes) || availableBytes <= 0)
       return "observation-unavailable";
     const requiredBytes = budget.headroomBytes + budget.reservationBytes;
-    if (availableBytes < requiredBytes) return "memory-pressure";
+    if (pressured || availableBytes < requiredBytes) return "memory-pressure";
     if (availableBytes < requiredBytes + this.starting * budget.reservationBytes)
       return "in-flight-starts";
     return undefined;
