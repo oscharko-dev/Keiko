@@ -74,9 +74,8 @@ describe("Composer model chip styles", () => {
     // The fixed 9rem chip of #3873 must not return in either stylesheet.
     expect(shared).not.toMatch(/flex: 0 0 9rem;/u);
     expect(css).not.toMatch(/flex: 0 0 9rem;/u);
-    // The doubled class (0,2,0) outranks the row's `.composerConfiguration > div` (0,1,1) reset,
-    // which would otherwise let the chip shrink below 9rem again.
-    expect(css).toMatch(/\.composerConfiguration > div \{\s*min-width: 0;/u);
+    // Both composers wrap their controls rather than shrinking the shared chip below its floor.
+    expect(shared).toMatch(/\.cmpComposerFooter \.cmpComposerWrap \{\s*flex-wrap: wrap;/u);
   });
 });
 
@@ -105,12 +104,12 @@ describe("Coding Workbench conversation width", () => {
   // #4586 (owner-approved design, 2026-11-30): one centred reading column for the stream, the
   // status line and the composer. A fixed 760 px column (dropped 2026-11-28) squeezed answer tables
   // and code; a column without a bound left row facts and chevrons at the far edge of a wide
-  // window. The column is 64rem, shared by the stream and the dock through one custom property.
+  // window. The stream and dock share one 70rem column so the controls can fit in one row.
   it("bounds the session stream content to the shared reading column", () => {
-    expect(cssBlock("\n.session")).toContain("--workbench-column: 64rem;");
+    expect(cssBlock("\n.session")).toContain("--workbench-column: 70rem;");
     const block = cssBlock(".sessionStream > *");
 
-    expect(block).toContain("width: min(100%, var(--workbench-column, 64rem));");
+    expect(block).toContain("width: min(100%, var(--workbench-column, 70rem));");
     expect(block).not.toMatch(/760px/u);
   });
 
@@ -121,7 +120,7 @@ describe("Coding Workbench conversation width", () => {
     const context = cssBlock(".composerContext");
 
     expect(dock).toContain(
-      "width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));",
+      "width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 70rem));",
     );
     expect(context).toContain("width: 100%;");
     expect(`${dock}${context}`).not.toMatch(/760px/u);

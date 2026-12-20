@@ -43,13 +43,20 @@ test("keeps live windows when restoring layouts with retired windows @smoke", as
 test("the command palette offers Coding History and no placeholder windows @smoke", async ({
   page,
 }) => {
-  await page.addInitScript(() => localStorage.setItem("keiko.locale", "en"));
+  await page.addInitScript(() => {
+    localStorage.setItem("keiko.locale", "en");
+  });
   await page.goto("/");
   await expect(page.locator("main.workspace")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Shift+KeyP");
-  const query = page.getByRole("combobox", { name: "Command query" });
-  await expect(query).toBeVisible();
-  const options = page.getByRole("listbox", { name: "Commands" });
+  const palette = page.getByRole("dialog", { name: "Commands" });
+  // The key listener can attach after the shell paints. Press only while the toggle is closed.
+  await expect(async () => {
+    if (!(await palette.isVisible())) await page.keyboard.press("ControlOrMeta+Shift+P");
+    await expect(palette).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+  const query = palette.getByRole("combobox", { name: "Command query" });
+  await expect(query).toBeFocused();
+  const options = palette.getByRole("listbox", { name: "Commands" });
   await expect(
     options.getByRole("option", { name: /Automations|Keiko Mobile|Notifications|Resources/u }),
   ).toHaveCount(0);

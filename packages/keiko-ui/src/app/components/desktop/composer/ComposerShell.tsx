@@ -99,7 +99,7 @@ function ComposerTextarea({
   return (
     <textarea
       id={id}
-      className="cmp-input"
+      className={`cmp-input ${styles.cmpComposerTextarea ?? ""}`}
       ref={textareaRef}
       rows={1}
       value={value}

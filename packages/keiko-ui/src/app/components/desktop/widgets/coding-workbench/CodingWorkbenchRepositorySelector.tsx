@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type Ref,
 } from "react";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -268,9 +269,9 @@ function focusDroppedToPage(): boolean {
 // The menu's last two entries clone a repository or open a folder (#4616); what they add is
 // selected at once, and the catalog reloads so it appears with its name.
 function RepositoryChip(props: RepositoryChipProps): ReactNode {
-  const { catalog, onSelect, removal, t } = props;
+  const { catalog, onSelect, placement, removal, t } = props;
   const addition = useRepositoryAddition(t);
-  const chip = useRef<HTMLSpanElement>(null);
+  const chip = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusPickerOnNextMount) return;
     focusPickerOnNextMount = false;
@@ -281,7 +282,11 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
     if (field !== null && field !== undefined) restoreModalTriggerFocus(field);
   }, []);
   return (
-    <span ref={chip} style={{ display: "contents" }}>
+    <SelectorField
+      placement={placement}
+      label={t("codingWorkbench.repository.label")}
+      fieldRef={chip}
+    >
       <RepositoryMenu
         {...props}
         onSelect={(value): void => {
@@ -298,7 +303,7 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
           onSelect(path);
         }}
       />
-    </span>
+    </SelectorField>
   );
 }
 
@@ -553,14 +558,17 @@ function repositoryFolderMode(
 function SelectorField({
   placement,
   label,
+  fieldRef,
   children,
 }: {
   readonly placement: SelectorPlacement;
   readonly label: string;
+  readonly fieldRef?: Ref<HTMLDivElement>;
   readonly children: ReactNode;
 }): ReactNode {
   return (
     <div
+      ref={fieldRef}
       className={
         placement === "setup"
           ? styles.cmpSetupSelectorField
@@ -1008,7 +1016,7 @@ function RepositorySelectorField({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
-    <SelectorField placement={placement} label={t("codingWorkbench.repository.label")}>
+    <>
       <RepositoryChip
         root={root}
         locked={locked}
@@ -1020,7 +1028,7 @@ function RepositorySelectorField({
         placement={placement}
       />
       <SelectorRemoveDialog removal={state.removal} catalog={state.catalog} t={t} />
-    </SelectorField>
+    </>
   );
 }
 

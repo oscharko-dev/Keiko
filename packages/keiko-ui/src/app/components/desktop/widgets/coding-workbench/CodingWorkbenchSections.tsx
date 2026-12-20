@@ -90,6 +90,7 @@ import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+const COMPACT_COMPOSER_BOX_CLASS = `cmp-box ${composerParts.cmpComposerCompactBox ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CodingWorkbenchIcon = Icons.codingWorkbench;
@@ -857,7 +858,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
-    <div className="cmp-box">
+    <div className={COMPACT_COMPOSER_BOX_CLASS}>
       <ComposerShell
         id={wid("coding-workbench-task-intent")}
         value={input.taskIntent}

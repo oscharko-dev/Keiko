@@ -396,14 +396,18 @@ export function listMessages(db: DatabaseSync, chatId: string): readonly ChatMes
   );
 }
 
+function requireMessageLimit(limit: number): void {
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw invalidRequest("limit must be a positive integer.");
+  }
+}
+
 export function listMessagesLimited(
   db: DatabaseSync,
   chatId: string,
   limit: number,
 ): readonly ChatMessage[] {
-  if (!Number.isInteger(limit) || limit <= 0) {
-    throw invalidRequest("limit must be a positive integer.");
-  }
+  requireMessageLimit(limit);
   return (db.prepare(SQL_LIST_LIMITED).all(chatId, limit) as unknown as MessageRow[]).map((row) =>
     rowToMessage(db, row),
   );
@@ -419,9 +423,7 @@ export function listRecentMessageRows(
   if (beforeMessageId === undefined) {
     return listMessagesLimited(db, chatId, limit);
   }
-  if (!Number.isInteger(limit) || limit <= 0) {
-    throw invalidRequest("limit must be a positive integer.");
-  }
+  requireMessageLimit(limit);
   const anchor = db
     .prepare("SELECT timestamp, rowid FROM chat_messages WHERE id = ? AND chat_id = ?")
     .get(beforeMessageId, chatId);
@@ -443,9 +445,7 @@ export function listMessagesPrefixLimited(
   chatId: string,
   limit: number,
 ): readonly ChatMessage[] {
-  if (!Number.isInteger(limit) || limit <= 0) {
-    throw invalidRequest("limit must be a positive integer.");
-  }
+  requireMessageLimit(limit);
   return (db.prepare(SQL_LIST_PREFIX_LIMITED).all(chatId, limit) as unknown as MessageRow[]).map(
     (row) => rowToMessage(db, row),
   );
