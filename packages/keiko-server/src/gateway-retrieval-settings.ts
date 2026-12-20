@@ -151,7 +151,11 @@ function parseModelSelection(
   return undefined;
 }
 
-function refused(context: SelectionContext, code: string, message: string): RouteResult {
+function refused(
+  context: Pick<SelectionContext, "correlationId">,
+  code: string,
+  message: string,
+): RouteResult {
   return { status: 409, body: errorBody(code, message, context.correlationId) };
 }
 
@@ -631,21 +635,7 @@ async function runRoleRequest(
   }
 }
 
-function roleRequestFailed(
-  deps: UiHandlerDeps,
-  correlationId: string,
-  error: unknown,
-): RouteResult {
-  emitServerDiagnostic(
-    deps.diagnostics,
-    serverDiagnosticFromError({
-      correlationId,
-      operation: "gateway.retrieval.settings",
-      source: "gateway-retrieval-settings",
-      error,
-      redact: (message) => String(deps.redactor(message)),
-    }),
-  );
+function roleRequestFailed(correlationId: string): RouteResult {
   return {
     status: 502,
     body: errorBody(
@@ -672,14 +662,11 @@ export async function handleSetGatewayRetrievalSettings(
   const holder = deps.gatewayConfig;
   const current = holder?.current();
   if (holder === undefined || current === undefined)
-    return {
-      status: 409,
-      body: errorBody(
-        "GATEWAY_NOT_CONFIGURED",
-        "Configure the model gateway first.",
-        correlationId,
-      ),
-    };
+    return refused(
+      { correlationId },
+      "GATEWAY_NOT_CONFIGURED",
+      "Configure the model gateway first.",
+    );
   const cancellation = createRequestCancellation(ctx, "Retrieval settings request disconnected.");
   try {
     cancellation.signal.throwIfAborted();
@@ -694,7 +681,17 @@ export async function handleSetGatewayRetrievalSettings(
     };
     return await runRoleRequest(context, request);
   } catch (error) {
-    return roleRequestFailed(deps, correlationId, error);
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId,
+        operation: "gateway.retrieval.settings",
+        source: "gateway-retrieval-settings",
+        error,
+        redact: (message) => String(deps.redactor(message)),
+      }),
+    );
+    return roleRequestFailed(correlationId);
   } finally {
     cancellation.dispose();
   }

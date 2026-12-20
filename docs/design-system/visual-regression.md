@@ -17,12 +17,12 @@ the Editor's additional evidence.
 These Chromium captures use the shipped static UI, a loopback model fixture, and synthetic documents.
 The browser journeys exercise the controls shown here.
 
-| Decision                                                                                                                          | English                                                               | German                                                      |
-| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Review the number of affected Pods and documents before changing the search model in Settings.                                    | [Light](evidence/4821/search-model-confirmation-light-en.png)         | [Dark](evidence/4821/search-model-confirmation-dark-de.png) |
-| Review a changed connection for the same model in Gateway Setup. Cancel returns to Test & save and keeps the saved configuration. | [Light](evidence/4821/gateway-setup-search-confirmation-light-en.png) | The same approval is required in either language.           |
-| Open Knowledge Pods from the Chat notice that identifies a Pod needing processing again.                                          | [Light](evidence/4821/chat-pod-refusal-light-en.png)                  | [Dark](evidence/4821/chat-pod-refusal-dark-de.png)          |
-| See what happened to a spoken question with 17 selected files, then remove a file to reach the limit of 16.                       | [Light](evidence/4821/voice-attachments-light-en.png)                 | [Dark](evidence/4821/voice-attachments-dark-de.png)         |
+| Decision                                                                                                                          | English                                                                | German                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Review the number of affected Pods and documents before changing the search model in Settings.                                    | [Light](evidence/4821/search-model-confirmation-light-en.png)          | [Dark](evidence/4821/search-model-confirmation-dark-de.png) |
+| Review a changed connection for the same model in Gateway Setup. Cancel returns to Test & save and keeps the saved configuration. | [Chromium journey](../../tests/e2e/local-knowledge-regression.spec.ts) | The same approval is required in either language.           |
+| Open Knowledge Pods from the Chat notice that identifies a Pod needing processing again.                                          | [Light](evidence/4821/chat-pod-refusal-light-en.png)                   | [Dark](evidence/4821/chat-pod-refusal-dark-de.png)          |
+| See what happened to a spoken question with 17 selected files, then remove a file to reach the limit of 16.                       | [Light](evidence/4821/voice-attachments-light-en.png)                  | [Dark](evidence/4821/voice-attachments-dark-de.png)         |
 
 [The Knowledge Pods journey](../../tests/e2e/local-knowledge-regression.spec.ts) changes
 the interface language with the notice on screen. It also checks that a confirmed change exposes

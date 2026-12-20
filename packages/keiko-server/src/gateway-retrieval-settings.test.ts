@@ -404,6 +404,39 @@ describe("Gateway Setup central embedding confirmation", () => {
 });
 
 describe("central retrieval settings", () => {
+  it("records an unexpected role update failure with the request correlation", async () => {
+    const { deps } = retrievalSettingsFixture();
+    const record = vi.fn<(event: ServerDiagnosticRecord) => void>();
+    Object.assign(deps, { diagnostics: { record } });
+    try {
+      const holder = deps.gatewayConfig;
+      if (holder?.configured === undefined) throw new Error("Expected a configured gateway.");
+      Object.assign(holder, {
+        configured: (): never => {
+          throw new Error("Synthetic gateway fixture details.");
+        },
+      });
+
+      expect(await changeRoles(deps, { action: "list-rerankers" })).toMatchObject({
+        status: 502,
+        body: {
+          error: { code: "RETRIEVAL_SETTINGS_FAILED", correlationId: "retrieval-settings-test" },
+        },
+      });
+      expect(record).toHaveBeenCalledOnce();
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: "gateway.retrieval.settings",
+          correlationId: "retrieval-settings-test",
+          errorClass: "Error",
+        }),
+      );
+      expect(JSON.stringify(record.mock.calls)).not.toContain("Synthetic gateway fixture details.");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it("leaves durable and active configuration untouched on preview and cancel", async () => {
     const sink = captureSelectionLog();
     const { deps, configPath } = retrievalSettingsFixture();
