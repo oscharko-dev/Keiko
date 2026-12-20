@@ -28,24 +28,38 @@
 .cmpRunStatusIndicator {
   flex: 0 0 auto;
   align-self: center;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
+  inline-size: var(--space-4);
+  block-size: var(--space-4);
+  border-radius: var(--radius-pill);
   background: var(--text-tertiary);
 }
 
 .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator {
-  width: 0.875rem;
-  height: 0.875rem;
-  border: 2px solid var(--border-subtle);
-  border-top-color: var(--text-accent);
+  inline-size: var(--space-6);
+  block-size: var(--space-6);
+  border: var(--space-1) solid var(--border-subtle);
+  border-top-color: var(--feedback-info);
   background: transparent;
   animation: run-status-spin 0.9s linear infinite;
 }
 
-/* A run held for the person's decision marks its dot in the attention colour. */
-.cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator {
-  background: var(--warn);
+.cmpRunStatus[data-run-state="succeeded"] .cmpRunStatusIndicator,
+.cmpRunStatus[data-run-state="idle"][data-ready="true"] .cmpRunStatusIndicator {
+  background: var(--feedback-success);
+}
+
+.cmpRunStatus[data-run-state="failed"] .cmpRunStatusIndicator {
+  background: var(--feedback-danger);
+}
+
+.cmpRunStatus[data-run-state="cancelled"] .cmpRunStatusIndicator,
+.cmpRunStatus[data-run-state="paused"] .cmpRunStatusIndicator {
+  background: var(--feedback-info);
+}
+
+.cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator,
+.cmpRunStatus[data-unverified="true"] .cmpRunStatusIndicator {
+  background: var(--feedback-warning);
 }
 
 .cmpRunStatus[data-unverified="true"] .cmpRunStatusSummary {
@@ -61,7 +75,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator {
     animation: none;
-    border-color: var(--text-accent);
+    border-color: var(--feedback-info);
   }
 }
 

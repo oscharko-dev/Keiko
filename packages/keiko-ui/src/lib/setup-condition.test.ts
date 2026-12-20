@@ -80,12 +80,19 @@ describe("classifySetup (#4848)", () => {
 
   it.each([
     "deployment-policy-disabled",
-    "model-context-window-insufficient",
     "subscription-source",
     "non-workflow-eligible",
     "a-reason-this-rule-does-not-know",
   ])("keeps %s a failure", (blocker) => {
     expect(classifySetup(facts({ modelBlocker: blocker }))).toEqual({ kind: "failure" });
+  });
+
+  it("offers a different model when the selected model's context is too small", () => {
+    expect(
+      classifySetup(
+        facts({ modelBlocker: "model-context-window-insufficient", catalog: ACTIVATED }),
+      ),
+    ).toEqual({ kind: "setup-needed", steps: ["choose-model"] });
   });
 
   it("treats a check the server is running as no condition", () => {

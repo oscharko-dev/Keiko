@@ -2590,9 +2590,14 @@ describe("CodingWorkbenchWindow", () => {
           },
         }),
       );
-      const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(explanation);
-      expect(alert).not.toHaveTextContent(/npm install|darwin|Mac/u);
+      if (reason === "runtime-disabled") {
+        expect(screen.getByText(explanation, { exact: false }).closest("output")).toBeVisible();
+        expect(screen.queryByRole("alert")).toBeNull();
+      } else {
+        const alert = screen.getByRole("alert");
+        expect(alert).toHaveTextContent(explanation);
+        expect(alert).not.toHaveTextContent(/npm install|darwin|Mac/u);
+      }
       const start = screen.getByRole("button", { name: "Start coding run" });
       expect(start).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(start);
@@ -3731,7 +3736,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
   });
 
-  it("brings a newly raised question into view even when the reader had scrolled up", () => {
+  it("docks a newly raised question without moving the reader to the latest activity", () => {
     activityHookMock.mockReturnValue({
       status: "live",
       feed: activityFeed(),
@@ -3767,7 +3772,10 @@ describe("CodingWorkbenchWindow", () => {
     } satisfies UseCodingWorkbenchQuestionsResult);
     view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-    expect(scrollTop.value).toBe(1720);
+    expect(scrollTop.value).toBe(100);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Runtime questions" })).toBeVisible();
+    expect(log).not.toContainElement(screen.getByRole("region", { name: "Runtime questions" }));
   });
 
   // Seen in the 1.5.9 release walk (#4491): the approval card sits above the live timeline, so
@@ -6356,7 +6364,7 @@ describe("CodingWorkbenchWindow", () => {
     ).toHaveLength(96);
   });
 
-  it("renders authenticated conversation, terminal tools, plan, truncation, and an inline question", async () => {
+  it("renders authenticated activity and a separate, safely escaped question above the composer", async () => {
     const user = userEvent.setup();
     const answer = vi.fn(() => Promise.resolve(true));
     activityHookMock.mockReturnValue({
@@ -6406,7 +6414,15 @@ describe("CodingWorkbenchWindow", () => {
     expect(timeline).toHaveTextContent("Text shortened");
     expect(document.querySelector("img")).toBeNull();
     const questions = screen.getByRole("region", { name: "Runtime questions" });
-    expect(questions.closest('ol[aria-label="Coding run event timeline"]')).toBe(timeline);
+    expect(timeline).not.toContainElement(questions);
+    const composer = screen.getByRole("textbox", { name: "Task instructions" }).closest("form");
+    if (composer === null) throw new Error("Missing composer form");
+    expect(questions.parentElement).toContainElement(composer);
+    expect(
+      questions.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Proceed/u })).not.toBeChecked();
+    expect(screen.getByRole("heading", { name: /Use <img/u })).toHaveFocus();
 
     await user.click(screen.getByRole("radio", { name: /Proceed/u }));
     await user.click(screen.getByRole("button", { name: "Send answer" }));
@@ -9082,13 +9098,13 @@ describe("sessionGrowthKey", () => {
 
   it("changes as streamed text and reasoning grow under an unchanged activity timestamp", () => {
     const keys = [
-      sessionGrowthKey(4, streamingFeed("Hel"), 0),
-      sessionGrowthKey(4, streamingFeed("Hello"), 0),
-      sessionGrowthKey(4, streamingFeed("Hello", "Thinking"), 0),
+      sessionGrowthKey(4, streamingFeed("Hel")),
+      sessionGrowthKey(4, streamingFeed("Hello")),
+      sessionGrowthKey(4, streamingFeed("Hello", "Thinking")),
     ];
     expect(new Set(keys).size).toBe(3);
-    expect(sessionGrowthKey(4, streamingFeed("Hello"), 0)).toBe(keys[1]);
-    expect(sessionGrowthKey(4, null, 0)).toBe("4::0:0");
+    expect(sessionGrowthKey(4, streamingFeed("Hello"))).toBe(keys[1]);
+    expect(sessionGrowthKey(4, null)).toBe("4::0");
   });
 });
 

@@ -60,7 +60,6 @@
 
 .statusBadge[data-tone="warning"],
 .resourceState[data-tone="warning"],
-.activityBadge[data-state="cancelled"],
 .activityBadge[data-state="waiting-for-trust"],
 .activityBadge[data-state="isolation-unavailable"],
 .activityBadge[data-state="dependencies-unavailable"],
@@ -71,9 +70,13 @@
 
 .statusBadge[data-tone="danger"],
 .resourceState[data-tone="danger"],
-.activityBadge[data-state="failed"],
-.activityBadge[data-state="denied"] {
+.activityBadge[data-state="failed"] {
   color: var(--feedback-danger);
+}
+
+.activityBadge[data-state="denied"],
+.activityBadge[data-state="running"] {
+  color: var(--feedback-info);
 }
 
 .cmp-workbench-header {
@@ -512,8 +515,8 @@
 }
 
 .permission {
-  border: 1px solid var(--ai-permission-border);
-  background: var(--ai-permission-surface);
+  border: thin solid var(--border-subtle);
+  background: var(--surface-inset);
 }
 
 .recovery {
@@ -609,6 +612,15 @@ output.summary {
   margin-inline: 0;
 }
 
+.alert > svg,
+.cmpStreamNotice > svg {
+  flex: none;
+}
+
+.alert > svg {
+  color: var(--feedback-danger);
+}
+
 /* A polite status (a stream the browser is reconnecting): present, but not an alarm. */
 /* U-29: the in-place model activation sits in the body flow under the alert, on the same inline
    inset, instead of flush against the window edge. */
@@ -632,6 +644,14 @@ output.summary {
   font-size: var(--text-label);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
+}
+
+.cmpStreamNotice[data-tone="info"] > svg {
+  color: var(--feedback-info);
+}
+
+.cmpStreamNotice[data-tone="warning"] > svg {
+  color: var(--feedback-warning);
 }
 
 .cmpTaskSeedOverflow {
@@ -1532,8 +1552,17 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolCard[data-tool-state="running"] .toolIcon {
-  color: var(--text-accent);
+  color: var(--feedback-info);
   animation: workbench-tool-pulse 1.6s var(--ease-standard) infinite;
+}
+
+.toolCard[data-tool-state="succeeded"] .toolIcon {
+  color: var(--feedback-success);
+}
+
+.toolCard[data-tool-state="waiting-for-trust"] .toolIcon,
+.toolCard[data-tool-state="waiting-for-approval"] .toolIcon {
+  color: var(--feedback-warning);
 }
 
 @keyframes workbench-tool-pulse {
@@ -1618,21 +1647,19 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .cmpChangeRemoved {
-  color: var(--danger);
+  color: var(--text-tertiary);
 }
 
-/* A failed row says who caused it. Only a Keiko refusal that blocks the work is red; a command or
-   a tool that failed is the agent's ordinary way forward and reads amber; a stopped step is muted.
-   The label always carries words and an icon, never colour alone. */
+/* Tool state and failure origin use the same severity as the result in the command card. */
 .toolCard[data-tool-state="failed"] .toolIcon,
 .toolCard[data-tool-state="exited"] .toolIcon,
 .toolCard[data-failure-origin] .toolIcon {
-  color: var(--feedback-warning);
+  color: var(--feedback-danger);
 }
 
 .toolCard[data-tool-state="denied"] .toolIcon,
 .toolCard[data-failure-origin="keiko-refused"] .toolIcon {
-  color: var(--feedback-danger);
+  color: var(--feedback-info);
 }
 
 .toolCard[data-failure-origin="cancelled"] .toolIcon {
@@ -1651,14 +1678,14 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--feedback-warning);
+  color: var(--feedback-danger);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 .cmpToolFailureOrigin[data-origin="keiko-refused"] {
-  color: var(--feedback-danger);
+  color: var(--feedback-info);
 }
 
 .cmpToolFailureOrigin[data-origin="cancelled"] {
@@ -1769,13 +1796,18 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 .cmpCmdCard[data-tool-state="exited"],
 .cmpCmdCard[data-tool-state="failed"],
 .cmpCmdCard[data-failure-origin="command-failed"],
-.cmpCmdCard[data-failure-origin="keiko-refused"] {
-  border-color: color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle));
-}
-
 .cmpCmdCard[data-failure-origin="timed-out"],
 .cmpCmdCard[data-failure-origin="tool-error"] {
-  border-color: color-mix(in oklch, var(--feedback-warning) 55%, var(--border-subtle));
+  border-color: var(--feedback-danger);
+}
+
+.cmpCmdCard[data-tool-state="denied"],
+.cmpCmdCard[data-failure-origin="keiko-refused"] {
+  border-color: var(--feedback-info);
+}
+
+.cmpCmdCard[data-failure-origin="cancelled"] {
+  border-color: var(--ai-tool-border, var(--border-subtle));
 }
 
 .cmpCmdSummary {
@@ -1881,7 +1913,6 @@ details[open] > .cmpCmdSummary {
 
 .cmpCmdExit[data-exit="non-zero"] {
   color: var(--feedback-danger);
-  background: var(--feedback-danger-surface, transparent);
   font-weight: var(--weight-medium);
 }
 
@@ -2066,7 +2097,7 @@ details[open] > .cmpCmdSummary {
 }
 
 .planSteps li[data-plan-state="cancelled"]::before {
-  background: var(--feedback-warning);
+  background: var(--text-tertiary);
 }
 
 .planSteps .activityBadge {
@@ -2093,6 +2124,10 @@ details[open] > .cmpCmdSummary {
   border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-3);
   background: var(--surface-primary);
+}
+
+.timelineItem[data-event-tone="attention"][data-severity="error"] .eventCard {
+  border-inline-start-color: var(--feedback-danger);
 }
 
 .timelineItem[data-event-tone="attention"] .eventCard > .cmpActivitySummary {
@@ -2156,16 +2191,32 @@ details[open] > .cmpCmdSummary {
 
 .questionInline {
   width: 100%;
-  border: 1px solid var(--feedback-warning);
+  border: thin solid var(--border-subtle);
   border-radius: var(--radius-control);
   padding: var(--space-3);
-  background: var(--feedback-warning-surface);
+  background: var(--surface-inset);
 }
 
 .questionStatus {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-body-sm);
+}
+
+.questionStatus > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.questionStatus[data-tone="warning"] > svg {
+  color: var(--feedback-warning);
+}
+
+.questionStatus[role="alert"] > svg {
+  color: var(--feedback-danger);
 }
 
 .questionRequests,
@@ -2201,6 +2252,10 @@ details[open] > .cmpCmdSummary {
   overflow-wrap: anywhere;
 }
 
+.questionRequest .cardTitle {
+  overflow-wrap: anywhere;
+}
+
 .questionOption {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -2219,17 +2274,27 @@ details[open] > .cmpCmdSummary {
 .changesMessage,
 .changesNotice {
   margin: var(--space-4) 0 0;
-  border-inline-start: 3px solid var(--feedback-info);
+  border-inline-start: var(--focus-w) solid var(--border-subtle);
   padding: var(--space-3);
   color: var(--text-primary);
-  background: var(--feedback-info-surface);
+  background: var(--surface-inset);
   font-size: var(--text-label);
   line-height: var(--leading-normal);
 }
 
-.changesMessage[role="alert"] {
-  border-inline-start-color: var(--feedback-warning);
-  background: var(--feedback-warning-surface);
+.changesMessage[role="alert"]:not([data-tone="info"]) {
+  border-inline-start-color: var(--feedback-danger);
+}
+
+.changesMessage[data-tone="info"] {
+  border-inline-start-color: var(--feedback-info);
+}
+
+.changesMessage > svg {
+  display: inline-block;
+  margin-inline-end: var(--space-2);
+  color: var(--feedback-info);
+  vertical-align: text-bottom;
 }
 
 .changesMessage p {
@@ -2319,6 +2384,26 @@ details[open] > .cmpCmdSummary {
   color: var(--text-primary);
   font-size: var(--text-label);
   font-weight: var(--weight-semibold);
+}
+
+.cmpDiffHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.cmpDiffViewerBody {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-block-size: 0;
+  color: var(--text-primary);
+}
+
+.cmpDiffViewerBody:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-w));
 }
 
 .changesFileList {
@@ -2780,9 +2865,9 @@ details[open] > .cmpCmdSummary {
 }
 
 .cmpRunStop:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--feedback-danger) 42%, transparent);
-  color: var(--feedback-danger);
-  background: color-mix(in oklch, var(--feedback-danger) 12%, transparent);
+  border-color: var(--button-secondary-border);
+  color: var(--button-secondary-text);
+  background: var(--button-secondary-surface-hover);
 }
 
 /* The way back to the newest activity: pinned to the stream's lower edge while the reader is up in

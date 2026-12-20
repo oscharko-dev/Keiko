@@ -981,11 +981,20 @@ function runtimeStandingAlert(
   ) {
     return null;
   }
+  if (workbenchRuntimeDisabled(state)) return null;
   const key = runtimeUnavailableMessageKey(state.runtime.value.runtimeUnavailableReason);
   // #4848: a runtime that names no reason of its own while the model is still being set up is not
   // reported as a failure; the hint names the step that comes first.
   if (key === undefined && modelSetup) return null;
   return t(key ?? "codingWorkbench.alert.runtimeUnqualified");
+}
+
+export function workbenchRuntimeDisabled(state: CodingWorkbenchRuntimeState): boolean {
+  return (
+    state.runtime.status === "ready" &&
+    state.runtime.value?.runtimeAvailable === false &&
+    state.runtime.value.runtimeUnavailableReason === "runtime-disabled"
+  );
 }
 
 // Present the server's first failed prerequisite, without guessing an OS or package lane (#4412).

@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import type { CodingWorkbenchRuntimeStateName } from "@oscharko-dev/keiko-contracts";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { runCanAwaitDecision } from "./codingWorkbenchRunFacts";
 import styles from "./CodingWorkbenchProgress.module.css";
 
 type CodingProgressState = "working" | "approval" | "question" | "paused" | "ready";
@@ -13,6 +14,7 @@ function codingProgressState(
   review: boolean,
   questions: number,
 ): CodingProgressState {
+  if (!runCanAwaitDecision(state)) return runtimeProgressState(state);
   if (review || state === "awaiting-approval") return "approval";
   if (questions > 0) return "question";
   return runtimeProgressState(state);

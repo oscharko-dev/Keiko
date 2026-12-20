@@ -69,6 +69,7 @@ import {
   runStartingMcpServers,
   settledRunState,
   verificationCounts,
+  verificationDidNotStart,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
@@ -479,13 +480,7 @@ export function Timeline({
           t={t}
         />
         <QuestionSummary questions={questions} />
-        <TimelineContent
-          items={items}
-          timeline={timeline}
-          questions={questions}
-          restoreFocusRef={titleRef}
-          t={t}
-        />
+        {items.length > 0 ? <TimelineList items={items} timeline={timeline} t={t} /> : null}
         <RunModelProgress activity={activity} events={events} generating={measuring} t={t} />
       </WorkbenchSection>
     </TimelineContexts>
@@ -1460,52 +1455,14 @@ function QuestionSummary({
   return <CodingWorkbenchQuestionsSurface result={questions} variant="inline" />;
 }
 
-function TimelineContent({
-  items,
-  timeline,
-  questions,
-  restoreFocusRef,
-  t,
-}: {
-  readonly items: readonly TimelineItem[];
-  readonly timeline: TimelineWindow;
-  readonly questions: UseCodingWorkbenchQuestionsResult;
-  readonly restoreFocusRef: RefObject<HTMLHeadingElement | null>;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  const hasQuestion = questions.questions.length > 0;
-  if (items.length === 0 && !hasQuestion) {
-    return null;
-  }
-  return (
-    <TimelineList
-      items={items}
-      timeline={timeline}
-      questions={questions}
-      restoreFocusRef={restoreFocusRef}
-      t={t}
-    />
-  );
-}
-
 interface TimelineListProps {
   readonly items: readonly TimelineItem[];
   readonly timeline: TimelineWindow;
-  readonly questions: UseCodingWorkbenchQuestionsResult;
-  readonly restoreFocusRef: RefObject<HTMLHeadingElement | null>;
   readonly t: CodingWorkbenchTranslate;
 }
 
-function TimelineList({
-  items,
-  timeline,
-  questions,
-  restoreFocusRef,
-  t,
-}: TimelineListProps): ReactNode {
+function TimelineList({ items, timeline, t }: TimelineListProps): ReactNode {
   const { virtual, end, listRef, spacerBefore, spacerAfter } = timeline;
-  const questionCount = questions.questions.length > 0 ? 1 : 0;
-  const total = items.length + questionCount;
   return (
     <ol
       ref={listRef}
@@ -1515,17 +1472,9 @@ function TimelineList({
       data-timeline-rows=""
     >
       {virtual && spacerBefore > 0 ? <TimelineSpacer size={spacerBefore} /> : null}
-      <TimelineRows timeline={timeline} total={total} t={t} />
+      <TimelineRows timeline={timeline} total={items.length} t={t} />
       {virtual && end < items.length && spacerAfter > 0 ? (
         <TimelineSpacer size={spacerAfter} />
-      ) : null}
-      {questionCount > 0 ? (
-        <QuestionRow
-          result={questions}
-          position={items.length + 1}
-          total={total}
-          restoreFocusRef={restoreFocusRef}
-        />
       ) : null}
     </ol>
   );
@@ -3190,6 +3139,7 @@ function EventRow({
       aria-setsize={total}
       data-timeline-kind="event"
       data-event-tone={tone}
+      data-severity={tone === "attention" ? eventAttentionSeverity(item.event) : undefined}
     >
       <details className={styles.eventCard} open={tone === "attention"}>
         <summary
@@ -3354,31 +3304,11 @@ function eventTone(event: CodingWorkbenchRuntimeSseEvent): "attention" | "routin
   return "routine";
 }
 
-function QuestionRow({
-  result,
-  position,
-  total,
-  restoreFocusRef,
-}: {
-  readonly result: UseCodingWorkbenchQuestionsResult;
-  readonly position: number;
-  readonly total: number;
-  readonly restoreFocusRef: RefObject<HTMLHeadingElement | null>;
-}): ReactNode {
-  return (
-    <li
-      className={styles.timelineItem}
-      aria-posinset={position}
-      aria-setsize={total}
-      data-timeline-kind="question"
-    >
-      <CodingWorkbenchQuestionsSurface
-        result={result}
-        variant="inline"
-        restoreFocusRef={restoreFocusRef}
-      />
-    </li>
-  );
+function eventAttentionSeverity(event: CodingWorkbenchRuntimeSseEvent): "warning" | "error" {
+  // #4878: a governed check that did not start remains an actionable verification gap.
+  if (event.kind === "status" && verificationDidNotStart(event)) return "warning";
+  const summary = event.kind === "runtime-event" ? event.verificationSummary : undefined;
+  return summary !== undefined && verificationCounts(summary).failed === 0 ? "warning" : "error";
 }
 
 function TruncationMark({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {

@@ -64,6 +64,7 @@ export function CodingWorkbenchDiffFiles({
   idPrefix,
   labels,
   unnamed,
+  readOnly = false,
 }: {
   /** Which Workbench surface shows the diff, for the one-time windowing report. */
   readonly surface: ClientCodingWorkbenchDiffSurface;
@@ -72,9 +73,11 @@ export function CodingWorkbenchDiffFiles({
   readonly labels: DiffViewLabels;
   /** Files shown under a display label because the diff named no path. */
   readonly unnamed?: ReadonlySet<GitEditorDiffFile>;
+  readonly readOnly?: boolean;
 }): ReactNode {
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
-  const targets = useDiffTargets(surface);
+  const contextualTargets = useDiffTargets(surface);
+  const targets = readOnly ? NO_DIFF_TARGETS : contextualTargets;
   return (
     <DiffLineKeyboardScope>
       {windowed ? (
@@ -84,6 +87,7 @@ export function CodingWorkbenchDiffFiles({
           idPrefix={idPrefix}
           labels={labels}
           unnamed={unnamed}
+          targets={targets}
         />
       ) : (
         files.map((file, index) => (
@@ -174,11 +178,18 @@ interface WindowedDiffProps {
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
   readonly unnamed: ReadonlySet<GitEditorDiffFile> | undefined;
+  readonly targets: DiffTargets;
 }
 
-function WindowedDiff({ surface, files, idPrefix, labels, unnamed }: WindowedDiffProps): ReactNode {
+function WindowedDiff({
+  surface,
+  files,
+  idPrefix,
+  labels,
+  unnamed,
+  targets,
+}: WindowedDiffProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const targets = useDiffTargets(surface);
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
   if (file === undefined || view === null) return null;

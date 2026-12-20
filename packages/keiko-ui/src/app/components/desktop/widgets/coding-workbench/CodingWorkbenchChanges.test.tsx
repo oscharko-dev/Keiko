@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,8 @@ import {
   type UseCodingWorkbenchChangesInput,
 } from "@/lib/useCodingWorkbenchChanges";
 import { CodingWorkbenchChangesView } from "./CodingWorkbenchChanges";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
+import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { resetRememberedChangesSplits } from "./useChangesSplit";
 
 // The window reads the run's changes once and hands the result to the view; this panel is that
@@ -207,6 +209,71 @@ describe("CodingWorkbenchChanges", () => {
     expect(changesClient.getHistory).toHaveBeenCalledWith(ROOT);
     expect(changesClient.getDiff).toHaveBeenCalledWith(ROOT, "src/file-000.ts");
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("keeps edit and draft actions in the inline diff and the shared viewer read-only", async () => {
+    const changesClient = client();
+    render(
+      <CodingWorkbenchOpenFileProvider root={ROOT} openEditorFile={vi.fn()}>
+        <CodingWorkbenchLineCommentProvider value={vi.fn()}>
+          <ChangesPanel
+            root={ROOT}
+            runRoot={ROOT}
+            runId="run-2482"
+            changeSignal={null}
+            bindingPending={false}
+            pairing="paired"
+            client={changesClient}
+          />
+        </CodingWorkbenchLineCommentProvider>
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await expandChanges();
+
+    const view = await screen.findByRole("button", { name: "Open file diff" });
+    expect(screen.getByRole("button", { name: /in the Editor/u })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Comment on line 1 of/u })).toBeVisible();
+    view.focus();
+    fireEvent.click(view);
+    const dialog = screen.getByRole("dialog", { name: "src/file-000.ts" });
+    expect(dialog).toHaveTextContent("export const value = 'old';");
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /in the Editor/u })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Comment on line 1 of/u })).toBeNull();
+    expect(changesClient.getDiff).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(view).toHaveFocus());
+  });
+
+  it("returns focus to Changes when the review loses its workspace binding", async () => {
+    const changesClient = client();
+    const view = renderChanges(changesClient);
+    await expandChanges();
+    const trigger = await screen.findByRole("button", { name: "Open file diff" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const viewer = screen.getByRole("dialog", { name: "src/file-000.ts" });
+    await waitFor(() => expect(viewer).toContainElement(document.activeElement));
+
+    view.rerender(
+      <ChangesPanel
+        root="/managed/other/workspace"
+        runRoot={ROOT}
+        runId="run-2482"
+        changeSignal="workspace-changed"
+        bindingPending={false}
+        pairing="paired"
+        client={changesClient}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "task-workspace binding is no longer available",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const summary = screen.getByText("Changes", { selector: "summary" });
+    await waitFor(() => expect(summary).toHaveFocus());
+    expect(changesClient.getDiff).toHaveBeenCalledTimes(1);
   });
 
   // #4586 (owner): a "0 changed files" disclosure that opens to say nothing was noise. An unchanged

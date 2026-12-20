@@ -23,6 +23,8 @@ import {
 } from "./coding-workbench-i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { Icons } from "../../Icons";
+import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { PaneResizer } from "../shared/PaneResizer";
 import {
   CHANGES_SPLIT_LARGE_STEP,
@@ -38,6 +40,9 @@ const VIRTUAL_THRESHOLD = 80;
 const VISIBLE_ROWS = 24;
 const OVERSCAN_ROWS = 6;
 const ROW_HEIGHT = 54;
+const DiffIcon = Icons.diff;
+const InfoIcon = Icons.info;
+type DiffViewerReturnFocus = () => HTMLElement | null;
 
 // #3610 (W11): "1 changed file", never "1 changed files".
 function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = count): string {
@@ -60,10 +65,12 @@ export function CodingWorkbenchChangesView({
   changes,
   pairing,
   openRequest = 0,
+  focusFallback,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
   readonly openRequest?: number | undefined;
+  readonly focusFallback?: DiffViewerReturnFocus;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const disclosure = useRef<HTMLDetailsElement>(null);
@@ -84,6 +91,8 @@ export function CodingWorkbenchChangesView({
     !changes.truncated
   )
     return null;
+  const returnFocus = (): HTMLElement | null =>
+    disclosure.current?.querySelector("summary") ?? focusFallback?.() ?? null;
   return (
     <details
       ref={disclosure}
@@ -97,7 +106,7 @@ export function CodingWorkbenchChangesView({
         <DisclosureChevron />
       </summary>
       <div className={styles.cmpChangesContent}>
-        <ChangesContent changes={changes} pairing={pairing} t={t} />
+        <ChangesContent changes={changes} pairing={pairing} t={t} returnFocus={returnFocus} />
       </div>
     </details>
   );
@@ -112,10 +121,12 @@ function ChangesContent({
   changes,
   pairing,
   t,
+  returnFocus,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
   readonly t: CodingWorkbenchTranslate;
+  readonly returnFocus: DiffViewerReturnFocus;
 }): ReactNode {
   if (changes.status === "idle") return <ChangesMessage text={t("codingWorkbench.changes.idle")} />;
   if (changes.status === "loading") {
@@ -145,11 +156,12 @@ function ChangesContent({
         text={text}
         className={styles.changesMessage}
         role="alert"
+        tone={changes.status === "unavailable" ? "info" : "danger"}
         retry={{ label: t("codingWorkbench.changes.retry"), onRetry: changes.retry }}
       />
     );
   }
-  return <ReadyChanges changes={changes} t={t} />;
+  return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} />;
 }
 
 function ChangesMessage({
@@ -160,7 +172,8 @@ function ChangesMessage({
   readonly role?: "status" | "alert" | undefined;
 }): ReactNode {
   return (
-    <p className={styles.changesMessage} role={role}>
+    <p className={styles.changesMessage} role={role} data-tone="info">
+      <InfoIcon size={16} aria-hidden="true" />
       {text}
     </p>
   );
@@ -181,6 +194,7 @@ export interface RetryMessageProps {
   // `className`, because a CSS-module lookup is `string | undefined` under noUncheckedIndexedAccess.
   readonly className: string | undefined;
   readonly role?: "alert" | undefined;
+  readonly tone?: "info" | "danger";
   readonly retry?:
     | {
         readonly label: string;
@@ -191,10 +205,10 @@ export interface RetryMessageProps {
     | undefined;
 }
 
-export function RetryMessage({ text, className, role, retry }: RetryMessageProps): ReactNode {
+export function RetryMessage({ text, className, role, tone, retry }: RetryMessageProps): ReactNode {
   if (retry === undefined) return <p className={className}>{text}</p>;
   return (
-    <div className={className} role={role}>
+    <div className={className} role={role} data-tone={tone}>
       <p>{text}</p>
       <button
         className={styles.button}
@@ -211,9 +225,11 @@ export function RetryMessage({ text, className, role, retry }: RetryMessageProps
 function ReadyChanges({
   changes,
   t,
+  returnFocus,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
+  readonly returnFocus: DiffViewerReturnFocus;
 }): ReactNode {
   return (
     <>
@@ -228,7 +244,7 @@ function ReadyChanges({
       {changes.files.length === 0 ? (
         <ChangesMessage text={t("codingWorkbench.changes.empty")} />
       ) : (
-        <ChangesLayout changes={changes} t={t} />
+        <ChangesLayout changes={changes} t={t} returnFocus={returnFocus} />
       )}
     </>
   );
@@ -242,9 +258,11 @@ function ReadyChanges({
 function ChangesLayout({
   changes,
   t,
+  returnFocus,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
+  readonly returnFocus: DiffViewerReturnFocus;
 }): ReactNode {
   const wid = useWorkbenchDomId();
   const split = useChangesSplit(useWorkbenchSlot());
@@ -269,7 +287,7 @@ function ChangesLayout({
         onDragEnd={split.onDragEnd}
         onStep={split.onStep}
       />
-      <SelectedDiff changes={changes} t={t} />
+      <SelectedDiff key={changes.selectedPath} changes={changes} t={t} returnFocus={returnFocus} />
     </div>
   );
 }
@@ -394,14 +412,28 @@ export function diffLabels(t: CodingWorkbenchTranslate): DiffViewLabels {
 function SelectedDiff({
   changes,
   t,
+  returnFocus,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
+  readonly returnFocus: DiffViewerReturnFocus;
 }): ReactNode {
   const labels = useMemo(() => diffLabels(t), [t]);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const path = changes.selectedPath;
+  const canOpen =
+    path !== null && changes.diffStatus === "ready" && changes.diff?.files.length === 1;
   return (
     <div className={styles.changesDiffPane}>
-      <p className={styles.changesPaneTitle}>{t("codingWorkbench.changes.diff.title")}</p>
+      <div className={styles.cmpDiffHeader}>
+        <p className={styles.changesPaneTitle}>{t("codingWorkbench.changes.diff.title")}</p>
+        {canOpen ? (
+          <OpenDiffViewer
+            label={t("codingWorkbench.changes.diff.open")}
+            onOpen={() => setViewerOpen(true)}
+          />
+        ) : null}
+      </div>
       <section
         className={`${styles.changesDiff} review`}
         aria-label={t("codingWorkbench.changes.diff.region")}
@@ -409,7 +441,76 @@ function SelectedDiff({
       >
         <DiffContent changes={changes} labels={labels} t={t} />
       </section>
+      {viewerOpen && path !== null ? (
+        <SelectedDiffViewer
+          path={path}
+          changes={changes}
+          labels={labels}
+          t={t}
+          returnFocus={returnFocus}
+          onClose={() => setViewerOpen(false)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function OpenDiffViewer({
+  label,
+  onOpen,
+}: {
+  readonly label: string;
+  readonly onOpen: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      className={styles.button}
+      aria-haspopup="dialog"
+      onClick={() => {
+        reportClientDiagnostic("[keiko] coding workbench file diff viewer opened");
+        onOpen();
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function SelectedDiffViewer({
+  path,
+  changes,
+  labels,
+  t,
+  returnFocus,
+  onClose,
+}: {
+  readonly path: string;
+  readonly changes: UseCodingWorkbenchChangesResult;
+  readonly labels: DiffViewLabels;
+  readonly t: CodingWorkbenchTranslate;
+  readonly returnFocus: DiffViewerReturnFocus;
+  readonly onClose: () => void;
+}): ReactNode {
+  return (
+    <ViewerDialog
+      title={path}
+      icon={<DiffIcon size={16} aria-hidden="true" />}
+      meta={t("codingWorkbench.changes.diff.title")}
+      closeLabel={t("codingWorkbench.changes.diff.close")}
+      onClose={onClose}
+      returnFocusFallback={returnFocus}
+      testId="coding-workbench-diff-viewer"
+    >
+      <section
+        {...VIEWER_SCROLL_REGION}
+        className={styles.cmpDiffViewerBody}
+        aria-label={t("codingWorkbench.changes.diff.region")}
+        tabIndex={0}
+      >
+        <DiffContent changes={changes} labels={labels} t={t} inViewer />
+      </section>
+    </ViewerDialog>
   );
 }
 
@@ -417,10 +518,12 @@ function DiffContent({
   changes,
   labels,
   t,
+  inViewer = false,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly labels: DiffViewLabels;
   readonly t: CodingWorkbenchTranslate;
+  readonly inViewer?: boolean;
 }): ReactNode {
   if (changes.diffStatus === "loading") {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.diff.loading")} />;
@@ -446,8 +549,9 @@ function DiffContent({
       <CodingWorkbenchDiffFiles
         surface="run-changes"
         files={changes.diff.files}
-        idPrefix="coding-workbench-change-file"
+        idPrefix={inViewer ? "coding-workbench-viewer-file" : "coding-workbench-change-file"}
         labels={labels}
+        readOnly={inViewer}
       />
     </div>
   );

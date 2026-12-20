@@ -528,7 +528,8 @@ async function proveLiveActivityTimeline(
     await proveRepositorySearchConsumption(timeline);
     await proveSkillDiscoveryConsumption(timeline);
   }
-  await expect(timeline.getByRole("region", { name: "Runtime questions" })).toBeVisible();
+  await expect(workbench(page).getByRole("region", { name: "Runtime questions" })).toBeVisible();
+  await expect(timeline.getByRole("region", { name: "Runtime questions" })).toHaveCount(0);
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_READ, { exact: true })).toBeVisible();
   if (!realBinaryJourney) await proveScriptedWorkspaceRead(timeline);
   await proveUnpairedClientReadsNoQuestionText(request, new URL(page.url()).origin, runId);

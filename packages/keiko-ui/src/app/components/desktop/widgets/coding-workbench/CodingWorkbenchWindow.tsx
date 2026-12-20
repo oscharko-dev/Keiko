@@ -142,6 +142,7 @@ import {
   type CodingWorkbenchWorkspaceProjection,
 } from "@/lib/coding-workbench-live-state";
 import { useCodingWorkbenchQuestions } from "@/lib/useCodingWorkbenchQuestions";
+import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 import { useCodingWorkbenchSafeActivity } from "@/lib/useCodingWorkbenchSafeActivity";
 import { useFollowNewest } from "@/lib/useFollowNewest";
 import {
@@ -263,6 +264,7 @@ import {
   startBlockedReason,
   startupMemoryWaitLabel,
   visibleAlertFailure,
+  workbenchRuntimeDisabled,
   visibleStatusNotice,
 } from "./codingWorkbenchLabels";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
@@ -275,7 +277,12 @@ import {
 } from "./CodingWorkbenchRunStatus";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
 import { feedRowKeys, JumpToLatest } from "./CodingWorkbenchJumpToLatest";
-import { answeredWithoutTools, heldChangesetCallId, runPhase } from "./codingWorkbenchRunFacts";
+import {
+  answeredWithoutTools,
+  heldChangesetCallId,
+  runCanAwaitDecision,
+  runPhase,
+} from "./codingWorkbenchRunFacts";
 import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
 import {
   offeredSavedCodingModel,
@@ -375,15 +382,6 @@ const RUNTIME_ASSURANCE_MESSAGE_KEYS: Record<
 const NEUTRAL_RUNTIME_ASSURANCE_POSTURES: ReadonlySet<CodingWorkbenchSetupRuntimePosture> = new Set(
   ["pending", "verified"],
 );
-
-// A question is a decision the run waits for: a new one brings the stream to its end even when the
-// reader had scrolled up into the history, so it never waits below the fold (#4586 moved this from
-// the long list's own scroller to the one stream that scrolls).
-function useFollowOnQuestion(questionCount: number, followNewest: () => void): void {
-  useEffect(() => {
-    if (questionCount > 0) followNewest();
-  }, [questionCount, followNewest]);
-}
 
 /** Joins the run's live changed-file list to a bounded count + truncation flag (AC2) —
  * never a path, a diff or the underlying provider error detail. */
@@ -2201,15 +2199,44 @@ function WorkbenchAlert({
   readonly failure: CodingWorkbenchClientError | null;
 }): ReactNode {
   if (message === null) return null;
+  if (failure?.code === "CODING_RUNTIME_INVALID_INTENT") {
+    return <WorkbenchNotice tone="warning">{message}</WorkbenchNotice>;
+  }
+  if (failure?.code === "CODING_RUNTIME_EDITS_BLOCKED") {
+    return <WorkbenchNotice tone="info">{message}</WorkbenchNotice>;
+  }
+  const Mark = Icons.error;
   return (
     <p className={styles.alert} role="alert">
-      <span aria-hidden="true">!</span> {message}
+      <Mark size={16} aria-hidden="true" />
+      {message}
       {workbenchFailureReport(failure)}
     </p>
   );
 }
 
-/** A polite status (never an alert) for a live stream the browser is reconnecting by itself. */
+const NOTICE_MARKS = {
+  info: Icons.info,
+  waiting: Icons.clock,
+  warning: Icons.warning,
+} as const;
+
+function WorkbenchNotice({
+  tone,
+  children,
+}: {
+  readonly tone: keyof typeof NOTICE_MARKS;
+  readonly children: ReactNode;
+}): ReactNode {
+  const Mark = NOTICE_MARKS[tone];
+  return (
+    <output className={styles.cmpStreamNotice} data-tone={tone}>
+      <Mark size={16} aria-hidden="true" />
+      {children}
+    </output>
+  );
+}
+
 // The activity stream is read two levels below the status notice; its wait is reported up here.
 const ActivityWaitingContext = createContext<{
   readonly waiting: boolean;
@@ -2225,7 +2252,7 @@ function WorkbenchStatusNotice({
   const t = useCodingWorkbenchTranslate();
   const message = visibleStatusNotice(state, t, activityWaiting);
   if (message === null) return null;
-  return <output className={styles.cmpStreamNotice}>{message}</output>;
+  return <WorkbenchNotice tone="waiting">{message}</WorkbenchNotice>;
 }
 
 function workbenchFailureReport(failure: CodingWorkbenchClientError | null): ReactNode {
@@ -2256,9 +2283,9 @@ function TaskBranchMovedNotice({ move }: { readonly move: TaskBranchMove | null 
   }, [blocked]);
   if (move === null) return null;
   return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span> {t("codingWorkbench.composer.taskBranchMoved", { ...move })}
-    </output>
+    <WorkbenchNotice tone="warning">
+      {t("codingWorkbench.composer.taskBranchMoved", { ...move })}
+    </WorkbenchNotice>
   );
 }
 
@@ -2377,23 +2404,20 @@ function TaskSeedWaitingNotice({
   }
   if (notice === "source-loading") {
     return (
-      <output className={styles.cmpStreamNotice}>
+      <WorkbenchNotice tone="waiting">
         {t("codingWorkbench.composer.taskSeedSourceLoading")}
-      </output>
+      </WorkbenchNotice>
     );
   }
   if (notice === "unread" && retryRunStatus !== undefined) {
     return <TaskSeedUnreadNotice retry={retryRunStatus} onResolved={onResolved} />;
   }
-  return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span>{" "}
-      {t(
-        notice === "held"
-          ? "codingWorkbench.composer.taskSeedWaiting"
-          : "codingWorkbench.composer.taskSeedUnread",
-      )}
-    </output>
+  return notice === "held" ? (
+    <WorkbenchNotice tone="waiting">
+      {t("codingWorkbench.composer.taskSeedWaiting")}
+    </WorkbenchNotice>
+  ) : (
+    <WorkbenchAlert message={t("codingWorkbench.composer.taskSeedUnread")} failure={null} />
   );
 }
 
@@ -2504,9 +2528,9 @@ function ActiveRunElsewhereNotice({ visible }: { readonly visible: boolean }): R
   const t = useCodingWorkbenchTranslate();
   if (!visible) return null;
   return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span> {t("codingWorkbench.composer.activeRunElsewhere")}
-    </output>
+    <WorkbenchNotice tone="info">
+      {t("codingWorkbench.composer.activeRunElsewhere")}
+    </WorkbenchNotice>
   );
 }
 
@@ -2514,9 +2538,9 @@ function RunWorkspaceMismatchNotice({ visible }: { readonly visible: boolean }):
   const t = useCodingWorkbenchTranslate();
   if (!visible) return null;
   return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span> {t("codingWorkbench.composer.workspaceMismatch")}
-    </output>
+    <WorkbenchNotice tone="warning">
+      {t("codingWorkbench.composer.workspaceMismatch")}
+    </WorkbenchNotice>
   );
 }
 
@@ -2537,15 +2561,12 @@ function DeploymentCeilingNotice({
     return null;
   }
   return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span>{" "}
-      <span>
-        {t("codingWorkbench.composer.authority.ceiling", {
-          requested: modeLabel(state.requestedMode, t),
-          ceiling: modeLabel(ceiling, t),
-        })}
-      </span>
-    </output>
+    <WorkbenchNotice tone="info">
+      {t("codingWorkbench.composer.authority.ceiling", {
+        requested: modeLabel(state.requestedMode, t),
+        ceiling: modeLabel(ceiling, t),
+      })}
+    </WorkbenchNotice>
   );
 }
 
@@ -2563,9 +2584,9 @@ function EditorBridgeUnavailableNotice({ visible }: { readonly visible: boolean 
   const held = useHeldNotice("editor-bridge", visible);
   if (!visible || held) return null;
   return (
-    <output className={styles.alert}>
-      <span aria-hidden="true">!</span> {t("codingWorkbench.editorBridge.reconnecting")}
-    </output>
+    <WorkbenchNotice tone="waiting">
+      {t("codingWorkbench.editorBridge.reconnecting")}
+    </WorkbenchNotice>
   );
 }
 
@@ -2622,6 +2643,7 @@ function WorkbenchNotices({
   readonly setupStep: ReturnType<typeof modelSetupStep>;
   readonly onChooseRepository: () => void;
 }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
   const { state, activeWorkspace } = columns;
   const recovery = recoveryForActiveWorkspace(state.run.value, activeWorkspace);
   return (
@@ -2632,6 +2654,9 @@ function WorkbenchNotices({
         activation={columns.modelActivation}
         onOpenSettings={columns.onOpenSettings}
         onChooseRepository={onChooseRepository}
+        modelContextTooSmall={
+          state.source.value?.unavailableReason === "model-context-window-insufficient"
+        }
       />
       <CodingWorkbenchModelActivation
         readiness={setupStep === null ? columns.modelReadiness : null}
@@ -2639,6 +2664,9 @@ function WorkbenchNotices({
         onOpenSettings={columns.onOpenSettings}
       />
       <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
+      {columns.repositoryRoot !== null && workbenchRuntimeDisabled(state) ? (
+        <WorkbenchNotice tone="info">{t("codingWorkbench.runtime.disabled")}</WorkbenchNotice>
+      ) : null}
       <WorkbenchStatusNotice state={state} />
       <WorkspaceHoldNotice
         hold={columns.activeWorkspace.runHold}
@@ -2699,14 +2727,13 @@ function WorkbenchHeader({
 export function sessionGrowthKey(
   runtimeEventSignal: number,
   feed: ReturnType<typeof useCodingWorkbenchSafeActivity>["feed"],
-  questionCount: number,
 ): string {
   let contentLength = 0;
   for (const message of feed?.turns.flatMap((turn) => turn.messages) ?? []) {
     contentLength += message.reasoning?.text.length ?? 0;
     for (const segment of message.segments) contentLength += segment.text.length;
   }
-  return `${String(runtimeEventSignal)}:${feed?.updatedAt ?? ""}:${String(contentLength)}:${String(questionCount)}`;
+  return `${String(runtimeEventSignal)}:${feed?.updatedAt ?? ""}:${String(contentLength)}`;
 }
 
 // The task's stored conversation renders in the same stream: a task picked from Coding History or
@@ -3059,10 +3086,11 @@ function WorkbenchColumns(
     active: activeRunState(state.run.value?.state),
     runRoot: runBoundRoot,
   });
+  const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
+  const pendingReview = canWaitForDecision ? editorBridge.pendingReview : null;
+  const questionCount = canWaitForDecision ? questions.questions.length : 0;
   const dock = useDockScroll(
-    runPendingPermission(state) !== undefined ||
-      questions.questions.length > 0 ||
-      editorBridge.pendingReview !== null,
+    runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null,
   );
   // The session stream is a bounded scroll region below the header; a run's newest activity lands
   // at its end. Follow that growth while the operator is at the bottom, never yank a reader who
@@ -3078,9 +3106,8 @@ function WorkbenchColumns(
     paused: followPaused,
   } = useFollowNewest(
     sessionStreamRef,
-    `${sessionGrowthKey(runtimeEventSignal, activity.feed, questions.questions.length)}:${transcriptGrowthKey(history.detail)}`,
+    `${sessionGrowthKey(runtimeEventSignal, activity.feed)}:${transcriptGrowthKey(history.detail)}`,
   );
-  useFollowOnQuestion(questions.questions.length, followNewest);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
   useEffect(() => {
@@ -3278,18 +3305,18 @@ function WorkbenchColumns(
         snapshot: state.run.value,
         feed: activity.feed,
         events: state.events,
-        pendingDecision: questions.questions.length > 0 || editorBridge.pendingReview !== null,
+        pendingDecision: questionCount > 0 || pendingReview !== null,
       })}
       failedCommandCount={failedCommandCount(activity.feed)}
-      awaitingApproval={editorBridge.pendingReview !== null}
-      questionPending={questions.questions.length > 0}
+      awaitingApproval={pendingReview !== null}
+      questionPending={questionCount > 0}
       starting={pendingMutation === "start"}
       showSettledDuration={facts.durationMs === null}
       action={
         <CodingWorkbenchProgress
           state={state.run.value?.state}
-          review={editorBridge.pendingReview !== null}
-          questions={questions.questions.length}
+          review={pendingReview !== null}
+          questions={questionCount}
           starting={pendingMutation === "start"}
         />
       }
@@ -3303,8 +3330,8 @@ function WorkbenchColumns(
   const freshSession = freshSessionNoticeOnDisplay(state.run.value, shownTaskId);
   const showWelcome = welcomeEligible(history, state, {
     activity: activity.feed !== null,
-    questions: questions.questions.length > 0,
-    review: editorBridge.pendingReview !== null,
+    questions: questionCount > 0,
+    review: pendingReview !== null,
     research: research.grant !== null,
     // An undo the server still offers for a settled run is never hidden behind the welcome.
     revert: revert.revert !== null,
@@ -3439,7 +3466,7 @@ function WorkbenchColumns(
                     heldChangesetCallId(
                       activity.feed,
                       state.run.value?.runId,
-                      editorBridge.pendingReview !== null,
+                      pendingReview !== null,
                     )
                   }
                   pausedForTrust={state.run.value?.pauseReason === "workspace-script-trust"}
@@ -3472,6 +3499,7 @@ function WorkbenchColumns(
                     changes={journeyChanges}
                     pairing={state.pairing}
                     openRequest={props.changesRequest}
+                    focusFallback={() => sessionStreamRef.current}
                   />
                 </div>
                 <JumpToLatest
@@ -3486,6 +3514,13 @@ function WorkbenchColumns(
         </div>
         <div ref={dock} className={styles.composerDock}>
           <div className={styles.cmpDockContent}>
+            {questionCount > 0 ? (
+              <CodingWorkbenchQuestionsSurface
+                result={questions}
+                variant="inline"
+                restoreFocusRef={focusRef}
+              />
+            ) : null}
             <PermissionPrompt
               // A new request is a new decision: remount so the previous request's focused Approve
               // (and its review state) can never be reused to decide it.
@@ -3495,7 +3530,7 @@ function WorkbenchColumns(
               onDecision={followAfter(followNewest, onDecision)}
             />
             <ChangesetReviewPanel
-              review={editorBridge.pendingReview}
+              review={pendingReview}
               onApprove={followAfter(followNewest, editorBridge.approve)}
               onDeny={followAfter(followNewest, editorBridge.deny)}
               onRetry={editorBridge.retry}
@@ -4269,7 +4304,7 @@ function ApprovalDecisionControls({
       )}
       <div className={styles.controls}>
         <button
-          className={cx(styles.button, styles.buttonPrimary)}
+          className={styles.button}
           type="button"
           disabled={busy || !evidenceBound}
           aria-busy={busy}
@@ -4313,6 +4348,7 @@ export function ChangesetReviewPanel({
   if (review === null) return null;
   const labels = diffLabels(t);
   const failureCode = review.deliveryFailure?.code;
+  const ErrorMark = Icons.error;
   return (
     <WorkbenchSection
       labelledBy="changeset-review-title"
@@ -4328,7 +4364,8 @@ export function ChangesetReviewPanel({
       <p className={styles.helpText}>{t("codingWorkbench.changesetReview.help")}</p>
       {review.deliveryFailed ? (
         <p className={styles.alert} role="alert" data-decision-failure-code={failureCode}>
-          <span aria-hidden="true">!</span> {changesetDeliveryAlert(review.deliveryFailure, t)}
+          <ErrorMark size={16} aria-hidden="true" />
+          {changesetDeliveryAlert(review.deliveryFailure, t)}
         </p>
       ) : null}
       <div className="rv-body">
@@ -4355,7 +4392,7 @@ export function ChangesetReviewPanel({
           </button>
         ) : (
           <button
-            className={cx(styles.button, styles.buttonPrimary)}
+            className={styles.button}
             type="button"
             disabled={review.deciding}
             onClick={onApprove}

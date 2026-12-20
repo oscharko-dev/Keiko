@@ -48,6 +48,7 @@ const CHOOSE_MODEL_BLOCKERS: ReadonlySet<string> = new Set([
   "missing-provider",
   "missing-credentials",
   "non-chat",
+  "model-context-window-insufficient",
 ]);
 
 // Reasons that are a verdict only once a model was checked. Before any model is activated nothing

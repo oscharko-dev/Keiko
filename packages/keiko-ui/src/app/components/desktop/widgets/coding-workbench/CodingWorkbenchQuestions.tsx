@@ -27,11 +27,13 @@ import {
   type UseCodingWorkbenchQuestionsResult,
 } from "@/lib/useCodingWorkbenchQuestions";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
+import { Icons } from "../../Icons";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
-import { actionFailureAlert, cx } from "./codingWorkbenchLabels";
+import { actionFailureAlert } from "./codingWorkbenchLabels";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const TERMINAL_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
@@ -87,7 +89,7 @@ export function CodingWorkbenchQuestionsSurface({
   useEffect(() => {
     if (firstRequestId === undefined || focusedRequestRef.current === firstRequestId) return;
     focusedRequestRef.current = firstRequestId;
-    headingRef.current?.focus();
+    headingRef.current?.focus({ preventScroll: true });
   }, [firstRequestId]);
 
   const retryable =
@@ -148,7 +150,7 @@ function useFocusRestoringAction<T extends readonly unknown[]>(
   return useCallback(
     async (...args: T): Promise<boolean> => {
       const accepted = await action(...args);
-      if (accepted) restoreFocusRef?.current?.focus();
+      if (accepted) restoreFocusRef?.current?.focus({ preventScroll: true });
       return accepted;
     },
     [action, restoreFocusRef],
@@ -167,15 +169,18 @@ function QuestionStatus({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const alert = failure !== null || status === "offline" || status === "error";
+  const tone = statusTone(alert, status, count);
+  const Mark = alert ? Icons.error : tone === "warning" ? Icons.warning : Icons.clock;
   return (
     <p
       className={styles.questionStatus}
       role={alert ? "alert" : "status"}
       aria-live={alert ? undefined : "polite"}
       aria-atomic="true"
-      data-tone={statusTone(alert, status)}
+      data-tone={tone}
       data-question-failure-code={failure?.code}
     >
+      <Mark size={16} aria-hidden="true" />
       {questionStatusMessage(status, count, failure, t)}
     </p>
   );
@@ -232,6 +237,7 @@ function QuestionRequestForm({
     [customValues, request.questions, selections],
   );
   const valid = answers.every((answer) => answer.length > 0);
+  const singleQuestion = request.questions.length === 1;
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
     setValidationVisible(!valid);
@@ -245,7 +251,9 @@ function QuestionRequestForm({
       aria-busy={busy}
     >
       <h3 ref={headingRef} className={styles.cardTitle} tabIndex={-1}>
-        {t("codingWorkbench.questions.requestTitle")}
+        {singleQuestion
+          ? request.questions[0]?.question
+          : t("codingWorkbench.questions.requestTitle")}
       </h3>
       {request.questions.map((question, index) => (
         <QuestionField
@@ -253,6 +261,7 @@ function QuestionRequestForm({
           requestId={request.id}
           index={index}
           question={question}
+          showPrompt={!singleQuestion}
           selected={selections[index] ?? []}
           customValue={customValues[index] ?? ""}
           disabled={busy}
@@ -263,7 +272,7 @@ function QuestionRequestForm({
       ))}
       {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
       <div className={styles.controls}>
-        <button className={cx(styles.button, styles.buttonPrimary)} type="submit" disabled={busy}>
+        <button className={styles.button} type="submit" disabled={busy}>
           {t("codingWorkbench.questions.answer")}
         </button>
         <button
@@ -283,6 +292,7 @@ interface QuestionFieldProps {
   readonly requestId: string;
   readonly index: number;
   readonly question: CodingWorkbenchRuntimeQuestion;
+  readonly showPrompt: boolean;
   readonly selected: readonly string[];
   readonly customValue: string;
   readonly disabled: boolean;
@@ -293,7 +303,7 @@ interface QuestionFieldProps {
 
 function QuestionField(props: QuestionFieldProps): ReactNode {
   const inputType = props.question.multiple === true ? "checkbox" : "radio";
-  const name = `coding-question-${props.requestId}-${String(props.index)}`;
+  const name = useWorkbenchDomId()(`coding-question-${props.requestId}-${String(props.index)}`);
   const customId = `${name}-custom`;
   const select = (label: string, checked: boolean): void => {
     props.setSelections((current) =>
@@ -312,7 +322,7 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
   return (
     <fieldset className={styles.questionFieldset} data-question-index={props.index}>
       <legend>{props.question.header}</legend>
-      <p className={styles.questionPrompt}>{props.question.question}</p>
+      {props.showPrompt ? <p className={styles.questionPrompt}>{props.question.question}</p> : null}
       {props.question.multiple === true ? (
         <p className={styles.helpText}>{props.t("codingWorkbench.questions.multipleHint")}</p>
       ) : null}
@@ -370,11 +380,12 @@ function updateSelections(
   return replaceAt(current, index, next);
 }
 
-function statusTone(alert: boolean, status: CodingWorkbenchQuestionsStatus): string {
+function statusTone(alert: boolean, status: CodingWorkbenchQuestionsStatus, count: number): string {
   if (alert) return "danger";
   // "unpaired" is the honest re-pair state (#2478): visible as a warning, but not an alert — the
   // run keeps working and only question content is withheld until a new session is paired.
-  return status === "stale" || status === "unpaired" ? "warning" : "neutral";
+  if (status === "stale" || status === "unpaired") return "warning";
+  return status === "ready" && count > 0 ? "warning" : "neutral";
 }
 
 function replaceAt<T>(current: readonly T[], index: number, value: T): T[] {

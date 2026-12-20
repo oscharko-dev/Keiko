@@ -108,17 +108,18 @@ export function CodingHistoryPanel({
   const history = useHistoryList();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"active" | "completed">("active");
+  const search = useRef<HTMLInputElement>(null);
+  const term = query.trim().toLocaleLowerCase();
   const visible = history.tasks.filter(
     (task) =>
       task.status === status &&
-      `${task.title} ${task.projectPath} ${task.branch}`
-        .toLocaleLowerCase()
-        .includes(query.trim().toLocaleLowerCase()),
+      `${task.title} ${task.projectPath} ${task.branch}`.toLocaleLowerCase().includes(term),
   );
   return (
     <section className={styles.cmpPanel} aria-label={t("codingWorkbench.history.title")}>
       <HistoryHeader onOpen={onOpen} onNew={onNew} />
       <input
+        ref={search}
         className={styles.cmpInput}
         type="search"
         value={query}
@@ -126,18 +127,47 @@ export function CodingHistoryPanel({
         aria-label={t("codingWorkbench.history.search")}
         placeholder={t("codingWorkbench.history.search")}
       />
-      <HistoryFilters
-        history={history}
-        status={status}
-        setStatus={setStatus}
-        empty={visible.length === 0}
-      />
+      <HistoryFilters history={history} status={status} setStatus={setStatus} />
+      {visible.length === 0 && !history.loading && !history.error ? (
+        <HistoryEmpty
+          empty={history.tasks.length === 0}
+          searching={term !== ""}
+          clearSearch={() => {
+            setQuery("");
+            search.current?.focus();
+          }}
+        />
+      ) : null}
       <ul className={styles.cmpList}>
         {visible.map((task) => (
           <HistoryItem key={task.id} task={task} onOpen={onOpen} />
         ))}
       </ul>
     </section>
+  );
+}
+
+function HistoryEmpty({
+  empty,
+  searching,
+  clearSearch,
+}: {
+  readonly empty: boolean;
+  readonly searching: boolean;
+  readonly clearSearch: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (empty) return <p className={styles.cmpEmpty}>{t("codingWorkbench.history.empty")}</p>;
+  if (!searching) {
+    return <p className={styles.cmpEmpty}>{t("codingWorkbench.history.emptyView")}</p>;
+  }
+  return (
+    <div className={styles.cmpEmpty}>
+      <p role="status">{t("codingWorkbench.history.noMatches")}</p>
+      <button className={styles.cmpSecondary} type="button" onClick={clearSearch}>
+        {t("codingWorkbench.history.clearSearch")}
+      </button>
+    </div>
   );
 }
 
@@ -246,12 +276,10 @@ function HistoryFilters({
   history,
   status,
   setStatus,
-  empty,
 }: {
   readonly history: ReturnType<typeof useHistoryList>;
   readonly status: "active" | "completed";
   readonly setStatus: (status: "active" | "completed") => void;
-  readonly empty: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
@@ -279,9 +307,6 @@ function HistoryFilters({
       >
         {t("codingWorkbench.history.refresh")}
       </button>
-      {!history.error && !history.loading && empty ? (
-        <p className={styles.cmpEmpty}>{t("codingWorkbench.history.empty")}</p>
-      ) : null}
     </>
   );
 }

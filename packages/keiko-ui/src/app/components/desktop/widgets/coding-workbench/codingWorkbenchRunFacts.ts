@@ -65,9 +65,13 @@ export function verificationCounts(
   return { failed: summary.failedCount - unrun, unrun };
 }
 
+export function runCanAwaitDecision(state: CodingWorkbenchRuntimeStateName | undefined): boolean {
+  return state === "running" || state === "paused" || state === "awaiting-approval";
+}
+
 function awaitsDecision(input: CodingWorkbenchRunPhaseInput): boolean {
   const snapshot = input.snapshot;
-  if (snapshot === null) return false;
+  if (snapshot === null || !runCanAwaitDecision(snapshot.state)) return false;
   if (input.pendingDecision || snapshot.pendingPermission !== undefined) return true;
   if (snapshot.state === "awaiting-approval") return true;
   return snapshot.state === "paused" && snapshot.pauseReason !== undefined;

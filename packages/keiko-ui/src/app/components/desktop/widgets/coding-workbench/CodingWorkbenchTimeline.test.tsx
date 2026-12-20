@@ -1419,6 +1419,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(rows[0]).toHaveTextContent("2 calls");
     expect(rows[2]).toHaveTextContent("Coding run failed");
     expect(rows[2]).toHaveAttribute("data-event-tone", "attention");
+    expect(rows[2]).toHaveAttribute("data-severity", "error");
     expect(rows[2]).not.toHaveTextContent("Seq.");
     expect(rows[2]).not.toHaveTextContent("runtime-failed");
   });

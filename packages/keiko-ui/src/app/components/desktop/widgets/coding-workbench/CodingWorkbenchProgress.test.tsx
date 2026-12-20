@@ -35,6 +35,11 @@ function renderScene(props: {
 }
 
 describe("CodingWorkbenchProgress decision focus (#3637)", () => {
+  it("withdraws a decision link as soon as the run fails", () => {
+    render(<CodingWorkbenchProgress state="failed" review questions={1} starting={false} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("moves focus to the pending-approval heading when Review is activated", async () => {
     const user = userEvent.setup();
     renderScene({

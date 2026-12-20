@@ -32,7 +32,11 @@ import type {
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { CODING_WORKBENCH_PROMPT_REFERENCES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { reportTaskSubmission } from "./codingWorkbenchTaskSubmission";
-import { WorkbenchAttachButton, WorkbenchAttachmentIntake } from "./CodingWorkbenchAttachments";
+import {
+  WorkbenchAttachButton,
+  WorkbenchAttachmentIntake,
+  WorkbenchAttachmentNotice,
+} from "./CodingWorkbenchAttachments";
 import {
   useCodingWorkbenchAttachments,
   type WorkbenchAttachments,
@@ -64,6 +68,7 @@ export { Timeline } from "./CodingWorkbenchTimeline";
 import { Icons } from "../../Icons";
 import {
   COMPOSER_WRAP_CLASS,
+  ComposerNotice,
   ComposerShell,
   composerEnterSubmits,
   useComposerAutoGrow,
@@ -885,10 +890,11 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         aboveInput={<FileReferences controller={controller} t={t} />}
         belowInput={
           <>
+            <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
             {showFollowUpHelp ? (
-              <output className={composerParts.cmpComposerNotice} id={followUpHelpId}>
+              <ComposerNotice tone="hint" id={followUpHelpId}>
                 {t("codingWorkbench.composer.help")}
-              </output>
+              </ComposerNotice>
             ) : null}
             <ComposerNotices controller={controller} input={input} t={t} />
           </>
@@ -915,7 +921,7 @@ function FileReferences({ controller, t }: Pick<ComposerViewProps, "controller" 
       <SkillMentionPopover menu={controller.skillMenu} t={t} />
       <FileReferencePopover picker={controller.picker} t={t} />
       <FileReferenceChips picker={controller.picker} t={t} />
-      <WorkbenchAttachmentIntake attachments={controller.attachments} t={t} />
+      <WorkbenchAttachmentIntake attachments={controller.attachments} />
     </>
   );
 }
@@ -927,13 +933,12 @@ function DeliveryNotice({ input, t }: ControlProps): ReactNode {
   const notice = input.deliveryNotice;
   if (notice === undefined || notice === null) return null;
   if (notice !== "failed" && input.runState !== "running") return null;
+  // The mutation notice names and classifies the refusal or failure. This caption locates the
+  // retained draft, including when a valid authority boundary refused the request.
   return (
-    <output
-      className={composerParts.cmpComposerNotice}
-      data-state={notice === "failed" ? "failed" : "info"}
-    >
+    <ComposerNotice tone={notice === "failed" ? "hint" : "info"}>
       {t(`codingWorkbench.composer.delivery.${notice}`)}
-    </output>
+    </ComposerNotice>
   );
 }
 
@@ -959,14 +964,9 @@ function SubmitBlockedFeedback({
 }): ReactNode {
   if (controller.submitFeedback === null) return null;
   return (
-    <p
-      className={composerParts.cmpComposerNotice}
-      data-state="failed"
-      id={controller.submitFeedbackId}
-      role="alert"
-    >
+    <ComposerNotice tone="hint" id={controller.submitFeedbackId}>
       {controller.submitFeedback}
-    </p>
+    </ComposerNotice>
   );
 }
 
@@ -1042,9 +1042,9 @@ function ComposerConfigurationControls({
   return (
     <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
       {leading}
-      {input.workspaceControls}
       <CodingModelControl input={input} t={t} />
       <ModelSpeedGauge />
+      {input.workspaceControls}
       <ReasoningControl input={input} efforts={efforts} t={t} />
       <AuthorityControl input={input} t={t} />
       <ConnectorsControl input={input} t={t} />

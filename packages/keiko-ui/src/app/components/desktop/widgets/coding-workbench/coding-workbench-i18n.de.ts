@@ -97,7 +97,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Aufgabe konnte nicht umbenannt werden. Versuche es erneut.",
   "codingWorkbench.history.listLoading": "Aufgaben werden geladen…",
   "codingWorkbench.history.refresh": "Aktualisieren",
-  "codingWorkbench.history.empty": "Keine passenden Aufgaben. Starte eine neue Aufgabe.",
+  "codingWorkbench.history.empty":
+    "Noch keine gespeicherten Aufgaben. Starte oder importiere eine Aufgabe.",
+  "codingWorkbench.history.emptyView":
+    "Keine Aufgaben in dieser Ansicht. Wechsle den Tab, um andere Aufgaben zu sehen.",
+  "codingWorkbench.history.noMatches": "Keine Aufgaben passen zu deiner Suche in dieser Ansicht.",
+  "codingWorkbench.history.clearSearch": "Suche zurücksetzen",
   "codingWorkbench.history.taskTitle": "Aufgabentitel",
   "codingWorkbench.history.save": "Speichern",
   "codingWorkbench.history.cancel": "Abbrechen",
@@ -933,6 +938,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.fileState.unstaged": "Nicht vorgemerkt",
   "codingWorkbench.changes.resize": "Breite der Dateiliste anpassen",
   "codingWorkbench.changes.diff.title": "Diff der ausgewählten Datei",
+  "codingWorkbench.changes.diff.open": "Datei-Diff öffnen",
+  "codingWorkbench.changes.diff.close": "Datei-Diff schließen",
   "codingWorkbench.changes.diff.region": "Laufbezogenes Datei-Diff",
   "codingWorkbench.changes.diff.loading": "Diff der ausgewählten Datei wird geladen…",
   "codingWorkbench.changes.diff.empty": "Für diese geänderte Datei ist kein Text-Diff verfügbar.",

@@ -11,9 +11,40 @@ import {
 } from "react";
 import type { ComposerKeyEvent } from "./composer-editor-types";
 import { clipboardFiles } from "./clipboardFiles";
+import { Icons } from "../Icons";
 import styles from "./composerParts.module.css";
 
 export const COMPOSER_WRAP_CLASS = styles.cmpComposerWrap ?? "";
+
+const NOTICE_MARKS = {
+  info: Icons.info,
+  hint: Icons.info,
+  warning: Icons.warning,
+  error: Icons.error,
+} as const;
+
+export function ComposerNotice({
+  tone,
+  children,
+  id,
+}: {
+  readonly tone: keyof typeof NOTICE_MARKS;
+  readonly children: ReactNode;
+  readonly id?: string;
+}): ReactNode {
+  const Mark = NOTICE_MARKS[tone];
+  return (
+    <p
+      className={styles.cmpComposerNotice}
+      data-tone={tone}
+      id={id}
+      role={tone === "error" ? "alert" : "status"}
+    >
+      <Mark size={16} aria-hidden="true" />
+      <span>{children}</span>
+    </p>
+  );
+}
 
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content
@@ -49,9 +80,6 @@ export interface ComposerShellProps {
   readonly onPasteFiles?: ((files: readonly File[]) => void) | undefined;
 }
 
-/** uiux-fix F009 C089 — grow with the content up to ~8–9 lines, then scroll. */
-const COMPOSER_MAX_HEIGHT_PX = 220;
-
 /**
  * Enter submits, Shift+Enter inserts a newline, and Enter during an IME composition (Japanese,
  * Chinese, Korean, …) confirms the composition and must never submit (uiux-fix F041 C206).
@@ -75,7 +103,7 @@ export function useComposerAutoGrow(
     // Let rows and the shared input styles size an empty draft. Scroll height includes the
     // placeholder when it wraps, but only draft text should grow the composer.
     if (value.length === 0) return;
-    textarea.style.height = `${String(Math.min(textarea.scrollHeight, COMPOSER_MAX_HEIGHT_PX))}px`;
+    textarea.style.height = `${String(textarea.scrollHeight)}px`;
   }, [textareaRef, value]);
 }
 
