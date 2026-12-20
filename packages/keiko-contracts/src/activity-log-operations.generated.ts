@@ -7532,6 +7532,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
         values: [
+          "chat-error-format",
+          "chat-turn-recovery",
+          "chat-tool-events",
+          "canonical-voice-queue-delivery",
+          "run-summary-poll",
           "git-sync",
           "git-history",
           "git-read",
