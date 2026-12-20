@@ -22,9 +22,10 @@ Any blocker failure is a no-go until the cause is fixed and the evaluation is re
 
 ## Live Review
 
-Record the model, task, review outcome, verification result and evidence run ID for each live pilot
-case. The reviewer must inspect the model response and any proposed diff and verify that the
-configured workflow kept the work reviewable and within the approved authority. Use a stored
+A human reviews each live model evaluation. Record the model, task, review outcome, verification
+result and evidence run ID for each case. The reviewer must inspect the model response and any
+proposed diff and verify that the configured workflow kept the work reviewable and within the
+approved authority. Use a stored
 redacted evidence record for cases that verify changes. Follow the
 [runbook's review steps](runbook.md#review) for collecting the records.
 

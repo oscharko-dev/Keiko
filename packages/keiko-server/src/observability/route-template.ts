@@ -86,7 +86,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "quality-intelligence questions re-check read readiness recap reconcile reconciliation " +
     "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +
-    "repositories request research resume retrieve retry revert review " +
+    "repositories request research resume retrieval-settings retrieve retry revert review " +
     "review-description revoke root roots rotate rotation runs runtime " +
     "schedules scopes screens screenshot search select selection semantic-tokens session sessions set " +
     "settings setup sign-out skill skills snapshot snapshots snippets sources speak stack " +
