@@ -9,7 +9,6 @@
 // change stays listed with its own re-index or delete action, so no state is a dead end. Nothing is
 // re-indexed or deleted without that choice; the server owns the migration and its atomic cutover.
 
-import { createPortal } from "react-dom";
 import {
   useCallback,
   useEffect,
@@ -26,7 +25,9 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
+import { Icons } from "@/app/components/desktop/Icons";
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import {
   cancelEmbeddingMigration,
   fetchEmbeddingMigration,
@@ -38,6 +39,8 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { formatError } from "./format-error";
 import { useConfirmDialogEscape } from "./disconnect-dialog";
+import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { PodGlyphs } from "./pod-glyphs";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -45,6 +48,8 @@ import {
 } from "./local-knowledge-i18n";
 import styles from "./embedding-migration-panel.module.css";
 
+const { alert: AlertGlyph } = PodGlyphs;
+const { error: ErrorGlyph } = Icons;
 const POLL_INTERVAL_MS = 2_000;
 const CHOICES: readonly EmbeddingMigrationRequestChoice[] = ["reindex", "delete", "leave"];
 // A pod left behind by an earlier change is re-indexed or deleted: leaving it again changes nothing.
@@ -324,14 +329,17 @@ function StopButton({
   };
   return (
     <>
-      <button type="button" className="lk-btn lk-btn-ghost" disabled={stopping} onClick={stop}>
+      <Button variant="ghost" disabled={stopping} onClick={stop}>
         {stopping ? t("localKnowledge.migration.stopping") : t("localKnowledge.migration.stop")}
-      </button>
+      </Button>
       {note === undefined ? null : <p className={styles.cmpMigrationNote}>{note}</p>}
       {failed ? (
-        <p role="alert" className={styles.cmpMigrationError}>
-          {t("localKnowledge.migration.stopFailed")}
-        </p>
+        <InlineMessage
+          role="alert"
+          tone="danger"
+          title={t("localKnowledge.migration.stopFailed")}
+          icon={<ErrorGlyph size={16} />}
+        />
       ) : null}
     </>
   );
@@ -376,9 +384,9 @@ function BannerActions({
       {status.running ? (
         <StopButton note={stopNote(status, mode, t)} onStopped={onReload} />
       ) : (
-        <button type="button" className="lk-btn lk-btn-primary" onClick={onChoose}>
+        <Button variant="primary" onClick={onChoose}>
           {bannerAction(status, mode, t)}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -433,20 +441,11 @@ function MigrationBanner({
 // Dialog: confirm, then choose per pod
 // ---------------------------------------------------------------------------
 
-function ConfirmStep({
-  status,
-  titleId,
-}: {
-  readonly status: EmbeddingMigrationStatusResponse;
-  readonly titleId: string;
-}): ReactNode {
+function ConfirmStep({ status }: { readonly status: EmbeddingMigrationStatusResponse }): ReactNode {
   const t = useTranslate();
   const documentCount = status.pods.reduce((sum, pod) => sum + pod.documentCount, 0);
   return (
     <>
-      <h2 id={titleId} className="mc-dialog-title" tabIndex={-1}>
-        {t("localKnowledge.migration.confirm.title")}
-      </h2>
       <p className="mc-dialog-body">
         {status.activeConfigured
           ? t("localKnowledge.migration.confirm.body", modelValues(status))
@@ -541,14 +540,12 @@ function PodChoiceList({
 function ChooseStep({
   pods,
   mode,
-  titleId,
   choices,
   onChoices,
   children,
 }: {
   readonly pods: readonly EmbeddingMigrationPodStatus[];
   readonly mode: Mode;
-  readonly titleId: string;
   readonly choices: Choices;
   readonly onChoices: (next: Choices) => void;
   readonly children?: ReactNode;
@@ -560,9 +557,6 @@ function ChooseStep({
   };
   return (
     <>
-      <h2 id={titleId} className="mc-dialog-title" tabIndex={-1}>
-        {t("localKnowledge.migration.choose.title")}
-      </h2>
       <ChoiceGroup
         legend={t("localKnowledge.migration.choose.all")}
         options={options}
@@ -717,15 +711,14 @@ function StartButton({
       ? t("localKnowledge.migration.choose.startDelete", { count: deleteCount.toString() })
       : t("localKnowledge.migration.choose.start");
   return (
-    <button
-      type="button"
-      className={`lk-btn ${deleteCount > 0 ? "lk-btn-danger" : "lk-btn-primary"}`}
+    <Button
+      variant={deleteCount > 0 ? "danger" : "primary"}
       disabled={!enabled || starting}
       aria-describedby={enabled ? undefined : hintId}
       onClick={onStart}
     >
       {starting ? t("localKnowledge.migration.choose.starting") : label}
-    </button>
+    </Button>
   );
 }
 
@@ -747,29 +740,23 @@ function DialogActions(props: ActionsProps): ReactNode {
   const t = useTranslate();
   return (
     <div className="mc-dialog-actions">
-      <button
+      <Button
         ref={props.cancelRef}
-        type="button"
-        className="lk-btn lk-btn-ghost"
+        variant="ghost"
         disabled={props.starting}
         onClick={props.onCancel}
       >
         {t("common.cancel")}
-      </button>
+      </Button>
       {props.step === "choose" && props.canGoBack ? (
-        <button
-          type="button"
-          className="lk-btn lk-btn-ghost"
-          disabled={props.starting}
-          onClick={props.onBack}
-        >
+        <Button variant="ghost" disabled={props.starting} onClick={props.onBack}>
           {t("localKnowledge.migration.back")}
-        </button>
+        </Button>
       ) : null}
       {props.step === "confirm" ? (
-        <button type="button" className="lk-btn lk-btn-primary" onClick={props.onContinue}>
+        <Button variant="primary" onClick={props.onContinue}>
           {t("common.continue")}
-        </button>
+        </Button>
       ) : (
         <StartButton
           enabled={props.startEnabled}
@@ -785,19 +772,15 @@ function DialogActions(props: ActionsProps): ReactNode {
 
 // Moves focus to the step's title whenever the step changes, so the new question is announced and
 // focus never stays on a button that just turned disabled.
-function useStepFocus(
-  dialogRef: RefObject<HTMLDialogElement | null>,
-  titleId: string,
-  step: Step,
-): void {
+function useStepFocus(titleRef: RefObject<HTMLHeadingElement | null>, step: Step): void {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
-    dialogRef.current?.querySelector<HTMLElement>(`[id="${titleId}"]`)?.focus();
-  }, [dialogRef, titleId, step]);
+    titleRef.current?.focus();
+  }, [titleRef, step]);
 }
 
 function useDialogFocus(
@@ -854,11 +837,7 @@ function useDialogChoices(
 
 function DialogError({ error }: { readonly error: string | null }): ReactNode {
   if (error === null) return null;
-  return (
-    <p role="alert" className={styles.cmpMigrationError}>
-      {error}
-    </p>
-  );
+  return <InlineMessage role="alert" tone="warn" title={error} icon={<AlertGlyph size={16} />} />;
 }
 
 // While the start is in flight, the dialog cannot be dismissed: the change (and any deletion) goes
@@ -869,76 +848,44 @@ function useGuardedCancel(starting: boolean, onCancel: () => void): () => void {
   }, [starting, onCancel]);
 }
 
-function DialogFrame({
-  dialogRef,
-  titleId,
-  starting,
-  children,
-}: {
-  readonly dialogRef: RefObject<HTMLDialogElement | null>;
-  readonly titleId: string;
-  readonly starting: boolean;
-  readonly children: ReactNode;
-}): ReactNode {
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className={`mc-dialog ${styles.cmpMigrationDialog}`}
-        open
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-busy={starting}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        {children}
-      </dialog>
-    </div>,
-    document.body,
-  );
-}
-
 function MigrationDialog(props: DialogProps): ReactNode {
+  const t = useTranslate();
   const { status, mode, initialStep } = props;
-  const [titleId, hintId] = [useId(), useId()];
+  const hintId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [step, setStep] = useState<Step>(initialStep);
   const pods = podsToDecide(status, mode);
-  const { choices, setChoices, toDelete, acknowledged, acknowledge, startEnabled } =
-    useDialogChoices(pods, mode);
-  const { starting, error, start } = useStartMigration(props, choices);
+  const choices = useDialogChoices(pods, mode);
+  const { starting, error, start } = useStartMigration(props, choices.choices);
   const cancel = useGuardedCancel(starting, props.onCancel);
   useDialogFocus(dialogRef, cancelRef, cancel);
-  useStepFocus(dialogRef, titleId, step);
+  useStepFocus(titleRef, step);
+  const title =
+    step === "confirm"
+      ? t("localKnowledge.migration.confirm.title")
+      : t("localKnowledge.migration.choose.title");
   return (
-    <DialogFrame dialogRef={dialogRef} titleId={titleId} starting={starting}>
+    <KnowledgePodDialog
+      dialogRef={dialogRef}
+      titleRef={titleRef}
+      title={title}
+      className={styles.cmpMigrationDialog}
+      busy={starting}
+    >
       {step === "confirm" ? (
-        <ConfirmStep status={status} titleId={titleId} />
+        <ConfirmStep status={status} />
       ) : (
-        <ChooseStep
-          pods={pods}
-          mode={mode}
-          titleId={titleId}
-          choices={choices}
-          onChoices={setChoices}
-        >
-          <DeleteAcknowledgement
-            names={toDelete.names}
-            acknowledged={acknowledged}
-            onAcknowledged={acknowledge}
-          />
-          <StartHint id={hintId} open={undecidedCount(pods, choices)} needsAck={!startEnabled} />
-        </ChooseStep>
+        <MigrationChoices {...choices} {...{ pods, mode, hintId }} />
       )}
       <DialogError error={error} />
       <DialogActions
         step={step}
         canGoBack={initialStep === "confirm"}
-        startEnabled={startEnabled}
+        startEnabled={choices.startEnabled}
         starting={starting}
-        deleteCount={toDelete.names.length}
+        deleteCount={choices.toDelete.names.length}
         hintId={hintId}
         cancelRef={cancelRef}
         onCancel={cancel}
@@ -946,7 +893,34 @@ function MigrationDialog(props: DialogProps): ReactNode {
         onContinue={() => setStep("choose")}
         onStart={start}
       />
-    </DialogFrame>
+    </KnowledgePodDialog>
+  );
+}
+
+function MigrationChoices({
+  pods,
+  mode,
+  choices,
+  setChoices,
+  toDelete,
+  acknowledged,
+  acknowledge,
+  startEnabled,
+  hintId,
+}: ReturnType<typeof useDialogChoices> & {
+  readonly pods: readonly EmbeddingMigrationPodStatus[];
+  readonly mode: Mode;
+  readonly hintId: string;
+}): ReactNode {
+  return (
+    <ChooseStep pods={pods} mode={mode} choices={choices} onChoices={setChoices}>
+      <DeleteAcknowledgement
+        names={toDelete.names}
+        acknowledged={acknowledged}
+        onAcknowledged={acknowledge}
+      />
+      <StartHint id={hintId} open={undecidedCount(pods, choices)} needsAck={!startEnabled} />
+    </ChooseStep>
   );
 }
 

@@ -80,7 +80,14 @@ describe("EmbeddingMigrationPanel", () => {
     const user = await openDialog();
     const dialog = screen.getByRole("dialog", { name: "Change the search model?" });
     expect(within(dialog).getByText("Knowledge Pods affected: 2. Documents: 5.")).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveAttribute("data-variant", "ghost");
+    const continueButton = within(dialog).getByRole("button", { name: "Continue" });
+    expect(continueButton).toHaveAttribute("data-variant", "primary");
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await user.tab({ shift: true });
+    expect(continueButton).toHaveFocus();
+    await user.keyboard("{Escape}");
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(startMock).not.toHaveBeenCalled();
@@ -95,6 +102,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const start = screen.getByRole("button", { name: "Start processing" });
     expect(start).toBeDisabled();
+    expect(start).toHaveAttribute("data-variant", "primary");
     expect(start).toHaveAccessibleDescription(
       "Choose an option for every pod to continue. Still open: 2.",
     );

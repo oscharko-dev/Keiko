@@ -1,4 +1,4 @@
-/* A setup hint and a warning use the same neutral card. */
+/* Setup hints and warnings use a neutral card. A failure also tints the card. */
 .cmpMessage {
   --cmp-message-accent: var(--text-tertiary);
   display: flex;
@@ -12,6 +12,16 @@
 
 .cmpMessage[data-tone="warn"] {
   --cmp-message-accent: var(--feedback-warning);
+}
+
+.cmpMessage[data-tone="danger"] {
+  --cmp-message-accent: var(--feedback-danger);
+  border-color: color-mix(in srgb, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--feedback-danger) 7%, var(--surface-primary));
+}
+
+.cmpMessage[data-tone="danger"] .cmpIcon {
+  background: color-mix(in srgb, var(--feedback-danger) 14%, var(--surface-primary));
 }
 
 .cmpIcon {

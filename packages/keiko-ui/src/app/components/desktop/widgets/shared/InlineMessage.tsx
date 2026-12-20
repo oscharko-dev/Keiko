@@ -8,9 +8,9 @@ interface InlineMessageProps extends Omit<
   "title" | "className"
 > {
   readonly title: string;
-  readonly body: ReactNode;
+  readonly body?: ReactNode;
   readonly icon: ReactNode;
-  readonly tone?: "hint" | "warn";
+  readonly tone?: "hint" | "warn" | "danger";
   readonly actions?: ReactNode;
 }
 
@@ -39,7 +39,7 @@ export function InlineMessage({
         <p id={titleId} className={styles.cmpTitle}>
           {title}
         </p>
-        <p className={styles.cmpText}>{body}</p>
+        {body != null ? <p className={styles.cmpText}>{body}</p> : null}
         {actions != null ? <div className={styles.cmpActions}>{actions}</div> : null}
         {children}
       </div>
