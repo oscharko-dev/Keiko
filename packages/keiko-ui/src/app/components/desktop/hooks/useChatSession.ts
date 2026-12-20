@@ -3687,15 +3687,6 @@ function pendingStopTarget(
     return { chatId: saved.chatId, reference: Promise.resolve(saved.canonicalTurnRef) };
   return undefined;
 }
-/** After a Stop that found no running worker, the saved turn may already be decided elsewhere. */
-async function readSettledStopTurn(
-  chat: Chat | undefined,
-  chatId: string,
-  canonicalTurnRef: string,
-): Promise<SettledStopTurn | undefined> {
-  const recovery = await loadChatTurnRecovery();
-  return recovery?.readSettledStopTurn(chat, chatId, canonicalTurnRef);
-}
 /** Tells the server to stop a leased turn the browser has already detached from. */
 async function noticeServerOfStop(chatId: string, clientTurnId: string): Promise<void> {
   try {
@@ -5688,10 +5679,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
         // No running worker: the review may have been decided elsewhere, so show the saved state.
         if (!outcome.cancelled)
-          settled = await readSettledStopTurn(
-            sessionStateRef.current.activeChat,
-            chatId,
-            canonicalTurnRef,
+          settled = await loadChatTurnRecovery().then((recovery) =>
+            recovery?.readSettledStopTurn(
+              sessionStateRef.current.activeChat,
+              chatId,
+              canonicalTurnRef,
+            ),
           );
       } catch (error_) {
         failed = true;
