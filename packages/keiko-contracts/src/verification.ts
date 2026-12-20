@@ -118,6 +118,11 @@ export const VERIFICATION_DEPENDENCY_REFUSAL_REASONS = [
   "install-scripts-required",
   "package-manager-unsupported",
   "lockfile-mismatch",
+  // #4877: the npm registry the person's or administrator's configuration names cannot be used by
+  // the governed install (an unresolved placeholder, an unreadable configuration file, or a refused
+  // credential). It is never replaced by the public registry, which a network behind an artifact
+  // gateway does not reach.
+  "registry-unusable",
 ] as const;
 
 export type VerificationDependencyRefusalReason =
@@ -130,8 +135,9 @@ const VERIFICATION_DEPENDENCY_REFUSAL_REASON_SET: ReadonlySet<unknown> = new Set
 /**
  * Who the bootstrap installs for (#4522). `verification-steps` is the governed verifier's own steps
  * (ADR-0043 D17), in its execution root and for that root's measured target. `host-shell` is the
- * native coding runtime's shell on this host, which runs the project's check itself when the host
- * can isolate no governed step: the tree is installed for this host's own target.
+ * host's own tree, installed for this host's own target: the native coding runtime's shell, which
+ * runs the project's check itself when the host can isolate no governed step, and since ADR-0043 D22
+ * (#4878) the governed steps that run under Seatbelt on this host against that same tree.
  */
 export const VERIFICATION_DEPENDENCY_CONSUMERS = ["verification-steps", "host-shell"] as const;
 export type VerificationDependencyConsumer = (typeof VERIFICATION_DEPENDENCY_CONSUMERS)[number];

@@ -1,38 +1,37 @@
 "use client";
 
-// Issue #198 — Destructive-action buttons for the capsule detail page.
-// Issue #189 / #682 — SOURCE-CONNECT: connect folder/file scopes + Index now actions.
-// Three modal actions: Delete, Refresh changed files, Repair failed files.
-// Two inline actions: Connect a source (manual scope input), Index now (button).
-// Delete requires typing the capsule display name before confirming (Foundry IQ pattern).
-// Refresh and Repair use a single "Are you sure?" step.
+// The actions of a Knowledge Pod page (design-system/knowledge-pods.html#pod, #create):
+// - header: the one next step (Use in chat; Pause while a run is under way; Process now or
+//   Continue while the pod is not ready), a quiet Delete through the shared delete dialog, and ⋯
+//   (Process changes, Place on canvas);
+// - run: the bar and the run card under the header while a run is under way;
+// - documents: one Add documents step (add-documents.tsx); processing starts by itself once
+//   documents are added and a search model is active;
+// - maintenance (Technical details): re-embed, full rebuild, repair failed files.
+// Process changes and the maintenance actions use a single "Are you sure?" step; Delete asks once.
 //
 // Focus trap: Tab/Shift+Tab cycle within the dialog; Escape cancels.
 // WCAG: min 30×30 button targets, focus-visible ring, colour tokens for danger text.
 
 import {
+  useCallback,
   useEffect,
-  useId,
   useRef,
   useState,
-  type ChangeEvent,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
-import { LOCAL_KNOWLEDGE_FILE_FILTERS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 import type {
   KnowledgeCapsuleId,
   CapsuleLifecycleState,
   IndexingJobRecord,
-  LocalKnowledgeFileFilterId,
-  LocalKnowledgeSourceConfirmation,
-  NativeFileDialogFilter,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  cancelIndexing,
   connectCapsuleSource,
-  sourceConfirmationOf,
   deleteCapsule,
   fetchCapsuleDetail,
   rebuildCapsuleIndex,
@@ -41,34 +40,37 @@ import {
   repairCapsuleFailedFiles,
   startIndexing,
 } from "@/lib/local-knowledge-api";
-import type {
-  CapsuleActionResponse,
-  CapsuleDetail,
-  ConnectCapsuleSourceScope,
-} from "@/lib/local-knowledge-api";
-import { formatBytes, formatDurationCompact as formatDuration } from "@/lib/format";
-import {
-  LOCAL_KNOWLEDGE_MAX_FILE_BYTES,
-  LOCAL_KNOWLEDGE_MAX_OBJECTS_PER_DOCUMENT,
-  LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS,
-} from "@/lib/local-knowledge-limits";
+import type { CapsuleActionResponse, CapsuleDetail } from "@/lib/local-knowledge-api";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { useNativeFileDialogCapability } from "@/app/components/desktop/hooks/useNativeFileDialogCapability";
 import {
   NATIVE_DIALOG_STYLE,
   NATIVE_FIELDSET_RESET_STYLE,
 } from "@/app/components/desktop/native-element-styles";
-import { nativePathsToRootAndFiles, pickWithNativeDialog } from "@/lib/native-file-dialog";
-import { BroadFolderConfirm } from "./broad-folder-confirm";
-import { useLocale } from "@/lib/i18n";
+import { Icons } from "@/app/components/desktop/Icons";
+import {
+  ActionsMenu,
+  type ActionsMenuItem,
+} from "@/app/components/desktop/widgets/shared/ActionsMenu";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
   type LocalKnowledgeMessageKey,
 } from "../local-knowledge-i18n";
-import { formatError } from "../format-error";
+import { DeletePodDialog } from "../delete-pod-dialog";
+import { formatError, isRunPausedByPerson } from "../format-error";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { bffRequestErrorKind } from "@/lib/http";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import detailStyles from "../capsule-detail.module.css";
-import { Explainable } from "../detail-help";
+import { openInChat, placeOnCanvasItems, podRowStyles } from "../pod-row";
+import { AddDocuments } from "./add-documents";
+import type { PodRowStateKind } from "../pod-row-state";
+import { PodRunCard } from "./pod-run-card";
+
+// PascalCase names for the shared glyphs used as JSX components here.
+const { settings: SettingsIcon, trash: TrashIcon } = Icons;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -79,7 +81,6 @@ type ProgressActionKind = Exclude<ActionKind, "delete"> | "index";
 
 interface ConfirmState {
   readonly kind: ActionKind;
-  readonly nameInput: string;
 }
 
 interface ProgressState {
@@ -106,17 +107,13 @@ interface ProgressState {
 // ---------------------------------------------------------------------------
 
 function actionTitle(kind: ActionKind, t: I18nTranslate): string {
-  if (kind === "delete") return t("localKnowledge.detail.actions.delete.title");
   if (kind === "reembed") return t("localKnowledge.detail.actions.reembed.title");
   if (kind === "rebuild") return t("localKnowledge.detail.actions.rebuild.title");
   if (kind === "refresh") return t("localKnowledge.detail.actions.refresh.title");
   return t("localKnowledge.detail.actions.repair.title");
 }
 
-function actionDescription(kind: ActionKind, capsuleDisplayName: string, t: I18nTranslate): string {
-  if (kind === "delete") {
-    return t("localKnowledge.detail.actions.delete.description", { name: capsuleDisplayName });
-  }
+function actionDescription(kind: ActionKind, t: I18nTranslate): string {
   if (kind === "refresh") {
     return t("localKnowledge.detail.actions.refresh.description");
   }
@@ -129,9 +126,7 @@ function actionDescription(kind: ActionKind, capsuleDisplayName: string, t: I18n
   return t("localKnowledge.detail.actions.repair.description");
 }
 
-function confirmButtonLabel(kind: ActionKind, busy: boolean, t: I18nTranslate): string {
-  if (busy) return t("common.working");
-  if (kind === "delete") return t("common.delete");
+function confirmButtonLabel(kind: ActionKind, t: I18nTranslate): string {
   if (kind === "reembed") return t("localKnowledge.detail.actions.reembed.confirm");
   if (kind === "rebuild") return t("localKnowledge.detail.actions.rebuild.confirm");
   if (kind === "refresh") return t("localKnowledge.detail.actions.refresh.confirm");
@@ -247,15 +242,8 @@ async function pollCapsuleProgress(
   }
 }
 
-function isProgressActive(
-  progress: ProgressState | null,
-  indexBusy: boolean,
-  busy: boolean,
-  confirm: ConfirmState | null,
-): boolean {
-  if (progress === null) return false;
-  if (indexBusy) return true;
-  return busy && confirm !== null && confirm.kind !== "delete";
+function isProgressActive(progress: ProgressState | null, indexBusy: boolean): boolean {
+  return progress !== null && indexBusy;
 }
 
 // The start route answers 202 the moment the job is admitted (2026-08 field review: awaiting
@@ -317,651 +305,6 @@ function resolveDeleteCompletion(
     return;
   }
   onActionComplete();
-}
-
-function formatLimitDuration(ms: number): string {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${minutes.toString()} min`;
-  const hours = minutes / 60;
-  return `${hours.toString()} h`;
-}
-
-function localKnowledgeLimitSummary(t: I18nTranslate, locale: string): string {
-  return t("localKnowledge.detail.connect.limitSummary", {
-    size: formatBytes(LOCAL_KNOWLEDGE_MAX_FILE_BYTES, locale),
-    objects: LOCAL_KNOWLEDGE_MAX_OBJECTS_PER_DOCUMENT.toLocaleString(locale),
-    duration: formatLimitDuration(LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS),
-  });
-}
-
-const FILE_FILTER_LABEL_KEYS: Readonly<
-  Record<LocalKnowledgeFileFilterId, LocalKnowledgeMessageKey>
-> = Object.freeze({
-  documents: "localKnowledge.detail.connect.filter.documents",
-  structuredData: "localKnowledge.detail.connect.filter.structuredData",
-  textDocuments: "localKnowledge.detail.connect.filter.textDocuments",
-  webDocuments: "localKnowledge.detail.connect.filter.webDocuments",
-  scripts: "localKnowledge.detail.connect.filter.scripts",
-  sourceCode: "localKnowledge.detail.connect.filter.sourceCode",
-  configuration: "localKnowledge.detail.connect.filter.configuration",
-});
-
-function nativeDocumentFilters(t: I18nTranslate): readonly NativeFileDialogFilter[] {
-  return LOCAL_KNOWLEDGE_FILE_FILTERS.map((filter) => ({
-    name: t(FILE_FILTER_LABEL_KEYS[filter.id]),
-    extensions: filter.extensions,
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// ConnectSourceForm — Issue #189 / #682 source connect affordance
-// ---------------------------------------------------------------------------
-
-interface ConnectSourceFormProps {
-  readonly capsuleId: KnowledgeCapsuleId;
-  readonly onConnected: (connectedSource: string) => void;
-  /** Called when a connect attempt begins, so an earlier confirmation cannot outlive it. */
-  readonly onConnectStart?: () => void;
-  readonly connectImpl?: typeof connectCapsuleSource;
-}
-
-function parseFilesInput(value: string): readonly string[] {
-  return Array.from(
-    new Set(
-      value
-        .split(/\r?\n/u)
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0),
-    ),
-  );
-}
-
-// A repository source is not merely a folder that happens to contain code: the "repository"
-// scope kind is what packages/keiko-server/src/local-knowledge-handlers.ts uses to decide
-// whether a capsule is routed through the repository pod -- git-blob fingerprints, incremental
-// unchanged-file skipping driven by git status, and code-aware chunking that yields path:line
-// citations, instead of whole-file re-embedding on every refresh. Specific-file selection and
-// repository mode are mutually exclusive (a "some files from this repo" scope would defeat the
-// git-aware incremental logic), so repository mode wins outright and the files input is ignored.
-function buildScope(
-  rootPath: string,
-  filesInput: string,
-  repositoryMode: boolean,
-): ConnectCapsuleSourceScope | null {
-  const trimmedRoot = rootPath.trim();
-  if (trimmedRoot === "") return null;
-  if (repositoryMode) {
-    return { kind: "repository", repositoryRoot: trimmedRoot };
-  }
-  const files = parseFilesInput(filesInput);
-  if (files.length === 0) {
-    return { kind: "folder", rootPath: trimmedRoot, recursive: true };
-  }
-  return { kind: "files", rootPath: trimmedRoot, files };
-}
-
-function selectedSourceSummary(
-  rootPath: string,
-  filesInput: string,
-  repositoryMode: boolean,
-  t: I18nTranslate,
-): string | null {
-  const trimmedRoot = rootPath.trim();
-  if (trimmedRoot === "") return null;
-  if (repositoryMode) {
-    return t("localKnowledge.detail.connect.selectedRepository", { path: trimmedRoot });
-  }
-  const fileCount = parseFilesInput(filesInput).length;
-  if (fileCount > 0) {
-    return t("localKnowledge.detail.connect.selectedDocuments", {
-      count: fileCount.toString(),
-      root: trimmedRoot,
-    });
-  }
-  return t("localKnowledge.detail.connect.selectedSource", { path: trimmedRoot });
-}
-
-interface ConnectSourceState {
-  readonly rootPath: string;
-  readonly setRootPath: Dispatch<SetStateAction<string>>;
-  readonly displayName: string;
-  readonly setDisplayName: Dispatch<SetStateAction<string>>;
-  readonly filesInput: string;
-  readonly setFilesInput: Dispatch<SetStateAction<string>>;
-  readonly specificFilesExpanded: boolean;
-  readonly setSpecificFilesExpanded: Dispatch<SetStateAction<boolean>>;
-  readonly repositoryMode: boolean;
-  readonly busy: boolean;
-  readonly setBusy: Dispatch<SetStateAction<boolean>>;
-  readonly connectError: string | null;
-  readonly setConnectError: Dispatch<SetStateAction<string | null>>;
-  readonly changeRepositoryMode: (checked: boolean) => void;
-  readonly reset: () => void;
-}
-
-function useConnectSourceState(): ConnectSourceState {
-  const [rootPath, setRootPath] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [filesInput, setFilesInput] = useState("");
-  const [specificFilesExpanded, setSpecificFilesExpanded] = useState(false);
-  const [repositoryMode, setRepositoryMode] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
-  function changeRepositoryMode(checked: boolean): void {
-    setRepositoryMode(checked);
-    if (!checked) return;
-    setFilesInput("");
-    setSpecificFilesExpanded(false);
-  }
-  function reset(): void {
-    setRootPath("");
-    setDisplayName("");
-    setFilesInput("");
-    setSpecificFilesExpanded(false);
-    setRepositoryMode(false);
-  }
-  return {
-    rootPath,
-    setRootPath,
-    displayName,
-    setDisplayName,
-    filesInput,
-    setFilesInput,
-    specificFilesExpanded,
-    setSpecificFilesExpanded,
-    repositoryMode,
-    busy,
-    setBusy,
-    connectError,
-    setConnectError,
-    changeRepositoryMode,
-    reset,
-  };
-}
-
-type NativeDialogOutcome = Awaited<ReturnType<typeof pickWithNativeDialog>>;
-
-function applyNativeDialogOutcome(
-  outcome: NativeDialogOutcome,
-  onPicked: (paths: readonly string[]) => void,
-  setConnectError: Dispatch<SetStateAction<string | null>>,
-  t: I18nTranslate,
-): void {
-  if (outcome.kind === "picked") {
-    onPicked(outcome.paths);
-    // #2906 review (comment 3863185762): a mixed pick used to shrink silently -- the picker
-    // returned N items, the response carried fewer, and nothing told the user why. Surface it
-    // instead of clearing the notice, without blocking the valid subset that WAS picked.
-    const rejectedCount = outcome.rejectedCount ?? 0;
-    // #2906 round 3: real singular/plural variants -- "1 selected item(s) ... were skipped" was
-    // grammatically wrong for the count === 1 case in both English and German.
-    const partialSelectionKey =
-      rejectedCount === 1
-        ? "localKnowledge.nativeDialog.partialSelection.singular"
-        : "localKnowledge.nativeDialog.partialSelection.plural";
-    setConnectError(rejectedCount > 0 ? t(partialSelectionKey, { count: rejectedCount }) : null);
-    return;
-  }
-  if (outcome.kind === "busy") setConnectError(t("localKnowledge.nativeDialog.busy"));
-  if (outcome.kind === "unsupported") {
-    setConnectError(t("localKnowledge.nativeDialog.unavailable"));
-  }
-  if (outcome.kind === "error") setConnectError(outcome.message);
-}
-
-interface NativeSourcePickerController {
-  readonly noteId: string;
-  readonly supported: boolean;
-  readonly openFolder: () => void;
-  readonly openFiles: () => void;
-}
-
-function useNativeSourcePicker(
-  state: ConnectSourceState,
-  documentFilters: readonly NativeFileDialogFilter[],
-  t: I18nTranslate,
-): NativeSourcePickerController {
-  const noteId = useId();
-  const supported = useNativeFileDialogCapability();
-  function openFolder(): void {
-    void pickWithNativeDialog({
-      mode: "open-directory",
-      title: t("localKnowledge.detail.connect.chooseFolder"),
-      ...(state.rootPath.trim().length > 0 ? { defaultPath: state.rootPath.trim() } : {}),
-    }).then((outcome): void => {
-      applyNativeDialogOutcome(
-        outcome,
-        (paths): void => {
-          const picked = paths[0];
-          if (picked !== undefined) state.setRootPath(picked);
-          state.setFilesInput("");
-          state.setSpecificFilesExpanded(false);
-        },
-        state.setConnectError,
-        t,
-      );
-    });
-  }
-  function openFiles(): void {
-    void pickWithNativeDialog({
-      mode: "open-files",
-      title: t("localKnowledge.detail.connect.chooseFiles"),
-      filters: documentFilters,
-      ...(state.rootPath.trim().length > 0 ? { defaultPath: state.rootPath.trim() } : {}),
-    }).then((outcome): void => {
-      applyNativeDialogOutcome(
-        outcome,
-        (paths): void => {
-          const mapped = nativePathsToRootAndFiles(paths);
-          state.setRootPath(mapped.rootPath);
-          state.setFilesInput(mapped.files.join("\n"));
-          state.setSpecificFilesExpanded(true);
-        },
-        state.setConnectError,
-        t,
-      );
-    });
-  }
-  return { noteId, supported, openFolder, openFiles };
-}
-
-interface ConnectSourceSubmissionController {
-  readonly scope: ConnectCapsuleSourceScope | null;
-  readonly selectedSource: string | null;
-  /** The file count a broad folder waits on, or null when nothing waits for an answer. */
-  readonly broad: LocalKnowledgeSourceConfirmation | null;
-  readonly dismissBroad: () => void;
-  readonly connect: (confirmBroadFolder?: boolean) => Promise<void>;
-}
-
-interface BroadQuestion {
-  readonly broad: LocalKnowledgeSourceConfirmation | null;
-  readonly ask: (confirmation: LocalKnowledgeSourceConfirmation | null) => void;
-}
-
-// The answer belongs to the folder it counted: once the path changes, the question is gone, so a
-// confirmation never adds a folder the person was not shown.
-function useBroadQuestion(scope: ConnectCapsuleSourceScope | null): BroadQuestion {
-  const scopeKey = scope === null ? "" : JSON.stringify(scope);
-  const [asked, setAsked] = useState<{
-    readonly scopeKey: string;
-    readonly confirmation: LocalKnowledgeSourceConfirmation;
-  } | null>(null);
-  return {
-    broad: asked !== null && asked.scopeKey === scopeKey ? asked.confirmation : null,
-    ask: (confirmation) => setAsked(confirmation === null ? null : { scopeKey, confirmation }),
-  };
-}
-
-function requestConnect(
-  connectImpl: typeof connectCapsuleSource,
-  capsuleId: KnowledgeCapsuleId,
-  scope: ConnectCapsuleSourceScope,
-  displayName: string,
-  confirmBroadFolder: boolean,
-): ReturnType<typeof connectCapsuleSource> {
-  const name = displayName.trim() === "" ? undefined : displayName.trim();
-  if (confirmBroadFolder) return connectImpl(capsuleId, scope, name, { confirmBroadFolder });
-  return name === undefined ? connectImpl(capsuleId, scope) : connectImpl(capsuleId, scope, name);
-}
-
-function useConnectSourceSubmission(
-  capsuleId: KnowledgeCapsuleId,
-  onConnected: (connectedSource: string) => void,
-  onConnectStart: (() => void) | undefined,
-  connectImpl: typeof connectCapsuleSource,
-  state: ConnectSourceState,
-  t: I18nTranslate,
-): ConnectSourceSubmissionController {
-  const scope = buildScope(state.rootPath, state.filesInput, state.repositoryMode);
-  const selectedSource = selectedSourceSummary(
-    state.rootPath,
-    state.filesInput,
-    state.repositoryMode,
-    t,
-  );
-  const connectedRoot = state.rootPath.trim();
-  const question = useBroadQuestion(scope);
-  // A broad folder (a whole Desktop, a drive) asks once with its file count; the form keeps its
-  // input until the person confirms and the server added the folder.
-  async function connect(confirmBroadFolder = false): Promise<void> {
-    if (scope === null || state.busy) return;
-    if (confirmBroadFolder && question.broad === null) return;
-    state.setBusy(true);
-    state.setConnectError(null);
-    question.ask(null);
-    onConnectStart?.();
-    try {
-      const response = await requestConnect(
-        connectImpl,
-        capsuleId,
-        scope,
-        state.displayName,
-        confirmBroadFolder,
-      );
-      const confirmation = sourceConfirmationOf(response);
-      if (confirmation !== undefined) return question.ask(confirmation);
-      state.reset();
-      // The notice names the bare root: the selection summary is a sentence of its own.
-      onConnected(connectedRoot);
-    } catch (error) {
-      state.setConnectError(formatError(error, t));
-    } finally {
-      state.setBusy(false);
-    }
-  }
-  return {
-    scope,
-    selectedSource,
-    broad: question.broad,
-    dismissBroad: () => question.ask(null),
-    connect,
-  };
-}
-
-interface ConnectSourceViewProps {
-  readonly state: ConnectSourceState;
-  readonly picker: NativeSourcePickerController;
-  readonly submission: ConnectSourceSubmissionController;
-  readonly locale: string;
-  readonly t: I18nTranslate;
-}
-
-function SourcePickerIntro({ locale, t }: Pick<ConnectSourceViewProps, "locale" | "t">): ReactNode {
-  return (
-    <div className={detailStyles.sourcePickerCopy}>
-      <Explainable description={t("localKnowledge.detail.help.sourceSetup")}>
-        <span className={detailStyles.sourcePickerTitle}>
-          {t("localKnowledge.detail.connect.sourcePickerTitle")}
-        </span>
-      </Explainable>
-      <span className={detailStyles.sourcePickerDescription}>
-        {t("localKnowledge.detail.connect.sourcePickerDescription")}
-      </span>
-      <span className={detailStyles.sourcePickerFormats}>
-        {t("localKnowledge.detail.connect.supportedFormats", {
-          size: formatBytes(LOCAL_KNOWLEDGE_MAX_FILE_BYTES, locale),
-        })}
-      </span>
-    </div>
-  );
-}
-
-function NativeSourcePickerActions({
-  picker,
-  state,
-  t,
-}: Pick<ConnectSourceViewProps, "picker" | "state" | "t">): ReactNode {
-  return (
-    <div className={detailStyles.sourcePickerActions}>
-      <button
-        type="button"
-        className="lk-btn lk-btn-primary"
-        disabled={state.busy || !picker.supported}
-        aria-describedby={picker.supported ? undefined : picker.noteId}
-        title={t("localKnowledge.detail.help.sourceSetup")}
-        onClick={picker.openFolder}
-      >
-        {t("localKnowledge.detail.connect.pickFolderSource")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-primary"
-        disabled={state.busy || !picker.supported || state.repositoryMode}
-        aria-describedby={picker.supported ? undefined : picker.noteId}
-        title={
-          state.repositoryMode
-            ? t("localKnowledge.detail.connect.repositoryFilesDisabledNote")
-            : t("localKnowledge.detail.help.sourceSetup")
-        }
-        onClick={picker.openFiles}
-      >
-        {t("localKnowledge.detail.connect.pickDocumentSource")}
-      </button>
-    </div>
-  );
-}
-
-function SourcePickerPanel({
-  locale,
-  picker,
-  state,
-  t,
-}: Pick<ConnectSourceViewProps, "locale" | "picker" | "state" | "t">): ReactNode {
-  return (
-    <>
-      <div className={detailStyles.sourcePickerPanel}>
-        <SourcePickerIntro locale={locale} t={t} />
-        <NativeSourcePickerActions picker={picker} state={state} t={t} />
-      </div>
-      {!picker.supported ? (
-        <span id={picker.noteId} className="dlg-note">
-          {t("localKnowledge.nativeDialog.unavailable")}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-function ConnectSourcePathRow({
-  state,
-  submission,
-  t,
-}: Pick<ConnectSourceViewProps, "state" | "submission" | "t">): ReactNode {
-  return (
-    <div className="lkd-connect-row">
-      <label htmlFor="lkd-connect-path-input" className="dlg-label">
-        <Explainable description={t("localKnowledge.detail.help.sourcePath")}>
-          {t("localKnowledge.detail.connect.sourcePath")}
-        </Explainable>
-      </label>
-      <div className="lkd-connect-path-group">
-        <input
-          id="lkd-connect-path-input"
-          type="text"
-          className="dlg-input lkd-connect-input"
-          value={state.rootPath}
-          disabled={state.busy}
-          placeholder="/absolute/path/to/source"
-          autoComplete="off"
-          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-            state.setRootPath(event.target.value)
-          }
-          onKeyDown={(event): void => {
-            if (event.key === "Enter") void submission.connect();
-          }}
-        />
-        <button
-          type="button"
-          className="lk-btn lk-btn-primary"
-          disabled={state.busy || submission.scope === null}
-          aria-busy={state.busy}
-          onClick={(): void => {
-            void submission.connect();
-          }}
-        >
-          {state.busy
-            ? t("localKnowledge.detail.connect.connecting")
-            : t("localKnowledge.detail.connect.connect")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function SourceDisplayNameRow({
-  state,
-  submission,
-  t,
-}: Pick<ConnectSourceViewProps, "state" | "submission" | "t">): ReactNode {
-  return (
-    <div className="lkd-connect-row">
-      <label htmlFor="lkd-connect-display-name-input" className="dlg-label">
-        <Explainable description={t("localKnowledge.detail.help.sourceDisplayName")}>
-          {t("localKnowledge.detail.connect.displayName")}
-        </Explainable>
-      </label>
-      <input
-        id="lkd-connect-display-name-input"
-        type="text"
-        className="dlg-input lkd-connect-input"
-        value={state.displayName}
-        disabled={state.busy}
-        placeholder={t("localKnowledge.detail.connect.displayNamePlaceholder")}
-        autoComplete="off"
-        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-          state.setDisplayName(event.target.value)
-        }
-        onKeyDown={(event): void => {
-          if (event.key === "Enter") void submission.connect();
-        }}
-      />
-    </div>
-  );
-}
-
-function RepositoryModeRow({ state, t }: Pick<ConnectSourceViewProps, "state" | "t">): ReactNode {
-  return (
-    <div className="lkd-connect-row">
-      <label htmlFor="lkd-connect-repository-toggle" className="dlg-label">
-        <input
-          id="lkd-connect-repository-toggle"
-          type="checkbox"
-          checked={state.repositoryMode}
-          disabled={state.busy}
-          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-            state.changeRepositoryMode(event.target.checked)
-          }
-        />{" "}
-        <Explainable description={t("localKnowledge.detail.help.repositoryMode")}>
-          {t("localKnowledge.detail.connect.repositoryMode")}
-        </Explainable>
-      </label>
-    </div>
-  );
-}
-
-function SpecificFilesDisclosure({
-  state,
-  t,
-}: Pick<ConnectSourceViewProps, "state" | "t">): ReactNode {
-  return (
-    <details
-      className={detailStyles.specificFilesDisclosure}
-      data-disabled={state.repositoryMode ? "true" : undefined}
-      open={state.specificFilesExpanded && !state.repositoryMode}
-      onToggle={(event): void => {
-        if (!state.repositoryMode) state.setSpecificFilesExpanded(event.currentTarget.open);
-      }}
-    >
-      <summary
-        className={detailStyles.specificFilesSummary}
-        aria-disabled={state.repositoryMode}
-        title={
-          state.repositoryMode
-            ? t("localKnowledge.detail.connect.repositoryFilesDisabledNote")
-            : undefined
-        }
-        onClick={(event): void => {
-          if (state.repositoryMode) event.preventDefault();
-        }}
-      >
-        <span>
-          <Explainable description={t("localKnowledge.detail.help.specificFiles")}>
-            {t("localKnowledge.detail.connect.specificFiles")}
-          </Explainable>
-        </span>
-        <span className={detailStyles.disclosureIcon} aria-hidden="true" />
-      </summary>
-      <label htmlFor="lkd-connect-files-input" className="dlg-label">
-        {t("localKnowledge.detail.connect.relativeFiles")}
-      </label>
-      <textarea
-        id="lkd-connect-files-input"
-        className="dlg-input lkd-connect-input"
-        value={state.filesInput}
-        disabled={state.busy || state.repositoryMode}
-        placeholder={"src/app.ts\nREADME.md"}
-        rows={4}
-        onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-          state.setFilesInput(event.target.value)
-        }
-      />
-    </details>
-  );
-}
-
-function RepositoryFilesNote({ state, t }: Pick<ConnectSourceViewProps, "state" | "t">): ReactNode {
-  if (!state.repositoryMode) return null;
-  return (
-    <p className={detailStyles.selectedSourceNote}>
-      {t("localKnowledge.detail.connect.repositoryFilesDisabledNote")}
-    </p>
-  );
-}
-
-function ConnectSourceFields(props: ConnectSourceViewProps): ReactNode {
-  return (
-    <div className="lkd-connect-form" aria-label={props.t("localKnowledge.detail.connect.region")}>
-      <SourcePickerPanel
-        locale={props.locale}
-        picker={props.picker}
-        state={props.state}
-        t={props.t}
-      />
-      {props.submission.selectedSource !== null ? (
-        <p className={detailStyles.selectedSourceNote}>{props.submission.selectedSource}</p>
-      ) : null}
-      <ConnectSourcePathRow state={props.state} submission={props.submission} t={props.t} />
-      <SourceDisplayNameRow state={props.state} submission={props.submission} t={props.t} />
-      <RepositoryModeRow state={props.state} t={props.t} />
-      <SpecificFilesDisclosure state={props.state} t={props.t} />
-      <RepositoryFilesNote state={props.state} t={props.t} />
-      <BroadFolderConfirm
-        folderPath={props.state.rootPath.trim()}
-        confirmation={props.submission.broad}
-        busy={props.state.busy}
-        onConfirm={() => void props.submission.connect(true)}
-        onCancel={props.submission.dismissBroad}
-        t={props.t}
-      />
-      {props.state.connectError !== null ? (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {props.state.connectError}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function ConnectSourceForm({
-  capsuleId,
-  onConnected,
-  onConnectStart,
-  connectImpl = connectCapsuleSource,
-}: ConnectSourceFormProps): ReactNode {
-  const t = useTranslate();
-  const locale = useLocale();
-  const state = useConnectSourceState();
-  const documentFilters = nativeDocumentFilters(t);
-  const picker = useNativeSourcePicker(state, documentFilters, t);
-  const submission = useConnectSourceSubmission(
-    capsuleId,
-    onConnected,
-    onConnectStart,
-    connectImpl,
-    state,
-    t,
-  );
-  return (
-    <ConnectSourceFields
-      state={state}
-      picker={picker}
-      submission={submission}
-      locale={locale}
-      t={t}
-    />
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1042,315 +385,319 @@ function useFocusTrap(
 // ---------------------------------------------------------------------------
 
 interface ConfirmModalProps {
-  readonly kind: ActionKind;
-  readonly capsuleDisplayName: string;
-  readonly nameInput: string;
-  readonly busy: boolean;
-  readonly error: string | null;
-  readonly progress: ProgressState | null;
-  readonly onNameChange: (value: string) => void;
+  // Delete has its own dialog (DeletePodDialog); this modal confirms the maintenance actions.
+  readonly kind: Exclude<ActionKind, "delete">;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
 
-function progressActionLabel(kind: ProgressActionKind, t: I18nTranslate): string {
-  if (kind === "index") return t("localKnowledge.detail.progress.indexing");
-  if (kind === "reembed") return t("localKnowledge.detail.progress.reembedding");
-  if (kind === "refresh") return t("localKnowledge.detail.progress.refreshing");
-  return t("localKnowledge.detail.progress.repairing");
-}
-
-function ActionProgress({
-  kind,
-  progress,
-  t,
-}: {
-  readonly kind: ProgressActionKind;
-  readonly progress: ProgressState;
-  readonly t: I18nTranslate;
-}): ReactNode {
-  const detail = progress.detail;
-  const latestJob = detail?.indexingJobs[0];
-  const totalDocuments = latestJob?.totalDocuments ?? detail?.health.documentCount ?? 0;
-  const completed = completedDocuments(latestJob);
-  const documentProgress = totalDocuments > 0 ? completed / totalDocuments : 0;
-  const chunkCount = detail?.health.chunkCount ?? 0;
-  const vectorCount = detail?.health.vectorCount ?? 0;
-  const vectorProgress = chunkCount > 0 ? vectorCount / chunkCount : 0;
-  const elapsedMs = progress.now - progress.startedAt;
-  const docsPerMs = completed > 0 ? completed / Math.max(elapsedMs, 1) : 0;
-  const etaMs = docsPerMs > 0 ? Math.max(0, totalDocuments - completed) / docsPerMs : 0;
-  const statusLabel = latestJob?.status ?? detail?.capsule.lifecycleState ?? "starting";
-  const actionLabel = progressActionLabel(kind, t);
-  const etaLabel =
-    docsPerMs > 0 && totalDocuments > completed
-      ? t("localKnowledge.detail.progress.remaining", { duration: formatDuration(etaMs) })
-      : t("localKnowledge.detail.progress.estimating");
-
-  return (
-    <div
-      className="lkd-action-progress"
-      role="status"
-      aria-live="polite"
-      title={t("localKnowledge.detail.help.actionProgress")}
-    >
-      <div className="lkd-action-progress-head">
-        <span>{actionLabel}</span>
-        <span>{statusLabel}</span>
-      </div>
-      <div className="lkd-action-progress-note">
-        {t("localKnowledge.detail.progress.elapsed", {
-          duration: formatDuration(elapsedMs),
-          eta: etaLabel,
-        })}
-      </div>
-      <div className="lkd-status-bars">
-        <div className="lkd-status-bar-row" title={t("localKnowledge.detail.help.actionDocuments")}>
-          <span>{t("localKnowledge.detail.progress.documents")}</span>
-          <ProgressBar
-            value={documentProgress}
-            label={t("localKnowledge.detail.progress.documentProgress")}
-          />
-          <span>
-            {completed.toString()} / {totalDocuments.toString()}
-          </span>
-        </div>
-        <div className="lkd-status-bar-row" title={t("localKnowledge.detail.help.actionVectors")}>
-          <span>{t("localKnowledge.detail.progress.vectors")}</span>
-          <ProgressBar
-            value={vectorProgress}
-            label={t("localKnowledge.detail.progress.vectorProgress")}
-          />
-          <span>
-            {vectorCount.toString()} / {chunkCount.toString()}
-          </span>
-        </div>
-      </div>
-      {progress.pollError !== null ? (
-        <div className="lkd-action-progress-note">
-          {t("localKnowledge.detail.progress.delayed", { error: progress.pollError })}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function ProgressBar({
-  value,
-  label,
-}: {
-  readonly value: number;
-  readonly label: string;
-}): ReactNode {
-  return (
-    <div className="lkd-progress" role="img" aria-label={`${label}: ${formatPercent(value)}`}>
-      <span className="lkd-progress-fill" data-tone="ok" style={progressStyle(value)} />
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
-// IndexActionRow — Issue #189/#682 "Index now" button + its own error/progress
+// The header's next step: Pause while a run is under way, Process now or Continue while one is due
 // ---------------------------------------------------------------------------
 
-interface IndexActionRowProps {
-  readonly indexButtonRef: React.RefObject<HTMLButtonElement | null>;
+interface NextStepProps {
+  readonly nextStepRef: RefObject<HTMLButtonElement | null>;
   readonly indexBusy: boolean;
-  readonly indexError: string | null;
-  readonly progress: ProgressState | null;
+  readonly pausing: boolean;
+  readonly showProcessNow: boolean;
+  /** Paused: the next step continues the kept page instead of starting a first run. */
+  readonly continueLabel: boolean;
   readonly onIndex: () => void;
+  readonly onPause: () => void;
   readonly t: I18nTranslate;
 }
 
-function IndexActionRow({
-  indexButtonRef,
-  indexBusy,
-  indexError,
-  progress,
+/** Pause is always there while a run is under way (knowledge-pods.html#create). */
+function PauseButton({
+  nextStepRef,
+  pausing,
+  onPause,
+  t,
+}: Pick<NextStepProps, "nextStepRef" | "pausing" | "onPause" | "t">): ReactNode {
+  return (
+    <button
+      ref={nextStepRef}
+      type="button"
+      className="lk-btn lk-btn-ghost"
+      aria-busy={pausing}
+      disabled={pausing}
+      onClick={onPause}
+    >
+      {t(pausing ? "localKnowledge.pod.action.pausing" : "localKnowledge.pod.action.pause")}
+    </button>
+  );
+}
+
+function ProcessNowButton({
+  nextStepRef,
+  continueLabel,
   onIndex,
   t,
-}: IndexActionRowProps): ReactNode {
+}: Pick<NextStepProps, "nextStepRef" | "continueLabel" | "onIndex" | "t">): ReactNode {
   return (
-    <div className={`lkd-index-row ${detailStyles.indexPrompt}`}>
-      <button
-        ref={indexButtonRef}
-        type="button"
-        className="lk-btn lk-btn-primary"
-        aria-label={t("localKnowledge.detail.actions.index.aria")}
-        aria-busy={indexBusy}
-        disabled={indexBusy}
-        title={t("localKnowledge.detail.help.indexNow")}
-        onClick={onIndex}
-      >
-        {indexBusy
-          ? t("localKnowledge.detail.actions.index.busy")
-          : t("localKnowledge.detail.actions.index.button")}
-      </button>
-      {indexError !== null ? (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {indexError}
-        </div>
-      ) : null}
-      {indexBusy && progress !== null ? (
-        <ActionProgress kind="index" progress={progress} t={t} />
-      ) : null}
-    </div>
+    <button
+      ref={nextStepRef}
+      type="button"
+      className="lk-btn lk-btn-primary"
+      {...(continueLabel
+        ? {}
+        : {
+            "aria-label": t("localKnowledge.detail.actions.index.aria"),
+            title: t("localKnowledge.detail.help.indexNow"),
+          })}
+      onClick={onIndex}
+    >
+      {continueLabel
+        ? t("localKnowledge.pod.action.continue")
+        : t("localKnowledge.detail.actions.index.button")}
+    </button>
+  );
+}
+
+/** The run under the header: its bar and card while it runs, and a run that could not start. */
+function RunPart({ run, progress }: Pick<PartProps, "run" | "progress">): ReactNode {
+  if (run.indexError !== null) {
+    return (
+      <div role="alert" aria-live="assertive" className="lk-alert">
+        {run.indexError}
+      </div>
+    );
+  }
+  if (!run.indexBusy || progress === null) return null;
+  return <PodRunCard detail={progress.detail} now={progress.now} />;
+}
+
+// ---------------------------------------------------------------------------
+// SearchModelHint — nothing starts without an active search (embedding) model
+// ---------------------------------------------------------------------------
+
+/** A calm hint with one next step, never a coloured block ("Red only for real errors"). */
+function SearchModelHint({
+  onOpenModelSettings,
+}: {
+  readonly onOpenModelSettings: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <section
+      className={podRowStyles.cmpMsg}
+      data-tone="hint"
+      data-docs-wide="true"
+      aria-label={t("localKnowledge.searchModel.title")}
+    >
+      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
+        <SettingsIcon size={16} />
+      </span>
+      <div className={podRowStyles.cmpMsgBody}>
+        <p className={podRowStyles.cmpMsgTitle}>{t("localKnowledge.searchModel.title")}</p>
+        <p className={podRowStyles.cmpMsgText}>{t("localKnowledge.searchModel.description")}</p>
+        {onOpenModelSettings === undefined ? null : (
+          <div className={podRowStyles.cmpMsgActions}>
+            <button type="button" className="lk-btn lk-btn-ghost" onClick={onOpenModelSettings}>
+              {t("localKnowledge.searchModel.action")}
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
 // ---------------------------------------------------------------------------
-// MaintenanceActionsGroup — re-embed / rebuild / refresh / repair / delete row
+// Maintenance — Technical details › Maintenance (re-embed, rebuild, repair)
 // ---------------------------------------------------------------------------
 
 interface MaintenanceActionsGroupProps {
   readonly capsuleDisplayName: string;
-  readonly showReembedButton: boolean;
-  readonly showRebuildButton: boolean;
+  readonly showSourceActions: boolean;
   readonly reembedRecommended: boolean;
   readonly contextualRebuildRequired: boolean;
   readonly actionDisabled: boolean;
-  readonly onReembed: () => void;
-  readonly onRebuild: () => void;
-  readonly onRefresh: () => void;
-  readonly onRepair: () => void;
-  readonly onDelete: () => void;
+  readonly onAction: (kind: ActionKind) => void;
   readonly t: I18nTranslate;
 }
 
-function MaintenanceActionsGroup({
-  capsuleDisplayName,
-  showReembedButton,
-  showRebuildButton,
-  reembedRecommended,
-  contextualRebuildRequired,
-  actionDisabled,
-  onReembed,
-  onRebuild,
-  onRefresh,
-  onRepair,
-  onDelete,
-  t,
-}: MaintenanceActionsGroupProps): ReactNode {
+const MAINTENANCE_BUTTONS: readonly {
+  readonly kind: "reembed" | "rebuild" | "repair";
+  readonly label: LocalKnowledgeMessageKey;
+  readonly aria: LocalKnowledgeMessageKey;
+  readonly help: LocalKnowledgeMessageKey;
+}[] = [
+  {
+    kind: "reembed",
+    label: "localKnowledge.detail.actions.reembed.button",
+    aria: "localKnowledge.detail.actions.reembed.aria",
+    help: "localKnowledge.detail.help.actionReembed",
+  },
+  {
+    kind: "rebuild",
+    label: "localKnowledge.detail.actions.rebuild.button",
+    aria: "localKnowledge.detail.actions.rebuild.aria",
+    help: "localKnowledge.detail.help.actionRebuild",
+  },
+  {
+    kind: "repair",
+    label: "localKnowledge.detail.actions.repair.button",
+    aria: "localKnowledge.detail.actions.repair.aria",
+    help: "localKnowledge.detail.help.actionRepair",
+  },
+];
+
+function recommendedFor(kind: ActionKind, props: MaintenanceActionsGroupProps): boolean {
+  if (kind === "reembed") return props.reembedRecommended;
+  if (kind === "rebuild") return props.contextualRebuildRequired;
+  return false;
+}
+
+function MaintenanceActionsGroup(props: MaintenanceActionsGroupProps): ReactNode {
+  const { capsuleDisplayName, t } = props;
+  const shown = MAINTENANCE_BUTTONS.filter(
+    (button) => button.kind === "repair" || props.showSourceActions,
+  );
   return (
     <fieldset
       aria-label={t("localKnowledge.detail.actions.group", { name: capsuleDisplayName })}
       className="lkd-actions-group"
       style={NATIVE_FIELDSET_RESET_STYLE}
     >
-      {showReembedButton ? (
+      {shown.map((button) => (
         <button
+          key={button.kind}
           type="button"
           className="lk-btn lk-btn-ghost"
-          data-recommended={reembedRecommended ? "true" : "false"}
-          aria-label={t("localKnowledge.detail.actions.reembed.aria", {
-            name: capsuleDisplayName,
-          })}
-          title={t("localKnowledge.detail.help.actionReembed")}
-          disabled={actionDisabled}
-          onClick={onReembed}
+          data-recommended={recommendedFor(button.kind, props) ? "true" : "false"}
+          aria-label={t(button.aria, { name: capsuleDisplayName })}
+          title={t(button.help)}
+          disabled={props.actionDisabled}
+          onClick={() => props.onAction(button.kind)}
         >
-          {t("localKnowledge.detail.actions.reembed.button")}
+          {t(button.label)}
         </button>
-      ) : null}
-      {showRebuildButton ? (
-        <button
-          type="button"
-          className="lk-btn lk-btn-ghost"
-          data-recommended={contextualRebuildRequired ? "true" : "false"}
-          aria-label={t("localKnowledge.detail.actions.rebuild.aria", {
-            name: capsuleDisplayName,
-          })}
-          title={t("localKnowledge.detail.help.actionRebuild")}
-          disabled={actionDisabled}
-          onClick={onRebuild}
-        >
-          {t("localKnowledge.detail.actions.rebuild.button")}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
-        aria-label={t("localKnowledge.detail.actions.refresh.aria", {
-          name: capsuleDisplayName,
-        })}
-        title={t("localKnowledge.detail.help.actionRefresh")}
-        disabled={actionDisabled}
-        onClick={onRefresh}
-      >
-        {t("localKnowledge.detail.actions.refresh.button")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
-        aria-label={t("localKnowledge.detail.actions.repair.aria", {
-          name: capsuleDisplayName,
-        })}
-        title={t("localKnowledge.detail.help.actionRepair")}
-        disabled={actionDisabled}
-        onClick={onRepair}
-      >
-        {t("localKnowledge.detail.actions.repair.button")}
-      </button>
-      <button
-        type="button"
-        className="lk-btn lk-btn-danger"
-        aria-label={t("localKnowledge.detail.actions.delete.aria", {
-          name: capsuleDisplayName,
-        })}
-        title={t("localKnowledge.detail.help.actionDelete")}
-        onClick={onDelete}
-      >
-        {t("common.delete")}
-      </button>
+      ))}
     </fieldset>
   );
 }
 
-function ConfirmModal({
-  kind,
-  capsuleDisplayName,
-  nameInput,
-  busy,
-  error,
-  progress,
-  onNameChange,
-  onConfirm,
-  onCancel,
-}: ConfirmModalProps): ReactNode {
+// ---------------------------------------------------------------------------
+// HeaderActions — Use in chat, Delete, ⋯ (knowledge-pods.html#pod)
+// ---------------------------------------------------------------------------
+
+interface HeaderActionsProps {
+  readonly capsuleId: KnowledgeCapsuleId;
+  readonly capsuleDisplayName: string;
+  readonly lifecycleState: CapsuleLifecycleState;
+  readonly hasDocuments: boolean;
+  /** Ready: processed with the active search model, so it answers questions. */
+  readonly canAnswer: boolean;
+  readonly next: NextStepProps;
+  readonly actionDisabled: boolean;
+  readonly deleteDisabled: boolean;
+  readonly onAction: (kind: ActionKind) => void;
+  readonly t: I18nTranslate;
+}
+
+function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] {
+  const { t } = props;
+  const payload = {
+    kind: "capsule" as const,
+    id: props.capsuleId,
+    label: props.capsuleDisplayName,
+    lifecycleState: props.lifecycleState,
+  };
+  const items: ActionsMenuItem[] = [];
+  if (props.hasDocuments) {
+    items.push({
+      key: "refresh",
+      label: t("localKnowledge.pod.menu.processChanges"),
+      ariaLabel: t("localKnowledge.detail.actions.refresh.aria", {
+        name: props.capsuleDisplayName,
+      }),
+      ...(props.actionDisabled ? { disabled: true } : {}),
+      onSelect: () => props.onAction("refresh"),
+    });
+  }
+  return [...items, ...placeOnCanvasItems(payload, t("localKnowledge.pod.menu.placeOnCanvas"))];
+}
+
+/**
+ * Use in chat is the primary step only while the pod answers questions. Before that (processing,
+ * paused, failed, a changed search model) it stays in place, quiet and inactive, and its tooltip
+ * says why, so the person never opens a chat that cannot use the pod.
+ */
+function UseInChatButton(
+  props: Pick<
+    HeaderActionsProps,
+    "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer"
+  >,
+): ReactNode {
+  const { t, capsuleDisplayName: name } = props;
+  const notReadyKey =
+    props.lifecycleState === "indexing"
+      ? "localKnowledge.pod.useInChat.processing"
+      : "localKnowledge.pod.useInChat.notReady";
+  const reason = props.canAnswer ? undefined : t(notReadyKey);
+  return (
+    <button
+      type="button"
+      className={`lk-btn ${props.canAnswer ? "lk-btn-primary" : "lk-btn-ghost"}`}
+      aria-label={t("localKnowledge.pod.action.named", {
+        action: t("localKnowledge.pod.action.useInChat"),
+        name,
+      })}
+      aria-disabled={props.canAnswer ? undefined : true}
+      title={reason}
+      onClick={() => {
+        if (!props.canAnswer) return;
+        openInChat({
+          kind: "capsule",
+          id: props.capsuleId,
+          label: name,
+          lifecycleState: props.lifecycleState,
+        });
+      }}
+    >
+      {t("localKnowledge.pod.action.useInChat")}
+    </button>
+  );
+}
+
+/** One next step at a time: Pause while it runs, Process now or Continue while due, else chat. */
+function HeaderNextStep(props: HeaderActionsProps): ReactNode {
+  if (props.next.indexBusy) return <PauseButton {...props.next} />;
+  if (props.next.showProcessNow) return <ProcessNowButton {...props.next} />;
+  return props.hasDocuments ? <UseInChatButton {...props} /> : null;
+}
+
+function HeaderActions(props: HeaderActionsProps): ReactNode {
+  const { t, capsuleDisplayName: name } = props;
+  return (
+    <div className={`${podRowStyles.cmpPodActions} ${podRowStyles.cmpHeaderActions}`}>
+      <HeaderNextStep {...props} />
+      <button
+        type="button"
+        className={`lk-btn lk-btn-ghost ${podRowStyles.cmpQuietDestructive}`}
+        aria-label={t("localKnowledge.detail.actions.delete.aria", { name })}
+        title={t("localKnowledge.detail.help.actionDelete")}
+        disabled={props.deleteDisabled}
+        onClick={() => props.onAction("delete")}
+      >
+        <TrashIcon size={14} />
+        <span>{t("common.delete")}</span>
+      </button>
+      <ActionsMenu
+        label={t("localKnowledge.pod.action.more", { name })}
+        items={headerMenuItems(props)}
+        disabled={false}
+      />
+    </div>
+  );
+}
+
+function ConfirmModal({ kind, onConfirm, onCancel }: ConfirmModalProps): ReactNode {
   const t = useTranslate();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const confirmInputRef = useRef<HTMLInputElement>(null);
   useModalInteractionLock();
   useFocusTrap(dialogRef, true, onCancel);
-
-  // Auto-focus the confirmation input when the modal opens. Done via ref + effect (not
-  // autoFocus) so the focus only fires when the dialog mounts and not on every re-render —
-  // satisfies jsx-a11y/no-autofocus while preserving the "type the pod name" flow.
-  useEffect(() => {
-    if (kind === "delete" && confirmInputRef.current !== null) {
-      confirmInputRef.current.focus();
-    }
-  }, [kind]);
-
-  // While busy every control is disabled, which blurs the focused element to
-  // document.body. Park focus on the dialog container (tabIndex={-1}) instead;
-  // when the request ends and the dialog is still open (error path), move it
-  // back to the first control (uiux-fix F033, C036).
-  const wasBusyRef = useRef(false);
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    if (busy) {
-      wasBusyRef.current = true;
-      dialog.focus();
-    } else if (wasBusyRef.current) {
-      wasBusyRef.current = false;
-      dialog.querySelector<HTMLElement>("button:not([disabled]),input:not([disabled])")?.focus();
-    }
-  }, [busy]);
-
-  const requiresTypedName = kind === "delete";
-  const confirmEnabled = !busy && (!requiresTypedName || nameInput === capsuleDisplayName);
 
   const titleId = "lkd-confirm-title";
   const descId = "lkd-confirm-desc";
@@ -1381,60 +728,18 @@ function ConfirmModal({
                 {actionTitle(kind, t)}
               </div>
               <div id={descId} className="dlg-sub">
-                {actionDescription(kind, capsuleDisplayName, t)}
+                {actionDescription(kind, t)}
               </div>
             </div>
           </div>
 
-          {requiresTypedName ? (
-            <div className="dlg-body">
-              <div className="dlg-field">
-                <label htmlFor="lkd-confirm-name-input" className="dlg-label">
-                  {t("localKnowledge.detail.actions.delete.confirmName")}
-                </label>
-                <input
-                  id="lkd-confirm-name-input"
-                  type="text"
-                  className="dlg-input"
-                  value={nameInput}
-                  autoComplete="off"
-                  ref={confirmInputRef}
-                  disabled={busy}
-                  placeholder={capsuleDisplayName}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => onNameChange(e.target.value)}
-                />
-              </div>
-              {error !== null ? (
-                <div role="alert" className="lk-alert" style={{ marginTop: 4 }}>
-                  {error}
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="dlg-body">
-              {busy && progress !== null ? (
-                <ActionProgress kind={kind} progress={progress} t={t} />
-              ) : null}
-              {error !== null ? (
-                <div role="alert" className="lk-alert">
-                  {error}
-                </div>
-              ) : null}
-            </div>
-          )}
-
           <div className="dlg-foot">
-            <button type="button" className="dlg-btn" disabled={busy} onClick={onCancel}>
+            <button type="button" className="dlg-btn" onClick={onCancel}>
               {t("common.cancel")}
             </button>
-            <button
-              type="button"
-              className="dlg-btn lkd-btn-destructive"
-              disabled={!confirmEnabled}
-              aria-disabled={!confirmEnabled}
-              onClick={onConfirm}
-            >
-              {confirmButtonLabel(kind, busy, t)}
+            {/* Maintenance keeps every document: a neutral primary, red stays for data loss. */}
+            <button type="button" className="dlg-btn dlg-primary" onClick={onConfirm}>
+              {confirmButtonLabel(kind, t)}
             </button>
           </div>
         </dialog>
@@ -1513,10 +818,24 @@ export interface CapsuleActionsProps {
   readonly capsuleDisplayName: string;
   readonly sourceCount: number;
   readonly lifecycleState: CapsuleLifecycleState;
+  /**
+   * The pod's one state as the list row reads it. Decides whether the pod can answer (Use in chat
+   * is primary only then) and whether the next step is Continue. Absent: derived from the
+   * lifecycle alone, as before.
+   */
+  readonly podStateKind?: PodRowStateKind;
   readonly vectorCompatible?: boolean;
   readonly contextualRebuildRequired?: boolean;
+  /** False when no search (embedding) model is active: adding documents then starts nothing. */
+  readonly searchModelAvailable?: boolean;
+  /** Opens Settings › Models; absent where no workspace can open it. */
+  readonly onOpenModelSettings?: () => void;
   readonly onActionComplete: () => void;
   readonly onDeleted?: (response: CapsuleActionResponse) => void;
+  /** What the delete dialog can name: the one place the pod's files live. */
+  readonly deleteDetails?: { readonly location?: string };
+  /** Places the parts on the pod page; the default stacks them in one section. */
+  readonly layout?: (parts: CapsuleActionsParts) => ReactNode;
   // Injectable seams for tests
   readonly connectCapsuleSourceImpl?: typeof connectCapsuleSource;
   readonly deleteCapsuleImpl?: typeof deleteCapsule;
@@ -1525,147 +844,162 @@ export interface CapsuleActionsProps {
   readonly reembedCapsuleImpl?: typeof reembedCapsuleForCurrentModel;
   readonly rebuildCapsuleImpl?: typeof rebuildCapsuleIndex;
   readonly startIndexingImpl?: typeof startIndexing;
+  readonly cancelIndexingImpl?: typeof cancelIndexing;
   readonly fetchCapsuleDetailImpl?: typeof fetchCapsuleDetail;
   /** Poll cadence for in-flight runs; injectable so tests drive the loop without real 2s waits. */
   readonly pollIntervalMs?: number;
   /** Newest indexing-job id the detail page currently shows; anchors id-difference settlement. */
   readonly latestJobId?: string;
+  /**
+   * The pod reads "indexing" only because Keiko was closed mid-run and the server can continue it:
+   * nothing runs, so the page does not watch a run until Continue starts one.
+   */
+  readonly interrupted?: boolean;
 }
 
-export function CapsuleActions({
-  capsuleId,
-  capsuleDisplayName,
-  sourceCount,
-  lifecycleState,
-  vectorCompatible = true,
-  contextualRebuildRequired = false,
-  onActionComplete,
-  onDeleted,
-  connectCapsuleSourceImpl = connectCapsuleSource,
-  deleteCapsuleImpl = deleteCapsule,
-  refreshCapsuleImpl = refreshCapsuleChangedFiles,
-  repairCapsuleImpl = repairCapsuleFailedFiles,
-  reembedCapsuleImpl = reembedCapsuleForCurrentModel,
-  rebuildCapsuleImpl = rebuildCapsuleIndex,
-  startIndexingImpl = startIndexing,
-  fetchCapsuleDetailImpl = fetchCapsuleDetail,
-  pollIntervalMs = 2_000,
-  latestJobId,
-}: CapsuleActionsProps): ReactNode {
-  const t = useTranslate();
-  const locale = useLocale();
-  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  // AUDIT-E1821-001: delayed onDeleted — when the delete response reports affected
-  // Knowledge Pod Sets, hold navigation until the user acknowledges the notice.
-  const [pendingDeleteResponse, setPendingDeleteResponse] = useState<CapsuleActionResponse | null>(
-    null,
+/** The pieces the pod page places: header actions, the documents step, maintenance, dialogs. */
+export interface CapsuleActionsParts {
+  readonly headerActions: ReactNode;
+  /** The run under the header: bar, run card and note while it runs; empty at rest. */
+  readonly run: ReactNode;
+  readonly documents: ReactNode;
+  readonly maintenance: ReactNode;
+  readonly dialogs: ReactNode;
+  /** Opens one of the confirmed actions (the partly-read hint's Try again asks for "repair"). */
+  readonly requestAction: (kind: "repair" | "refresh") => void;
+  readonly actionDisabled: boolean;
+  /** The detail the run's 2 s poll last read, so the page header counts along; null at rest. */
+  readonly liveDetail: CapsuleDetail | null;
+}
+
+function DefaultLayout(parts: CapsuleActionsParts): ReactNode {
+  return (
+    <section className={`lkd-tools ${detailStyles.sourceSetup}`}>
+      {parts.headerActions}
+      {parts.run}
+      {parts.documents}
+      {parts.maintenance}
+      {parts.dialogs}
+    </section>
   );
-  const [connectedSource, setConnectedSource] = useState<string | null>(null);
-  const indexButtonRef = useRef<HTMLButtonElement>(null);
-  const focusIndexOnceRef = useRef(false);
-  const [connectGeneration, setConnectGeneration] = useState(0);
-  const [indexBusy, setIndexBusy] = useState(false);
-  const [indexError, setIndexError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<ProgressState | null>(null);
-  const progressActive = isProgressActive(progress, indexBusy, busy, confirm);
+}
+
+// The detached processing run: started, watched through the 2 s polling, paused, settled from the
+// persisted job row.
+/** One progress state shared by the processing run and the confirmed maintenance actions. */
+interface SharedProgress {
+  readonly progress: ProgressState | null;
+  readonly setProgress: Dispatch<SetStateAction<ProgressState | null>>;
+}
+
+interface ProcessingRun {
+  readonly indexBusy: boolean;
+  readonly pausing: boolean;
+  readonly indexError: string | null;
+  readonly start: () => Promise<void>;
+  readonly pause: () => Promise<void>;
+  /** A confirmed maintenance run: the page shows it like any run, with Pause, never a modal. */
+  readonly follow: (runner: () => Promise<unknown>) => Promise<void>;
+}
+
+// The one-second clock and the 2 s poll of the capsule detail while a run is watched.
+function useProgressPolling(
+  props: CapsuleActionsProps,
+  progressActive: boolean,
+  setProgress: Dispatch<SetStateAction<ProgressState | null>>,
+): void {
+  const t = useTranslate();
+  const { capsuleId } = props;
+  const fetchDetail = props.fetchCapsuleDetailImpl ?? fetchCapsuleDetail;
+  const pollIntervalMs = props.pollIntervalMs ?? 2_000;
 
   useEffect(() => {
     if (!progressActive) return undefined;
     const tick = window.setInterval(() => {
       setProgress(progressAfterTick);
     }, 1_000);
-    return () => window.clearInterval(tick);
-  }, [progressActive]);
+    return (): void => window.clearInterval(tick);
+  }, [progressActive, setProgress]);
 
   useEffect(() => {
     if (!progressActive) return undefined;
     let cancelled = false;
-    void pollCapsuleProgress(capsuleId, fetchCapsuleDetailImpl, t, () => cancelled, setProgress);
+    void pollCapsuleProgress(capsuleId, fetchDetail, t, () => cancelled, setProgress);
     const timer = window.setInterval(() => {
-      void pollCapsuleProgress(capsuleId, fetchCapsuleDetailImpl, t, () => cancelled, setProgress);
+      void pollCapsuleProgress(capsuleId, fetchDetail, t, () => cancelled, setProgress);
     }, pollIntervalMs);
-    return () => {
+    return (): void => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [capsuleId, fetchCapsuleDetailImpl, pollIntervalMs, progressActive, t]);
+  }, [capsuleId, fetchDetail, pollIntervalMs, progressActive, t, setProgress]);
+}
 
-  // Settle the detached run: the persisted job row is the source of truth, so the polling —
-  // not the start fetch — decides when indexing is over, surfaces a failed run, and refreshes.
+interface RunSettlement {
+  readonly indexBusy: boolean;
+  readonly setIndexBusy: (busy: boolean) => void;
+  readonly progress: ProgressState | null;
+  readonly setProgress: Dispatch<SetStateAction<ProgressState | null>>;
+  readonly setPausing: (pausing: boolean) => void;
+  readonly setIndexError: (error: string | null) => void;
+}
+
+// Settle the detached run: the persisted job row is the source of truth, so the polling — not the
+// start fetch — decides when processing is over, surfaces a failed run, and refreshes. After a
+// page reload a capsule mid-run shows its live progress and Pause again.
+function useRunSettlement(props: CapsuleActionsProps, state: RunSettlement): void {
+  const t = useTranslate();
+  const { indexBusy, progress } = state;
   useEffect(() => {
     if (!indexBusy) return;
     const job = settledJobFor(progress);
     if (job === undefined) return;
-    setIndexBusy(false);
-    setProgress(null);
+    state.setIndexBusy(false);
+    state.setPausing(false);
+    state.setProgress(null);
     if (job.status === "failed") {
-      setIndexError(
-        t("localKnowledge.detail.index.runFailed", {
-          message: job.lastError?.message ?? job.status,
-        }),
-      );
+      const message = job.lastError?.message ?? job.status;
+      state.setIndexError(t("localKnowledge.detail.index.runFailed", { message }));
     }
-    onActionComplete();
+    props.onActionComplete();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onActionComplete is a stable page callback; re-running on its identity would re-settle the same terminal job.
   }, [indexBusy, progress, t]);
 
-  // Re-attach after a page reload: a capsule mid-indexing (the run survives any transport
-  // blip server-side) shows its live progress again instead of a dead Index button that only
-  // answers "already running".
   useEffect(() => {
-    if (lifecycleState !== "indexing" || indexBusy) return;
-    setProgress((current) => current ?? initialProgressState(Date.now(), true));
-    setIndexBusy(true);
+    if (props.lifecycleState !== "indexing" || props.interrupted === true || indexBusy) return;
+    state.setProgress((current) => current ?? initialProgressState(Date.now(), true));
+    state.setIndexBusy(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- attach exactly when the capsule reports an in-flight run; indexBusy is read for idempotence, not as a trigger.
-  }, [lifecycleState]);
+  }, [props.lifecycleState, props.interrupted]);
+}
 
-  // The connect POST succeeded: say so, ask the page to re-read the pod and hand the person the
-  // next step. Connecting and indexing stay separate actions (knowledge-pods.md); the notice lives
-  // here because the page re-read must not unmount this component and drop it.
-  function handleConnected(source: string): void {
-    // A blank source name renders no sentence; the focus hand-off still happens once.
-    setConnectedSource(source.trim() === "" ? null : source);
-    focusIndexOnceRef.current = true;
-    setConnectGeneration((generation) => generation + 1);
-    onActionComplete();
-  }
+function useProcessingRun(props: CapsuleActionsProps, shared: SharedProgress): ProcessingRun {
+  const t = useTranslate();
+  const { capsuleId } = props;
+  const { progress, setProgress } = shared;
+  const [indexBusy, setIndexBusy] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const [indexError, setIndexError] = useState<string | null>(null);
+  const pauseRequestedRef = useRef(false);
+  const progressActive = isProgressActive(progress, indexBusy);
+  useProgressPolling(props, progressActive, setProgress);
+  useRunSettlement(props, {
+    indexBusy,
+    setIndexBusy,
+    progress,
+    setProgress,
+    setPausing,
+    setIndexError,
+  });
 
-  function handleConnectStart(): void {
-    setConnectedSource(null);
-    focusIndexOnceRef.current = false;
-  }
-
-  // Index now takes focus exactly once per successful connect, as soon as the re-read shows a
-  // source; later source-count changes (a removal, say) never pull focus back.
-  useEffect(() => {
-    if (!focusIndexOnceRef.current || sourceCount === 0) return;
-    focusIndexOnceRef.current = false;
-    indexButtonRef.current?.focus();
-  }, [connectGeneration, sourceCount]);
-
-  // A removal makes the confirmation stale.
-  const previousSourceCountRef = useRef(sourceCount);
-  useEffect(() => {
-    if (sourceCount < previousSourceCountRef.current) {
-      setConnectedSource(null);
-      focusIndexOnceRef.current = false;
-    }
-    previousSourceCountRef.current = sourceCount;
-  }, [sourceCount]);
-
-  async function handleIndex(): Promise<void> {
+  async function start(): Promise<void> {
     if (indexBusy) return;
-    setConnectedSource(null);
-    setProgress(initialProgressState(Date.now(), false, latestJobId ?? null));
+    setProgress(initialProgressState(Date.now(), false, props.latestJobId ?? null));
     setIndexBusy(true);
     setIndexError(null);
     try {
-      // 202: the job is admitted and runs server-side; the 2s polling drives the panel and
-      // settles the busy state when the persisted job reaches a terminal status. Clearing
-      // busy here would re-enable the button against a still-running job.
-      const response = await startIndexingImpl(capsuleId);
+      // 202: the job is admitted and runs server-side; the polling settles the busy state.
+      const response = await (props.startIndexingImpl ?? startIndexing)(capsuleId);
       setProgress((current) => progressWithWatchedJob(current, response.jobId ?? null));
     } catch (error) {
       setIndexError(formatError(error, t));
@@ -1674,169 +1008,383 @@ export function CapsuleActions({
     }
   }
 
-  function openModal(kind: ActionKind): void {
-    setActionError(null);
-    setProgress(null);
-    setConfirm({ kind, nameInput: "" });
-  }
-
-  function handleCancel(): void {
-    if (busy) return;
-    setConfirm(null);
-    setActionError(null);
-    setProgress(null);
-  }
-
-  function handleNameChange(value: string): void {
-    setConfirm((prev) => (prev !== null ? { ...prev, nameInput: value } : null));
-  }
-
-  async function runAction(
-    kind: ActionKind,
-    action: () => Promise<CapsuleActionResponse>,
-  ): Promise<void> {
-    if (kind !== "delete") setProgress(initialProgressState());
-    setBusy(true);
-    setActionError(null);
+  async function pause(): Promise<void> {
+    if (pausing) return;
+    pauseRequestedRef.current = true;
+    setPausing(true);
     try {
-      const response = await action();
-      setProgress(null);
-      setConfirm(null);
-      if (kind === "delete") {
-        resolveDeleteCompletion(response, onDeleted, onActionComplete, setPendingDeleteResponse);
-      } else {
-        onActionComplete();
-      }
+      // The polling settles the run once its row says it was cancelled.
+      await (props.cancelIndexingImpl ?? cancelIndexing)(capsuleId);
     } catch (error) {
-      setActionError(formatError(error, t));
-    } finally {
-      setBusy(false);
+      setIndexError(formatError(error, t));
+      setPausing(false);
     }
   }
 
-  function handleContinueAfterDelete(): void {
-    if (pendingDeleteResponse === null) return;
-    const response = pendingDeleteResponse;
-    setPendingDeleteResponse(null);
-    if (onDeleted !== undefined) onDeleted(response);
-    else onActionComplete();
+  // The maintenance routes answer only when their run has ended, so the request is followed in the
+  // background while the polling shows the run. A run the person paused ends as "cancelled": that
+  // answer is the pause, not an error.
+  async function follow(runner: () => Promise<unknown>): Promise<void> {
+    if (indexBusy) return;
+    pauseRequestedRef.current = false;
+    setProgress(initialProgressState(Date.now(), false, props.latestJobId ?? null));
+    setIndexBusy(true);
+    setIndexError(null);
+    try {
+      await runner();
+    } catch (error) {
+      if (!pauseRequestedRef.current && !isRunPausedByPerson(error)) {
+        reportClientDiagnostic("Knowledge Pod maintenance run failed.", {
+          correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+          errorKind: bffRequestErrorKind(error),
+          errorEvidence: clientErrorEvidence(error),
+        });
+        setIndexError(formatError(error, t));
+      }
+    }
+    setProgress(null);
+    setIndexBusy(false);
+    setPausing(false);
+    props.onActionComplete();
   }
 
-  function handleConfirm(): void {
+  return { indexBusy, pausing, indexError, start, pause, follow };
+}
+
+interface AddedDocuments {
+  readonly addedSource: string | null;
+  readonly handleAdded: (label: string) => void;
+  readonly handleAddStart: () => void;
+  readonly showSearchModelHint: boolean;
+}
+
+// The next step (Pause while it runs) takes focus exactly once per add, as soon as the re-read
+// shows a source; later source-count changes never pull focus back. A removal makes the
+// confirmation stale.
+function useAddFocus(
+  sourceCount: number,
+  generation: number,
+  focusOnceRef: RefObject<boolean>,
+  nextStepRef: RefObject<HTMLButtonElement | null>,
+  clearAdded: () => void,
+): void {
+  useEffect(() => {
+    if (!focusOnceRef.current || sourceCount === 0) return;
+    focusOnceRef.current = false;
+    nextStepRef.current?.focus();
+  }, [generation, sourceCount, nextStepRef, focusOnceRef]);
+
+  const previousSourceCountRef = useRef(sourceCount);
+  useEffect(() => {
+    if (sourceCount < previousSourceCountRef.current) {
+      clearAdded();
+      focusOnceRef.current = false;
+    }
+    previousSourceCountRef.current = sourceCount;
+  }, [sourceCount, clearAdded, focusOnceRef]);
+}
+
+// What happens after documents were added: processing starts by itself when a search model is
+// active; otherwise the calm hint says what is missing. The confirmation belongs to one add.
+function useAddedDocuments(
+  props: CapsuleActionsProps,
+  startProcessing: () => Promise<void>,
+  nextStepRef: RefObject<HTMLButtonElement | null>,
+): AddedDocuments {
+  const [addedSource, setAddedSource] = useState<string | null>(null);
+  const [searchModelHint, setSearchModelHint] = useState(false);
+  const focusOnceRef = useRef(false);
+  const [generation, setGeneration] = useState(0);
+  const searchModelAvailable = props.searchModelAvailable ?? true;
+  const clearAdded = useCallback((): void => setAddedSource(null), []);
+  useAddFocus(props.sourceCount, generation, focusOnceRef, nextStepRef, clearAdded);
+
+  function handleAdded(label: string): void {
+    setAddedSource(label.trim() === "" ? null : label);
+    focusOnceRef.current = true;
+    setGeneration((value) => value + 1);
+    props.onActionComplete();
+    setSearchModelHint(!searchModelAvailable);
+    if (searchModelAvailable) void startProcessing();
+  }
+
+  function handleAddStart(): void {
+    setAddedSource(null);
+    focusOnceRef.current = false;
+  }
+
+  const showSearchModelHint = !searchModelAvailable && (searchModelHint || props.sourceCount > 0);
+  return { addedSource, handleAdded, handleAddStart, showSearchModelHint };
+}
+
+interface ConfirmedActions {
+  readonly confirm: ConfirmState | null;
+  readonly busy: boolean;
+  readonly actionError: string | null;
+  readonly pendingDeleteResponse: CapsuleActionResponse | null;
+  readonly open: (kind: ActionKind) => void;
+  readonly cancel: () => void;
+  readonly confirmCurrent: () => void;
+  readonly continueAfterDelete: () => void;
+}
+
+function actionImplsFrom(props: CapsuleActionsProps): CapsuleActionImpls {
+  return {
+    deleteCapsuleImpl: props.deleteCapsuleImpl ?? deleteCapsule,
+    refreshCapsuleImpl: props.refreshCapsuleImpl ?? refreshCapsuleChangedFiles,
+    reembedCapsuleImpl: props.reembedCapsuleImpl ?? reembedCapsuleForCurrentModel,
+    rebuildCapsuleImpl: props.rebuildCapsuleImpl ?? rebuildCapsuleIndex,
+    repairCapsuleImpl: props.repairCapsuleImpl ?? repairCapsuleFailedFiles,
+  };
+}
+
+interface ConfirmedActionSetters {
+  readonly t: I18nTranslate;
+  readonly setBusy: (busy: boolean) => void;
+  readonly setConfirm: (confirm: ConfirmState | null) => void;
+  readonly setActionError: (error: string | null) => void;
+  readonly setPendingDeleteResponse: (response: CapsuleActionResponse | null) => void;
+}
+
+async function runDelete(props: CapsuleActionsProps, set: ConfirmedActionSetters): Promise<void> {
+  set.setBusy(true);
+  set.setActionError(null);
+  try {
+    const response = await actionImplsFrom(props).deleteCapsuleImpl(props.capsuleId);
+    set.setConfirm(null);
+    resolveDeleteCompletion(
+      response,
+      props.onDeleted,
+      props.onActionComplete,
+      set.setPendingDeleteResponse,
+    );
+  } catch (error) {
+    set.setActionError(formatError(error, set.t));
+  } finally {
+    set.setBusy(false);
+  }
+}
+
+// The confirmed actions (maintenance, Process changes, delete) and their dialogs.
+function useConfirmedActions(
+  props: CapsuleActionsProps,
+  followRun: RefObject<ProcessingRun["follow"] | null>,
+): ConfirmedActions {
+  const t = useTranslate();
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  // AUDIT-E1821-001: delayed onDeleted — when the delete response reports affected
+  // Knowledge Pod Sets, hold navigation until the user acknowledges the notice.
+  const [pendingDeleteResponse, setPendingDeleteResponse] = useState<CapsuleActionResponse | null>(
+    null,
+  );
+  const setters = { t, setBusy, setConfirm, setActionError, setPendingDeleteResponse };
+
+  function open(kind: ActionKind): void {
+    setActionError(null);
+    setConfirm({ kind });
+  }
+
+  function cancel(): void {
+    if (busy) return;
+    setConfirm(null);
+    setActionError(null);
+  }
+
+  function confirmCurrent(): void {
     if (confirm === null || busy) return;
-    const { kind } = confirm;
-    void runAction(
-      kind,
-      actionRunnerFor(kind, capsuleId, {
-        deleteCapsuleImpl,
-        refreshCapsuleImpl,
-        reembedCapsuleImpl,
-        rebuildCapsuleImpl,
-        repairCapsuleImpl,
-      }),
+    if (confirm.kind === "delete") {
+      void runDelete(props, setters);
+      return;
+    }
+    setConfirm(null);
+    void followRun.current?.(
+      actionRunnerFor(confirm.kind, props.capsuleId, actionImplsFrom(props)),
     );
   }
 
-  const showIndexButton = sourceCount > 0;
-  const showReembedButton = sourceCount > 0;
-  const showRebuildButton = sourceCount > 0;
-  const reembedRecommended = sourceCount > 0 && !vectorCompatible;
-  const actionDisabled = busy || indexBusy || lifecycleState === "indexing";
+  function continueAfterDelete(): void {
+    if (pendingDeleteResponse === null) return;
+    setPendingDeleteResponse(null);
+    if (props.onDeleted !== undefined) props.onDeleted(pendingDeleteResponse);
+    else props.onActionComplete();
+  }
 
-  // Rendered as its own block BELOW the .lk-header row (capsule-detail.tsx):
-  // the multi-line connect form used to be squeezed into the header flex row
-  // next to the H1 (uiux-fix F033, C104).
+  const handlers = { open, cancel, confirmCurrent, continueAfterDelete };
+  return { confirm, busy, actionError, pendingDeleteResponse, ...handlers };
+}
+
+interface PartProps {
+  readonly props: CapsuleActionsProps;
+  readonly actions: ConfirmedActions;
+  readonly run: ProcessingRun;
+  readonly progress: ProgressState | null;
+  readonly actionDisabled: boolean;
+  /** The header's next step, which takes focus once after documents were added. */
+  readonly nextStepRef: RefObject<HTMLButtonElement | null>;
+}
+
+function DocumentsPart({
+  props,
+  run,
+  actionDisabled,
+  nextStepRef,
+}: Pick<PartProps, "props" | "run" | "actionDisabled" | "nextStepRef">): ReactNode {
+  const t = useTranslate();
+  const added = useAddedDocuments(props, run.start, nextStepRef);
+  const hasDocuments = props.sourceCount > 0;
   return (
-    <section
-      className={`lkd-tools ${detailStyles.sourceSetup}`}
-      aria-labelledby="lkd-source-setup-heading"
-    >
-      <div className={detailStyles.sourceSetupHeader}>
-        <div>
-          <h2 id="lkd-source-setup-heading" className={detailStyles.sourceSetupTitle}>
-            <Explainable description={t("localKnowledge.detail.help.sourceSetup")}>
-              {t("localKnowledge.detail.connect.title")}
-            </Explainable>
-          </h2>
-          <p className={detailStyles.sourceSetupDescription}>
-            {t("localKnowledge.detail.connect.description")}
-          </p>
-        </div>
-      </div>
-      <ConnectSourceForm
-        key={capsuleId}
-        capsuleId={capsuleId}
-        onConnected={handleConnected}
-        onConnectStart={handleConnectStart}
-        connectImpl={connectCapsuleSourceImpl}
+    <>
+      <AddDocuments
+        key={props.capsuleId}
+        capsuleId={props.capsuleId}
+        empty={!hasDocuments}
+        disabled={actionDisabled}
+        onAdded={added.handleAdded}
+        onAddStart={added.handleAddStart}
+        {...(props.connectCapsuleSourceImpl !== undefined
+          ? { connectImpl: props.connectCapsuleSourceImpl }
+          : {})}
       />
-
-      {connectedSource !== null ? (
+      {added.addedSource !== null ? (
         <p role="status" aria-live="polite" className={detailStyles.sourceSetupDescription}>
-          {t("localKnowledge.detail.connect.connected", { source: connectedSource })}
+          {t("localKnowledge.detail.connect.connected", { source: added.addedSource })}
         </p>
       ) : null}
+      {added.showSearchModelHint ? (
+        <SearchModelHint onOpenModelSettings={props.onOpenModelSettings} />
+      ) : null}
+    </>
+  );
+}
 
-      {showIndexButton ? (
-        <IndexActionRow
-          indexButtonRef={indexButtonRef}
-          indexBusy={indexBusy}
-          indexError={indexError}
-          progress={progress}
-          onIndex={() => void handleIndex()}
-          t={t}
+function MaintenancePart({
+  props,
+  actions,
+  actionDisabled,
+}: Pick<PartProps, "props" | "actions" | "actionDisabled">): ReactNode {
+  const t = useTranslate();
+  const hasDocuments = props.sourceCount > 0;
+  return (
+    <section aria-labelledby="lkd-maintenance-heading" className="lkd-status-section">
+      {/* The Technical details row already shows "Maintenance"; the heading stays for screen readers. */}
+      <h3 id="lkd-maintenance-heading" className="sr-only">
+        {t("localKnowledge.detail.actions.maintenance")}
+      </h3>
+      <p className="lkd-limit-note">{t("localKnowledge.detail.help.maintenance")}</p>
+      <MaintenanceActionsGroup
+        capsuleDisplayName={props.capsuleDisplayName}
+        showSourceActions={hasDocuments}
+        reembedRecommended={hasDocuments && !(props.vectorCompatible ?? true)}
+        contextualRebuildRequired={props.contextualRebuildRequired ?? false}
+        actionDisabled={actionDisabled}
+        onAction={actions.open}
+        t={t}
+      />
+    </section>
+  );
+}
+
+function DialogsPart({ props, actions }: Pick<PartProps, "props" | "actions">): ReactNode {
+  const { confirm, busy, pendingDeleteResponse } = actions;
+  return (
+    <>
+      {confirm?.kind === "delete" ? (
+        // One delete behaviour for the overview row and this page: asked once, no typed name.
+        <DeletePodDialog
+          target={{ kind: "pod", name: props.capsuleDisplayName, ...props.deleteDetails }}
+          busy={busy}
+          error={actions.actionError}
+          onConfirm={actions.confirmCurrent}
+          onCancel={actions.cancel}
         />
       ) : null}
-
-      <details className={detailStyles.maintenanceDisclosure}>
-        <summary className={detailStyles.disclosureSummary}>
-          <span>
-            <Explainable description={t("localKnowledge.detail.help.maintenance")}>
-              {t("localKnowledge.detail.actions.maintenance")}
-            </Explainable>
-          </span>
-          <span>{t("localKnowledge.detail.actions.maintenanceHint")}</span>
-          <span className={detailStyles.disclosureIcon} aria-hidden="true" />
-        </summary>
-        <p className="lkd-limit-note" title={t("localKnowledge.detail.help.maintenanceLimits")}>
-          {localKnowledgeLimitSummary(t, locale)}
-        </p>
-        <MaintenanceActionsGroup
-          capsuleDisplayName={capsuleDisplayName}
-          showReembedButton={showReembedButton}
-          showRebuildButton={showRebuildButton}
-          reembedRecommended={reembedRecommended}
-          contextualRebuildRequired={contextualRebuildRequired}
-          actionDisabled={actionDisabled}
-          onReembed={() => openModal("reembed")}
-          onRebuild={() => openModal("rebuild")}
-          onRefresh={() => openModal("refresh")}
-          onRepair={() => openModal("repair")}
-          onDelete={() => openModal("delete")}
-          t={t}
-        />
-      </details>
-
-      {confirm !== null ? (
+      {confirm !== null && confirm.kind !== "delete" ? (
         <ConfirmModal
           kind={confirm.kind}
-          capsuleDisplayName={capsuleDisplayName}
-          nameInput={confirm.nameInput}
-          busy={busy}
-          error={actionError}
-          progress={progress}
-          onNameChange={handleNameChange}
-          onConfirm={handleConfirm}
-          onCancel={handleCancel}
+          onConfirm={actions.confirmCurrent}
+          onCancel={actions.cancel}
         />
       ) : null}
-
       {pendingDeleteResponse !== null ? (
         <AffectedSetsNotice
           affectedCapsuleSetCount={pendingDeleteResponse.affectedCapsuleSetIds?.length ?? 0}
-          onContinue={handleContinueAfterDelete}
+          onContinue={actions.continueAfterDelete}
         />
       ) : null}
-    </section>
+    </>
   );
+}
+
+// Process now (Continue when paused) is offered while the pod is not ready to answer: never
+// processed, paused, stale, failed, or processed with a search model that is no longer active.
+function processNowDue(props: CapsuleActionsProps, indexBusy: boolean): boolean {
+  if (props.sourceCount === 0 || indexBusy || !(props.searchModelAvailable ?? true)) return false;
+  // Interrupted by Keiko's end: the page's hint continues the kept run; a new run would start over.
+  if (props.interrupted === true) return false;
+  return (
+    props.podStateKind === "paused" ||
+    props.lifecycleState !== "ready" ||
+    !(props.vectorCompatible ?? true)
+  );
+}
+
+// A pod answers only when it is ready, or partly read with the rest searchable. A paused pod, a
+// processing pod or one that needs processing again answers nothing, whatever its lifecycle says.
+function podCanAnswer(props: CapsuleActionsProps): boolean {
+  if (props.podStateKind !== undefined) {
+    return props.podStateKind === "ready" || props.podStateKind === "partly-read";
+  }
+  return props.lifecycleState === "ready" && (props.vectorCompatible ?? true);
+}
+
+export function CapsuleActions(props: CapsuleActionsProps): ReactNode {
+  const { capsuleId, capsuleDisplayName, sourceCount, lifecycleState } = props;
+  const t = useTranslate();
+  const [progress, setProgress] = useState<ProgressState | null>(null);
+  const shared = { progress, setProgress };
+  const followRun = useRef<ProcessingRun["follow"] | null>(null);
+  const actions = useConfirmedActions(props, followRun);
+  const run = useProcessingRun(props, shared);
+  useEffect(() => {
+    followRun.current = run.follow;
+  });
+  const actionDisabled = actions.busy || run.indexBusy || lifecycleState === "indexing";
+  const nextStepRef = useRef<HTMLButtonElement>(null);
+  const part: PartProps = { props, actions, run, progress, actionDisabled, nextStepRef };
+  const next: NextStepProps = {
+    nextStepRef,
+    indexBusy: run.indexBusy,
+    pausing: run.pausing,
+    showProcessNow: processNowDue(props, run.indexBusy),
+    continueLabel: props.podStateKind === "paused",
+    onIndex: () => void run.start(),
+    onPause: () => void run.pause(),
+    t,
+  };
+  const parts: CapsuleActionsParts = {
+    actionDisabled,
+    requestAction: actions.open,
+    liveDetail: run.indexBusy ? (progress?.detail ?? null) : null,
+    headerActions: (
+      <HeaderActions
+        capsuleId={capsuleId}
+        capsuleDisplayName={capsuleDisplayName}
+        lifecycleState={lifecycleState}
+        hasDocuments={sourceCount > 0}
+        canAnswer={podCanAnswer(props)}
+        next={next}
+        actionDisabled={actionDisabled}
+        deleteDisabled={actions.busy || lifecycleState === "deleting"}
+        onAction={actions.open}
+        t={t}
+      />
+    ),
+    run: <RunPart {...part} />,
+    documents: <DocumentsPart {...part} />,
+    maintenance: <MaintenancePart {...part} />,
+    dialogs: <DialogsPart {...part} />,
+  };
+  return (props.layout ?? DefaultLayout)(parts);
 }

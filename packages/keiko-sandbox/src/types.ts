@@ -117,6 +117,13 @@ export interface BackendAvailability {
    * composition that holds the pinned supervisor (keiko-server) sets it.
    */
   readonly windowsAppContainer?: boolean | undefined;
+  /**
+   * #4878 (ADR-0043 D22): macOS can prove that a Seatbelt execution-root step left nothing behind.
+   * The step's sandbox member (`/usr/bin/perl`, part of macOS) asks the kernel for every process of
+   * the step's sandbox instance and ends them, however they detached. `probeBackends` reports it
+   * when that interpreter is present; without it a Seatbelt execution-root step is never selected.
+   */
+  readonly seatbeltDescendantOwner?: boolean | undefined;
 }
 
 // A command to run under isolation. `cwd` must already be a real, workspace-contained directory:

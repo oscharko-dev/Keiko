@@ -9955,6 +9955,12 @@
               "required": true
             },
             {
+              "name": "paneWidthBucket",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "previewKind",
               "type": "string",
               "dataClass": "closed-enum",
@@ -9970,6 +9976,18 @@
               "name": "requestedCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "resizeInput",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "resizePane",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -10054,6 +10072,18 @@
               "name": "requestedCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "resizeInput",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "resizePane",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -15674,6 +15704,12 @@
               "name": "relayNpmTarballRouting",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "relayPypiBoundCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -47077,6 +47113,12 @@
               "required": false
             },
             {
+              "name": "denseLeaderLiftCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "droppedImplicitCount",
               "type": "integer",
               "dataClass": "count",
@@ -61081,6 +61123,12 @@
               "required": false
             },
             {
+              "name": "registrySource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "status",
               "type": "string",
               "dataClass": "closed-enum",
@@ -61715,6 +61763,18 @@
             },
             {
               "name": "refusalReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "registryProxied",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "registrySource",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false

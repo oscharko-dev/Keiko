@@ -147,10 +147,10 @@ test.describe("Atlassian connectors @smoke", () => {
 
     // Setup: add a connector (write-only token typed here).
     await page.getByRole("button", { name: "Add connector" }).click();
-    await page.getByLabel("Label").fill("Ops");
-    await page.getByLabel("Base URL").fill("https://ops.atlassian.net");
+    await page.getByLabel("Name", { exact: true }).fill("Ops");
+    await page.getByLabel("Address").fill("https://ops.atlassian.net");
     await page.getByLabel("Account email").fill("me@example.com");
-    await page.getByLabel("API token").fill("smoke-token");
+    await page.getByLabel("Access token").fill("smoke-token");
     await page.getByRole("button", { name: "Save connector" }).click();
 
     // Verify: the inline post-save verify step renders the closed status.

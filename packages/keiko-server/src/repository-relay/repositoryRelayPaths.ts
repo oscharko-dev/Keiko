@@ -10,7 +10,21 @@ import type { RepositoryEcosystem } from "./repositoryRelayTargets.js";
 export const REPOSITORY_PATH_MAX_CHARS = 1024;
 export const REPOSITORY_PATH_MAX_SEGMENTS = 32;
 
-export type RepositoryPathKind = "maven-text" | "maven-binary" | "npm-packument" | "npm-tarball";
+export type RepositoryPathKind =
+  | "maven-text"
+  | "maven-binary"
+  | "npm-packument"
+  | "npm-tarball"
+  | "pypi-index"
+  | "pypi-metadata"
+  | "pypi-file";
+
+/** The kinds whose body streams to the run; every other kind is text, read whole and scanned. */
+export const BINARY_REPOSITORY_PATH_KINDS: ReadonlySet<RepositoryPathKind> = new Set([
+  "maven-binary",
+  "npm-tarball",
+  "pypi-file",
+]);
 
 export type RepositoryPathRefusal = "path-invalid" | "path-too-long" | "path-unsupported";
 
@@ -123,17 +137,58 @@ function lockfileTarball(path: string, basePath: string): RepositoryPathAdmissio
   return npmTarball(path.slice(basePath.length).split("/"));
 }
 
+// A project name as PEP 503 normalises it, and in the spellings clients send before normalising.
+const PYPI_PROJECT = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,198}[A-Za-z0-9])?$/u;
+const PYPI_SEGMENT = /^[A-Za-z0-9._+~@!=-]{1,200}$/u;
+// The files an index links to: wheels, source distributions and the legacy formats pip still reads.
+const PYPI_DISTRIBUTION = /\.(?:whl|tar\.gz|zip|tar\.bz2|tar\.xz|tgz|egg)$/iu;
+
+/**
+ * A Python index request (#4877). The binding's base is the folder that holds the index (for
+ * `https://nexus/repository/pypi/simple/` it is `.../pypi/`, `indexPath` is `simple/`), so the
+ * relative file links an index page carries (`../../packages/...`) stay below the binding. A page is
+ * `<indexPath><project>/`; a file is any path whose last segment is a distribution, or its PEP 658
+ * `.metadata` sibling.
+ */
+function pypiPath(rawPath: string, indexPath: string): RepositoryPathAdmission {
+  const trailing = rawPath.endsWith("/");
+  const page = trailing ? rawPath.slice(0, -1) : rawPath;
+  const refusal = pathShapeRefusal(page);
+  if (refusal !== undefined) return { ok: false, reason: refusal };
+  const segments = page.split("/");
+  if (segments.some((segment) => !PYPI_SEGMENT.test(segment)))
+    return { ok: false, reason: "path-invalid" };
+  const file = trailing ? undefined : pypiFile(page, segments.at(-1) ?? "");
+  if (file !== undefined) return file;
+  const project = page.startsWith(indexPath) ? page.slice(indexPath.length) : "";
+  return PYPI_PROJECT.test(project)
+    ? { ok: true, kind: "pypi-index", upstreamPath: `${indexPath}${project}/` }
+    : { ok: false, reason: "path-unsupported" };
+}
+
+function pypiFile(page: string, file: string): RepositoryPathAdmission | undefined {
+  if (file.endsWith(".metadata") && PYPI_DISTRIBUTION.test(file.slice(0, -".metadata".length)))
+    return { ok: true, kind: "pypi-metadata", upstreamPath: page };
+  return PYPI_DISTRIBUTION.test(file)
+    ? { ok: true, kind: "pypi-file", upstreamPath: page }
+    : undefined;
+}
+
 /**
  * The upstream path of a repository request, or why it is refused. `rawPath` is the path as it was
  * sent, after the relay's own prefix and without its query: encoded characters are still encoded.
  * `upstreamBasePath` is the repository's own base path as its URL normalises it, without the
- * leading slash (`repository/npm-group/`, or empty for a registry at the root).
+ * leading slash (`repository/npm-group/`, or empty for a registry at the root). `pypiIndexPath` is
+ * a Python binding's index folder below its base (`simple/`).
  */
 export function admitRepositoryPath(
   ecosystem: RepositoryEcosystem,
   rawPath: string,
   upstreamBasePath = "",
+  pypiIndexPath = "",
 ): RepositoryPathAdmission {
+  if (rawPath.length > REPOSITORY_PATH_MAX_CHARS) return { ok: false, reason: "path-too-long" };
+  if (ecosystem === "pypi") return pypiPath(rawPath, pypiIndexPath);
   const refusal = pathShapeRefusal(rawPath);
   if (refusal !== undefined) return { ok: false, reason: refusal };
   if (ecosystem === "maven") return mavenPath(rawPath);

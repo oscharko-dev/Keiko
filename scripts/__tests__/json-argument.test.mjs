@@ -1,9 +1,14 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, parse } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { permittedJsonPath, permittedRoots, readJsonArgument } from "../lib/json-argument.mjs";
+import {
+  permittedDirectoryPath,
+  permittedJsonPath,
+  permittedRoots,
+  readJsonArgument,
+} from "../lib/json-argument.mjs";
 
 function recorder() {
   const errors = [];
@@ -77,6 +82,25 @@ describe("readJsonArgument", () => {
     const dotted = join(inside, "..kept.json");
     writeFileSync(dotted, "{}");
     expect(permittedJsonPath(dotted, [inside])).toBe(dotted);
+  });
+
+  it("permits only a folder inside the permitted folders, never a file, the root or a link out", () => {
+    const inside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-json-argument-dir-in-")));
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-json-argument-dir-out-")));
+    roots.push(inside, outside);
+    const kept = join(inside, "failures");
+    mkdirSync(kept);
+    const file = join(inside, "kept.json");
+    writeFileSync(file, "{}");
+    const link = join(inside, "link");
+    symlinkSync(outside, link);
+    expect(permittedDirectoryPath(kept, [inside])).toBe(kept);
+    expect(permittedDirectoryPath(join(kept, "..", "failures"), [inside])).toBe(kept);
+    expect(permittedDirectoryPath(file, [inside])).toBeUndefined();
+    expect(permittedDirectoryPath(inside, [inside])).toBeUndefined();
+    expect(permittedDirectoryPath(link, [inside])).toBeUndefined();
+    expect(permittedDirectoryPath(join(inside, ".."), [inside])).toBeUndefined();
+    expect(() => permittedDirectoryPath(join(inside, "missing"), [inside])).toThrow();
   });
 
   it("never takes the filesystem root as a permitted folder", () => {

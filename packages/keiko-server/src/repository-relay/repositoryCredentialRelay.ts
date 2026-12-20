@@ -20,7 +20,11 @@ import {
   type RepositoryRelayMethod,
   type RepositoryRelayReason,
 } from "./repositoryRelayActivity.js";
-import { admitRepositoryPath, type RepositoryPathAdmission } from "./repositoryRelayPaths.js";
+import {
+  admitRepositoryPath,
+  BINARY_REPOSITORY_PATH_KINDS,
+  type RepositoryPathAdmission,
+} from "./repositoryRelayPaths.js";
 import {
   processRelayGate,
   REPOSITORY_RELAY_UPSTREAM_IDLE_MS,
@@ -38,6 +42,7 @@ import {
   RelayRefusal,
   REPOSITORY_RELAY_CLIENT_STALL_MS,
   rewritePackument,
+  rewriteSimpleIndex,
   writeChunk,
   type ResponseBudget,
 } from "./repositoryRelayResponse.js";
@@ -119,6 +124,11 @@ export interface RepositoryRelayTarget {
    * the person's registry rather than the relay (#4491).
    */
   readonly rewritePackumentTarballs?: boolean | undefined;
+  /**
+   * Python only (#4877): the index folder below the upstream base, such as `simple/`. The base is
+   * the folder that holds the index, so the relative file links of an index page stay below it.
+   */
+  readonly pypiIndexPath?: string | undefined;
 }
 
 export interface RepositoryRelayBinding extends RelayBinding {
@@ -277,6 +287,15 @@ function isOwnOriginUsable(ownOrigin: string): boolean {
   );
 }
 
+// A Python index folder is plain path segments, each closed by a slash; no other ecosystem has one.
+function isPypiIndexPathUsable(target: RepositoryRelayTarget): boolean {
+  const path = target.pypiIndexPath;
+  if (path === undefined || path === "") return true;
+  return (
+    target.ecosystem === "pypi" && /^(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,99}\/){1,8}$/u.test(path)
+  );
+}
+
 function boundTarget(
   target: RepositoryRelayTarget,
   now: number,
@@ -284,6 +303,7 @@ function boundTarget(
   if (!isOwnOriginUsable(target.ownOrigin)) return { refused: "own-origin-invalid" };
   const url = admitRepositoryUrl(target.upstreamBaseUrl, target.ownOrigin);
   if (!url.ok) return { refused: url.reason };
+  if (!isPypiIndexPathUsable(target)) return { refused: "url-unsupported" };
   const refusal =
     credentialRefusal(target.credential) ??
     (target.secrets.some((secret) => secret.length < REPOSITORY_SECRET_MIN_CHARS)
@@ -449,6 +469,7 @@ const STATUS_OF: Readonly<Record<RepositoryRelayReason, number>> = {
   "upstream-rejected": 502,
   "content-encoding-refused": 502,
   "packument-invalid": 502,
+  "index-invalid": 502,
   "credential-in-response": 502,
   "credential-in-response-header": 502,
   "credential-spelling-unbounded": 502,
@@ -529,7 +550,7 @@ function requestMethod(request: IncomingMessage): RepositoryRelayMethod {
 function admittedPath(
   request: IncomingMessage,
   relayId: string,
-  target: Pick<RepositoryRelayBoundTarget, "ecosystem" | "baseUrl">,
+  target: Pick<RepositoryRelayBoundTarget, "ecosystem" | "baseUrl" | "pypiIndexPath">,
 ): RepositoryPathAdmission & { readonly ok: true } {
   const raw = request.url ?? "";
   if (raw.includes("?")) throw refusal("query-refused");
@@ -537,7 +558,12 @@ function admittedPath(
   if (!raw.startsWith(prefix)) throw refusal("path-invalid");
   // The normalised base ends in `/`, so the base path matches only at a segment boundary.
   const basePath = new URL(target.baseUrl).pathname.slice(1);
-  const admitted = admitRepositoryPath(target.ecosystem, raw.slice(prefix.length), basePath);
+  const admitted = admitRepositoryPath(
+    target.ecosystem,
+    raw.slice(prefix.length),
+    basePath,
+    target.pypiIndexPath ?? "",
+  );
   if (!admitted.ok) throw refusal(admitted.reason);
   return admitted;
 }
@@ -796,7 +822,7 @@ async function relayBody(
 ): Promise<void> {
   const { target, path } = context;
   await refuseNonIdentityEncoding(upstream);
-  const buffered = path.kind !== "maven-binary" && path.kind !== "npm-tarball";
+  const buffered = !BINARY_REPOSITORY_PATH_KINDS.has(path.kind);
   const headers = forwardedHeaders(upstream, target, buffered ? ["content-length"] : []);
   if (context.method === "HEAD") {
     await upstream.body?.cancel();
@@ -865,12 +891,10 @@ async function relayText(
   // The tarballs move onto the relay base the run was given, on the bound origin, never onto the
   // request's Host: a proxy in front of Keiko rewrites that header (the dev runner names the BFF's
   // port), and npm sends the run's capability only to the origin its configuration names (#4530).
+  const relayBase = repositoryRelayBaseUrl(target.ownOrigin, context.relayId);
   if (path.kind === "npm-packument" && target.rewritePackumentTarballs !== false)
-    body = rewritePackument(
-      body,
-      target.baseUrl,
-      repositoryRelayBaseUrl(target.ownOrigin, context.relayId),
-    ).body;
+    body = rewritePackument(body, target.baseUrl, relayBase).body;
+  if (path.kind === "pypi-index") body = rewriteSimpleIndex(body, target.baseUrl, relayBase).body;
   response.writeHead(upstream.status, { ...headers, "content-length": String(body.length) });
   await writeChunk(response, body, responseBudget(context).stallMs ?? 0);
   context.touch();

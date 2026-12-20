@@ -5214,6 +5214,41 @@ function unofferedAfterReadModel(calls: GatewayCallRequest[]): ModelPort {
   };
 }
 
+it.each([false, true])(
+  "recovers a settled read when the final synthesis is truncated (stream=%s)",
+  async (stream) => {
+    vi.mocked(recordChatToolTurnEnded).mockClear();
+    const f = fixture();
+    const call: ModelPort["call"] = async (...args) => {
+      const answer = await f.model.call(...args);
+      return answer.toolCalls.length === 0
+        ? { ...answer, finishReason: "length", content: "Incomplete synthesis" }
+        : answer;
+    };
+    const model: ModelPort = { call, callStream: (...args) => syntheticStream(call(...args)) };
+    const deps = { ...f.deps, modelPortFactory: (): ModelPort => model };
+    const response = mockResponse({ captureBody: true });
+    const ctx = { ...sendContext(f, "truncated-synthesis"), res: response.res };
+    const result = stream
+      ? await handleSendDesktopChatStream(ctx, deps)
+      : await handleSendDesktopChat(ctx, deps);
+    expect(f.requests()).toBe(1);
+    const [user, assistant] = f.deps.store.listMessages(f.chatId);
+    expect(user?.toolTranscript?.turnEnd).toMatchObject({
+      reason: "model-failure",
+      readCount: 1,
+      answer: chatTurnEndAnswerFingerprint(assistant?.content ?? ""),
+    });
+    expect(assistant?.content).toContain("Reads completed: 1.");
+    expect(assistant?.content).not.toContain("Incomplete synthesis");
+    expect(vi.mocked(recordChatToolTurnEnded).mock.calls.map(([, input]) => input.reason)).toEqual([
+      "model-failure",
+    ]);
+    if (stream) expect(response.body()).toContain("event: done");
+    else expect(result).toMatchObject({ status: 200 });
+  },
+);
+
 it("tells the person a true sentence when the model names an unoffered action twice after a settled read", async () => {
   const f = fixture();
   const calls: GatewayCallRequest[] = [];

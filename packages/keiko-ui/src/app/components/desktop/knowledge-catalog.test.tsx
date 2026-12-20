@@ -29,6 +29,7 @@ import {
   capsuleNameWithState,
   clearKnowledgeCatalogCacheForTests,
   loadKnowledgeCatalog,
+  markKnowledgeCatalogStale,
   useKnowledgeCatalog,
   type KnowledgeCatalogSnapshot,
 } from "./knowledge-catalog";
@@ -152,6 +153,20 @@ describe("loadKnowledgeCatalog", () => {
     expect(fetchCapsulesMock).toHaveBeenCalledTimes(3);
   });
 
+  it("reads again after a pod was marked stale, even inside the TTL or with a load in flight", async () => {
+    await loadKnowledgeCatalog();
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(1);
+
+    markKnowledgeCatalogStale();
+    await loadKnowledgeCatalog();
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(2);
+
+    const inFlight = loadKnowledgeCatalog(0);
+    markKnowledgeCatalogStale();
+    await Promise.all([inFlight, loadKnowledgeCatalog()]);
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(4);
+  });
+
   it("reports a failed load body-free and returns it as an error, not an empty catalog", async () => {
     fetchCapsulesMock.mockRejectedValueOnce(new Error("secret /Users/alice/private/pod.db"));
 
@@ -252,7 +267,7 @@ describe("boundScopeAvailability", () => {
   const snapshot: KnowledgeCatalogSnapshot = {
     capsules: [
       wireCapsule("cap-ready", "Ready", "ready"),
-      wireCapsule("cap-indexing", "Indexing", "indexing"),
+      wireCapsule("cap-indexing", "Processing", "indexing"),
     ] as readonly CapsuleListEntry[],
     capsuleSets: [],
     loadError: null,
@@ -292,13 +307,13 @@ describe("capsuleNameWithState", () => {
       wireCapsule("cap-1", "test", state) as CapsuleListEntry;
 
     expect(capsuleNameWithState(entry("ready"), t)).toBe("test");
-    expect(capsuleNameWithState(entry("indexing"), t)).toBe("test (indexing)");
+    expect(capsuleNameWithState(entry("indexing"), t)).toBe("test (processing)");
     expect(capsuleNameWithState(entry("error"), t)).toBe("test (failed)");
-    expect(capsuleNameWithState(entry("stale"), t)).toBe("test (stale)");
-    expect(capsuleNameWithState(entry("draft"), t)).toBe("test (not indexed)");
+    expect(capsuleNameWithState(entry("stale"), t)).toBe("test (needs processing)");
+    expect(capsuleNameWithState(entry("draft"), t)).toBe("test (not processed)");
     expect(capsuleNameWithState(entry("deleting"), t)).toBe("test (deleting)");
     expect(capsuleNameWithState(entry("indexing"), t, (name) => `Knowledge Pod: ${name}`)).toBe(
-      "Knowledge Pod: test (indexing)",
+      "Knowledge Pod: test (processing)",
     );
   });
 });

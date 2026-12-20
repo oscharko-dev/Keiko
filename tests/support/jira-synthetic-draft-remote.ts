@@ -73,6 +73,21 @@ function linkIssues(
   store(target, { inwardIssue: { key: source.key } });
   return new Response(null, { status: 201 });
 }
+/** Jira reads an added link back with the other issue on its own side. */
+export function storedDraftFields(body: {
+  fields: Record<string, unknown>;
+  update?: { issuelinks?: { add: Record<string, unknown> }[] };
+}): Record<string, unknown> {
+  const links = body.update?.issuelinks;
+  // Jira's search projection returns an explicit null for an unpopulated description.
+  const fields = { description: null, ...body.fields };
+  if (links === undefined) return fields;
+  return {
+    ...fields,
+    issuelinks: links.map(({ add }, index) => ({ id: String(20000 + index), ...add })),
+  };
+}
+
 function createIssue(
   issues: StoredIssue[],
   refuse: ReadonlySet<string>,
@@ -86,18 +101,10 @@ function createIssue(
   // Data Center and Cloud take ONE issuelinks operation per request (JRASERVER-66329).
   const operations = fixtureLinkOperationCount(body);
   if (operations > 1) return json(jiraTooManyLinkOperationsBody(operations), 400);
-  // Jira reads an added link back with the other issue on its own side.
-  const links = (body as { update?: { issuelinks?: { add: Record<string, unknown> }[] } }).update
-    ?.issuelinks;
   const created = {
     key: `SYN-${String(issues.length + 1)}`,
     id: String(10001 + issues.length),
-    fields: {
-      ...body.fields,
-      ...(links === undefined
-        ? {}
-        : { issuelinks: links.map(({ add }, index) => ({ id: String(20000 + index), ...add })) }),
-    },
+    fields: storedDraftFields(body),
   };
   issues.push(created);
   return json({ key: created.key, id: created.id }, 201);
@@ -111,6 +118,30 @@ function projectBody(issueTypes: SyntheticJira["issueTypes"]): Record<string, un
     ...(issueTypes === undefined ? {} : { issueTypes }),
   };
 }
+export function matchesDraftQuery(issue: StoredIssue, jql: string): boolean {
+  const settled = / AND key = "([^"]+)"$/u.exec(jql)?.[1];
+  if (settled !== undefined) return issue.key === settled;
+  const labels = Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]);
+  const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
+  return labels.length === 0
+    ? phrase !== undefined && String(issue.fields.summary).includes(phrase)
+    : labels.some(
+        (label) => Array.isArray(issue.fields.labels) && issue.fields.labels.includes(label),
+      );
+}
+
+function searchPage(url: URL, issues: readonly StoredIssue[]): Response {
+  const jql = url.searchParams.get("jql") ?? "";
+  const found = issues.filter((issue) => matchesDraftQuery(issue, jql));
+  const startAt = Number(url.searchParams.get("startAt") ?? 0);
+  return json({
+    startAt,
+    maxResults: 50,
+    total: found.length,
+    issues: found.slice(startAt, startAt + 50),
+  });
+}
+
 export function syntheticJira(existing: StoredIssue[] = []): SyntheticJira {
   const issues = [...existing];
   const refuse = new Set<string>();
@@ -128,14 +159,7 @@ export function syntheticJira(existing: StoredIssue[] = []): SyntheticJira {
         last: true,
         total: CREATE_FIELDS.length,
       });
-    if (url.pathname.endsWith("/search")) {
-      const label = /labels = "([^"]+)"/u.exec(url.searchParams.get("jql") ?? "")?.[1];
-      const found = issues.filter((issue) =>
-        (issue.fields.labels as readonly string[] | undefined)?.includes(label ?? "-"),
-      );
-      // Jira states the page it served: where it starts, the size it honours and the total.
-      return json({ startAt: 0, maxResults: 50, total: found.length, issues: found });
-    }
+    if (url.pathname.endsWith("/search")) return searchPage(url, issues);
     const issue = issues.find((entry) => url.pathname.endsWith(`/issue/${entry.key}`));
     return issue === undefined ? json({}, 404) : json(issue);
   };

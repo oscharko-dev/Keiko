@@ -86,6 +86,11 @@ No separate Node.js, Docker or terminal is needed. The packages are not yet sign
 
 Where nothing may be installed, or without administrator rights on a Mac, use the [standalone folder package](https://github.com/oscharko-dev/Keiko/blob/dev/docs/release/standalone-folder-package.md). Keiko is also available [on npm](https://www.npmjs.com/package/@oscharko-dev/keiko); see [Install with npm](https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md).
 
+## For administrators
+
+- [Administrator controls](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/administrator-controls.md): the highest autonomy mode, in-app updates, redaction, proxies and your own certificate authority.
+- [Running Keiko behind Nexus, Artifactory and corporate proxies](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/package-gateways.md): updates, governed checks and Coding runs that read npm, Python and Maven packages only through your artifact gateway.
+
 ## Feedback and help
 
 | You want to…                                  | Use                                                                                                                                    |

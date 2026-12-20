@@ -24,6 +24,7 @@ import type {
   VerificationReport,
 } from "@oscharko-dev/keiko-contracts";
 import { EDITOR_VERIFICATION_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
+import { PUBLIC_NPM_REGISTRY } from "../repository-relay/npmPackageSource.js";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   activityLogEvent,
@@ -276,14 +277,25 @@ const EDITOR_VERIFICATION_DEPENDENCIES_OPERATION = defineActivityLogOperation({
       required: false,
       values: VERIFICATION_DEPENDENCY_REFUSAL_REASONS,
     },
-    // Who the tree was installed for (#4522): `host-shell` is the native runtime's own shell on this
-    // host. Absent is the governed verifier's own steps, as on every line before it.
+    // Who the tree was installed for (#4522): `host-shell` is the host's own tree, which the native
+    // runtime's shell and Seatbelt steps share (#4878). Absent is the governed verifier's own steps
+    // in their execution root, as on every line before it.
     consumer: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
       values: VERIFICATION_DEPENDENCY_CONSUMERS,
     },
+    // Which registry the install was handed (#4877): npm's public default, the one the person's or
+    // administrator's npm configuration names, or a configured one it could not use. Never its URL.
+    registrySource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["default", "configured", "unusable"],
+    },
+    // Whether the install reached the registry through Keiko's forward proxy.
+    registryProxied: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -617,6 +629,11 @@ export type VerificationCommandPreview =
 
 export interface VerificationRunnerManagerOptions {
   readonly store: UiStore;
+  /**
+   * The npm registry the dependency install reads from, decided for each run (#4877); npm's
+   * public registry when absent.
+   */
+  readonly dependencyRegistry?: (() => ExecuteVerificationArgs["dependencyRegistry"]) | undefined;
   readonly fs?: WorkspaceFs | undefined;
   readonly isWorkspaceTrustedForPackageScripts?:
     VerificationRunnerWorkspaceTrustDecider | undefined;
@@ -706,6 +723,27 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
   terminalEmitted: boolean;
+  // Which registry the run's dependency install was handed (#4877), for its dependencies line.
+  registry?: DependencyRegistryEvidence;
+}
+
+interface DependencyRegistryEvidence {
+  readonly registrySource: "default" | "configured" | "unusable";
+  readonly registryProxied: boolean;
+}
+
+// The registry's kind, never its address: npm's public default, the person's or administrator's
+// configured registry, or a configured one the install cannot use; and whether its tunnels open
+// through Keiko's forward proxy.
+function dependencyRegistryEvidence(
+  registry: ExecuteVerificationArgs["dependencyRegistry"],
+): DependencyRegistryEvidence {
+  if (registry === undefined) return { registrySource: "default", registryProxied: false };
+  if (registry === "unusable") return { registrySource: "unusable", registryProxied: false };
+  return {
+    registrySource: registry.url === PUBLIC_NPM_REGISTRY ? "default" : "configured",
+    registryProxied: registry.upstreamProxy !== undefined,
+  };
 }
 
 interface ResolvedVerificationWorkspace {
@@ -775,11 +813,13 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly diagnostics: ServerDiagnosticSink | undefined;
   private readonly activityLog: ServerLogSink;
   private readonly rootAccessResolver: VerificationWorkspaceRootAccessResolver | undefined;
+  private readonly dependencyRegistry: VerificationRunnerManagerOptions["dependencyRegistry"];
   private readonly runs = new Map<string, InFlightRun>();
   private readonly subscriptions = createRunnerEventSubscriptions<EditorVerificationEvent>();
 
   public constructor(opts: VerificationRunnerManagerOptions) {
     this.store = opts.store;
+    this.dependencyRegistry = opts.dependencyRegistry;
     this.fs = opts.fs ?? nodeWorkspaceFs;
     this.isTrusted = opts.isWorkspaceTrustedForPackageScripts ?? ((): boolean => false);
     this.worktreeHumanGrant = opts.isWorktreeTrustedByHumanGrant ?? ((): boolean => false);
@@ -917,7 +957,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
         isolation,
       });
       const { report } = execution;
-      this.recordDependencyBootstrap(entry.correlationId, report);
+      this.recordDependencyBootstrap(entry.correlationId, report, entry.registry);
       this.emitStepCompletions(runId, report);
       // Awaited path (the agent's HTTP request awaits this promise): an evidence-write failure is
       // surfaced both as the terminal SSE event AND a thrown error, so the caller receives a real
@@ -981,6 +1021,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       diagnostics: this.diagnostics,
       fs: resolved.access.fs,
       dependencyBootstrap: "auto",
+      ...this.dependencyRegistryFor(entry),
       ...scriptsBinding(plan),
       onTargetedProjectFailure: (error): void => {
         this.recordRunnerFailure(resolved.workspace, entry.correlationId, error, true);
@@ -1340,7 +1381,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     try {
       const execution = await this.executePort(this.buildExecuteArgs(plan, resolved, entry));
       const { report } = execution;
-      this.recordDependencyBootstrap(entry.correlationId, report);
+      this.recordDependencyBootstrap(entry.correlationId, report, entry.registry);
       this.emitStepCompletions(runId, report);
       // Fire-and-forget path (nothing awaits runPlan): an evidence-write failure must not become an
       // unhandled rejection, so it is caught and surfaced as the terminal event itself rather than
@@ -1393,11 +1434,23 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     );
   }
 
+  private dependencyRegistryFor(
+    entry: InFlightRun,
+  ): Pick<ExecuteVerificationArgs, "dependencyRegistry"> {
+    const registry = this.dependencyRegistry?.();
+    entry.registry = dependencyRegistryEvidence(registry);
+    return dependencyRegistryArg(registry);
+  }
+
   // ADR-0043 D17: the dependency bootstrap's own body-free line — its state, whether a lockfile
   // was present or created, npm's exit code, the duration and the install's registry egress counts
   // — so a report whose steps were all skipped can be read back to the install that left them
   // without their dependencies.
-  private recordDependencyBootstrap(correlationId: string, report: VerificationReport): void {
+  private recordDependencyBootstrap(
+    correlationId: string,
+    report: VerificationReport,
+    registry?: DependencyRegistryEvidence,
+  ): void {
     const dependencies = report.dependencies;
     if (dependencies === undefined) return;
     this.activityLog.write(
@@ -1428,6 +1481,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
             ? {}
             : { refusalReason: dependencies.refusalReason }),
           ...(dependencies.consumer === undefined ? {} : { consumer: dependencies.consumer }),
+          ...registry,
         },
       ),
     );
@@ -2034,4 +2088,10 @@ export function createVerificationRunnerManager(
   opts: VerificationRunnerManagerOptions,
 ): VerificationRunnerManager {
   return new VerificationRunnerManagerImpl(opts);
+}
+
+function dependencyRegistryArg(
+  registry: ExecuteVerificationArgs["dependencyRegistry"],
+): Pick<ExecuteVerificationArgs, "dependencyRegistry"> {
+  return registry === undefined ? {} : { dependencyRegistry: registry };
 }

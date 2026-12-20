@@ -66,6 +66,7 @@ import { createHarnessCatalogBudget, type ModelPort } from "@oscharko-dev/keiko-
 import type { HarnessLimits } from "@oscharko-dev/keiko-contracts/runtime/harness";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { chatToolTurnLimits } from "./chat-tool-turn-budget.js";
+import { assertFinishedAssistantAnswer } from "./assistant-response.js";
 import { chatTurnDeadlineSignal, isChatTurnDeadlineReason } from "./chat-tool-turn-deadline.js";
 import {
   chatToolTurnEnd,
@@ -2052,6 +2053,8 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     observeRound?.(response);
     this.chargeUsage(response);
     if (response.toolCalls.length === 0) {
+      // Check synthesis while the turn can still answer from its settled exchanges.
+      assertFinishedAssistantAnswer(response);
       const answer: NormalizedResponse = {
         ...response,
         usage: {

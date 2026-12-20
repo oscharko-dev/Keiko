@@ -6,6 +6,11 @@
 // content revision) and a plain-text footer with the source location and digests. Nothing is
 // scraped from free text, and a reference that is unknown or ambiguous is refused, never guessed.
 
+import {
+  JIRA_REQUIREMENT_LABEL_PREFIX,
+  JIRA_REQUIREMENT_TRACE_FOOTER_START,
+  JIRA_REQUIREMENT_TRACE_FOOTER_END,
+} from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { redact } from "@oscharko-dev/keiko-security";
 
@@ -19,13 +24,13 @@ import {
 
 export const REQUIREMENT_TRACE_MARKER_LABEL = "keiko-requirement";
 export const REQUIREMENT_DOCUMENT_LABEL_PREFIX = "keiko-doc-";
-export const REQUIREMENT_LABEL_PREFIX = "keiko-req-";
+export const REQUIREMENT_LABEL_PREFIX = JIRA_REQUIREMENT_LABEL_PREFIX;
 export const REQUIREMENT_REVISION_LABEL_PREFIX = "keiko-rev-";
 const CRITERION_LABEL_PREFIX = "keiko-ac-";
 /** The first lines of the footer; a later edit replaces the block from here to its end line. */
-export const REQUIREMENT_TRACE_FOOTER_START = "----\nKeiko traceability";
+export const REQUIREMENT_TRACE_FOOTER_START = JIRA_REQUIREMENT_TRACE_FOOTER_START;
 /** The footer's last line: text a person writes after it is never part of the generated block. */
-export const REQUIREMENT_TRACE_FOOTER_END = "End of Keiko traceability";
+export const REQUIREMENT_TRACE_FOOTER_END = JIRA_REQUIREMENT_TRACE_FOOTER_END;
 export const REQUIREMENT_REFERENCES_MAX = 8;
 
 export function shortRequirementDigest(digest: string): string {

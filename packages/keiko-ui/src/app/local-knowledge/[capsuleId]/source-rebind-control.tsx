@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type {
   KnowledgeCapsuleId,
   LocalKnowledgeSourceConfirmation,
@@ -23,6 +23,12 @@ interface SourceRebindControlProps {
   readonly capsuleId: KnowledgeCapsuleId;
   readonly source: SourceIndexStats;
   readonly onRebound: () => void;
+  /**
+   * Opened from a row's ⋯ menu: the form shows at once, without its own button, and closing it
+   * (Cancel or a saved root) hands back to the row.
+   */
+  readonly opened?: boolean;
+  readonly onClose?: () => void;
   readonly rebindImpl?: typeof rebindCapsuleSourceRoot;
 }
 
@@ -41,12 +47,20 @@ export function SourceRebindControl({
   capsuleId,
   source,
   onRebound,
+  opened,
+  onClose,
   rebindImpl = rebindCapsuleSourceRoot,
 }: SourceRebindControlProps): ReactNode {
   const t = useTranslate();
   const inputId = useId();
   const currentRoot = scopeRoot(source.scope);
-  const [editing, setEditing] = useState(false);
+  const [ownEditing, setOwnEditing] = useState(false);
+  const editing = opened ?? ownEditing;
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Opened from the row's menu: the path field takes focus once, so the keyboard lands in the form.
+  useEffect(() => {
+    if (opened === true) inputRef.current?.focus({ preventScroll: true });
+  }, [opened]);
   const [rootPath, setRootPath] = useState(currentRoot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,14 +94,15 @@ export function SourceRebindControl({
   function openEditor(): void {
     setRootPath(currentRoot);
     setError(null);
-    setEditing(true);
+    setOwnEditing(true);
   }
 
   function closeEditor(): void {
     if (busy) return;
-    setEditing(false);
+    setOwnEditing(false);
     setError(null);
     setBroad(null);
+    onClose?.();
   }
 
   // A broad target folder (a whole Desktop, a drive) asks once with its file count first; the
@@ -106,7 +121,8 @@ export function SourceRebindControl({
         setBroad(confirmation);
         return;
       }
-      setEditing(false);
+      setOwnEditing(false);
+      onClose?.();
       onRebound();
     } catch (cause) {
       setError(formatError(cause, t));
@@ -138,6 +154,7 @@ export function SourceRebindControl({
           <div className="lkd-connect-path-group">
             <input
               id={inputId}
+              ref={inputRef}
               type="text"
               className="dlg-input lkd-connect-input"
               value={rootPath}

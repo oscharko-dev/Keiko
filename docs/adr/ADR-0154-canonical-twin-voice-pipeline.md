@@ -81,7 +81,7 @@ deduplicated per chat so replayed finals and repeated callbacks cannot create a 
 
 The Realtime owner keeps only the short continuation buffer, then transfers a final turn exactly once
 through a synchronous handoff. The canonical Chat session captures the immutable chat/model/memory
-target and optimistic user projection during that handoff and owns the bounded FIFO from then on. Its
+target and optimistic user projection during that handoff and owns a bounded page queue from then on. Its
 queue survives Voice mode leave, media replacement, and active-chat changes; Realtime never polls or
 retries a turn after transfer. Navigation alone does not revoke the captured target. A subsequent
 source-change intent for that target cancels its actual in-flight request immediately, even when
@@ -230,7 +230,9 @@ and unmount flush an already provider-final continuation exactly once, then disc
 session buffers. Once that synchronous handoff completes, teardown cannot delete or rewrite the
 Chat-owned item. Provider-controlled identifiers, transcript deltas, continuation state, queue item
 count, queued bytes, and replay records are numerically bounded. Canonical queue items are immutable
-and processed FIFO. A reconciled `in-progress` turn is polled by the Chat owner only to a small finite
+and processed FIFO within each chat. A suspended turn holds only its own conversation. Retry resumes
+that chat, and Discard removes only its oldest pending turn and the corresponding provisional message.
+Later accepted turns keep their original identities and order. A reconciled `in-progress` turn is polled by the Chat owner only to a small finite
 ceiling with its same scope-bound identity; a cancellation with a persisted user row is terminal and
 bypasses that poll.
 

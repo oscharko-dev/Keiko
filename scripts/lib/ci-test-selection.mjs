@@ -1,0 +1,166 @@
+import { createHash } from "node:crypto";
+import { matchesGlob } from "node:path";
+import { isBrowserEngineRelevantChange } from "./browser-engine-relevant-change.mjs";
+import { isDocumentationOnlyChange } from "./documentation-only-change.mjs";
+import { compareStrings } from "./compare-strings.mjs";
+
+// The workspace graph comes from the immutable base checkout. Manifest and other
+// tooling changes cannot narrow the scope of the run that introduces them.
+const WORKSPACE = /^keiko-[a-z][a-z0-9-]*$/u;
+const SOURCE = /^packages\/(keiko-[a-z][a-z0-9-]*)\/src\/([\w./-]+\.(?:ts|tsx))$/u;
+
+// Reviewed presentation and pure value modules. A package name alone is insufficient:
+// the editor and UI also own security, persistence, updater and data boundaries.
+const SCOPABLE_SOURCES = new Map([
+  [
+    "keiko-editor",
+    new Set([
+      "components/EditorStatusBar.tsx",
+      "components/EditorStatusBar.test.tsx",
+      "components/status-bar.ts",
+      "components/status-bar.test.ts",
+      "layout.ts",
+      "layout.test.ts",
+      "languages.ts",
+      "languages.test.ts",
+      "monaco/language-inference.ts",
+      "monaco/language-inference.test.ts",
+      "position-adapters.ts",
+      "position-adapters.test.ts",
+      "range.ts",
+      "range.test.ts",
+    ]),
+  ],
+  [
+    "keiko-ui",
+    new Set([
+      "app/components/desktop/widgets/cards/EditorBreadcrumbBar.tsx",
+      "app/components/desktop/widgets/cards/EditorBreadcrumbBar.test.tsx",
+      "app/components/desktop/widgets/cards/EditorOutlinePanel.tsx",
+      "app/components/desktop/widgets/cards/EditorOutlinePanel.test.tsx",
+      "app/components/desktop/widgets/cards/editorOutlineModel.ts",
+      "app/components/desktop/widgets/cards/editorOutlineModel.test.ts",
+    ]),
+  ],
+]);
+
+export function workspaceGraph(workspaces) {
+  const names = new Map();
+  for (const [directory, manifest] of workspaces) {
+    if (
+      !WORKSPACE.test(directory) ||
+      typeof manifest.name !== "string" ||
+      names.has(manifest.name) ||
+      [...names.values()].includes(directory)
+    ) {
+      throw new Error("Unrecognized or duplicate workspace");
+    }
+    names.set(manifest.name, directory);
+  }
+  if (names.size === 0) throw new Error("No workspaces found");
+  return reverseDependencies(workspaces, names);
+}
+
+function reverseDependencies(workspaces, names) {
+  const consumers = new Map([...names.values()].map((directory) => [directory, new Set()]));
+  for (const [directory, { internalDeps }] of workspaces) {
+    for (const dependency of internalDeps) consumers.get(names.get(dependency))?.add(directory);
+  }
+  // The server's editor integration tests import the editor barrel. The architecture
+  // intentionally has no server-to-editor runtime package reference.
+  if (consumers.has("keiko-server")) consumers.get("keiko-editor")?.add("keiko-server");
+  return consumers;
+}
+
+/** Full Vitest coverage is independent of the platform classifiers in ADR-0178.
+ * Only leave those verdicts in place for known documentation or back-end source.
+ * Uncertain inputs and repository-wide controls still force every lane. */
+export function keepPlatformClassification(graph, paths) {
+  if (isDocumentationOnlyChange(paths)) return true;
+  if (isBrowserEngineRelevantChange(paths)) return false;
+  return paths.every(
+    (path) => isDocumentationOnlyChange([path]) || graph.has(SOURCE.exec(path)?.[1]),
+  );
+}
+
+/** The producer and every consumer use the same ordered package plan. */
+export function testPlanScope(packages) {
+  return packages === null
+    ? "full"
+    : createHash("sha256").update(JSON.stringify(packages)).digest("hex");
+}
+
+export function selectPackages(graph, paths) {
+  if (paths.length === 0) return null;
+  const selected = new Set();
+  for (const path of paths) {
+    const [, directory, source] = SOURCE.exec(path) ?? [];
+    if (!graph.has(directory) || !SCOPABLE_SOURCES.get(directory)?.has(source)) return null;
+    selected.add(directory);
+  }
+  // Iterating the set visits newly added consumers too, including when a graph has cycles.
+  for (const directory of selected) {
+    for (const consumer of graph.get(directory)) selected.add(consumer);
+  }
+  return [...selected].sort(compareStrings);
+}
+
+/** The empty environment value is the full plan, including on an older base. */
+export function coverageSelection(value = process.env.KEIKO_CI_TEST_PACKAGES ?? "") {
+  if (value === "") return null;
+  const packages = JSON.parse(value);
+  if (
+    !Array.isArray(packages) ||
+    packages.length === 0 ||
+    !packages.every((name) => typeof name === "string" && WORKSPACE.test(name)) ||
+    new Set(packages).size !== packages.length
+  ) {
+    throw new Error("Invalid CI coverage selection");
+  }
+  return packages;
+}
+
+export function selectLcovReports(paths, selection) {
+  if (selection === null) return paths;
+  const reports = ["coverage/packages/lcov.info"];
+  if (selection.includes("keiko-ui")) reports.push("packages/keiko-ui/coverage/lcov.info");
+  if (reports.some((path) => !paths.includes(path))) {
+    throw new Error("Declared LCOV reports do not cover the CI test selection");
+  }
+  return reports;
+}
+
+export const ROOT_TEST_GLOB = "tests/**/*.test.ts";
+export const SCRIPT_TEST_GLOB = "scripts/__tests__/**/*.test.mjs";
+export const UI_TEST_GLOBS = [
+  "packages/keiko-ui/src/app/**/*.test.ts",
+  "packages/keiko-ui/src/app/**/*.test.tsx",
+  "packages/keiko-ui/src/components/**/*.test.tsx",
+  "packages/keiko-ui/src/lib/**/*.test.ts",
+  "packages/keiko-ui/src/lib/**/*.test.tsx",
+  "packages/keiko-ui/__tests__/**/*.test.ts",
+];
+
+export function workspaceTestGlobs(selection) {
+  const directories = selection === null ? ["*"] : selection.filter((name) => name !== "keiko-ui");
+  const editor = selection === null || selection.includes("keiko-editor");
+  return [
+    ...directories.map((directory) => `packages/${directory}/src/**/*.test.ts`),
+    ...(editor ? ["packages/keiko-editor/src/**/*.test.tsx"] : []),
+  ];
+}
+
+export function skippedTestPaths(paths, selected) {
+  const selectedGlobs = [
+    ...workspaceTestGlobs(selected),
+    ...(selected.includes("keiko-ui") ? UI_TEST_GLOBS : []),
+  ];
+  const fullGlobs = [...workspaceTestGlobs(null), ...UI_TEST_GLOBS, SCRIPT_TEST_GLOB];
+  return paths
+    .filter(
+      (path) =>
+        fullGlobs.some((glob) => matchesGlob(path, glob)) &&
+        !selectedGlobs.some((glob) => matchesGlob(path, glob)),
+    )
+    .sort(compareStrings);
+}

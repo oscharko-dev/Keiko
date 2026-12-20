@@ -37,10 +37,12 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { observedChatToolMutationOutcome } from "../store/chatToolMutationState.js";
 import type {
+  ChatToolMutationRecord,
   ChatToolMutationStore,
   JiraChatToolMutationIntent,
 } from "../store/chatToolMutationTypes.js";
 import type { AtlassianHttpLifecycleOptions } from "./httpComposition.js";
+import { exactJiraMutationRecord } from "./jiraChatMutationOutcome.js";
 import { executeJiraChatMutation } from "./jiraChatMutation.js";
 import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./actionApprovalLimits.js";
 import { JIRA_CREATE_ALL_DURATION_MS_MAX } from "@oscharko-dev/keiko-connectors/jira-mutation-descriptors";
@@ -53,6 +55,7 @@ import {
   JIRA_LOCAL_REFUSAL_GUIDANCE,
   JIRA_REJECTED_GUIDANCE,
   jiraRefusalSource,
+  jiraMutationToolResult,
   JIRA_UNCERTAIN_GUIDANCE,
 } from "@oscharko-dev/keiko-connectors/jira-mutation-result";
 import { draftProblemData } from "./jiraChatDraftArguments.js";
@@ -142,6 +145,8 @@ const PROGRESS_EVERY = 100;
 export interface DraftItemResult {
   readonly ref: string;
   readonly state: JiraDraftItemState;
+  /** A proven settlement is displayable even when it cannot supply a dependency key. */
+  readonly recovery?: "identity" | "link-read" | "missing-links";
   readonly issueKey?: string;
   readonly detail?: CatalogJsonObject;
   /**
@@ -196,10 +201,14 @@ function failureDetail(data: CatalogJsonObject): CatalogJsonObject {
 function keyOf(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
-/**
- * A refusal that names an issue (an existing item still missing links) keeps its key: the issue
- * exists, so its dependents proceed and the model repairs it instead of creating it again.
- */
+/** Display the issue Jira identified, but use it for new work only after verifying its links.
+ * The same rule covers fresh reconciliation and settlement replay. */
+function linkRecovery(data: CatalogJsonObject): Pick<DraftItemResult, "recovery"> {
+  if (data.linksUnconfirmed === true) return { recovery: "link-read" };
+  return Array.isArray(data.linksMissing) && data.linksMissing.length > 0
+    ? { recovery: "missing-links" }
+    : {};
+}
 function failedItem(
   ref: string,
   result: ManagedMcpToolResult,
@@ -214,6 +223,7 @@ function failedItem(
     ref,
     state: "failed",
     ...(issueKey === undefined ? {} : { issueKey }),
+    ...linkRecovery(result.data),
     detail: failureDetail(result.data),
     ...(refusedBy === undefined ? {} : { refusedBy }),
   };
@@ -241,6 +251,7 @@ function settledItem(
     ref,
     state: "uncertain",
     ...(partialKey === undefined ? {} : { issueKey: partialKey }),
+    ...linkRecovery(result.data),
     detail: failureDetail(result.data),
   };
 }
@@ -315,17 +326,72 @@ async function runTracedItem(
   const settled = settledItem(item.ref, result, attempt);
   const outcome = result.data.outcome;
   if (result.data.replayed !== true) return settled;
-  // A replay never runs the executor: a created item and a reconciled one (settled without any
-  // write) both come back from their journal without the key their dependents need.
+  // A replay never runs the executor. Only the journal's verified issue can supply a key.
   if (outcome === "succeeded") return recoveredKey(input, item, keys, settled, "created");
   return outcome === "not-dispatched"
     ? recoveredKey(input, item, keys, settled, "existing")
     : settled;
 }
 
+function isUncertainOutcome(outcome: JiraMutationOutcome | undefined): boolean {
+  return outcome === "unknown" || outcome === "succeeded-unconfirmed";
+}
+
+function historicalItem(ref: string, state: "created" | "existing"): DraftItemResult {
+  return { ref, state, recovery: "identity", detail: { replayed: true } };
+}
+
+function draftRecord(
+  journal: ChatToolMutationStore | undefined,
+  child: JiraChatToolMutationIntent,
+): ChatToolMutationRecord | undefined {
+  if (!journal) return undefined;
+  const direct = journal.find(child.invocationId);
+  return direct === undefined
+    ? journal.findJiraDraftRecord?.(child)
+    : exactJiraMutationRecord(direct, child);
+}
+
+/** A past write is a fact even when its parent cannot be verified now. Never dispatch
+ * from this projection. A no-write result alone cannot establish that the issue existed. */
+function priorSettlement(
+  input: JiraChatDraftExecution,
+  ref: string,
+  record = draftRecord(input.journal, jiraDraftChildIntent(input.intent, ref)),
+): DraftItemResult | undefined {
+  if (!record) return undefined;
+  const outcome = observedChatToolMutationOutcome(record);
+  if (isUncertainOutcome(outcome)) return { ref, state: "uncertain", detail: { replayed: true } };
+  if (outcome === "rejected") return { ref, state: "failed", detail: { replayed: true } };
+  if (outcome === "succeeded") return historicalItem(ref, "created");
+  if (outcome === "not-dispatched" && input.journal?.jiraDraftIssueReceipt?.(record.invocationId))
+    return historicalItem(ref, "existing");
+  return undefined;
+}
+
+function recoveredItem(prior: DraftItemResult, found: JiraMutationAttempt): DraftItemResult {
+  const issueKey = keyOf(found.receipt?.issueKey);
+  if (!issueKey) return prior;
+  if (found.ok) return { ref: prior.ref, state: prior.state, issueKey };
+  if (!found.links) return prior;
+  const projection = jiraMutationToolResult(
+    "not-dispatched",
+    found.reason,
+    {},
+    true,
+    found.detail,
+    found.links,
+  );
+  return {
+    ...prior,
+    issueKey,
+    ...linkRecovery(projection.data),
+    detail: failureDetail(projection.data),
+  };
+}
+
 /**
- * A replayed item keeps its journal outcome; its key comes back from a read-only lookup by its
- * draft identity, so no mutation is ever resent.
+ * Older settlements without a receipt cannot identify a sibling. Keep dependents paused.
  */
 async function recoveredKey(
   input: JiraChatDraftExecution,
@@ -334,19 +400,30 @@ async function recoveredKey(
   settled: DraftItemResult,
   state: "created" | "existing",
 ): Promise<DraftItemResult> {
-  const http = input.httpPortFactory({
-    beforeDispatch: (request) => request.method === "GET" && input.beforeEffect(),
-  });
+  let verified: DraftItemResult | undefined;
+  const fallback: DraftItemResult =
+    state === "created" ? { ref: item.ref, state: "uncertain" } : settled;
   try {
-    const found = await findJiraDraftItem(item, keys, input.context, {
-      ...input.connection,
-      http,
+    const record = draftRecord(input.journal, jiraDraftChildIntent(input.intent, item.ref));
+    if (!record) return fallback;
+    const prior = priorSettlement(input, item.ref, record);
+    if (prior?.state !== state) return fallback;
+    verified = prior;
+    const receipt = input.journal?.jiraDraftIssueReceipt?.(record.invocationId);
+    if (!receipt) return prior;
+    const http = input.httpPortFactory({
+      beforeDispatch: (request) => request.method === "GET" && input.beforeEffect(),
     });
-    const issueKey = found.ok ? keyOf(found.receipt.issueKey) : undefined;
-    if (issueKey === undefined) return settled;
-    return { ref: item.ref, state, issueKey };
+    const found = await findJiraDraftItem(
+      item,
+      keys,
+      input.context,
+      { ...input.connection, http },
+      receipt,
+    );
+    return recoveredItem(prior, found);
   } catch (error) {
-    // Without its key a created item stays created; only its dependents are skipped.
+    // The verified historical status survives a later read failure, without supplying a key.
     emitServerDiagnostic(
       undefined,
       serverDiagnosticFromError({
@@ -357,7 +434,7 @@ async function recoveredKey(
         redact: () => "server-operation-failed",
       }),
     );
-    return settled;
+    return verified ?? fallback;
   }
 }
 
@@ -436,12 +513,17 @@ function skippedItem(item: JiraDraftItem, keys: ReadonlyMap<string, string>): Dr
     ...(blockedBy.length === 0 ? {} : { detail: { blockedBy } }),
   };
 }
-function blockedItem(
+function unfinishedItem(
+  input: JiraChatDraftExecution,
   item: JiraDraftItem,
   state: JiraDraftItemState,
-  keys: ReadonlyMap<string, string>,
+  keys?: ReadonlyMap<string, string>,
 ): DraftItemResult {
-  return state === "skipped" ? skippedItem(item, keys) : { ref: item.ref, state };
+  if (state !== "excluded") {
+    const prior = priorSettlement(input, item.ref);
+    if (prior) return prior;
+  }
+  return state === "skipped" && keys ? skippedItem(item, keys) : { ref: item.ref, state };
 }
 
 interface DraftAcknowledgement {
@@ -458,13 +540,11 @@ function retainDraftProgress(
     () =>
       draftResult(input.connection.baseUrl, [
         ...results,
-        ...draft.items
-          .slice(results.length)
-          .map((item, index): DraftItemResult =>
-            index === 0 && current.acknowledgement !== undefined
-              ? current.acknowledgement
-              : { ref: item.ref, state: excluded.has(item.ref) ? "excluded" : "pending" },
-          ),
+        ...draft.items.slice(results.length).map((item, index): DraftItemResult => {
+          if (index === 0 && current.acknowledgement !== undefined) return current.acknowledgement;
+          const state = excluded.has(item.ref) ? "excluded" : "pending";
+          return unfinishedItem(input, item, state);
+        }),
       ]).data,
   );
 }
@@ -534,7 +614,9 @@ function advanceDraftRun(
         return true;
       });
     }
-    retainDraftItem(state, blockedItem(item, blocked, run.keys), false);
+    // A settled intermediate row can still be waiting for its own dependency.
+    if (blocked === "pending") run.pending.add(item.ref);
+    retainDraftItem(state, unfinishedItem(input, item, blocked, run.keys), false);
     next = items.next();
   }
   return false;
@@ -593,9 +675,13 @@ function withAcknowledgedKey(
     : settled;
 }
 function noteSettled(run: RunState, settled: DraftItemResult, now: () => number): void {
-  if (settled.state === "pending") run.pending.add(settled.ref);
+  if (settled.state === "uncertain") {
+    run.halted = true;
+    return;
+  }
+  if (settled.recovery === "link-read") run.pending.add(settled.ref);
+  if (settled.recovery) return;
   if (settled.issueKey !== undefined) run.keys.set(settled.ref, settled.issueKey);
-  if (settled.state === "uncertain") run.halted = true;
   if (settled.state === "created") run.firstWriteAt ??= now();
 }
 
@@ -713,9 +799,21 @@ function explainedDraftGuidance(
   if (jira) return created ? JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE : JIRA_REJECTED_GUIDANCE;
   return created ? JIRA_DRAFT_PARTLY_LOCAL_REFUSAL_GUIDANCE : JIRA_LOCAL_REFUSAL_GUIDANCE;
 }
+function recoveryGuidance(items: readonly DraftItemResult[]): string | undefined {
+  if (items.some((item) => item.recovery === "link-read"))
+    return "Jira could not confirm the links on an existing issue. Retry the read when Jira is available. Verify the links and approve only the remaining work. Do not recreate settled items.";
+  if (items.some((item) => item.recovery === "missing-links"))
+    return "Jira confirmed missing links on an existing issue. Verify and repair those links before continuing. Do not recreate settled items.";
+  if (items.some((item) => item.recovery === "identity"))
+    return "Verify the previously settled issues in Jira, including their keys, descriptions, parents and links. Request a new approval only for the remaining work with verified parent keys. Do not recreate settled items.";
+  return undefined;
+}
+
 /** An uncertain item outranks a refused one: the model must stop and tell the user first. */
 export function jiraDraftGuidance(items: readonly DraftItemResult[]): string | undefined {
   if (items.some((item) => item.state === "uncertain")) return JIRA_UNCERTAIN_GUIDANCE;
+  const recovery = recoveryGuidance(items);
+  if (recovery !== undefined) return recovery;
   const failed = items.filter((item) => item.state === "failed");
   const explained = failed.filter((item) => item.detail?.fieldErrors ?? item.detail?.messages);
   if (explained.length > 0) return explainedDraftGuidance(items, explained);
@@ -755,6 +853,7 @@ function withinBudget<T>(entries: readonly T[], budget: number, ceiling: number)
   return kept;
 }
 function needsRow(item: DraftItemResult): boolean {
+  if (item.recovery) return true;
   if (item.state === "created" || item.state === "existing") return item.issueKey === undefined;
   return item.state !== "excluded";
 }
@@ -814,7 +913,7 @@ export function draftResult(
   // The outcome says whether Jira changed; the call succeeds when every item is settled — created,
   // already existing or deselected — so a rerun that finds everything in place writes nothing and
   // is still no error. An item that did not land (failed, uncertain, skipped, pending) makes it one.
-  const complete = items.every((item) => SETTLED_STATES.has(item.state));
+  const complete = items.every((item) => !item.recovery && SETTLED_STATES.has(item.state));
   const projected = projectRows(baseUrl, items);
   const compact = projected.compact ? compactData(baseUrl, items, projected) : {};
   const guidance =
@@ -1040,7 +1139,8 @@ export function observedJiraDraftOutcome(
   const draft = parseJiraDraft(args);
   if (draft === undefined || journal === undefined) return undefined;
   const records = draft.items
-    .map((item) => journal.find(jiraDraftChildIntent(intent, item.ref).invocationId))
+    .map((item) => jiraDraftChildIntent(intent, item.ref))
+    .map((child) => draftRecord(journal, child))
     .filter((record) => record !== undefined);
   if (records.length === 0) return undefined;
   return jiraDraftOutcome(records.map((record) => observedChatToolMutationOutcome(record)));

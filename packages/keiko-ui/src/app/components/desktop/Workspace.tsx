@@ -98,6 +98,13 @@ const WorkspaceShader = dynamic(
   },
 );
 
+// "Use in chat" from the Knowledge Pods window is only reachable once that lazy window is open, so
+// its bridge loads beside the shell instead of growing the first-load bundle.
+const KnowledgeUseInChatBridge = dynamic(
+  () => import("./useKnowledgeUseInChat").then((mod) => mod.KnowledgeUseInChatBridge),
+  { ssr: false, loading: () => null },
+);
+
 // The empty-state scene is only needed while the workspace has no windows, so its code stays out of
 // the initial desktop bundle; the stable `.ws-empty` container remains mounted while it loads.
 const WorkspaceEmptyScene = dynamic(
@@ -109,6 +116,8 @@ interface WorkspaceProps {
   readonly ws: UseWorkspaceResult;
   readonly wsRef: RefObject<HTMLDivElement | null>;
   readonly onNewChat: () => void;
+  /** Opens a new chat window for "Use in chat" and returns its id, or null when refused. */
+  readonly onOpenChatForKnowledge?: () => string | null;
   readonly children?: ReactNode;
 }
 
@@ -930,7 +939,13 @@ function WorkspaceScene({
   );
 }
 
-export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): ReactNode {
+export function Workspace({
+  ws,
+  wsRef,
+  onNewChat,
+  onOpenChatForKnowledge,
+  children,
+}: WorkspaceProps): ReactNode {
   const t = useTranslate();
   const { wins, view, snapPrev, conns, connecting, selection, api, layoutLocked } = ws;
   // GEN-PERF-WORKSPACE-003 — the four drop-handler add*Node callbacks read the live
@@ -1191,7 +1206,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
       clientX: number,
       clientY: number,
       rect: DOMRect,
-    ): void => {
+    ): string | null => {
       const id = api.add("connector", {
         presentation: "node",
         selectedKind: payload.kind,
@@ -1199,7 +1214,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
         ...(payload.label !== undefined ? { selectedLabel: payload.label } : {}),
         ...(payload.lifecycleState !== undefined ? { selectedState: payload.lifecycleState } : {}),
       });
-      if (id === null) return;
+      if (id === null) return null;
       api.update(id, {
         ...workspaceDropPointToWindowOrigin({
           clientX,
@@ -1209,8 +1224,24 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
         }),
         ...KNOWLEDGE_CONNECTOR_NODE_SIZE,
       });
+      return id;
     },
     [api],
+  );
+
+  // "Use in chat" places the pod in the left part of the visible canvas, beside the new chat.
+  const placeKnowledgeNode = useCallback(
+    (payload: LocalKnowledgeConnectorDragPayload): string | null => {
+      const rect = wsRef.current?.getBoundingClientRect();
+      if (rect === undefined) return null;
+      return addKnowledgeConnectorNode(
+        payload,
+        Math.round(rect.left + rect.width / 4),
+        Math.round(rect.top + rect.height / 2),
+        rect,
+      );
+    },
+    [addKnowledgeConnectorNode, wsRef],
   );
 
   const addFigmaViewNode = useCallback(
@@ -1513,6 +1544,12 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
         onDrop={onDrop}
       >
         <WorkspaceMarqueeOverlay marquee={marquee} />
+        <KnowledgeUseInChatBridge
+          wins={wins}
+          connect={api.connect}
+          openChat={onOpenChatForKnowledge}
+          placeNode={placeKnowledgeNode}
+        />
         <ConnectAnnouncer
           wins={visibleWins}
           connecting={connecting}

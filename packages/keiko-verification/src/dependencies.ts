@@ -55,7 +55,10 @@ import {
 import { outputExcerpt } from "./excerpt.js";
 import { hostShellRefusal } from "./hostShellDependencies.js";
 import {
+  proxiedPlainForwarder,
+  proxiedUpstreamConnector,
   registryEgressEnv,
+  type DependencyRegistry,
   startRegistryEgressProxy,
   type RegistryEgressCounts,
   type RegistryEgressProxy,
@@ -77,9 +80,14 @@ export const DEPENDENCY_INSTALL_COMMAND_RULES: readonly CommandRule[] = Object.f
   },
 ]);
 
+// Every governed install passes `--no-save` (#4522, #4878): npm then writes neither package.json nor
+// a lockfile (a project without one does not gain one), so the person's own files stay as they are
+// and only the tree under `node_modules` changes. That holds for every consumer, because the
+// governed steps install into the person's folder too (Seatbelt on macOS, a container or bubblewrap elsewhere).
 export const DEPENDENCY_INSTALL_ARGS: readonly string[] = Object.freeze([
   "install",
   "--ignore-scripts",
+  "--no-save",
   "--no-audit",
   "--no-fund",
   "--no-progress",
@@ -87,12 +95,32 @@ export const DEPENDENCY_INSTALL_ARGS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * npm's default registry: the one origin a lockfile entry may be fetched from. The child's HOME is
- * ephemeral and a project `.npmrc` admits only script-restricting flags, so no repository-controlled configuration
- * can name another.
+ * npm's default registry: the one origin a lockfile entry may be fetched from when the person has
+ * not configured another. The child's HOME is ephemeral and a project `.npmrc` admits only
+ * script-restricting flags, so no repository-controlled configuration can name another.
  */
 export const DEPENDENCY_APPROVED_REGISTRY = "https://registry.npmjs.org/";
-const APPROVED_REGISTRY_HOST = new URL(DEPENDENCY_APPROVED_REGISTRY).host;
+
+/**
+ * How the install's registry was decided: a usable registry, or `unusable` when the person's
+ * configuration names one the install cannot use (an unresolved placeholder, an unreadable
+ * configuration file, or a refused credential). An unusable configured registry refuses the install;
+ * it is never replaced by the public registry, which a network behind an artifact gateway does not
+ * reach.
+ */
+export type DependencyRegistryResolution = DependencyRegistry | "unusable";
+export type { DependencyRegistry };
+
+const PUBLIC_DEPENDENCY_REGISTRY: DependencyRegistry = { url: DEPENDENCY_APPROVED_REGISTRY };
+const PUBLIC_REGISTRY_ORIGIN = new URL(DEPENDENCY_APPROVED_REGISTRY).origin;
+
+function registryOrigin(registry: DependencyRegistryResolution | undefined): string {
+  return new URL(registryOf(registry).url).origin;
+}
+
+function registryOf(registry: DependencyRegistryResolution | undefined): DependencyRegistry {
+  return registry === undefined || registry === "unusable" ? PUBLIC_DEPENDENCY_REGISTRY : registry;
+}
 
 // package.json is small; the cap only stops a pathological file from being parsed.
 const MANIFEST_MAX_BYTES = 1_048_576;
@@ -212,6 +240,8 @@ export interface DependencyBootstrapDeps {
   readonly securityLogSink?: SecurityLogSink | undefined;
   // Starts the registry egress proxy the install runs behind; tests inject their own.
   readonly startEgressProxy?: (() => Promise<RegistryEgressProxy>) | undefined;
+  /** The registry the install reads from; npm's public registry when absent (#4877). */
+  readonly registry?: DependencyRegistryResolution | undefined;
   readonly onFailure?:
     | ((failure: {
         readonly stage: "proxy-start" | "post-proxy" | "command" | "inspection" | "target-probe";
@@ -341,14 +371,17 @@ function isContainedPath(value: unknown): boolean {
   return typeof value === "string" && isRootRelativeFileIdentifier(value);
 }
 
-function isApprovedRegistryUrl(value: unknown): boolean {
+function isApprovedRegistryUrl(value: unknown, approvedOrigin: string): boolean {
   if (typeof value !== "string" || !URL.canParse(value)) return false;
   const url = new URL(value);
   return (
-    url.protocol === "https:" &&
-    url.host === APPROVED_REGISTRY_HOST &&
     url.username === "" &&
-    url.password === ""
+    url.password === "" &&
+    // A lockfile written against npm's public registry stays installable behind a gateway: npm's
+    // default `replace-registry-host` moves such a URL onto the configured registry, and the egress
+    // proxy still reaches only that registry's origin, so nothing reaches the public one. The
+    // configured registry's own origin carries its own scheme (an internal `http` gateway).
+    (url.origin === approvedOrigin || url.origin === PUBLIC_REGISTRY_ORIGIN)
   );
 }
 
@@ -358,28 +391,35 @@ function isIntegrity(value: unknown): boolean {
 
 // An installed package is a link into the workspace, bundled inside its parent's verified tarball,
 // or fetched from the approved registry against its integrity hash.
-function installedEntryApproved(entry: Readonly<Record<string, unknown>>): boolean {
+function installedEntryApproved(
+  entry: Readonly<Record<string, unknown>>,
+  approvedOrigin: string,
+): boolean {
   if (entry.link === true) return isContainedPath(entry.resolved);
   if (entry.inBundle === true) return true;
   return (
     isIntegrity(entry.integrity) &&
-    (entry.resolved === undefined || isApprovedRegistryUrl(entry.resolved))
+    (entry.resolved === undefined || isApprovedRegistryUrl(entry.resolved, approvedOrigin))
   );
 }
 
 // A location is the workspace root (""), a folder inside it (a workspace member, which has no source
 // of its own), or an install location under node_modules; none may leave the workspace.
-function lockfileEntryApproved(location: string, entry: unknown): boolean {
+function lockfileEntryApproved(location: string, entry: unknown, approvedOrigin: string): boolean {
   if (!isPlainObject(entry)) return false;
   if (location !== "" && !isContainedPath(location)) return false;
   return INSTALL_LOCATION.test(location)
-    ? installedEntryApproved(entry)
+    ? installedEntryApproved(entry, approvedOrigin)
     : entry.resolved === undefined;
 }
 
 // Undefined when the file is absent. Versions 2 and 3 carry the `packages` map npm 7+ installs
 // from; version 1 would make npm re-resolve every package, so it is refused as unreadable.
-function lockfileVerdict(path: string, fs: WorkspaceFs): LockfileVerdict | undefined {
+function lockfileVerdict(
+  path: string,
+  fs: WorkspaceFs,
+  approvedOrigin: string,
+): LockfileVerdict | undefined {
   if (statOrUndefined(fs, path) === undefined) return undefined;
   const lockfile = parsedJsonObject(path, fs, LOCKFILE_MAX_BYTES);
   if (lockfile === undefined || !LOCKFILE_VERSIONS.has(lockfile.lockfileVersion)) {
@@ -388,7 +428,7 @@ function lockfileVerdict(path: string, fs: WorkspaceFs): LockfileVerdict | undef
   const packages = lockfile.packages;
   if (!isPlainObject(packages)) return "lockfile-unreadable";
   return Object.entries(packages).every(([location, entry]) =>
-    lockfileEntryApproved(location, entry),
+    lockfileEntryApproved(location, entry, approvedOrigin),
   )
     ? "approved"
     : "unapproved-source";
@@ -416,6 +456,7 @@ function sourceRefusal(
   root: string,
   manifest: Readonly<Record<string, unknown>>,
   fs: WorkspaceFs,
+  approvedOrigin: string,
 ): DependencyBootstrapRefusal | undefined {
   if (!manifestSourcesApproved(manifest)) return "unapproved-source";
   const workspaces = manifest.workspaces;
@@ -424,7 +465,7 @@ function sourceRefusal(
     : undefined;
   if (memberRefusal !== undefined) return memberRefusal;
   for (const name of SOURCE_LOCKFILES) {
-    const verdict = lockfileVerdict(join(root, name), fs);
+    const verdict = lockfileVerdict(join(root, name), fs, approvedOrigin);
     if (verdict !== undefined && verdict !== "approved") return verdict;
   }
   return undefined;
@@ -435,8 +476,10 @@ function sourceRefusal(
 function installedTreeRefusal(
   root: string,
   fs: WorkspaceFs,
+  approvedOrigin: string,
 ): Exclude<LockfileVerdict, "approved"> | undefined {
-  const verdict = lockfileVerdict(join(root, INSTALLED_TREE_MARKER), fs) ?? "lockfile-unreadable";
+  const verdict =
+    lockfileVerdict(join(root, INSTALLED_TREE_MARKER), fs, approvedOrigin) ?? "lockfile-unreadable";
   return verdict === "approved" ? undefined : verdict;
 }
 
@@ -543,22 +586,10 @@ function effectiveTargetIdentity(target: DependencyInstallTarget | undefined): s
   );
 }
 
-// An install for the run's own shell (#4522) also passes `--no-save`: npm then writes neither
-// package.json nor a lockfile (a project without one does not gain one), so the person's own files
-// stay as they are and only the tree under `node_modules` changes.
-export const DEPENDENCY_HOST_SHELL_ARGS: readonly string[] = Object.freeze([
-  ...DEPENDENCY_INSTALL_ARGS,
-  "--no-save",
-]);
-
-function dependencyInstallArgs(
-  target: DependencyInstallTarget | undefined,
-  consumer: VerificationDependencyConsumer | undefined,
-): readonly string[] {
-  const base = consumer === "host-shell" ? DEPENDENCY_HOST_SHELL_ARGS : DEPENDENCY_INSTALL_ARGS;
-  if (target === undefined) return base;
+function dependencyInstallArgs(target: DependencyInstallTarget | undefined): readonly string[] {
+  if (target === undefined) return DEPENDENCY_INSTALL_ARGS;
   return [
-    ...base,
+    ...DEPENDENCY_INSTALL_ARGS,
     `--os=${target.os}`,
     `--cpu=${target.cpu}`,
     ...(target.libc === "none" ? [] : [`--libc=${target.libc}`]),
@@ -770,6 +801,7 @@ export function planDependencyBootstrap(
   onFailure?: DependencyBootstrapDeps["onFailure"],
   dependencyInstallTarget?: DependencyInstallTarget,
   consumer?: VerificationDependencyConsumer,
+  registry?: DependencyRegistryResolution,
 ): DependencyBootstrapPlan {
   const root = workspace.root;
   if (consumer === "host-shell") {
@@ -783,7 +815,10 @@ export function planDependencyBootstrap(
     return { kind: "refused", reason: "manifest-unreadable", lockfile };
   }
   if (declaredDependencyCount(manifest) === 0) return { kind: "none" };
-  const refusal = planRefusal(root, manifest, fs, onFailure, consumer);
+  const refusal =
+    registry === "unusable"
+      ? "registry-unusable"
+      : planRefusal(root, manifest, fs, onFailure, consumer, registryOrigin(registry));
   if (refusal !== undefined) return { kind: "refused", reason: refusal, lockfile };
   return currentOrInstall(root, fs, lockfile, onFailure, dependencyInstallTarget);
 }
@@ -796,10 +831,11 @@ function planRefusal(
   fs: WorkspaceFs,
   onFailure: DependencyBootstrapDeps["onFailure"],
   consumer: VerificationDependencyConsumer | undefined,
+  approvedOrigin: string,
 ): DependencyBootstrapRefusal | undefined {
   if (!projectNpmConfigApproved(root, fs, onFailure)) return "project-npm-config";
   return (
-    sourceRefusal(root, manifest, fs) ??
+    sourceRefusal(root, manifest, fs, approvedOrigin) ??
     (consumer === "host-shell" ? hostShellPlanRefusal(root, manifest, fs, onFailure) : undefined)
   );
 }
@@ -978,6 +1014,8 @@ const REFUSAL_DETAIL: Readonly<Record<DependencyBootstrapRefusal, string>> = {
     "lockfile unreadable or older than version 2; dependency installation refused",
   "unapproved-source":
     "a dependency source is not the approved HTTPS registry; dependency installation refused",
+  "registry-unusable":
+    "the npm registry configured for this computer cannot be used by the governed install (its configuration, URL or credential was refused); dependency installation refused",
   "workspaces-unresolved":
     "a workspaces pattern cannot be resolved to its members; dependency installation refused",
   "install-scripts-required":
@@ -1017,7 +1055,7 @@ function checkedInstall(
   deps: DependencyBootstrapDeps,
 ): DependencyBootstrapOutcome {
   if (outcome.summary.state !== "installed") return outcome;
-  const refusal = installedTreeRefusal(deps.workspace.root, deps.fs);
+  const refusal = installedTreeRefusal(deps.workspace.root, deps.fs, registryOrigin(deps.registry));
   if (refusal === undefined) return outcome;
   return {
     summary: {
@@ -1060,7 +1098,7 @@ function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): R
       // Host network, reached only through the registry egress proxy (registryEgress.ts).
       pinnedEnv: {
         ...DEFAULT_SANDBOX_POLICY.pinnedEnv,
-        ...registryEgressEnv(egressUserconfig, DEPENDENCY_APPROVED_REGISTRY),
+        ...registryEgressEnv(egressUserconfig, registryOf(deps.registry).url),
       },
     },
     commandRules: DEPENDENCY_INSTALL_COMMAND_RULES,
@@ -1156,7 +1194,10 @@ async function executeDependencyBootstrap(
   markInstallPending(deps.workspace.root);
   let proxy: RegistryEgressProxy;
   try {
-    proxy = await (deps.startEgressProxy ?? startApprovedRegistryProxy)();
+    proxy = await (
+      deps.startEgressProxy ??
+      ((): Promise<RegistryEgressProxy> => startApprovedRegistryProxy(deps))
+    )();
   } catch (error) {
     // No proxy, no install: npm never runs with an unconfined network.
     reportDependencyBootstrapFailure(deps, "proxy-start", error);
@@ -1194,8 +1235,17 @@ async function executeDependencyBootstrap(
   }
 }
 
-function startApprovedRegistryProxy(): Promise<RegistryEgressProxy> {
-  return startRegistryEgressProxy({ registry: DEPENDENCY_APPROVED_REGISTRY });
+function startApprovedRegistryProxy(deps: DependencyBootstrapDeps): Promise<RegistryEgressProxy> {
+  const registry = registryOf(deps.registry);
+  return startRegistryEgressProxy({
+    registry: registry.url,
+    ...(registry.upstreamProxy === undefined
+      ? {}
+      : {
+          connectUpstream: proxiedUpstreamConnector(registry.upstreamProxy),
+          forwardUpstream: proxiedPlainForwarder(registry.upstreamProxy),
+        }),
+  });
 }
 
 // The install's egress on its record. Any refused destination refuses the bootstrap, whether npm
@@ -1239,7 +1289,11 @@ async function installWithProxyCredential(
   proxy: RegistryEgressProxy,
   startedAt: number,
 ): Promise<DependencyBootstrapOutcome> {
+  const registry = registryOf(deps.registry);
   const userconfig = writeRegistryEgressUserconfig(deps.workspace.root, proxy, {
+    ...(registry.credential === undefined
+      ? {}
+      : { registryAuth: { registry: registry.url, credential: registry.credential } }),
     platform: deps.platform,
     securityLogSink: deps.securityLogSink,
   });
@@ -1276,7 +1330,7 @@ async function installBehindProxy(
     const result = await runCommand(
       {
         command: "npm",
-        args: dependencyInstallArgs(deps.dependencyInstallTarget, deps.consumer),
+        args: dependencyInstallArgs(deps.dependencyInstallTarget),
         cwd: undefined,
         timeoutMs: DEPENDENCY_INSTALL_LIMITS.wallTimeMs,
         signal: deps.signal ?? new AbortController().signal,
@@ -1358,6 +1412,7 @@ function admittedBootstrapPlan(
     deps.onFailure,
     deps.dependencyInstallTarget,
     deps.consumer,
+    deps.registry,
   );
 }
 

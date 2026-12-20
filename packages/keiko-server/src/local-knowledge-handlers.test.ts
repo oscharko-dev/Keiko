@@ -968,6 +968,16 @@ describe("local-knowledge handlers", () => {
       ).toBe("folder");
     });
 
+    it("answers a path the lookup cannot read as invalid input, never as a server error", async () => {
+      const { tmp, docsRoot } = seeded();
+      // lstat throws for this path although `throwIfNoEntry` is off, as it does for EACCES.
+      const unreadable = `${join(docsRoot, "alpha.md")}\u0000`;
+      expect(
+        typedFileAsFilesScope({ kind: "folder", rootPath: unreadable, recursive: true }).kind,
+      ).toBe("folder");
+      expect((await connectTyped(tmp, unreadable)).status).toBe(400);
+    });
+
     it("is the same source as the native single-file pick, so it is not added twice", async () => {
       const { tmp, docsRoot } = seeded();
       expect((await connectTyped(tmp, join(docsRoot, "alpha.md"))).status).toBe(201);

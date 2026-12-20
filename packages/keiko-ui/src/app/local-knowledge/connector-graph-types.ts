@@ -11,7 +11,9 @@ import type {
   createCapsule,
   startIndexing,
   cancelIndexing,
+  resumeCapsuleLargeDocuments,
   disconnectCapsule,
+  deleteCapsule,
   deleteCapsuleSet,
   CapsuleListEntry,
   CapsuleSetListEntry,
@@ -25,7 +27,7 @@ export type LoadStatus = "loading" | "ready" | "error";
 
 // Which row action is in flight — lets the row button show "Indexing…" /
 // "Cancelling…" / "Disconnecting…" like the detail page (uiux-fix F048, C233).
-export type RowActionKind = "index" | "cancel" | "disconnect";
+export type RowActionKind = "index" | "cancel" | "disconnect" | "delete";
 
 export interface ConnectorGraphProps {
   readonly fetchCapsulesImpl?: typeof fetchCapsules;
@@ -33,10 +35,14 @@ export interface ConnectorGraphProps {
   readonly createCapsuleImpl?: typeof createCapsule;
   readonly startIndexingImpl?: typeof startIndexing;
   readonly cancelIndexingImpl?: typeof cancelIndexing;
+  readonly resumeCapsuleImpl?: typeof resumeCapsuleLargeDocuments;
   readonly disconnectCapsuleImpl?: typeof disconnectCapsule;
+  readonly deleteCapsuleImpl?: typeof deleteCapsule;
   readonly deleteCapsuleSetImpl?: typeof deleteCapsuleSet;
   readonly showBackToWorkspace?: boolean;
   readonly onOpenCapsule?: (id: KnowledgeCapsuleId) => void;
+  /** Opens Settings › Models from a pod page's "activate a search model" hint. */
+  readonly onOpenModelSettings?: () => void;
 }
 
 export interface ConnectorGraphState {
@@ -54,7 +60,10 @@ export interface ConnectorGraphState {
   readonly clearActionError: () => void;
   readonly handleStartIndexing: (id: KnowledgeCapsuleId) => void;
   readonly handleCancelIndexing: (id: KnowledgeCapsuleId) => void;
+  /** Continue: a run Keiko stopped by being closed, by its resume id; a paused pod, anew. */
+  readonly handleContinue: (id: KnowledgeCapsuleId, resumeJobId: string | undefined) => void;
   readonly handleDisconnect: (id: KnowledgeCapsuleId) => void;
+  readonly handleDeleteCapsule: (id: KnowledgeCapsuleId) => void;
   readonly handleOpenHealth: (id: KnowledgeCapsuleId) => void;
   readonly handleCreateCapsule: (name: string) => Promise<KnowledgeCapsuleId>;
   readonly capsuleSetActionBusy: CapsuleSetId | null;

@@ -127,6 +127,8 @@ export interface RetrievalDiagnostics {
   // How many keyword candidates contain only part of the question's term groups, so fusion weighs
   // them by that share (#4798). A count only — never which terms matched.
   readonly lexicalPartialCoverageCount: number;
+  // How many dense-lane leaders fusion lifted back to their floor position (#4882). A count only.
+  readonly denseLeaderLiftCount: number;
   readonly denseIndex: "available" | "guided" | "ann" | "missing" | "skipped-too-large";
   readonly lexicalIndex: "available" | "missing" | "query-error";
   readonly vectorIndex: RetrievalVectorIndexDiagnostics;

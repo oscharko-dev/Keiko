@@ -42,7 +42,7 @@
         color: var(--accent-text);
       }
       .vt-dont .vt-tag {
-        color: var(--danger);
+        color: var(--fg-muted);
       }
       .vt-row {
         padding: 11px 0;
@@ -63,7 +63,7 @@
       .vt-dont .vt-ex {
         color: var(--fg-muted);
         text-decoration: line-through;
-        text-decoration-color: color-mix(in oklch, var(--danger) 60%, transparent);
+        text-decoration-color: color-mix(in oklch, var(--fg-muted) 60%, transparent);
       }
     </style>
   </head>
@@ -136,7 +136,7 @@
           <div class="card vt-col vt-do">
             <div class="vt-tag"><span class="ico" data-licon="check" data-size="15"></span>Do</div>
             <div class="vt-row">
-              <div class="vt-ex">New window</div>
+              <div class="vt-ex">New chat</div>
               <div class="vt-why">Verb + noun. The user knows exactly what happens.</div>
             </div>
             <div class="vt-row">
@@ -177,6 +177,7 @@
         <div class="note" style="margin-top: 18px">
           <span class="tag" style="color: var(--fg-faint)">MemoriaViva</span>
           <div>
+            This wording is retained for a hidden feature. Do not expose it while #4846 applies.
             Keep the correction and its metadata hidden while the detail read confirms the memory. A
             failed read offers Retry. A changed editable memory offers explicit reload. A confirmed
             refusal on the same revision keeps the draft hidden and offers Return to memory.
@@ -233,7 +234,7 @@
               <tr>
                 <td class="fgw">MemoriaViva</td>
                 <td>memory, history</td>
-                <td>Product name — never translated.</td>
+                <td>Retained product name. Hidden under #4846.</td>
               </tr>
             </tbody>
           </table>
@@ -300,8 +301,8 @@
               <div class="vt-why">Names the action and the scope as it happens.</div>
             </div>
             <div class="vt-row">
-              <div class="vt-ex">Based on your last 5 chats in this workspace.</div>
-              <div class="vt-why">Memory disclosure — what it drew on, and the boundary.</div>
+              <div class="vt-ex">Based on three files in the Engineering Pod.</div>
+              <div class="vt-why">Names the source and its scope.</div>
             </div>
             <div class="vt-row">
               <div class="vt-ex">I'm not certain — verify against the source.</div>
@@ -351,9 +352,9 @@
                 <td>The user can always see what the agent touches.</td>
               </tr>
               <tr>
-                <td class="fgw">Memory</td>
-                <td>“Based on [what], in [boundary].” Offer “Forget this”.</td>
-                <td>Discloses recall and gives control.</td>
+                <td class="fgw">Sources</td>
+                <td>“Based on [what] in [source].” Link to the supporting material.</td>
+                <td>Gives the reader a way to verify the answer.</td>
               </tr>
               <tr>
                 <td class="fgw">Uncertainty</td>

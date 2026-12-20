@@ -5,9 +5,12 @@ import {
   DEFAULT_CONTAINER_IMAGE,
   EXECUTION_ROOT_MOUNT,
   EXECUTION_ROOT_TMP,
+  executionRootSeatbeltEnvironment,
+  executionRootSystemReadRoots,
   SEATBELT_DENY_EGRESS_PROFILE,
   type WrappedCommand,
 } from "./backends.js";
+import { SANDBOX_MEMBER_SHELL, sandboxMemberLaunch } from "./darwin-sandbox-membership.js";
 import { LOCAL_AUTHORITY_SEATBELT_RULE } from "./seatbelt-credential-paths.js";
 import {
   executionRootSeatbeltProfile,
@@ -266,6 +269,26 @@ describe("buildWrappedCommand", () => {
     const bounded = executionRootSeatbeltProfile({ ...plan, filesystem: "execution-root" }, [nvm]);
     expect(bounded).toContain(`(subpath ${JSON.stringify(nvm)})`);
     expect(bounded).not.toContain(`(subpath ${JSON.stringify(home)})`);
+  });
+
+  // #4878: the step starts beside its sandbox member, in the same instance, so the member can end
+  // every process the step leaves behind. Network-only runs own no execution root and keep the
+  // plain command.
+  it("starts an execution-root Seatbelt step beside its sandbox member", () => {
+    const wrapped = expectWrapped(
+      buildWrappedCommand("seatbelt", { ...plan, filesystem: "execution-root" }),
+    );
+    const launch = sandboxMemberLaunch(plan.command, plan.args);
+    expect(wrapped.command).toBe("/usr/bin/sandbox-exec");
+    expect(wrapped.args.slice(2)).toEqual([launch.executable, ...launch.args]);
+    expect(launch.executable).toBe(SANDBOX_MEMBER_SHELL);
+    expect(launch.args.slice(-3)).toEqual(["node", "-e", "process.exit(0)"]);
+    // The profile admits the shell and the member's interpreter, and signals only its own instance.
+    expect(wrapped.args[1]).toContain('(subpath "/bin")');
+    expect(wrapped.args[1]).toContain('(subpath "/usr/bin")');
+    expect(wrapped.args[1]).toContain(OWN_PROCESS_TARGETS_SEATBELT_RULE);
+    const networkOnly = expectWrapped(buildWrappedCommand("seatbelt", plan));
+    expect(networkOnly.args.slice(2)).toEqual(["node", "-e", "process.exit(0)"]);
   });
 
   // #4673 M-1/M-2/M-3: a step creates no launchd job, links or clones nothing from outside its
@@ -820,5 +843,58 @@ describe("Linux native profile (#3897): refused until a Linux boundary is qualif
   it("still wraps the qualified gateway profile under bubblewrap", () => {
     const { gatewayProfile: _native, gatewayFilesystem: _filesystem, ...gatewayPlan } = nativePlan;
     expect(() => buildWrappedCommand("bubblewrap", gatewayPlan)).not.toThrow();
+  });
+});
+
+// #4878: one rule for every step started under the execution-root Seatbelt profile, the product's
+// (keiko-tools exec.ts) and the real-kernel test's alike.
+describe("executionRootSeatbeltEnvironment", () => {
+  const base = { HOME: "/private/state", PATH: "/usr/bin:/bin" };
+
+  it("keeps the ambient OpenSSL configuration out of a default step", () => {
+    expect(executionRootSeatbeltEnvironment(base, ["-e", "1"])).toEqual({
+      ...base,
+      OPENSSL_CONF: "/dev/null",
+    });
+  });
+
+  it("keeps a configuration the caller named, in the environment or as an option", () => {
+    for (const name of ["OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES"]) {
+      const named = { ...base, [name]: "/admitted/openssl" };
+      expect(executionRootSeatbeltEnvironment(named, [])).toEqual(named);
+    }
+    expect(executionRootSeatbeltEnvironment({ ...base, OPENSSL_CONF: "" }, [])).toEqual({
+      ...base,
+      OPENSSL_CONF: "",
+    });
+    expect(executionRootSeatbeltEnvironment(base, ["--openssl-config=/x"])).toEqual(base);
+    expect(executionRootSeatbeltEnvironment(base, ["--enable-fips"])).toEqual(base);
+    const options = { ...base, NODE_OPTIONS: "--max-old-space-size=4096 --force-fips" };
+    expect(executionRootSeatbeltEnvironment(options, [])).toEqual(options);
+  });
+
+  it("reads an option only where it starts an argument, and never changes its input", () => {
+    const input = { ...base };
+    expect(executionRootSeatbeltEnvironment(input, ["-e", "x--openssl-config"])).toMatchObject({
+      OPENSSL_CONF: "/dev/null",
+    });
+    expect(input).toEqual(base);
+    const unrelated = { ...base, NODE_OPTIONS: "--max-old-space-size=4096" };
+    expect(executionRootSeatbeltEnvironment(unrelated, [])).toEqual({
+      ...unrelated,
+      OPENSSL_CONF: "/dev/null",
+    });
+  });
+});
+
+describe("executionRootSystemReadRoots", () => {
+  it("names the OS folders and a Homebrew runtime's own lib folder", () => {
+    expect(executionRootSystemReadRoots("/opt/homebrew/Cellar/node/26.13.1/bin/node")).toEqual([
+      "/bin",
+      "/usr/bin",
+      "/usr/lib",
+      "/opt/homebrew/Cellar/node/26.13.1/bin",
+      "/opt/homebrew/Cellar/node/26.13.1/lib",
+    ]);
   });
 });

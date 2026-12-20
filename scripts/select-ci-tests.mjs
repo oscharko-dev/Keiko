@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, relative } from "node:path";
+import { collectWorkspacePackages } from "./workspace-graph.mjs";
+
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { isReleasePullRequest } from "./check-release-pr-evidence.mjs";
+import { isMainModule } from "./lib/is-main-module.mjs";
+import {
+  keepPlatformClassification,
+  selectPackages,
+  skippedTestPaths,
+  testPlanScope,
+  workspaceGraph,
+} from "./lib/ci-test-selection.mjs";
+
+const SHA = /^[a-f0-9]{40}$/u;
+
+function git(cwd, ...args) {
+  return execFileSync(resolveHostExecutable("git"), args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+}
+
+function changedFiles(cwd, base, candidate) {
+  const records = git(cwd, "diff", "--raw", "--no-renames", "-z", base, candidate, "--").split(
+    "\0",
+  );
+  if (records.pop() !== "" || records.length % 2 !== 0) throw new Error("Invalid Git diff");
+  const paths = [];
+  for (let index = 0; index < records.length; index += 2) {
+    if (
+      !/^:(?:000000|100644|100755) (?:000000|100644|100755) [a-f0-9]+ [a-f0-9]+ [AMD]$/u.test(
+        records[index],
+      )
+    ) {
+      throw new Error("Change includes a special file");
+    }
+    paths.push(records[index + 1]);
+  }
+  return paths;
+}
+
+function verifyCandidate(env, cwd) {
+  const { KEIKO_CHANGE_BASE_SHA: base, KEIKO_CANDIDATE_SHA: candidate } = env;
+  if (
+    !SHA.test(base ?? "") ||
+    !SHA.test(candidate ?? "") ||
+    git(cwd, "rev-parse", "HEAD").trim() !== base
+  ) {
+    throw new Error("Expected an immutable base checkout and candidate SHA");
+  }
+  const parents = git(cwd, "show", "-s", "--format=%P", candidate).trim().split(" ");
+  if (parents.length !== 2 || parents[0] !== base || parents[1] !== env.KEIKO_CHANGE_HEAD_SHA) {
+    throw new Error("Candidate parents do not match the pull request event");
+  }
+  return { base, candidate };
+}
+
+async function readWorkspaceGraph(cwd) {
+  const workspaces = await collectWorkspacePackages(cwd, { includeDevDependencies: true });
+  const entries = workspaces.map((workspace) => {
+    const directory = basename(workspace.dir);
+    if (relative(cwd, workspace.dir) !== join("packages", directory)) {
+      throw new Error("Unrecognized workspace layout");
+    }
+    return [directory, workspace];
+  });
+  return workspaceGraph(entries);
+}
+
+async function resolvePullPlan(env, cwd) {
+  const { base, candidate } = verifyCandidate(env, cwd);
+  if (
+    isReleasePullRequest(
+      git(cwd, "show", `${base}:package.json`),
+      git(cwd, "show", `${candidate}:package.json`),
+    )
+  ) {
+    return { selected: null, reason: "release cut" };
+  }
+  if (env.KEIKO_CI_FULL_TESTS && env.KEIKO_CI_FULL_TESTS !== "false") {
+    return { selected: null, reason: "repository override" };
+  }
+  if (env.GITHUB_BASE_REF !== "dev" || (env.GITHUB_HEAD_REF ?? "").startsWith("release/")) {
+    return { selected: null, reason: "protected release or integration branch" };
+  }
+  const graph = await readWorkspaceGraph(cwd);
+  const paths = changedFiles(cwd, base, candidate);
+  const selected = selectPackages(graph, paths);
+  if (selected === null) {
+    return {
+      selected,
+      reason: "diff requires full coverage",
+      keepPlatforms: keepPlatformClassification(graph, paths),
+    };
+  }
+  const tracked = git(cwd, "ls-tree", "-r", "--name-only", "-z", candidate).split("\0");
+  return { selected, skipped: skippedTestPaths(tracked, selected), reason: "workspace closure" };
+}
+
+async function resolvePlan(env, cwd) {
+  if (env.GITHUB_EVENT_NAME !== "pull_request") {
+    return { selected: null, reason: env.GITHUB_EVENT_NAME ?? "unknown event" };
+  }
+  try {
+    return await resolvePullPlan(env, cwd);
+  } catch (error) {
+    return { selected: null, reason: `selection unavailable (${error.name})` };
+  }
+}
+
+function publishPlan(plan, env, cwd) {
+  const packages = plan.selected === null ? "" : JSON.stringify(plan.selected);
+  const scope = testPlanScope(plan.selected);
+  const output = [
+    `test-packages=${packages}`,
+    `test-scope=${scope}`,
+    `test-ui=${String(plan.selected === null || plan.selected.includes("keiko-ui"))}`,
+  ];
+  if (plan.selected === null && !plan.keepPlatforms) {
+    output.push(
+      "documentation-only=false",
+      "windows-relevant=true",
+      'cross-platform-os=["macos-latest","windows-latest"]',
+      "browser-engines-relevant=true",
+    );
+  }
+  if (plan.skipped !== undefined) {
+    const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    const directory = join(env.RUNNER_TEMP, "ci-skipped-tests");
+    mkdirSync(directory, { recursive: true });
+    const report = {
+      pr: event.number,
+      head: env.KEIKO_CHANGE_HEAD_SHA,
+      tree: git(cwd, "rev-parse", `${env.KEIKO_CANDIDATE_SHA}^{tree}`).trim(),
+      base: env.KEIKO_CHANGE_BASE_SHA,
+      paths: plan.skipped,
+      packages: plan.selected,
+    };
+    writeFileSync(join(directory, "skipped.json"), JSON.stringify(report));
+  }
+  appendFileSync(env.GITHUB_OUTPUT, `${output.join("\n")}\n`);
+  const summary = `Test selection: ${plan.reason}. ${packages || "All suites"}; skipped test files: ${String(plan.skipped?.length ?? 0)}.`;
+  console.log(summary);
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+}
+
+export async function runSelector(env = process.env, cwd = process.cwd()) {
+  publishPlan(await resolvePlan(env, cwd), env, cwd);
+}
+
+if (isMainModule(import.meta.url)) await runSelector();

@@ -1400,6 +1400,13 @@ text or layout changed. All nine Chromium cases passed on macOS arm64 with Node 
 three records bind the merged sources. The macOS captures were not kept; the committed Linux
 captures stay.
 
+## Knowledge Pods name and glossary — 2026-12-19 (1.7.0)
+
+The message catalogs now name the Local Knowledge window "Knowledge Pods" and carry the new Knowledge
+Pods texts, including the broad-folder confirmation, on top of the 1.6.0 catalogs. No updater text or
+layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records
+bind the new sources. The captures were not kept; the committed Linux captures stay.
+
 ## Lazily loaded window texts leave the core catalog — 2026-12-19 (#4902)
 
 The update texts that only the update window and its startup notice read moved from the core message

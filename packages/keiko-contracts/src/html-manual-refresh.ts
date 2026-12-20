@@ -61,20 +61,20 @@ export const MANUAL_REFRESH_REASON_GUIDANCE: Readonly<Record<ManualRefreshReason
   "scope-limit-reached": "The refresh reached a crawl limit; some pages were not visited.",
   "removal-detection-skipped":
     "The crawl reached its page limit, so removed pages could not be detected this run.",
-  "pages-added": "New pages were discovered and indexed.",
-  "pages-changed": "Existing pages changed and were re-indexed.",
+  "pages-added": "New pages were discovered and processed.",
+  "pages-changed": "Existing pages changed and were processed again.",
   "pages-removed": "Pages that are no longer reachable were removed from the pod.",
   "pages-moved": "Pages moved to a new location; their content was unchanged.",
   "pages-failed":
-    "Some pages could not be re-indexed and may be temporarily unsearchable; a future successful refresh will retry them.",
+    "Some pages could not be processed again and may be temporarily unsearchable; a future successful refresh will retry them.",
   "links-denied": "Some links were skipped because they fell outside the approved scope.",
   "embedding-incompatible":
-    "The embedding model changed; re-index the manual to refresh its vectors.",
-  "crawl-empty": "The refresh crawl found no indexable pages.",
+    "The embedding model changed; process the manual again to refresh its vectors.",
+  "crawl-empty": "The refresh crawl found no pages to process.",
   "crawl-cancelled":
-    "The refresh was cancelled. Pages not yet reached are unaffected; a page already being re-indexed at that moment may be temporarily unsearchable until a future successful refresh.",
+    "The refresh was cancelled. Pages not yet reached are unaffected; a page already being processed again at that moment may be temporarily unsearchable until a future successful refresh.",
   "index-failed":
-    "Indexing failed during refresh. Pages that were being re-indexed at the time of failure may be temporarily unsearchable until a future successful refresh repairs them.",
+    "Processing failed during refresh. Pages that were being processed again at the time of failure may be temporarily unsearchable until a future successful refresh repairs them.",
 };
 
 // Per-category counts. Every value is a non-negative integer; no path or content ever appears.

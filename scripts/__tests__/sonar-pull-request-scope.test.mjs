@@ -281,6 +281,29 @@ describe("runPullRequestScope", () => {
     ]);
   });
 
+  it("reads only selected LCOV inputs and still rejects a missing selected report", async () => {
+    const source = "packages/keiko-editor/src/range.ts";
+    const run = harness({
+      diff: `${source}\0`,
+      input: { selection: ["keiko-editor"] },
+      reports: { "coverage/packages/lcov.info": `${lcovRecord(source)}\n` },
+    });
+    const read = run.input.read;
+    const selectedReport = resolve(run.checkout, "coverage/packages/lcov.info");
+    run.input.read = (path) => {
+      if (path.endsWith("lcov.info") && path !== selectedReport) {
+        throw new Error("Unselected LCOV read");
+      }
+      return read(path);
+    };
+    await expect(runPullRequestScope(run.input)).resolves.toMatchObject({ scan: true, sources: 1 });
+    expect(run.read("scope/scanner.args")).toContain(
+      "-Dsonar.javascript.lcov.reportPaths=coverage/sonar-pull-request/lcov-0.info",
+    );
+    run.input.selection = ["keiko-editor", "keiko-ui"];
+    await expect(runPullRequestScope(run.input)).rejects.toThrow("Unselected LCOV read");
+  });
+
   it("skips a Dependabot or fork pull request, which GitHub gives no credential", async () => {
     const run = harness({ input: { credentialExpected: false, tokenAvailable: false } });
     const outcome = await runPullRequestScope(run.input);
@@ -508,6 +531,7 @@ describe("executePullRequestScopeCli", () => {
         directory: "/tmp/scope",
         githubOutput: "/tmp/output",
         head,
+        selection: null,
         tokenAvailable: true,
       },
     ]);

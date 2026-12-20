@@ -51,9 +51,11 @@ waiting for unpublished producers costs.
 ## Agent reaction SLO
 
 **When a review finding is published on the current head, the delivering agent reacts within 10
-minutes of its appearance: one pushed repair carrying every real finding, and an evidenced refutation
-in the thread of each false one (no push when every finding is false).** A refutation settles only
-when the producing reviewer accepts it on the current head. The independent review that every push
+minutes of its appearance: it prepares one repair carrying every real finding and posts an
+evidenced refutation in the thread of each false one (no push when every finding is false).** While
+the head's CI still runs, the repair is pushed once that run has finished, together with every CI
+finding of it ([AGENTS.md §11](../../AGENTS.md)). A refutation settles only when the producing
+reviewer accepts it on the current head. The independent review that every push
 needs ([AGENTS.md §11](../../AGENTS.md)) counts inside the 10 minutes; for a repair it covers the
 findings, their defect class and the affected callers. Auto-merge arming is not a
 prerequisite for that clock.
@@ -84,11 +86,12 @@ Every enabled reviewer is configured to re-run on each ready pull-request update
 review does not bind a new SHA.
 
 **Harvest window.** From the first finding published on a head, the delivering agent has 10 minutes
-to react: it pushes one repair that carries every real finding already published by every producer,
+to react: it prepares one repair that carries every real finding already published by every producer,
 and answers each false finding with an evidenced refutation in its thread. When every finding is
-false, the reaction is the refutations alone and no head is pushed. The agent does not wait for CI
-to turn green or for a reviewer that has not yet spoken. A finding that appears after the head is
-pushed starts a new 10-minute window on the new head.
+false, the reaction is the refutations alone and no head is pushed. The agent does not wait for a
+reviewer that has not yet spoken; while the head's CI still runs, the repair is pushed once that run
+has finished, with every CI finding of it. A finding that appears after the head is pushed starts a
+new 10-minute window on the new head.
 
 If the same session cannot react within 10 minutes, the next agent that touches the pull
 request starts from CI logs, Sonar issues, and unresolved threads immediately.

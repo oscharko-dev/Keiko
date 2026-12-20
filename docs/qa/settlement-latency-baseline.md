@@ -220,7 +220,8 @@ Body-free only: durations, counts, pull-request numbers, and closed outcome labe
 2. **An operating-rule contradiction (hypothesis).** [`review-settlement.md`](review-settlement.md) stated both
    "push one repair within 10 minutes of appearance" and "wait for all producers to settle" before
    composing a head. The second instruction produces the first band. The harvest window below
-   replaces that wait.
+   replaces that wait for reviewers; since 2026-12-20 a prepared repair still waits for the head's
+   running CI to finish before it is pushed (`AGENTS.md` §11).
 3. **Session gaps, not a tooling minimum (hypothesis).** **4 of 27** reactions exceed 60 minutes (89.2 to 158.5).
    `#3348` carried both **8** and **158.5** minutes; `#3306` carried both **2.2–3.1** and **41.6**.
    In-SLO reaction is already achieved on the same pull requests that also carry the tail, so the
@@ -237,11 +238,12 @@ Owner of execution: the **delivering agent** on each pull request. Owner of the 
 repository maintainer, via [`AGENTS.md`](../../AGENTS.md) §11 and
 [`review-settlement.md`](review-settlement.md).
 
-- **Harvest window (immediate).** From the first finding published on a head, the delivering agent
-  has 10 minutes to push one repair that includes every finding already published by every producer
-  (failing jobs, Sonar issues, unresolved threads). It does not wait for CI to turn green or for a
-  reviewer that has not yet spoken.
-- **Handoff.** If the same session cannot push the repair within 10 minutes, the next agent that
+- **Harvest window.** From the first finding published on a head, the delivering agent has 10
+  minutes to prepare one repair that includes every finding already published by every producer
+  (failing jobs, Sonar issues, unresolved threads). It does not wait for a reviewer that has not yet
+  spoken. While the head's CI still runs, the repair is pushed once that run has finished, with
+  every CI finding of it (owner decision 2026-12-20, `AGENTS.md` §11).
+- **Handoff.** If the same session cannot prepare the repair within 10 minutes, the next agent that
   touches the pull request starts from CI logs, Sonar issues, and unresolved threads immediately.
 - **Not pulled.** No automation, bulk action, timer, or dismissal resolves a review conversation.
   Required checks are unchanged. Merge-queue activation remains an owner decision

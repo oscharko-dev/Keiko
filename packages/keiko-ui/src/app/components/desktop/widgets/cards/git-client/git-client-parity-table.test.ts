@@ -31,6 +31,7 @@ const HISTORY = "History and more history";
 const PULL = "Pull";
 const PUSH = "Push or publish upstream";
 const GITHUB = "Review or deliver a change on GitHub";
+const INITIALIZE = "Initialize";
 const CLONE = "Clone a repository or open a new local folder";
 
 /** The table row each seam operation belongs to; the keys must cover the seam exactly. */
@@ -39,6 +40,7 @@ const ROW_OF_OPERATION: Readonly<Record<keyof GitClientSeam, string>> = {
   registerRepository: REPOSITORY,
   reconnectRepository: REPOSITORY,
   cloneRepository: CLONE,
+  initializeRepository: INITIALIZE,
   listBranches: BRANCHES,
   getSummary: STATUS,
   getHistory: HISTORY,

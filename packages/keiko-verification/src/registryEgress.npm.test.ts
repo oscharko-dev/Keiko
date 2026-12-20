@@ -13,11 +13,7 @@ import { connect, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  DEPENDENCY_APPROVED_REGISTRY,
-  DEPENDENCY_HOST_SHELL_ARGS,
-  DEPENDENCY_INSTALL_ARGS,
-} from "./dependencies.js";
+import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./dependencies.js";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
@@ -219,9 +215,10 @@ describe.skipIf(process.platform === "win32")("npm under the registry egress con
     expect(lane.dialled()).toBe(0);
   }, 60_000);
 
-  // #4522 canary: the install for the run's own shell runs no lifecycle script, neither a package's in
-  // the tree nor the project's own, and with `--no-save` writes no lockfile the project did not have.
-  it("runs no lifecycle script and writes no lockfile for the host shell (#4522)", async () => {
+  // #4522, #4878 canary: a governed install, for the run's own shell or for the governed steps, runs no
+  // lifecycle script, neither a package's in the tree nor the project's own, and with `--no-save`
+  // writes no lockfile the project did not have.
+  it("runs no lifecycle script and writes no lockfile (#4522, #4878)", async () => {
     const before = lane.proxy.counts();
     const marker = (name: string): string => `node -e "require('fs').writeFileSync('${name}', '')"`;
     const lifecycle = (prefix: string): Readonly<Record<string, string>> => ({
@@ -244,7 +241,7 @@ describe.skipIf(process.platform === "win32")("npm under the registry egress con
         "packages/a/package.json": { name: "a", version: "1.0.0", scripts: lifecycle("member") },
       },
       {},
-      DEPENDENCY_HOST_SHELL_ARGS,
+      DEPENDENCY_INSTALL_ARGS,
     );
 
     expect({ code, output }).toMatchObject({ code: 0 });

@@ -56,7 +56,7 @@ beforeEach(() => {
     globalThis.queueMicrotask(() => child.emit("message", { kind: "ready", port: 1 }));
     return child;
   });
-  ports.session.mockResolvedValue({ request: vi.fn() });
+  ports.session.mockResolvedValue({ request: vi.fn().mockResolvedValue({ status: 200 }) });
   vi.stubEnv("KEIKO_SKILL_LAB_API_KEY", "synthetic");
   vi.stubEnv("KEIKO_SKILL_LAB_BASE_URL", "http://127.0.0.1:1");
   vi.stubGlobal(

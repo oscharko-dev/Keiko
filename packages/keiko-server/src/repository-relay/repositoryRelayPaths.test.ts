@@ -151,3 +151,51 @@ describe("admitRepositoryPath (npm)", () => {
     });
   });
 });
+
+describe("admitRepositoryPath (pypi, #4877)", () => {
+  const admit = (path: string): ReturnType<typeof admitRepositoryPath> =>
+    admitRepositoryPath("pypi", path, "", "simple/");
+
+  it.each([
+    ["simple/numpy/", "pypi-index", "simple/numpy/"],
+    ["simple/Django_REST.framework/", "pypi-index", "simple/Django_REST.framework/"],
+    ["simple/numpy", "pypi-index", "simple/numpy/"],
+    [
+      "packages/numpy/2.1.0/numpy-2.1.0-cp313-cp313-manylinux_2_17_x86_64.whl",
+      "pypi-file",
+      "packages/numpy/2.1.0/numpy-2.1.0-cp313-cp313-manylinux_2_17_x86_64.whl",
+    ],
+    ["packages/six/1.16.0/six-1.16.0.tar.gz", "pypi-file", "packages/six/1.16.0/six-1.16.0.tar.gz"],
+    [
+      "packages/six/1.16.0/six-1.16.0-py2.py3-none-any.whl.metadata",
+      "pypi-metadata",
+      "packages/six/1.16.0/six-1.16.0-py2.py3-none-any.whl.metadata",
+    ],
+  ] as const)("admits %s as %s", (path, kind, upstreamPath) => {
+    expect(admit(path)).toEqual({ ok: true, kind, upstreamPath });
+  });
+
+  it.each([
+    ["simple/", "path-unsupported"],
+    ["other/numpy/", "path-unsupported"],
+    ["simple/numpy/extra/", "path-unsupported"],
+    ["simple/-numpy/", "path-unsupported"],
+    ["packages/six/README.txt", "path-unsupported"],
+    ["simple/../numpy/", "path-invalid"],
+    ["simple//numpy/", "path-invalid"],
+    ["/simple/numpy/", "path-invalid"],
+    ["simple/num%2Fpy/", "path-invalid"],
+    ["simple/num py/", "path-invalid"],
+    ["simple/numpy//", "path-invalid"],
+    ["", "path-invalid"],
+  ] as const)("refuses %s as %s", (path, reason) => {
+    expect(admit(path)).toEqual({ ok: false, reason });
+  });
+
+  it("refuses an oversized path before it reads it", () => {
+    expect(admit(`simple/${"a".repeat(REPOSITORY_PATH_MAX_CHARS)}/`)).toEqual({
+      ok: false,
+      reason: "path-too-long",
+    });
+  });
+});

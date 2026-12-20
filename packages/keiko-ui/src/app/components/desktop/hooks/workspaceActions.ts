@@ -2333,7 +2333,12 @@ export function makeConnectActions(args: ConnectArgs): ConnectApi {
     const left = winById(a);
     const right = winById(b);
     if (left === undefined || right === undefined || !canConnect(left.type, right.type)) return;
-    if (isLiveConnectorKind(windowOfType(left, right, "connector")?.cfg["selectedKind"])) {
+    // Every connector-to-chat pair binds the pod into the chat, as a drawn connection does
+    // ("Use in chat"); a live Pod needs that binding before it may connect at all.
+    if (
+      isLiveConnectorKind(windowOfType(left, right, "connector")?.cfg["selectedKind"]) ||
+      connectorChatBind(left, right) !== null
+    ) {
       const attempt = connectionAttemptFor(a, b, left, right);
       if (attempt !== null && attempt !== "already-connected") beginConnectionAttempt(attempt);
       return;

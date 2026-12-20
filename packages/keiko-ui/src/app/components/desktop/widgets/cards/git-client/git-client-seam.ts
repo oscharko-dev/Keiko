@@ -44,6 +44,7 @@ import {
   fetchGitSummary,
   fetchGitStatus,
   fetchProjects,
+  initializeGitRepository,
   proposeCommit,
   proposeGitDeliverySync,
   proposePush,
@@ -77,6 +78,7 @@ export interface GitClientSeam {
   readonly registerRepository: typeof createProject;
   readonly reconnectRepository: typeof reconnectProject;
   readonly cloneRepository: typeof fetchCloneRepository;
+  readonly initializeRepository: typeof initializeGitRepository;
   readonly listBranches: typeof fetchGitBranches;
   readonly getSummary: typeof fetchGitSummary;
   readonly getHistory: typeof fetchGitHistory;
@@ -140,6 +142,7 @@ export const DEFAULT_GIT_CLIENT: GitClientSeam = {
   registerRepository: createProject,
   reconnectRepository: reconnectProject,
   cloneRepository: fetchCloneRepository,
+  initializeRepository: initializeGitRepository,
   listBranches: afterPairing(fetchGitBranches),
   getSummary: afterPairing(fetchGitSummary),
   getHistory: afterPairing(fetchGitHistory),

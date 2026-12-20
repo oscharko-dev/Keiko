@@ -920,6 +920,10 @@ export const ATLASSIAN_CONNECTOR_ACTION_TYPES: readonly AtlassianConnectorAction
 /** One mapping from canonical tools to the existing connector policy vocabulary. */
 /** Full source reference: collision-safe document scope, requirement id and optional criterion. */
 export const JIRA_REQUIREMENT_REFERENCE_CHARS_MAX = 120;
+/** Prefix of an exact requirement identifier on a Jira issue. */
+export const JIRA_REQUIREMENT_LABEL_PREFIX = "keiko-req-";
+export const JIRA_REQUIREMENT_TRACE_FOOTER_START = "----\nKeiko traceability";
+export const JIRA_REQUIREMENT_TRACE_FOOTER_END = "End of Keiko traceability";
 
 const JIRA_DIRECT_MUTATION_ACTIONS = Object.freeze([
   ...JIRA_RESOURCE_ACCOUNT_ADMIN_ACTIONS,
@@ -2175,6 +2179,7 @@ export {
   JIRA_ATTACHMENTS_UNAVAILABLE_MESSAGE,
   JIRA_ATTACHMENT_OPERATIONS,
   JIRA_EXISTING_LINKS_MISSING_MESSAGE,
+  JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
   jiraOperationInReleaseScope,
   isJiraReleaseScopeRefusal,
   type JiraAttachmentOperation,

@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 106;
+export const SCHEMA_VERSION = 107;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -3916,6 +3916,15 @@ export const MIGRATIONS: readonly Migration[] = [
   // Backfill the existing erasure flag after V101, even in databases already upgraded past it.
   { version: 105, sql: "", apply: backfillPendingMemoryLearningErasures },
   { version: 106, sql: V106_SQL, rebuildsReferencedTable: true },
+  {
+    version: 107,
+    // Older settlements have no issue binding. Never infer one from a later search.
+    sql: `CREATE TABLE chat_tool_jira_draft_receipts (
+      invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
+      issue_key TEXT NOT NULL CHECK (length(issue_key) BETWEEN 1 AND 128 AND issue_key NOT GLOB '*[^A-Za-z0-9._~-]*'),
+      issue_id TEXT NOT NULL CHECK (length(issue_id) BETWEEN 1 AND 32 AND issue_id NOT GLOB '*[^0-9]*')
+    ) STRICT;`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

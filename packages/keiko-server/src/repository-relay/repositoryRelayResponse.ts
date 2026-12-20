@@ -254,3 +254,33 @@ export function rewritePackument(
   }
   return { body: Buffer.from(JSON.stringify(parsed), "utf8"), rewritten };
 }
+
+/**
+ * A Python index page (#4877) with every absolute link under the upstream base moved onto the
+ * relay's base, in the spellings an HTML page (`href="..."`) and a PEP 691 JSON page (`"url": "..."`,
+ * possibly with escaped slashes) write it. Relative links need nothing: they resolve against the
+ * page's relay URL and stay below the binding. A link to another host is left as it is.
+ */
+export function rewriteSimpleIndex(
+  body: Uint8Array,
+  upstreamBase: string,
+  relayBase: string,
+): { readonly body: Buffer; readonly rewritten: number } {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(body);
+  } catch {
+    throw new RelayRefusal(502, "index-invalid");
+  }
+  const escape = (value: string): string => value.replaceAll("/", String.raw`\/`);
+  let rewritten = 0;
+  for (const [from, to] of [
+    [upstreamBase, relayBase],
+    [escape(upstreamBase), escape(relayBase)],
+  ] as const) {
+    const parts = text.split(from);
+    rewritten += parts.length - 1;
+    text = parts.join(to);
+  }
+  return { body: Buffer.from(text, "utf8"), rewritten };
+}

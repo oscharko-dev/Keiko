@@ -98,6 +98,8 @@ interface ChangesPaneProps {
   readonly statusLoading: boolean;
   readonly statusError: string | null;
   readonly onRetryStatus: () => void;
+  /** Offered in place of the list while the selected folder is not a Git repository. */
+  readonly initializeAction: ReactNode;
   readonly selectedChangePath: string | null;
   readonly onSelectChange: (path: string) => void;
   readonly onStageFile: (change: GitChangedFile) => void;
@@ -134,6 +136,7 @@ export function ChangesPane({
   statusLoading,
   statusError,
   onRetryStatus,
+  initializeAction,
   selectedChangePath,
   onSelectChange,
   onStageFile,
@@ -229,6 +232,7 @@ export function ChangesPane({
           statusLoading={statusLoading}
           statusError={statusError}
           onRetryStatus={onRetryStatus}
+          initializeAction={initializeAction}
           selectedChangePath={selectedChangePath}
           onSelectChange={onSelectChange}
           onStageFile={onStageFile}
@@ -274,6 +278,7 @@ function ChangesList({
   statusLoading,
   statusError,
   onRetryStatus,
+  initializeAction,
   selectedChangePath,
   onSelectChange,
   onStageFile,
@@ -288,6 +293,7 @@ function ChangesList({
   readonly statusLoading: boolean;
   readonly statusError: string | null;
   readonly onRetryStatus: () => void;
+  readonly initializeAction: ReactNode;
   readonly selectedChangePath: string | null;
   readonly onSelectChange: (path: string) => void;
   readonly onStageFile: (change: GitChangedFile) => void;
@@ -305,6 +311,7 @@ function ChangesList({
     statusLoading,
     statusError,
     onRetryStatus,
+    initializeAction,
     optionalT,
   );
   if (unavailableState !== null) return unavailableState;
@@ -506,6 +513,7 @@ function changesListUnavailableState(
   statusLoading: boolean,
   statusError: string | null,
   onRetryStatus: () => void,
+  initializeAction: ReactNode,
   t: ReturnType<typeof useOptionalWidgetTranslate>,
 ): ReactNode | null {
   if (statusError !== null) {
@@ -527,10 +535,14 @@ function changesListUnavailableState(
     );
   }
   if (!status.available) {
+    // The server's message for an ordinary folder only says that the status is unavailable.
+    const ordinaryFolder = status.reason === "not-a-repository";
+    const message = ordinaryFolder ? undefined : status.message;
     return (
       <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
         <GitIcon size={20} />
-        <p style={SUBTLE_TEXT_STYLE}>{status.message ?? t("gitClientWindow.ui.notGitRepo")}</p>
+        <p style={SUBTLE_TEXT_STYLE}>{message ?? t("gitClientWindow.ui.notGitRepo")}</p>
+        {ordinaryFolder ? initializeAction : null}
       </div>
     );
   }

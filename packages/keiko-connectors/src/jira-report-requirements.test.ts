@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../tests/support/property-testing.js";
 import { JIRA_REPORT_REQUIREMENT_ID_MAX } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { syntheticProject } from "./jira-report.fixture.js";
@@ -13,6 +14,69 @@ function requirementItems(data: Record<string, unknown>): readonly Record<string
 }
 
 describe("requirements listed by Keiko (requirementsFromPods, #4181)", () => {
+  it("keeps a bare label which is itself the only declared identifier", async () => {
+    const id = "keiko-req-special";
+    const issues = syntheticProject(5).map((issue) => ({ ...issue, labels: [id] }));
+    const h = harness({ issues });
+    const first = await h.run({ projectKey: "REP", requirementIds: [id] });
+    expect(h.session(idOf(first))?.coverage.requirements?.covered).toBe(1);
+  });
+
+  it("keeps separator suffixes in labels and prefers the exact token in prose", async () => {
+    await checkProperty({
+      name: "Jira requirement suffixes",
+      runs: 32,
+      generate: (random) => ({
+        id: "REQ-" + String(random.integer(1, 9999)),
+        suffix: random.pick(["_", "-", ".", "_-", ".-", "-_"]),
+      }),
+      property: async ({ id, suffix }) => {
+        const exact = id + suffix;
+        const issues = syntheticProject(5).map((issue) => ({
+          ...issue,
+          summary: issue.key === "REP-1" ? exact : "Example",
+          labels: issue.key === "REP-2" ? ["keiko-req-" + exact] : [],
+          description: issue.key === "REP-3" ? "See " + exact + "." : "",
+        }));
+        const h = harness({ issues });
+        const result = await h.run({ projectKey: "REP", requirementIds: [id, exact] });
+        expect(h.session(idOf(result))?.coverage.requirements?.items).toMatchObject([
+          { id: exact, coveredBy: ["REP-1", "REP-2", "REP-3"] },
+        ]);
+      },
+    });
+  });
+
+  it.each([
+    ["keiko-req-REQ-42", "REQ-42"],
+    ["keiko-req-REQ-99", "keiko-req-REQ-99"],
+    ["REQ-42_", "REQ-42_"],
+    ["keiko-req-REQ-42_", "REQ-42_"],
+    ["REQ-42-", "REQ-42-"],
+    ["REQ-42.", "REQ-42."],
+  ])(
+    "credits only the exact requirement for label %s in the section and CSV",
+    async (label, id) => {
+      const issues = syntheticProject(33).map((issue) =>
+        issue.key === "REP-5" ? { ...issue, labels: [label], description: "" } : issue,
+      );
+      const ids = ["REQ-42", "REQ-42_", "REQ-42-", "REQ-42.", "REQ-99", "keiko-req-REQ-99"];
+      const h = harness({ issues, pageClamp: 7 }, { requirements: () => LISTED(ids) });
+      const first = await h.run({ projectKey: "REP", requirementsFromPods: true });
+      const reportId = idOf(first);
+      const page = await h.run({ reportId, section: "requirements" });
+      expect(requirementItems(page.data).filter((entry) => entry.covered)).toEqual([
+        expect.objectContaining({ id, coveredBy: ["REP-5"] }),
+      ]);
+      const report = h.session(reportId);
+      if (report === undefined) throw new Error("Missing report");
+      expect(exportJiraReport(report, "csv").content).toContain(
+        `requirement,${id},,,,covered,,REP-5,`,
+      );
+      expect(h.activity.at(-1)).toMatchObject({ phase: "section", requirementCount: ids.length });
+    },
+  );
+
   it("covers the Chat's requirements without the model copying a single identifier", async () => {
     const calls: ManagedMcpInvocationContext[] = [];
     const h = harness(

@@ -1002,7 +1002,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.live.renameTitle": "Jira Pod umbenennen",
   "atlassianConnectors.live.rotateTitle": "Jira-Token ersetzen",
   "atlassianConnectors.live.replaceToken": "Token ersetzen",
-  "atlassianConnectors.live.newToken": "Neues API-Token",
+  "atlassianConnectors.live.newToken": "Neues Zugriffstoken",
   "atlassianConnectors.live.saveName": "Namen speichern",
   "atlassianConnectors.live.saveToken": "Token speichern",
   "atlassianConnectors.live.saving": "Änderungen werden gespeichert…",
@@ -2764,7 +2764,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Ziehe diesen Jira Pod auf den Workspace oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Port mit einem Chat.",
   "chat.jira.liveReady": "Verifizierter Jira Pod",
   "chat.jira.liveUnavailable":
-    "Jira Pod nicht verfügbar; öffne das Fenster Lokales Wissen, um ihn zu prüfen oder neu zu verbinden.",
+    "Jira Pod nicht verfügbar; öffne das Fenster Knowledge Pods, um ihn zu prüfen oder neu zu verbinden.",
   "chat.connectors.title": "Konnektoren",
   "chat.connectors.active": "Konnektoren: {count} ausgewählt",
   "chat.connectors.mcp": "MCP-Server",
@@ -2820,6 +2820,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Wähle als Resource owner das Konto oder die Organisation, der die Repositorys gehören. Muss die Organisation Tokens freigeben, liest das Token bis zur Freigabe durch einen Administrator nur öffentliche Daten. Ein klassisches Token für eine Organisation mit Single Sign-on braucht nach dem Erstellen Configure SSO.",
   "githubPods.tokenGuide.create": "Token auf GitHub erstellen",
   "githubPods.newConnection": "Neue Verbindung hinzufügen",
+  "githubPods.connect.title": "GitHub verbinden",
   "githubPods.verifyConnection": "Verbindung prüfen",
   "githubPods.verifying": "Wird geprüft…",
   "githubPods.connection": "GitHub-Verbindung",
@@ -3016,7 +3017,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.saveFailed":
     "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
-  "githubPods.workspaceNamed": "{name} zur Arbeitsfläche hinzufügen",
   "githubPods.workspaceHint":
     "Ziehe diesen GitHub-Pod auf die Arbeitsfläche oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Anschluss mit einem Chat.",
   "githubPods.state.connectionMissing": "Verbindung fehlt",
@@ -3483,6 +3483,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.access": "Zugriff",
   "chat.connectors.failed": "Nicht gespeichert. Bitte erneut versuchen.",
   "atlassianConnectors.live.title": "Jira Live-Pods",
+  "atlassianConnectors.connect.title": "Jira verbinden",
   "atlassianConnectors.live.add": "Jira Pod erstellen",
   "chat.mcp.tool": "MCP-Aktion",
   "chat.mcp.writeApproval.title": "MCP-Aktion freigeben",
@@ -3599,9 +3600,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.failure.tooLarge":
     "Das ist zu groß zum Senden. Verkleinere die Auswahl und versuche es noch einmal.",
   "chat.jira.failure.connection":
-    "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Lokales Wissen und verifiziere die Verbindung.",
+    "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Knowledge Pods und verifiziere die Verbindung.",
   "chat.jira.failure.authentication":
-    "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Lokales Wissen und ersetze das Token am Jira Pod.",
+    "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Knowledge Pods und ersetze das Token am Jira Pod.",
   "chat.jira.failure.unsupportedVersion":
     "Diese Jira-Version wird nicht unterstützt: Keiko benötigt Jira Data Center 10.3.0 oder neuer. Aktualisiere Jira oder wähle einen anderen Jira Pod.",
   "chat.jira.tool": "Jira-Aktion",
@@ -4173,6 +4174,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "agentRunWidget.apply.confirmPlural": "Übernahme bestätigen ({count} Dateien)",
   "agentRunWidget.apply.apply": "Übernehmen",
   "agentRunWidget.controls.cancel": "Abbrechen",
+  "gitClientWindow.initialize.action": "Git-Repository anlegen",
+  "gitClientWindow.initialize.title": "In diesem Ordner ein Git-Repository anlegen?",
+  "gitClientWindow.initialize.body":
+    "Keiko legt in diesem Ordner ein lokales Git-Repository mit dem Branch main an. Deine Dateien bleiben unverändert, und es wird nichts committet oder hochgeladen.",
+  "gitClientWindow.initialize.busy": "Wird angelegt…",
+  "gitClientWindow.initialize.failed": "Das Repository konnte nicht angelegt werden. {reason}",
   "gitClientWindow.confirm.branchSwitch.title": "Branchwechsel bestätigen",
   "gitClientWindow.confirm.branchSwitch.body":
     "Zu {branch} wechseln? Dateien im Arbeitsbaum können sich ändern. Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
@@ -4329,7 +4336,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.turnEnd.reason.authorityInvalid":
     "Der Modus, die Quellen oder die Verbindung des Chats haben sich geändert.",
   "chat.turnEnd.reason.authenticationFailed":
-    "Die Anmeldung bei Jira ist fehlgeschlagen. Das Zugangs-Token ist möglicherweise abgelaufen oder wurde widerrufen. Öffne das Fenster Lokales Wissen, ersetze das Token am Jira Pod und verifiziere die Verbindung.",
+    "Die Anmeldung bei Jira ist fehlgeschlagen. Das Zugangs-Token ist möglicherweise abgelaufen oder wurde widerrufen. Öffne das Fenster Knowledge Pods, ersetze das Token am Jira Pod und verifiziere die Verbindung.",
   "chat.turnEnd.reason.toolFailure": "Eine Aktion konnte nicht abgeschlossen werden.",
   "chat.turnEnd.reason.outputExhausted": "Das Modell hat sein Ausgabelimit erreicht.",
   "chat.turnEnd.reason.contextOverflow":
@@ -5371,7 +5378,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.inspection.coverageGap.other":
     "Diese Antwort berücksichtigt die durchsuchbaren Dateien im verbundenen Ordner. Mindestens {count} Dateien wurden nicht durchsucht (erfasste Ausschlüsse: {detail}). Diese erfassten Ausschlüsse umfassen möglicherweise nicht jede ausgeschlossene Datei.",
   "grounded.inspection.documentHint":
-    "Die Ordnersuche liest Text, Code sowie DOCX-, XLSX- und PDF-Dokumente mit Textebene. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene kann sie nicht lesen. Andere Dokumentformate können über lokale Wissensquellen verwendet werden.",
+    "Die Ordnersuche liest Text, Code sowie DOCX-, XLSX- und PDF-Dokumente mit Textebene. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene kann sie nicht lesen. Andere Dokumentformate können über Knowledge Pods verwendet werden.",
   "grounded.inspection.audit": "Prüfnachweis der verbundenen Quellen anzeigen",
   "grounded.inspection.auditNumbered": "Prüfnachweis der verbundenen Quellen {number} anzeigen",
   "grounded.inspection.newTab": "(öffnet einen neuen Tab)",
@@ -5520,7 +5527,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.activity.reason.not-selected": "Nicht ausgewählt",
   "grounded.activity.reason.source-skipped": "Quelle übersprungen",
   "grounded.activity.reason.scope-not-ready": "Umfang nicht bereit",
-  "grounded.activity.reason.indexing-in-progress": "Indizierung läuft",
+  "grounded.activity.reason.indexing-in-progress": "Wird eingelesen",
   "grounded.activity.reason.stale-capsule": "Veralteter Pod",
   "grounded.activity.reason.retrieval-failure": "Abruf fehlgeschlagen",
   "grounded.activity.reason.no-scope": "Kein Umfang",
@@ -5831,8 +5838,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.catalogRetry": "Erneut versuchen",
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "Entwurf",
-  "chat.grounding.state.indexing": "wird indexiert",
-  "chat.grounding.state.stale": "veraltet",
+  "chat.grounding.state.indexing": "wird eingelesen",
+  "chat.grounding.state.stale": "neu einlesen nötig",
   "chat.grounding.state.deleting": "wird gelöscht",
   "chat.grounding.state.error": "fehlgeschlagen",
   "chat.memory.panel": "Konversationsspeicher",
@@ -6517,25 +6524,24 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.delete.confirmButton": "Connector löschen",
   "atlassianConnectors.add.open": "Connector hinzufügen",
   "atlassianConnectors.add.provider": "Anbieter",
-  "atlassianConnectors.add.displayName": "Bezeichnung",
+  "atlassianConnectors.add.displayName": "Name",
   "atlassianConnectors.add.displayNamePlaceholder": "z. B. Engineering Confluence",
-  "atlassianConnectors.add.baseUrl": "Basis-URL",
+  "atlassianConnectors.add.baseUrl": "Adresse",
   "atlassianConnectors.add.baseUrlPlaceholder": "https://ihre-domain.atlassian.net",
   "atlassianConnectors.add.email": "Konto-E-Mail",
   "atlassianConnectors.add.emailPlaceholder": "sie@example.com",
-  "atlassianConnectors.add.token": "API-Token",
-  "atlassianConnectors.add.tokenPlaceholder": "API-Token einfügen",
+  "atlassianConnectors.add.token": "Zugriffstoken",
+  "atlassianConnectors.add.tokenPlaceholder": "Zugriffstoken einfügen",
   "atlassianConnectors.add.tokenHint":
-    "Das API-Token wird sicher gespeichert und nach dem Speichern nie wieder angezeigt.",
+    "Das Zugriffstoken wird sicher gespeichert und nach dem Speichern nie wieder angezeigt.",
   "atlassianConnectors.add.submit": "Connector speichern",
   "atlassianConnectors.add.saving": "Wird gespeichert…",
   "atlassianConnectors.add.cancel": "Abbrechen",
-  "atlassianConnectors.validation.displayName":
-    "Geben Sie eine Bezeichnung für diesen Connector ein.",
+  "atlassianConnectors.validation.displayName": "Geben Sie einen Namen für diesen Connector ein.",
   "atlassianConnectors.validation.baseUrl":
-    "Geben Sie eine HTTPS-URL ohne eingebettete Anmeldedaten, Query oder Fragment ein.",
-  "atlassianConnectors.validation.email": "Geben Sie die Konto-E-Mail für das API-Token ein.",
-  "atlassianConnectors.validation.token": "Fügen Sie das API-Token ein.",
+    "Geben Sie eine HTTPS-Adresse ohne eingebettete Anmeldedaten, Query oder Fragment ein.",
+  "atlassianConnectors.validation.email": "Geben Sie die Konto-E-Mail für das Zugriffstoken ein.",
+  "atlassianConnectors.validation.token": "Fügen Sie das Zugriffstoken ein.",
   "atlassianConnectors.verify.button": "Verbindung prüfen",
   "atlassianConnectors.verify.verifying": "Wird geprüft…",
   "atlassianConnectors.verify.ok.label": "Verbindung geprüft",
@@ -6591,7 +6597,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.sync.progressTitle": "Fortschritt",
   "atlassianConnectors.sync.progress.enumerated": "Erfasst",
   "atlassianConnectors.sync.progress.fetched": "Abgerufen",
-  "atlassianConnectors.sync.progress.indexed": "Indiziert",
+  "atlassianConnectors.sync.progress.indexed": "Eingelesen",
   "atlassianConnectors.sync.progress.skipped": "Übersprungen",
   "atlassianConnectors.sync.progress.failed": "Fehlgeschlagen",
   "atlassianConnectors.sync.statusLabel": "Status",
@@ -7025,7 +7031,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuchen Sie es erneut, um das Dokument erneut anzufordern.",
   "pdfCitationPreviewWindow.failure.changed.title": "Vorschau geändert",
   "pdfCitationPreviewWindow.failure.changedStatus.message":
-    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffnen Sie die Antwort erneut oder indizieren Sie das Dokument neu, bevor Sie die Vorschau erneut anzeigen.",
+    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffnen Sie die Antwort erneut oder lesen Sie das Dokument neu ein, bevor Sie die Vorschau erneut anzeigen.",
   "pdfCitationPreviewWindow.failure.tooLarge.title": "Vorschau zu groß",
   "pdfCitationPreviewWindow.failure.tooLarge.message":
     "Das verifizierte PDF überschreitet die Größenbegrenzung für die passive Vorschau dieses Betrachters.",
@@ -7037,7 +7043,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "pdfCitationPreviewWindow.failure.notReady.message":
     "Keiko verifiziert die PDF-Quelle für die passive Vorschau noch. Versuchen Sie es in Kürze erneut.",
   "pdfCitationPreviewWindow.failure.sourceChanged.message":
-    "Die verifizierten PDF-Bytes stimmen nicht mehr mit dem Zitat überein, das diese Vorschau geöffnet hat. Indizieren Sie das Dokument neu und fragen Sie erneut.",
+    "Die verifizierten PDF-Bytes stimmen nicht mehr mit dem Zitat überein, das diese Vorschau geöffnet hat. Lesen Sie das Dokument neu ein und fragen Sie erneut.",
   "pdfCitationPreviewWindow.failure.sourceUnavailable.title": "Vorschauquelle nicht verfügbar",
   "pdfCitationPreviewWindow.failure.sourceUnavailable.message":
     "Die verifizierte PDF-Quelle ist für die passive Vorschau nicht mehr verfügbar. Suchen Sie die Datei oder binden Sie das Quellstammverzeichnis neu ein.",
@@ -7742,7 +7748,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.status.failed": "Update fehlgeschlagen",
   "updates.remediation.restart": "Neustart erforderlich",
   "updates.remediation.repair": "Lokale Statusreparatur",
-  "updates.remediation.reindex": "Lokales Wissen neu indexieren",
+  "updates.remediation.reindex": "Lokales Wissen neu einlesen",
   "updates.remediation.migration": "Migration erforderlich",
   "updates.remediation.manualReview": "Prüfung erforderlich",
   "updates.actionStatus.pending": "Ausstehend",

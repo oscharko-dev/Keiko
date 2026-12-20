@@ -13,6 +13,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   ApiError,
+  CHAT_TURN_MODEL_HEADERS,
   bffFailure,
   combineAbortSignals,
   DESKTOP_CHAT_STREAM_IDLE_LIMIT_MS,
@@ -342,7 +343,11 @@ async function streamDesktopChatTurn(
   const requestInit: RequestInit = {
     method: "POST",
     body: JSON.stringify(input),
-    headers: { Accept: "text/event-stream", "x-keiko-chat-pending-lease": "bounded" },
+    headers: {
+      ...CHAT_TURN_MODEL_HEADERS,
+      Accept: "text/event-stream",
+      "x-keiko-chat-pending-lease": "bounded",
+    },
   };
   const res = await fetchWithinIdleLimit(
     "/api/desktop/chat/stream",

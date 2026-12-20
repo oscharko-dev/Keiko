@@ -203,6 +203,35 @@ describe("local knowledge BFF boundary helpers", () => {
     ).toBe("Knowledge Pod Set");
   });
 
+  it("gives a collection its member pods' ids and a single pod none", () => {
+    const setId = "set-members" as CapsuleSetId;
+    const members = ["cap-a", "cap-b"] as KnowledgeCapsuleId[];
+    const summary = podSummary(setId, "pod-set", "Credit complete");
+    const set = capsuleSetsForKnowledgePodUi({
+      capsuleSets: [{ id: setId, displayName: "Credit complete", capsuleCount: 2, composedAt: 1 }],
+      knowledgePods: [
+        { ...summary, compatibility: { ...summary.compatibility, capsuleIds: members } },
+      ],
+    })[0];
+    expect(set?.knowledgePod?.memberIds).toEqual(["cap-a", "cap-b"]);
+
+    const capsuleId = "cap-single" as KnowledgeCapsuleId;
+    const capsule = capsulesForKnowledgePodUi({
+      capsules: [
+        {
+          id: capsuleId,
+          displayName: "One",
+          lifecycleState: "ready",
+          sourceCount: 1,
+          updatedAt: 1,
+        },
+      ],
+      knowledgePods: [podSummary(capsuleId, "pod", "One")],
+    })[0];
+    expect(capsule?.knowledgePod).toBeDefined();
+    expect(capsule?.knowledgePod?.memberIds).toBeUndefined();
+  });
+
   it("maps Knowledge Pod embedding guidance into optional UI metadata", () => {
     const capsuleId = "cap-legacy" as KnowledgeCapsuleId;
     const capsule = capsulesForKnowledgePodUi({
@@ -240,7 +269,9 @@ describe("local knowledge BFF boundary helpers", () => {
       queryEmbeddingAllowed: false,
       guidance: { code: "reindex-recommended", scope: "pod", tone: "warning" },
     });
-    expect(englishGuidance(capsule?.knowledgePod?.guidance).label).toBe("Reindex recommended");
+    expect(englishGuidance(capsule?.knowledgePod?.guidance).label).toBe(
+      "Processing again recommended",
+    );
   });
 
   it("surfaces HTML manual source kind and readiness through existing pod metadata", () => {
@@ -548,7 +579,7 @@ describe("local knowledge BFF boundary helpers", () => {
     expect(englishGuidance(capsuleSet?.knowledgePod?.guidance)).toMatchObject({
       label: "Embedding mismatch",
       description:
-        "Semantic retrieval is disabled for affected set members until they are reindexed locally.",
+        "Semantic retrieval is disabled for affected set members until they are processed again locally.",
     });
   });
 
@@ -804,14 +835,14 @@ describe("local knowledge BFF boundary helpers", () => {
       tone: "warning",
     });
     expect(englishGuidance(guidanceAt(capsules, 0))).toMatchObject({
-      label: "Manual indexing",
+      label: "Manual processing",
       description: expect.stringContaining("not yet ready to contribute evidence"),
     });
     expect(guidanceAt(capsules, 1)).toMatchObject({
       code: "manual-indexing",
       tone: "warning",
     });
-    expect(englishGuidance(guidanceAt(capsules, 1)).label).toBe("Manual indexing");
+    expect(englishGuidance(guidanceAt(capsules, 1)).label).toBe("Manual processing");
     expect(guidanceAt(capsules, 2)).toMatchObject({
       code: "manual-unavailable",
       tone: "danger",

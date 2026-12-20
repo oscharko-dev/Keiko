@@ -38,7 +38,7 @@ async function reloadHub(page) {
   );
   await page.reload();
   assert.equal((await loaded).status(), 200);
-  const hub = page.getByRole("region", { name: /Local Knowledge/ });
+  const hub = page.getByRole("region", { name: /Knowledge Pods/ });
   await hub.waitFor({ state: "visible" });
   return hub;
 }
@@ -171,7 +171,7 @@ async function assertConsentRouteRetired(page, context, grant) {
 }
 
 async function confirmDisconnectedChat(page, region, connection) {
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
   await region.waitFor({ state: "visible" });
   await assertPodNotConnected(page, region, "Renamed browser Jira");
   if (connection !== "dropdown") {
@@ -182,13 +182,13 @@ async function confirmDisconnectedChat(page, region, connection) {
 
 /** The Chat's Connectors panel shows the renamed Pod still switched on for this Chat. */
 async function confirmRenamedConnection(page, region) {
-  const toggle = page.getByRole("button", { name: "Local Knowledge", exact: true });
+  const toggle = page.getByRole("button", { name: "Knowledge Pods", exact: true });
   await toggle.click();
   await openConnectors(page, region);
   await checked(page, podSwitch(page, "Renamed browser Jira")).waitFor();
   await closeConnectors(region);
   await toggle.click();
-  await page.getByRole("region", { name: /Local Knowledge/ }).waitFor({ state: "visible" });
+  await page.getByRole("region", { name: /Knowledge Pods/ }).waitFor({ state: "visible" });
 }
 
 /** Executes only explicit visible lifecycle controls; confirms public custody and Chat state independently. */
@@ -198,8 +198,8 @@ export async function qualifyBrowserLifecycle(page, context, chat, completed, co
   const grant = establishedGrant(completed);
   await assertConsentRouteRetired(page, context, grant);
   const region = page.getByRole("region", { name: /Synthetic Jira browser Chat/ });
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
-  const hub = page.getByRole("region", { name: /Local Knowledge/ });
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
+  const hub = page.getByRole("region", { name: /Knowledge Pods/ });
   const initialCard = hub.getByTestId("acx-connector").filter({ hasText: "Browser Jira" });
   const renameResult = await rename(page, initialCard, context, identity);
   const renamed = renameResult.credential;

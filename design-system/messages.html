@@ -318,6 +318,48 @@
           grid-template-columns: 1fr;
         }
       }
+      @media (max-width: 46rem), (min-width: 901px) and (max-width: 1110px) {
+        .map-table,
+        .map-table tbody,
+        .map-table tr {
+          display: block;
+        }
+        .map-table thead {
+          position: absolute;
+          inline-size: 1px;
+          block-size: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        .map-table tbody tr {
+          border-bottom: 1px solid var(--border-default);
+          padding-block: var(--space-4);
+        }
+        .map-table tbody td {
+          display: block;
+          width: auto;
+          border: 0;
+          padding: var(--space-2) 0;
+        }
+        .map-table tbody td::before {
+          display: block;
+          font-size: var(--text-label);
+          font-weight: var(--weight-semibold);
+          color: var(--text-secondary);
+        }
+        .map-table td:first-child::before {
+          content: "State" / "";
+        }
+        .map-table td:nth-child(2)::before {
+          content: "Level" / "";
+        }
+        .map-table td:nth-child(3)::before {
+          content: "Tone" / "";
+        }
+        .map-table td:nth-child(4)::before {
+          content: "Example" / "";
+        }
+      }
     </style>
   </head>
   <body class="ds">
@@ -571,7 +613,7 @@
             <span class="tag" style="color: var(--danger)">Red is earned</span>
             <div>
               Before you choose the error level, name what failed, what is lost or what is at risk.
-              If you can't name one of the three, it isn't red.
+              If you can't name one of the three, it isn't red. A pending decision is a to-do.
             </div>
           </div>
           <div class="note">
@@ -1022,7 +1064,7 @@
               <div class="mock-hd">
                 <span class="ico" data-licon="terminal" data-size="15"></span
                 ><span data-copy="win.wb">Coding Workbench</span
-                ><span class="st" data-copy="st.run">Running</span>
+                ><span class="st" data-copy="st.failed">Failed</span>
               </div>
               <div class="mock-bd">
                 <div class="c-msg c-msg--danger c-msg--compact" role="alert">
@@ -1361,6 +1403,7 @@
             "win.wb": "Coding Workbench",
             "st.idle": "Bereit",
             "st.run": "Läuft",
+            "st.failed": "Fehlgeschlagen",
             "chat.empty": "Wie kann ich dir heute helfen?",
             "chat.ph": "Frag Keiko …",
             "wb.ph": "Lass Keiko etwas in diesem Projekt prüfen …",

@@ -4,44 +4,58 @@ import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useGitHubConnections } from "../../useGitHubConnections";
 import { useGitHubPodsCatalog } from "../../useGitHubPodChoices";
+import { PodGroupHeading } from "@/app/local-knowledge/pod-row";
 import { GitHubPodCard } from "./GitHubPodCard";
 import { GitHubPodEditor } from "./GitHubPodEditor";
+import { ConnectDialog } from "./ConnectDialog";
+import { GitHubMark } from "@/app/local-knowledge/pod-icon";
 import styles from "./connectors.module.css";
 
-export function GitHubPodsPanel(): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const catalog = useGitHubPodsCatalog(true);
-  const connections = useGitHubConnections();
+/** The pod being edited, a new one, or none. */
+type GitHubPodEditing = GitHubPodView | "new" | undefined;
+
+/**
+ * The GitHub Pods section. In the Knowledge Pods overview (`createRequest` set) it is the GitHub
+ * group: it shows only while it has a pod, the overview's one Create pod menu opens its editor, and
+ * it has no create button of its own.
+ */
+
+export function GitHubPodsPanel({
+  createRequest,
+  onPodCount,
+}: {
+  readonly createRequest?: number;
+  /** Told how many GitHub pods the overview group shows, so the overview knows it is not empty. */
+  readonly onPodCount?: (count: number) => void;
+} = {}): ReactNode {
+  const { catalog, connections, editing, setEditing } = useGitHubPodsPanel(
+    createRequest,
+    onPodCount,
+  );
   const id = useId();
-  const [editing, setEditing] = useState<GitHubPodView | "new">();
   const create = useRef<HTMLButtonElement | null>(null);
+  const hub = createRequest !== undefined;
+  if (hub && hiddenInOverview(catalog, connections, editing)) return null;
   return (
     <section className={`${styles.scope} ${styles.cmpEmbedded} acx-panel`} aria-labelledby={id}>
-      <header className={`lk-header ${styles.cmpEmbeddedToolbar}`}>
-        <h2 className={`lk-title ${styles.cmpPodTitle}`} id={id}>
-          {t("chat.connectors.github")}
-        </h2>
-        {editing === undefined ? (
-          <CreateButton button={create} onCreate={() => setEditing("new")} />
-        ) : null}
-      </header>
-      {editing === undefined ? null : (
-        <GitHubPodEditor
-          key={editing === "new" ? "new" : editing.id}
-          pod={editing === "new" ? undefined : editing}
-          connections={connections}
-          pods={catalog.pods}
-          onClose={() => setEditing(undefined)}
-        />
-      )}
+      <PanelHeading
+        hub={hub}
+        id={id}
+        showCreate={editing === undefined}
+        create={create}
+        onCreate={() => setEditing("new")}
+      />
+      <GitHubPodEditing
+        editing={editing}
+        connections={connections}
+        pods={catalog.pods}
+        onClose={() => setEditing(undefined)}
+      />
       <GitHubPodsFeedback
         catalog={catalog}
-        adding={editing === "new"}
+        adding={editing === "new" || hub}
         connectionsFailed={connections.failed}
-        onRetry={() => {
-          catalog.reload();
-          connections.reload();
-        }}
+        onRetry={() => retryBoth(catalog, connections)}
       />
       <GitHubPodList
         catalog={catalog}
@@ -50,6 +64,120 @@ export function GitHubPodsPanel(): ReactNode {
         fallback={create}
       />
     </section>
+  );
+}
+
+/** A new GitHub pod is connected in the shared connect dialog; an existing one is edited in place. */
+function GitHubPodEditing({
+  editing,
+  connections,
+  pods,
+  onClose,
+}: {
+  readonly editing: GitHubPodEditing;
+  readonly connections: ReturnType<typeof useGitHubConnections>;
+  readonly pods: readonly GitHubPodView[];
+  readonly onClose: () => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (editing === undefined) return null;
+  if (editing !== "new") {
+    return (
+      <GitHubPodEditor
+        key={editing.id}
+        pod={editing}
+        connections={connections}
+        pods={pods}
+        onClose={onClose}
+      />
+    );
+  }
+  return (
+    <ConnectDialog
+      mark={<GitHubMark size={18} />}
+      title={t("githubPods.connect.title")}
+      onClose={onClose}
+    >
+      <GitHubPodEditor
+        key="new"
+        pod={undefined}
+        connections={connections}
+        pods={pods}
+        onClose={onClose}
+      />
+    </ConnectDialog>
+  );
+}
+
+function retryBoth(
+  catalog: ReturnType<typeof useGitHubPodsCatalog>,
+  connections: ReturnType<typeof useGitHubConnections>,
+): void {
+  catalog.reload();
+  connections.reload();
+}
+
+interface GitHubPodsPanelState {
+  readonly catalog: ReturnType<typeof useGitHubPodsCatalog>;
+  readonly connections: ReturnType<typeof useGitHubConnections>;
+  readonly editing: GitHubPodEditing;
+  readonly setEditing: (editing: GitHubPodEditing) => void;
+}
+
+/** The pods, the connections and the open editor; the overview's Create request opens a new one. */
+function useGitHubPodsPanel(
+  createRequest: number | undefined,
+  onPodCount: ((count: number) => void) | undefined,
+): GitHubPodsPanelState {
+  const catalog = useGitHubPodsCatalog(true);
+  useEffect(() => {
+    onPodCount?.(catalog.pods.length);
+  }, [catalog.pods.length, onPodCount]);
+  const connections = useGitHubConnections();
+  const [editing, setEditing] = useState<GitHubPodEditing>();
+  useEffect(() => {
+    if (createRequest !== undefined && createRequest > 0) setEditing("new");
+  }, [createRequest]);
+  return { catalog, connections, editing, setEditing };
+}
+
+/** In the overview an empty or loading GitHub group is not there; a failure still speaks. */
+function hiddenInOverview(
+  catalog: ReturnType<typeof useGitHubPodsCatalog>,
+  connections: ReturnType<typeof useGitHubConnections>,
+  editing: GitHubPodEditing,
+): boolean {
+  if (editing !== undefined || catalog.failed || connections.failed) return false;
+  return catalog.pods.length === 0;
+}
+
+function PanelHeading({
+  hub,
+  id,
+  showCreate,
+  create,
+  onCreate,
+}: {
+  readonly hub: boolean;
+  readonly id: string;
+  readonly showCreate: boolean;
+  readonly create: RefObject<HTMLButtonElement | null>;
+  readonly onCreate: () => void;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (hub)
+    return (
+      <PodGroupHeading id={id}>
+        {/* i18n-exempt: GitHub is a product trademark. */ "GitHub"}
+      </PodGroupHeading>
+    );
+  return (
+    <header className={`lk-header ${styles.cmpEmbeddedToolbar}`}>
+      <h2 className={`lk-title ${styles.cmpPodTitle}`} id={id}>
+        {t("chat.connectors.github")}
+      </h2>
+      {showCreate ? <CreateButton button={create} onCreate={onCreate} /> : null}
+    </header>
   );
 }
 

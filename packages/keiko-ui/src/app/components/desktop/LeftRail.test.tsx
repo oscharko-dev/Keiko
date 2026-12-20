@@ -3,11 +3,12 @@
 // surfaces stay out of the rail.
 // Epic #518 — also verifies aria-pressed state on toggle buttons (WCAG 4.1.2).
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LeftRail } from "./LeftRail";
+import { clearKnowledgeCatalogCacheForTests } from "./knowledge-catalog";
 
 const NO_LAUNCHED = { open: 0, limit: 5 } as const;
 
@@ -149,7 +150,7 @@ describe("LeftRail — workspace tool buttons", () => {
     },
     {
       title: "renders Local Knowledge as a tool button (not a page-route link)",
-      name: "Local Knowledge",
+      name: "Knowledge Pods",
     },
   ])("$title", ({ name }) => {
     renderRail();
@@ -165,7 +166,7 @@ describe("LeftRail — workspace tool buttons", () => {
     },
     {
       title: "opens the Local Knowledge window via onTool('localKnowledge') when clicked",
-      name: "Local Knowledge",
+      name: "Knowledge Pods",
       tool: "localKnowledge",
     },
   ] as const)("$title", async ({ name, tool }) => {
@@ -205,7 +206,7 @@ describe("LeftRail — workspace tool buttons", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "MemoriaViva" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Local Knowledge" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Knowledge Pods" })).toBeInTheDocument();
   });
 
   it("uses the dedicated governed-coding Lift glyph at the 18px launcher size (#2694)", () => {
@@ -225,7 +226,7 @@ describe("LeftRail — workspace tool buttons", () => {
 
   it("marks the Local Knowledge button pressed when its window is open", () => {
     renderRail(new Set(["localKnowledge"]));
-    expect(screen.getByRole("button", { name: "Local Knowledge" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Knowledge Pods" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -406,5 +407,74 @@ describe("LeftRail — capped launchers", () => {
       expect(await axe(container)).toHaveNoViolations();
       unmount();
     }
+  });
+});
+
+describe("LeftRail — Knowledge Pods processing ring (knowledge-pods.html#mock-long-states)", () => {
+  function catalogResponse(capsules: readonly Record<string, unknown>[]): Response {
+    return new Response(JSON.stringify({ capsules, capsuleSets: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  async function renderWith(capsules: readonly Record<string, unknown>[]): Promise<void> {
+    clearKnowledgeCatalogCacheForTests();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes("capsule-sets")
+          ? new Response(JSON.stringify({ capsuleSets: [] }), { status: 200 })
+          : catalogResponse(capsules),
+      ),
+    );
+    renderRail();
+    await Promise.resolve();
+  }
+
+  const pod = {
+    id: "cap-1",
+    displayName: "Annual reports",
+    sourceCount: 1,
+    updatedAt: 1,
+  };
+  const running = {
+    status: "running",
+    startedAt: 1,
+    totalDocuments: 4,
+    processedDocuments: 1,
+    failedDocuments: 0,
+    skippedDocuments: 0,
+    resumableDocuments: 0,
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearKnowledgeCatalogCacheForTests();
+  });
+
+  it("shows the ring and names it while a pod is processed", async () => {
+    await renderWith([{ ...pod, lifecycleState: "indexing", latestRun: running }]);
+    expect(
+      await screen.findByRole("button", { name: "Knowledge Pods, processing" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("rail-ring")).toBeInTheDocument();
+  });
+
+  it("shows no ring when no pod is processed, nor for a run Keiko stopped by being closed", async () => {
+    await renderWith([
+      { ...pod, lifecycleState: "ready" },
+      {
+        ...pod,
+        id: "cap-2",
+        lifecycleState: "indexing",
+        latestRun: { ...running, resumeJobId: "job-1" },
+      },
+    ]);
+    await waitFor(() => {
+      expect(vi.mocked(fetch)).toHaveBeenCalled();
+    });
+    expect(screen.getByRole("button", { name: "Knowledge Pods" })).toBeInTheDocument();
+    expect(screen.queryByTestId("rail-ring")).not.toBeInTheDocument();
   });
 });

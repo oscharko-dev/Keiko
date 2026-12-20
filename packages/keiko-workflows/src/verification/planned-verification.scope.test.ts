@@ -1,0 +1,91 @@
+// #4878: a workflow's verify stage runs its plan inside the host's step scope, so on Windows without
+// a container runtime its steps get the step supervisor and the private step copy the server's
+// scope provides, instead of being refused for a missing backend.
+
+import { describe, expect, it, vi } from "vitest";
+import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
+import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { memFs } from "@oscharko-dev/keiko-workspace/testing";
+import type { VerificationDeps, VerificationPlan } from "@oscharko-dev/keiko-verification";
+import {
+  runPlannedVerification,
+  type VerificationRunHost,
+  type VerificationStepScope,
+} from "./planned-verification.js";
+
+const recorded = vi.hoisted(() => ({ deps: [] as VerificationDeps[], events: [] as string[] }));
+
+vi.mock("@oscharko-dev/keiko-verification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@oscharko-dev/keiko-verification")>();
+  return {
+    ...actual,
+    runVerification: (
+      plan: VerificationPlan,
+      deps: VerificationDeps,
+    ): ReturnType<typeof actual.runVerification> => {
+      recorded.deps.push(deps);
+      recorded.events.push("run");
+      return actual.runVerification({ ...plan, steps: [] }, deps);
+    },
+  };
+});
+
+const ROOT = "/fixture";
+const workspace = { root: ROOT } as WorkspaceInfo;
+const copy = { root: "/fixture-copy" } as WorkspaceInfo;
+
+function host(scope?: VerificationStepScope): VerificationRunHost {
+  return {
+    signal: new AbortController().signal,
+    now: () => 0,
+    deps: { ...(scope === undefined ? {} : { verificationStepScope: scope }) },
+  };
+}
+
+// No step runs in this test, so the supervisor is never used.
+const supervisor = {} as unknown as WindowsStepSupervisor;
+
+describe("the verify stage's step scope (#4878)", () => {
+  it("runs the plan inside the scope with the supervisor and the private step copy", async () => {
+    recorded.deps = [];
+    recorded.events = [];
+    const scope: VerificationStepScope = async (scoped, run) => {
+      recorded.events.push(`scope:${scoped.root}`);
+      try {
+        return await run({ windowsStepSupervisor: supervisor, stepWorkspace: () => copy });
+      } finally {
+        recorded.events.push("scope-closed");
+      }
+    };
+    await runPlannedVerification(host(scope), workspace, memFs(ROOT, {}), {
+      plan: { workspaceRoot: ROOT, steps: [] },
+      approvedScriptsDigest: undefined,
+    });
+    expect(recorded.events).toEqual([`scope:${ROOT}`, "run", "scope-closed"]);
+    expect(recorded.deps[0]?.windowsStepSupervisor).toBe(supervisor);
+    expect(recorded.deps[0]?.stepWorkspace?.()).toBe(copy);
+    expect(recorded.deps[0]?.workspace).toBe(workspace);
+  });
+
+  it("runs the plan unchanged when the host's scope adds nothing", async () => {
+    recorded.deps = [];
+    await runPlannedVerification(
+      host((_scoped, run) => run(undefined)),
+      workspace,
+      memFs(ROOT, {}),
+      { plan: { workspaceRoot: ROOT, steps: [] }, approvedScriptsDigest: undefined },
+    );
+    expect(recorded.deps[0]?.windowsStepSupervisor).toBeUndefined();
+    expect(recorded.deps[0]?.stepWorkspace).toBeUndefined();
+  });
+
+  it("runs the plan directly when the host has no scope", async () => {
+    recorded.deps = [];
+    await runPlannedVerification(host(), workspace, memFs(ROOT, {}), {
+      plan: { workspaceRoot: ROOT, steps: [] },
+      approvedScriptsDigest: undefined,
+    });
+    expect(recorded.deps).toHaveLength(1);
+    expect(recorded.deps[0]?.stepWorkspace).toBeUndefined();
+  });
+});

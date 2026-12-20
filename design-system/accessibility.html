@@ -21,8 +21,12 @@
     <link rel="stylesheet" href="keiko-tokens.css" />
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="audit-palette.generated.css" />
     <link rel="stylesheet" href="components.css" />
     <style>
+      .contrast-card {
+        padding: var(--space-4) var(--space-8);
+      }
       .ac-table {
         width: 100%;
         border-collapse: collapse;
@@ -52,7 +56,8 @@
         padding: 8px 14px;
         border-radius: var(--radius-sm);
         font-size: 14px;
-        white-space: nowrap;
+        max-inline-size: 100%;
+        white-space: normal;
       }
       .ac-role {
         font-size: 12.5px;
@@ -73,6 +78,17 @@
         color: var(--accent-text);
         border: 1px solid var(--accent-line);
         background: var(--accent-dim);
+      }
+      @media (max-width: 40rem) {
+        .main .contrast-card {
+          padding-inline: var(--space-3);
+        }
+        .ac-table {
+          table-layout: fixed;
+        }
+        .ac-table :is(.ac-sample, .pass) {
+          padding-inline: var(--space-1);
+        }
       }
       .pass.aaa {
         color: var(--accent-text);
@@ -179,10 +195,9 @@
         <div class="ey">Guidelines · 06</div>
         <h1>Accessibility &amp; readability</h1>
         <p class="lead">
-          Keiko is a tool people stare at for eight, twelve, more hours — in dark rooms and bright
-          ones, indoors and out, across resolutions and devices. Comfort over long sessions isn’t a
-          feature here; it’s the baseline. Toggle the theme (top-left) and read every rule on this
-          page in both.
+          Try these examples in both appearances. Switch contrast, increase text size and move
+          through the page using only the keyboard. Check secondary labels as carefully as the main
+          text.
         </p>
       </header>
 
@@ -191,13 +206,12 @@
           <div class="num">01 — CONTRAST</div>
           <h2>Text contrast</h2>
           <p>
-            Every text tone is measured against the surface it sits on and clears WCAG 1.4.3 — in
-            <em>both</em> themes. The neutral hue (160) keeps the same ramp; chromatic tones darken
-            in light so green, red and amber text stay ≥ 4.5:1 on white. Samples below render in the
-            current theme.
+            The table measures the text and background of each sample in your current appearance.
+            Change Appearance or Contrast to check a different combination. Results use the
+            unrounded ratio.
           </p>
         </div>
-        <div class="card" style="padding: 8px 24px">
+        <div class="card contrast-card">
           <table class="ac-table">
             <thead>
               <tr>
@@ -215,8 +229,8 @@
                   >
                 </td>
                 <td class="ac-role">Primary · titles, key values</td>
-                <td class="ac-ratio">≈ 15:1</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -225,8 +239,8 @@
                   >
                 </td>
                 <td class="ac-role">Muted · body, secondary</td>
-                <td class="ac-ratio">≈ 7.2:1</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -235,8 +249,8 @@
                   >
                 </td>
                 <td class="ac-role">Dim · tertiary, glyphs</td>
-                <td class="ac-ratio">≈ 5.4:1</td>
-                <td><span class="pass">AA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -245,8 +259,8 @@
                   >
                 </td>
                 <td class="ac-role">Faint · captions, labels</td>
-                <td class="ac-ratio">≈ 5.0:1</td>
-                <td><span class="pass">AA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -255,8 +269,8 @@
                   >
                 </td>
                 <td class="ac-role">Accent text · links, emphasis</td>
-                <td class="ac-ratio">≈ 5.9:1</td>
-                <td><span class="pass">AA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -265,8 +279,8 @@
                   >
                 </td>
                 <td class="ac-role">Danger · errors</td>
-                <td class="ac-ratio">≈ 5.3:1</td>
-                <td><span class="pass">AA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
             </tbody>
           </table>
@@ -274,14 +288,12 @@
         <div class="note flag" style="margin-top: 18px">
           <span class="tag">Rule</span>
           <div>
-            Minimum <b>4.5:1</b> for text, <b>3:1</b> for large text and meaningful graphics (the
-            focus ring, status fills). Every ratio on this page is
-            <b>computed live in your browser</b> on load — nothing is typed by hand — and the full
-            four-mode matrix (dark · light · dark+HC · light+HC) with an engine self-test lives on
-            <a href="a11y-audit.html" style="color: var(--accent-text)">Measured Contrast</a>.
-            Resting hairline borders are intentionally subtle and <em>decorative</em>: a control's
-            boundary is carried by its fill and the 3:1 focus ring, per WCAG 1.4.11, not by the
-            divider line.
+            Use at least <b>4.5:1</b> for regular text and <b>3:1</b> for large text and meaningful
+            graphics. Keep control boundaries and focus indicators distinguishable from adjacent
+            surfaces. Use subtle dividers only for decoration. See
+            <a href="a11y-audit.html" style="color: var(--accent-text)"
+              >all four modes and the measurement self-test</a
+            >.
           </div>
         </div>
       </section>
@@ -289,16 +301,14 @@
       <section class="sec" id="high-contrast">
         <div class="sec-head">
           <div class="num">02 — HIGH CONTRAST</div>
-          <h2>A first-class third mode</h2>
+          <h2>High contrast in both appearances</h2>
           <p>
-            High contrast isn’t a bright-room nudge bolted onto a theme — it’s a full, selectable
-            mode that pairs with <em>both</em> appearances (dark+HC, light+HC). Every text tone is
-            lifted to WCAG <b>AAA (≥ 7:1)</b>, every UI line to ≥ 3:1, the focus ring thickens to
-            3px, and status + accent brighten. Switch it from the sidebar —
-            <b>Contrast → Auto / High</b> — or let the OS drive it.
+            This preview always uses High contrast. Compare it with the current settings above. High
+            contrast targets at least <b>7:1</b> for normal text and widens the focus ring. Choose
+            <b>Contrast → High</b> to apply it throughout the reference.
           </p>
         </div>
-        <div class="card" style="padding: 8px 24px; margin-bottom: 18px">
+        <div class="card contrast-card" data-hc="more" style="margin-bottom: var(--space-7)">
           <table class="ac-table">
             <thead>
               <tr>
@@ -314,12 +324,12 @@
                   <span
                     class="ac-sample"
                     style="background: var(--card); color: var(--fg); font-weight: 600"
-                    >Aa — High contrast</span
+                    >Aa — Primary text</span
                   >
                 </td>
                 <td class="ac-role">Primary text</td>
-                <td class="ac-ratio">dark 18.6 · light 20.1</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -328,8 +338,8 @@
                   >
                 </td>
                 <td class="ac-role">Muted</td>
-                <td class="ac-ratio">dark 13.0 · light 13.6</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -338,8 +348,8 @@
                   >
                 </td>
                 <td class="ac-role">Dim</td>
-                <td class="ac-ratio">dark 11.4 · light 11.7</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -348,8 +358,8 @@
                   >
                 </td>
                 <td class="ac-role">Faint</td>
-                <td class="ac-ratio">dark 10.7 · light 10.8</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -358,8 +368,8 @@
                   >
                 </td>
                 <td class="ac-role">Accent text</td>
-                <td class="ac-ratio">dark 12.9 · light 7.5</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
               <tr>
                 <td>
@@ -368,8 +378,8 @@
                   >
                 </td>
                 <td class="ac-role">Danger</td>
-                <td class="ac-ratio">dark 8.0 · light 8.8</td>
-                <td><span class="pass aaa">AAA</span></td>
+                <td class="ac-ratio">—</td>
+                <td><span class="pass">—</span></td>
               </tr>
             </tbody>
           </table>
@@ -377,14 +387,9 @@
         <div class="note flag">
           <span class="tag">Resolution</span>
           <div>
-            Order is <b>enterprise-correct</b>: the OS may raise contrast (<code
-              >@media (prefers-contrast: more)</code
-            >), and an explicit in-app choice (<code>[data-hc="more"]</code>) may raise it too —
-            neither silently <em>lowers</em> it below what the user asked for at system level. The
-            whole system is token-driven, so every component inherits HC for free, and Windows /
-            <code>forced-colors</code> High Contrast hands the focus ring and card edges to the OS
-            palette. <b>Samples above render in the current mode</b> — switch Contrast to
-            <b>High</b> in the sidebar to watch this page step up.
+            Auto follows the operating system. Choosing High keeps the stronger palette even when
+            the system preference changes. In Windows forced colours, let the operating system draw
+            the focus ring and control outlines.
           </div>
         </div>
       </section>
@@ -656,31 +661,40 @@
 
     <script src="a11y-measure.js"></script>
     <script>
-      // Replace every hand-free: compute each contrast sample's ratio live, in the
-      // current mode, from the actual rendered colours. No typed numbers survive.
       (function () {
-        document.querySelectorAll(".ac-table tr").forEach(function (tr) {
-          var s = tr.querySelector(".ac-sample"),
-            out = tr.querySelector(".ac-ratio");
-          if (!s || !out) return;
-          var cs = getComputedStyle(s);
-          var fg = KeikoA11y.toRGBA(cs.color),
-            bg = KeikoA11y.toRGBA(cs.backgroundColor);
-          var r = KeikoA11y.ratio(fg, bg);
-          out.textContent = r.toFixed(1) + ":1";
-          var badge = tr.querySelector(".pass");
-          if (badge) {
-            var aaa = r >= 7;
-            if (aaa) {
-              badge.textContent = "AAA";
-            } else if (r >= 4.5) {
-              badge.textContent = "AA";
-            } else {
-              badge.textContent = "—";
+        const root = document.documentElement;
+        const preview = document.querySelector("#high-contrast [data-hc]");
+        function measureSamples() {
+          preview.dataset.theme = root.dataset.theme;
+          document.querySelectorAll(".ac-table tr").forEach(function (tr) {
+            var s = tr.querySelector(".ac-sample"),
+              out = tr.querySelector(".ac-ratio");
+            if (!s || !out) return;
+            var cs = getComputedStyle(s);
+            var fg = KeikoA11y.toRGBA(cs.color),
+              bg = KeikoA11y.toRGBA(cs.backgroundColor);
+            var r = KeikoA11y.ratio(fg, bg);
+            out.textContent = Number.isFinite(r) ? r.toFixed(1) + ":1" : "Unavailable";
+            var badge = tr.querySelector(".pass");
+            if (badge) {
+              var aaa = r >= 7;
+              if (aaa) {
+                badge.textContent = "AAA";
+              } else if (r >= 4.5) {
+                badge.textContent = "AA";
+              } else {
+                badge.textContent = "—";
+              }
+              badge.classList.toggle("aaa", aaa);
             }
-            badge.classList.toggle("aaa", aaa);
-          }
+          });
+        }
+        measureSamples();
+        new MutationObserver(measureSamples).observe(root, {
+          attributes: true,
+          attributeFilter: ["data-theme", "data-hc"],
         });
+        window.matchMedia("(prefers-contrast: more)").addEventListener("change", measureSamples);
       })();
     </script>
 

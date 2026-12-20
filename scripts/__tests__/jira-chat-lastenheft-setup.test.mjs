@@ -93,6 +93,15 @@ function uiFixture(options = {}) {
       entry.resolve(response);
     }
   }
+  function startIndexing(capsulePath) {
+    if (state.failIndex) {
+      state.failIndex = false;
+      throw new Error("Private fixture error must never enter a public step result");
+    }
+    state.jobStarted = true;
+    state.indexed = (options.jobStatus ?? "succeeded") === "succeeded";
+    respond("POST", `${capsulePath}/index`, {}, 202, { jobId: "private-job-1" });
+  }
   async function click(role, name) {
     state.actions.push({ role, name });
     const capsulePath = "/api/local-knowledge/capsules/private-capsule-1";
@@ -104,23 +113,18 @@ function uiFixture(options = {}) {
       respond("POST", "/api/local-knowledge/capsules", { displayName: state.name }, 201, {
         capsule: capsuleDetail(state, options).capsule,
       });
-    } else if (name === "Index only specific documents") {
-      state.sourceSelectionVisible = true;
-    } else if (name === "Connect") {
-      const files = state.fields["Relative document paths"];
+    } else if (name === "Add") {
+      // "Add documents" (path entry on a host without a system dialog): the add connects the
+      // source and processing starts by itself (design-system/knowledge-pods.html).
+      const files = state.fields["Process only specific documents"];
       const scope = files
         ? { kind: "files", rootPath: state.fields["Source path"], files: files.split("\n") }
         : { kind: "folder", rootPath: state.fields["Source path"], recursive: true };
       state.scopes.push(scope);
       respond("POST", `${capsulePath}/connection`, { scope }, 201, {});
-    } else if (name === "Index this Knowledge Pod now") {
-      if (state.failIndex) {
-        state.failIndex = false;
-        throw new Error("Private fixture error must never enter a public step result");
-      }
-      state.jobStarted = true;
-      state.indexed = (options.jobStatus ?? "succeeded") === "succeeded";
-      respond("POST", `${capsulePath}/index`, {}, 202, { jobId: "private-job-1" });
+      startIndexing(capsulePath);
+    } else if (name === "Process this Knowledge Pod now") {
+      startIndexing(capsulePath);
     } else if (role === "option") {
       state.grounding = name;
     }
@@ -135,7 +139,8 @@ function uiFixture(options = {}) {
       isVisible: async () => state.sourceSelectionVisible,
       isEnabled: async () => true,
       count: async () => (scope === "dialog" && role === "textbox" ? 1 : 0),
-      textContent: async () => state.grounding,
+      textContent: async () =>
+        role === "test-id" ? (state.indexed ? "Ready" : "Not processed yet") : state.grounding,
       waitFor: async () => {
         if (role === "heading") expect(name).toBe(state.name);
       },
@@ -146,6 +151,7 @@ function uiFixture(options = {}) {
   const page = {
     getByRole: (role, { name } = {}) => locator(role, name),
     getByLabel: (name) => locator("label", name),
+    getByTestId: (id) => locator("test-id", id),
     locator: (selector) => locator(selector),
     waitForResponse: (predicate) =>
       new Promise((resolveResponse) => {

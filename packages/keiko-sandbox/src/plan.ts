@@ -17,8 +17,9 @@ import type {
 const FAIL_CLOSED_REASON =
   'execution isolation was requested (network: "none" or filesystem: "execution-root") but no compatible sandbox backend ' +
   "is available on this host. Network-only runs need bubblewrap or unshare on Linux, sandbox-exec " +
-  "on macOS, or docker/podman; execution-root runs need strict bubblewrap on Linux or " +
-  "docker/podman. macOS Seatbelt alone cannot contain detached descendants after command exit. " +
+  "on macOS, or docker/podman; execution-root runs need strict bubblewrap on Linux, sandbox-exec " +
+  "with the OS's own /usr/bin/perl on macOS, the verified step supervisor on Windows, or " +
+  "docker/podman. " +
   "Untrusted code is not executed.";
 
 // Shared with keiko-server's native runtime backend (nativeRuntimeProcessBackend.ts) so a Windows

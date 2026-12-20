@@ -26,10 +26,17 @@
     <style>
       .gx {
         display: grid;
-        grid-template-columns: 24px 34px 6px 16px 1fr;
+        grid-template-columns: var(--target-floor) 4ch repeat(2, var(--target-floor)) minmax(
+            0,
+            1fr
+          );
         align-items: center;
-        height: 1.7em;
+        min-block-size: 1lh;
         font: 400 13px/1.7 var(--font-mono);
+      }
+      .gx[aria-hidden] {
+        justify-items: center;
+        margin-block-end: var(--space-3);
       }
       .gx .bpm {
         display: grid;
@@ -37,13 +44,15 @@
       }
       .gx .gnum {
         text-align: right;
-        padding-right: 8px;
+        padding-right: var(--space-3);
         color: var(--ed-gutter-fg);
       }
       .gx.cur .gnum {
+        font-weight: var(--weight-strong);
         color: var(--ed-gutter-fg-active);
       }
       .gx .gv {
+        align-self: stretch;
         display: grid;
         place-items: center;
       }
@@ -53,7 +62,8 @@
         color: var(--ed-fold-arrow);
       }
       .gx .gc {
-        white-space: pre;
+        white-space: normal;
+        overflow-wrap: anywhere;
         color: var(--ed-fg);
         padding-left: 8px;
       }
@@ -98,8 +108,14 @@
             so muscle memory holds across files and languages.
           </p>
         </div>
-        <div class="ev-anat" style="padding-top: 36px">
+        <div class="ev-anat">
           <div class="ev-frame flat gwell" style="position: relative">
+            <div class="gx" aria-hidden="true">
+              <span class="ev-callout">1</span>
+              <span class="ev-callout">2</span>
+              <span class="ev-callout">3</span>
+              <span class="ev-callout">4</span>
+            </div>
             <div class="gx">
               <span class="bpm"></span><span class="gnum">10</span><span class="gv"></span
               ><span class="gf"></span
@@ -124,7 +140,9 @@
             </div>
             <div class="gx">
               <span class="bpm"><span class="ev-bp"></span></span><span class="gnum">12</span
-              ><span class="gv"><span class="ev-vcs mod"></span></span><span class="gf"></span
+              ><span class="gv"
+                ><span class="ev-vcs mod"><span class="ds-vh">Modified</span></span></span
+              ><span class="gf"></span
               ><span class="gc">
                 <span class="t-key">const</span> <span class="t-var">a</span>
                 <span class="t-op">=</span> <span class="t-fn">load</span
@@ -133,7 +151,9 @@
             </div>
             <div class="gx cur">
               <span class="bpm"></span><span class="gnum">13</span
-              ><span class="gv"><span class="ev-vcs add"></span></span><span class="gf"></span
+              ><span class="gv"
+                ><span class="ev-vcs add"><span class="ds-vh">Added</span></span></span
+              ><span class="gf"></span
               ><span class="gc">
                 <span class="t-key">return</span> <span class="t-var">a</span
                 ><span class="t-op">.</span><span class="t-prop">id</span
@@ -144,10 +164,6 @@
               <span class="bpm"></span><span class="gnum">14</span><span class="gv"></span
               ><span class="gf"></span><span class="gc"><span class="t-pun">}</span></span>
             </div>
-            <span class="ev-callout" style="left: 8px; top: -30px">1</span>
-            <span class="ev-callout" style="left: 42px; top: -30px">2</span>
-            <span class="ev-callout" style="left: 74px; top: -30px">3</span>
-            <span class="ev-callout" style="left: 104px; top: -30px">4</span>
           </div>
         </div>
         <div class="ev-legend">
@@ -161,15 +177,15 @@
           <div class="li">
             <span class="n">2</span>
             <div>
-              <b>Line number</b> — current line lifts to <code>--ed-gutter-fg-active</code>; all
-              others sit at 38% of <code>--fg</code>.
+              <b>Line number</b> — keep the number on the first visual row of a wrapped line.
+              Emphasise the current line with weight as well as a background.
             </div>
           </div>
           <div class="li">
             <span class="n">3</span>
             <div>
-              <b>VCS change bar</b> — 3&nbsp;px bar: added / modified / staged; a caret marks a
-              deletion. <code>--ed-vcs-*</code>
+              <b>Change marks</b> — solid for added, dashed for modified, double for staged and a
+              caret for removed. Each mark has an accessible name. <code>--ed-vcs-*</code>
             </div>
           </div>
           <div class="li">
@@ -238,8 +254,8 @@
                 ><span class="t-num">2</span><span class="t-pun">);</span></span
               >
             </div>
-            <div style="position: absolute; left: 30px; top: 8px; z-index: 6">
-              <div class="ev-menu" style="min-width: 188px">
+            <div class="ev-choices">
+              <div class="ev-menu">
                 <div class="ev-mi on">
                   <span class="mic" style="color: var(--ed-run-glyph)"
                     ><span class="ico" data-licon="run" data-size="14"></span></span
@@ -339,7 +355,7 @@
                 style="
                   box-shadow:
                     0 0 0 3px var(--ed-breakpoint-ring),
-                    0 0 0 6px color-mix(in oklch, var(--danger) 20%, transparent);
+                    0 0 0 6px color-mix(in oklch, var(--text-primary) 20%, transparent);
                 "
               ></span>
             </div>
@@ -374,7 +390,9 @@
           <div class="ev-frame flat gwell" style="position: relative">
             <div class="gx">
               <span class="bpm"></span><span class="gnum">20</span
-              ><span class="gv"><span class="ev-vcs add"></span></span><span class="gf"></span
+              ><span class="gv"
+                ><span class="ev-vcs add"><span class="ds-vh">Added</span></span></span
+              ><span class="gf"></span
               ><span class="gc">
                 <span class="t-key">const</span> <span class="t-var">v2</span>
                 <span class="t-op">=</span> <span class="t-str">"/api/v2"</span
@@ -383,7 +401,9 @@
             </div>
             <div class="gx">
               <span class="bpm"></span><span class="gnum">21</span
-              ><span class="gv"><span class="ev-vcs mod"></span></span><span class="gf"></span
+              ><span class="gv"
+                ><span class="ev-vcs mod"><span class="ds-vh">Modified</span></span></span
+              ><span class="gf"></span
               ><span class="gc">
                 <span class="t-key">const</span> <span class="t-var">url</span>
                 <span class="t-op">=</span> <span class="t-var">v2</span>
@@ -393,7 +413,9 @@
             </div>
             <div class="gx">
               <span class="bpm"></span><span class="gnum">22</span
-              ><span class="gv"><span class="ev-vcs-rem"></span></span><span class="gf"></span
+              ><span class="gv"
+                ><span class="ev-vcs-rem"><span class="ds-vh">Removed</span></span></span
+              ><span class="gf"></span
               ><span class="gc">
                 <span class="t-key">return</span> <span class="t-fn">fetch</span
                 ><span class="t-pun">(</span><span class="t-var">url</span
@@ -402,8 +424,9 @@
             </div>
             <div class="gx">
               <span class="bpm"></span><span class="gnum">23</span
-              ><span class="gv"><span class="ev-vcs stg"></span></span><span class="gf"></span
-              ><span class="gc"> <span class="t-com">// staged</span></span>
+              ><span class="gv"
+                ><span class="ev-vcs stg"><span class="ds-vh">Staged</span></span></span
+              ><span class="gf"></span><span class="gc"> <span class="t-com">// staged</span></span>
             </div>
           </div>
           <div class="stack">
@@ -427,33 +450,27 @@
                 <tr>
                   <td class="tok">modified</td>
                   <td class="scope">--ed-vcs-modified</td>
-                  <td>
-                    <span class="ev-vcs mod" style="display: inline-block; height: 14px"></span> bar
-                    (info)
-                  </td>
+                  <td><span class="ev-vcs mod"></span> dashed</td>
                 </tr>
                 <tr>
                   <td class="tok">removed</td>
                   <td class="scope">--ed-vcs-removed</td>
                   <td>
-                    <span class="ev-vcs-rem" style="display: inline-block"></span> caret (danger)
+                    <span class="ev-vcs-rem" style="display: inline-block"></span> caret (neutral)
                   </td>
                 </tr>
                 <tr>
                   <td class="tok">staged</td>
                   <td class="scope">--ed-vcs-staged</td>
-                  <td>
-                    <span class="ev-vcs stg" style="display: inline-block; height: 14px"></span> bar
-                    (accent)
-                  </td>
+                  <td><span class="ev-vcs stg"></span> double</td>
                 </tr>
               </tbody>
             </table>
             <div class="note">
               <span class="tag" style="color: var(--fg-faint)">Reuse</span>
               <div>
-                Added reuses the diff-insert green; removed reuses <code>--danger</code>. The gutter
-                and the
+                Added reuses the diff-insert green; removed uses <code>--change-removed</code>. The
+                gutter and the
                 <a href="editor-theme.html" style="color: var(--accent-text)">diff surface</a> speak
                 one colour language.
               </div>
@@ -671,7 +688,7 @@
               <tr>
                 <td class="tok">breakpoint</td>
                 <td class="scope">--ed-breakpoint · -ring · -disabled</td>
-                <td>--danger</td>
+                <td>--text-primary</td>
               </tr>
               <tr>
                 <td class="tok">logpoint</td>
@@ -686,7 +703,7 @@
               <tr>
                 <td class="tok">vcs modified / removed</td>
                 <td class="scope">--ed-vcs-modified · -removed</td>
-                <td>--info · --danger</td>
+                <td>--info · --change-removed</td>
               </tr>
               <tr>
                 <td class="tok">fold</td>

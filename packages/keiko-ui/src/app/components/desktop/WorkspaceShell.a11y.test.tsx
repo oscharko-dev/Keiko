@@ -332,7 +332,7 @@ describe("Workspace shell accessibility", () => {
 
     await tabTo(screen.getByRole("button", { name: "Git" }));
     await tabTo(screen.getByRole("button", { name: "Editor" }));
-    await tabTo(screen.getByRole("button", { name: "Local Knowledge" }));
+    await tabTo(screen.getByRole("button", { name: "Knowledge Pods" }));
 
     await tabTo(screen.getByRole("button", { name: "Light mode" }));
     await user.keyboard("{Enter}");

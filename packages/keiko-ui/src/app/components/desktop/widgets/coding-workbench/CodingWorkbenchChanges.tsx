@@ -1,8 +1,8 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The virtualized file list and diff are named keyboard-scrollable regions. */
 "use client";
 
-import { useWorkbenchDomId } from "@/lib/workbench-slot";
-import { useMemo, useState, type ReactNode, type UIEvent } from "react";
+import { useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
+import { useMemo, useState, type CSSProperties, type ReactNode, type UIEvent } from "react";
 import type { GitChangedFile } from "@oscharko-dev/keiko-contracts";
 
 import type { UseCodingWorkbenchChangesResult } from "@/lib/useCodingWorkbenchChanges";
@@ -15,6 +15,15 @@ import {
 } from "./coding-workbench-i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { PaneResizer } from "../shared/PaneResizer";
+import {
+  CHANGES_SPLIT_LARGE_STEP,
+  CHANGES_SPLIT_MAX,
+  CHANGES_SPLIT_MIN,
+  CHANGES_SPLIT_PROPERTY,
+  CHANGES_SPLIT_STEP,
+  useChangesSplit,
+} from "./useChangesSplit";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -194,12 +203,49 @@ function ReadyChanges({
       {changes.files.length === 0 ? (
         <ChangesMessage text={t("codingWorkbench.changes.empty")} />
       ) : (
-        <div className={styles.changesLayout}>
-          <ChangedFileList changes={changes} t={t} />
-          <SelectedDiff changes={changes} t={t} />
-        </div>
+        <ChangesLayout changes={changes} t={t} />
       )}
     </>
+  );
+}
+
+/**
+ * The changed files list and the selected diff side by side, split by a divider the person drags or
+ * moves with the arrow keys (#4869). Both panes stretch to one row, so the section has one bottom
+ * edge; a narrow Workbench stacks them and hides the divider.
+ */
+function ChangesLayout({
+  changes,
+  t,
+}: {
+  readonly changes: UseCodingWorkbenchChangesResult;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const wid = useWorkbenchDomId();
+  const split = useChangesSplit(useWorkbenchSlot());
+  const filesId = wid("coding-workbench-changed-files-pane");
+  return (
+    <div
+      className={styles.changesLayout}
+      style={{ [CHANGES_SPLIT_PROPERTY]: `${String(split.share)}%` } as CSSProperties}
+    >
+      <ChangedFileList changes={changes} t={t} id={filesId} />
+      <PaneResizer
+        orientation="vertical"
+        className={styles.cmpChangesResizer}
+        label={t("codingWorkbench.changes.resize")}
+        value={split.share}
+        min={CHANGES_SPLIT_MIN}
+        max={CHANGES_SPLIT_MAX}
+        step={CHANGES_SPLIT_STEP}
+        largeStep={CHANGES_SPLIT_LARGE_STEP}
+        controls={filesId}
+        onDragMove={split.onDragMove}
+        onDragEnd={split.onDragEnd}
+        onStep={split.onStep}
+      />
+      <SelectedDiff changes={changes} t={t} />
+    </div>
   );
 }
 
@@ -227,14 +273,16 @@ function useFileWindow(files: readonly GitChangedFile[]): FileWindow {
 function ChangedFileList({
   changes,
   t,
+  id,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
+  readonly id: string;
 }): ReactNode {
   const wid = useWorkbenchDomId();
   const window = useFileWindow(changes.files);
   return (
-    <div className={styles.changesFiles}>
+    <div className={styles.changesFiles} id={id}>
       <p className={styles.changesPaneTitle} id={wid("coding-workbench-changed-files-title")}>
         {changedFilesText(changes.files.length, t, changes.totalFiles)}
       </p>

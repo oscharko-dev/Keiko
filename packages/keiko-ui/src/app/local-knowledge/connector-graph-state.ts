@@ -17,10 +17,13 @@ import {
   createCapsule,
   startIndexing,
   cancelIndexing,
+  resumeCapsuleLargeDocuments,
   disconnectCapsule,
+  deleteCapsule,
   deleteCapsuleSet,
 } from "@/lib/local-knowledge-api";
-import { formatError } from "./format-error";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { formatError, isRunPausedByPerson } from "./format-error";
 import type {
   ConnectorGraphProps,
   ConnectorGraphState,
@@ -76,8 +79,9 @@ function useCapsuleLoader(
 
   const reload = useCallback(
     async (background = false): Promise<void> => {
-      // Polls keep the mounted catalog available while the next native snapshot is in flight.
-      if (!background) setLoadStatus("loading");
+      // A list already on screen stays while the next snapshot is in flight (after a delete, a
+      // create or a poll): only the first load, or one after a failure, shows "loading".
+      if (!background) setLoadStatus((current) => (current === "ready" ? current : "loading"));
       setLoadError(null);
       try {
         const [capsuleResponse, capsuleSetResponse] = await Promise.all([
@@ -103,6 +107,7 @@ function useCapsuleLoader(
   useEffect(() => {
     void reload();
   }, [reload]);
+  // Interrupted pods also read "indexing"; the refresh keeps running for them so a Continue shows.
   useIndexingRefresh(
     capsules.some((capsule) => capsule.lifecycleState === "indexing"),
     reload,
@@ -118,11 +123,26 @@ function useCapsuleLoader(
   return { capsules, capsuleSets, loadStatus, loadError, reload: triggerReload };
 }
 
+// A failed row action is shown on the page and recorded body-free under its correlation id.
+function reportRowActionFailure(what: string, error: unknown): void {
+  reportClientDiagnostic(`Knowledge Pod ${what} failed.`, {
+    correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+  });
+}
+
+interface CapsuleActionImpls {
+  readonly startIndexingImpl: typeof startIndexing;
+  readonly cancelIndexingImpl: typeof cancelIndexing;
+  readonly resumeCapsuleImpl: typeof resumeCapsuleLargeDocuments;
+  readonly disconnectCapsuleImpl: typeof disconnectCapsule;
+  readonly deleteCapsuleImpl: typeof deleteCapsule;
+}
+
 function useCapsuleActions(
   reload: () => void,
-  startIndexingImpl: typeof startIndexing,
-  cancelIndexingImpl: typeof cancelIndexing,
-  disconnectCapsuleImpl: typeof disconnectCapsule,
+  impls: CapsuleActionImpls,
   onOpenCapsule: ((id: KnowledgeCapsuleId) => void) | undefined,
 ): {
   actionBusy: KnowledgeCapsuleId | null;
@@ -131,9 +151,16 @@ function useCapsuleActions(
   clearActionError: () => void;
   handleStartIndexing: (id: KnowledgeCapsuleId) => void;
   handleCancelIndexing: (id: KnowledgeCapsuleId) => void;
+  handleContinue: (id: KnowledgeCapsuleId, resumeJobId: string | undefined) => void;
   handleDisconnect: (id: KnowledgeCapsuleId) => void;
+  handleDeleteCapsule: (id: KnowledgeCapsuleId) => void;
   handleOpenHealth: (id: KnowledgeCapsuleId) => void;
+  removedIds: ReadonlySet<KnowledgeCapsuleId>;
 } {
+  const { startIndexingImpl, cancelIndexingImpl, disconnectCapsuleImpl, deleteCapsuleImpl } = impls;
+  // Pods the server confirmed deleted. They leave the list at once instead of standing there,
+  // back at "Ready", until the reload after the delete answers (ids are never reused).
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<KnowledgeCapsuleId>>(() => new Set());
   const router = useRouter();
   const [actionBusy, setActionBusy] = useState<KnowledgeCapsuleId | null>(null);
   // Tracked alongside the busy id so the row can swap the triggered button's
@@ -154,6 +181,11 @@ function useCapsuleActions(
       await action();
       reload();
     } catch (error) {
+      if (isRunPausedByPerson(error)) {
+        reload();
+        return;
+      }
+      reportRowActionFailure(`row action ${kind}`, error);
       setActionError(formatError(error));
     } finally {
       setActionBusy(null);
@@ -167,8 +199,34 @@ function useCapsuleActions(
   function handleCancelIndexing(id: KnowledgeCapsuleId): void {
     void runAction(id, "cancel", () => cancelIndexingImpl(id));
   }
+  function handleContinue(id: KnowledgeCapsuleId, resumeJobId: string | undefined): void {
+    if (resumeJobId === undefined) {
+      // Paused: a cancelled job is finished and cannot be continued by id, so a new run starts for
+      // the changed files. Inside it a large document picks up its kept page from its checkpoint.
+      handleStartIndexing(id);
+      return;
+    }
+    // Interrupted: the server continues exactly this job from its checkpoint (mode "resume" with
+    // resumeJobId). That request answers only when the run ends, so the row does not wait for it;
+    // the 2 s refresh of a processing pod shows the run.
+    setActionError(null);
+    impls.resumeCapsuleImpl(id, resumeJobId).then(reload, (error: unknown) => {
+      reload();
+      if (isRunPausedByPerson(error)) return;
+      reportRowActionFailure("row action continue", error);
+      setActionError(formatError(error));
+    });
+    reload();
+  }
   function handleDisconnect(id: KnowledgeCapsuleId): void {
     void runAction(id, "disconnect", () => disconnectCapsuleImpl(id));
+  }
+  function handleDeleteCapsule(id: KnowledgeCapsuleId): void {
+    void runAction(id, "delete", async () => {
+      const response = await deleteCapsuleImpl(id);
+      setRemovedIds((previous) => new Set(previous).add(id));
+      return response;
+    });
   }
   function handleOpenHealth(id: KnowledgeCapsuleId): void {
     if (onOpenCapsule !== undefined) {
@@ -191,8 +249,11 @@ function useCapsuleActions(
     clearActionError,
     handleStartIndexing,
     handleCancelIndexing,
+    handleContinue,
     handleDisconnect,
+    handleDeleteCapsule,
     handleOpenHealth,
+    removedIds,
   };
 }
 
@@ -215,6 +276,7 @@ function useCapsuleSetActions(
       await deleteCapsuleSetImpl(id);
       reload();
     } catch (error) {
+      reportRowActionFailure("collection delete", error);
       setCapsuleSetActionError(formatError(error));
     } finally {
       setCapsuleSetActionBusy(null);
@@ -271,6 +333,16 @@ function useCapsuleCreate(
   return { creating, createError, clearCreateError, handleCreateCapsule: doCreate };
 }
 
+function capsuleActionImpls(props: ConnectorGraphProps): CapsuleActionImpls {
+  return {
+    startIndexingImpl: props.startIndexingImpl ?? startIndexing,
+    cancelIndexingImpl: props.cancelIndexingImpl ?? cancelIndexing,
+    resumeCapsuleImpl: props.resumeCapsuleImpl ?? resumeCapsuleLargeDocuments,
+    disconnectCapsuleImpl: props.disconnectCapsuleImpl ?? disconnectCapsule,
+    deleteCapsuleImpl: props.deleteCapsuleImpl ?? deleteCapsule,
+  };
+}
+
 export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphState {
   const {
     fetchCapsulesImpl = fetchCapsules,
@@ -278,9 +350,6 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
       ? fetchCapsuleSets
       : emptyCapsuleSets,
     createCapsuleImpl = createCapsule,
-    startIndexingImpl = startIndexing,
-    cancelIndexingImpl = cancelIndexing,
-    disconnectCapsuleImpl = disconnectCapsule,
     deleteCapsuleSetImpl = deleteCapsuleSet,
     onOpenCapsule,
   } = props;
@@ -296,15 +365,12 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
     clearActionError,
     handleStartIndexing,
     handleCancelIndexing,
+    handleContinue,
     handleDisconnect,
+    handleDeleteCapsule,
     handleOpenHealth,
-  } = useCapsuleActions(
-    reload,
-    startIndexingImpl,
-    cancelIndexingImpl,
-    disconnectCapsuleImpl,
-    onOpenCapsule,
-  );
+    removedIds,
+  } = useCapsuleActions(reload, capsuleActionImpls(props), onOpenCapsule);
   const { creating, createError, clearCreateError, handleCreateCapsule } = useCapsuleCreate(
     createCapsuleImpl,
     reload,
@@ -317,7 +383,7 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
   } = useCapsuleSetActions(reload, deleteCapsuleSetImpl);
 
   return {
-    capsules,
+    capsules: removedIds.size === 0 ? capsules : capsules.filter((c) => !removedIds.has(c.id)),
     capsuleSets,
     loadStatus,
     loadError,
@@ -331,7 +397,9 @@ export function useConnectorGraph(props: ConnectorGraphProps): ConnectorGraphSta
     clearActionError,
     handleStartIndexing,
     handleCancelIndexing,
+    handleContinue,
     handleDisconnect,
+    handleDeleteCapsule,
     handleOpenHealth,
     handleCreateCapsule,
     capsuleSetActionBusy,

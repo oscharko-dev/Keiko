@@ -206,6 +206,21 @@ single-credential posture: the proxy layer may not introduce additional secrets.
    this directly: one physical connection serves both an unpinned and a pinned call to the same
    proxy, and the second request line still carries only its own call's target.
 
+### Package reads behind a proxy (#4877, 2026-12-18)
+
+Keiko's update check reads release metadata through `gatewayFetch` with `pinProxiedConnectTarget`
+set, unless the deployment set `egress.acknowledgeProxiedHostnamePolicy`, in which case the proxy
+keeps the host name. Before this, every update read behind a proxy was refused as an undelegated
+host name. A registry the person or administrator configured (an internal artifact gateway) is
+read with `allowPrivateNetwork`, as a repository relay target is (ADR-0184 D2); the public default
+registry keeps the default address policy. Two package paths are not `gatewayFetch` calls and take
+Keiko's egress as configuration instead: the in-app `npm install --global` receives Keiko's proxy,
+`NO_PROXY` and certificate authority as npm settings and `NODE_USE_SYSTEM_CA=1`, and the governed
+verifier's loopback egress proxy opens its one approved tunnel through Keiko's `http://` forward
+proxy with a CONNECT unless `NO_PROXY` names the registry's host; for a configured registry that
+serves only `http` it forwards npm's plain reads of that origin instead (ADR-0043 D17). Neither
+sends a proxy credential; proxy authentication stays unsupported (#4879).
+
 ### Final request preparation (epic #4081)
 
 A trusted in-process `prepareHeaders` callback may revalidate consumer-owned authority and

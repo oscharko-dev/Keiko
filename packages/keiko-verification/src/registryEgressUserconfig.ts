@@ -11,12 +11,15 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
+  readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
   type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
 import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { currentProcessId, isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   inspectWindowsOwnerPrivateFiles,
   protectWindowsOwnerPrivateFile,
@@ -24,7 +27,73 @@ import {
   windowsOwnerPrivateVerdict,
   type WindowsOpenedFileIdentity,
 } from "@oscharko-dev/keiko-security/windows-owner-private";
-import { authenticatedProxyUrl, type RegistryEgressProxy } from "./registryEgress.js";
+import {
+  authenticatedProxyUrl,
+  type DependencyRegistry,
+  type RegistryEgressProxy,
+} from "./registryEgress.js";
+
+/** The npm user-config line that carries the registry's credential under its own path. */
+function registryAuthLine(auth: RegistryEgressUserconfigOptions["registryAuth"]): string {
+  if (auth === undefined) return "";
+  const url = new URL(auth.registry);
+  const scope = `//${url.host}${url.pathname}`;
+  const { credential } = auth;
+  if (credential.kind === "bearer") return `${scope}:_authToken=${credential.token}\n`;
+  const pair = Buffer.from(`${credential.username}:${credential.password}`, "utf8");
+  return `${scope}:_auth=${pair.toString("base64")}\n`;
+}
+
+const USERCONFIG_FOLDER_PREFIX = ".keiko-npm-";
+// mkdtemp appends six characters from [A-Za-z0-9] to the prefix.
+const USERCONFIG_FOLDER_NAME = /^\.keiko-npm-[A-Za-z0-9]{6}$/u;
+
+// The first line of every user configuration names the Keiko process that wrote it; npm reads a
+// `;` line as a comment.
+const OWNER_LINE = /^; keiko-owner-pid=(\d{1,10})\n/u;
+
+function ownerLine(pid: number): string {
+  return `; keiko-owner-pid=${String(pid)}\n`;
+}
+
+/** The process id a left user configuration names, or undefined when it is not Keiko's own. */
+function ownerOf(directory: string): number | undefined {
+  const userconfig = join(directory, ".npmrc");
+  // No configuration file in it: it holds no credential Keiko wrote, so it stays. A file that
+  // exists but cannot be read stops the install (fail closed), never a guess.
+  if (lstatSync(userconfig, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
+  const match = OWNER_LINE.exec(readFileSync(userconfig, "utf8"));
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
+/**
+ * Removes the user-configuration folders an earlier install left in `parent` because the Keiko
+ * process that wrote them ended before it could remove them (a crash, a forced quit). They can
+ * hold the registry's credential (#4877), and `parent` may be the person's own tree, so none may
+ * outlive the process that wrote it. A folder is removed only when it has mkdtemp's exact name
+ * shape, is a real folder (never a link or junction), carries Keiko's owner line, and that owner
+ * is neither this process nor any other running one (a liveness Keiko cannot establish counts as
+ * running): an install of this or another Keiko process
+ * that is still running keeps its folder, and a person's own folder of that name is never touched.
+ * A removal that fails is thrown, so the install stops before it writes another credential.
+ */
+export function sweepStaleRegistryEgressUserconfigs(
+  parent: string,
+  remove: (directory: string) => void = removeFolder,
+  runs: (pid: number) => boolean = isProcessAlive,
+): number {
+  let swept = 0;
+  for (const entry of readdirSync(parent, { withFileTypes: true })) {
+    if (!USERCONFIG_FOLDER_NAME.test(entry.name)) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    const directory = join(parent, entry.name);
+    const owner = ownerOf(directory);
+    if (owner === undefined || owner === currentProcessId() || runs(owner)) continue;
+    remove(directory);
+    swept += 1;
+  }
+  return swept;
+}
 
 /** Where the user configuration's owner-only custody is established. */
 export interface RegistryEgressUserconfigOptions {
@@ -38,8 +107,21 @@ export interface RegistryEgressUserconfigOptions {
   readonly inspect?: typeof inspectWindowsOwnerPrivateFiles | undefined;
   /** Test seam: removes the user configuration's folder, once it is known to be that folder. */
   readonly removeDirectory?: ((directory: string) => void) | undefined;
+  /** Test seam: whether the process a left user configuration names still runs. */
+  readonly processRuns?: ((pid: number) => boolean) | undefined;
   /** Test seam: reads the identity of the folder `mkdtemp` just made. */
   readonly identifyFolder?: ((directory: string) => WindowsOpenedFileIdentity) | undefined;
+  /**
+   * The registry's own credential (#4877), resolved host-side from the person's configuration. It
+   * goes into the same owner-only file as the proxy credential, scoped to the registry's path as npm
+   * scopes it, so npm sends it to that registry only.
+   */
+  readonly registryAuth?:
+    | {
+        readonly registry: string;
+        readonly credential: NonNullable<DependencyRegistry["credential"]>;
+      }
+    | undefined;
 }
 
 /** The install's npm user configuration, bound to the identity of the folder that holds it. */
@@ -67,7 +149,12 @@ export function writeRegistryEgressUserconfig(
   proxy: Pick<RegistryEgressProxy, "url" | "credential">,
   options: RegistryEgressUserconfigOptions = {},
 ): RegistryEgressUserconfig {
-  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
+  sweepStaleRegistryEgressUserconfigs(
+    parent,
+    options.removeDirectory ?? removeFolder,
+    options.processRuns ?? isProcessAlive,
+  );
+  const directory = mkdtempSync(join(parent, USERCONFIG_FOLDER_PREFIX));
   const made = (options.identifyFolder ?? identifyFolder)(directory);
   const remove = options.removeDirectory ?? removeFolder;
   const userconfig = join(directory, ".npmrc");
@@ -79,7 +166,9 @@ export function writeRegistryEgressUserconfig(
     }
     assertSameFolder(directory, made);
     const url = authenticatedProxyUrl(proxy);
-    writeCredential(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, (opened) => {
+    const auth = registryAuthLine(options.registryAuth);
+    const owner = ownerLine(currentProcessId());
+    writeCredential(userconfig, `${owner}proxy=${url}\nhttps-proxy=${url}\n${auth}`, (opened) => {
       if (windows) assertWindowsCustody(directory, userconfig, opened, options);
     });
     assertSameFolder(directory, made);

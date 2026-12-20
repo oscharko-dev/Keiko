@@ -8,7 +8,10 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { JiraHumanInput } from "./JiraHumanInput";
-import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { JiraChatTools } from "./JiraChatTools";
+import { applyChatToolExchange } from "@/lib/chat-tool-events";
+import { isDesktopChatStreamEvent } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
+import type { ChatMessage, ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 // The component takes no model-call prop. A caller that still forwards the model's call must not
 // influence the reviewed target, so these tests hand it over as an untyped extra prop.
@@ -57,6 +60,47 @@ afterEach(() => {
   localStorage.removeItem(I18N_STORAGE_KEY);
 });
 describe("Jira human-only input", () => {
+  it("reaches the Jira form from the same streamed call after its start", async () => {
+    const initial = view();
+    vi.mocked(inputApi.getJiraHumanInput).mockResolvedValue(initial);
+    const call = { id: "call-1", name: "jira_login", arguments: {} };
+    const messageId = "message-1";
+    const started: ChatMessage = {
+      id: messageId,
+      chatId: "chat-1",
+      role: "user",
+      timestamp: 1000,
+      content: "Review Jira",
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+      turnState: "pending",
+      toolTranscript: { schemaVersion: 1, exchanges: [{ call }] },
+    };
+    const card = (message: ChatMessage): React.ReactElement => (
+      <JiraChatTools
+        transcript={message.toolTranscript}
+        turnState="pending"
+        chatId={message.chatId}
+        messageId={message.id}
+      />
+    );
+    const { rerender } = render(card(started));
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    const event = {
+      event: "tool-exchange",
+      data: { messageId, exchange: { call, humanInput: initial } },
+    };
+    expect(isDesktopChatStreamEvent(event)).toBe(true);
+    const waiting = applyChatToolExchange(started, event.data);
+    expect(waiting.toolTranscript?.exchanges).toHaveLength(1);
+    rerender(card(waiting));
+    await waitFor(() => expect(screen.getByLabelText("Password")).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Provide securely" })).toBeVisible();
+  });
+
   it("clears the typed value before the one submission settles and never stores it as a draft", async () => {
     const initial = view();
     vi.mocked(inputApi.getJiraHumanInput).mockResolvedValue(initial);

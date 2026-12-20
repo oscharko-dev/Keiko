@@ -74,6 +74,7 @@ function makeSeam(overrides: Partial<GitClientSeam> = {}): GitClientSeam {
     registerRepository: vi.fn<GitClientSeam["registerRepository"]>(),
     reconnectRepository: vi.fn<GitClientSeam["reconnectRepository"]>(),
     cloneRepository: vi.fn<GitClientSeam["cloneRepository"]>(),
+    initializeRepository: vi.fn<GitClientSeam["initializeRepository"]>(),
     listBranches: vi.fn<GitClientSeam["listBranches"]>(),
     getSummary: vi.fn<GitClientSeam["getSummary"]>(),
     getHistory: vi.fn<GitClientSeam["getHistory"]>(),

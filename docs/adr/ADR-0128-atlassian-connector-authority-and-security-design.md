@@ -1640,7 +1640,11 @@ authority and template checks stay server-enforced whatever the model reads.
 *One approval, one batch.* The draft itself is never dispatched. The server runs each selected
 item, in dependency order, as its own journaled `jira.create` under a child identity derived from
 the draft's invocation and action digest, so an item already sent is never sent again on replay.
-The journal keeps no arguments or results, so a replayed refusal cannot repeat its reasons: it says that
+The journal keeps no arguments or response bodies. Schema 107 stores the validated Jira key and
+numeric issue ID for each successfully created or reconciled draft item in a private receipt.
+The receipt commits in the same transaction as settlement, follows the lifetime of the child
+journal record and is deleted with it. These identities stay out of activity evidence.
+A replayed refusal cannot repeat its reasons. It says that
 the same request was already refused and cannot pass (2026-11-03, S16, where a model resent a refused
 draft and read bare `failed` rows). A template refusal says how to correct it; a section is a line of
 its own, `h2. Title`. A draft that names no requirement while the Chat holds requirements (S16,
@@ -1753,14 +1757,46 @@ registry's subset rule is what binds it to the reviewed items. The action digest
 identity checks are unchanged. The tool's `maxResultCount` is the catalog's row ceiling
 (`JIRA_DRAFT_RESULT_ROWS_MAX`), see compact results. Before creating an item the connector searches by a
 deterministic identity label
-(`keiko-draft-<20 hex>` from project, issue type, normalized summary and the item's relation
+(`keiko-draft-<20 hex>` from project, issue type, normalized summary, Jira description before the trace footer, and the item's relation
 scope — its parent field and target, and its links, each resolved to the existing issue's key or to
 the target draft item's own identity, never to the draft-local `ref`; items identical in all of that
 are told apart by their order of occurrence — so two same-summary tasks under different parents are
-two issues). When the create screen offers no labels, the exact summary plus the resolved parent key
-is the identity; links and order of occurrence are invisible to that search, so items of one draft
+two issues). Each labelled create carries the current digest in a searchable
+`keiko-draft-v2-<20 hex>` marker, even with one slot left after user and trace labels.
+When space permits, the writer also records the unversioned digest and the earlier
+description-free label. The primary query searches both forms of the current digest in
+the same project and issue type. Retry checks the earlier
+labels for separate, partial and reordered approvals. The paged summary search finds
+older labels independently of the current selection. The connector verifies their original
+positions within the search window. Positions claimed by identical siblings stay
+reserved across exclusions. A gap before a surviving sibling together with an
+out-of-range label makes the assignment ambiguous across both generations. A
+new sibling created after recovering an earlier position carries a
+`keiko-draft-prior-<20 hex>` digest of its identity and the earlier keys and numeric IDs.
+The writer reserves that label and requires room for it on these creates. The reader
+uses it only to distinguish a verified prior recovery from a conflicting assignment.
+Fresh approvals can recover a shifted position in either generation only when the
+stored work and relation scope agree. The version marker must be unique and each key can belong to
+only one draft reference. Journal replay reads the settled key within the approved project and
+issue type and verifies the numeric ID, work and relations. An earlier sibling or another issue
+with the same label can never substitute for it. A missing or changed settled issue or a
+pre-107 settlement without a receipt leaves its dependents paused. An exact
+child match requires the resolved parent key even when the parent screen has no labels.
+Recovery from a shifted position requires the original relation labels. A different
+marked identity, a confirmed difference in description or resolved parent, or a historical
+label verified against a different stored link scope identifies other work. For a
+linked request, a version marker verified against the complete unlinked approval
+can establish a distinct original scope even when Jira omits the live link field.
+An explicit null description is blank. Missing evidence cannot establish a difference. Reuse requires
+one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved
+parent. Reconciliation applies the writer's trace replacement to the submitted description
+and checks the complete result, including text after the trace. When literal markers
+prevent replacement, only a complete appended footer after the submitted text matches. A mismatch stops the
+item with a conflict. When the create screen offers no labels, the search checks the exact summary
+and the resolved parent key and verifies the description before reuse. In this case links and order of occurrence are invisible to that search, so items of one draft
 that share project, issue type, summary and parent are refused as a `conflict` before any request
-instead of being merged into one issue. The search reads every candidate page (50 per page, at most 10 pages): one match is
+instead of being merged into one issue. A root search also requests the parent field and excludes
+verified children. The search reads up to 10 pages, even if Jira serves fewer than 50 issues per page. One match is
 reconciled without a write, but only complete when the issue also carries the item's requested
 links, read back and never written again (a missing one is a refusal that names the issue and the
 links still missing, so a rerun after a failed further link cannot pass as done), several are refused as a conflict, and a candidate set that cannot be
@@ -1773,7 +1809,7 @@ a model reading the bare outcome as a failure and creating duplicates one by one
 both epics again with `jira.create`). A create that hangs from nothing (no links, and no non-string
 field whose value is an issue key or `{ key }`, so no parent or epic link; a string field holds text
 even when it reads like a key, such as a requirement id: 2026-11-03, S19, Qwen) on a create screen
-with labels is searched by the identity label a draft item with the same project, issue type and summary carries.
+with labels uses the same identity search as a draft item with the same project, type, summary and description.
 A match refuses the create as `conflict` before any write, with the existing issue's receipt and
 `JIRA_EXISTING_GUIDANCE`: report that key, do not create it again or change its fields to get
 another. When the search finds nothing, the create carries that same identity label, so a later draft
@@ -1781,26 +1817,43 @@ of the same item reconciles to the issue instead of creating it a second time (2
 created the epic with `jira.create`, then put it in a draft that created it again); a repeated
 `jira.create` of it is refused the same way. A create with a parent, an epic link or links never
 carries the label and never matches. Several matches refuse the create as `conflict` before any write
-(an earlier run already made duplicates; creating another would add to them), and a search that cannot
-be completed (a candidate set that cannot be read completely) leaves the create unmarked. The identity
+and an incomplete candidate set stops both standalone and native bulk creation. Only a
+failure to obtain the initial identity response leaves a standalone or bulk create unmarked.
+An HTTP error still counts as a response even if a later retry receives none. A malformed
+page, changing total, exhausted search window or unavailable follow-up lookup cannot clear
+a possible match. Both create paths retain the lookup failure reason. The identity
 label is appended only to a valid `labels` array; a malformed `labels` value is left as given so field
 validation refuses it, never replaced by the identity alone. A draft that Jira
 refused only in part carries `JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing
-was changed": it names the items now in Jira and scopes the correction to the refused ones. Absence
-requires consistent evidence: every page must state the `startAt` that was requested and a page size
-and total that are counts, may not hold more issues than its page size or the total, may not be
-empty while the total is not reached, and every candidate must carry a safe key and a numeric id.
+was changed": it names the items now in Jira and scopes the correction to the refused ones. Every search page must state the requested
+`startAt`. An omitted page size uses the requested size. A total, if supplied, must be
+consistent across pages. Without a total, a short page concludes the search. Supplied counts must
+be valid, results must fit the page and total, and a page before the declared end cannot be empty.
+Each candidate must have a safe key and numeric id.
 A page that fails any of this, or a candidate without those identities, is refused as
 `malformed-payload` before any write, never read as "no match". A replayed
 item keeps its journal outcome: a created item and a reconciled (`existing`) item both recover their
-key through the same read-only lookup, so dependents resolve without resending any mutation. The
-draft call is an error only when an item did not settle (`failed`, `uncertain`, `skipped`,
-`pending`); when
-every item is created, already existing or deselected it succeeds, and a draft that wrote nothing
-reports the truthful `not-dispatched` outcome. An item whose parent or linked item has no key is
-skipped; an item whose outcome is uncertain stops the draft, because the journal admits no further
+key through the same read-only lookup, so dependents resolve without resending any mutation. A journaled outcome also applies to the progress snapshot and to children whose
+parent can no longer be verified. Such an item keeps its historical status without supplying a
+dependency key. A missing receipt requires manual verification and fresh approval for remaining
+work. A confirmed missing link requires repair. An unreadable link list leaves unstarted
+dependents pending until a retry. The verified issue remains visible in both link cases.
+Incomplete verification returns an error even when every write already settled. Other unresolved
+items (`failed`, `uncertain`, `skipped`, `pending`) also make the call an error.
+A successful draft with only existing or excluded items reports `not-dispatched`. A successful
+replay retains the historical `created` state of a settled creation and reports `succeeded` even
+when that replay writes nothing. An unsent item with a
+missing dependency key is skipped unless it is waiting for a retry. An item whose outcome is uncertain stops the draft, because the journal admits no further
 write in that turn, while an item Jira refused with its own error document is `failed` with the
 field errors and the independent items go on. Coding runs do not offer `jira.draft`.
+
+*Draft rollback.* Keep a schema-compatible reader for an upgraded store. Pause unfinished
+approvals before reverting. Verify each created issue
+in Jira by its key, description, parent and links against the approved work. Older readers
+can encounter shared earlier labels or no compatibility label at the field limit. Keep
+any ambiguous approval paused. Resume only on a compatible reader with verified keys,
+or obtain a fresh approval for the remaining items using those explicit parent keys.
+Leave existing Jira issues and their labels intact.
 
 *Evidence.* `atlassian.jira-draft` records, body-free, each staged page (`phase=staged`: page item
 count, item count, page count, canonical bytes, unresolved relation count), each submission to
@@ -2294,16 +2347,13 @@ and per issue type and status name, own estimates done/total/remaining, unassign
 container (an epic, or any root issue holding non-sub-task work; hierarchy comes from `parent`,
 from app-defined fields the instance lists with an opaque value shape — schema type `any`, a custom
 type, no Jira system role — whose values are issue keys on the issues read, or from caller-named
-`parentFieldIds`; no field id, app or plugin type key is ever named in code, so an instance whose
+`parentFieldIds`. No field id, app or plugin type key is ever named in code, so an instance whose
 hierarchy app uses other type keys reads identically. Every candidate is read: there is no cap on
 their number, and a field list too long for one request is split across requests of at most 4000
-characters of field ids, merged by issue key. After a page, a discovered field whose values were
-free text or objects besides an issue key — or never an issue key — is no longer requested and
-takes back the parents it proposed, because a parent field holds issue keys everywhere or nowhere
-and an app's business field that mentions an issue is no hierarchy; the field metadata cannot state
-a field's role without naming an app, so a caller who knows the field names it in `parentFieldIds`
-and that mapping is never narrowed, and so a crowded instance converges to its few real parent
-fields; a field that stayed empty is kept). A discovered field the caller did not name still rests
+characters of field ids, merged by issue key. Only an observed nonempty value other than an issue
+key or an object carrying one disqualifies a discovered field and retracts its earlier proposals.
+An omitted field or an empty value leaves the other issues' proposals intact. Caller-named
+`parentFieldIds` always keep their mapping. A discovered field the caller did not name still rests
 on the shape of its values alone, however consistent: the report counts such fields that supplied a
 parent as `hierarchy.inferredFieldCount` and states in the summary, the Markdown export, the Jira
 comment and the report card that the relation is not verified, instead of asserting it), epics without members (a container is an
@@ -2330,8 +2380,10 @@ such as `section-missing: Abgrenzung`; a field is named by the instance's own fi
 from the template and never from an issue's text; an unreadable library, or a name that cannot be resolved because the instance's
 field list was not read, makes the report incomplete with reason `template-unreadable` and
 compliance `checker: unavailable` instead of zero deviations), and coverage of declared `requirementIds`
-(a requirement is covered by an issue naming its identifier in summary, labels or description;
-items traced through the covering issue's descendants and, for a container, its linked issues).
+(an issue can name the exact identifier in its summary, description, a bare label or a
+`keiko-req-<id>` trace label. An exact declared literal label takes precedence when
+both meanings are possible. In prose the exact token takes precedence over interpreting a
+final period as punctuation. Coverage includes descendants and, for containers, linked issues).
 **Estimate field selection (#4321 C4, 2026-11-08).** An explicit `estimateFieldId` wins.
 Otherwise, a project report reads its Agile board configurations with the existing item bound
 and worker-pool concurrency bound. A board field is eligible only when the project's create

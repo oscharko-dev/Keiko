@@ -46,11 +46,11 @@ off those follow-ups. [AGENTS.md §11](AGENTS.md) is the authoritative text of t
 
 ## Small, verifiable changes
 
-Agree on the observable outcome and acceptance evidence before implementation. Keep each PR focused
-on one independently reviewable result, or, for a release pull request that collects several
-reviewed changes, each commit; split unrelated changes so a failed experiment can be reverted
-without undoing unrelated work. Use the existing gates to verify the actual changed
-behavior and report command, result, environment and limitations in the PR.
+Agree on the observable outcome and acceptance evidence before implementation. A PR carries 130 to
+200 changed files and may combine topics ([AGENTS.md §11](AGENTS.md)); keep each topic in its own
+commits so a failed experiment can be reverted without undoing unrelated work. Use the existing
+gates to verify the actual changed behavior and report command, result, environment and
+limitations in the PR.
 
 Repository traps are in [AGENTS.md §9](AGENTS.md). Review follows the existing
 [review standards](docs/qa/review-standards.md) and

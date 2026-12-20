@@ -25,6 +25,7 @@ import {
   type RepositoryCredentialRelay,
   type RepositoryRelayTarget,
 } from "../repository-relay/repositoryCredentialRelay.js";
+import { readPackageSourceFile } from "../repository-relay/packageSourceFiles.js";
 import {
   prepareNativeBuildSettings,
   type NativeBuildSettingsResult,
@@ -118,6 +119,8 @@ function prepare(
     readonly noProxy?: string;
     readonly inheritedRegistry?: boolean;
     readonly signal?: AbortSignal;
+    readonly systemFiles?: Readonly<Record<string, string>>;
+    readonly platform?: NodeJS.Platform;
   } = {},
 ): Run {
   const stateRoot = join(temp(), "run");
@@ -148,6 +151,12 @@ function prepare(
     inheritedNpmRegistry: options.inheritedRegistry,
     signal: options.signal,
     activityLog: sink,
+    // Hermetic: the person's own files are read from the fixture home; the administrator's and the
+    // system's (npm's global config, /etc/pip.conf, /etc/uv/uv.toml) only from the fixture table.
+    packageSourceRead: (path) =>
+      path.startsWith(realHome) ? readPackageSourceFile(path) : options.systemFiles?.[path],
+    platform: options.platform ?? "linux",
+    execPath: "/opt/keiko-test-node/bin/node",
   });
   return {
     relay,
@@ -299,6 +308,7 @@ describe("the run's Maven settings with the repository relay (#4522)", () => {
     expect(refused.result.relay).toEqual({
       mavenBoundCount: 0,
       npmBoundCount: 0,
+      pypiBoundCount: 0,
       npmTarballRouting: "npm-default",
       npmRegistryEnvironment: "none",
       refusals: ["url-interpolated"],
@@ -602,6 +612,7 @@ describe("what stays as it was (#4522)", () => {
     expect(withRelay.result.relay).toEqual({
       mavenBoundCount: 0,
       npmBoundCount: 0,
+      pypiBoundCount: 0,
       npmTarballRouting: "npm-default",
       npmRegistryEnvironment: "none",
       refusals: [],
@@ -720,6 +731,7 @@ describe("release and refusal (#4522)", () => {
     expect(result.relay).toEqual({
       mavenBoundCount: 0,
       npmBoundCount: 0,
+      pypiBoundCount: 0,
       npmTarballRouting: "npm-default",
       npmRegistryEnvironment: "none",
       refusals: ["bind-refused"],
@@ -901,5 +913,143 @@ describe("an aborted run revokes its bindings before it is released (#4522)", ()
     const run = prepare(person({ npm: NPMRC }), { signal: controller.signal });
     expect(run.result.relay).toMatchObject({ npmBoundCount: 0 });
     expect(run.result.relay?.refusals).toEqual(["bind-refused", "bind-refused"]);
+  });
+});
+
+describe("the run's Python indexes with the repository relay (#4877)", () => {
+  const PIP_PASSWORD = ["pip", "PLANTED", "5c1"].join("-");
+  const PIP_CONF = `[global]
+index-url = https://corp-user:${PIP_PASSWORD}@nexus.corp.example/repository/pypi-group/simple/
+extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
+`;
+
+  function pythonHome(pip?: string, uv?: string): string {
+    const home = person({});
+    if (pip !== undefined) {
+      mkdirSync(join(home, ".config", "pip"), { recursive: true });
+      writeFileSync(join(home, ".config", "pip", "pip.conf"), pip);
+    }
+    if (uv !== undefined) {
+      mkdirSync(join(home, ".config", "uv"), { recursive: true });
+      writeFileSync(join(home, ".config", "uv", "uv.toml"), uv);
+    }
+    return home;
+  }
+
+  it("puts pip's and uv's indexes on the relay with a capability, never the person's password", () => {
+    const run = prepare(pythonHome(PIP_CONF));
+    const pipConf = readFileSync(run.result.env.PIP_CONFIG_FILE ?? "", "utf8");
+    const uvToml = readFileSync(join(run.stateRoot, "config", "uv", "uv.toml"), "utf8");
+    expect(pipConf).toMatch(
+      /^\[global\]\nindex-url = http:\/\/keiko-relay:[^@\s]+@127\.0\.0\.1:41999\/api\/coding-sidecar\/repository\/[A-Za-z0-9_-]+\/simple\/\n/u,
+    );
+    expect(pipConf).toContain("extra-index-url = ");
+    expect(uvToml).toContain("default = true");
+    expect(new Set(relayIdsOf(pipConf)).size).toBe(2);
+    expect(everyFileText(run.stateRoot)).not.toContain(PIP_PASSWORD);
+    expect(everyFileText(run.stateRoot)).not.toContain("nexus.corp.example");
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 2, refusals: [] });
+    expect(run.result.env.NO_PROXY).toContain("127.0.0.1");
+    expect(statSync(run.result.env.PIP_CONFIG_FILE ?? "").mode & 0o077).toBe(0);
+  });
+
+  it("reads an administrator's system pip configuration and uv's own configuration", () => {
+    const run = prepare(
+      pythonHome(
+        undefined,
+        '[[index]]\nname = "corp"\nurl = "https://nexus.corp.example/repository/pypi-group/simple/"\ndefault = true\n',
+      ),
+      {
+        systemFiles: {
+          "/etc/pip.conf": "[global]\nindex-url = https://pip-admin.corp.example/simple/\n",
+        },
+      },
+    );
+    const pipConf = readFileSync(run.result.env.PIP_CONFIG_FILE ?? "", "utf8");
+    const uvToml = readFileSync(join(run.stateRoot, "config", "uv", "uv.toml"), "utf8");
+    expect(uvToml).toContain('name = "corp"');
+    expect(new Set([...relayIdsOf(pipConf), ...relayIdsOf(uvToml)]).size).toBe(2);
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 2 });
+  });
+
+  it("writes uv's file under the private profile's roaming folder on Windows too", () => {
+    const run = prepare(person({}), {
+      platform: "win32",
+      env: { APPDATA: "C:\\Users\\p\\AppData\\Roaming" },
+      systemFiles: {
+        "C:\\Users\\p\\AppData\\Roaming\\uv\\uv.toml":
+          'index-url = "https://nexus.corp.example/simple/"\n',
+      },
+    });
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 1 });
+    expect(existsSync(join(run.stateRoot, "home", "AppData", "Roaming", "uv", "uv.toml"))).toBe(
+      true,
+    );
+  });
+
+  it("writes no Python configuration when none is configured or the run has no relay", () => {
+    const none = prepare(person({}));
+    expect(none.result.env.PIP_CONFIG_FILE).toBeUndefined();
+    expect(existsSync(join(none.stateRoot, "config", "uv", "uv.toml"))).toBe(false);
+    const noRelay = prepare(pythonHome(PIP_CONF), { relay: false });
+    expect(noRelay.result.env.PIP_CONFIG_FILE).toBeUndefined();
+    expect(everyFileText(noRelay.stateRoot)).not.toContain(PIP_PASSWORD);
+  });
+
+  it("counts a refused index and binds the others", () => {
+    const run = prepare(
+      pythonHome(
+        "[global]\nindex-url = https://${CORP}/simple/\nextra-index-url = https://nexus.corp.example/simple/\n",
+      ),
+    );
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 1 });
+    expect(run.result.relay?.refusals).toContain("url-interpolated");
+    // Review of the combined #4878/#4877 PR: the refused default must not become PyPI.
+    const pipConf = readFileSync(run.result.env.PIP_CONFIG_FILE ?? "", "utf8");
+    expect(pipConf).toContain(
+      "index-url = http://127.0.0.1:41999/api/coding-sidecar/repository/unbound-index/\n",
+    );
+  });
+
+  it("closes pip's and uv's default when the configured index cannot be bound, never PyPI", () => {
+    const run = prepare(
+      pythonHome("[global]\nindex-url = https://carol:short@nexus.corp.example/simple/\n"),
+    );
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 0 });
+    expect(run.result.relay?.refusals).toContain("credential-too-short");
+    const closed = "http://127.0.0.1:41999/api/coding-sidecar/repository/unbound-index/";
+    const pipConf = readFileSync(run.result.env.PIP_CONFIG_FILE ?? "", "utf8");
+    const uvToml = readFileSync(join(run.stateRoot, "config", "uv", "uv.toml"), "utf8");
+    expect(pipConf).toBe(`[global]\nindex-url = ${closed}\n`);
+    expect(uvToml).toBe(`[[index]]\nurl = "${closed}"\ndefault = true\n`);
+    expect(everyFileText(run.stateRoot)).not.toContain("pypi.org");
+  });
+
+  it("records the bound Python index count on the activity line", () => {
+    const run = prepare(pythonHome(PIP_CONF));
+    const line = run.lines.find(
+      (event) => event.op === "coding-runtime.native-build-settings.admitted",
+    );
+    expect(line?.extra).toMatchObject({ relayPypiBoundCount: 2 });
+    formatActivityLogProofLine(line ?? {});
+  });
+});
+
+describe("npm's global configuration reaches the run through the relay (#4877)", () => {
+  it("relays an administrator's global registry when the person has no .npmrc", () => {
+    const run = prepare(person({}), {
+      systemFiles: {
+        "/opt/keiko-test-node/etc/npmrc": `registry=https://npm.corp.example/registry/\n//npm.corp.example/registry/:_authToken=${NPM_TOKEN}\n`,
+      },
+    });
+    expect(run.result.relay).toMatchObject({ npmBoundCount: 1 });
+    expect(everyFileText(run.stateRoot)).not.toContain(NPM_TOKEN);
+  });
+
+  it("lets the person's own .npmrc win over the global one", () => {
+    const run = prepare(person({ npm: "registry=https://npm.person.example/r/\n" }), {
+      systemFiles: { "/opt/keiko-test-node/etc/npmrc": "registry=https://npm.admin.example/r/\n" },
+    });
+    expect(run.npmConfig()).not.toContain("npm.admin.example");
   });
 });

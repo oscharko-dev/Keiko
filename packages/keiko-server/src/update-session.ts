@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { currentProcessId } from "@oscharko-dev/keiko-security/process-scope";
 import {
   type CommandResult,
@@ -71,6 +74,11 @@ import { initialUpdateLifecycle, transitionUpdateSession } from "./update-lifecy
 import type { UpdateLocalStateManager } from "./update-local-state.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { correlationIdOrUnknown } from "./correlation.js";
+import {
+  resolveOutboundHttpEgressConfig,
+  type OutboundHttpEgressConfig,
+} from "@oscharko-dev/keiko-model-gateway";
+import { updateCommandEnvironment } from "./package-source-resolution.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -301,6 +309,8 @@ export interface UpdateSessionManagerOptions {
   readonly runDeps?: Partial<RunCommandDeps> | undefined;
   readonly beforeExecute?: (() => Promise<void>) | undefined;
   readonly policy?: SandboxPolicy | undefined;
+  /** Keiko's egress (proxy, certificate authority) the package manager's command inherits (#4877). */
+  readonly egress?: (() => OutboundHttpEgressConfig | undefined) | undefined;
   readonly timeoutMs?: number | undefined;
   readonly lock?: UpdateSessionLock | undefined;
   readonly portableStager?: PortableUpdateStager | undefined;
@@ -339,6 +349,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   private readonly runCommandImpl: NonNullable<UpdateSessionManagerOptions["runCommandImpl"]>;
   private readonly runDeps: Partial<RunCommandDeps>;
   private readonly policy: SandboxPolicy;
+  private readonly egress: () => OutboundHttpEgressConfig | undefined;
   private readonly timeoutMs: number;
   private readonly beforeExecute: (() => Promise<void>) | undefined;
   private readonly lock: UpdateSessionLock | undefined;
@@ -374,6 +385,8 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     this.runCommandImpl = runtime.runCommandImpl;
     this.runDeps = runtime.runDeps;
     this.policy = runtime.policy;
+    this.egress =
+      options.egress ?? ((): OutboundHttpEgressConfig | undefined => updateEgressFromEnv(this.env));
     this.timeoutMs = runtime.timeoutMs;
     this.beforeExecute = runtime.beforeExecute;
     this.lock = options.lock;
@@ -1306,7 +1319,13 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     const command = buildUpdateCommand(this.packageManagerFor(mode), session.targetVersion);
     const controller = new AbortController();
     this.activeAbort = { sessionId: session.sessionId, controller };
+    // The global install needs no working directory of its own. It runs in a fresh, empty private
+    // folder: the installation's own package folder lies below `node_modules`, which the command
+    // runner refuses as a working directory, so every in-app npm update failed before npm started,
+    // and an empty folder also keeps any project `.npmrc` out of the update.
+    let workingDirectory: string | undefined;
     try {
+      workingDirectory = mkdtempSync(join(tmpdir(), "keiko-update-"));
       const result = await this.runCommandImpl(
         {
           command: command.executable,
@@ -1320,22 +1339,48 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
             }
           },
         },
-        this.buildRunDeps(mode.installRoot ?? process.cwd()),
+        this.buildRunDeps(workingDirectory),
       );
       this.settleResult(session, result);
     } catch (error) {
       this.settleFailure(session, failureFromError(error));
     } finally {
+      if (workingDirectory !== undefined) this.removeWorkingDirectory(session, workingDirectory);
       if (this.activeAbort.sessionId === session.sessionId) {
         this.activeAbort = undefined;
       }
     }
   }
 
+  // The update's result stands whatever happens to its empty working folder; a folder that cannot be
+  // removed (a Windows handle still open) is reported and left to the system's temp cleanup.
+  private removeWorkingDirectory(session: UpdateSession, path: string): void {
+    try {
+      rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      emitServerDiagnostic(
+        this.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: session.correlationId,
+          operation: "update.session.working-directory",
+          source: "update-session",
+          error,
+          redact: (): string => "The update's temporary working folder could not be removed.",
+        }),
+      );
+    }
+  }
+
   private buildRunDeps(root: string): RunCommandDeps {
     return {
       workspace: workspaceFor(root),
-      policy: this.policy,
+      policy: {
+        ...this.policy,
+        pinnedEnv: {
+          ...this.policy.pinnedEnv,
+          ...updateCommandEnvironment(this.env, this.egress()),
+        },
+      },
       commandRules: UPDATE_COMMAND_RULES,
       spawn: this.runDeps.spawn ?? nodeSpawnFn,
       processEnv: this.env,
@@ -1383,4 +1428,9 @@ export function createUpdateSessionManager(
   options: UpdateSessionManagerOptions = {},
 ): UpdateSessionManager {
   return new UpdateSessionManagerImpl(options);
+}
+
+/** Keiko's egress from its environment when no configuration supplies one (invalid fields skipped). */
+function updateEgressFromEnv(env: NodeJS.ProcessEnv): OutboundHttpEgressConfig | undefined {
+  return resolveOutboundHttpEgressConfig(undefined, env);
 }

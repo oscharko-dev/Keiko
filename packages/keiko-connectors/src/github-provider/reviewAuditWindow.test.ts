@@ -549,6 +549,11 @@ describe("windowed review audit", () => {
   function setup(
     options: Fixture & {
       readonly now?: () => number;
+      readonly selectArguments?: (
+        requested: CatalogJsonObject,
+        context: ManagedMcpInvocationContext,
+        operation: string,
+      ) => CatalogJsonObject | null;
       readonly foreign?: { readonly podHost: string; readonly linkHost: string };
     },
   ): {
@@ -568,6 +573,9 @@ describe("windowed review audit", () => {
         accountId: 1,
       }),
       reviewTemplates: () => ({}),
+      ...(options.selectArguments === undefined
+        ? {}
+        : { selectArguments: options.selectArguments }),
       observe,
       foreignTarget: () => options.foreign,
       ...(options.now === undefined ? {} : { now: options.now }),
@@ -748,6 +756,98 @@ describe("windowed review audit", () => {
     const [only] = result.data.pulls as readonly Record<string, unknown>[];
     expect(only).not.toHaveProperty("decision");
   });
+
+  it("applies the stored review audit filters when Chat sends the card cursor", async () => {
+    const rows = Array.from({ length: 31 }, (_, index) => ({
+      number: index + 1,
+      author: "ada",
+      updated: "2026-11-20T00:00:00Z",
+      open: true,
+    }));
+    const filter = { repository: "team/product", since: "2026-11-01", author: "ada" };
+    const selectArguments = vi.fn((args: CatalogJsonObject) => ({ ...args, ...filter }));
+    const { tool } = setup({ rows, selectArguments });
+    const first = await tool.execute(filter, context);
+    const card = { repository: filter.repository, cursor: nextCursorOf(first) };
+    const result = await tool.execute(card, context);
+    expect(result.data).toMatchObject({ window: { scanned: 31, complete: true } });
+    expect(selectArguments).toHaveBeenLastCalledWith(card, context, "github.review-audit");
+  });
+
+  it("refuses an unresolved stored audit before reading GitHub", async () => {
+    const { tool, requested, observe } = setup({ rows: [], selectArguments: () => null });
+    const result = await tool.execute({ repository: "team/product" }, context);
+    expect(result.data).toMatchObject({ reason: "invalid-arguments" });
+    expect(requested).toEqual([]);
+    expect(observe).toHaveBeenCalledWith(
+      context.correlationId,
+      expect.objectContaining({ outcome: "refused", reason: "invalid-arguments" }),
+    );
+  });
+
+  it.each([401, 1190, 1301])(
+    "finishes filtered walks through %i recent rows within each call's budget",
+    async (count) => {
+      const rows = Array.from({ length: count }, (_, index) => ({
+        number: index + 1,
+        author: "bob",
+        updated: "2026-10-10T11:59:00Z",
+      }));
+      rows.push({ number: count + 1, author: "bob", updated: "2026-10-09T00:00:00Z" });
+      const { tool, requested } = setup({ rows, now: () => Date.UTC(2026, 9, 10, 12) });
+      const args = { since: "2026-10-10", author: "alice" };
+      let result = await tool.execute(args, context);
+      for (let call = 1; call < 8 && result.data.nextCursor !== undefined; call += 1) {
+        expect(requested.filter((path) => path.includes("/pulls?")).length).toBeLessThanOrEqual(
+          GITHUB_AUDIT_WINDOW_READS_PER_CALL,
+        );
+        requested.length = 0;
+        result = await tool.execute({ ...args, cursor: nextCursorOf(result) }, context);
+      }
+      expect(result.data).toMatchObject({ window: { scanned: 0, pulls: 0, complete: true } });
+      expect(result.data.nextCursor).toBeUndefined();
+    },
+  );
+
+  it.each([
+    [1, false],
+    [10, false],
+    [10, true],
+    [20, true],
+  ] as const)(
+    "finishes despite %i repeated front updates and checks behind them (arrival %s)",
+    async (changes, arrival) => {
+      const rows = Array.from({ length: 1301 }, (_, index) => ({
+        number: index + 1,
+        author: "bob",
+        updated: "2026-10-10T11:59:00Z",
+      }));
+      const { tool, requested } = setup({ rows: () => rows, now: () => Date.UTC(2026, 9, 10, 12) });
+      const args = { since: "2026-10-10", author: "alice" };
+      let result = await tool.execute(args, context);
+      for (let call = 1; call < 9 && result.data.nextCursor !== undefined; call += 1) {
+        expect(requested.filter((path) => path.includes("/pulls?")).length).toBeLessThanOrEqual(
+          GITHUB_AUDIT_WINDOW_READS_PER_CALL,
+        );
+        requested.length = 0;
+        const updated = `2026-10-10T12:0${String(call)}:00Z`;
+        if (arrival && call === 4) {
+          rows.splice(changes, 0, {
+            number: 2000,
+            author: "alice",
+            updated: "2026-10-10T12:03:30Z",
+          });
+        }
+        for (const row of rows.slice(0, changes)) row.updated = updated;
+        result = await tool.execute({ ...args, cursor: nextCursorOf(result) }, context);
+      }
+      expect(result.data.window).toMatchObject({
+        scanned: Number(arrival),
+        pulls: Number(arrival),
+        complete: true,
+      });
+    },
+  );
 
   it("continues a large window across calls with Keiko's own running counts", async () => {
     const total = GITHUB_AUDIT_WINDOW_PULLS_PER_CALL + 12;

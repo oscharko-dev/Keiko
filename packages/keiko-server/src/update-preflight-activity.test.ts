@@ -357,3 +357,36 @@ it.each([
   const registration = registry.find((entry) => entry.op === op);
   expect(registration?.fields.target?.values).toEqual(UPDATE_PORTABLE_TARGETS);
 });
+
+it.each([
+  ["registry-config-refused", "validation-failed", "refused"],
+  ["egress-refused", "unavailable", "configured"],
+] as const)(
+  "records a %s registry check with its source and error kind (#4877)",
+  (failure, errorKind, registrySource) => {
+    const { events, sink } = capture();
+    recordRegistryCheck(
+      sink,
+      { status: "unavailable", source: registrySource, failure, warning: "unused" },
+      false,
+      7,
+      "registry-source-4877",
+    );
+    const event = events[0];
+    if (event === undefined) throw new TypeError("Expected registry observation");
+    expect(event).toMatchObject({ level: "warn", errorKind });
+    expect(formatActivityLogProofLine(event)).toContain(`"registrySource":"${registrySource}"`);
+  },
+);
+
+it("records which registry a usable check read (#4877)", () => {
+  const { events, sink } = capture();
+  recordRegistryCheck(
+    sink,
+    { status: "ok", latestVersion: "9.9.9", source: "configured" },
+    true,
+    40,
+    "registry-configured",
+  );
+  expect(events[0]?.extra).toMatchObject({ registrySource: "configured" });
+});

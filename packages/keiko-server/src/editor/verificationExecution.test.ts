@@ -42,7 +42,7 @@ import {
   verificationTerminationHandler,
   type NetworkIsolationProbe,
   planIsolationProbe,
-  windowsStepRunDeps,
+  probedStepRunDeps,
   type ExecuteVerificationArgs,
 } from "./verificationExecution.js";
 
@@ -629,7 +629,7 @@ describe("planIsolationProbe (#4496)", () => {
   it("hands the steps the backends the probe planned with, so an unserved Docker never takes them", () => {
     const probe = { available: true, backend: "windows-appcontainer" } as const;
     const installed = { ...NONE, docker: true };
-    const deps = windowsStepRunDeps(probe, STEP_SUPERVISOR, installed);
+    const deps = probedStepRunDeps(probe, STEP_SUPERVISOR, installed);
     expect(deps.enforcedNetworkAvailable).toBe(true);
     expect(deps.sandboxAvailability).toBeDefined();
     expect(
@@ -643,12 +643,65 @@ describe("planIsolationProbe (#4496)", () => {
 
   it("refuses the run when the supervisor the probe saw is gone when the steps start", () => {
     const probe = { available: true, backend: "windows-appcontainer" } as const;
-    expect(windowsStepRunDeps(probe, undefined, NONE)).toEqual({ enforcedNetworkAvailable: false });
+    expect(probedStepRunDeps(probe, undefined, NONE)).toEqual({ enforcedNetworkAvailable: false });
+  });
+
+  // #4878: Docker Desktop installed and not running is a common Mac. Its run goes to Seatbelt with
+  // the descendant owner, as on a Mac without a container runtime, never to a skipped check.
+  it("gives a Mac run whose Docker is not served to Seatbelt with its descendant owner", () => {
+    const mac = { ...NONE, docker: true, seatbelt: true, seatbeltDescendantOwner: true };
+    expect(planIsolationProbe("/work/repo", mac, "darwin", () => false)).toEqual({
+      available: true,
+      backend: "seatbelt",
+    });
+    expect(planIsolationProbe("/work/repo", mac, "darwin", () => true)).toEqual({
+      available: true,
+      backend: "container-docker",
+    });
+    expect(
+      planIsolationProbe(
+        "/work/repo",
+        { ...mac, seatbeltDescendantOwner: false },
+        "darwin",
+        () => false,
+      ),
+    ).toEqual({ available: false, backend: "container-docker" });
+  });
+
+  it("keeps a Seatbelt run's steps off the unserved Docker and on the host's tree", () => {
+    const probe = { available: true, backend: "seatbelt" } as const;
+    const installed = { ...NONE, docker: true, seatbelt: true, seatbeltDescendantOwner: true };
+    const deps = probedStepRunDeps(probe, undefined, installed);
+    expect(deps).toEqual({
+      enforcedNetworkAvailable: true,
+      sandboxAvailability: { ...installed, docker: false },
+      stepsShareHostTree: true,
+    });
+    expect(
+      sandbox.planIsolatedRun(
+        {
+          command: "node",
+          args: [],
+          cwd: "/work/repo",
+          network: "none",
+          filesystem: "execution-root",
+        },
+        deps.sandboxAvailability ?? installed,
+        "darwin",
+      ).attestation.backend,
+    ).toBe("seatbelt");
+    expect(probedStepRunDeps(probe, undefined, { ...installed, docker: false })).toEqual({
+      enforcedNetworkAvailable: true,
+      stepsShareHostTree: true,
+    });
+    expect(probedStepRunDeps({ available: false, backend: "seatbelt" }, undefined, NONE)).toEqual({
+      enforcedNetworkAvailable: false,
+    });
   });
 
   it("leaves every other backend's run as the probe found it", () => {
     const probe = { available: true, backend: "container-docker" } as const;
-    expect(windowsStepRunDeps(probe, undefined, NONE)).toEqual({ enforcedNetworkAvailable: true });
+    expect(probedStepRunDeps(probe, undefined, NONE)).toEqual({ enforcedNetworkAvailable: true });
   });
 });
 

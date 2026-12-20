@@ -44,7 +44,8 @@ export const DE_MESSAGES = {
   "rail.quality": "Quality Intelligence",
   "rail.promptEnhancer": "Prompt Enhancer",
   "rail.coding": "Coding Workbench",
-  "rail.localKnowledge": "Lokales Wissen",
+  "rail.localKnowledge": "Knowledge Pods",
+  "rail.localKnowledge.processing": "{label}, wird eingelesen",
   "rail.editor": "Editor",
   "editor.empty.opening": "Wird geöffnet…",
   "supportReport.globalFailure": "Keiko hat einen Fehler festgestellt.",
@@ -294,7 +295,7 @@ export const DE_MESSAGES = {
   "window.type.resources.desc": "Geteilte Assets & Referenzen — bald verfügbar.",
   "window.type.connector.title": "Knowledge Pod",
   "window.type.connector.desc": "Knowledge-Pod-Quelle auswählen",
-  "window.type.localKnowledge.title": "Lokales Wissen",
+  "window.type.localKnowledge.title": "Knowledge Pods",
   "window.type.localKnowledge.desc": "Knowledge Pods verwalten",
   "window.type.problems.title": "Probleme",
   "window.type.problems.desc": "Diagnosen und fehlgeschlagene Verifizierungen",
@@ -400,7 +401,7 @@ export const DE_MESSAGES = {
   "chat.error.jiraAuthentication.message":
     "Jira hat das Token dieser Verbindung abgelehnt. Es ist möglicherweise abgelaufen oder widerrufen worden.",
   "chat.error.jiraAuthentication.remediation":
-    "Öffne das Fenster Lokales Wissen, ersetze das Token am Jira Pod und verifiziere die Verbindung. Dieser Chat und sein Entwurf bleiben erhalten. Prüfe vor einer weiteren Änderung den Stand in Jira.",
+    "Öffne das Fenster Knowledge Pods, ersetze das Token am Jira Pod und verifiziere die Verbindung. Dieser Chat und sein Entwurf bleiben erhalten. Prüfe vor einer weiteren Änderung den Stand in Jira.",
   "chat.error.knowledgePodUnavailable.title": "Knowledge Pod nicht verfügbar",
   "chat.error.knowledgePodUnavailable.message":
     "Der gewählte Knowledge Pod existiert nicht mehr oder wird gerade gelöscht. Wähle einen anderen Knowledge Pod.",
@@ -418,9 +419,9 @@ export const DE_MESSAGES = {
     "Öffne das Menü Konnektoren über der Unterhaltung, schalte einen Jira Pod ein und sende deine Nachricht erneut.",
   "chat.error.jiraPodVerification.title": "Jira Pod muss geprüft werden",
   "chat.error.jiraPodVerification.message":
-    "Der Jira Pod muss erneut geprüft werden, bevor dieser Chat ihn nutzen kann. Prüfe ihn im Fenster Lokales Wissen.",
+    "Der Jira Pod muss erneut geprüft werden, bevor dieser Chat ihn nutzen kann. Prüfe ihn im Fenster Knowledge Pods.",
   "chat.error.jiraPodVerification.remediation":
-    "Öffne das Fenster Lokales Wissen, prüfe die Jira-Verbindung und sende deine Nachricht dann erneut.",
+    "Öffne das Fenster Knowledge Pods, prüfe die Jira-Verbindung und sende deine Nachricht dann erneut.",
   "chat.error.jiraPodConnectionChanged.title": "Jira-Verbindung geändert",
   "chat.error.jiraPodConnectionChanged.message":
     "Die Jira-Verbindung hat sich geändert, nachdem dieser Chat seinen Jira Pod gewählt hat. Wähle den Jira Pod erneut.",
@@ -756,11 +757,11 @@ export const DE_MESSAGES = {
   // "abgerufen", nicht "indexiert": diese Zahl zählt die vom Crawler akzeptierten Seiten, nicht die
   // im Index gelandeten — dafür ist `manualPod.progress.index` zuständig (0.3.0-Audit).
   "manualPod.progress.crawl": "{accepted} Seiten abgerufen, {denied} Links übersprungen",
-  "manualPod.progress.index": "{processed} von {total} Seiten indexiert",
+  "manualPod.progress.index": "{processed} von {total} Seiten eingelesen",
   "manualPod.progress.gaps": "{failed} Seiten fehlgeschlagen, {skipped} Seiten übersprungen",
   "manualPod.progress.gapsTitle": "Was ausgelassen wurde",
   "manualPodRefresh.button": "Handbuch aktualisieren",
-  "manualPodRefresh.confirm.body": "Dieses HTML-Handbuch neu crawlen und neu indexieren?",
+  "manualPodRefresh.confirm.body": "Dieses HTML-Handbuch neu crawlen und neu einlesen?",
   "manualPodRefresh.confirm.cancel": "Abbrechen",
   "manualPodRefresh.confirm.confirm": "Handbuch aktualisieren",
   "manualPodRefresh.progress.running": "Handbuch wird aktualisiert…",

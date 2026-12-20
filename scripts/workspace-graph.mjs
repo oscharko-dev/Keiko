@@ -22,9 +22,12 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-function collectInternalDeps(manifest) {
+function collectInternalDeps(manifest, includeDevDependencies) {
   const internalDeps = new Set();
-  for (const field of WORKSPACE_DEP_FIELDS) {
+  const fields = includeDevDependencies
+    ? [...WORKSPACE_DEP_FIELDS, "devDependencies"]
+    : WORKSPACE_DEP_FIELDS;
+  for (const field of fields) {
     for (const name of Object.keys(manifest[field] ?? {})) {
       internalDeps.add(name);
     }
@@ -49,7 +52,7 @@ async function expandWorkspacePattern(root, pattern) {
   return [resolve(root, normalized)];
 }
 
-async function readWorkspacePackage(repoRootReal, dir) {
+async function readWorkspacePackage(repoRootReal, dir, includeDevDependencies) {
   const stats = await lstat(dir).catch(() => null);
   if (!stats?.isDirectory() || stats.isSymbolicLink()) {
     return null;
@@ -74,29 +77,21 @@ async function readWorkspacePackage(repoRootReal, dir) {
     manifestPath,
     name: manifest.name,
     scripts: manifest.scripts ?? {},
-    internalDeps: collectInternalDeps(manifest),
+    internalDeps: collectInternalDeps(manifest, includeDevDependencies),
   };
 }
 
-export async function collectWorkspacePackages(root) {
+export async function collectWorkspacePackages(root, { includeDevDependencies = false } = {}) {
   const repoRoot = resolve(root);
   const repoRootReal = await realpath(repoRoot);
   const rootManifest = await readJson(join(repoRoot, "package.json"));
   const workspacePatterns = normalizeWorkspaces(rootManifest);
-  const packageDirs = new Set();
-  for (const pattern of workspacePatterns) {
-    for (const dir of await expandWorkspacePattern(repoRoot, pattern)) {
-      packageDirs.add(dir);
-    }
-  }
-
-  const packages = [];
-  for (const dir of [...packageDirs].sort((a, b) => a.localeCompare(b))) {
-    const pkg = await readWorkspacePackage(repoRootReal, dir);
-    if (pkg) {
-      packages.push(pkg);
-    }
-  }
-
-  return packages;
+  const expanded = await Promise.all(
+    workspacePatterns.map((pattern) => expandWorkspacePattern(repoRoot, pattern)),
+  );
+  const packageDirs = [...new Set(expanded.flat())].sort((a, b) => a.localeCompare(b));
+  const packages = await Promise.all(
+    packageDirs.map((dir) => readWorkspacePackage(repoRootReal, dir, includeDevDependencies)),
+  );
+  return packages.filter((pkg) => pkg !== null);
 }

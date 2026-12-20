@@ -1,12 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { SCRIPT_TEST_GLOB } from "./scripts/lib/ci-test-selection.mjs";
 import DurationSequencer from "./scripts/lib/vitest-duration-sequencer.mjs";
 import { vitestMaxWorkers } from "./scripts/lib/vitest-workers.mjs";
 
-import { PACKAGE_COVERAGE_GATE_SCRIPTS } from "./scripts/lib/package-coverage-gate-scripts.mjs";
-
-const packageCoverageGateScripts = [
-  ...PACKAGE_COVERAGE_GATE_SCRIPTS,
+const uninstrumentableScripts = [
   // Wave-2 audit #2627: arch-check-negative.mjs is a top-level orchestration script that runs
   // dep-cruiser and the import-policy checker via `spawnSync`; v8 coverage never crosses the
   // subprocess boundary, so a unit-test harness cannot exercise its lines directly. Its testable
@@ -19,7 +17,7 @@ const packageCoverageGateScripts = [
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["scripts/__tests__/**/*.test.mjs"],
+    include: [SCRIPT_TEST_GLOB],
     exclude: ["**/node_modules/**", "**/dist/**"],
     // #3532: explicit Activity Log test-writer injection, identical to the root suite.
     setupFiles: [
@@ -43,11 +41,7 @@ export default defineConfig({
         "packages/keiko-ui/design-tokens.mjs",
         "packages/keiko-ui/read-stylesheet.mjs",
       ],
-      exclude: [
-        ...packageCoverageGateScripts,
-        "scripts/__tests__/**",
-        "scripts/**/*.config.{js,mjs}",
-      ],
+      exclude: [...uninstrumentableScripts, "scripts/__tests__/**", "scripts/**/*.config.{js,mjs}"],
     },
   },
 });

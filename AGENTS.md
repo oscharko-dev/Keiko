@@ -384,6 +384,10 @@ Security defects and release-blocking regressions are repaired in either phase.
 - Never work or push on `dev` directly, force-push, bypass a check or dismiss a finding to get
   green. Accepting a contributor's task grants no integration authority.
 - The `dev` run reuses a PR's evidence only for a byte-identical tree (ADR-0178).
+- Pull requests carry 130 to 200 changed files and may combine topics, each in its own commits.
+  Start CI on a further pull request only while fewer than three run. Push again only after the
+  previous push's CI has finished, and bring every finding of that run, CI and review, in one push
+  ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)).
 - GitHub Actions are pinned to full commit SHAs with a version comment.
 
 ### Releases and versions
@@ -400,9 +404,10 @@ release-cut PR; the release owner account approves the catalog and presses the r
 - Required checks are listed in [`CONTRIBUTING.md`](CONTRIBUTING.md). Every CodeRabbit inline
   finding blocks until repaired or refuted with evidence it accepts on the current head. Qodo, Keiko
   for Quality and the ADR-0169 dashboard stay retired.
-- React within 10 minutes of a finding on the current head with one repair covering every published
-  real finding and an evidenced refutation for each false one; the repair's review counts inside
-  that time ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)).
+- React within 10 minutes of a finding on the current head: prepare one repair covering every
+  published real finding and post an evidenced refutation for each false one; the repair's review
+  counts inside that time. Push it under the rule above: after the running CI has finished
+  ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)).
 - Never resolve a thread without a reply: a fix reference (root cause, class, central fix, failing
   test) or an evidenced refutation. Temporary containment is labelled and never resolves a finding.
 - Fill in the [PR template](.github/pull_request_template.md) truthfully.

@@ -76,8 +76,8 @@ async function startRun(page, installation, fixture, prompt) {
   requireLab(activation.ok(), "feedback-model-not-active");
   await createPod(page, installation.session.reviewerToken, installation.session.repository);
   await page
-    .getByRole("region", { name: /^Local Knowledge(?: —.*)?$/u })
-    .getByRole("button", { name: "Minimize Local Knowledge window", exact: true })
+    .getByRole("region", { name: /^Knowledge Pods(?: —.*)?$/u })
+    .getByRole("button", { name: "Minimize Knowledge Pods window", exact: true })
     .press("Enter");
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   const workbench = page.getByRole("region", { name: "Coding Workbench", exact: true });
