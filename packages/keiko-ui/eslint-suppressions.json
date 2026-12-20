@@ -1646,6 +1646,11 @@
       "count": 5
     }
   },
+  "src/app/local-knowledge/html-manual-pod-refresh.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
   "src/app/local-knowledge/manual-pod-job-progress.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1

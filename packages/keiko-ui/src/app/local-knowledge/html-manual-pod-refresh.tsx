@@ -8,7 +8,6 @@
 // the flow is tested without a real network. Progress rendering + polling live in the shared
 // `manual-pod-job-progress` module.
 
-import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import type { HtmlManualPodJob, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { getHtmlManualPodJob, startHtmlManualPodRefresh } from "@/lib/local-knowledge-api";
@@ -91,9 +90,13 @@ export function HtmlManualPodRefresh(props: HtmlManualPodRefreshProps): ReactNod
       {state.kind === "confirm" ? (
         <ConfirmRow t={t} onConfirm={beginRefresh} onCancel={() => setState({ kind: "idle" })} />
       ) : (
-        <Button type="button" variant="ghost" onClick={() => setState({ kind: "confirm" })}>
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost"
+          onClick={() => setState({ kind: "confirm" })}
+        >
           {t("manualPodRefresh.button")}
-        </Button>
+        </button>
       )}
     </div>
   );
@@ -111,12 +114,12 @@ function ConfirmRow({
   return (
     <div className="lkd-manual-refresh-confirm">
       <span>{t("manualPodRefresh.confirm.body")}</span>
-      <Button type="button" variant="ghost" onClick={onCancel}>
+      <button type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>
         {t("manualPodRefresh.confirm.cancel")}
-      </Button>
-      <Button type="button" variant="default" onClick={onConfirm}>
+      </button>
+      <button type="button" className="lk-btn" onClick={onConfirm}>
         {t("manualPodRefresh.confirm.confirm")}
-      </Button>
+      </button>
     </div>
   );
 }
