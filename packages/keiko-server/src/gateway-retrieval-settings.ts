@@ -25,16 +25,21 @@ import {
 } from "./gateway-configuration-stamp.js";
 import { logEmbeddingSelection } from "./gateway-retrieval-model-evidence.js";
 import {
+  canSaveRerankerGatewayConnection,
   catalogConnectionMatches,
   discoverGatewayRerankers,
-  durableGatewayConfigForUpdate,
+  GatewayMetadataSourceChangedError,
   gatewayEmbeddingProbe,
   gatewayRerankerProbe,
   prepareExistingGatewayUpdate,
   publishExistingGatewayUpdate,
   rawConfigFromCurrent,
   readJsonSetupBody,
+  readMetadataGatewayDeclarations,
+  rehydratedGatewayConfigForUpdate,
   storedPrimaryGatewayProvider,
+  withMetadataGatewayDeclarations,
+  type GatewayMetadataDeclarations,
   type PreparedGatewayUpdate,
 } from "./gateway-setup.js";
 import {
@@ -67,7 +72,8 @@ interface PendingEmbeddingSelection {
 }
 
 interface GatewayRoleDraft {
-  readonly durable: GatewayConfig;
+  readonly source: GatewayConfig;
+  readonly declarations: GatewayMetadataDeclarations | undefined;
   readonly raw: Record<string, unknown>;
 }
 
@@ -238,11 +244,14 @@ function applyRuntimeRole(
 
 function projectRoleUpdate(
   context: SelectionContext,
+  draft: GatewayRoleDraft,
   persisted: PreparedGatewayUpdate,
   role: EditedRole,
 ): PreparedGatewayUpdate {
   return {
-    raw: persisted.raw,
+    raw: withMetadataGatewayDeclarations(persisted.raw, draft.declarations, context.deps.env, {
+      rerankerEdited: role === "reranker",
+    }),
     config: applyRuntimeRole(context.configured, persisted.config, role),
     active: applyRuntimeRole(context.current, persisted.config, role),
   };
@@ -252,14 +261,20 @@ function readGatewayRoleDraft(context: SelectionContext): GatewayRoleDraft | Rou
   const { configured, holder, deps, correlationId } = context;
   if (holder.storedConfigurationDigest?.() !== context.storageDigest)
     return savedGatewayChanged(context);
-  const durable = durableGatewayConfigForUpdate(configured, holder, deps, correlationId);
-  if (durable === undefined) return savedGatewayChanged(context);
-  const raw = rawConfigFromCurrent(durable, durable.figma?.accessToken);
-  // Compare after the durable source is rehydrated with the runtime's transient overrides.
-  const baseline = prepareExistingGatewayUpdate(raw, holder, deps);
-  if (!unchangedGateway(context) || !matchesRehydratedConnections(configured, baseline.config))
-    return savedGatewayChanged(context);
-  return { durable, raw };
+  try {
+    const declarations = readMetadataGatewayDeclarations(configured, holder, deps.env);
+    const source = rehydratedGatewayConfigForUpdate(configured, holder, deps, correlationId);
+    if (
+      source === undefined ||
+      !unchangedGateway(context) ||
+      !matchesRehydratedConnections(configured, source)
+    )
+      return savedGatewayChanged(context);
+    return { source, declarations, raw: rawConfigFromCurrent(source, source.figma?.accessToken) };
+  } catch (error) {
+    if (error instanceof GatewayMetadataSourceChangedError) return savedGatewayChanged(context);
+    throw error;
+  }
 }
 
 function noEmbeddingModel(context: SelectionContext): RouteResult {
@@ -314,8 +329,8 @@ function prepareEmbeddingChoice(
 ): PreparedEmbeddingChoice | RouteResult {
   const durable =
     modelId === null
-      ? draft.durable
-      : durableEmbeddingChoice(draft.durable, context.current, modelId);
+      ? draft.source
+      : durableEmbeddingChoice(draft.source, context.current, modelId);
   if (durable === undefined) return noEmbeddingModel(context);
   const raw = rawConfigFromCurrent(durable, durable.figma?.accessToken);
   if (modelId === null) delete raw.retrieval;
@@ -323,7 +338,7 @@ function prepareEmbeddingChoice(
   const persisted = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
   if (!savedEmbeddingConnectionMatches(modelId, persisted.config, context.current))
     return savedGatewayChanged(context);
-  const update = projectRoleUpdate(context, persisted, "embedding");
+  const update = projectRoleUpdate(context, draft, persisted, "embedding");
   const target = centralEmbeddingModel(update.active);
   return target === undefined || (modelId !== null && target.modelId !== modelId)
     ? noEmbeddingModel(context)
@@ -453,8 +468,8 @@ function rerankerConnection(
   if (RERANKER_CONNECTION_ENV.some((key) => (context.deps.env[key]?.trim().length ?? 0) > 0))
     return undefined;
   const live = storedPrimaryGatewayProvider(context.configured);
-  const durable = storedPrimaryGatewayProvider(draft.durable);
-  return live !== undefined && durable !== undefined && catalogConnectionMatches(durable, live)
+  const source = storedPrimaryGatewayProvider(draft.source);
+  return live !== undefined && source !== undefined && catalogConnectionMatches(source, live)
     ? live
     : undefined;
 }
@@ -510,10 +525,19 @@ async function setReranker(
     const raw: Record<string, unknown> = { ...draft.raw, rerankerDisabled: true };
     delete raw.reranker;
     const persisted = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
-    return publishRerankerUpdate(context, projectRoleUpdate(context, persisted, "reranker"));
+    return publishRerankerUpdate(context, projectRoleUpdate(context, draft, persisted, "reranker"));
   }
   const connection = rerankerConnection(context, draft);
-  if (connection === undefined)
+  if (
+    connection === undefined ||
+    !canSaveRerankerGatewayConnection(
+      connection,
+      draft.declarations,
+      context.holder,
+      context.deps,
+      context.correlationId,
+    )
+  )
     return refused(
       context,
       "RERANKER_CONNECTION_UNAVAILABLE",
@@ -529,7 +553,7 @@ async function setReranker(
       "Choose a reranker the gateway currently offers.",
     );
   const persisted = prepareNamedRerankerUpdate(context, draft, connection, modelId);
-  const updated = projectRoleUpdate(context, persisted, "reranker");
+  const updated = projectRoleUpdate(context, draft, persisted, "reranker");
   const passed = await gatewayRerankerProbe(deps, correlationId, signal)(updated.active);
   if (!unchangedGateway(context)) return staleSelection(context);
   if (!passed)

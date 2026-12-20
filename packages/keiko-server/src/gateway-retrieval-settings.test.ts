@@ -111,15 +111,18 @@ function provider(modelId: string): { modelId: string; baseUrl: string; apiKey: 
 }
 
 interface FixtureGatewayConfig {
-  readonly providers: readonly (ReturnType<typeof provider> & {
+  readonly providers: readonly {
+    readonly modelId: string;
+    readonly baseUrl?: string | undefined;
+    readonly apiKey?: string | undefined;
     readonly capability?: ModelCapability;
     readonly tokenCounter?: "litellm";
     readonly catalogOrigin?: "explicit" | "discovered";
-  })[];
+  }[];
   readonly capabilities?: readonly ModelCapability[];
   readonly retrieval?: { readonly embeddingModelId: string };
   readonly grounding: { readonly maxRerankCandidates: number };
-  readonly reranker?: RerankerConfig;
+  readonly reranker?: Omit<RerankerConfig, "apiKey"> & { readonly apiKey?: string | undefined };
   readonly rerankerDisabled?: true;
 }
 
@@ -847,6 +850,86 @@ const STALE_GATEWAY_RESULT = {
   status: 409,
   body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
 };
+
+describe("Roles rehydrates accepted environment-backed declarations", () => {
+  const endpoint = "https://temporary-search.example.invalid/v1";
+  const apiKey = "synthetic-environment-search-key";
+  it.each([
+    {
+      source: "per-model credential",
+      env: { KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: apiKey },
+      patch: { apiKey: undefined },
+      omitted: "apiKeySecretRef",
+    },
+    {
+      source: "per-model endpoint",
+      env: { KEIKO_MODEL_VECTORS_SECONDARY_BASE_URL: endpoint },
+      patch: { baseUrl: undefined },
+      omitted: "baseUrl",
+    },
+    {
+      source: "default endpoint",
+      env: { KEIKO_DEFAULT_BASE_URL: endpoint },
+      patch: { baseUrl: undefined },
+      omitted: "baseUrl",
+    },
+  ])(
+    "picks a search model with its $source without materializing it on disk",
+    async ({ env, patch, omitted }) => {
+      const saved = fixtureGatewayConfig();
+      const { deps, configPath } = retrievalSettingsFixture(env, undefined, {
+        ...saved,
+        providers: saved.providers.map((candidate) =>
+          candidate.modelId === AFTER ? { ...candidate, ...patch } : candidate,
+        ),
+      });
+      try {
+        expect((await changeRoles(deps, { action: "list-rerankers" })).status).toBe(200);
+        const { revision } = await previewEmbedding(deps);
+        expect(
+          (await changeRoles(deps, { action: "confirm-embedding", revision, modelId: AFTER }))
+            .status,
+        ).toBe(200);
+        const bytes = readFileSync(configPath, "utf8");
+        const published = JSON.parse(bytes) as FixtureGatewayConfig;
+        expect(published.retrieval?.embeddingModelId).toBe(AFTER);
+        expect(
+          published.providers.find((candidate) => candidate.modelId === AFTER),
+        ).not.toHaveProperty(omitted);
+        expect(bytes).not.toContain(endpoint);
+        expect(bytes).not.toContain(apiKey);
+        expect((await changeRoles(deps, { action: "list-rerankers" })).status).toBe(200);
+      } finally {
+        await deps.dispose?.();
+      }
+    },
+  );
+
+  it("keeps an environment-owned reranker credential through an embedding save", async () => {
+    const { deps, configPath } = retrievalSettingsFixture(
+      { KEIKO_RERANKER_API_KEY: apiKey },
+      undefined,
+      {
+        ...fixtureGatewayConfig(),
+        reranker: { ...FILE_RERANKER, apiKey: undefined },
+      },
+    );
+    try {
+      const { revision } = await previewEmbedding(deps);
+      expect(
+        (await changeRoles(deps, { action: "confirm-embedding", revision, modelId: AFTER })).status,
+      ).toBe(200);
+      const bytes = readFileSync(configPath, "utf8");
+      expect(bytes).not.toContain(apiKey);
+      expect(JSON.parse(bytes) as unknown).toMatchObject({
+        reranker: { modelId: RERANKER, baseUrl: BASE_URL },
+      });
+      expect(currentGatewayConfig(deps)?.reranker?.apiKey).toBe(apiKey);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+});
 
 async function refreshWithNewEmbedding(
   deps: UiHandlerDeps,

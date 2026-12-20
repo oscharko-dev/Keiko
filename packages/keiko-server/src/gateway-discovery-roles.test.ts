@@ -851,6 +851,154 @@ describe("Gateway metadata saves keep temporary connection settings in memory", 
   });
 });
 
+describe("Setup keeps environment connection data separate from gateway declarations", () => {
+  const savedEndpoint = "https://declared-gateway.example.invalid/v1";
+  const temporaryEndpoint = "https://temporary-gateway.example.invalid/v1";
+  const provider = {
+    modelId: "qwen-chat",
+    baseUrl: savedEndpoint,
+    apiKey: "synthetic-declared-gateway-key",
+  };
+
+  it("retains the declared reranker when a different provider requires an environment credential", async () => {
+    const embedding = "vectors-secondary";
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(
+      [...CHAT_AND_RERANKER, { model_name: embedding, model_info: { mode: "embedding" } }],
+      port,
+      {
+        KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: "synthetic-secondary-key",
+        KEIKO_RERANKER_BASE_URL: temporaryEndpoint,
+        KEIKO_RERANKER_API_KEY: "synthetic-temporary-reranker-key",
+        KEIKO_RERANKER_MODEL_ID: "temporary-reranker",
+      },
+      {
+        providers: [
+          provider,
+          {
+            modelId: embedding,
+            baseUrl: savedEndpoint,
+            capability: createDefaultEmbeddingCapability(embedding),
+          },
+        ],
+        reranker: {
+          modelId: "house-reranker",
+          baseUrl: savedEndpoint,
+          apiKey: "synthetic-declared-reranker-key",
+        },
+      },
+    );
+    const result = await handleGatewaySetup(
+      ctx({
+        preserveExisting: true,
+        baseUrl: provider.baseUrl,
+        apiKey: provider.apiKey,
+        deploymentNames: [provider.modelId, embedding, "house-reranker"],
+        embeddingModelIds: [embedding],
+      }),
+      deps,
+    );
+    expect(result.status).toBe(200);
+    const saved = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+    expect(JSON.parse(saved) as unknown).toMatchObject({
+      reranker: { modelId: "house-reranker", baseUrl: savedEndpoint },
+    });
+    expect(saved).not.toContain(temporaryEndpoint);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject({
+      modelId: "temporary-reranker",
+      baseUrl: temporaryEndpoint,
+    });
+    expect(port.requests).toEqual([]);
+  });
+
+  it.each([
+    { source: "replacement transcription", voice: { voiceSpeechToTextModelId: "new-voice" } },
+    {
+      source: "added speech output",
+      voice: { voiceSpeechOutputModelId: "new-voice", voiceOutputVoiceId: "ash" },
+    },
+  ])("uses the declared source for $source", async ({ voice }) => {
+    const { deps } = await setupFixture(
+      CHAT_AND_RERANKER,
+      answeringRerankPort(),
+      {
+        KEIKO_MODEL_AZURE_STT_BASE_URL: temporaryEndpoint,
+        KEIKO_MODEL_AZURE_STT_API_VERSION: "2025-09-01-preview",
+      },
+      {
+        providers: [
+          provider,
+          {
+            modelId: "azure-stt",
+            baseUrl: savedEndpoint,
+            apiKey: "synthetic-declared-voice-key",
+            endpointStyle: "azure-openai-deployment",
+            apiVersion: "2025-03-01-preview",
+            capability: {
+              kind: "voice",
+              supportsSpeechInput: true,
+              voiceProviderLocality: "azure-foundry",
+            },
+          },
+        ],
+      },
+    );
+    expect((await handleGatewaySetup(ctx({ preserveExisting: true, ...voice }), deps)).status).toBe(
+      200,
+    );
+    const bytes = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+    const saved = JSON.parse(bytes) as { providers: { modelId: string }[] };
+    expect(saved.providers.find(({ modelId }) => modelId === "new-voice")).toMatchObject({
+      baseUrl: savedEndpoint,
+      apiVersion: "2025-03-01-preview",
+      endpointStyle: "azure-openai-deployment",
+    });
+    expect(bytes).not.toContain(temporaryEndpoint);
+    expect(
+      currentGatewayConfig(deps)?.providers.find(({ modelId }) => modelId === "new-voice")?.baseUrl,
+    ).toBe(savedEndpoint);
+  });
+});
+
+it("keeps an environment-only audio credential bound to its original deployment", async () => {
+  const { deps } = await setupFixture(
+    CHAT_AND_RERANKER,
+    answeringRerankPort(),
+    { KEIKO_MODEL_AZURE_STT_API_KEY: "synthetic-environment-only-audio" },
+    {
+      providers: [
+        {
+          modelId: "qwen-chat",
+          baseUrl: "https://declared-gateway.example.invalid/v1",
+          apiKey: "synthetic-declared-gateway-key",
+        },
+        {
+          modelId: "azure-stt",
+          baseUrl: "https://declared-audio.example.invalid/v1",
+          endpointStyle: "azure-openai-deployment",
+          apiVersion: "2025-03-01-preview",
+          capability: {
+            kind: "voice",
+            supportsSpeechInput: true,
+            voiceProviderLocality: "azure-foundry",
+          },
+        },
+      ],
+    },
+  );
+  const storagePath = deps.gatewayConfig?.storagePath ?? "";
+  const before = readFileSync(storagePath, "utf8");
+  const result = await handleGatewaySetup(
+    ctx({ preserveExisting: true, voiceSpeechToTextModelId: "another-stt" }),
+    deps,
+  );
+  expect(result.status).toBe(400);
+  expect(readFileSync(storagePath, "utf8")).toBe(before);
+  expect(currentGatewayConfig(deps)?.providers.some(({ modelId }) => modelId === "azure-stt")).toBe(
+    true,
+  );
+});
+
 describe("reranker wiring from discovery", () => {
   it("wires a discovered reranker that passes the live two-document probe", async () => {
     const port = answeringRerankPort();

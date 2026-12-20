@@ -9984,51 +9984,44 @@ describe("handleGatewaySetup", () => {
 
   it("preserves stored egress when only workflow eligibility changes", async () => {
     const uiDir = await tempDir("keiko-gw-ui-workflow-egress-");
-    const deps = buildUiHandlerDeps({
-      configPath: undefined,
-      evidenceDir: await tempDir("keiko-gw-ev-workflow-egress-"),
-      env: { ...VAULT_ENV },
-      uiDbPath: join(uiDir, "keiko-ui.db"),
-      gatewayEmbeddingProbe: PASSTHROUGH_EMBEDDING_PROBE,
-      gatewaySetupTester: (_config, modelIds) => Promise.resolve(modelIds),
-    });
-    await handleGatewaySetup(
-      ctx({
-        baseUrl: "https://llm-gateway.example.com/v1",
-        apiKey: "first-secret-token",
-        deploymentNames: ["coding-chat"],
-        workflowEligibleModelIds: ["coding-chat"],
-      }),
-      deps,
-    );
-    const gatewayConfig = deps.gatewayConfig;
-    if (gatewayConfig === undefined) throw new Error("expected runtime gateway config");
-    const persisted = JSON.parse(readFileSync(gatewayConfig.storagePath, "utf8")) as Record<
-      string,
-      unknown
-    >;
+    const configPath = join(uiDir, "keiko.config.json");
     const egress = {
       httpsProxy: "http://proxy.internal.example:8443",
       caBundlePath: "/etc/keiko/private-ca.pem",
       allowPrivateNetwork: false,
       denyLoopback: true,
     };
-    writeFileSync(gatewayConfig.storagePath, JSON.stringify({ ...persisted, egress }), "utf8");
-    gatewayConfig.set(
-      parseGatewayConfig({
-        ...rawConfigFromCurrent(requiredGatewayConfig(deps), undefined),
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        providers: [
+          {
+            modelId: "coding-chat",
+            baseUrl: "https://llm-gateway.example.com/v1",
+            apiKey: "first-secret-token",
+            capability: { ...createDefaultChatCapability("coding-chat"), workflowEligible: true },
+          },
+        ],
         egress,
       }),
-      true,
+      "utf8",
     );
-
+    const deps = buildUiHandlerDeps({
+      configPath,
+      evidenceDir: await tempDir("keiko-gw-ev-workflow-egress-"),
+      env: { ...VAULT_ENV },
+      uiDbPath: join(uiDir, "keiko-ui.db"),
+      gatewayEmbeddingProbe: PASSTHROUGH_EMBEDDING_PROBE,
+      gatewaySetupTester: (_config, modelIds) => Promise.resolve(modelIds),
+    });
     const updated = await handleGatewaySetup(
       ctx({ preserveExisting: true, workflowEligibleModelIds: [] }),
       deps,
     );
 
     expect(updated.status).toBe(200);
-    expect(JSON.parse(readFileSync(gatewayConfig.storagePath, "utf8"))).toMatchObject({ egress });
+    expect(JSON.parse(readFileSync(configPath, "utf8"))).toMatchObject({ egress });
+    expect(requiredGatewayConfig(deps).capabilities?.[0]?.workflowEligible).toBe(false);
     deps.store.close();
   });
 
