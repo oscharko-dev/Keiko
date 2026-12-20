@@ -23,6 +23,7 @@ import {
   selectGatewayReranker,
 } from "@/lib/gateway-retrieval-settings-api";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
+import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
 import { Button } from "../shared/Button";
 import { notifyGatewayConfigUpdated } from "../shared/gatewaySetupBus";
 import dialogStyles from "./EditorSettingsPanel.module.css";
@@ -81,6 +82,7 @@ interface RoleDialogProps {
   readonly action: string;
   readonly pending: boolean;
   readonly error: SettingsMessageKey | null;
+  readonly openerRef: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }
@@ -88,6 +90,7 @@ interface RoleDialogProps {
 function useRoleDialogFocus(
   pending: boolean,
   onCancel: () => void,
+  openerRef: RoleDialogProps["openerRef"],
 ): RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement>(null);
   const handleEscape = useEffectEvent((event: KeyboardEvent): void => {
@@ -95,15 +98,16 @@ function useRoleDialogFocus(
   });
   useDialogTabTrap(ref);
   useEffect(() => {
-    const opener = document.activeElement;
-    ref.current?.focus();
+    const opener = openerRef.current;
+    const modal = ref.current;
+    modal?.focus();
     const onKeyDown = (event: KeyboardEvent): void => handleEscape(event);
     document.addEventListener("keydown", onKeyDown);
     return (): void => {
       document.removeEventListener("keydown", onKeyDown);
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      restoreModalTriggerFocus(opener, undefined, { modalScope: modal });
     };
-  }, []);
+  }, [openerRef]);
   return ref;
 }
 
@@ -113,13 +117,14 @@ function RoleDialog({
   action,
   pending,
   error,
+  openerRef,
   onCancel,
   onConfirm,
 }: RoleDialogProps): ReactNode {
   const t = useSettingsTranslate();
   const titleId = useId();
   const bodyId = useId();
-  const ref = useRoleDialogFocus(pending, onCancel);
+  const ref = useRoleDialogFocus(pending, onCancel, openerRef);
   return (
     <div className={dialogStyles.confirmBackdrop}>
       <div
@@ -218,6 +223,7 @@ interface ModelRoleSelectProps {
   readonly choices: readonly string[];
   readonly value: string;
   readonly pending: boolean;
+  readonly controlRef?: RefObject<HTMLSelectElement | null> | undefined;
   readonly onChange: (value: string) => void;
 }
 
@@ -227,10 +233,12 @@ function ModelRoleSelect({
   choices,
   value,
   pending,
+  controlRef,
   onChange,
 }: ModelRoleSelectProps): ReactNode {
   return (
     <select
+      ref={controlRef}
       className={styles.cmpRoleSelect}
       aria-label={label}
       value={value}
@@ -249,6 +257,7 @@ function ModelRoleSelect({
 
 export function SearchModelControl({ settings, onSaved }: SelectionProps): ReactNode {
   const t = useSettingsTranslate();
+  const openerRef = useRef<HTMLSelectElement>(null);
   const { choice, pending, error, preview, cancel, confirm } = useSearchModelSelection(onSaved);
   const fallback = t("settings.models.roleAutomatic", {
     model: settings.automaticEmbeddingModelId ?? t("settings.models.roleNone"),
@@ -256,6 +265,7 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
   return (
     <>
       <ModelRoleSelect
+        controlRef={openerRef}
         label={t("settings.models.roleEmbedding")}
         value={settings.selectedEmbeddingModelId ?? ""}
         pending={pending}
@@ -273,6 +283,7 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
           action={t(searchModelChangeAction(choice.preview))}
           pending={pending}
           error={error}
+          openerRef={openerRef}
           onCancel={cancel}
           onConfirm={() => void confirm()}
         >
@@ -337,6 +348,7 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
 export function RerankerControl(props: SelectionProps): ReactNode {
   const { settings } = props;
   const t = useSettingsTranslate();
+  const openerRef = useRef<HTMLButtonElement>(null);
   const { options, chosen, pending, error, choose, open, cancel, confirm } =
     useRerankerSelection(props);
   const currentLabel = settings.rerankerModelId ?? t("settings.models.roleOff");
@@ -347,6 +359,7 @@ export function RerankerControl(props: SelectionProps): ReactNode {
   return (
     <>
       <Button
+        ref={openerRef}
         size="sm"
         disabled={pending}
         aria-label={t("settings.models.roleChooseReranker")}
@@ -360,6 +373,7 @@ export function RerankerControl(props: SelectionProps): ReactNode {
           action={t("settings.models.roleSaveReranker")}
           pending={pending}
           error={error}
+          openerRef={openerRef}
           onCancel={cancel}
           onConfirm={() => void confirm()}
         >

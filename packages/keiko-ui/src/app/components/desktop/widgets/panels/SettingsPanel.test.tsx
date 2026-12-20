@@ -13,7 +13,10 @@ import type { GatewayReadinessReport, ModelCapability, SafeGatewayConfig } from 
 import { SettingsPanel, formatGatewayReadinessReport } from "./SettingsPanel";
 import settingsMessages from "./settings-i18n.messages.json";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./model-retrieval-navigation";
-import type { GatewayRetrievalSettings } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
+import type {
+  GatewayEmbeddingChangePreview,
+  GatewayRetrievalSettings,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   GATEWAY_TOOL_CALLING_OUTCOMES,
   PROBE_TIMED_OUT_WARNING,
@@ -1928,6 +1931,51 @@ describe("SettingsPanel model roles and calm states", () => {
     expect(cancelEmbedding).toHaveBeenCalledWith("test-preview");
     expect(screen.getByRole("combobox", { name: "Search model" })).toHaveValue("test-embed-1");
   });
+
+  it.each(["search model", "reranker"] as const)(
+    "restores the %s trigger after Escape when the request blurred it",
+    async (role) => {
+      primeFetches([chatCapability("test-chat-1"), embeddingCapability("test-embed-1")]);
+      readRoles.mockResolvedValue(SET_ROLES);
+      type RoleResponse = GatewayEmbeddingChangePreview | readonly string[];
+      let finishRequest!: (value: RoleResponse) => void;
+      const request = new Promise<RoleResponse>((resolve) => {
+        finishRequest = resolve;
+      });
+      const selectingSearchModel = role === "search model";
+      (selectingSearchModel ? previewEmbedding : listRerankers).mockReturnValueOnce(request);
+      render(<SettingsPanel />);
+      const trigger = selectingSearchModel
+        ? await screen.findByRole("combobox", { name: "Search model" })
+        : await screen.findByRole("button", { name: "Choose reranker" });
+      trigger.focus();
+      if (selectingSearchModel) fireEvent.change(trigger, { target: { value: "test-embed-2" } });
+      else fireEvent.click(trigger);
+      expect(trigger).toBeDisabled();
+      // Real browsers can blur a disabled control while the preview or provider list loads.
+      trigger.blur();
+      await act(async () => {
+        finishRequest(
+          selectingSearchModel
+            ? {
+                revision: "test-preview",
+                fromModelId: "test-embed-1",
+                toModelId: "test-embed-2",
+                podCount: 2,
+                documentCount: 7,
+              }
+            : ["test-rerank-2"],
+        );
+        await request;
+      });
+      const name = selectingSearchModel ? "Change the search model?" : "Choose reranker";
+      const dialog = await screen.findByRole("dialog", { name });
+      expect(dialog).toHaveFocus();
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      expect(dialog).not.toBeInTheDocument();
+      await waitFor(() => expect(trigger).toHaveFocus());
+    },
+  );
 
   it("confirms the exact preview and hands off to the existing Knowledge Pods migration", async () => {
     const handoff = vi.fn();
