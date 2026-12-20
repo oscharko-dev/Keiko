@@ -1546,7 +1546,7 @@ async function uiConfirmRepair(page: Page, request: APIRequestContext, id: strin
   expect((await expectIndexed(request, id)).health.failedDocuments).toBe(0);
 }
 
-async function uiUsePodInNewChat(page: Page, name: string, id: string): Promise<void> {
+async function uiUsePodInNewChat(page: Page, name: string, id: string): Promise<Locator> {
   const chats = page.getByRole("region", { name: /^Chat(?: —|$)/u });
   const before = await chats.count();
   const bound = page.waitForResponse((response) => {
@@ -1572,6 +1572,7 @@ async function uiUsePodInNewChat(page: Page, name: string, id: string): Promise<
   });
   await expect(boundChat).toHaveCount(1);
   await expect(boundChat.getByRole("textbox", { name: "Chat message" })).toBeFocused();
+  return boundChat;
 }
 
 test("adds specific documents, repairs them, and opens an independent bound Chat", async ({
@@ -1723,7 +1724,10 @@ test("places a document Pod on the canvas and deletes it without changing its fi
 
 const MIGRATION_PATH = "/api/local-knowledge/embedding-migration";
 
-function seedPreviouslyProcessedPod(capsule: KnowledgeCapsule): void {
+function seedPreviouslyProcessedPod(
+  capsule: KnowledgeCapsule,
+  scenario: "change" | "repair",
+): void {
   // Model setup is fixture data. The migration itself must be confirmed from the real hub.
   const previous = "synthetic-previous-search-model";
   const id = sqlQuote(capsule.id);
@@ -1736,7 +1740,11 @@ function seedPreviouslyProcessedPod(capsule: KnowledgeCapsule): void {
         "BEGIN IMMEDIATE;",
         `UPDATE capsules SET embedding_model_id = ${sqlQuote(previous)} WHERE id = ${id};`,
         `UPDATE vectors SET embedding_model_id = ${sqlQuote(previous)} WHERE capsule_id = ${id};`,
-        `INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('central_embedding:active', ${active});`,
+        ...(scenario === "change"
+          ? [
+              `INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('central_embedding:active', ${active});`,
+            ]
+          : []),
         "COMMIT;",
         `SELECT COUNT(*) FROM vectors WHERE capsule_id = ${id} AND embedding_model_id = ${sqlQuote(previous)};`,
       ].join("\n"),
@@ -1744,14 +1752,28 @@ function seedPreviouslyProcessedPod(capsule: KnowledgeCapsule): void {
   ).toBeGreaterThan(0);
 }
 
-async function uiStartPodMigration(page: Page, capsule: KnowledgeCapsule): Promise<void> {
-  await page.getByRole("button", { name: "Choose what happens to each pod", exact: true }).click();
+async function uiStartPodMigration(
+  page: Page,
+  capsule: KnowledgeCapsule,
+  scenario: "change" | "repair",
+): Promise<void> {
+  const action =
+    scenario === "change" ? "Choose what happens to each pod" : "Process these pods again";
+  await page.getByRole("button", { name: action, exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  if (scenario === "change") {
+    await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  }
   const start = dialog.getByRole("button", { name: /^Start /u });
-  await expect(start).toBeDisabled();
   const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 documents` });
-  await choice.getByRole("radio").and(choice.locator('input[value="reindex"]')).check();
+  const reprocess = choice.getByRole("radio").and(choice.locator('input[value="reindex"]'));
+  if (scenario === "change") {
+    await expect(start).toBeDisabled();
+    await reprocess.check();
+  } else {
+    await expect(reprocess).toBeChecked();
+  }
+  await expect(start).toBeEnabled();
   const admitted = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
@@ -1787,10 +1809,10 @@ test("processes a previously indexed document Pod again through the migration pa
       "get",
       capsulePath,
     );
-    seedPreviouslyProcessedPod(saved.capsule);
+    seedPreviouslyProcessedPod(saved.capsule, "change");
     await resetWorkspaceState(page);
     await openLocalKnowledge(page);
-    await uiStartPodMigration(page, saved.capsule);
+    await uiStartPodMigration(page, saved.capsule, "change");
 
     await expect
       .poll(async () => apiJson(request, "get", MIGRATION_PATH))
@@ -1806,6 +1828,85 @@ test("processes a previously indexed document Pod again through the migration pa
         .getByRole("article", { name: `Knowledge Pod: ${name}` })
         .getByRole("button", { name: `Use in chat: ${name}` }),
     ).toBeVisible();
+  } finally {
+    try {
+      await apiJson(request, "delete", capsulePath, {});
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+async function capturePodMismatchNotice(page: Page, chat: Locator): Promise<void> {
+  const before = await page.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.evaluate((choice) => {
+      document.documentElement.dataset.theme = choice;
+    }, theme);
+    await chat.screenshot({
+      path: evidenceScreenshotPath(
+        `docs/design-system/evidence/4821/chat-pod-refusal-${theme}-en.png`,
+      ),
+      animations: "disabled",
+    });
+  }
+  await page.emulateMedia({ colorScheme: null });
+  await page.evaluate((theme) => {
+    if (theme === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  }, before);
+}
+
+test("opens a mismatched Knowledge Pod from Chat and processes it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const readiness = await apiJson<{ readonly probes: readonly { name: string; status: string }[] }>(
+    request,
+    "post",
+    "/api/gateway/readiness",
+    { modelId: "e2e-chat-model", options: { probes: ["chat", "tool_calling"] } },
+  );
+  expect(readiness.probes).toEqual(
+    expect.arrayContaining([expect.objectContaining({ name: "tool_calling", status: "passed" })]),
+  );
+  const name = "Previously processed sources";
+  const id = await createCapsule(request, name);
+  const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-repair-"));
+  try {
+    writeFileSync(join(folder, "policy.md"), "The synthetic policy asks visitors to sign the log.");
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
+      request,
+      "get",
+      capsulePath,
+    );
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    await uiOpenCapsuleDetails(page, name);
+    const chat = await uiUsePodInNewChat(page, name, id);
+
+    seedPreviouslyProcessedPod(saved.capsule, "repair");
+    const composer = chat.getByRole("textbox", { name: "Chat message" });
+    await composer.fill("What does the synthetic policy ask visitors to do?");
+    await composer.press("Enter");
+    await expect(
+      chat.getByText(
+        `${name} needs to be processed again with the current search model before it can answer.`,
+      ),
+    ).toBeVisible();
+    await capturePodMismatchNotice(page, chat);
+    await chat.getByRole("button", { name: "Open Knowledge Pods", exact: true }).click();
+    await expect(page.getByRole("article", { name: `Knowledge Pod: ${name}` })).toBeVisible();
+    await uiStartPodMigration(page, saved.capsule, "repair");
+    await expect
+      .poll(async () => apiJson(request, "get", capsulePath))
+      .toMatchObject({ capsule: { embeddingModelIdentity: saved.capsule.embeddingModelIdentity } });
   } finally {
     try {
       await apiJson(request, "delete", capsulePath, {});

@@ -77,6 +77,22 @@ async function handleEmbeddings(req, res) {
 
 async function handleChat(req, res) {
   const body = await readJsonBody(req);
+  const readinessTool =
+    Array.isArray(body.tools) &&
+    body.tools.some((tool) => tool.function?.name === "report_readiness");
+  const message = readinessTool
+    ? {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "local-knowledge-readiness",
+            type: "function",
+            function: { name: "report_readiness", arguments: '{"status":"ok"}' },
+          },
+        ],
+      }
+    : { role: "assistant", content: "Local Knowledge E2E fixture response." };
   jsonResponse(res, 200, {
     id: "chatcmpl-local-knowledge-e2e",
     object: "chat.completion",
@@ -84,8 +100,8 @@ async function handleChat(req, res) {
     choices: [
       {
         index: 0,
-        finish_reason: "stop",
-        message: { role: "assistant", content: "Local Knowledge E2E fixture response." },
+        finish_reason: readinessTool ? "tool_calls" : "stop",
+        message,
       },
     ],
   });
