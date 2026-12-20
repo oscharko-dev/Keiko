@@ -1671,6 +1671,150 @@ test("keeps the complete partly read explanation visible in the overview and pod
   }
 });
 
+test("places a document Pod on the canvas and deletes it without changing its file", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const name = "Canvas deletion fixture";
+  const id = await createCapsule(request, name);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-canvas-delete-"));
+  const original = join(folder, "independent.md");
+  const content = "A synthetic instruction with enough text to read.";
+  let removed = false;
+  try {
+    writeFileSync(original, content);
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    await uiAddAndDragPayload(page, name);
+    await page.getByRole("button", { name: `Open Knowledge Pod ${name}` }).press("Enter");
+    const remove = page.getByRole("button", { name: `Delete Knowledge Pod ${name}` });
+    await remove.click();
+    const dialog = page.getByRole("alertdialog", { name: `Delete “${name}”?` });
+    await expect(dialog.getByText(/^Your files .*stay untouched\.$/u)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await remove.click();
+    await dialog.getByRole("button", { name: "Delete pod", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Knowledge Pods", level: 1 })).toBeVisible();
+    await expect(page.getByRole("article", { name: `Knowledge Pod: ${name}` })).toHaveCount(0);
+    removed = true;
+    assertNoRowsForCapsule(id);
+    expect(readFileSync(original, "utf8")).toBe(content);
+  } finally {
+    try {
+      if (!removed)
+        await apiJson(
+          request,
+          "delete",
+          `/api/local-knowledge/capsules/${encodeURIComponent(id)}`,
+          {},
+        );
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+const MIGRATION_PATH = "/api/local-knowledge/embedding-migration";
+
+function seedPreviouslyProcessedPod(capsule: KnowledgeCapsule): void {
+  // Model setup is fixture data. The migration itself must be confirmed from the real hub.
+  const previous = "synthetic-previous-search-model";
+  const id = sqlQuote(capsule.id);
+  const active = sqlQuote(
+    JSON.stringify({ modelId: previous, provider: capsule.embeddingModelIdentity.provider }),
+  );
+  expect(
+    sqlScalar(
+      [
+        "BEGIN IMMEDIATE;",
+        `UPDATE capsules SET embedding_model_id = ${sqlQuote(previous)} WHERE id = ${id};`,
+        `UPDATE vectors SET embedding_model_id = ${sqlQuote(previous)} WHERE capsule_id = ${id};`,
+        `INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('central_embedding:active', ${active});`,
+        "COMMIT;",
+        `SELECT COUNT(*) FROM vectors WHERE capsule_id = ${id} AND embedding_model_id = ${sqlQuote(previous)};`,
+      ].join("\n"),
+    ),
+  ).toBeGreaterThan(0);
+}
+
+async function uiStartPodMigration(page: Page, capsule: KnowledgeCapsule): Promise<void> {
+  await page.getByRole("button", { name: "Choose what happens to each pod", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  const start = dialog.getByRole("button", { name: /^Start /u });
+  await expect(start).toBeDisabled();
+  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 documents` });
+  await choice.getByRole("radio").and(choice.locator('input[value="reindex"]')).check();
+  const admitted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
+  );
+  await start.click();
+  const response = await admitted;
+  expect(response.status()).toBe(202);
+  expect(response.request().postDataJSON()).toEqual({
+    targetModelId: capsule.embeddingModelIdentity.modelId,
+    pods: [{ capsuleId: capsule.id, choice: "reindex" }],
+  });
+}
+
+test("processes a previously indexed document Pod again through the migration panel", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-change-"));
+  const name = "Previously processed documents";
+  const id = await createCapsule(request, name);
+  const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
+  try {
+    writeFileSync(
+      join(folder, "old-index.md"),
+      "A synthetic instruction with enough text to read.",
+    );
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
+      request,
+      "get",
+      capsulePath,
+    );
+    seedPreviouslyProcessedPod(saved.capsule);
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    await uiStartPodMigration(page, saved.capsule);
+
+    await expect
+      .poll(async () => apiJson(request, "get", MIGRATION_PATH))
+      .toMatchObject({
+        active: { modelId: saved.capsule.embeddingModelIdentity.modelId },
+        needed: false,
+        running: false,
+      });
+    const indexed = await expectIndexed(request, id);
+    expect(indexed.health.documentCount).toBe(1);
+    await expect(
+      page
+        .getByRole("article", { name: `Knowledge Pod: ${name}` })
+        .getByRole("button", { name: `Use in chat: ${name}` }),
+    ).toBeVisible();
+  } finally {
+    try {
+      await apiJson(request, "delete", capsulePath, {});
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
 test("keeps document selection and indexing bound to the newly created Knowledge Pod", async ({
   page,
   request,

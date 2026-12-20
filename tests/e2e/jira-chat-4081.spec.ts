@@ -166,6 +166,50 @@ test("ordinary Chat restores a pending approval and completed receipt without du
   expect(counts().confirmations).toBe(before.confirmations + 1);
 });
 
+async function startCloudSync(page: Page, card: Locator, jql: string): Promise<string> {
+  await card.getByLabel("JQL filter (optional)", { exact: true }).fill(jql);
+  const accepted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/sync-jobs"),
+  );
+  await card.getByRole("button", { name: "Start sync", exact: true }).click();
+  const result = await accepted;
+  expect(result.status()).toBe(202);
+  expect(result.request().postDataJSON()).toEqual({ projectKeys: ["KEIKO"], jql });
+  const body = (await result.json()) as { readonly capsuleId: string };
+  return body.capsuleId;
+}
+
+test("Jira Cloud selects scope, completes sync and cancels an active run in Connectors", async ({
+  page,
+}) => {
+  await openJiraChat(page, "approval");
+  await page.goto("/atlassian-connectors");
+  const cloud = page.getByTestId("acx-connector").filter({ hasText: "Jira Cloud sync fixture" });
+  await cloud.getByRole("button", { name: "Manage", exact: true }).click();
+  await cloud.getByLabel("Jira project keys", { exact: true }).fill("KEIKO");
+  await cloud.getByRole("button", { name: "Add key", exact: true }).click();
+
+  const synced = await startCloudSync(page, cloud, "status = Open");
+  await expect(cloud.getByTestId("acx-sync-badge")).toHaveText("Succeeded");
+  await expect(cloud.getByTestId("acx-sync-changes")).toBeVisible();
+  const detail = await api(page, `/api/local-knowledge/capsules/${encodeURIComponent(synced)}`);
+  expect(detail.body).toMatchObject({
+    capsule: { id: synced, lifecycleState: "ready" },
+    health: { documentCount: 1, failedDocuments: 0 },
+  });
+
+  const cancelled = await startCloudSync(page, cloud, "status = Closed");
+  await expect(cloud.getByTestId("acx-sync-badge")).toHaveText("Running");
+  const cancel = cloud.getByRole("button", { name: "Cancel sync", exact: true });
+  await expect(cancel).toHaveAttribute("data-variant", "ghost");
+  await cancel.click();
+  await expect(cloud.getByTestId("acx-sync-badge")).toHaveText("Cancelled");
+  const stopped = await api(page, `/api/local-knowledge/capsules/${encodeURIComponent(cancelled)}`);
+  expect(stopped.body).toMatchObject({ health: { documentCount: 0 } });
+});
+
 const GITHUB_POD_NAME = "GitHub documentation fixture";
 const GITHUB_PODS_PATH = "/api/github-connectors/pods";
 const GITHUB_CONNECTIONS_PATH = "/api/github-connectors/connections";
