@@ -21,7 +21,7 @@ The browser journeys exercise the controls shown here.
 | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Review the number of affected Pods and documents before changing the search model in Settings.                                    | [English Light capture](evidence/4821/search-model-confirmation-light-en.png) |
 | Review a changed connection for the same model in Gateway Setup. Cancel returns to Test & save and keeps the saved configuration. | [Chromium journey](../../tests/e2e/local-knowledge-regression.spec.ts)        |
-| Open Knowledge Pods from the Chat notice that identifies a Pod needing processing again.                                          | [German Dark capture](evidence/4821/chat-pod-refusal-dark-de.png)             |
+| Open Knowledge Pods from the Chat notice that identifies a Pod needing processing again.                                          | [Chromium journey](../../tests/e2e/local-knowledge-regression.spec.ts)        |
 | See what happened to a spoken question with 17 selected files, then remove a file to reach the limit of 16.                       | [German Dark capture](evidence/4821/voice-attachments-dark-de.png)            |
 
 [The Knowledge Pods journey](../../tests/e2e/local-knowledge-regression.spec.ts) changes
