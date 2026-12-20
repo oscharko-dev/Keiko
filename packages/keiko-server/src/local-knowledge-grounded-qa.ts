@@ -2625,14 +2625,21 @@ function mergeDuplicatePods(
   return [...merged.values()];
 }
 
-function boundedActivityPods(
-  pods: readonly KnowledgePodRetrievalActivityPod[],
-): readonly KnowledgePodRetrievalActivityPod[] {
-  if (pods.length <= MAX_RETRIEVAL_ACTIVITY_PODS) return pods;
+function boundedActivityPods(pods: readonly KnowledgePodRetrievalActivityPod[]): {
+  readonly pods: readonly KnowledgePodRetrievalActivityPod[];
+  readonly omittedReindexRequiredCount: number;
+} {
+  if (pods.length <= MAX_RETRIEVAL_ACTIVITY_PODS) return { pods, omittedReindexRequiredCount: 0 };
+  const reindexRequired = pods.filter((pod) => pod.reasonCodes.includes("reindex-required"));
+  const other = pods.filter((pod) => !pod.reasonCodes.includes("reindex-required"));
+  const ordered = [...reindexRequired, ...other];
   const visibleCount = MAX_RETRIEVAL_ACTIVITY_PODS - 1;
-  const visible = pods.slice(0, visibleCount);
-  const collapsed = collapsedActivityPod(pods.slice(visibleCount));
-  return collapsed === undefined ? visible : [...visible, collapsed];
+  const visible = ordered.slice(0, visibleCount);
+  const collapsed = collapsedActivityPod(ordered.slice(visibleCount));
+  return {
+    pods: collapsed === undefined ? visible : [...visible, collapsed],
+    omittedReindexRequiredCount: Math.max(0, reindexRequired.length - visibleCount),
+  };
 }
 
 function summaryForActivity(
@@ -2682,10 +2689,15 @@ export function buildKnowledgePodRetrievalActivity(input: {
     ),
   ];
   const pods = mergeDuplicatePods(rawPods);
-  const boundedPods = boundedActivityPods(pods);
+  const bounded = boundedActivityPods(pods);
   const activity: KnowledgePodRetrievalActivity = {
     schemaVersion: KNOWLEDGE_POD_RETRIEVAL_ACTIVITY_SCHEMA_VERSION,
-    summary: summaryForActivity(pods, input.sources),
+    summary: {
+      ...summaryForActivity(pods, input.sources),
+      ...(bounded.omittedReindexRequiredCount > 0
+        ? { omittedReindexRequiredCount: bounded.omittedReindexRequiredCount }
+        : {}),
+    },
     privacy: {
       localFirst: true,
       rawContentExposed: false,
@@ -2693,7 +2705,7 @@ export function buildKnowledgePodRetrievalActivity(input: {
       privatePathsExposed: false,
       directVectorScoreComparison: false,
     },
-    pods: boundedPods,
+    pods: bounded.pods,
   };
   const validation = validateKnowledgePodRetrievalActivity(activity);
   if (!validation.ok) {

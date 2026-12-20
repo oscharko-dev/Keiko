@@ -57,7 +57,11 @@ import type { HtmlManualCitationCheckResult } from "@oscharko-dev/keiko-contract
 import { checkHtmlManualCitation } from "@/lib/local-knowledge-api";
 import activityBadgeStyles from "./GroundedAnswer.module.css";
 import { useConnectorWindows } from "./connector-windows-context";
-import { groundedReindexAction, groundedReindexNotice } from "./grounded-retrieval-i18n";
+import {
+  groundedReindexAction,
+  groundedReindexNotice,
+  groundedReindexOverflow,
+} from "./grounded-retrieval-i18n";
 import { Button } from "./widgets/shared/Button";
 import {
   ConnectedEvidenceInspection,
@@ -813,10 +817,14 @@ function KnowledgePodReindexNotice({ answer }: { readonly answer: GroundedAnswer
   const locale = useLocale();
   const windows = useConnectorWindows();
   const names = reindexPodNames(answer);
-  if (names.length === 0) return null;
+  if (answer.groundingKind === "connected-context" || names.length === 0) return null;
+  const omittedCount = answer.retrievalActivity?.summary.omittedReindexRequiredCount ?? 0;
+  const notice = groundedReindexNotice(locale, names);
   return (
     <div role="note" className={`grounded-meta ${activityBadgeStyles.cmpReindexNotice}`}>
-      <p>{groundedReindexNotice(locale, names)}</p>
+      <p>
+        {omittedCount > 0 ? `${notice} ${groundedReindexOverflow(locale, omittedCount)}` : notice}
+      </p>
       {windows === undefined ? null : (
         <Button size="sm" onClick={() => windows.managePods(true)}>
           {groundedReindexAction(locale)}

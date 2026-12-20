@@ -93,6 +93,8 @@ export interface KnowledgePodRetrievalActivitySummary {
   readonly fusedCandidateCount: number;
   readonly referenceCount: number;
   readonly citationCount: number;
+  /** Refusals merged into the overflow row whose names are outside the activity display cap. */
+  readonly omittedReindexRequiredCount?: number;
 }
 
 export interface KnowledgePodRetrievalActivityPodCounts {
@@ -344,9 +346,16 @@ function validateSummary(value: unknown, errors: string[]): void {
     errors.push("summary must be an object");
     return;
   }
-  onlyKeys(value, SUMMARY_KEYS, "summary", errors);
+  onlyKeys(value, [...SUMMARY_KEYS, "omittedReindexRequiredCount"], "summary", errors);
   for (const key of SUMMARY_KEYS) {
     validateNonNegativeInteger(value[key], `summary.${key}`, errors);
+  }
+  if ("omittedReindexRequiredCount" in value) {
+    validateNonNegativeInteger(
+      value.omittedReindexRequiredCount,
+      "summary.omittedReindexRequiredCount",
+      errors,
+    );
   }
 }
 

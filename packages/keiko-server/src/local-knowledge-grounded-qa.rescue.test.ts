@@ -3340,6 +3340,62 @@ describe("local-knowledge retrieval activity", () => {
     }
   });
 
+  it.each([1, 25])(
+    "keeps actionable refusals visible within the activity cap (%s refused)",
+    async (refusedCount) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+      });
+      try {
+        const capsules: KnowledgeCapsule[] = [];
+        for (let index = 0; index < 26; index += 1) {
+          const id = String(index).padStart(2, "0");
+          const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+            displayName: `Bounded activity Pod ${id}`,
+            capsuleId: `cap-bounded-${id}`,
+            sourceId: `src-bounded-${id}`,
+            documentId: `doc-bounded-${id}`,
+          });
+          capsules.push(requireCapsule(knowledgeStore, seeded.capsuleId));
+        }
+        const refused = capsules.slice(-refusedCount);
+        const activity = buildKnowledgePodRetrievalActivity({
+          store: knowledgeStore,
+          sources: [
+            {
+              selected: { capsules, scopeKind: "capsule-set", scopeLabel: "Bounded activity" },
+              result: {
+                references: [],
+                citationCounts: new Map(),
+                noEvidence: false,
+                retrievalDiagnostics: {
+                  ...activityDiagnostics("hybrid"),
+                  refusedCentralEmbeddingCapsuleIds: refused.map((capsule) => capsule.id),
+                },
+              },
+            },
+          ],
+        });
+        const named = activity.pods.filter((pod) => pod.reasonCodes.includes("reindex-required"));
+        expect(activity.pods).toHaveLength(24);
+        expect(named.map((pod) => pod.displayName)).toEqual(
+          refused.slice(0, 23).map((capsule) => capsule.displayName),
+        );
+        expect(activity.summary).toMatchObject({
+          unavailableCount: refusedCount,
+          ...(refusedCount > 23 ? { omittedReindexRequiredCount: refusedCount - 23 } : {}),
+        });
+        expect(activity.pods.at(-1)).toMatchObject({
+          displayName: "3 additional Knowledge Pods",
+          reasonCodes: ["max-sources-exceeded"],
+          sourceIds: [],
+        });
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
+
   it("prioritizes denied and degraded activity states over searched references", async () => {
     const sourceId = "src-activity-states" as KnowledgeSourceId;
     const knowledgeStore = openKnowledgeStore({
