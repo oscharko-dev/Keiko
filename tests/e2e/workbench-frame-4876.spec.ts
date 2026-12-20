@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openChatComposer } from "./support/chat-composer.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
 
 test.afterEach(cleanupEditorWorkspaces);
@@ -10,6 +12,25 @@ async function registerCheckout(page: Page): Promise<void> {
     data: { path: root, name: "Workbench frame fixture" },
   });
   expect(project.ok(), await project.text()).toBe(true);
+}
+
+function composerSpacing(input: Locator): Promise<{
+  readonly cardPadding: string;
+  readonly inputToFooterGap: string;
+  readonly footerInset: string;
+}> {
+  return input.evaluate((node) => {
+    const card = node.closest(".cmp-box");
+    const stack = node.closest(".cmp-input-stack");
+    const layer = stack?.parentElement;
+    const footer = layer?.querySelector(":scope > .cmp-footer-row");
+    if (!card || !layer || !footer) throw new Error("Missing composer layout.");
+    return {
+      cardPadding: getComputedStyle(card).padding,
+      inputToFooterGap: getComputedStyle(layer).rowGap,
+      footerInset: getComputedStyle(footer).paddingBlockStart,
+    };
+  });
 }
 
 test("the first Workbench keeps its checkout controls and history reachable @smoke", async ({
@@ -35,6 +56,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
     window.getByRole("button", { name: "Restore Coding Workbench window" }),
   ).toBeVisible();
   const form = window.getByRole("form");
+  const taskInstructions = form.getByRole("textbox", { name: "Task instructions" });
   const repo = form.getByRole("combobox", { name: "Choose coding repository" });
   await expect(repo).toContainText("Workbench frame fixture");
   await expect(form.getByRole("combobox", { name: "Choose coding branch" })).toContainText("main");
@@ -58,4 +80,11 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(window.getByRole("button", { name: "New task", exact: true })).toBeEnabled();
   await window.getByRole("button", { name: "Coding History", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search coding tasks" })).toBeVisible();
+  const workbenchSpacing = await composerSpacing(taskInstructions);
+
+  await activateChatModel(page.request);
+  await openChatComposer(page);
+  expect(await composerSpacing(page.getByRole("textbox", { name: "Chat message" }))).toEqual(
+    workbenchSpacing,
+  );
 });

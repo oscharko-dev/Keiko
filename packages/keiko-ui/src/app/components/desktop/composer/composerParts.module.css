@@ -8,13 +8,17 @@
   max-inline-size: 100%;
 }
 
-/* Matches the compact spacing of the Chat composer. */
-.cmpComposerCompactBox.cmpComposerCompactBox {
-  gap: var(--space-2);
+/* ComposerShell sits directly inside the Workbench card and inside Chat's normal layer. */
+div:has(> .cmpComposerInputStack):not([data-composer-layer]),
+div:has(> [data-composer-layer="normal"]:not([aria-hidden="true"]) > .cmpComposerInputStack) {
   padding: var(--space-3);
 }
 
-.cmpComposerFooter {
+div:has(> .cmpComposerInputStack) {
+  gap: var(--space-2);
+}
+
+.cmpComposerFooter.cmpComposerFooter {
   padding-block-start: var(--space-1);
 }
 
