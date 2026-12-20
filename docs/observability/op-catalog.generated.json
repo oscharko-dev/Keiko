@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b15e0e0c2351e205664fda462a8f36a4bc19480020ab2f430da2791c1c86aa05",
+    "catalogDigest": "139a1069810505e71ab915478287f09a218da91f56c7abc47dabefbbca1de3f3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13194,6 +13194,16 @@
             "dataClass": "count",
             "required": true
           },
+          "taskCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "earlierPage": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "truncated": {
             "type": "boolean",
             "dataClass": "closed-enum",
@@ -13281,8 +13291,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:48",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:198"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:50",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:204"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13502,8 +13512,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.export.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:35",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskExport.ts:100"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:37",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskExport.ts:102"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13608,8 +13618,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.import.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:39",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskImport.ts:123"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:41",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskImport.ts:125"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -90047,6 +90057,12 @@
                   "required": false
                 },
                 {
+                  "name": "earlierPage",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "errorClass",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -90104,6 +90120,12 @@
                   "name": "status",
                   "type": "string",
                   "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "taskCount",
+                  "type": "integer",
+                  "dataClass": "count",
                   "required": false
                 },
                 {
@@ -146733,7 +146755,7 @@
     {
       "op": "coding-runtime.history",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:51",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:53",
       "package": "keiko-server"
     },
     {
@@ -146759,13 +146781,13 @@
     {
       "op": "coding-runtime.history.export",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:38",
+      "site": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:40",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.history.import",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:42",
+      "site": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:44",
       "package": "keiko-server"
     },
     {
