@@ -170,7 +170,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     }
   }
 
-  /** Reads the OS pressure at most once per drain, and only when the byte budget would admit. */
+  /** Reads the OS pressure at most once per drain, and only when both byte checks would admit. */
   private pressureOnce(): () => boolean {
     let reading: boolean | undefined;
     return (): boolean => (reading ??= this.options.pressured?.() === true);
@@ -181,10 +181,10 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     if (budget === undefined || !Number.isSafeInteger(availableBytes) || availableBytes <= 0)
       return "observation-unavailable";
     const requiredBytes = budget.headroomBytes + budget.reservationBytes;
-    if (availableBytes < requiredBytes || pressured()) return "memory-pressure";
+    if (availableBytes < requiredBytes) return "memory-pressure";
     if (availableBytes < requiredBytes + this.starting * budget.reservationBytes)
       return "in-flight-starts";
-    return undefined;
+    return pressured() ? "memory-pressure" : undefined;
   }
 
   private admit(waiter: StartupWaiter): void {

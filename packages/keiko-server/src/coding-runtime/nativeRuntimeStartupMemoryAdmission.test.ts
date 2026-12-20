@@ -120,17 +120,13 @@ describe("native startup memory admission", () => {
   });
 
   it.each([
-    ["16 GiB host with 5 GiB available", 16 * GIB, 5 * GIB],
-    ["32 GiB MacBook with an IDE open and 6 GiB available", 32 * GIB, 6 * GIB],
-    ["128 GiB host with 12 GiB available", 128 * GIB, 12 * GIB],
+    ["16 GiB host with 5 GiB available", 16 * GIB, 5 * GIB, 3],
+    ["32 GiB MacBook with an IDE open and 6 GiB available", 32 * GIB, 6 * GIB, 4],
+    ["128 GiB host with 12 GiB available", 128 * GIB, 12 * GIB, 5],
   ] as const)(
     "admits five parallel starts on a %s as memory allows, in order",
-    async (_label, physical, available) => {
+    async (_label, physical, available, fit) => {
       vi.useFakeTimers();
-      const budget = startupMemoryBudget(physical);
-      if (budget === undefined) throw new Error("the host has a budget");
-      const fit = Math.floor((available - budget.headroomBytes) / budget.reservationBytes);
-      expect(fit).toBeGreaterThanOrEqual(1);
       const { admission, lines } = fixture(available, physical);
       const signal = new AbortController().signal;
       const runIds = [
@@ -141,7 +137,7 @@ describe("native startup memory admission", () => {
         "coding-run-5",
       ];
       const starts = runIds.map((runId) => admission.acquire(runId, signal));
-      expect(admittedRuns(lines)).toEqual(runIds.slice(0, Math.min(fit, runIds.length)));
+      expect(admittedRuns(lines)).toEqual(runIds.slice(0, fit));
       if (fit < runIds.length)
         expect(lines.at(-1)).toMatchObject({
           correlationId: "coding-run-5",
@@ -178,6 +174,26 @@ describe("native startup memory admission", () => {
     const release = await pending;
     expect(admittedRuns(lines)).toEqual(["run-pressed"]);
     release?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("reads OS pressure only when both byte checks would admit", async () => {
+    vi.useFakeTimers();
+    const pressured = vi.fn(() => false);
+    const { admission, lines } = fixture(3 * GIB, 32 * GIB, pressured);
+    const signal = new AbortController().signal;
+    const release = await admission.acquire("run-first", signal);
+    expect(pressured).toHaveBeenCalledTimes(1);
+    const second = admission.acquire("run-second", signal);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(pressured).toHaveBeenCalledTimes(1);
+    expect(lines.at(-1)).toMatchObject({
+      correlationId: "run-second",
+      extra: { state: "queued", reason: "in-flight-starts" },
+    });
+    release?.();
+    (await second)?.();
+    expect(pressured).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 
