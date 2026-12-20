@@ -6425,7 +6425,11 @@ function testedImageInputModelIds(
   return merged;
 }
 
-function validationConfigForSetup(input: SetupVerificationInput): GatewayConfig {
+function validationConfigForSetup(
+  input: SetupVerificationInput,
+  reranker?: RerankerConfig,
+  env = input.env,
+): GatewayConfig {
   const validationRawConfig = buildRawConfig(input.baseUrl, input.apiKey, ["setup-validation"], {
     apiKeyHeaderName: input.apiKeyHeaderName,
     endpointStyle: input.endpointStyle,
@@ -6433,10 +6437,11 @@ function validationConfigForSetup(input: SetupVerificationInput): GatewayConfig 
     imageInputModelIds: input.imageInputModelIds,
     timeoutMs: input.timeoutMs,
   });
+  if (reranker !== undefined) validationRawConfig.reranker = reranker;
   return parseGatewayConfig(
     withInheritedEgress(validationRawConfig, input.egress),
-    input.env,
-    linkLocalGatewayOverrideOptions(input.env),
+    env,
+    linkLocalGatewayOverrideOptions(env),
   );
 }
 
@@ -7674,11 +7679,15 @@ interface RerankerAdmission {
   readonly resolution?: RerankerSetupResolution;
 }
 
-// Stored or current: either view means an operator (or an earlier setup) already chose a reranker,
-// and a discovered engine must never displace that choice. The runtime view wins; a reranker only
-// the durable file names still survives the rewrite.
+// A discovered engine must respect an already owned reranker. The durable block represents that
+// owner when it rehydrates to the live binding. Keep a reranker that only the file names as well.
 function ownedReranker(input: SetupVerificationInput): RerankerConfig | undefined {
-  return input.current?.reranker ?? input.stored?.reranker;
+  const live = input.current?.reranker;
+  const durable = input.storedReranker;
+  if (live === undefined) return durable ?? input.stored?.reranker;
+  if (durable === undefined) return live;
+  const rehydrated = rerankerValidationConfig(input, durable, input.env)?.reranker;
+  return rehydrated !== undefined && sameRerankerBinding(live, rehydrated) ? durable : live;
 }
 
 // A reranker that rode the stored gateway connection (same endpoint AND credential — exactly what a
@@ -7726,30 +7735,83 @@ function discoveredRerankerBlockFor(
   };
 }
 
-// The config a reranker is probed under: its own block on the verified setup connection, and the
-// egress policy the request validated under unless the block states its own.
-function withProbeEgress(input: SetupVerificationInput, reranker: RerankerConfig): RerankerConfig {
-  return reranker.egress === undefined && input.egress !== undefined
-    ? { ...reranker, egress: input.egress }
-    : reranker;
+function sameRerankerBinding(left: RerankerConfig, right: RerankerConfig): boolean {
+  return (
+    left.modelId === right.modelId &&
+    left.baseUrl === right.baseUrl &&
+    left.apiKey === right.apiKey &&
+    (left.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME) ===
+      (right.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME) &&
+    (left.api ?? "cohere") === (right.api ?? "cohere") &&
+    left.timeoutMs === right.timeoutMs
+  );
 }
 
-function probeRerankerOn(
+function rerankerValidationConfig(
   input: SetupVerificationInput,
-  validationConfig: GatewayConfig,
   reranker: RerankerConfig,
-): Promise<boolean> {
-  return input.rerankerProbe({ ...validationConfig, reranker: withProbeEgress(input, reranker) });
+  env: EnvSource,
+): GatewayConfig | undefined {
+  try {
+    return validationConfigForSetup(input, reranker, env);
+  } catch (error) {
+    // The setup resolution reports failed verification without exposing provider settings.
+    if (error instanceof ConfigInvalidError) return undefined;
+    throw error;
+  }
+}
+
+interface SetupRerankerProbes {
+  readonly count: () => number;
+  readonly verify: (block: RerankerConfig) => Promise<RerankerConfig | undefined>;
+}
+
+function setupRerankerProbes(input: SetupVerificationInput): SetupRerankerProbes {
+  let probedCount = 0;
+  const durableEnv = Object.fromEntries(
+    Object.entries(input.env).filter(([name]) => !RERANKER_CONNECTION_OVERRIDES.has(name)),
+  );
+  async function attempt(config: GatewayConfig): Promise<boolean> {
+    if (probedCount >= MAX_RERANKER_PROBES) return false;
+    probedCount++;
+    return input.rerankerProbe(config);
+  }
+  return {
+    count: () => probedCount,
+    async verify(block): Promise<RerankerConfig | undefined> {
+      const active = rerankerValidationConfig(input, block, input.env);
+      const saved = rerankerValidationConfig(input, block, durableEnv);
+      if (active?.reranker === undefined || saved?.reranker === undefined) return undefined;
+      if (!canProbeRerankerBinding(active.reranker, saved.reranker, input.env)) return undefined;
+      if (!(await attempt(active))) return undefined;
+      if (!sameRerankerBinding(active.reranker, saved.reranker) && !(await attempt(saved)))
+        return undefined;
+      return active.reranker;
+    },
+  };
+}
+
+function canProbeRerankerBinding(
+  active: RerankerConfig,
+  saved: RerankerConfig,
+  env: EnvSource,
+): boolean {
+  // An overridden origin needs its own operator-provided credential. The submitted gateway key
+  // was authorized for the saved origin and must never be forwarded as a fallback.
+  return (
+    new URL(active.baseUrl).origin === new URL(saved.baseUrl).origin ||
+    (env.KEIKO_RERANKER_API_KEY?.length ?? 0) > 0
+  );
 }
 
 async function admitRerankerCandidates(
   input: SetupVerificationInput,
-  validationConfig: GatewayConfig,
   candidates: readonly string[],
 ): Promise<RerankerAdmission> {
   if (input.current?.rerankerDisabled === true) return {};
   const owned = ownedReranker(input);
-  if (owned === undefined) return admitDiscoveredRerankers(input, validationConfig, candidates, 0);
+  const probes = setupRerankerProbes(input);
+  if (owned === undefined) return admitDiscoveredRerankers(input, probes, candidates);
   const carried = rebasedReranker(input, owned);
   const candidateCount = candidates.length;
   // Exact strings, not the base-URL identity: the rerank request appends `/rerank` to the stored
@@ -7768,36 +7830,41 @@ async function admitRerankerCandidates(
   // It rode the gateway to a NEW endpoint. Nothing says that gateway hosts this model, so it is
   // verified there before it is repointed; when it does not answer it is no longer owned, and
   // discovery on the new gateway decides.
-  if (await probeRerankerOn(input, validationConfig, carried)) {
+  if ((await probes.verify(carried)) !== undefined) {
     return {
       reranker: carried,
-      resolution: { outcome: "kept-existing", candidateCount, probedCount: 1 },
+      resolution: { outcome: "kept-existing", candidateCount, probedCount: probes.count() },
     };
   }
-  return admitDiscoveredRerankers(input, validationConfig, candidates, 1);
+  return admitDiscoveredRerankers(input, probes, candidates, true);
 }
 
 async function admitDiscoveredRerankers(
   input: SetupVerificationInput,
-  validationConfig: GatewayConfig,
+  probes: SetupRerankerProbes,
   candidates: readonly string[],
-  alreadyProbed: number,
+  carriedFailed = false,
 ): Promise<RerankerAdmission> {
   const candidateCount = candidates.length;
-  if (candidateCount === 0 && alreadyProbed === 0) return {};
-  let probedCount = alreadyProbed;
+  if (candidateCount === 0 && !carriedFailed) return {};
   for (const modelId of candidates.slice(0, MAX_RERANKER_PROBES)) {
-    probedCount += 1;
+    if (probes.count() >= MAX_RERANKER_PROBES) break;
     const block = discoveredRerankerBlockFor(input, modelId);
-    if (await probeRerankerOn(input, validationConfig, block)) {
+    const verified = await probes.verify(block);
+    if (verified !== undefined) {
       return {
         reranker: block,
         admittedModelId: modelId,
-        resolution: { outcome: "wired", wiredModelId: modelId, candidateCount, probedCount },
+        resolution: {
+          outcome: "wired",
+          wiredModelId: verified.modelId,
+          candidateCount,
+          probedCount: probes.count(),
+        },
       };
     }
   }
-  return { resolution: { outcome: "probe-failed", candidateCount, probedCount } };
+  return { resolution: { outcome: "probe-failed", candidateCount, probedCount: probes.count() } };
 }
 
 // The admitted view of the candidates: the reranker decision travels with it, and the engine that
@@ -7992,7 +8059,6 @@ async function verifySetupCandidate(input: SetupVerificationInput): Promise<Veri
   input.signal?.throwIfAborted();
   const rerankerAdmission = await admitRerankerCandidates(
     input,
-    validationConfig,
     candidateModels.rerankModelIds ?? [],
   );
   const admittedModels = withRerankerAdmission(
@@ -8620,7 +8686,8 @@ async function trySetupCandidate(
     ),
     tester: seams.tester,
     discovery: seams.discovery,
-    env: deps.env,
+    // The verified and published bindings must resolve against the same operator overrides.
+    env: { ...deps.env },
     egress: egressForCandidateValidation(deps),
     figmaAccessToken: request.figmaAccessToken,
     current,

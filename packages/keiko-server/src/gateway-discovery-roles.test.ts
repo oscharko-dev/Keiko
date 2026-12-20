@@ -393,11 +393,12 @@ interface SetupFixture {
 async function setupFixture(
   payload: readonly Record<string, unknown>[],
   port: RerankPort,
+  env: Readonly<Record<string, string>> = {},
 ): Promise<SetupFixture> {
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: await tempDir("keiko-rerank-ev-"),
-    env: { ...VAULT_ENV },
+    env: { ...VAULT_ENV, ...env },
     uiDbPath: join(await tempDir("keiko-rerank-ui-"), "keiko-ui.db"),
     // The REAL classifier drives the roles: stubbing the discovery result would assert the fixture.
     gatewayModelDiscovery: () =>
@@ -423,6 +424,104 @@ const CHAT_AND_RERANKER: readonly Record<string, unknown>[] = [
   { model_name: "qwen-chat", model_info: { mode: "chat" } },
   { model_name: "house-reranker", model_info: { mode: "rerank" } },
 ];
+
+describe("Setup verifies the effective reranker before wiring it", () => {
+  const savedEndpoint = "https://llm-gateway.example.com/v1";
+  const temporaryEndpoint = "https://temporary-reranker.example.invalid/v1";
+  const temporaryAlias = "temporary-reranker";
+  const temporaryKey = "synthetic-temporary-reranker-key";
+  const env = {
+    KEIKO_RERANKER_MODEL_ID: temporaryAlias,
+    KEIKO_RERANKER_BASE_URL: temporaryEndpoint,
+    KEIKO_RERANKER_API_KEY: temporaryKey,
+    KEIKO_RERANKER_API_KEY_HEADER_NAME: "X-Api-Key",
+    KEIKO_RERANKER_API: "tei",
+    KEIKO_RERANKER_TIMEOUT_MS: "1777",
+  };
+
+  function submit(deps: UiHandlerDeps): Promise<RouteResult> {
+    return handleGatewaySetup(
+      ctx({
+        baseUrl: savedEndpoint,
+        apiKey: "synthetic-shared-gateway-key",
+        deploymentNames: ["qwen-chat", "house-reranker"],
+      }),
+      deps,
+    );
+  }
+
+  it.each([
+    { source: "effective", denied: temporaryAlias, attempted: [temporaryAlias] },
+    { source: "durable", denied: "house-reranker", attempted: [temporaryAlias, "house-reranker"] },
+  ])(
+    "keeps a discovered reranker off when the $source target denies verification",
+    async ({ denied, attempted }) => {
+      const port = scriptedRerankPort((request) =>
+        request.modelId === denied
+          ? { ok: false, kind: "proxy-blocked-by-policy" }
+          : rankedByQuery(request),
+      );
+      const { deps } = await setupFixture(CHAT_AND_RERANKER, port, env);
+      const result = await submit(deps);
+      expect(result).toMatchObject({
+        status: 200,
+        body: { unsupportedModels: [{ id: "house-reranker", reason: "rerank" }] },
+      });
+      expect(port.requests.map(({ modelId }) => modelId)).toEqual(attempted);
+      expect(port.requests[0]).toMatchObject({
+        endpoint: temporaryEndpoint,
+        modelId: temporaryAlias,
+        api: "tei",
+        apiKey: temporaryKey,
+        apiKeyHeaderName: "x-api-key",
+      });
+      expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+      const saved = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+      expect(saved).not.toContain(temporaryKey);
+      expect(JSON.parse(saved) as unknown).not.toHaveProperty("reranker");
+    },
+  );
+
+  it("does not send the setup credential to a different reranker origin", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, port, {
+      KEIKO_RERANKER_BASE_URL: temporaryEndpoint,
+    });
+    const result = await submit(deps);
+    expect(result).toMatchObject({
+      status: 200,
+      body: { unsupportedModels: [{ id: "house-reranker", reason: "rerank" }] },
+    });
+    expect(port.requests).toEqual([]);
+    expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+  });
+
+  it("proves both targets and writes only the durable reranker on successful setup and re-save", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, port, env);
+    expect((await submit(deps)).status).toBe(200);
+    expect(port.requests.map(({ endpoint, modelId }) => ({ endpoint, modelId }))).toEqual([
+      { endpoint: temporaryEndpoint, modelId: temporaryAlias },
+      { endpoint: savedEndpoint, modelId: "house-reranker" },
+    ]);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject({
+      baseUrl: temporaryEndpoint,
+      modelId: temporaryAlias,
+      api: "tei",
+      apiKey: temporaryKey,
+      timeoutMs: 1777,
+    });
+    expect((await submit(deps)).status).toBe(200);
+    expect(port.requests).toHaveLength(2);
+    const saved = readFileSync(deps.gatewayConfig?.storagePath ?? "", "utf8");
+    expect(saved).not.toContain(temporaryAlias);
+    expect(saved).not.toContain(temporaryEndpoint);
+    expect(saved).not.toContain(temporaryKey);
+    expect(JSON.parse(saved) as unknown).toMatchObject({
+      reranker: { modelId: "house-reranker", baseUrl: savedEndpoint, timeoutMs: 120000 },
+    });
+  });
+});
 
 describe("reranker wiring from discovery", () => {
   it("wires a discovered reranker that passes the live two-document probe", async () => {
