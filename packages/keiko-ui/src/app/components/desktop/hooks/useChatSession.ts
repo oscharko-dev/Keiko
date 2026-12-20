@@ -95,7 +95,10 @@ import {
   reportModelCatalogStage,
   reportFilesScopeDecision,
 } from "@/lib/client-diagnostics";
-import type { ClientModelCatalogEvidence } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type {
+  ClientModelCatalogEvidence,
+  ClientModuleLoadFailure,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { sha256Hex } from "./canonical-voice-hasher-runtime";
 import { bffRequestErrorKind } from "@/lib/http";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -111,7 +114,6 @@ import type {
   ProjectWithAvailability,
 } from "@/lib/types";
 import { electConversationDefault, isConversationEligibleModel } from "@/lib/types";
-import { formatUserError } from "../format-error";
 import { canonicalVoiceSha256Hex } from "./canonical-voice-hasher";
 import { voiceAttachmentNotice } from "../voice-attachment-i18n";
 import { exceedsAttachmentLimit } from "./attachment-limits";
@@ -446,12 +448,52 @@ function isEmptyModelResponseError(error: unknown): boolean {
   return EMPTY_MODEL_RESPONSE_PHRASES.some((phrase) => text.includes(phrase));
 }
 
-function contextOversizedMessage(error: unknown): string {
+interface DeferredChatError {
+  readonly fallback: string;
+  readonly formatted: Promise<string | undefined>;
+}
+
+type ChatError = string | DeferredChatError | undefined;
+
+// A stale page can still show the safe fallback immediately. Keep both loading and invoking
+// the optional error formatter inside the same guard, never displaying its raw exception.
+function formatChatError(error: unknown, fallback: string): DeferredChatError {
+  return {
+    fallback,
+    formatted: loadChatModule(
+      "chat-error-format",
+      "Chat error formatting unavailable.",
+      import("../format-error").then(({ formatUserError }) => formatUserError(error, fallback)),
+      correlationIdOf(error),
+    ),
+  };
+}
+
+function useChatError(error: ChatError): string | undefined {
+  const [formatted, setFormatted] = useState<{
+    readonly source: DeferredChatError;
+    readonly text: string;
+  }>();
+  useEffect(() => {
+    if (typeof error !== "object") return;
+    let current = true;
+    void error.formatted.then((text) => {
+      if (current && text !== undefined) setFormatted({ source: error, text });
+    });
+    return (): void => {
+      current = false;
+    };
+  }, [error]);
+  if (typeof error !== "object") return error;
+  return formatted?.source === error ? formatted.text : error.fallback;
+}
+
+function contextOversizedMessage(error: unknown): DeferredChatError {
   const overflow = new ApiError("GATEWAY_CONTEXT_OVERFLOW", CONTEXT_OVERSIZED_USER_MESSAGE, 400);
   if (error instanceof ApiError && error.correlationId !== undefined) {
     overflow.correlationId = error.correlationId;
   }
-  return formatUserError(overflow, CONTEXT_OVERSIZED_USER_MESSAGE);
+  return formatChatError(overflow, CONTEXT_OVERSIZED_USER_MESSAGE);
 }
 
 const EXPECTED_CHAT_REFUSALS = new Set([
@@ -477,7 +519,7 @@ function retainStreamFailure(error: unknown, context: StreamFailureContext): voi
   });
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown): string | DeferredChatError {
   // AC#3 — context-overflow provider errors map to a single actionable message. The trailing code
   // lets the notice localize it (format-error GATEWAY_ERROR_KEYS) and keeps the support id.
   if (isContextOversizedError(error)) return contextOversizedMessage(error);
@@ -487,7 +529,7 @@ function errorMessage(error: unknown): string {
       : EMPTY_MODEL_RESPONSE_USER_MESSAGE;
   }
   // uiux-fix F041 (C171) — message first, machine code as trailing detail.
-  return formatUserError(error, "Something went wrong. Try again.");
+  return formatChatError(error, "Something went wrong. Try again.");
 }
 
 function sortChats(chats: readonly Chat[]): Chat[] {
@@ -964,12 +1006,15 @@ export function availableProjectPath(
 function createChatInput(
   modelId: string,
   automatic: boolean,
-  title: string,
+  title: string | undefined,
   projectPath?: string,
-): { modelId?: string; title: string; projectPath?: string } {
+  creationRequestId?: string,
+): { modelId?: string; title: string; projectPath?: string; creationRequestId?: string } {
+  const trimmed = title?.trim();
   return {
     ...(automatic ? {} : { modelId }),
-    title,
+    title: trimmed === undefined || trimmed.length === 0 ? DEFAULT_CHAT_TITLE : trimmed,
+    ...(creationRequestId === undefined ? {} : { creationRequestId }),
     ...(projectPath !== undefined ? { projectPath } : {}),
   };
 }
@@ -1247,6 +1292,7 @@ interface CompletedSendOutcome {
 
 interface FailedSendOutcome {
   readonly status: "failed";
+  readonly beforeDispatch?: true;
   // A scope-bound 409 from the canonical BFF is authoritative proof that this exact
   // clientTurnId was already admitted. Keep that proof distinct from an arbitrary transport or
   // validation failure so reconciliation never has to guess from equal message text.
@@ -1282,6 +1328,10 @@ function reportVoiceAttachmentsOmitted(correlationId = newClientCorrelationId())
     correlationId,
   });
   return correlationId;
+}
+
+function undispatchedStreamFailure(correlationId: string): FailedSendOutcome {
+  return { status: "failed", beforeDispatch: true, correlationId };
 }
 
 function cancelledBeforeDispatch(correlationId = newClientCorrelationId()): SendAttemptOutcome {
@@ -1655,31 +1705,42 @@ function selectCanonicalVoiceDeliveryRuntime(
 
 type ChatTurnRecovery = typeof import("./chat-turn-recovery");
 
-// Stop and refused-send recovery load with that work, not with the first-load shell. A chunk that
-// cannot load is reported and the recovery read is skipped, as when the read itself fails.
-let chatTurnRecoveryModule: Promise<ChatTurnRecovery> | undefined;
-
-function importChatTurnRecovery(): Promise<ChatTurnRecovery> {
-  chatTurnRecoveryModule ??= import("./chat-turn-recovery").catch((error: unknown) => {
-    // A failed chunk fetch is retried by the next recovery instead of staying cached.
-    chatTurnRecoveryModule = undefined;
-    throw error;
-  });
-  return chatTurnRecoveryModule;
-}
-
-async function loadChatTurnRecovery(correlationId?: string): Promise<ChatTurnRecovery | undefined> {
+// Only the local UI chunk gets a deadline. Neither the BFF read nor a running turn is
+// bounded by this wait. A stale page may fail each import, including a later retry.
+const lastModuleFailure = new Map<ClientModuleLoadFailure, string>();
+async function loadChatModule<T>(
+  moduleLoadFailure: ClientModuleLoadFailure,
+  message: string,
+  chunk: Promise<T>,
+  correlationId = newClientCorrelationId(),
+): Promise<T | undefined> {
   try {
-    return await importChatTurnRecovery();
+    const loaded = await raceUiAbort(chunk, AbortSignal.timeout(5000));
+    lastModuleFailure.delete(moduleLoadFailure);
+    return loaded;
   } catch (error) {
-    reportClientDiagnostic("Chat turn recovery could not be loaded.", {
-      kind: "other",
-      correlationId: correlationId ?? newClientCorrelationId(),
-      errorKind: "unavailable",
-      errorEvidence: clientErrorEvidence(error),
-    });
+    // At most one entry per closed module. Warming and settling one send can see the same failure.
+    if (lastModuleFailure.get(moduleLoadFailure) !== correlationId) {
+      lastModuleFailure.set(moduleLoadFailure, correlationId);
+      reportClientDiagnostic(message, {
+        kind: "other",
+        moduleLoadFailure,
+        correlationId,
+        errorKind: "unavailable",
+        errorEvidence: clientErrorEvidence(error),
+      });
+    }
     return undefined;
   }
+}
+
+function loadChatTurnRecovery(correlationId?: string): Promise<ChatTurnRecovery | undefined> {
+  return loadChatModule(
+    "chat-turn-recovery",
+    "Chat turn recovery could not be loaded.",
+    import("./chat-turn-recovery"),
+    correlationId,
+  );
 }
 
 // The queued Voice delivery loop loads on the first spoken turn; a chunk that cannot load delays
@@ -1688,15 +1749,13 @@ async function deliverCanonicalVoiceQueueItemLazily(
   item: CanonicalVoiceQueueItem,
   runtime: CanonicalVoiceDeliveryRuntime,
 ): Promise<CanonicalVoiceQueueDelivery> {
-  let delivery: typeof import("./canonical-voice-queue-delivery");
-  try {
-    delivery = await import("./canonical-voice-queue-delivery");
-  } catch (error) {
-    reportClientDiagnostic(clientErrorSummary(error), {
-      kind: "other",
-      errorKind: "unavailable",
-      errorEvidence: clientErrorEvidence(error),
-    });
+  const delivery = await loadChatModule(
+    "canonical-voice-queue-delivery",
+    "Voice delivery could not be loaded.",
+    import("./canonical-voice-queue-delivery"),
+    item.correlationId,
+  );
+  if (delivery === undefined) {
     runtime.onDeliveryDelayed();
     return { kind: "suspended" };
   }
@@ -1908,8 +1967,7 @@ function chatBelongsToSessionCatalog(previous: SessionState, chat: Chat): boolea
 }
 
 /**
- * Applies the chat mutations tracked while a creation's history loaded. Shared by the lazy
- * completion and its chunk-load fallback so neither drops a delete or rename seen meanwhile.
+ * Applies the chat mutations tracked while a creation's history loaded.
  */
 function reconcileCreatedHistory(
   created: Awaited<ReturnType<typeof createDesktopChat>>,
@@ -1932,27 +1990,38 @@ async function completeCreatedHistory(
   const pending = sharedChatListInflight.get(path);
   const load = pending ?? startSharedChatListLoad(path);
   const catalog = trackProjectChatCatalog(path, load);
-  // The history read settles while its recovery code loads; its failure is handled there.
-  const [recovery] = await Promise.all([
-    loadChatTurnRecovery(load.correlationId),
-    load.promise.catch(() => undefined),
-  ]);
-  if (recovery === undefined) {
-    try {
-      return reconcileCreatedHistory(created, catalog, historyAfterCreation(known, created));
-    } finally {
-      catalog.close();
+  const complete = (snapshot: readonly Chat[]): typeof created & { removed: boolean } =>
+    reconcileCreatedHistory(created, catalog, snapshot);
+  let fresh: readonly Chat[] | undefined;
+  try {
+    const [history, recovery] = await Promise.all([
+      load.promise,
+      loadChatTurnRecovery(load.correlationId),
+    ]);
+    if (history.chats.some((chat) => chat.id === created.chat.id)) return complete(history.chats);
+    // Only a load already running at creation can predate the new chat.
+    if (pending !== undefined) return complete([...history.chats, created.chat]);
+    fresh = history.chats;
+    if (recovery !== undefined) {
+      const found = await recovery.lookupCreatedChat(created.chat, load.correlationId);
+      if (found !== undefined) return complete([...fresh, found]);
+      notifyChatDeleted(created.chat.id);
+      return complete(fresh);
     }
+  } catch (error) {
+    reportClientDiagnostic("Chat history refresh after creation failed.", {
+      kind: "other",
+      correlationId: correlationIdOf(error) ?? load.correlationId,
+      errorKind: bffRequestErrorKind(error),
+      errorEvidence: clientErrorEvidence(error),
+    });
+    if (fresh === undefined) return complete(historyAfterCreation(known, created));
+  } finally {
+    catalog.close();
   }
-  return recovery.completeCreatedHistory(created, {
-    promise: load.promise,
-    correlationId: load.correlationId,
-    joined: pending !== undefined,
-    catalog,
-    complete: (snapshot) => reconcileCreatedHistory(created, catalog, snapshot),
-    fallback: () => historyAfterCreation(known, created),
-    notifyDeleted: notifyChatDeleted,
-  });
+  // An unavailable exact lookup cannot override absence from the fresh complete catalog.
+  const chats = catalog.reconcile(fresh).filter((row) => row.id !== created.chat.id);
+  return { ...created, chats, removed: true };
 }
 
 function historyAfterCreation(
@@ -2152,7 +2221,7 @@ type GatewayModelRefreshResult =
       readonly correlationId: string;
       readonly startupReadinessPending?: boolean;
     }
-  | { readonly kind: "failure"; readonly message: string }
+  | { readonly kind: "failure"; readonly message: string | DeferredChatError }
   | { readonly kind: "startup-observation-unavailable" };
 const gatewayModelRefreshSubscribers = new Set<(result: GatewayModelRefreshResult) => void>();
 let gatewayModelRefreshGeneration = 0;
@@ -2629,17 +2698,12 @@ async function pollRunSummaryPatch(
   );
 }
 
-async function loadRunSummaryPoll(): Promise<typeof import("./run-summary-poll") | undefined> {
-  try {
-    return await import("./run-summary-poll");
-  } catch (error) {
-    reportClientDiagnostic("Run summary formatting could not load.", {
-      correlationId: correlationIdOf(error),
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
-    return undefined;
-  }
+function loadRunSummaryPoll(): Promise<typeof import("./run-summary-poll") | undefined> {
+  return loadChatModule(
+    "run-summary-poll",
+    "Run summary formatting could not load.",
+    import("./run-summary-poll"),
+  );
 }
 
 function releaseRunSummarySubscriber(entry: SharedRunSummarySync, signal: AbortSignal): void {
@@ -3135,7 +3199,7 @@ function noEligibleSessionModels(state: SessionState, loading: boolean): boolean
 function handleStreamUngroundedTransportFailure(
   caught: unknown,
   context: StreamFailureContext,
-  setError: Dispatch<SetStateAction<string | undefined>>,
+  setError: Dispatch<SetStateAction<ChatError>>,
   resolve: (outcome: SendAttemptOutcome) => void,
 ): void {
   const failure = canonicalTurnInProgressFailure(caught);
@@ -3426,7 +3490,7 @@ function stoppedUnsentDraft(request: SendAttemptSettlementRequest): boolean {
   return (
     request.draftRevision !== undefined &&
     !request.preserveUserOnMissing &&
-    request.terminal.status === "cancelled" &&
+    request.terminal.status !== "completed" &&
     request.terminal.beforeDispatch === true
   );
 }
@@ -3474,6 +3538,28 @@ interface TranscriptRead {
         readonly reference: string;
         readonly draftRevision: number | undefined;
       };
+}
+
+function excludedTranscriptRows(turn: TranscriptRead["turn"], revision: number): string[] {
+  if (turn.kind === "uncertain" && turn.draftRevision !== revision) return [];
+  return turn.optimisticId === undefined ? [] : [turn.optimisticId];
+}
+
+function transcriptDecision(
+  turn: TranscriptRead["turn"],
+  messages: readonly ChatMessage[],
+): "wait" | "confirmed" | "unanswered" {
+  if (turn.kind === "completed") {
+    return messages.some((row) => row.role === "assistant" && row.id === turn.assistantId)
+      ? "confirmed"
+      : "wait";
+  }
+  const user = messages.find((row) => isExactCanonicalUserMessage(row, turn.reference));
+  if (user?.turnState === "pending") return "wait";
+  return user?.turnState === "completed" ||
+    exactCanonicalAssistant(messages, turn.reference) !== undefined
+    ? "confirmed"
+    : "unanswered";
 }
 
 interface TypedDraftRecovery extends SentAttachmentContext {
@@ -3882,7 +3968,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [canonicalVoiceOutboxStatus, setCanonicalVoiceOutboxStatus] = useState(
     canonicalVoicePageOutbox.status,
   );
-  const [error, setError] = useState<string | undefined>();
+  const [reportedError, setError] = useState<ChatError>();
+  const error = useChatError(reportedError);
   const [sessionNotice, setNotice] = useState<string | typeof VOICE_ATTACHMENTS_OMITTED>();
   const notice = sessionNoticeText(sessionNotice, uiLanguage);
   // Issue #185 — most recent grounded answer for the active chat. Cleared when the active
@@ -4474,7 +4561,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   }, [autoCreate, canonicalVoiceProjectionRef]);
 
   useEffect(() => {
-    let catalogError: string | undefined;
+    let catalogError: ChatError;
     return subscribeGatewayModelRefresh((result): void => {
       if (result.kind === "pending") {
         setError(undefined);
@@ -4716,25 +4803,24 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // for the previous one must not be carried into it.
       resetComposerForConversationSwitch();
       try {
-        const trimmedTitle = title?.trim();
         // A named project is the person's choice and the server refuses it honestly when its folder
         // is gone. The remembered active project is only a default: once its folder was deleted or
         // moved, sending it dead-ends every New chat (PATH_NOT_FOUND), so the server picks an
         // available folder instead, exactly as the automatic first chat does.
         const targetPath = projectOverride?.path ?? availableProjectPath(state.activeProject);
-        const created = await createDesktopChat({
-          ...createChatInput(
-            modelId,
-            !preservedSelection,
-            trimmedTitle !== undefined && trimmedTitle.length > 0
-              ? trimmedTitle
-              : DEFAULT_CHAT_TITLE,
-            targetPath,
-          ),
-          ...(creationRequestId === undefined ? {} : { creationRequestId }),
-        });
+        const created = await createDesktopChat(
+          createChatInput(modelId, !preservedSelection, title, targetPath, creationRequestId),
+        );
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
-        if (complete.removed === true) return undefined;
+        if (complete.removed === true) {
+          if (current())
+            setState((previous) =>
+              previous.activeProject?.path === complete.project.path
+                ? { ...previous, chats: Array.from(complete.chats) }
+                : previous,
+            );
+          return undefined;
+        }
         notifyChatUpsert(complete.chat);
         if (!current()) {
           reportSupersededChatNavigation();
@@ -5117,11 +5203,22 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           kind: "other",
           correlationId: request.correlationId ?? newClientCorrelationId(),
         };
-        import("@/lib/chat-tool-events")
+        loadChatModule(
+          "chat-tool-events",
+          "Chat tool events could not be loaded.",
+          import("@/lib/chat-tool-events"),
+          context.correlationId,
+        )
           .then((tools) => {
             if (isSupersededOrAborted(chat.id, signal)) {
               removeTempMessage(tempAssistantId);
               resolve(cancelledBeforeDispatch(context.correlationId));
+              return;
+            }
+            if (tools === undefined) {
+              removeTempMessage(tempAssistantId);
+              setError(errorMessage(undefined));
+              resolve(undispatchedStreamFailure(context.correlationId));
               return;
             }
             const handlers = buildStreamHandlers(
@@ -5489,45 +5586,37 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   );
 
   const settleTranscript = useCallback(
-    (read: TranscriptRead, messages: readonly ChatMessage[], recovery: ChatTurnRecovery): void => {
+    (read: TranscriptRead, messages: readonly ChatMessage[]): void => {
       const { turn } = read;
       // The same server evidence settles a direct completion and a reply recovered after
       // reconnect. Earlier unadmitted questions stay in the private draft even when it is late.
-      recovery.settleTranscript(turn, messages, {
-        draftRevision: () => draftRevisionRef.current,
-        canonicalTurn: (reference) => ({
-          user: messages.find((row) => isExactCanonicalUserMessage(row, reference)),
-          answered: exactCanonicalAssistant(messages, reference) !== undefined,
-        }),
-        confirmDraft: () =>
+      const decision = transcriptDecision(turn, messages);
+      if (decision === "wait") return;
+      const revision = draftRevisionRef.current;
+      if (turn.draftRevision === revision) {
+        if (decision === "confirmed")
           setDraft(
             previousUnconfirmedDraft(sessionStateRef.current.messages, read.chatId, messages).text,
-          ),
-        clearSubmittedDraft: () => setSubmittedDraft(undefined),
-        completeUncertain: () => {
-          if (turn.kind !== "uncertain") return;
-          setError(undefined);
-          // refreshTranscript verified this read still owns the active chat and navigation.
-          presentCompletedSend(turn.attachments, true);
-          updateSendStatus("completed");
-        },
-        commit: (excluded, restored) => {
-          transcriptRead.current = undefined;
-          setState((previous) => {
-            if (previous.activeChat?.id !== read.chatId) return previous;
-            const transcript = mergeCanonicalVoiceProjections(
-              messages,
-              read.chatId,
-              canonicalVoiceProjectionRef.current,
-              excluded,
-              previous.messages,
-            );
-            return {
-              ...previous,
-              messages: restored ? transcript.map(markDraftRestored) : transcript,
-            };
-          });
-        },
+          );
+        else setSubmittedDraft(undefined);
+      }
+      if (turn.kind === "uncertain" && decision === "confirmed") {
+        setError(undefined);
+        presentCompletedSend(turn.attachments, true);
+        updateSendStatus("completed");
+      }
+      transcriptRead.current = undefined;
+      const restored = turn.draftRevision === revision && draftRevisionRef.current !== revision;
+      setState((previous) => {
+        if (previous.activeChat?.id !== read.chatId) return previous;
+        const transcript = mergeCanonicalVoiceProjections(
+          messages,
+          read.chatId,
+          canonicalVoiceProjectionRef.current,
+          excludedTranscriptRows(turn, revision),
+          previous.messages,
+        );
+        return { ...previous, messages: restored ? transcript.map(markDraftRestored) : transcript };
       });
     },
     [canonicalVoiceProjectionRef, presentCompletedSend, setDraft, updateSendStatus],
@@ -5545,30 +5634,23 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         activeProjectPathRef.current === read.projectPath;
       if (!current() || read.reading) return;
       read.reading = true;
-      const loaded = await loadChatTurnRecovery()
-        .then(async (recovery) =>
-          recovery === undefined
-            ? undefined
-            : {
-                recovery,
-                payload: await recovery.transcriptPayload(
-                  read,
-                  current,
-                  canonicalReconciliationPayload,
-                ),
-              },
-        )
-        .catch((error: unknown) => {
-          if (current()) throw error;
-          return undefined;
-        })
-        .finally((): void => {
-          read.reading = false;
-        });
-      if (!current() || loaded === undefined) return;
-      const { recovery } = loaded;
-      const { messages } = loaded.payload;
-      settleTranscript(read, messages, recovery);
+      try {
+        const { messages } = await (read.turn.kind === "completed"
+          ? fetchChatMessages(read.chatId, read.projectPath, read.controller.signal)
+          : canonicalReconciliationPayload({
+              chatId: read.chatId,
+              projectPath: read.projectPath,
+              current,
+              canonicalTurnRef: read.turn.reference,
+              waitForTerminal: true,
+              signal: read.controller.signal,
+            }));
+        if (current()) settleTranscript(read, messages);
+      } catch (error) {
+        if (current()) throw error;
+      } finally {
+        read.reading = false;
+      }
     },
     [settleTranscript],
   );
@@ -5864,8 +5946,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         source?.chatId === chatId &&
         source.revision === draftRevisionRef.current &&
         text === storedDraft
-      )
+      ) {
+        // The post-commit read can finish before React renders the queued retirement.
+        // Keep its synchronous snapshot and the eventual state update on the same row ids.
+        sessionStateRef.current = retireRestoredQuestions(sessionStateRef.current, source);
         setState((previous) => retireRestoredQuestions(previous, source));
+      }
       restoredDraftRef.current = undefined;
       const revision = setDraft(text);
       setSubmittedDraft({ chatId, revision });
@@ -6066,9 +6152,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
-      // Warm the recovery code while the send runs so its settlement never waits for the chunk.
-      // A failure here is reported by the recovery that loads it again.
-      importChatTurnRecovery().catch((): undefined => undefined);
+      // Warm the optional recovery code in parallel. Transcript reads never wait for it.
+      void loadChatTurnRecovery(options?.correlationId);
       setLatestMemory(undefined);
       try {
         const { terminal, ...attachments } = await executeSendAttempt({

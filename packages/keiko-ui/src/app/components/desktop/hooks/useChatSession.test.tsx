@@ -10943,3 +10943,55 @@ describe("useChatSession bootstrap project list ownership", () => {
     expect(result.current.chats.map((entry) => entry.id)).toEqual([picked.id]);
   });
 });
+
+describe("Chat turn recovery", () => {
+  it("only adopts an exact settled Stop with its persisted answer", async () => {
+    const { readSettledStopTurn } = await import("./chat-turn-recovery");
+    const active = chat();
+    const ref = "a".repeat(64);
+    const user = message({ canonicalTurnRef: ref, turnState: "completed" });
+    const answer = message({ id: "answer", role: "assistant", canonicalTurnRef: ref });
+    await expect(readSettledStopTurn(active, "wrong-chat", ref)).resolves.toBeUndefined();
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [user] });
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBeUndefined();
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [user, answer] });
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toEqual({
+      message: user,
+      persisted: [user, answer],
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValue({
+      messages: [{ ...user, turnState: "cancelled" }],
+    });
+    await expect(readSettledStopTurn(active, active.id, ref)).resolves.toBeUndefined();
+  });
+
+  it("never replaces a draft edited while the refused scope refreshed", async () => {
+    const { recoverUnsentDraft } = await import("./chat-turn-recovery");
+    const active = chat();
+    const updated = chat({ title: "Refreshed" });
+    const session: import("./chat-turn-recovery").UnsentDraftSession = {
+      owns: () => true,
+      draftEntry: () => ({ pending: false, base: { text: "" } }),
+      clearDraftState: vi.fn(),
+      activeChat: () => active,
+      draftIsCurrent: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+      restore: vi.fn(),
+      upsert: vi.fn(),
+    };
+    vi.mocked(fetchChats).mockResolvedValueOnce({ chats: [updated] });
+    await recoverUnsentDraft(
+      {
+        recoverable: true,
+        scopeRefusal: true,
+        correlationId: "synthetic-refusal",
+        chatId: active.id,
+        projectPath: active.projectPath,
+        text: "Synthetic question",
+      },
+      session,
+    );
+    expect(session.clearDraftState).toHaveBeenCalledOnce();
+    expect(session.upsert).toHaveBeenCalledWith(updated);
+    expect(session.restore).not.toHaveBeenCalled();
+  });
+});
