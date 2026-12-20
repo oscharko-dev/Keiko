@@ -3489,6 +3489,7 @@
     "keiko-ui/app/components/desktop/widgets/cards/git-client/DiffPane",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/GitClientWindow",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/HistoryPane",
+    "keiko-ui/app/components/desktop/widgets/cards/git-client/InitializeRepositoryAction",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/NewBranchDialog",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/RepositoryToolbar",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/SyncControl",
