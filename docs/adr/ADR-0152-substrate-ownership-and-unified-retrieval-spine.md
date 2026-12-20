@@ -342,8 +342,10 @@ endpoint for the same model ID and removing the search model also require approv
 probes run on the draft. The Setup confirmation repeats verification and checks that the result
 matches the approved binding, saved configuration and Pod inventory before publishing. The server
 keeps only the preview and binding metadata between the requests. A cancelled Setup leaves the
-existing configuration and index untouched. An index whose provider was removed stays stored and
-cannot answer until a compatible provider is configured or a migration rebuilds it.
+existing configuration and index untouched. When the last embedding provider is removed, the
+stored active model still defines which Knowledge Pods can answer. A compatible
+Pod can answer keyword searches in Chat and Editor. Dense search resumes after a compatible
+provider is configured or a migration publishes replacement indexes.
 
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
@@ -581,6 +583,10 @@ M2.7 swaps only the internals of `configuredRepoSemanticSearchProviderFor`; it d
 `SemanticSearchProvider`. The provider name remains `configured-repo-semantic-search` because
 repository evidence atom stable ids include the provider-derived tool identity
 ([`repoSearch.ts:1582-1594`](../../packages/keiko-workspace/src/repoSearch.ts#L1582-L1594)).
+The provider prefilter refuses a ready Pod for that repository when its index uses another
+embedding model or endpoint. It records `search.central-embedding-refused` under the search
+correlation before any query embedding or live refresh. Repository file keyword search remains
+available through the workspace search path.
 
 The first consumption version intersects pod hits with `request.documents`, preserving current
 match validation

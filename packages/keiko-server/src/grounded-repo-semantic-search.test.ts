@@ -1310,24 +1310,60 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
     }
   });
 
-  // #4821: a pod indexed through another endpoint than the central model is refused as a whole;
-  // a stale file of it must not reach the embedding model through the refresh either.
-  it("never refreshes a stale file of a pod the central embedding model refuses", async () => {
-    const fixture = await staleFixture();
-    try {
-      const capsule = listCapsules(fixture.store)[0];
-      if (capsule === undefined) throw new Error("expected the seeded repository pod");
-      updateCapsuleEmbeddingModelIdentity(fixture.store, capsule.id, {
-        ...capsule.embeddingModelIdentity,
-        provider: "openai-compatible:another-endpoint",
-      });
-      const provider = refreshProviderFor(fixture, { semanticRefreshFilesMax: 1 });
-      expect(await searchStaleFixture(fixture, provider)).toEqual([]);
-      expect(fixture.embedding).not.toHaveBeenCalled();
-    } finally {
-      fixture.close();
-    }
-  });
+  it.each(["model", "endpoint"] as const)(
+    "refuses and records a matching repository Pod indexed with a foreign %s",
+    async (foreignBinding) => {
+      const fixture = await staleFixture();
+      const log = createBufferedServerLogSink();
+      const writer = vi.spyOn(processServerLogSink(), "write").mockImplementation(log.write);
+      try {
+        expect(
+          readRepositoryFileFingerprints(fixture.store, POD_CAPSULE_ID, POD_SOURCE_ID).size,
+        ).toBeGreaterThan(0);
+        const capsule = listCapsules(fixture.store)[0];
+        if (capsule === undefined) throw new Error("expected the seeded repository pod");
+        const identity = capsule.embeddingModelIdentity;
+        updateCapsuleEmbeddingModelIdentity(fixture.store, capsule.id, {
+          ...identity,
+          ...(foreignBinding === "model"
+            ? { modelId: "text-embedding-3-large" }
+            : { provider: "openai-compatible:another-endpoint" }),
+        });
+        const readFileBytes = vi.fn(fixture.fs.readFileBytes);
+        const reserve = vi.fn(refreshBudgetGrant().reserve);
+        const provider = configuredRepoSemanticSearchProviderFor(fixture.deps, undefined, {
+          fs: { ...fixture.fs, readFileBytes },
+          repositoryPod: { store: fixture.store, repositoryRoot: ROOT },
+          correlationId: "foreign-repository-pod-fixture",
+          tryReserveRefreshUsage: reserve,
+          semanticRefreshFilesMax: 1,
+        });
+        expect.soft(provider).toBeUndefined();
+        expect(fixture.embedding).not.toHaveBeenCalled();
+        expect(reserve).not.toHaveBeenCalled();
+        expect(readFileBytes).not.toHaveBeenCalled();
+        const refusals = log.events.filter(
+          (event) => event.op === "search.central-embedding-refused",
+        );
+        expect(refusals).toHaveLength(1);
+        const line = formatActivityLogProofLine(refusals[0] ?? {});
+        expect(expectActivityLogProof("search.central-embedding-refused.line", line)).toMatchObject(
+          {
+            correlationId: "foreign-repository-pod-fixture",
+            capsuleIdDigest: expect.stringMatching(/^[a-f0-9]{16}$/u) as unknown,
+            refusalReason: "index-model-mismatch",
+            refusedPodCount: 1,
+          },
+        );
+        expect(line).not.toContain(POD_CAPSULE_ID);
+        expect(line).not.toContain(ROOT);
+        expect(line).not.toContain(QUERY.text);
+      } finally {
+        writer.mockRestore();
+        fixture.close();
+      }
+    },
+  );
 
   it.each([-1, Number.NaN, Infinity, 1.5])(
     "does not embed documents for an invalid explicit refresh cap %s",

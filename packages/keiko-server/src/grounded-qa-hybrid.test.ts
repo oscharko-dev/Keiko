@@ -48,6 +48,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 
 import {
+  adoptActiveCentralEmbedding,
   createCapsuleSet,
   cutOverEmbeddingMigration,
   openKnowledgeStore,
@@ -129,6 +130,7 @@ import {
   setServerLogger,
 } from "./observability/index.js";
 import { lookupGroundedTurn } from "./grounded-turn-registry.js";
+import { retrieveEditorLocalKnowledge } from "./editor/localKnowledgeRetrieval.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { WorkspaceNotFoundError } from "@oscharko-dev/keiko-workspace";
@@ -4300,6 +4302,148 @@ function canonicalCutoverChat(
       : pods.map((capsuleId) => ({ kind: "capsule", capsuleId, connectedAtMs: NOW }));
   return chatStore.updateChat(chat.id, { localKnowledgeScopes: scopes });
 }
+
+function withoutEmbeddingProviders(): NonNullable<UiHandlerDeps["config"]> {
+  const config = canonicalCutoverConfig();
+  return {
+    ...config,
+    providers: config.providers.filter(({ modelId }) => modelId === CHAT_MODEL),
+    capabilities: config.capabilities?.filter(({ id }) => id === CHAT_MODEL),
+  };
+}
+
+async function seedPodsWithDifferentIndexes(
+  knowledgeStore: KnowledgeStore,
+): Promise<{ readonly active: KnowledgeCapsuleId; readonly retired: KnowledgeCapsuleId }> {
+  adoptActiveCentralEmbedding(knowledgeStore, CUTOVER_OLD);
+  const [active] = await seedCutoverPods(knowledgeStore, 1);
+  if (active === undefined) throw new TypeError("Expected the active Pod fixture");
+  const retired = await seedCapsuleWithVectors(knowledgeStore, {
+    displayName: "Retired handover Pod",
+    ...seedIds("Retired handover Pod"),
+    documentId: "retired-handover-document",
+    identity: CUTOVER_NEW,
+    text: "The handover policy is documented. Retired foreign evidence.",
+    chunkingOptions: { maxTokens: 128, minTokens: 0, overlapTokens: 0 },
+  });
+  updateCapsuleState(knowledgeStore, retired.capsuleId, "ready");
+  return { active, retired: retired.capsuleId };
+}
+
+function fixtureGroundedResponse(modelId: string, content: string): NormalizedResponse {
+  return {
+    modelId,
+    content,
+    toolCalls: [],
+    structuredOutput: null,
+    finishReason: "stop",
+    usage: {
+      requestId: "handover-answer-fixture",
+      promptTokens: 1,
+      completionTokens: 1,
+      latencyMs: 1,
+      costClass: "low",
+    },
+  };
+}
+
+it.each([true, false])(
+  "editor refuses a reachable foreign Pod with an embedding provider available: %s",
+  async (embeddingConfigured) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      const { active, retired } = await seedPodsWithDifferentIndexes(knowledgeStore);
+      const original = cutoverDeps();
+      const request = vi.fn(original.localKnowledgeEmbeddingRequest);
+      const deps: UiHandlerDeps = {
+        ...original,
+        config: embeddingConfigured ? canonicalCutoverConfig() : withoutEmbeddingProviders(),
+        localKnowledgeEmbeddingRequest: request,
+      };
+      const signal = new AbortController().signal;
+      const scopeFor = (capsuleId: KnowledgeCapsuleId): ChatLocalKnowledgeScope => ({
+        kind: "capsule",
+        capsuleId,
+        connectedAtMs: NOW,
+      });
+      const refused = await retrieveEditorLocalKnowledge(
+        deps,
+        knowledgeStore,
+        scopeFor(retired),
+        CUTOVER_QUESTION,
+        signal,
+      );
+      expect(refused).toMatchObject({ kind: "ok", noEvidence: true, references: [] });
+      expect(request).not.toHaveBeenCalled();
+      const compatible = await retrieveEditorLocalKnowledge(
+        deps,
+        knowledgeStore,
+        scopeFor(active),
+        CUTOVER_QUESTION,
+        signal,
+      );
+      expect(compatible).toMatchObject({
+        kind: "ok",
+        noEvidence: false,
+        references: [expect.objectContaining({ capsuleId: active })],
+      });
+      if (!embeddingConfigured) expect(request).not.toHaveBeenCalled();
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
+
+it.each(["scoped", "hybrid"] as const)(
+  "keeps %s Chat keyword citations in the active index when the last embedding provider leaves",
+  async (mode) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      const { active, retired } = await seedPodsWithDifferentIndexes(knowledgeStore);
+      const chat = canonicalCutoverChat(store, knowledgeStore, [active, retired], mode);
+      const prompts: string[] = [];
+      const original = cutoverDeps();
+      const embeddingRequest = vi.fn(original.localKnowledgeEmbeddingRequest);
+      const deps: UiHandlerDeps = {
+        ...original,
+        config: withoutEmbeddingProviders(),
+        localKnowledgeEmbeddingRequest: embeddingRequest,
+        modelPortFactory: () => ({
+          call: (request): Promise<NormalizedResponse> => {
+            const prompt = request.messages.at(-1)?.content ?? "";
+            prompts.push(prompt);
+            return Promise.resolve(
+              fixtureGroundedResponse(CHAT_MODEL, "The handover policy is documented [1]."),
+            );
+          },
+        }),
+      };
+      const result = await handleGroundedAsk(
+        routeCtx(
+          JSON.stringify({ chatId: chat.id, content: CUTOVER_QUESTION, modelId: CHAT_MODEL }),
+        ),
+        deps,
+      );
+      expect(result.status).toBe(200);
+      const answer = result.body as GroundedAnswer;
+      const body = mode === "hybrid" ? asHybrid(answer) : asLocalKnowledge(answer);
+      const citations = body.groundingKind === "hybrid" ? body.knowledgeCitations : body.citations;
+      expect(citations.map(({ lineage }) => lineage?.capsuleId)).toEqual([active]);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain(REPLACEMENT_WITNESS);
+      expect(prompts[0]).not.toContain("Retired foreign evidence");
+      const refused = body.retrievalActivity?.pods.find(({ podId }) => podId === retired);
+      expect(refused?.reasonCodes).toContain("reindex-required");
+      expect(embeddingRequest).not.toHaveBeenCalled();
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
 
 function canonicalCutoverRoute(chatId: string, projectPath: string): RouteContext {
   return {

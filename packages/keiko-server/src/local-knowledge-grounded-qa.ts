@@ -44,6 +44,7 @@ import {
   getCapsuleSet,
   listCapsuleSources,
   readHtmlManualSourceMetadata,
+  readActiveCentralEmbedding,
   readActiveCentralEmbeddingEpoch,
   readCitationExcerpt,
   resolveHtmlManualCitationTarget,
@@ -353,7 +354,9 @@ export function centralEmbeddingModelOption(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
 ): KnowledgeEmbeddingEpoch["searchOptions"] {
-  const model = activeCentralEmbeddingModel(currentGatewayConfig(deps), store);
+  const model =
+    activeCentralEmbeddingModel(currentGatewayConfig(deps), store) ??
+    readActiveCentralEmbedding(store);
   return model === undefined ? {} : { centralEmbeddingModel: model };
 }
 
