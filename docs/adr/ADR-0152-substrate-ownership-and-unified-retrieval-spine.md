@@ -337,6 +337,14 @@ Knowledge Pods hub owns choices and processing after the change. Reranker
 choices come from the gateway's role inventory and use the shared probe before publication. A
 saved Off choice survives connection edits through `rerankerDisabled`.
 
+Gateway Setup uses the same approval before publishing a different search binding. Changing the
+endpoint for the same model ID and removing the search model also require approval. Discovery and
+probes run on the draft. The Setup confirmation repeats verification and checks that the result
+matches the approved binding, saved configuration and Pod inventory before publishing. The server
+keeps only the preview and binding metadata between the requests. A cancelled Setup leaves the
+existing configuration and index untouched. An index whose provider was removed stays stored and
+cannot answer until a compatible provider is configured or a migration rebuilds it.
+
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
 ([`grounded-context-pack-reranker.ts:67-89`](../../packages/keiko-server/src/grounded-context-pack-reranker.ts#L67-L89)).

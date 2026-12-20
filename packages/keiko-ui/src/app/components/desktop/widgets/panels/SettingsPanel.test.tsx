@@ -1920,7 +1920,7 @@ describe("SettingsPanel model roles and calm states", () => {
   it("shows the effects and leaves the search model unchanged when cancelled", async () => {
     const dialog = await changeSearchModel();
     expect(
-      within(dialog).getByText("This affects 2 Knowledge Pods and 7 documents."),
+      within(dialog).getByText("Knowledge Pods affected (2) · Documents affected (7)"),
     ).toBeVisible();
     expect(previewEmbedding).toHaveBeenCalledWith("test-embed-2");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

@@ -21,6 +21,7 @@ import { ServerResponse, type IncomingMessage } from "node:http";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { codingWorkbenchModelEligibility } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
+import type { GatewaySetupEmbeddingChangeResponse } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import { FigmaConnectorError } from "./qualityIntelligence/figma/figmaConnectorErrors.js";
 import {
   currentConversationReadinessObservation,
@@ -6375,11 +6376,20 @@ describe("handleGatewaySetup", () => {
 
     // The corrected upload submits an EXPLICIT deployment list declaring model-x as chat (no
     // embedding assertion) — the stored embedding kind must not override it.
+    const body = {
+      preserveExisting: true,
+      apiKey: "rotated-token",
+      deploymentNames: ["example-chat-model", "model-x"],
+    };
+    const preview = await handleGatewaySetup(ctx(body), deps);
+    expect(preview.status).toBe(202);
+    const { embeddingChange } = preview.body as GatewaySetupEmbeddingChangeResponse;
+    expect(embeddingChange).toMatchObject({ fromModelId: "model-x", toModelId: null });
+    expect(selectEmbeddingModelId(currentGatewayConfig(deps))).toBe("model-x");
     const corrected = await handleGatewaySetup(
       ctx({
-        preserveExisting: true,
-        apiKey: "rotated-token",
-        deploymentNames: ["example-chat-model", "model-x"],
+        ...body,
+        embeddingSelection: { action: "confirm", revision: embeddingChange.revision },
       }),
       deps,
     );
@@ -8194,6 +8204,7 @@ describe("handleGatewaySetup", () => {
       deps,
     );
     expect(rotated.status).toBe(200);
+    expect(selectEmbeddingModelId(currentGatewayConfig(deps))).toBe("dedicated-embed");
     const tokens = new Map(
       (currentGatewayConfig(deps)?.providers ?? []).map((provider) => [
         provider.modelId,

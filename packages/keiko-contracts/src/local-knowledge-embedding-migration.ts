@@ -25,12 +25,26 @@ export interface GatewayRetrievalSettings {
   readonly rerankerModelId: string | null;
 }
 
-export interface GatewayEmbeddingChangePreview {
+export interface GatewaySetupEmbeddingChangePreview {
   readonly revision: string;
   readonly fromModelId: string | null;
-  readonly toModelId: string;
+  readonly toModelId: string | null;
   readonly podCount: number;
   readonly documentCount: number;
+}
+
+export interface GatewayEmbeddingChangePreview extends GatewaySetupEmbeddingChangePreview {
+  readonly toModelId: string;
+}
+
+export interface GatewaySetupEmbeddingChangeAction {
+  readonly action: "confirm" | "cancel";
+  readonly revision: string;
+}
+
+export interface GatewaySetupEmbeddingChangeResponse {
+  readonly ok: false;
+  readonly embeddingChange: GatewaySetupEmbeddingChangePreview;
 }
 
 export type GatewayRetrievalSettingsRequest =

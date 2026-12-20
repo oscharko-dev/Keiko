@@ -9,6 +9,7 @@ import {
   GATEWAY_RETRIEVAL_SETTINGS_PATH,
   type GatewayEmbeddingChangePreview,
   type GatewayRetrievalSettingsRequest,
+  type GatewaySetupEmbeddingChangeResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   createDefaultEmbeddingCapability,
@@ -45,6 +46,7 @@ const BASE_URL = "https://retrieval.example.invalid/v1";
 const BEFORE = "vectors-primary";
 const AFTER = "vectors-secondary";
 const RERANKER = "query-ranker";
+const SETUP_PATH = "/api/gateway/setup";
 const tempDirectories: string[] = [];
 
 afterEach(() => {
@@ -113,12 +115,15 @@ function retrievalSettingsFixture(): { deps: UiHandlerDeps; configPath: string }
       KEIKO_OS_KEYCHAIN: "off",
     },
     uiDbPath: join(dir, "ui.db"),
+    gatewaySetupTester: (_config, ids) => Promise.resolve(ids),
     gatewayEmbeddingProbe: (_config, ids) => Promise.resolve(ids),
     gatewayModelDiscovery: () =>
       Promise.resolve(
         normalizeDiscoveryPayloadForSetup({
           data: [
             { model_name: "work-chat", model_info: { mode: "chat" } },
+            { model_name: BEFORE, model_info: { mode: "embedding" } },
+            { model_name: AFTER, model_info: { mode: "embedding" } },
             { model_name: RERANKER, model_info: { mode: "rerank" } },
           ],
         }),
@@ -131,7 +136,11 @@ async function changeRoles(
   deps: UiHandlerDeps,
   body: GatewayRetrievalSettingsRequest,
 ): Promise<RouteResult> {
-  const route = matchRoute("POST", GATEWAY_RETRIEVAL_SETTINGS_PATH);
+  return postGateway(deps, GATEWAY_RETRIEVAL_SETTINGS_PATH, body);
+}
+
+async function postGateway(deps: UiHandlerDeps, path: string, body: unknown): Promise<RouteResult> {
+  const route = matchRoute("POST", path);
   if (route === undefined || route === "method-not-allowed") return { status: 404, body: {} };
   const req = Readable.from([Buffer.from(JSON.stringify(body), "utf8")]) as IncomingMessage;
   req.complete = true;
@@ -141,7 +150,7 @@ async function changeRoles(
     {
       req,
       res: new ServerResponse(req),
-      url: new URL(GATEWAY_RETRIEVAL_SETTINGS_PATH, "http://127.0.0.1"),
+      url: new URL(path, "http://127.0.0.1"),
       params: route.params,
       correlationId: "retrieval-settings-test",
     },
@@ -203,6 +212,46 @@ function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsul
     opened.close();
   }
 }
+
+describe("Gateway Setup central embedding confirmation", () => {
+  it.each([
+    { replacement: AFTER, deployments: ["work-chat", AFTER] },
+    { replacement: BEFORE, deployments: ["work-chat", BEFORE] },
+    { replacement: null, deployments: ["work-chat"] },
+  ])(
+    "previews an effective binding change to $replacement before writing",
+    async ({ replacement, deployments }) => {
+      const { deps, configPath } = retrievalSettingsFixture();
+      try {
+        seedExistingPod(deps, dirname(configPath));
+        const original = readFileSync(configPath, "utf8");
+        const gatewayBefore = currentGatewayConfig(deps);
+        const result = await postGateway(deps, SETUP_PATH, {
+          baseUrl: "https://replacement.example.invalid/v1",
+          apiKey: "synthetic-replacement-credential",
+          deploymentNames: deployments,
+          ...(replacement === null ? {} : { embeddingModelIds: [replacement] }),
+        });
+        expect(result.status).toBe(202);
+        expect(result).toMatchObject({
+          status: 202,
+          body: {
+            embeddingChange: {
+              fromModelId: BEFORE,
+              toModelId: replacement,
+              podCount: 1,
+              documentCount: 1,
+            },
+          },
+        });
+        expect(readFileSync(configPath, "utf8")).toBe(original);
+        expect(currentGatewayConfig(deps)).toBe(gatewayBefore);
+      } finally {
+        await deps.dispose?.();
+      }
+    },
+  );
+});
 
 describe("central retrieval settings", () => {
   it("leaves durable and active configuration untouched on preview and cancel", async () => {
@@ -389,4 +438,102 @@ describe("central retrieval settings", () => {
       await deps.dispose?.();
     }
   });
+
+  it("discards a cancelled Setup change and rejects a replay without changing the prior index", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    const sink = captureSelectionLog();
+    try {
+      const capsuleId = seedExistingPod(deps, dirname(configPath));
+      const gatewayBefore = currentGatewayConfig(deps);
+      const original = readFileSync(configPath, "utf8");
+      const preview = await previewSetupChange(deps);
+      const { revision } = preview.embeddingChange;
+      expect(
+        await postGateway(deps, SETUP_PATH, { embeddingSelection: { action: "cancel", revision } }),
+      ).toMatchObject({ status: 200, body: { cancelled: true } });
+      expectSelectionLog(sink, "cancelled", 1, 1);
+      expect((await confirmSetupChange(deps, revision)).status).toBe(409);
+      expect(readFileSync(configPath, "utf8")).toBe(original);
+      expect(currentGatewayConfig(deps)).toBe(gatewayBefore);
+      const opened = openKnowledgeStoreForDeps(deps);
+      try {
+        expect(getCapsule(opened.store, capsuleId)?.embeddingModelIdentity.modelId).toBe(BEFORE);
+        expect(readEmbeddingMigrationTarget(opened.store)).toBeUndefined();
+      } finally {
+        opened.close();
+      }
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("publishes a newly verified Setup submission only for its previously approved model", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    const sink = captureSelectionLog();
+    try {
+      seedExistingPod(deps, dirname(configPath));
+      const { embeddingChange } = await previewSetupChange(deps);
+      expect((await confirmSetupChange(deps, embeddingChange.revision, BEFORE)).status).toBe(409);
+      expect(centralEmbeddingModel(currentGatewayConfig(deps))?.modelId).toBe(BEFORE);
+      expect((await confirmSetupChange(deps, embeddingChange.revision)).status).toBe(200);
+      expect(centralEmbeddingModel(currentGatewayConfig(deps))?.modelId).toBe(AFTER);
+      expectSelectionLog(sink, "confirmed", 1, 1);
+      expect((await confirmSetupChange(deps, embeddingChange.revision)).status).toBe(409);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("rejects a Setup preview when the Pod inventory changes during verification", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    const started = deferred<undefined>();
+    const verified = deferred<readonly string[]>();
+    try {
+      const original = readFileSync(configPath, "utf8");
+      const { embeddingChange } = await previewSetupChange(deps);
+      Object.assign(deps, {
+        gatewayEmbeddingProbe: () => {
+          started.resolve(undefined);
+          return verified.promise;
+        },
+      });
+      const result = confirmSetupChange(deps, embeddingChange.revision);
+      await started.promise;
+      seedExistingPod(deps, dirname(configPath));
+      verified.resolve([AFTER]);
+      expect((await result).status).toBe(409);
+      expect(readFileSync(configPath, "utf8")).toBe(original);
+    } finally {
+      verified.resolve([]);
+      await deps.dispose?.();
+    }
+  });
 });
+
+function replacementSetup(modelId: string): Record<string, unknown> {
+  return {
+    baseUrl: "https://replacement.example.invalid/v1",
+    apiKey: "synthetic-replacement-credential",
+    deploymentNames: ["work-chat", modelId],
+    embeddingModelIds: [modelId],
+  };
+}
+
+async function previewSetupChange(
+  deps: UiHandlerDeps,
+): Promise<GatewaySetupEmbeddingChangeResponse> {
+  const preview = await postGateway(deps, SETUP_PATH, replacementSetup(AFTER));
+  expect(preview.status).toBe(202);
+  return preview.body as GatewaySetupEmbeddingChangeResponse;
+}
+
+function confirmSetupChange(
+  deps: UiHandlerDeps,
+  revision: string,
+  modelId = AFTER,
+): Promise<RouteResult> {
+  return postGateway(deps, SETUP_PATH, {
+    ...replacementSetup(modelId),
+    embeddingSelection: { action: "confirm", revision },
+  });
+}

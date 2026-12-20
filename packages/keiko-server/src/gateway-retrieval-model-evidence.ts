@@ -2,7 +2,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import type { GatewayEmbeddingChangePreview } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
+import type { GatewaySetupEmbeddingChangePreview } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import { selectConfiguredModel, type GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 
 import { newCorrelationId } from "./correlation.js";
@@ -62,10 +62,10 @@ const EMBEDDING_SELECTION_OPERATION = defineActivityLogOperation({
 
 export function logEmbeddingSelection(
   outcome: "confirmed" | "cancelled",
-  preview: GatewayEmbeddingChangePreview,
+  preview: GatewaySetupEmbeddingChangePreview,
   correlationId: string,
 ): void {
-  const targetModelIdDigest = modelIdEvidence(preview.toModelId).modelIdDigest;
+  const targetModelIdDigest = modelIdEvidence(preview.toModelId ?? undefined).modelIdDigest;
   processServerLogSink().write(
     activityLogEvent(
       EMBEDDING_SELECTION_OPERATION,

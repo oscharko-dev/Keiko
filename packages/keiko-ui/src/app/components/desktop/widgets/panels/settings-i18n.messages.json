@@ -1852,8 +1852,8 @@
     "de": "Suchmodell wechseln?"
   },
   "settings.models.roleChangeSearchCounts": {
-    "en": "This affects {pods} Knowledge Pods and {documents} documents.",
-    "de": "Das betrifft {pods} Knowledge Pods und {documents} Dokumente."
+    "en": "Knowledge Pods affected ({pods}) · Documents affected ({documents})",
+    "de": "Betroffene Knowledge Pods ({pods}) · Betroffene Dokumente ({documents})"
   },
   "settings.models.roleChangeSearchModel": {
     "en": "The Knowledge Pods need to be processed again with {model} to keep answering.",
@@ -1863,9 +1863,29 @@
     "en": "Next you choose which Pods to process again, delete or leave as they are. Pods left as they are need to be processed again before they can answer with the new model.",
     "de": "Als Nächstes wählst du, welche Pods du neu einliest, löschst oder unverändert lässt. Unveränderte Pods müssen neu eingelesen werden, bevor sie mit dem neuen Modell antworten können."
   },
+  "settings.models.roleChangeSearchConnection": {
+    "en": "The connection for {model} will change. Process the affected Knowledge Pods again to keep using them in answers.",
+    "de": "Die Verbindung für {model} ändert sich. Lies die betroffenen Knowledge Pods neu ein, damit sie weiter in Antworten einfließen."
+  },
+  "settings.models.roleChangeNoSearchModel": {
+    "en": "Keiko will have no search model. Existing indexes stay stored. Knowledge Pods can answer again once a compatible search model is available.",
+    "de": "Keiko hat danach kein Suchmodell. Vorhandene Suchindizes bleiben gespeichert. Knowledge Pods können wieder antworten, sobald ein passendes Suchmodell verfügbar ist."
+  },
+  "settings.models.roleUseSearchModel": {
+    "en": "Use {model} as the search model.",
+    "de": "{model} als Suchmodell verwenden."
+  },
   "settings.models.roleConfirmSearch": {
     "en": "Change and choose Pods",
     "de": "Wechseln und Pods auswählen"
+  },
+  "settings.models.roleConfirmSearchOnly": {
+    "en": "Save search model",
+    "de": "Suchmodell speichern"
+  },
+  "settings.models.roleConfirmNoSearch": {
+    "en": "Save without a search model",
+    "de": "Ohne Suchmodell speichern"
   },
   "settings.models.roleCancel": {
     "en": "Cancel",

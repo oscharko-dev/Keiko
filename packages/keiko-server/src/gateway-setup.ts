@@ -112,7 +112,7 @@ import type {
   UiHandlerDeps,
   VerifiedModelCapabilityFields,
 } from "./deps.js";
-import { currentGatewayConfig, currentGatewayEgressConfig } from "./deps.js";
+import { currentGatewayEgressConfig } from "./deps.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -138,6 +138,13 @@ import { persistSealedGatewayConfig } from "./credentialPersistence.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import { probeGatewayToolCalling, transientGatewayStatus } from "./gateway-tool-calling-probe.js";
 import { requestRerankerProbe, rerankerProbePassed } from "./gateway-reranker-probe.js";
+import { captureGatewayConfiguration } from "./gateway-configuration-stamp.js";
+import {
+  cancelGatewaySetupEmbeddingSelection,
+  publishGatewaySetupWhenApproved,
+  readGatewaySetupEmbeddingAction,
+  type GatewaySetupEmbeddingSelection,
+} from "./gateway-setup-embedding-selection.js";
 
 const MODEL_REASONING_EFFORT_SET: ReadonlySet<string> = new Set(MODEL_REASONING_EFFORTS);
 
@@ -4035,6 +4042,10 @@ interface SetupModelLists {
   readonly workflowEligibleModelIds: readonly string[];
 }
 
+type SetupSubmission = SetupRequest & {
+  readonly embeddingSelection: GatewaySetupEmbeddingSelection;
+};
+
 interface SetupGatewayCredentials {
   readonly baseUrl: string;
   readonly apiKey: string;
@@ -7074,6 +7085,36 @@ function storedDedicatedProviderRaw(
   };
 }
 
+function rawEmbeddingModelId(provider: unknown): string | undefined {
+  if (!isRecord(provider) || !isRecord(provider.capability)) return undefined;
+  return provider.capability.kind === "embedding" && typeof provider.modelId === "string"
+    ? provider.modelId
+    : undefined;
+}
+
+function restoreEmbeddingProviderOrder(
+  providers: readonly unknown[],
+  stored: GatewayConfig,
+): readonly unknown[] {
+  // Equal-cost embedding models use stored order. Restoring a dedicated provider after rebuilding
+  // the shared ones must not change the default during a connection-only credential update.
+  const knownOrder = new Map(stored.providers.map(({ modelId }, index) => [modelId, index]));
+  const orderedEmbeddings = providers
+    .flatMap((provider) => {
+      const modelId = rawEmbeddingModelId(provider);
+      return modelId === undefined
+        ? []
+        : [{ order: knownOrder.get(modelId) ?? knownOrder.size, provider }];
+    })
+    .sort((left, right) => left.order - right.order)
+    .values();
+  return providers.map((provider) =>
+    rawEmbeddingModelId(provider) === undefined
+      ? provider
+      : (orderedEmbeddings.next().value?.provider ?? provider),
+  );
+}
+
 /**
  * A verified rebuild only re-derives chat and embedding providers onto the setup-wide
  * connection; stored `ocr-vision` providers (no probe, no setup field) and embedding providers
@@ -7108,7 +7149,13 @@ function applyStoredDedicatedProviders(
     ];
   });
   if (restored.length === 0) return rawConfig;
-  return { ...rawConfig, providers: [...providers, ...restored] };
+  const combined = [...providers, ...restored];
+  return {
+    ...rawConfig,
+    providers: restored.some((provider) => rawEmbeddingModelId(provider) !== undefined)
+      ? restoreEmbeddingProviderOrder(combined, current)
+      : combined,
+  };
 }
 
 function skippedModelIdsForSetup(
@@ -8427,6 +8474,18 @@ function finalizeVerifiedCandidate(
   current: GatewayConfig | undefined,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
+  request: SetupSubmission,
+): RouteResult {
+  return publishGatewaySetupWhenApproved(request.embeddingSelection, verified.config, deps, () =>
+    publishVerifiedCandidate(verified, current, deps, gatewayConfig, request),
+  );
+}
+
+function publishVerifiedCandidate(
+  verified: VerifiedSetup,
+  current: GatewayConfig | undefined,
+  deps: UiHandlerDeps,
+  gatewayConfig: RuntimeGatewayConfig,
   request: SetupRequest,
 ): RouteResult {
   persistGatewayConfig(
@@ -8504,7 +8563,7 @@ function storedRestoreState(
 
 async function trySetupCandidate(
   baseUrl: string,
-  request: SetupRequest,
+  request: SetupSubmission,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
   seams: SetupSeams,
@@ -8853,7 +8912,7 @@ function withImageFlagPatch(request: SetupRequest, config: GatewayConfig): Gatew
 }
 
 function saveExistingConfigUpdate(
-  request: SetupRequest,
+  request: SetupSubmission,
   current: GatewayConfig,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
@@ -8870,14 +8929,22 @@ function saveExistingConfigUpdate(
     storedPrimaryGatewayProvider(updatedCurrent),
   );
   const prepared = prepareExistingGatewayUpdate(rawConfig, gatewayConfig, deps);
-  publishExistingGatewayUpdate(prepared, gatewayConfig, deps, request.correlationId);
-  const { config } = prepared;
-  logVoiceSetupResolution(config, request.correlationId);
-  recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
-  return setupSuccessResult(
-    config,
-    config.providers.map((provider) => provider.modelId),
-    [],
+  // Metadata edits retain the active selection and the holder's inactive catalog entries.
+  return publishGatewaySetupWhenApproved(
+    request.embeddingSelection,
+    request.embeddingSelection.stamp.current,
+    deps,
+    () => {
+      publishExistingGatewayUpdate(prepared, gatewayConfig, deps, request.correlationId);
+      const { config } = prepared;
+      logVoiceSetupResolution(config, request.correlationId);
+      recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
+      return setupSuccessResult(
+        config,
+        config.providers.map((provider) => provider.modelId),
+        [],
+      );
+    },
   );
 }
 
@@ -8912,7 +8979,7 @@ export function publishExistingGatewayUpdate(
 }
 
 async function verifyAndSaveExistingConfigUpdate(
-  request: SetupRequest,
+  request: SetupSubmission,
   current: GatewayConfig,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
@@ -8942,7 +9009,7 @@ function shouldRequireDeploymentNames(
 }
 
 async function verifyAndSaveGatewaySetup(
-  request: SetupRequest,
+  request: SetupSubmission,
   current: GatewayConfig | undefined,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
@@ -9007,7 +9074,7 @@ interface SetupCandidateAttempts {
 
 async function attemptSetupCandidates(
   baseUrlCandidates: readonly string[],
-  request: SetupRequest,
+  request: SetupSubmission,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
   seams: SetupSeams,
@@ -9041,7 +9108,7 @@ async function attemptSetupCandidates(
 
 function temporaryAdmissionOrFailure(
   failures: SetupCandidateFailure[],
-  request: SetupRequest,
+  request: SetupSubmission,
   deps: UiHandlerDeps,
   gatewayConfig: RuntimeGatewayConfig,
   current: GatewayConfig | undefined,
@@ -9095,39 +9162,52 @@ export async function handleGatewaySetup(
     return gatewayUnavailableResult();
   }
   const { gatewayConfig } = deps;
-  const current = gatewayConfig.configured?.() ?? currentGatewayConfig(deps);
+  const bodyResult = await readJsonSetupBody(ctx);
+  if ("status" in bodyResult) return bodyResult;
+  const action = readGatewaySetupEmbeddingAction(bodyResult.parsed, ctx.correlationId);
+  if (action !== undefined && "status" in action) return action;
+  if (action?.action === "cancel")
+    return cancelGatewaySetupEmbeddingSelection(ctx, gatewayConfig, action.revision);
+  return runGatewaySetup(ctx, deps, gatewayConfig, bodyResult.parsed, action?.revision);
+}
+
+async function runGatewaySetup(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  gatewayConfig: RuntimeGatewayConfig,
+  body: unknown,
+  revision: string | undefined,
+): Promise<RouteResult> {
+  const stamp = captureGatewayConfiguration(gatewayConfig);
+  const current = gatewayConfig.configured?.() ?? stamp.current;
   const storedView = durableStoredGatewayView(
     current,
     gatewayConfig.storagePath,
     deps,
     ctx.correlationId,
   );
-  const bodyResult = await readJsonSetupBody(ctx);
-  if ("status" in bodyResult) {
-    return bodyResult;
-  }
-  const request = readSetupRequest(
-    bodyResult.parsed,
-    deps.env,
-    current,
-    storedView,
-    ctx.correlationId,
-  );
+  const request = readSetupRequest(body, deps.env, current, storedView, ctx.correlationId);
   if ("status" in request) {
     return request;
   }
   const cancellation = createRequestCancellation(ctx, "Gateway setup client disconnected.");
-  const cancellableRequest = { ...request, signal: cancellation.signal };
+  const submission: SetupSubmission = {
+    ...request,
+    signal: cancellation.signal,
+    embeddingSelection: {
+      holder: gatewayConfig,
+      stamp,
+      workbenchSlot: ctx.workbenchSlot,
+      correlationId: ctx.correlationId,
+      signal: cancellation.signal,
+      revision,
+    },
+  };
   try {
     if (!request.verifyGateway && current !== undefined) {
-      return await verifyAndSaveExistingConfigUpdate(
-        cancellableRequest,
-        current,
-        deps,
-        gatewayConfig,
-      );
+      return await verifyAndSaveExistingConfigUpdate(submission, current, deps, gatewayConfig);
     }
-    return await verifyAndSaveGatewaySetup(cancellableRequest, current, deps, gatewayConfig);
+    return await verifyAndSaveGatewaySetup(submission, current, deps, gatewayConfig);
   } finally {
     cancellation.dispose();
   }

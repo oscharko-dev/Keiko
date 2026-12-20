@@ -22,13 +22,13 @@ import {
   previewGatewayEmbeddingModel,
   selectGatewayReranker,
 } from "@/lib/gateway-retrieval-settings-api";
-import { useLocale } from "@/lib/i18n";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { Button } from "../shared/Button";
 import { notifyGatewayConfigUpdated } from "../shared/gatewaySetupBus";
 import dialogStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./model-retrieval-navigation";
+import { SearchModelChangeImpact, searchModelChangeAction } from "./SearchModelChangeImpact";
 import { useSettingsTranslate, type SettingsMessageKey } from "./settings-i18n";
 
 interface RoleSettingsReader {
@@ -151,27 +151,6 @@ function RoleDialog({
   );
 }
 
-function EmbeddingImpact({
-  preview,
-}: {
-  readonly preview: GatewayEmbeddingChangePreview;
-}): ReactNode {
-  const t = useSettingsTranslate();
-  const numbers = new Intl.NumberFormat(useLocale());
-  return (
-    <>
-      <p>
-        {t("settings.models.roleChangeSearchCounts", {
-          pods: numbers.format(preview.podCount),
-          documents: numbers.format(preview.documentCount),
-        })}
-      </p>
-      <p>{t("settings.models.roleChangeSearchModel", { model: preview.toModelId })}</p>
-      {preview.podCount === 0 ? null : <p>{t("settings.models.roleChangeSearchNext")}</p>}
-    </>
-  );
-}
-
 interface SelectionProps {
   readonly settings: GatewayRetrievalSettings;
   readonly onSaved: (settings: GatewayRetrievalSettings) => void;
@@ -222,7 +201,8 @@ function useSearchModelSelection(onSaved: SelectionProps["onSaved"]): SearchMode
       const saved = await confirmGatewayEmbeddingModel(choice.modelId, choice.preview.revision);
       setChoice(null);
       onSaved(saved);
-      window.dispatchEvent(new CustomEvent(OPEN_MODEL_MIGRATION_EVENT));
+      if (choice.preview.podCount > 0)
+        window.dispatchEvent(new CustomEvent(OPEN_MODEL_MIGRATION_EVENT));
     } catch (cause) {
       setError(roleError(cause));
     } finally {
@@ -290,13 +270,13 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
       ) : (
         <RoleDialog
           title={t("settings.models.roleChangeSearch")}
-          action={t("settings.models.roleConfirmSearch")}
+          action={t(searchModelChangeAction(choice.preview))}
           pending={pending}
           error={error}
           onCancel={cancel}
           onConfirm={() => void confirm()}
         >
-          <EmbeddingImpact preview={choice.preview} />
+          <SearchModelChangeImpact preview={choice.preview} />
         </RoleDialog>
       )}
     </>

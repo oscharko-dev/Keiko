@@ -1,5 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 
 import type {
   GatewayEmbeddingChangePreview,
@@ -11,6 +10,10 @@ import type { GatewayConfig, ModelProviderConfig } from "@oscharko-dev/keiko-mod
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { RuntimeGatewayConfig, UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import {
+  captureGatewayConfiguration,
+  isCurrentGatewayConfiguration,
+} from "./gateway-configuration-stamp.js";
 import { logEmbeddingSelection } from "./gateway-retrieval-model-evidence.js";
 import {
   catalogConnectionMatches,
@@ -138,18 +141,7 @@ function migrationRunning(context: SelectionContext): RouteResult {
 
 function unchangedGateway(context: SelectionContext): boolean {
   context.signal.throwIfAborted();
-  return (
-    context.holder.generation() === context.generation &&
-    context.holder.current() === context.current &&
-    gatewayStorageDigest(context.holder) === context.storageDigest
-  );
-}
-
-function gatewayStorageDigest(holder: RuntimeGatewayConfig): string | undefined {
-  const { storagePath } = holder;
-  return existsSync(storagePath)
-    ? createHash("sha256").update(readFileSync(storagePath)).digest("hex")
-    : undefined;
+  return isCurrentGatewayConfiguration(context.holder, context);
 }
 
 function targetEmbedding(
@@ -436,12 +428,11 @@ export async function handleSetGatewayRetrievalSettings(
   try {
     cancellation.signal.throwIfAborted();
     const context = {
+      ...captureGatewayConfiguration(holder),
       deps,
       holder,
       current,
       configured: holder.configured?.() ?? current,
-      generation: holder.generation(),
-      storageDigest: gatewayStorageDigest(holder),
       correlationId,
       signal: cancellation.signal,
     };
