@@ -197,6 +197,11 @@ export function applySetVersion({
   runStep(spawn, root, "the support registry history", "node", [
     "scripts/generate-support-registry-history.mjs",
   ]);
+  // The same bump ships the code inventory of every supported older release; without it a support
+  // report from the previous release loses its server frames after the update (1.7.0 cut).
+  runStep(spawn, root, "the support code inventory", "node", [
+    "scripts/generate-support-code-inventory.mjs",
+  ]);
   runStep(spawn, root, "the version consistency check", "node", [
     "scripts/check-version-consistency.mjs",
   ]);

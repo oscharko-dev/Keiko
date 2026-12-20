@@ -195,6 +195,7 @@ describe("applySetVersion", () => {
     expect(spawned).toStrictEqual([
       ["npm", "install", "--package-lock-only", "--ignore-scripts", `@${ROOT}`],
       ["node", "scripts/generate-support-registry-history.mjs", `@${ROOT}`],
+      ["node", "scripts/generate-support-code-inventory.mjs", `@${ROOT}`],
       ["node", "scripts/check-version-consistency.mjs", `@${ROOT}`],
     ]);
   });
@@ -203,7 +204,7 @@ describe("applySetVersion", () => {
     const { seams, spawned } = repo("1.0.1");
 
     expect(applySetVersion({ ...seams, version: "1.0.1" })).toStrictEqual([]);
-    expect(spawned).toHaveLength(3);
+    expect(spawned).toHaveLength(4);
   });
 
   it("fails when the lockfile refresh fails, and names it", () => {
@@ -225,6 +226,18 @@ describe("applySetVersion", () => {
 
     expect(() => applySetVersion({ ...seams, spawn, version: "1.0.1" })).toThrow(
       "the support registry history failed: no release tag is available",
+    );
+  });
+
+  it("fails when the support code inventory cannot capture a release, and names it", () => {
+    const { seams } = repo();
+    const spawn = (_executable, args) =>
+      args[0] === "scripts/generate-support-code-inventory.mjs"
+        ? { status: 1, stdout: "", stderr: "no release tag is available" }
+        : { status: 0 };
+
+    expect(() => applySetVersion({ ...seams, spawn, version: "1.0.1" })).toThrow(
+      "the support code inventory failed: no release tag is available",
     );
   });
 
