@@ -1,0 +1,40 @@
+/* Reference additions. Load after semantic and editor tokens. Product adoption
+   goes through product-token-bindings.json and the visual evidence workflow. */
+@import "./surface-tokens-states.css";
+@import "./surface-tokens-change.css";
+@import "./surface-tokens-ink.css";
+
+:root {
+  --target-floor: 24px;
+  --target-touch: 44px;
+  --stroke: 1px;
+  --icon-inline: 1rem;
+  --measure-reading: 72ch;
+  --measure-form: 36rem;
+  --measure-dialog: 32rem;
+  --workbench-column: 64rem;
+}
+/* Keep layout variables with the elements that consume them. */
+.c-composer {
+  --composer-inset: var(--space-6);
+  --composer-limit: 220px;
+  --composer-measure: 46rem;
+  --composer-chip-limit: 22rem;
+}
+.book {
+  --console-surface: var(--surface-inset);
+  --console-text: var(--text-primary);
+  --console-size: var(--text-body-sm);
+}
+/* Resolve editor text and marks on their actual wells. */
+html:root {
+  --date-segment-text-active: var(--text-primary);
+  --ed-border: var(--border-default);
+  --ed-scrollbar-track: var(--surface-inset);
+  --ed-scrollbar-thumb: var(--control-edge);
+  --ed-scrollbar-thumb-hover: var(--text-primary);
+  --ed-inlay-fg: var(--text-secondary);
+  --ed-inlay-bg: var(--surface-secondary);
+  --ed-inlay-value-fg: var(--text-primary);
+  --ed-inlay-value-bg: var(--surface-primary);
+}

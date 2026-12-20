@@ -5,6 +5,7 @@
       "**/*.generated.ts",
       "**/*.generated.js",
       "**/*.generated.mjs",
+      "**/*.generated.css",
       "packages/keiko-ui/src/lib/i18n-messages*.ts",
       "packages/keiko-ui/src/**/*-i18n.en.ts",
       "packages/keiko-ui/src/**/*-i18n.de.ts",

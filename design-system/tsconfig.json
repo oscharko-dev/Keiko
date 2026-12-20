@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "target": "ES2023",
+    "module": "NodeNext",
+    "types": ["node"]
+  },
+  "include": [
+    "reference.d.ts",
+    "reference.js",
+    "reference.test.js",
+    "engines.test.js",
+    "avatars.js",
+    "inventory.js",
+    "workspace.js",
+    "surface-examples.js",
+    "controls.js",
+    "flows.js",
+    "nav-components.js",
+    "git-window.js",
+    "tokens.js"
+  ]
+}

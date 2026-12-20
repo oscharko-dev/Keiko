@@ -1,0 +1,94 @@
+.avatar-stage {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  block-size: clamp(10rem, 36vh, 17rem);
+  background: var(--background-secondary);
+  border-radius: var(--radius-control);
+  padding: var(--space-5);
+}
+.avatar-stage img {
+  display: block;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  object-fit: contain;
+}
+.avatar-stage.board {
+  background:
+    radial-gradient(var(--background-primary) 40%, transparent 76%),
+    radial-gradient(var(--grid-dot) 1px, transparent 1px) center / var(--space-8) var(--space-8),
+    var(--background-primary);
+}
+.avatar-stage.board a {
+  display: grid;
+  place-items: center;
+  min-inline-size: var(--target-touch);
+  min-block-size: var(--target-touch);
+  max-inline-size: min(100%, 20rem);
+  max-block-size: 100%;
+  border-radius: var(--radius-surface);
+}
+.avatar-stage.board img {
+  max-inline-size: min(100%, 20rem);
+  max-block-size: min(100%, 15rem);
+}
+.avatar-stage.desk img {
+  max-inline-size: min(100%, 13rem);
+  max-block-size: min(100%, 9.625rem);
+  mask-image:
+    linear-gradient(to top, transparent, currentColor 18%),
+    linear-gradient(to right, transparent, currentColor 6%);
+  mask-composite: intersect;
+}
+.avatar-stage.portrait img {
+  max-block-size: min(100%, 15rem);
+}
+.book #art-preview {
+  inline-size: min(46rem, 94vw);
+  max-block-size: 92dvh;
+  overflow: auto;
+}
+#art-preview .avatar-stage {
+  block-size: min(60dvh, 34rem);
+}
+#art-preview .avatar-stage,
+.avatar-stage,
+.avatar-stage.board a {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.book #library :is(button, a),
+.book #motion :is(button, a) {
+  min-block-size: var(--target-touch);
+  align-items: center;
+}
+.book #library a,
+.book #motion a {
+  display: inline-flex;
+}
+.book :is(#motion, #library) button[hidden] {
+  display: none;
+}
+@media (max-height: 24rem) {
+  #motion .avatar-stage {
+    block-size: 50dvh;
+    padding: var(--space-2);
+  }
+  #motion .box {
+    gap: var(--space-4);
+  }
+  .book #art-preview {
+    padding: var(--space-4);
+  }
+  #art-preview .avatar-stage {
+    block-size: 40dvh;
+    padding: var(--space-2);
+  }
+  #art-preview .stack {
+    gap: var(--space-3);
+  }
+  #art-preview h2 {
+    font-size: var(--text-body-lg);
+  }
+}

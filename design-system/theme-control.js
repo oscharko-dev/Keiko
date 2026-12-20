@@ -55,7 +55,20 @@
     osHC = window.matchMedia("(prefers-contrast: more)");
   } catch {}
 
+  var paletteFrame;
+  function switchPalette() {
+    root.setAttribute("data-palette-switch", "");
+    window.cancelAnimationFrame(paletteFrame);
+    // Keep transitions off through the first paint, even after rapid key repeats.
+    paletteFrame = window.requestAnimationFrame(function () {
+      paletteFrame = window.requestAnimationFrame(function () {
+        root.removeAttribute("data-palette-switch");
+      });
+    });
+  }
+
   function applyTheme(t) {
+    switchPalette();
     root.dataset.theme = t;
     store(THEME_KEY, t);
     // keep legacy label spans (if any survive) in sync
@@ -65,6 +78,7 @@
     });
   }
   function applyContrast(c) {
+    switchPalette();
     if (c === "more") root.dataset.hc = "more";
     else root.removeAttribute("data-hc");
     store(CONTRAST_KEY, c);
@@ -220,7 +234,12 @@
       if (highBtn) highBtn.setAttribute("data-os-resolved", isAuto && osOn ? "true" : "false");
     }
     reflectOS();
-    if (osHC && osHC.addEventListener) osHC.addEventListener("change", reflectOS);
+    if (osHC && osHC.addEventListener) {
+      osHC.addEventListener("change", function () {
+        switchPalette();
+        reflectOS();
+      });
+    }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);

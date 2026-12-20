@@ -163,6 +163,7 @@ section {
   display: grid;
   place-items: center;
   padding: 24px;
+  grid-template-columns: minmax(0, 1fr);
 }
 .keyline {
   display: block;
@@ -174,7 +175,7 @@ section {
 /* ── construction / template steps ── */
 .steps {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: 18px;
   margin-top: 6px;
 }
@@ -363,7 +364,7 @@ section {
   color: var(--accent-text);
 }
 .dd-dont .dd-tag {
-  color: var(--danger);
+  color: var(--fg-muted);
 }
 .dd-row {
   display: flex;
@@ -441,4 +442,8 @@ section {
   .ctl-table > div {
     border-bottom: 1px solid var(--line-soft);
   }
+}
+.diagram > svg {
+  max-inline-size: 100%;
+  block-size: auto;
 }
