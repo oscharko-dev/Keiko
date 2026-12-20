@@ -71,6 +71,11 @@ function roleError(
   fallback: SettingsMessageKey = "settings.models.roleSaveFailed",
 ): SettingsMessageKey {
   if (error instanceof ApiError) {
+    if (
+      error.code === "EMBEDDING_CONNECTION_UNAVAILABLE" ||
+      error.code === "RERANKER_CONNECTION_UNAVAILABLE"
+    )
+      return "settings.models.roleConnectionRequired";
     if (error.code === "GATEWAY_CONFIG_STALE") return "settings.models.roleRestartRequired";
     if (error.code === "RETRIEVAL_SELECTION_STALE") return "settings.models.roleChangeStale";
     if (error.code === "MIGRATION_RUNNING") return "settings.models.roleMigrationRunning";
@@ -129,8 +134,10 @@ function RoleDialog({
   const titleId = useId();
   const bodyId = useId();
   const ref = useRoleDialogFocus(pending, onCancel, openerRef);
-  const stale =
-    error === "settings.models.roleRestartRequired" || error === "settings.models.roleChangeStale";
+  const cannotConfirm =
+    error === "settings.models.roleConnectionRequired" ||
+    error === "settings.models.roleRestartRequired" ||
+    error === "settings.models.roleChangeStale";
   return (
     <div className={dialogStyles.confirmBackdrop}>
       <div
@@ -153,7 +160,7 @@ function RoleDialog({
           <Button disabled={pending} onClick={onCancel}>
             {t("settings.models.roleCancel")}
           </Button>
-          <Button variant="primary" disabled={pending || stale} onClick={onConfirm}>
+          <Button variant="primary" disabled={pending || cannotConfirm} onClick={onConfirm}>
             {pending ? t("settings.models.roleCheckPending") : action}
           </Button>
         </div>
@@ -344,7 +351,10 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
     chosen,
     pending,
     error,
-    choose: setChosen,
+    choose(value): void {
+      setChosen(value);
+      if (error === "settings.models.roleConnectionRequired") setError(null);
+    },
     open,
     cancel: () => setOptions(null),
     confirm,

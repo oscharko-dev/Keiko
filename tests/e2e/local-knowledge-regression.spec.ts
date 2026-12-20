@@ -2477,6 +2477,53 @@ async function chooseReranker(
   expect((await roles(request)).rerankerModelId).toBe(HEALTHY_RANKER);
 }
 
+async function verifyTemporaryConnection(page: Page, settings: Locator): Promise<void> {
+  const pattern = `**${GATEWAY_RETRIEVAL_SETTINGS_PATH}`;
+  await page.route(pattern, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    const body: unknown = request.postDataJSON();
+    if (typeof body !== "object" || body === null || !("action" in body)) return route.fallback();
+    const { action } = body;
+    if (action !== "preview-embedding" && action !== "set-reranker") return route.fallback();
+    const code =
+      action === "preview-embedding"
+        ? "EMBEDDING_CONNECTION_UNAVAILABLE"
+        : "RERANKER_CONNECTION_UNAVAILABLE";
+    await route.fulfill({
+      status: 409,
+      json: { error: { code, message: "Temporary connection" } },
+    });
+  });
+  try {
+    const search = settings.getByRole("combobox", { name: "Search model" });
+    const selected = await search.inputValue();
+    await search.selectOption(REPLACEMENT);
+    await expect(
+      settings.getByRole("status").filter({ hasText: /Choose “Edit connection” to save/iu }),
+    ).toBeVisible();
+    await expect(search).toHaveValue(selected);
+    await settings.getByRole("button", { name: "Choose reranker" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+    const ranker = dialog.getByRole("combobox", { name: "Reranker" });
+    const save = dialog.getByRole("button", { name: "Save reranker" });
+    await ranker.selectOption(HEALTHY_RANKER);
+    await save.click();
+    const hint = dialog
+      .getByRole("status")
+      .filter({ hasText: /Choose “Edit connection” to save/iu });
+    await expect(hint).toBeVisible();
+    await expect(save).toBeDisabled();
+    await ranker.selectOption({ label: "Off" });
+    await expect(hint).toBeHidden();
+    await expect(save).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  } finally {
+    await page.unroute(pattern);
+  }
+}
+
 async function verifyChangedModelFile(page: Page, settings: Locator): Promise<void> {
   const path = join(STATE_DIR, "keiko.local-knowledge.e2e.config.json");
   const original = readFileSync(path);
@@ -2617,6 +2664,7 @@ test("Models confirms the search choice and opens the real Pods migration @retri
     await openRetrievalSettings(page, "en", "light", "overview");
     const settings = page.getByRole("region", { name: /^Settings/u });
     await cancelGatewaySetupSearchChange(page, settings);
+    await verifyTemporaryConnection(page, settings);
     await verifyChangedModelFile(page, settings);
     await chooseReranker(page, settings, request);
     await confirmSearchModel(page, settings, request, previous);

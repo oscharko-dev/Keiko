@@ -1922,6 +1922,56 @@ describe("SettingsPanel model roles and calm states", () => {
     return screen.findByRole("dialog", { name: "Change the search model?" });
   }
 
+  it("explains a temporary connection before opening a search confirmation", async () => {
+    primeFetches([chatCapability("test-chat-1")]);
+    readRoles.mockResolvedValue(SET_ROLES);
+    previewEmbedding.mockRejectedValue(
+      new ApiError("EMBEDDING_CONNECTION_UNAVAILABLE", "fixture", 409),
+    );
+    render(<SettingsPanel />);
+    const select = await screen.findByRole("combobox", { name: "Search model" });
+    fireEvent.change(select, { target: { value: "test-embed-2" } });
+    expect(await screen.findByText(/Edit connection.*save/i)).toBeVisible();
+    expect(select).toHaveValue("test-embed-1");
+    expect(select).toBeEnabled();
+    expect(confirmEmbedding).not.toHaveBeenCalled();
+  });
+
+  it("keeps Off reachable after a temporary connection prevents saving a reranker", async () => {
+    await loadLocaleMessages("de");
+    window.localStorage.setItem("keiko.locale", "de");
+    primeFetches([chatCapability("test-chat-1")]);
+    readRoles.mockResolvedValue(SET_ROLES);
+    listRerankers.mockResolvedValue(["test-rerank-2"]);
+    saveReranker.mockRejectedValueOnce(
+      new ApiError("RERANKER_CONNECTION_UNAVAILABLE", "fixture", 409),
+    );
+    render(
+      <I18nProvider>
+        <SettingsPanel />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Reranker auswählen" }));
+    const dialog = await screen.findByRole("dialog", { name: "Reranker auswählen" });
+    const select = within(dialog).getByRole("combobox", { name: "Reranker" });
+    const save = within(dialog).getByRole("button", { name: "Reranker speichern" });
+    fireEvent.change(select, { target: { value: "test-rerank-2" } });
+    fireEvent.click(save);
+    const message = await within(dialog).findByText(/Verbindung bearbeiten.*speichern/);
+    expect(message).toBeVisible();
+    expect(save).toBeDisabled();
+    expect(select).toBeEnabled();
+    const saved = { ...SET_ROLES, rerankerModelId: null };
+    saveReranker.mockResolvedValue(saved);
+    readRoles.mockResolvedValue(saved);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(message).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(saveReranker).toHaveBeenLastCalledWith(null);
+  });
+
   it("explains how to apply a saved gateway change before previewing", async () => {
     primeFetches([chatCapability("test-chat-1")]);
     readRoles.mockResolvedValue(SET_ROLES);
