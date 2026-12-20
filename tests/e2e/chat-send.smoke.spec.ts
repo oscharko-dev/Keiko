@@ -52,7 +52,7 @@ interface ChatResponse {
 }
 
 function createProjectFixture(): string {
-  const root = mkdtempSync(join(tmpdir(), "keiko-e2e-chatsend-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-chatsend-")));
   tempProjects.push(root);
   mkdirSync(join(root, "docs"), { recursive: true });
   writeFileSync(join(root, "README.md"), "# Keiko chat-send smoke fixture\n", "utf8");
@@ -111,9 +111,19 @@ async function seedChatWindow(page: Page, chat: ChatResponse["chat"]): Promise<v
   );
 }
 
-test.afterEach(() => {
+// This server outlives the browser context. Retire the registered project before removing
+// its directory so the next New Chat cannot open a missing workspace.
+test.afterEach(async ({ request }): Promise<void> => {
   for (const root of tempProjects.splice(0)) {
-    rmSync(root, { recursive: true, force: true });
+    try {
+      const removed = await request.delete("/api/projects", {
+        params: { path: root },
+        headers: { ...MUTATION_HEADERS, "Content-Type": "application/json" },
+      });
+      expect(removed.status(), await removed.text()).toBe(204);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 
@@ -121,7 +131,7 @@ async function connectedReadMetadataChat(request: APIRequestContext): Promise<{
   readonly chat: ChatResponse["chat"];
   readonly projectPath: string;
 }> {
-  const projectPath = realpathSync(createProjectFixture());
+  const projectPath = createProjectFixture();
   mkdirSync(join(projectPath, "src"));
   writeFileSync(
     join(projectPath, "src/read.ts"),
