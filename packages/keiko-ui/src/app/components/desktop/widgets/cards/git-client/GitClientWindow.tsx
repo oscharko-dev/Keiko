@@ -89,6 +89,7 @@ import { ConnectToChatDialog } from "./ConnectToChatDialog";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
 import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
+import { InitializeRepositoryAction } from "./InitializeRepositoryAction";
 import { CommitComposer, useCommitDraftController } from "./CommitComposer";
 import { DiffPane } from "./DiffPane";
 import { DETACHED_HEAD_START, NewBranchDialog } from "./NewBranchDialog";
@@ -2694,6 +2695,13 @@ export function GitClientWindow({
                 statusLoading={statusRead.loading}
                 statusError={statusRead.error}
                 onRetryStatus={statusRead.retry}
+                initializeAction={
+                  <InitializeRepositoryAction
+                    key={selectedPath}
+                    client={client}
+                    projectId={selectedPath}
+                  />
+                }
                 selectedChangePath={selectedChangePath}
                 onSelectChange={selectChange}
                 onStageFile={stageFile}
