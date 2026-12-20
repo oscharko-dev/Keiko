@@ -17,6 +17,8 @@ import {
   fetchChatMessages,
   sendDesktopChatStream,
 } from "@/lib/api";
+import { resetBrowserStreamCapacityForTests } from "@/lib/browser-stream-capacity";
+import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "@/lib/chat-session-error";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { prepareCanonicalVoiceHasher } from "./canonical-voice-hasher";
@@ -130,6 +132,11 @@ afterEach(() => {
   clearCanonicalVoicePageOutboxForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.doUnmock("@/lib/desktop-chat-stream");
+  vi.doUnmock("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire");
+  vi.mocked(sendDesktopChatStream).mockReset();
+  resetBrowserStreamCapacityForTests();
+  vi.unstubAllGlobals();
   vi.doUnmock("./documentContext");
   vi.doUnmock("./chat-attachment-upload");
   vi.doUnmock("@/lib/chat-tool-consent");
@@ -226,12 +233,17 @@ it("settles an uncertain question on reconnect without waiting for the missing m
   await waitFor(() => expect(result.current.loading).toBe(false));
   const clientTurnId = "synthetic-turn";
   const canonicalTurnRef = await canonicalTurnReferenceForClient(chat.id, clientTurnId);
-  vi.mocked(sendDesktopChatStream).mockRejectedValueOnce(new TypeError("disconnected"));
+  const post = await useRealStreamTransport();
   vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
   act(() => result.current.setDraft("Synthetic question"));
   await act(async () => {
     await result.current.sendMessage({ clientTurnId, correlationId: "synthetic-reconnect" });
   });
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    "/api/desktop/chat/stream",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(result.current.draft).toBe("");
   expect(result.current.messages.some(({ content }) => content === "Synthetic question")).toBe(
     true,
   );
@@ -415,25 +427,44 @@ function pendingApproval(canonicalTurnRef: string): ChatMessage {
   };
 }
 
-function hold<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+async function useRealStreamTransport(): Promise<ReturnType<typeof vi.fn>> {
+  const api = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  vi.mocked(sendDesktopChatStream).mockImplementationOnce(api.sendDesktopChatStream);
+  const post = vi.fn().mockRejectedValue(new TypeError("SYNTHETIC_404"));
+  vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+  vi.stubGlobal("fetch", post);
+  return post;
+}
+
+function hold<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+} {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((accept, decline) => {
     resolve = accept;
+    reject = decline;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function unavailableChunk(): never {
   throw new TypeError("SYNTHETIC_404");
 }
 
-function expectChunkFailure(moduleLoadFailure: string, correlationId?: string): void {
+function expectChunkFailure(
+  moduleLoadFailure: string,
+  correlationId?: string,
+  errorClass = "Error",
+): void {
   expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
     kind: "other",
     moduleLoadFailure,
     correlationId: correlationId ?? expect.any(String),
     errorKind: "unavailable",
-    errorEvidence: expect.objectContaining({ errorClass: "Error" }),
+    errorEvidence: expect.objectContaining({ errorClass }),
   });
   expect(JSON.stringify(vi.mocked(reportClientDiagnostic).mock.calls)).not.toMatch(
     /SYNTHETIC_404|entry\.txt|synthetic-image|Review my file|Read my file/u,
@@ -498,6 +529,11 @@ it("keeps a spoken final with its exact document queued for retry when the reade
   expect(result.current.lastSentDocuments).toEqual([]);
   expectNoSend();
   expectChunkFailure("chat-document-context", "voice-doc");
+  vi.doUnmock("@/lib/desktop-chat-stream");
+  vi.doUnmock("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire");
+  vi.mocked(sendDesktopChatStream).mockReset();
+  resetBrowserStreamCapacityForTests();
+  vi.unstubAllGlobals();
   vi.doUnmock("./documentContext");
   vi.mocked(sendDesktopChat).mockResolvedValueOnce({
     chat,
@@ -634,14 +670,19 @@ it("keeps live consent reachable during a buffered request if the advisory statu
   expectChunkFailure("chat-buffered-model-status", "advisory-status");
 });
 
-it("finishes document extraction even if the UI chunk deadline passes", async () => {
-  const { result } = await prepareDocument();
+function captureModuleDeadlines(): AbortController[] {
   const deadlines: AbortController[] = [];
   vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
     const deadline = new AbortController();
     deadlines.push(deadline);
     return deadline.signal;
   });
+  return deadlines;
+}
+
+it("finishes document extraction even if the UI chunk deadline passes", async () => {
+  const { result } = await prepareDocument();
+  const deadlines = captureModuleDeadlines();
   const reader = await vi.importActual<typeof import("./documentContext")>("./documentContext");
   const release = hold<void>();
   const extract = vi.fn(async (...args: Parameters<typeof reader.extractDocumentContext>) => {
@@ -718,4 +759,49 @@ it("never marks the retry's files as sent when an earlier canonical answer is re
   expect(result.current.pendingAttachments).toEqual(staged);
   expect(result.current.lastSentDocuments).toEqual([]);
   expectChunkFailure("chat-tool-consent", "synthetic-replay");
+});
+
+it.each([
+  ["desktop-chat-stream", "stop"],
+  ["desktop-chat-stream-wire", "stop"],
+  ["desktop-chat-stream", "reject"],
+  ["desktop-chat-stream-wire", "reject"],
+  ["desktop-chat-stream", "deadline"],
+  ["desktop-chat-stream-wire", "deadline"],
+] as const)("returns a local draft when %s cannot load (%s)", async (chunk, phase) => {
+  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const post = await useRealStreamTransport();
+  const deadlines = captureModuleDeadlines();
+  const gate = hold<unknown>();
+  const load = vi.fn(() => gate.promise);
+  if (chunk === "desktop-chat-stream") vi.doMock("@/lib/desktop-chat-stream", load);
+  else vi.doMock("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire", load);
+  act(() => result.current.setDraft("Review my file"));
+  const correlationId = chunk + "-" + phase;
+  let sending!: Promise<SendMessageOutcome>;
+  act(() => {
+    sending = result.current.sendMessage({ reportOutcome: true, correlationId });
+  });
+  await waitFor(() => expect(load).toHaveBeenCalledOnce());
+  const status = phase === "stop" ? "cancelled" : "failed";
+  await act(async () => {
+    if (phase === "stop") result.current.cancelSend();
+    if (phase === "deadline") for (const deadline of deadlines) deadline.abort();
+    if (phase === "reject") gate.reject(new TypeError("SYNTHETIC_404"));
+    expect(await sending).toEqual(phase === "stop" ? { status, userPersisted: false } : { status });
+    // The local outcome is final even if the browser reports a failure later.
+    if (phase !== "reject") gate.reject(new TypeError("SYNTHETIC_404"));
+  });
+  expect(post).not.toHaveBeenCalled();
+  expect(cancelDesktopChatTurn).not.toHaveBeenCalled();
+  expect(sendDesktopChat).not.toHaveBeenCalled();
+  expect(result.current.sendStatus).toBe(status);
+  expect(result.current.draft).toBe("Review my file");
+  expect(result.current.messages).toEqual([]);
+  if (phase === "stop") expect(result.current.error).toBeUndefined();
+  else {
+    expect(result.current.error).toBeDefined();
+    expectChunkFailure(chunk, correlationId, phase === "deadline" ? "AbortError" : "Error");
+  }
 });

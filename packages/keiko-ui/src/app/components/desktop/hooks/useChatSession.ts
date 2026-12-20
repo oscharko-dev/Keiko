@@ -3820,6 +3820,39 @@ function restoredToolTurnStatus(message: ChatMessage): SendStatus {
 }
 type ChatToolEvents = typeof import("@/lib/chat-tool-events");
 
+// The transport and its validator load on first use. Prime the same modules before opening
+// the turn's lease so Stop can settle locally even if an import never answers. An error
+// from the actual request still needs canonical reconciliation.
+async function prepareStream(
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<ChatToolEvents | undefined> {
+  const [tools, stream, wire] = await Promise.all([
+    loadChatModule(
+      "chat-tool-events",
+      "Chat tool events could not be loaded.",
+      import("@/lib/chat-tool-events"),
+      correlationId,
+      signal,
+    ),
+    loadChatModule(
+      "desktop-chat-stream",
+      "Chat stream could not be loaded.",
+      import("@/lib/desktop-chat-stream"),
+      correlationId,
+      signal,
+    ),
+    loadChatModule(
+      "desktop-chat-stream-wire",
+      "Chat stream validator could not be loaded.",
+      import("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire"),
+      correlationId,
+      signal,
+    ),
+  ]);
+  return stream === undefined || wire === undefined ? undefined : tools;
+}
+
 function applyStreamToolEvent(
   previous: SessionState,
   messageId: string,
@@ -5158,13 +5191,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           kind: "other",
           correlationId: request.correlationId ?? newClientCorrelationId(),
         };
-        loadChatModule(
-          "chat-tool-events",
-          "Chat tool events could not be loaded.",
-          import("@/lib/chat-tool-events"),
-          context.correlationId,
-          signal,
-        )
+        prepareStream(signal, context.correlationId)
           .then((tools) => {
             if (isSupersededOrAborted(chat.id, signal)) {
               removeTempMessage(tempAssistantId);
@@ -5185,6 +5212,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               resolve,
               context,
               tools,
+            );
+            sendCanonicalIdentityRef.current = leasedTurnIdentity(
+              chat.id,
+              clientTurnId,
+              request.retainPendingApproval,
             );
             return sendDesktopChatStream(requestBody, signal, handlers, context.correlationId);
           })
@@ -5324,11 +5356,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return sendUngroundedBuffered(request);
       }
       updateOwnedSendStatus(signal, "contacting");
-      sendCanonicalIdentityRef.current = leasedTurnIdentity(
-        request.chat.id,
-        request.clientTurnId,
-        request.retainPendingApproval,
-      );
       try {
         return await streamUngrounded(request);
       } catch (error_) {
