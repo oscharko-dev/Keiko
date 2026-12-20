@@ -18,7 +18,8 @@
   color: var(--feedback-danger);
 }
 
-.scope :global(.grounded-evidence-summary-badge)[data-activity-state="skipped"] {
+.scope :global(.grounded-evidence-summary-badge)[data-activity-state="skipped"],
+.scope :global(.grounded-evidence-summary-badge)[data-activity-state="reindex-required"] {
   border-color: var(--border-subtle);
   color: var(--text-secondary);
 }
@@ -93,4 +94,18 @@
 .cmpOriginalDetails > summary:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.cmpReindexNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cmpReindexNotice > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }

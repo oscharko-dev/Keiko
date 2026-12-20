@@ -1403,8 +1403,7 @@ function buildHybridRetrievalActivity(
   skipped: readonly SkippedConnector[],
   knowledgeCitations: readonly LocalKnowledgeEvidenceCitation[],
   reranker: GroundedRerankerDiagnostics,
-  diagnostics: UiHandlerDeps["diagnostics"],
-  correlationId: string | undefined,
+  ctx: HybridGroundedAskCtx,
 ): HybridGroundedAnswer["retrievalActivity"] {
   return tryBuildKnowledgePodRetrievalActivity({
     store,
@@ -1417,8 +1416,9 @@ function buildHybridRetrievalActivity(
       ),
     })),
     skipped: selectedConnectorSkips(skipped),
-    diagnostics,
-    correlationId,
+    diagnostics: ctx.deps.diagnostics,
+    correlationId: ctx.correlationId,
+    redactLabel: (value) => redactString(currentContentRedactor(ctx.deps), value),
   });
 }
 
@@ -2165,8 +2165,7 @@ function projectHybridAnswer(
     sources.skipped,
     knowledgeCitations,
     reranker,
-    ctx.deps.diagnostics,
-    ctx.correlationId,
+    ctx,
   );
   return {
     cited,

@@ -275,7 +275,10 @@ The owner decided that every Knowledge Pod question is answered with ONE central
 (#4821). Cross-space dense-lane fusion therefore no longer combines pods indexed with different
 models: when the caller names the central model (`centralEmbeddingModel`, which every server
 Knowledge Pod retrieval path passes), a pod of any other model is refused as a whole, keyword lane
-included, and reported `identity-incompatible`. Lane-local fusion remains for the one admitted
+included, and reported `identity-incompatible`. The retrieval activity names refused pods via
+evidence-safe labels and provides the route to re-indexing in the Knowledge Pods overview. The guard
+records `search.central-embedding-refused` once per refused pod in reach of the query, with its digest,
+a closed reason and the total refusal count. Lane-local fusion remains for the one admitted
 embedding space. Callers that name no central model (offline evaluation) keep the earlier
 per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
 model (#4821)").

@@ -1751,6 +1751,7 @@ function citationsAndActivityForAnswer(
     ],
     diagnostics: activityLog.diagnostics,
     correlationId: activityLog.correlationId,
+    redactLabel,
   });
   return { citations, retrievalActivity };
 }
@@ -1854,6 +1855,7 @@ function buildStateFailureAnswer(input: {
     skipped: [{ selected, reason: stateFailure.reason }],
     diagnostics: input.diagnostics,
     correlationId: input.correlationId,
+    redactLabel: input.redactLabel,
   });
   return {
     ...answer,
@@ -2025,6 +2027,7 @@ const UNAVAILABLE_ACTIVITY_REASONS = new Set<KnowledgePodRetrievalActivityReason
   "no-scope",
   "no-vectors",
   "incompatible-embedding-identity",
+  "reindex-required",
   "dense-scan-too-large",
   "scope-not-ready",
   "indexing-in-progress",
@@ -2376,52 +2379,79 @@ function cachedActivitySummary(
   return summary;
 }
 
+type PodActivityOutcome = Pick<
+  KnowledgePodRetrievalActivityPod,
+  "state" | "modes" | "reasonCodes"
+> & {
+  readonly referenceCount: number;
+  readonly citationCount: number;
+};
+
+function projectedPodDisplayName(name: string, redactLabel: LabelRedactor | undefined): string {
+  return activityDisplayName(redactLabel?.(name) ?? name);
+}
+
 function activityPod(
   store: KnowledgeStore,
   cache: ActivitySummaryCache,
   capsule: KnowledgeCapsule,
-  state: KnowledgePodRetrievalActivityState,
-  modes: readonly KnowledgePodRetrievalActivityMode[],
-  reasonCodes: readonly KnowledgePodRetrievalActivityReasonCode[],
-  counts: { readonly referenceCount: number; readonly citationCount: number },
+  outcome: PodActivityOutcome,
+  redactLabel: LabelRedactor | undefined,
 ): KnowledgePodRetrievalActivityPod {
   const summary = cachedActivitySummary(store, cache, capsule);
   return {
     podId: activityPodId(summary.id),
     podKind: "pod",
-    displayName: activityDisplayName(summary.displayName),
-    state,
-    modes,
-    reasonCodes,
+    displayName: projectedPodDisplayName(summary.displayName, redactLabel),
+    state: outcome.state,
+    modes: outcome.modes,
+    reasonCodes: outcome.reasonCodes,
     sourceIds: activitySourceIds(summary.sourceIds),
     counts: {
       sourceCount: summary.sourceCount,
       documentCount: summary.documentCount,
       chunkCount: summary.chunkCount,
       vectorCount: summary.vectorCount,
-      referenceCount: counts.referenceCount,
-      citationCount: counts.citationCount,
+      referenceCount: outcome.referenceCount,
+      citationCount: outcome.citationCount,
     },
   };
 }
+
+const REINDEX_REQUIRED_OUTCOME: PodActivityOutcome = {
+  state: "unavailable",
+  modes: ["local-only"],
+  reasonCodes: ["reindex-required"],
+  referenceCount: 0,
+  citationCount: 0,
+};
 
 function podsForSource(
   store: KnowledgeStore,
   cache: ActivitySummaryCache,
   source: KnowledgePodRetrievalActivitySourceInput,
+  redactLabel: LabelRedactor | undefined,
 ): readonly KnowledgePodRetrievalActivityPod[] {
   const refCounts = countReferencesByCapsule(source.result.references);
+  const refused = new Set(source.result.retrievalDiagnostics?.refusedCentralEmbeddingCapsuleIds);
   return source.selected.capsules.map((capsule) => {
+    if (refused.has(capsule.id)) {
+      return activityPod(store, cache, capsule, REINDEX_REQUIRED_OUTCOME, redactLabel);
+    }
     const referenceCount = refCounts.get(String(capsule.id)) ?? 0;
     const citationCount = source.result.citationCounts.get(String(capsule.id)) ?? 0;
     return activityPod(
       store,
       cache,
       capsule,
-      stateForPod(source.result, referenceCount, capsule.id),
-      activityModes(source.result),
-      reasonCodesForPod(source.result, referenceCount, capsule.id),
-      { referenceCount, citationCount },
+      {
+        state: stateForPod(source.result, referenceCount, capsule.id),
+        modes: activityModes(source.result),
+        reasonCodes: reasonCodesForPod(source.result, referenceCount, capsule.id),
+        referenceCount,
+        citationCount,
+      },
+      redactLabel,
     );
   });
 }
@@ -2430,15 +2460,25 @@ function podsForSkipped(
   store: KnowledgeStore,
   cache: ActivitySummaryCache,
   source: KnowledgePodRetrievalActivitySkippedInput,
+  redactLabel: LabelRedactor | undefined,
 ): readonly KnowledgePodRetrievalActivityPod[] {
   return source.selected.capsules.map((capsule) => {
     const reason = skippedReasonForCapsule(source.selected, capsule, source.reason);
     const modes: readonly KnowledgePodRetrievalActivityMode[] =
       reason === "policy-denied" ? ["local-only", "sealed"] : ["local-only"];
-    return activityPod(store, cache, capsule, stateForReason(reason), modes, [reason], {
-      referenceCount: 0,
-      citationCount: 0,
-    });
+    return activityPod(
+      store,
+      cache,
+      capsule,
+      {
+        state: stateForReason(reason),
+        modes,
+        reasonCodes: [reason],
+        referenceCount: 0,
+        citationCount: 0,
+      },
+      redactLabel,
+    );
   });
 }
 
@@ -2630,11 +2670,16 @@ export function buildKnowledgePodRetrievalActivity(input: {
   readonly store: KnowledgeStore;
   readonly sources: readonly KnowledgePodRetrievalActivitySourceInput[];
   readonly skipped?: readonly KnowledgePodRetrievalActivitySkippedInput[] | undefined;
+  readonly redactLabel?: LabelRedactor | undefined;
 }): KnowledgePodRetrievalActivity {
   const summaryCache: ActivitySummaryCache = new Map();
   const rawPods = [
-    ...input.sources.flatMap((source) => podsForSource(input.store, summaryCache, source)),
-    ...(input.skipped ?? []).flatMap((source) => podsForSkipped(input.store, summaryCache, source)),
+    ...input.sources.flatMap((source) =>
+      podsForSource(input.store, summaryCache, source, input.redactLabel),
+    ),
+    ...(input.skipped ?? []).flatMap((source) =>
+      podsForSkipped(input.store, summaryCache, source, input.redactLabel),
+    ),
   ];
   const pods = mergeDuplicatePods(rawPods);
   const boundedPods = boundedActivityPods(pods);
@@ -2675,6 +2720,7 @@ export function tryBuildKnowledgePodRetrievalActivity(input: {
   readonly store: KnowledgeStore;
   readonly sources: readonly KnowledgePodRetrievalActivitySourceInput[];
   readonly skipped?: readonly KnowledgePodRetrievalActivitySkippedInput[] | undefined;
+  readonly redactLabel?: LabelRedactor | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly correlationId?: string | undefined;
 }): KnowledgePodRetrievalActivity | undefined {
@@ -2745,7 +2791,35 @@ function attachGroundedAnswerWithPreviewCitations(
 // "the documents do not say" included) and then the canonical assessment block. The generic notice
 // would only repeat what the answer already says; without retrieved evidence the block stands
 // alone. The source-backed part stays held to every citation rule; the UI labels the block.
-function scopedAssistantContent(result: ScopedGroundedResult, input: AskInput): string {
+function namedReindexRefusal(
+  result: ScopedGroundedResult,
+  selected: SelectedLocalKnowledgeScope,
+  question: string,
+  redactLabel: LabelRedactor,
+): string | undefined {
+  const refused = new Set(result.retrievalDiagnostics?.refusedCentralEmbeddingCapsuleIds);
+  const names = selected.capsules
+    .filter((capsule) => refused.has(capsule.id))
+    .map((capsule) => projectedPodDisplayName(capsule.displayName, redactLabel));
+  if (names.length === 0) return undefined;
+  const german = shouldUseGermanForSystemAnswer(question);
+  const labels = new Intl.ListFormat(german ? "de" : "en").format(names);
+  if (names.length === 1) {
+    return german
+      ? `${labels} muss mit dem aktuellen Suchmodell neu eingelesen werden, bevor der Pod antworten kann.`
+      : `${labels} needs to be processed again with the current search model before it can answer.`;
+  }
+  return german
+    ? `${labels} müssen mit dem aktuellen Suchmodell neu eingelesen werden, bevor die Pods antworten können.`
+    : `${labels} need to be processed again with the current search model before they can answer.`;
+}
+
+function scopedAssistantContent(
+  result: ScopedGroundedResult,
+  input: AskInput,
+  selected: SelectedLocalKnowledgeScope,
+  deps: UiHandlerDeps,
+): string {
   if (result.ownAssessment !== undefined) {
     return composeOwnAssessment(
       result.noEvidence ? "" : result.answer.trim(),
@@ -2753,9 +2827,14 @@ function scopedAssistantContent(result: ScopedGroundedResult, input: AskInput): 
     );
   }
   const noEvidenceReason = enforcedNoEvidenceReason(result);
-  return noEvidenceReason === undefined
-    ? result.answer.trim()
-    : localKnowledgeNoEvidenceAnswer(noEvidenceReason, input.content);
+  if (noEvidenceReason === undefined) return result.answer.trim();
+  if (noEvidenceReason === "incompatible-embedding-identity") {
+    const message = namedReindexRefusal(result, selected, input.content, (value) =>
+      redactText(deps, value),
+    );
+    if (message !== undefined) return message;
+  }
+  return localKnowledgeNoEvidenceAnswer(noEvidenceReason, input.content);
 }
 
 function persistRedactedGroundedExchange(
@@ -3075,7 +3154,7 @@ async function persistScopedGroundedAnswer(
   emitRetrievalAudit(auditSink, selected, result, occurredAt);
   if (result.references.length > 0)
     emitAnswerContextAudit(auditSink, env.store, result, occurredAt);
-  const assistantContent = scopedAssistantContent(result, input);
+  const assistantContent = scopedAssistantContent(result, input, selected, deps);
   logScopedAnswerEvidence(result, deps, context.correlationId);
   const persisted = persistRedactedGroundedExchange(deps, chat, input, assistantContent);
   const sourceLookup = buildSelectedScopeSourceLookup(env.store, selected);

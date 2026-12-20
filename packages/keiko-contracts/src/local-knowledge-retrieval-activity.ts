@@ -47,6 +47,7 @@ export const KNOWLEDGE_POD_RETRIEVAL_ACTIVITY_REASON_CODES = [
   "no-scope",
   "no-vectors",
   "incompatible-embedding-identity",
+  "reindex-required",
   "dense-scan-too-large",
   "below-min-score",
   "answer-grounding-rejected",

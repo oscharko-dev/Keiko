@@ -3997,6 +3997,105 @@ async function askFailClosedChat(
   return result.body as LocalKnowledgeAnswer;
 }
 
+async function seedCentralGuardChat(
+  displayName: string,
+  scopeKind: "capsule" | "capsule-set",
+): Promise<FailClosedChat> {
+  const store = openKnowledgeStore({
+    dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+  });
+  try {
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "foreign-model-pod",
+      sourceId: "foreign-model-source",
+      displayName,
+      text: "Alpha beta withheld foreign evidence",
+      identity: {
+        provider: "openai",
+        modelId: "retired-embedding",
+        vectorDimensions: 8,
+        vectorMetric: "cosine",
+      },
+    });
+    updateCapsuleState(store, foreign.capsuleId, "ready");
+    const project = rescueStore.createProject(rescueTmp, "central-guard-project");
+    const chat = rescueStore.createChat(project.path, "Central guard", "chat-model");
+    if (scopeKind === "capsule") {
+      return rescueStore.updateChat(chat.id, {
+        localKnowledgeScope: { kind: "capsule", capsuleId: foreign.capsuleId, connectedAtMs: 1 },
+      });
+    }
+    const current = await seedCapsuleWithVectors(store, {
+      capsuleId: "current-model-pod",
+      sourceId: "current-model-source",
+      displayName: "Current Pod",
+      text: "Alpha beta current evidence",
+    });
+    updateCapsuleState(store, current.capsuleId, "ready");
+    const set = createCapsuleSet(store, {
+      id: "central-guard-set" as CapsuleSetId,
+      displayName: "Two source set",
+      tags: [],
+      capsuleIds: [foreign.capsuleId, current.capsuleId],
+    });
+    return rescueStore.updateChat(chat.id, {
+      localKnowledgeScope: { kind: "capsule-set", capsuleSetId: set.id, connectedAtMs: 1 },
+    });
+  } finally {
+    store.close();
+  }
+}
+
+describe("central embedding mismatch on the grounded ask entry (#4821)", () => {
+  it("names the refused Pod and reports that it needs re-indexing", async () => {
+    const chat = await seedCentralGuardChat("Field Manual", "capsule");
+    const answer = await askFailClosedChat(chat, "Unreached answer", "central-guard-all");
+    expect(answer.noEvidence).toBe(true);
+    expect(answer.citations).toEqual([]);
+    expect(answer.content).toContain("Field Manual");
+    expect(answer.retrievalActivity?.pods[0]).toMatchObject({
+      displayName: "Field Manual",
+      state: "unavailable",
+      modes: ["local-only"],
+      reasonCodes: ["reindex-required"],
+      counts: { referenceCount: 0, citationCount: 0 },
+    });
+  });
+
+  it("does not display an unsafe Pod name in the refusal or activity", async () => {
+    const name = "Field Manual qa-reader@example.test";
+    const chat = await seedCentralGuardChat(name, "capsule");
+    const answer = await askFailClosedChat(chat, "Unreached answer", "central-guard-private");
+    expect(answer.content).toContain("Knowledge Pod");
+    expect(JSON.stringify(answer)).not.toContain("qa-reader@example.test");
+    expect(answer.retrievalActivity?.pods[0]).toMatchObject({
+      displayName: "Knowledge Pod",
+      reasonCodes: ["reindex-required"],
+    });
+  });
+
+  it("reports the refused Pod when a collection answers from its compatible member", async () => {
+    const chat = await seedCentralGuardChat("Field Manual", "capsule-set");
+    const answer = await askFailClosedChat(
+      chat,
+      "Alpha beta current evidence [1].",
+      "central-guard-mixed",
+    );
+    expect(answer.noEvidence).toBe(false);
+    expect(answer.citations.map((citation) => citation.lineage.capsuleId)).toEqual([
+      "current-model-pod",
+    ]);
+    expect(
+      answer.retrievalActivity?.pods.find((pod) => pod.displayName === "Field Manual"),
+    ).toMatchObject({
+      state: "unavailable",
+      modes: ["local-only"],
+      reasonCodes: ["reindex-required"],
+      counts: { referenceCount: 0, citationCount: 0 },
+    });
+  });
+});
+
 async function askWithNumericEntailmentJudge(
   chat: FailClosedChat,
   assistantAnswer: string,

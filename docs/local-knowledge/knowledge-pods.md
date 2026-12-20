@@ -459,8 +459,11 @@ on its own.
 otherwise with the configured one. Retrieval refuses, as a whole, any pod whose index was built with
 another model or through another endpoint: neither its dense lane nor its keyword lane contributes,
 no question vector is requested for it, its embedding lane reports `identity-incompatible`, and a
-question to such pods alone answers with the `incompatible-embedding-identity` re-index state. Two
-embedding spaces are never combined in one answer. Pod health names the cause:
+question to such pods alone answers with the `incompatible-embedding-identity` re-index state.
+Chat names the refused pods with evidence-safe labels, including when another pod can answer. The
+**Open Knowledge Pods** action brings the overview forward so the person can choose and confirm
+processing again. Each refusal records the pod digest, refusal reason and affected count in the
+Activity Log. Two embedding spaces are never combined in one answer. Pod health names the cause:
 `pinned-model-not-central` when the pod's model is configured but is not the active one,
 `gateway-provider-mismatch` when the model id still matches but its endpoint changed,
 `pinned-model-not-configured` when the pod's model is no longer configured at all, and

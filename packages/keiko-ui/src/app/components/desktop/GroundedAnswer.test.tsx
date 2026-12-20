@@ -17,6 +17,7 @@ import {
   type ConnectedContextPack,
 } from "@oscharko-dev/keiko-contracts/connected-context";
 import { GroundedAnswer } from "./GroundedAnswer";
+import { ConnectorWindowsProvider } from "./connector-windows-context";
 import { checkHtmlManualCitation } from "@/lib/local-knowledge-api";
 import {
   resetClientDiagnosticWriter,
@@ -762,6 +763,36 @@ describe("GroundedAnswer", () => {
     expect(screen.getByText(/Modes: local only, hybrid, lexical, vector/)).toBeInTheDocument();
     expect(screen.getByText(/Reasons: searched/)).toBeInTheDocument();
     expect(screen.queryByText(/\/Users\/|raw query|private path/i)).not.toBeInTheDocument();
+  });
+
+  it("names the refused Pod and opens Knowledge Pods without opening the evidence", () => {
+    const managePods = vi.fn();
+    const pod = retrievalActivityPod();
+    const activity = retrievalActivity({
+      pods: [
+        {
+          ...pod,
+          displayName: "Field Manual",
+          state: "unavailable",
+          modes: ["local-only"],
+          reasonCodes: ["reindex-required"],
+        },
+      ],
+    });
+    render(
+      <ConnectorWindowsProvider value={{ managePods, manageServers: vi.fn() }}>
+        <GroundedAnswer
+          answer={{ ...localKnowledgeAnswer(), retrievalActivity: activity }}
+          busy={false}
+        />
+      </ConnectorWindowsProvider>,
+    );
+    const notice = screen.getByRole("note");
+    expect(notice).toHaveTextContent(
+      "Field Manual needs to be processed again with the current search model before it can answer.",
+    );
+    fireEvent.click(within(notice).getByRole("button", { name: "Open Knowledge Pods" }));
+    expect(managePods).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it("omits Knowledge Pod retrieval activity when no activity or pod rows exist", () => {
