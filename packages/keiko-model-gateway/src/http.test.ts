@@ -24,6 +24,7 @@ import {
   isMissingIssuerError,
   isRecoverableTlsTrustError,
   MAX_RESPONSE_BYTES,
+  noProxyMatches,
   OutboundHttpEgressError,
   readJsonCapped,
   readSseStream,
@@ -2792,6 +2793,36 @@ describe("mapProxyError (via OutboundHttpEgressError code assignment)", () => {
 // ---------------------------------------------------------------------------
 // noProxyRuleMatches — rule forms
 // ---------------------------------------------------------------------------
+
+describe("noProxyMatches rule forms (FU-1219-05.3)", () => {
+  const matches = (rules: string[], url: string): boolean => noProxyMatches(new URL(url), rules);
+
+  it("treats *.domain like .domain and never matches an empty domain", () => {
+    expect(matches(["*.example.test"], "https://nexus.example.test/")).toBe(true);
+    expect(matches([".example.test"], "https://nexus.example.test/")).toBe(true);
+    expect(matches(["."], "https://nexus.example.test./")).toBe(false);
+    expect(matches(["*."], "https://nexus.example.test./")).toBe(false);
+  });
+
+  it("reads bracketed IPv6 rules with and without a port", () => {
+    expect(matches(["[::1]"], "https://[::1]/")).toBe(true);
+    expect(matches(["[::1]:443"], "https://[::1]/")).toBe(true);
+    expect(matches(["[::1]:8443"], "https://[::1]/")).toBe(false);
+    expect(matches(["::1"], "https://[::1]/")).toBe(true);
+    expect(matches(["[2001:db8::1]:443"], "https://[2001:db8::1:443]:8443/")).toBe(false);
+    expect(matches(["[2001:db8::1]:443"], "https://[2001:db8::1]/")).toBe(true);
+    expect(matches(["[*]"], "https://nexus.example.test/")).toBe(false);
+  });
+
+  it("keeps a port constraint apart from the domain it qualifies", () => {
+    expect(matches([".example.test:443"], "https://nexus.example.test/")).toBe(true);
+    expect(matches(["*.example.test:443"], "https://nexus.example.test/")).toBe(true);
+    expect(matches([".example.test:443"], "https://nexus.example.test:8443/")).toBe(false);
+    expect(matches(["example.test:443"], "https://nexus.example.test/")).toBe(false);
+    expect(matches(["*:443"], "https://nexus.example.test/")).toBe(false);
+    expect(matches(["*"], "https://nexus.example.test/")).toBe(true);
+  });
+});
 
 describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
   // Uses a real listener and a controlled DNS answer so the request genuinely connects to `host`.
