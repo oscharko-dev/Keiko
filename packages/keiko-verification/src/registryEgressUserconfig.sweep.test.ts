@@ -84,7 +84,7 @@ describe("stale registry user configurations (#4877)", () => {
     if (process.platform !== "win32")
       symlinkSync(join(root, "target"), join(root, ".keiko-npm-Qq11Ww"));
     expect(sweepStaleRegistryEgressUserconfigs(root)).toBe(0);
-    expect(readdirSync(root).length).toBe(process.platform === "win32" ? 4 : 5);
+    expect(readdirSync(root)).toHaveLength(process.platform === "win32" ? 4 : 5);
   });
 
   it("stops the install when a stale folder cannot be removed", () => {
