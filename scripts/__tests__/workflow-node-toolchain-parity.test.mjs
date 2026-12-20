@@ -231,7 +231,8 @@ describe("workflow Node toolchain parity", () => {
     // #4851 retires the three Linux portable release jobs and adds the release-inputs job.
     // The whole-project dev SonarCloud analysis, moved out of CI's coverage-sonar job (#4812,
     // sonar-dev-analysis.yml), adds one.
-    expect(withSetupNode).toHaveLength(58);
+    // The Windows governed-checks lane without a container runtime (#4878) adds one.
+    expect(withSetupNode).toHaveLength(59);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {

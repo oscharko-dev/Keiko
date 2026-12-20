@@ -28,7 +28,7 @@ import {
   darwinProcessTableReader,
   type ProcessTable,
   type ProcessTableReader,
-} from "./darwinProcessTable.js";
+} from "@oscharko-dev/keiko-sandbox";
 import {
   RuntimeDescendantTracker,
   type DescendantTrackerOptions,
@@ -37,7 +37,7 @@ import type {
   SandboxMember,
   SandboxMembership,
   SandboxMemberSelf,
-} from "./darwinSandboxMembership.js";
+} from "@oscharko-dev/keiko-sandbox";
 import {
   createDevLaneRuntimeProcessBackend as createProductionDevLaneRuntimeProcessBackend,
   type DevLaneRuntimeChildProcess,

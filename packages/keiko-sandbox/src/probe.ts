@@ -89,6 +89,9 @@ export function probeBackends(
     podman: isExecutableOnPath("podman", env, platform),
     // The Windows backend is the pinned supervisor, which no PATH lookup can prove (#4496).
     windowsAppContainer: false,
+    // The step's sandbox member is the OS's own Perl, so only that file counts (#4878).
+    seatbeltDescendantOwner:
+      platform === "darwin" && isExecutableOnPath("perl", { PATH: "/usr/bin" }, platform),
   };
 }
 

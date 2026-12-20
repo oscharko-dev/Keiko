@@ -177,6 +177,11 @@ function makeClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {
       project: path === REPO_B.path ? REPO_B : REPO_A,
     })),
     cloneRepository: vi.fn(async () => ({ project: REPO_A })),
+    initializeRepository: vi.fn(async () => ({
+      schemaVersion: "1" as const,
+      status: "succeeded" as const,
+      initialized: true as const,
+    })),
     listBranches: vi.fn(async () => makeBranchList()),
     getSummary: vi.fn(async () => makeSummary()),
     getHistory: vi.fn(async () => makeHistory({ entries: [] })),

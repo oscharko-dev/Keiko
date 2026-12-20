@@ -132,6 +132,7 @@ import {
   type TextToSpeechOutcome,
   type TextToSpeechRequest,
   type TextToSpeechStreamOutcome,
+  type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 export {
   currentGatewayConfig,
@@ -396,6 +397,7 @@ import {
   type RelationshipHandlerDeps,
 } from "./relationship-handlers.js";
 import { createNodeGitWorktreeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { verifierDependencyRegistry } from "./package-source-resolution.js";
 // Deps-level termination-evidence port for every managed-worktree git lane composed here
 // (PR #3354 review, comment 3887021650): a worktree operation that times out or is aborted leaves
 // its verified Windows tree-kill disposition in the activity log.
@@ -2962,9 +2964,19 @@ function buildVerificationRunner(options: {
   readonly diagnostics: ServerDiagnosticSink | undefined;
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   readonly resolveWorkspaceRootAccess: WorkspaceRootAccessResolver;
+  readonly env: EnvSource;
+  readonly runtimeConfig: RuntimeGatewayConfig;
 }): VerificationRunnerManager {
   return createVerificationRunnerManager({
     store: options.store,
+    // #4877: the dependency install reads the registry the person's npm configuration names,
+    // through Keiko's own proxy, decided once per run by the central package-source resolution.
+    dependencyRegistry: () =>
+      verifierDependencyRegistry(
+        options.env,
+        options.runtimeConfig.current()?.egress ??
+          resolveOutboundHttpEgressConfig(undefined, options.env),
+      ),
     evidenceStore: options.evidenceStore,
     diagnostics: options.diagnostics,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(
@@ -3042,6 +3054,9 @@ function buildUpdateSession(options: {
   readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
+  const egress = (): OutboundHttpEgressConfig | undefined =>
+    options.runtimeConfig.current()?.egress ??
+    resolveOutboundHttpEgressConfig(undefined, options.env);
   return createUpdateSessionManager({
     processEnv: options.env,
     ...(options.runtimeFacts === undefined ? {} : { facts: options.runtimeFacts }),
@@ -3052,13 +3067,12 @@ function buildUpdateSession(options: {
     diagnostics: options.diagnostics,
     candidateGate: updateCandidateGate(options.updateRemediation),
     lock: options.updateSessionLock,
+    egress,
     portableStager: createPortableUpdateStager({
       env: options.env,
       localState: options.updateLocalState,
       securityLogSink: processServerLogSink(),
-      egress: () =>
-        options.runtimeConfig.current()?.egress ??
-        resolveOutboundHttpEgressConfig(undefined, options.env),
+      egress,
     }),
     portableActivator: buildPortableUpdateActivator(
       options.env,
@@ -4597,6 +4611,8 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       diagnostics: args.options.diagnostics,
       workspaceScriptTrust,
       resolveWorkspaceRootAccess: args.resolveWorkspaceRootAccess,
+      env: args.options.env,
+      runtimeConfig: args.runtimeConfig,
     }),
     workspaceScriptTrust,
     disposeTrustLspBridge,

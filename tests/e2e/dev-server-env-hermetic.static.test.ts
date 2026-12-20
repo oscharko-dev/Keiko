@@ -12,6 +12,7 @@ import {
   devServerEnv,
   HERMETIC_DEAD_PROXY,
   HERMETIC_OUTBOUND_ENV,
+  PUBLIC_NPM_INSTALL_ENV,
 } from "./support/dev-server-env.js";
 import { modelMockWebServer } from "./support/model-mock-web-server.js";
 
@@ -187,6 +188,17 @@ describe("every Playwright web server's outbound traffic", () => {
       reuseExistingServer: false,
       env: { ...HERMETIC_OUTBOUND_ENV, KEIKO_OS_KEYCHAIN: "off", KEIKO_E2E_MODEL_PORT: "32554" },
     });
+  });
+
+  it("lets a dependency install reach only the public npm registry, never the update check", () => {
+    const installEnv = { ...env, ...PUBLIC_NPM_INSTALL_ENV };
+    expect(resolveOutboundHttpEgressConfig(undefined, installEnv)).toMatchObject({
+      httpProxy: `${HERMETIC_DEAD_PROXY}/`,
+      httpsProxy: `${HERMETIC_DEAD_PROXY}/`,
+      noProxy: ["127.0.0.1", "localhost", "::1", "registry.npmjs.org"],
+    });
+    // The update check reads Keiko's own scope, which names the closed loopback port.
+    expect(installEnv["npm_config_@oscharko-dev:registry"]).toBe(`${HERMETIC_DEAD_PROXY}/`);
   });
 
   it("is hermetic in every config that starts a web server", () => {

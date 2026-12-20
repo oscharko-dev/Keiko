@@ -4,7 +4,13 @@ import { Duplex, Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
 import {
   copyRuntimeGatewayConfinement,
+  createSandboxMembership,
   currentPlatform,
+  darwinProcessIdsReader,
+  darwinProcessTableReader,
+  SANDBOX_MEMBER_FD,
+  sandboxMemberLaunch,
+  type ResourceSamplingSandboxMembership,
   isRuntimeGatewayConfinement,
   LINUX_GATEWAY_DIAGNOSTIC_FD,
   LINUX_GATEWAY_DIAGNOSTIC_FD_ENV,
@@ -30,18 +36,11 @@ import {
   type DescendantSweep,
   type DescendantTrackerOptions,
 } from "./darwinRuntimeDescendants.js";
-import { darwinProcessIdsReader, darwinProcessTableReader } from "./darwinProcessTable.js";
 import {
   DarwinRuntimeResourceMonitor,
   defaultDarwinRuntimeResourceLimits,
   type DarwinRuntimeResourceLimits,
 } from "./darwinRuntimeResourceMonitor.js";
-import {
-  createSandboxMembership,
-  SANDBOX_MEMBER_FD,
-  sandboxMemberLaunch,
-  type ResourceSamplingSandboxMembership,
-} from "./darwinSandboxMembership.js";
 import {
   RUNTIME_CONFINEMENT_FAILED_OPERATION,
   RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION,
@@ -68,7 +67,7 @@ import {
 } from "./runtimeGatewayProcessSandbox.js";
 
 // macOS: the host's process table with kernel identities, read by `/usr/bin/perl` outside every
-// sandbox (darwinProcessTable.ts); this process layer runs it.
+// sandbox (keiko-sandbox darwin-process-table.ts); this process layer runs it.
 const readDarwinProcessTable = darwinProcessTableReader(promisify(execFile));
 const readDarwinProcessIds = darwinProcessIdsReader(promisify(execFile));
 
@@ -100,7 +99,7 @@ export interface DevLaneRuntimeChildProcess {
   /** Retained by this existing process owner solely as OpenCode's native lifetime lease. */
   readonly stdin?: Writable | undefined;
   readonly launcherDiagnostics?: Readable | undefined;
-  /** macOS: the descriptor of the run's sandbox member (darwinSandboxMembership.ts). */
+  /** macOS: the descriptor of the run's sandbox member (keiko-sandbox darwin-sandbox-membership.ts). */
   readonly sandboxMember?: Duplex | undefined;
   /** Synchronous exit fact (Node sets exitCode/signalCode before the async exit event fires). */
   settled(): boolean;

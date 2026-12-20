@@ -45,7 +45,11 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
-import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
+import {
+  logCommandDescendantsSwept,
+  logCommandTermination,
+  processServerLogSink,
+} from "../process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/mutex.js";
 
@@ -256,8 +260,9 @@ function resolveWindowsStepSync(
 
 /**
  * The execution-root backend a verification run gets on this host, and whether it can enforce. A
- * Docker that is installed but not served is no backend; on Windows the supervisor's step backend
- * then takes the run, as on a host without a container runtime (#4496, ADR-0043 D20).
+ * Docker that is installed but not served is no backend: the run then goes to the backend the host
+ * has without it, as on a host without a container runtime (Seatbelt with its descendant owner on
+ * macOS, the supervisor's step backend on Windows; #4496, #4878, ADR-0043 D20 and D22).
  */
 export function planIsolationProbe(
   cwd: string,
@@ -277,9 +282,23 @@ export function planIsolationProbe(
   const backend = decision.attestation.backend;
   if (backend !== "container-docker") return { available: enforced, backend };
   if (enforced && dockerServed()) return { available: true, backend };
-  return availability.windowsAppContainer === true
-    ? planIsolationProbe(cwd, { ...availability, docker: false }, platform, dockerServed)
-    : { available: false, backend };
+  return withoutUnservedDocker(cwd, availability, platform) ?? { available: false, backend };
+}
+
+// The run's backend once an installed Docker proved not served, or undefined when the host has no
+// other enforcing backend: then the run stays refused for the Docker it named, exactly as before.
+function withoutUnservedDocker(
+  cwd: string,
+  availability: BackendAvailability,
+  platform: NodeJS.Platform,
+): NetworkIsolationProbe | undefined {
+  const fallback = planIsolationProbe(
+    cwd,
+    { ...availability, docker: false },
+    platform,
+    () => false,
+  );
+  return fallback.available ? fallback : undefined;
 }
 
 export function probeNetworkIsolation(
@@ -326,24 +345,47 @@ export async function probeNetworkIsolationServed(
   if (host === undefined) return { ...probe, available: false };
   const engine = await localDockerEngineAnswer(host);
   if (engine === "answered") return { ...probe, engine };
-  return availability.windowsAppContainer === true
-    ? planIsolationProbe(cwd, { ...availability, docker: false }, platform, served)
-    : { ...probe, available: false, engine };
+  return (
+    withoutUnservedDocker(cwd, availability, platform) ?? { ...probe, available: false, engine }
+  );
 }
 
 /**
- * The backends a verification run's steps select from. A run the probe gave the Windows step
- * backend runs its steps with exactly the backends the probe planned with: a Docker that is
- * installed but not served must not take the steps back (#4496). A supervisor that is gone when the
- * steps start leaves the run without an enforcing backend, a closed refusal.
+ * The backends a verification run's steps select from. A run the probe gave another backend than
+ * an installed Docker runs its steps with exactly the backends the probe planned with: a Docker that
+ * is installed but not served must not take the steps back (#4496, #4878). A supervisor that is
+ * gone when the steps start leaves the run without an enforcing backend, a closed refusal. Steps
+ * under Seatbelt run on this host against the person's own tree, which the bootstrap then installs
+ * as the host's tree (ADR-0043 D22).
  */
-export function windowsStepRunDeps(
+export function probedStepRunDeps(
   probe: NetworkIsolationProbe,
   supervisor: WindowsStepSupervisor | undefined,
   installed?: BackendAvailability,
+): Pick<
+  VerificationDeps,
+  "enforcedNetworkAvailable" | "sandboxAvailability" | "stepsShareHostTree"
+> {
+  if (probe.backend === "windows-appcontainer")
+    return windowsStepBackends(probe, supervisor, installed);
+  const hostTree =
+    probe.available && probe.backend === "seatbelt" ? { stepsShareHostTree: true } : {};
+  if (probe.backend === "container-docker") return { enforcedNetworkAvailable: probe.available };
+  const scanned = installed ?? probeBackends();
+  return scanned.docker
+    ? {
+        enforcedNetworkAvailable: probe.available,
+        sandboxAvailability: { ...scanned, docker: false },
+        ...hostTree,
+      }
+    : { enforcedNetworkAvailable: probe.available, ...hostTree };
+}
+
+function windowsStepBackends(
+  probe: NetworkIsolationProbe,
+  supervisor: WindowsStepSupervisor | undefined,
+  installed: BackendAvailability | undefined,
 ): Pick<VerificationDeps, "enforcedNetworkAvailable" | "sandboxAvailability"> {
-  if (probe.backend !== "windows-appcontainer")
-    return { enforcedNetworkAvailable: probe.available };
   if (supervisor === undefined) return { enforcedNetworkAvailable: false };
   return {
     enforcedNetworkAvailable: probe.available,
@@ -413,6 +455,9 @@ export interface ExecuteVerificationArgs {
   // The platform of the native coding runtime that shares this workspace (`sharedHostPlatform` of
   // the bootstrap): an install for another platform is refused instead of replacing its bindings.
   readonly sharedHostPlatform?: VerificationDeps["sharedHostPlatform"];
+  // #4877: the npm registry the dependency install reads from (the central package-source
+  // resolution); npm's public registry when absent.
+  readonly dependencyRegistry?: VerificationDeps["dependencyRegistry"];
   // The orchestrator's redacted output tail of a step that did not pass (ADR-0126 D3), forwarded
   // as it happens; never part of the persisted report.
   readonly onStepOutput?: ((output: VerificationStepOutput) => void) | undefined;
@@ -467,6 +512,21 @@ export interface ExecuteVerificationResult {
 // for direct unit coverage: forcing this seam through a REAL timeout/abort in a test would make the
 // assertion host-dependent — on a host with no enforcing sandbox backend the run denies BEFORE
 // spawning (see this file's own host-adaptive test) and onTerminated never fires at all.
+/** The descendant-sweep evidence of one verification run's macOS steps (#4878). */
+export function verificationSweepHandler(
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): NonNullable<VerificationDeps["onDescendantsSwept"]> {
+  return (sweep, durationMs): void => {
+    logCommandDescendantsSwept(
+      activityLog,
+      correlationId ?? UNKNOWN_CORRELATION_ID,
+      sweep,
+      durationMs,
+    );
+  };
+}
+
 export function verificationTerminationHandler(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
@@ -529,6 +589,10 @@ function verificationRuntimeTargetResolver(
           args.activityLog ?? processServerLogSink(),
           args.correlationId,
         ),
+        onDescendantsSwept: verificationSweepHandler(
+          args.activityLog ?? processServerLogSink(),
+          args.correlationId,
+        ),
       });
       workspaceAdmission(args, "runtime-target", "measured", target.runtimeIdentitySha256);
       return target;
@@ -537,6 +601,132 @@ function verificationRuntimeTargetResolver(
       throw error;
     }
   };
+}
+
+// What the private Windows step scope of one execution reads from its caller.
+type StepScopeArgs = Pick<
+  ExecuteVerificationArgs,
+  "correlationId" | "diagnostics" | "stepNodeCopy"
+>;
+
+/** The caller-facing input of {@link withGovernedWindowsStep}. */
+export interface GovernedWindowsStepArgs extends StepScopeArgs {
+  readonly workspace: WorkspaceInfo;
+  readonly activityLog?: ServerLogSink | undefined;
+  /** Hermetic test seams: the platform and an isolation probe the caller already took. */
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly isolation?: TimedNetworkIsolationProbe | undefined;
+}
+
+/** The Windows step backend one governed command runs under (ADR-0043 D20/D21, #4878). */
+export interface GovernedWindowsStep {
+  /** The supervisor (with this scope's private step Node.js) and the backends it plans with. */
+  readonly runDeps: {
+    readonly windowsStepSupervisor: WindowsStepSupervisor;
+    readonly sandboxAvailability?: BackendAvailability | undefined;
+  };
+  /** The private copy of the workspace the command runs in; the first call makes it. */
+  readonly workspace: () => WorkspaceInfo;
+}
+
+/**
+ * #4878: the one Windows step scope every governed execution-root spawn outside the verifier passes
+ * through, built from the verifier's own parts: the same probe, supervisor, private step Node.js,
+ * private step copy and per-workspace exclusivity. Off Windows, and on a Windows host whose probe
+ * did not select the step backend (a served container runtime, or none at all), `run` receives
+ * `undefined` and the spawn plans exactly as before, so a host without any backend still refuses.
+ */
+export async function withGovernedWindowsStep<T>(
+  args: GovernedWindowsStepArgs,
+  run: (step: GovernedWindowsStep | undefined, host?: HostStepBackends) => Promise<T>,
+): Promise<T> {
+  if ((args.platform ?? currentPlatform()) !== "win32")
+    return run(undefined, await hostStepBackends(args));
+  return verificationWorkspaces.runExclusive(fileWriteKeys(args.workspace.root), async () => {
+    const timed =
+      args.isolation ??
+      (await timedNetworkIsolationProbe(args.workspace.root, args.diagnostics, args.correlationId));
+    const activityLog = args.activityLog ?? processServerLogSink();
+    const resolved = await stepForRun(args, timed, activityLog);
+    if (resolved?.supervisor === undefined) return run(undefined);
+    const stepNode = await privateStepNodeFor(args, resolved.supervisor);
+    try {
+      return await runInGovernedStepCopy(args, timed, stepNode, activityLog, run);
+    } finally {
+      await disposeStepNode(args, stepNode.node);
+    }
+  });
+}
+
+/**
+ * The backends a governed spawn outside the verifier plans with off Windows (#4878): exactly the
+ * verifier's (`probedStepRunDeps` over the served probe). An installed Docker that is not running
+ * then hands the spawn to Seatbelt on macOS (or Bubblewrap on Linux) instead of failing inside the
+ * Docker client; the planner would otherwise scan again, find the installed Docker and select it.
+ */
+export type HostStepBackends = Pick<VerificationDeps, "sandboxAvailability" | "stepsShareHostTree">;
+
+async function hostStepBackends(args: GovernedWindowsStepArgs): Promise<HostStepBackends> {
+  const timed =
+    args.isolation ??
+    (await timedNetworkIsolationProbe(args.workspace.root, args.diagnostics, args.correlationId));
+  const { sandboxAvailability, stepsShareHostTree } = probedStepRunDeps(
+    timed.probe,
+    undefined,
+    timed.installed,
+  );
+  return {
+    ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
+    ...(stepsShareHostTree === undefined ? {} : { stepsShareHostTree }),
+  };
+}
+
+/** What a workflow verify stage's run receives from {@link workflowVerificationStepScope}. */
+export interface WorkflowVerificationStepScopeDeps {
+  readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
+  readonly sandboxAvailability?: BackendAvailability | undefined;
+  readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
+  readonly stepsShareHostTree?: boolean | undefined;
+}
+
+/**
+ * The step scope a governed workflow's verify stage runs its plan in (#4878): the same Windows step
+ * scope as every other governed spawn, handed to keiko-workflows as a port.
+ */
+export function workflowVerificationStepScope(
+  correlationId: string | undefined,
+): <T>(
+  workspace: WorkspaceInfo,
+  run: (scope: WorkflowVerificationStepScopeDeps | undefined) => Promise<T>,
+) => Promise<T> {
+  return (workspace, run) =>
+    withGovernedWindowsStep({ workspace, correlationId }, (step, host) =>
+      run(step === undefined ? host : { ...step.runDeps, stepWorkspace: step.workspace }),
+    );
+}
+
+async function runInGovernedStepCopy<T>(
+  args: GovernedWindowsStepArgs,
+  timed: TimedNetworkIsolationProbe,
+  stepNode: PrivateSupervisor,
+  activityLog: ServerLogSink,
+  run: (step: GovernedWindowsStep | undefined) => Promise<T>,
+): Promise<T> {
+  const supervisor = stepNode.supervisor;
+  if (supervisor === undefined) return run(undefined);
+  const { sandboxAvailability } = probedStepRunDeps(timed.probe, supervisor, timed.installed);
+  const copy = privateStepWorkspace(args.workspace, activityLog, args.correlationId);
+  try {
+    return await run({
+      runDeps: {
+        windowsStepSupervisor: supervisor,
+        ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
+      },
+      workspace: copy.workspace,
+    });
+  } finally {
+    await copy.dispose();
+  }
 }
 
 // Probe, then run the plan under enforced, fail-closed egress isolation. Behavior is identical to the
@@ -559,7 +749,7 @@ export async function executeVerificationEnforced(
 // private copy of the workspace that the run removes when it ends. The supervisor is the one the
 // probe planned with (#4491); a probe handed in without one has the run resolve it once.
 async function stepForRun(
-  args: ExecuteVerificationArgs,
+  args: StepScopeArgs,
   timed: TimedNetworkIsolationProbe,
   activityLog: ServerLogSink,
 ): Promise<ResolvedWindowsStep | undefined> {
@@ -593,7 +783,7 @@ async function executeExclusiveVerification(
 
 // A copy that cannot be removed is reported and never replaces the run's own result or error.
 async function disposeStepNode(
-  args: ExecuteVerificationArgs,
+  args: StepScopeArgs,
   node: PrivateStepNode | undefined,
 ): Promise<void> {
   try {
@@ -653,7 +843,7 @@ interface PrivateSupervisor {
 // diagnostic: it never continues on an unpinned Node.js. Without an offered step Node.js nothing
 // changes.
 async function privateStepNodeFor(
-  args: ExecuteVerificationArgs,
+  args: StepScopeArgs,
   supervisor: WindowsStepSupervisor | undefined,
 ): Promise<PrivateSupervisor> {
   const installed = supervisor?.stepNode;
@@ -666,7 +856,7 @@ async function privateStepNodeFor(
   return { supervisor: { ...supervisor, stepNode: node.stepNode }, node };
 }
 
-function reportStepNodeCopy(args: ExecuteVerificationArgs, node: RefusedStepNode): void {
+function reportStepNodeCopy(args: StepScopeArgs, node: RefusedStepNode): void {
   emitServerDiagnostic(
     args.diagnostics,
     serverDiagnosticFromError({
@@ -727,7 +917,7 @@ function verificationDeps(
   stepCopy: PrivateStepWorkspace | undefined,
   installed: BackendAvailability | undefined,
 ): VerificationDeps {
-  const runDeps = windowsStepRunDeps(probe, windowsStepSupervisor, installed);
+  const runDeps = probedStepRunDeps(probe, windowsStepSupervisor, installed);
   return {
     workspace: args.workspace,
     resolveDependencyInstallTarget: verificationRuntimeTargetResolver(
@@ -744,6 +934,8 @@ function verificationDeps(
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's
     // timeout/abort leaves its verified Windows tree-kill disposition in the log.
     onTerminated: verificationTerminationHandler(activityLog, args.correlationId),
+    // #4878: every macOS step's proof that it left no process behind.
+    onDescendantsSwept: verificationSweepHandler(activityLog, args.correlationId),
     securityLogSink: activityLog,
     onTargetedProjectFailure: targetedProjectFailureHandler(args),
     onDependencyBootstrapFailure: verificationDependencyFailureHandler(
@@ -756,6 +948,9 @@ function verificationDeps(
     ...(args.sharedHostPlatform === undefined
       ? {}
       : { sharedHostPlatform: args.sharedHostPlatform }),
+    ...(args.dependencyRegistry === undefined
+      ? {}
+      : { dependencyRegistry: args.dependencyRegistry }),
     ...(args.onStepOutput === undefined ? {} : { onStepOutput: args.onStepOutput }),
     ...(args.approvedScriptsDigest === undefined
       ? {}

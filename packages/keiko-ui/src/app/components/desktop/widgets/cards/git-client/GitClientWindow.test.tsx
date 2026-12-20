@@ -476,6 +476,11 @@ function makeClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {
       makeProjectResponse(path === REPO_B.path ? REPO_B : REPO_A),
     ),
     cloneRepository: vi.fn(async () => makeProjectResponse(REPO_A)),
+    initializeRepository: vi.fn(async () => ({
+      schemaVersion: "1" as const,
+      status: "succeeded" as const,
+      initialized: true as const,
+    })),
     listBranches: vi.fn(async () => makeBranchList()),
     getSummary: vi.fn(async () => makeSummary()),
     getHistory: vi.fn(async () => makeHistory({ entries: [] })),
@@ -3600,6 +3605,146 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.queryByText("Could not load branches.")).not.toBeInTheDocument();
     expect(screen.queryByText("Could not read the sync state.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("initializes a folder that is not a Git repository only after the person confirms", async () => {
+    const user = userEvent.setup();
+    let initialized = false;
+    const unavailable = {
+      available: false,
+      state: "unavailable",
+      reason: "not-a-repository",
+      message: "Git status is unavailable for this folder.",
+    } as const;
+    const initializeRepository = vi.fn<GitClientSeam["initializeRepository"]>(async () => {
+      initialized = true;
+      return { schemaVersion: "1", status: "succeeded", initialized: true };
+    });
+    const client = makeClient({
+      initializeRepository,
+      getStatus: vi.fn(async () => makeStatus(initialized ? {} : unavailable)),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    expect(await screen.findByText("This folder is not a Git repository.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Initialize Git repository" }));
+    const question = screen.getByRole("alertdialog", {
+      name: "Initialize this folder as a Git repository?",
+    });
+    expect(question).toHaveAccessibleDescription(expect.stringContaining(REPO_A.path));
+    await user.click(within(question).getByRole("button", { name: "Cancel" }));
+    expect(initializeRepository).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Initialize Git repository" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Initialize Git repository",
+      }),
+    );
+
+    expect(initializeRepository).toHaveBeenCalledExactlyOnceWith({
+      projectId: REPO_A.path,
+      initialBranch: "main",
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("This folder is not a Git repository.")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    // The button is gone with the empty state: focus goes to the tab, not to the page body.
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveFocus();
+  });
+
+  it("keeps the question open and says why when initializing the repository fails", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      initializeRepository: vi.fn<GitClientSeam["initializeRepository"]>(async () => {
+        throw new ApiError("GIT_REPOSITORY_INITIALIZE_FAILED", "Git did not answer.", 502);
+      }),
+      getStatus: vi.fn(async () =>
+        makeStatus({ available: false, state: "unavailable", reason: "not-a-repository" }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    await user.click(await screen.findByRole("button", { name: "Initialize Git repository" }));
+    const question = screen.getByRole("alertdialog");
+    await user.click(within(question).getByRole("button", { name: "Initialize Git repository" }));
+
+    expect(await within(question).findByRole("alert")).toHaveTextContent(
+      "The repository could not be initialized. Git did not answer.",
+    );
+    expect(
+      within(question).getByRole("button", { name: "Initialize Git repository" }),
+    ).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it("sends one request while an initialization runs, even after the question was closed", async () => {
+    const user = userEvent.setup();
+    const initializeRepository = vi.fn<GitClientSeam["initializeRepository"]>(
+      () => new Promise(() => undefined),
+    );
+    const client = makeClient({
+      initializeRepository,
+      getStatus: vi.fn(async () =>
+        makeStatus({ available: false, state: "unavailable", reason: "not-a-repository" }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const open = await screen.findByRole("button", { name: "Initialize Git repository" });
+    await user.click(open);
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Initialize Git repository",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(open);
+    await user.click(screen.getByRole("button", { name: "Initializing…" }));
+
+    expect(initializeRepository).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the repository when another tool initialized the folder meanwhile", async () => {
+    const user = userEvent.setup();
+    let initialized = false;
+    const client = makeClient({
+      initializeRepository: vi.fn<GitClientSeam["initializeRepository"]>(async () => {
+        initialized = true;
+        throw new ApiError("GIT_REPOSITORY_ALREADY_INITIALIZED", "Already a repository.", 409);
+      }),
+      getStatus: vi.fn(async () =>
+        makeStatus(
+          initialized ? {} : { available: false, state: "unavailable", reason: "not-a-repository" },
+        ),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    await user.click(await screen.findByRole("button", { name: "Initialize Git repository" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Initialize Git repository",
+      }),
+    );
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("This folder is not a Git repository.")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveFocus();
+  });
+
+  it("offers no initialization for a repository Git refuses to read", async () => {
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ available: false, state: "unavailable", reason: "git-missing" }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    expect(await screen.findByText("This folder is not a Git repository.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Initialize Git repository" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders commit history and selected commit diff metadata", async () => {

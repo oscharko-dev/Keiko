@@ -35,6 +35,10 @@ import type {
 } from "@oscharko-dev/keiko-memory-consolidation";
 import type { CommandTerminationEvidence } from "@oscharko-dev/keiko-contracts";
 import {
+  recordDescendantSweep,
+  type DescendantSweep,
+} from "./coding-runtime/darwinRuntimeDescendants.js";
+import {
   activityLogEvent,
   defineActivityLogOperation,
   withActivityLogCorrelation,
@@ -211,4 +215,18 @@ export function logCommandTermination(
       },
     ),
   );
+}
+
+/**
+ * Writes the body-free line of one macOS execution-root step's descendant sweep (#4878): the
+ * `onDescendantsSwept` seam of keiko-tools `runCommand`. The line is the native coding runtime's own
+ * (`coding-runtime.descendants.swept`), so a step's proof and a run's proof read alike.
+ */
+export function logCommandDescendantsSwept(
+  sink: ServerLogSink,
+  correlationId: string,
+  sweep: DescendantSweep,
+  durationMs: number,
+): void {
+  recordDescendantSweep({ activityLog: sink, runId: correlationId }, sweep, durationMs);
 }
