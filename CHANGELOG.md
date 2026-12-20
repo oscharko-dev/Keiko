@@ -5,6 +5,51 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.7.0
+
+### Before you update
+
+- The update changes how Keiko stores Knowledge Pods and Chat data, and Keiko 1.6.0 or older
+  cannot open them afterwards. If you may want to go back, close Keiko and copy its data folder
+  before you update. The folder is called `.keiko` and is in the folder you start Keiko from or in
+  your home folder; if you find both, copy both. If you set another data folder, copy that one.
+  #4899 #4885
+
+### New
+
+- The Knowledge Pods page has one list for documents, Jira, GitHub and collections. You create a
+  pod with just a name, add documents to it, and processing starts by itself. Use in chat opens a
+  new chat with the pod. #4899
+- Before Keiko adds a whole top-level folder or a folder with more than 500 files to a pod, it asks
+  once and shows the number of files. #4899
+- In the Coding Workbench you can drag the divider between the changed files and the diff, with
+  the mouse or the arrow keys. #4869
+
+### Improved
+
+- Keiko reads very large documents into Knowledge Pods reliably. A long healthy run is no longer
+  stopped after 60 minutes, and a run interrupted by a restart or Pause continues from where it
+  stopped. A failed update of a pod puts its previous content back. #4899
+- Knowledge Pod answers to questions that combine several documents find the right passages more
+  often, without losing exact identifiers. #4882
+- Keiko indexes Knowledge Pods faster when the embedding model accepts several requests at once.
+  #4780
+- The Coding Workbench reads npm and Maven packages through an artifact gateway such as Nexus or
+  Artifactory. #4877
+
+### Fixed
+
+- On a Mac or Windows PC without Docker, the Coding Workbench runs its checks (type check, tests,
+  lint, build) instead of skipping them. #4878
+- Several Knowledge Pod chats at once on a slower model gateway no longer pause the model for 30
+  seconds. #4925
+- On macOS, the Files… dialog for adding documents accepts keyboard input and returns the files you
+  picked. #4899
+- Chat keeps unsent drafts, the last chosen model and older history across tabs, project switches
+  and recovered replies. #4885
+- Jira drafts created from Chat keep their epic links and parents and are not created twice after
+  an interruption. #4885
+
 ## 1.6.0
 
 ### Before you update

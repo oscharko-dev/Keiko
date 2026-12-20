@@ -5804,6 +5804,103 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4873#7850220941",
         "rationale": "On 2026-12-18 the repository owner ordered 1.6.0, the first release under the release policy (#4871), for the afternoon of 2026-12-19 and asked for a curated changelog that can be sent to users. It carries the queued series: model activations kept across updates and the Coding and Chat model choices on the server (#4849), calm hints with one severity mapping and the composer speed gauge (#4868), the Settings > Models redesign (#4821), the Knowledge Pod retrieval series (#4831) with the embedding migration (#4821), the memory learning series (#4841, hidden and off by default), the governance and release-policy documents, the README without memory, and the removal of the Linux archive and its dormant tooling (#4851, #4854). Every series was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line. The release pull request merges only after the required checks pass on its exact head with no open review conversation. The release is one catalog row, as since 1.5.17; its bullets carry the changelog section they belong to, and CHANGELOG.md is written from them."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-20-keiko-1.7.0-knowledge-pods-for-domain-experts",
+      "packageVersion": "1.7.0",
+      "releaseTag": "v1.7.0",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "The Knowledge Pods page is redesigned for people who work with documents: one list, create with a name, add documents, and processing starts by itself. Very large documents are read reliably and resume after a restart. Answers that combine several documents find the right passages more often. The Coding Workbench runs its checks without Docker on Mac and Windows. Several Knowledge Pod chats at once no longer pause the model.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": ["local-knowledge", "ui-store-schema"],
+      "stateImpact": [
+        {
+          "store": "local-knowledge",
+          "description": "Knowledge schema 35 to 36 adds an index on vectors(capsule_id, chunk_id), which makes indexing of very large documents much faster. Pod content, text, vectors and policies carry forward. The change is forward-only: an earlier Keiko refuses a schema-36 store, so a downgrade needs a copy of the data folder made before the update.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "ui-store-schema",
+          "description": "UI store schema 106 to 107 adds the table chat_tool_jira_draft_receipts, which binds a settled Jira draft from Chat to its issue. Older settlements stay without a binding. The change is forward-only: an earlier Keiko refuses a schema-107 UI store as newer than it supports.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        }
+      ],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Before you update: the update changes how Keiko stores Knowledge Pods and Chat data, and Keiko 1.6.0 or older cannot open them afterwards. If you may want to go back, close Keiko and copy its data folder before you update. It is called .keiko and is in the folder you start Keiko from or in your home folder; if you find both, copy both. If you set another data folder, copy that one. #4899 #4885",
+        "New: the Knowledge Pods page has one list for documents, Jira, GitHub and collections. You create a pod with just a name, add documents to it, and processing starts by itself. Use in chat opens a new chat with the pod. #4899",
+        "New: before Keiko adds a whole top-level folder or a folder with more than 500 files to a pod, it asks once and shows the number of files. #4899",
+        "New: in the Coding Workbench you can drag the divider between the changed files and the diff, with the mouse or the arrow keys. #4869",
+        "Improved: Keiko reads very large documents into Knowledge Pods reliably. A long healthy run is no longer stopped after 60 minutes, and a run interrupted by a restart or Pause continues from where it stopped. A failed update of a pod puts its previous content back. #4899",
+        "Improved: Knowledge Pod answers to questions that combine several documents find the right passages more often, without losing exact identifiers. #4882",
+        "Improved: Keiko indexes Knowledge Pods faster when the embedding model accepts several requests at once. #4780",
+        "Improved: the Coding Workbench reads npm and Maven packages through an artifact gateway such as Nexus or Artifactory. #4877",
+        "Fixed: on a Mac or Windows PC without Docker, the Coding Workbench runs its checks (type check, tests, lint, build) instead of skipping them. #4878",
+        "Fixed: several Knowledge Pod chats at once on a slower model gateway no longer pause the model for 30 seconds. #4925",
+        "Fixed: on macOS, the Files… dialog for adding documents accepts keyboard input and returns the files you picked. #4899",
+        "Fixed: Chat keeps unsent drafts, the last chosen model and older history across tabs, project switches and recovered replies. #4885",
+        "Fixed: Jira drafts created from Chat keep their epic links and parents and are not created twice after an interruption. #4885"
+      ],
+      "review": {
+        "approvalReference": "PENDING",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-20",
+        "rationale": "On 2026-12-20 the repository owner chose to release 1.7.0 from dev at once (decision card in the project thread) so that the fix for five parallel Knowledge Pod chats (#4925) reaches users. A 1.6.1 was not possible: dev holds three feat merges since v1.6.0 (#4899, #4872, #4904), so the release policy derives a minor. It carries #4899, #4872, #4904 (Knowledge Pods part 2 with RAG #4882 and #4780), #4894 (design reference, no product change), #4908 (#4878, #4877), #4897 (#4885, #4900) and #4925. Every series was audited independently before its push. By the owner's explicit exception of 2026-12-20, this release goes out before the RAG release check (no track worse than 1.6.0, 100 answer questions); the check runs the following night on the released version, and any regression it finds ships as a hotfix. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
+      }
     }
   ]
 }

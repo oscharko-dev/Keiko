@@ -1,4 +1,4 @@
-# Public API surface — 1.6.0
+# Public API surface — 1.7.0
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -119,6 +119,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.7.0: CLI entrypoints and root exports are unchanged. The server adds the source confirmation
+  for broad Knowledge Pod folders (`local-knowledge.source.confirmation-required`) and the
+  internal workspace packages add the source-breadth and macOS step-custody helpers (#4899, #4878);
+  none of them is a root product export.
 - 1.6.0: CLI entrypoints and root exports are unchanged. The server adds the authenticated route
   `GET`/`PUT /api/coding-workbench/model-choice`, which keeps the Coding Workbench's model choice
   across restarts, browsers and updates; a new Chat without an explicit model starts with the chat
