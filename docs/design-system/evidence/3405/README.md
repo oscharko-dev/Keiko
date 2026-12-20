@@ -1412,4 +1412,4 @@ bind the new sources. The captures were not kept; the committed Linux captures s
 The update texts that only the update window and its startup notice read moved from the core message
 catalogs into the optional widget catalogs; no text changed. The nine Chromium cases passed in the
 Linux gates image with Node 26.13.1, and the three records were renewed from a clean clone of commit
-`2352e7425`. The committed captures were kept.
+`847bc316a`, the merge with `dev` at `8ad74307c`. The committed captures were kept.

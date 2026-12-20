@@ -144,8 +144,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-19T15:31:43.183Z",
-    "repoHeadSha": "2352e742534f9e8ca60fd6d7a5fd8260d79c4a01"
+    "generatedAt": "2026-12-20T12:42:31.687Z",
+    "repoHeadSha": "847bc316a4759cdaf366fb6fd010a119e458e060"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
@@ -667,7 +667,7 @@
       "mode": "dark",
       "title": "Editor Theme · Keiko Design System",
       "theme": "dark",
-      "textLen": 9235
+      "textLen": 8732
     },
     {
       "file": "ref-editor-theme-light.png",
@@ -675,7 +675,7 @@
       "mode": "light",
       "title": "Editor Theme · Keiko Design System",
       "theme": "light",
-      "textLen": 9235
+      "textLen": 8732
     },
     {
       "file": "ref-editor-chrome-dark.png",
@@ -683,7 +683,7 @@
       "mode": "dark",
       "title": "Editor · Chrome & Tabs · Keiko Design System",
       "theme": "dark",
-      "textLen": 6733
+      "textLen": 5853
     },
     {
       "file": "ref-editor-chrome-light.png",
@@ -691,7 +691,7 @@
       "mode": "light",
       "title": "Editor · Chrome & Tabs · Keiko Design System",
       "theme": "light",
-      "textLen": 6733
+      "textLen": 5853
     },
     {
       "file": "ref-editor-gutter-dark.png",
@@ -699,7 +699,7 @@
       "mode": "dark",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "dark",
-      "textLen": 6812
+      "textLen": 6437
     },
     {
       "file": "ref-editor-gutter-light.png",
@@ -707,7 +707,7 @@
       "mode": "light",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "light",
-      "textLen": 6812
+      "textLen": 6437
     },
     {
       "file": "ref-editor-navigation-dark.png",
@@ -715,7 +715,7 @@
       "mode": "dark",
       "title": "Editor · Navigation & Search · Keiko Design System",
       "theme": "dark",
-      "textLen": 5748
+      "textLen": 5718
     },
     {
       "file": "ref-editor-navigation-light.png",
@@ -723,7 +723,7 @@
       "mode": "light",
       "title": "Editor · Navigation & Search · Keiko Design System",
       "theme": "light",
-      "textLen": 5748
+      "textLen": 5718
     },
     {
       "file": "ref-editor-panels-dark.png",
@@ -731,7 +731,7 @@
       "mode": "dark",
       "title": "Editor · Tool Windows · Keiko Design System",
       "theme": "dark",
-      "textLen": 5498
+      "textLen": 5256
     },
     {
       "file": "ref-editor-panels-light.png",
@@ -739,7 +739,7 @@
       "mode": "light",
       "title": "Editor · Tool Windows · Keiko Design System",
       "theme": "light",
-      "textLen": 5498
+      "textLen": 5256
     },
     {
       "file": "ref-editor-markdown-dark.png",
@@ -747,7 +747,7 @@
       "mode": "dark",
       "title": "Editor · Markdown Views · Keiko Design System",
       "theme": "dark",
-      "textLen": 6111
+      "textLen": 5057
     },
     {
       "file": "ref-editor-markdown-light.png",
@@ -755,7 +755,7 @@
       "mode": "light",
       "title": "Editor · Markdown Views · Keiko Design System",
       "theme": "light",
-      "textLen": 6111
+      "textLen": 5057
     },
     {
       "file": "ref-editor-agent-dark.png",
@@ -763,7 +763,7 @@
       "mode": "dark",
       "title": "Editor · Agent in Editor · Keiko Design System",
       "theme": "dark",
-      "textLen": 6522
+      "textLen": 6242
     },
     {
       "file": "ref-editor-agent-light.png",
@@ -771,7 +771,7 @@
       "mode": "light",
       "title": "Editor · Agent in Editor · Keiko Design System",
       "theme": "light",
-      "textLen": 6522
+      "textLen": 6242
     }
   ],
   "runningEditorEvidence": {

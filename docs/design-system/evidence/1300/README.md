@@ -900,5 +900,5 @@ were not inspected one by one; their proofs pass.
 Eighty texts that only lazily loaded windows read moved from the core message catalogs into the
 optional widget catalogs, and the browser capture answers the embedding-migration status the
 connector graph has asked for since #4888. All four original producers passed in the Linux gates
-image (Node 26.13.1) on a clean checkout of commit `2352e7425`. The checked-in PNGs retain their
+image (Node 26.13.1) on a clean checkout of commit `847bc316a`, the merge with `dev` at `8ad74307c`. The checked-in PNGs retain their
 original capture provenance.

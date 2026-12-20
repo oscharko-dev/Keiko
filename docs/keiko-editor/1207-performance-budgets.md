@@ -157,7 +157,7 @@ only by windows that already load the optional widget catalog (the update window
 notice, the connected evidence inspection, the gateway setup dialog, grounded answers, repository
 references and the chat window), moved into that catalog, English and German alike. `dev` at
 `6d0c959fa` measured 348,145 B in 21 initial scripts, 1,039 B under the ceiling; the pinned Linux
-gates container measured 346,742 B afterwards (-1,403 B, 2,442 B under the ceiling). The texts are
+gates container measured 346,742 B afterwards (-1,403 B, 2,442 B under the ceiling). Merged with `dev` at `8ad74307c`, it measures 347,764 B, 1,420 B under the ceiling. The texts are
 unchanged, and core texts that a window reads through the core translator stay in the core catalog.
 
 **Why the editor package is bundle-excluded from the published product tarball.** `keiko-editor` is a

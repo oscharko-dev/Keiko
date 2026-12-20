@@ -151,9 +151,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-19T15:27:06.543Z",
-    "generatedAt": "2026-12-19T15:27:12.325Z",
-    "repoHeadSha": "2352e742534f9e8ca60fd6d7a5fd8260d79c4a01"
+    "startedAt": "2026-12-20T12:38:01.711Z",
+    "generatedAt": "2026-12-20T12:38:07.958Z",
+    "repoHeadSha": "847bc316a4759cdaf366fb6fd010a119e458e060"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
@@ -407,7 +407,7 @@
   "boundedRowSmoke": {
     "ok": true,
     "rowCount": 250,
-    "durationMs": 0,
+    "durationMs": 0.09999999997671694,
     "afterScrollTop": 8113,
     "scrollHeight": 8533,
     "clientHeight": 420,
