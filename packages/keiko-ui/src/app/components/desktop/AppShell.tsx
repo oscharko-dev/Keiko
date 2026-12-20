@@ -1757,7 +1757,8 @@ function focusKnowledgeChatComposer(id: string): () => void {
   const intent = new AbortController();
   const initialFocus = document.activeElement;
   const selector = `[data-window-id="${CSS.escape(id)}"]`;
-  let mounted = false;
+  let observedFrame = false;
+  let focusedComposer: HTMLElement | null = null;
   const cancel = (): void => {
     intent.abort();
     observer.disconnect();
@@ -1765,14 +1766,20 @@ function focusKnowledgeChatComposer(id: string): () => void {
   const focusWhenReady = (): void => {
     if (intent.signal.aborted) return;
     const frame = document.querySelector<HTMLElement>(selector);
-    if (frame === null) {
-      if (mounted) cancel();
-      return;
+    if (frame === null) return;
+    if (!observedFrame) {
+      observer.disconnect();
+      observer.observe(frame, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-top", "hidden"],
+      });
+      observedFrame = true;
     }
-    mounted = true;
     const focused = document.activeElement;
-    const movedFocus =
-      focused !== initialFocus && focused !== document.body && !frame.contains(focused);
+    const expectedFocus = focusedComposer ?? initialFocus;
+    const movedFocus = focused !== expectedFocus && focused !== document.body;
     if (frame.hidden || movedFocus) {
       cancel();
       return;
@@ -1780,8 +1787,10 @@ function focusKnowledgeChatComposer(id: string): () => void {
     // Connecting the Pod briefly raises its canvas node. Wait for the workspace to raise the Chat.
     if (frame.dataset.top === "false") return;
     const composer = frame.querySelector<HTMLElement>("[data-markdown-composer]");
-    if (composer === null) return;
-    cancel();
+    if (composer === null || composer === focusedComposer) return;
+    // Connecting the Pod can replace the editor after it received focus. Keep the intent while
+    // the browser falls back to the body, and transfer it to the replacement editor.
+    focusedComposer = composer;
     composer.focus();
   };
   // The Chat window can mount before its lazy composer. Keep the focus transfer scoped to the
@@ -1791,12 +1800,7 @@ function focusKnowledgeChatComposer(id: string): () => void {
   document.addEventListener("pointerdown", cancel, capture);
   document.addEventListener("keydown", cancel, capture);
   window.addEventListener("blur", cancel, capture);
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["data-top", "hidden"],
-  });
+  observer.observe(document.body, { childList: true, subtree: true });
   requestAnimationFrame(focusWhenReady);
   return cancel;
 }
