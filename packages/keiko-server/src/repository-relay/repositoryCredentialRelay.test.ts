@@ -1009,6 +1009,104 @@ describe("a relayed npm read (#4522)", () => {
   });
 });
 
+describe("a relayed Python index read (#4877)", () => {
+  async function pypiFixture(
+    answer: Answer,
+  ): Promise<{ readonly fx: Fixture; readonly upstream: Upstream }> {
+    const upstream = await startUpstream(answer);
+    const fx = await fixture({
+      upstream,
+      target: {
+        ecosystem: "pypi",
+        upstreamBaseUrl: `${upstream.base}/pypi/`,
+        pypiIndexPath: "simple/",
+      },
+    });
+    return { fx, upstream };
+  }
+  const pipAuth = (capability: string): Record<string, string> => ({
+    authorization: basic("keiko-relay", capability),
+  });
+
+  it("serves an index page with the person's credential upstream and its links on the relay", async () => {
+    const { fx, upstream } = await pypiFixture((_request, response) => {
+      response
+        .writeHead(200, { "content-type": "text/html" })
+        .end(
+          `<a href="${upstream.base}/pypi/packages/six-1.0.whl#sha256=00">six</a><a href="../../packages/six-1.0.tar.gz">s</a>`,
+        );
+    });
+    const reply = await send(fx.origin, fx.path("simple/six/"), {
+      headers: pipAuth(fx.capability),
+    });
+    expect(reply.status).toBe(200);
+    expect(reply.body.toString()).toBe(
+      `<a href="${OWN_ORIGIN}${REPOSITORY_RELAY_PATH_PREFIX}${fx.relayId}/packages/six-1.0.whl#sha256=00">six</a><a href="../../packages/six-1.0.tar.gz">s</a>`,
+    );
+    expect(upstream.seen[0]?.url).toBe("/pypi/simple/six/");
+    expect(upstream.seen[0]?.headers.authorization).toBe(basic(USER, PASSWORD));
+  });
+
+  it("streams a distribution file and refuses a path outside the index shapes", async () => {
+    const wheel = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]);
+    const { fx, upstream } = await pypiFixture((_request, response) => {
+      response.writeHead(200, { "content-type": "application/octet-stream" }).end(wheel);
+    });
+    const file = await send(fx.origin, fx.path("packages/six/1.0/six-1.0-py3-none-any.whl"), {
+      headers: pipAuth(fx.capability),
+    });
+    expect(file.status).toBe(200);
+    expect(file.body.equals(wheel)).toBe(true);
+    expect(upstream.seen[0]?.url).toBe("/pypi/packages/six/1.0/six-1.0-py3-none-any.whl");
+    const outside = await send(fx.origin, fx.path("admin/settings"), {
+      headers: pipAuth(fx.capability),
+    });
+    expect(outside.status).not.toBe(200);
+    expect(upstream.seen).toHaveLength(1);
+  });
+
+  it("refuses a request without the run's capability and never reaches the upstream", async () => {
+    const { fx, upstream } = await pypiFixture((_request, response) => {
+      response.writeHead(200).end("<html></html>");
+    });
+    const reply = await send(fx.origin, fx.path("simple/six/"), {
+      headers: pipAuth("wrong-capability-0123"),
+    });
+    expect(reply.status).toBe(401);
+    expect(upstream.seen).toHaveLength(0);
+  });
+
+  it("refuses an index page that echoes the person's credential", async () => {
+    const { fx } = await pypiFixture((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" }).end(`<p>${PASSWORD}</p>`);
+    });
+    const reply = await send(fx.origin, fx.path("simple/six/"), {
+      headers: pipAuth(fx.capability),
+    });
+    expect(reply.status).toBe(502);
+    expect(reply.body.toString()).not.toContain(PASSWORD);
+  });
+
+  it("binds an index at the repository root and refuses an index path that is not plain segments", () => {
+    const relay = createRepositoryCredentialRelay({ activityLog: () => sink().sink });
+    const bind = (pypiIndexPath: string | undefined): ReturnType<typeof relay.bind> =>
+      relay.bind({
+        runId: RUN_ID,
+        ecosystem: "pypi",
+        upstreamBaseUrl: "https://nexus.example.test/pypi/",
+        credential: { kind: "basic", username: USER, password: PASSWORD },
+        secrets: [],
+        ownOrigin: OWN_ORIGIN,
+        ...(pypiIndexPath === undefined ? {} : { pypiIndexPath }),
+      });
+    expect(bind("simple/")).toBeDefined();
+    expect(bind(undefined)).toBeDefined();
+    expect(bind("../simple/")).toBeUndefined();
+    expect(bind("simple")).toBeUndefined();
+    expect(bind("a/../simple/")).toBeUndefined();
+  });
+});
+
 describe("credential echo (#4522)", () => {
   async function echoing(
     body: (request: IncomingMessage, response: ServerResponse) => void,

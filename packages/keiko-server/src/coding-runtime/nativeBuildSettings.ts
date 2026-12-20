@@ -24,12 +24,26 @@ import {
   npmTarballRouting,
   relayMavenSettings,
   relayNpmConfig,
+  relayPipConfig,
+  relayUvConfig,
   type NpmTarballRouting,
   withLoopbackNoProxy,
   type BoundRepositories,
   type NativeRepositoryRelayInput,
 } from "./nativeRepositoryRelayBinding.js";
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
+import {
+  npmGlobalConfigPath,
+  npmUserConfigPath,
+  packageSourceFileReader,
+  readPythonConfigFiles,
+  type PackageSourceFileReader,
+  type PackageSourceLocation,
+} from "../repository-relay/packageSourceFiles.js";
+import {
+  resolvePythonIndexes,
+  type PythonIndexResolution,
+} from "../repository-relay/pythonPackageSources.js";
 
 // The native run's private HOME hides `~/.m2/settings.xml` (mirrors, proxies), `~/.npmrc` (registry)
 // and `~/.gradle/gradle.properties`, so a build behind a corporate mirror cannot resolve anything
@@ -331,6 +345,8 @@ const NATIVE_BUILD_SETTINGS_OPERATION = defineActivityLogOperation({
     // The repository credential relay (#4522): present when the run was offered one.
     relayMavenBoundCount: { type: "integer", dataClass: "count", required: false },
     relayNpmBoundCount: { type: "integer", dataClass: "count", required: false },
+    // Python indexes of the person's pip and uv configuration on the relay (#4877).
+    relayPypiBoundCount: { type: "integer", dataClass: "count", required: false },
     // How the run's npm reaches its registries' tarballs (#4491): npm moves them onto the relay
     // (always, for the default registry's host, or by its own default), or the relay rewrites them.
     relayNpmTarballRouting: {
@@ -387,12 +403,22 @@ export interface NativeBuildSettingsInput {
   /** The run's signal: its bindings are revoked when it aborts, before the run is released. */
   readonly signal?: AbortSignal | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  /**
+   * Reads a package-manager configuration file outside the real home (npm's global config, pip's
+   * and uv's system config) and pip's and uv's user config; the production reader when absent.
+   */
+  readonly packageSourceRead?: PackageSourceFileReader | undefined;
+  /** The host platform the package-source paths follow; the process's own when absent. */
+  readonly platform?: NodeJS.Platform | undefined;
+  /** The Node executable npm's global prefix derives from; the process's own when absent. */
+  readonly execPath?: string | undefined;
 }
 
 /** What the relay binding did for a run: counts and closed reasons only. */
 export interface NativeRelayBindingSummary {
   readonly mavenBoundCount: number;
   readonly npmBoundCount: number;
+  readonly pypiBoundCount: number;
   readonly npmTarballRouting: NpmTarballRouting;
   readonly npmRegistryEnvironment: NpmRegistryEnvironment;
   readonly refusals: readonly string[];
@@ -484,18 +510,19 @@ export function prepareNativeBuildSettings(
   const home = join(input.stateRoot, "home");
   const run = mavenRunBinding(input, home);
   const mavenSource = readSettingsFile(join(input.realHome, ".m2", "settings.xml"), input.runId);
-  const npmSource = readSettingsFile(join(input.realHome, ".npmrc"), input.runId);
+  const npmSource = npmConfigSource(input);
   const gradle = admit(
     readSettingsFile(join(input.realHome, ".gradle", "gradle.properties"), input.runId),
     sanitizeGradleProperties,
   );
   const maven = admit(mavenSource, (text) => sanitizedMaven(text, run));
   const npm = admit(npmSource, sanitizeNpmrc);
+  const python = pythonIndexResolution(input);
   const relayed = relayedAdmissions(
     input,
     run,
     { mavenSource, maven, npm },
-    boundRelays(input, { mavenSource, maven, npmSource, npm }),
+    boundRelays(input, { mavenSource, maven, npmSource, npm }, python),
   );
   const bound = relayed.bound;
   const userConfig = join(input.stateRoot, "config", "npm-user-config");
@@ -508,6 +535,7 @@ export function prepareNativeBuildSettings(
       GRADLE_USER_HOME: join(home, ".gradle"),
       ...(npm.value === undefined ? {} : { NPM_CONFIG_USERCONFIG: userConfig }),
       ...relayEnvironment(input, bound),
+      ...writePythonRelayConfig(input, python, bound),
     },
     javaProperties: javaProperties(home, input, bound),
     mavenSettings: maven.disposition,
@@ -545,6 +573,7 @@ function sourceText(source: Source, admitted: Admitted<Sanitized>): string | und
 function boundRelays(
   input: NativeBuildSettingsInput,
   sources: AdmittedSources,
+  python: PythonIndexResolution | undefined,
 ): BoundRepositories | undefined {
   const relay = input.repositoryRelay;
   if (relay === undefined) return undefined;
@@ -558,6 +587,7 @@ function boundRelays(
     mavenSettings,
     mavenSecurity: securitySource?.state === "read" ? securitySource.text : undefined,
     npmrc: sourceText(sources.npmSource, sources.npm),
+    python,
     signal: input.signal,
   });
 }
@@ -631,7 +661,8 @@ function relayEnvironment(
   input: NativeBuildSettingsInput,
   bound: BoundRepositories | undefined,
 ): Record<string, string> {
-  if (bound === undefined || bound.maven.length + bound.npm.length === 0) return {};
+  if (bound === undefined || bound.maven.length + bound.npm.length + bound.pypi.length === 0)
+    return {};
   const noProxy = withLoopbackNoProxy(input.inheritedNoProxy);
   return {
     NO_PROXY: noProxy,
@@ -778,6 +809,7 @@ function relaySummary(
   return {
     mavenBoundCount: bound.maven.length,
     npmBoundCount: bound.npm.length,
+    pypiBoundCount: bound.pypi.length,
     npmTarballRouting: npmTarballRouting(bound.npm, lockfileHost),
     npmRegistryEnvironment: npmRegistryEnvironmentKind(
       bound.npm,
@@ -792,6 +824,7 @@ function relayCounts(relay: NativeRelayBindingSummary | undefined): Record<strin
   return {
     relayMavenBoundCount: relay.mavenBoundCount,
     relayNpmBoundCount: relay.npmBoundCount,
+    relayPypiBoundCount: relay.pypiBoundCount,
     relayNpmTarballRouting: relay.npmTarballRouting,
     relayNpmRegistryEnvironment: relay.npmRegistryEnvironment,
     relayRefusedCount: relay.refusals.length,
@@ -799,4 +832,76 @@ function relayCounts(relay: NativeRelayBindingSummary | undefined): Record<strin
       ? {}
       : { relayRefusalReasons: [...new Set(relay.refusals)].sort(compareCodeUnits) }),
   };
+}
+
+// ---- package sources (#4877) ----------------------------------------------------------------
+
+function packageSourceLocation(input: NativeBuildSettingsInput): PackageSourceLocation {
+  return {
+    realHome: input.realHome,
+    env: input.repositoryRelay?.env ?? {},
+    platform: input.platform ?? process.platform,
+    execPath: input.execPath ?? process.execPath,
+  };
+}
+
+/**
+ * npm's configuration as the person's own npm reads it: the administrator's global config, then
+ * the person's user config, the later one winning per key. The user file keeps its own read
+ * disposition (absent, refused); a global config alone is admitted as if it were the user's, so an
+ * administrator's registry reaches the run through the relay as well.
+ */
+function npmConfigSource(input: NativeBuildSettingsInput): Source {
+  const location = packageSourceLocation(input);
+  const user = readSettingsFile(npmUserConfigPath(location), input.runId);
+  const global = (input.packageSourceRead ?? packageSourceFileReader(input.runId))(
+    npmGlobalConfigPath(location),
+  );
+  if (typeof global === "object") return { state: "refused" };
+  if (global === undefined || user.state === "refused") return user;
+  return { state: "read", text: user.state === "read" ? `${global}\n${user.text}` : global };
+}
+
+/** The person's pip and uv indexes, resolved only for a run that is offered the relay. */
+function pythonIndexResolution(input: NativeBuildSettingsInput): PythonIndexResolution | undefined {
+  const relay = input.repositoryRelay;
+  if (relay === undefined) return undefined;
+  const files = readPythonConfigFiles(
+    packageSourceLocation(input),
+    input.packageSourceRead ?? packageSourceFileReader(input.runId),
+  );
+  return resolvePythonIndexes(files, relay.env, relay.origin);
+}
+
+/**
+ * Where the run's uv finds its user configuration: `$XDG_CONFIG_HOME/uv/uv.toml` under the run's
+ * private config root, and on Windows also the roaming folder of the run's private profile, which
+ * uv derives from `USERPROFILE` there. Both lie inside the run's own state root.
+ */
+function uvRelayConfigPaths(input: NativeBuildSettingsInput): readonly string[] {
+  const xdg = join(input.stateRoot, "config", "uv", "uv.toml");
+  if ((input.platform ?? process.platform) !== "win32") return [xdg];
+  return [xdg, join(input.stateRoot, "home", "AppData", "Roaming", "uv", "uv.toml")];
+}
+
+/**
+ * pip's and uv's configuration for a run whose Python indexes are on the relay: pip reads the file
+ * `PIP_CONFIG_FILE` names after every other one, uv reads its user file under the run's private
+ * `XDG_CONFIG_HOME` and still merges a project's own `[tool.uv]` settings. A run whose person
+ * configured no index gets neither, and its tools keep their own defaults; a configured default
+ * that is not on the relay becomes the closed index (relayPipConfig), never the public one.
+ */
+function writePythonRelayConfig(
+  input: NativeBuildSettingsInput,
+  python: PythonIndexResolution | undefined,
+  bound: BoundRepositories | undefined,
+): Record<string, string> {
+  const relay = input.repositoryRelay;
+  if (relay === undefined || python === undefined || bound === undefined) return {};
+  const pip = relayPipConfig(python, bound.pypi, relay.origin);
+  const uv = relayUvConfig(python, bound.pypi, relay.origin);
+  const pipPath = join(input.stateRoot, "config", "pip", "pip.conf");
+  if (pip !== undefined) writePrivate(pipPath, pip);
+  if (uv !== undefined) for (const path of uvRelayConfigPaths(input)) writePrivate(path, uv);
+  return pip === undefined ? {} : { PIP_CONFIG_FILE: pipPath };
 }

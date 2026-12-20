@@ -2749,14 +2749,15 @@ session and the x64 repeat. They are tracked in #4561.
 
 ### Rules that differ from macOS and Linux (#4493, #4496, 2026-11-27)
 
-The counterpart of a Windows verification step is the container step that macOS runs, and Linux
-where bubblewrap is not available. On macOS a governed verification step runs only in Docker or
-Podman; Linux runs it in bubblewrap first and falls back to the container step
+The counterpart of a Windows verification step is the container step that macOS runs when it has a
+container runtime, and Linux where bubblewrap is not available. On macOS a governed verification
+step runs in Docker or Podman, and without one under Seatbelt with the step's sandbox member
+(ADR-0043 D22, #4878); Linux runs it in bubblewrap first and falls back to the container step
 (`selectExecutionRootBackend`, `packages/keiko-sandbox/src/select.ts`; ADR-0043). The container step uses `--network=none`, a read-only
 image root with a `/tmp` tmpfs, the execution root bind-mounted read-write, and the container's own
-process namespace and lifetime (`containerArgs`, `packages/keiko-sandbox/src/backends.ts`). Without a
-container runtime, macOS verifies through the project check in the model's own confined shell
-(`shellCarriesCheck`, #4523), not through a step.
+process namespace and lifetime (`containerArgs`, `packages/keiko-sandbox/src/backends.ts`). Before #4878 a
+Mac without a container runtime verified only through the project check in the model's own confined
+shell (`shellCarriesCheck`, #4523).
 
 The table has one row per rule of a step. "Equal" and "stricter" need no decision. A row whose rule
 differs needed the Product Owner's recorded approval before Milestone 1 closes. Two of them, the

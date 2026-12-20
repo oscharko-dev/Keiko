@@ -1,0 +1,199 @@
+Source index · 6d0c959fa · intake
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingHistory.module.css
+5 local .cmpPanel
+17 local .cmpPanel > *
+20 local .cmpPanel > .cmpList
+24 local .cmpHeader
+31 local .cmpHeaderActions  | gap=6px
+38 local .cmpHeader h2
+44 local .cmpInput  | padding=0 12px · border=1px solid var(--border-subtle)
+56 local .cmpInput::placeholder
+59 local .cmpPrimary, .cmpSecondary, .cmpRename button  | border=1px solid var(--button-secondary-border) · font=var(--weight-medium) 13px var(--font-ui)
+76 local .cmpPrimary
+82 local .cmpPrimary:hover
+85 local .cmpSecondary:hover:not(:disabled), .cmpRename button:hover:not(:disabled)
+89 local .cmpPrimary:disabled, .cmpSecondary:disabled, .cmpRename button:disabled
+95 local .cmpPanel button:focus-visible, .cmpInput:focus-visible  | outline-offset=2px
+100 local .cmpTabs  | gap=2px · padding=3px · border=1px solid var(--border-subtle)
+112 local .cmpTabs button  | border-radius=6px
+124 local .cmpTabs button:hover:not([aria-pressed="true"])
+127 local .cmpTabs button[aria-pressed="true"]  | box-shadow=0 0 0 1px var(--border-subtle)
+134 local .cmpRefresh  | padding=0 10px · font-size=12px
+143 local .cmpRefresh:hover:not(:disabled)
+148 local .cmpList
+157 local .cmpItem  | border=1px solid var(--border-subtle)
+163 local .cmpOpen
+176 local .cmpOpen strong
+181 local .cmpOpen:hover strong
+184 local .cmpOpen span, .cmpOpen time, .cmpEmpty
+192 local .cmpItemActions  | gap=6px
+198 local .cmpItemActions .cmpSecondary, .cmpRename button  | padding=0 10px · font-size=12px
+204 local .cmpItemActions > output, .cmpItemActions > p
+211 local .cmpRename  | gap=6px
+217 local .cmpRename .cmpInput  | flex=1 1 12rem
+222 local .cmpExport
+226 local .cmpPrimary, .cmpSecondary, .cmpTabs button
+235 local .cmpSessionBar
+247 local .cmpSessionIdentity
+262 local .cmpSessionActions
+266 local .cmpSessionAction  | width=2rem · height=2rem · border=1px solid transparent
+279 local .cmpSessionAction:hover:not(:disabled)
+283 local .cmpSessionAction:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+287 local .cmpSessionAction:disabled
+291 local .cmpSessionBar > p, .cmpSessionBar > output
+296 local .cmpSchedules
+303 local .cmpSchedules > ul
+310 local .cmpSchedules li
+319 local .cmpSchedules > p
+322 local .cmpScheduleActions
+326 local .cmpTranscript  | gap=14px · margin-bottom=20px
+331 local .cmpMessage  | padding=14px 16px · border=1px solid var(--border-subtle)
+340 local .cmpMessage[data-role="user"]
+346 local .cmpMessage[data-origin="keiko"]
+354 local .cmpMessage[data-origin="keiko"] > details > summary
+358 local .cmpMessage[data-role="assistant"]
+363 local .cmpMessage > strong  | margin-bottom=8px
+369 local .cmpMessageFork  | padding=2px var(--space-2) · border=1px solid transparent
+383 local .cmpMessageFork:hover
+387 local .cmpMessageFork:focus-visible, .cmpForkNoticeCancel:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+392 local .cmpForkNotice  | border=1px solid var(--border-subtle)
+403 local .cmpForkNoticeText
+410 local .cmpRunContextNotice  | border=1px solid var(--border-subtle) · font-size=0.8125rem
+423 local .cmpRunContextNotice > svg  | margin-top=0.15em
+427 local .cmpRunContextNoticeText
+432 local .cmpForkNoticeCancel  | padding=4px var(--space-2) · border=1px solid var(--border-subtle)
+442 local .cmpFreshSessionJump  | border=1px solid var(--border-subtle)
+457 local .cmpFreshSessionJump:hover
+461 local .cmpFreshSessionJump:focus-visible, .cmpRunContextNotice:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingHistoryPanel.tsx
+components CodingHistoryWindowHost CodingHistoryPanel HistoryHeader ImportStatus HistoryFilters HistoryItem UpdatedAt ExportTask RenameTask RenameForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingTaskForkNotice.tsx
+components CodingTaskForkNotice
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingTaskSessionBar.tsx
+components TaskSessionActions RetryButton CodingTaskSessionBar CodingTaskTranscript TranscriptMessages KeikoTranscriptNote TranscriptMessageCard
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchApprovedSkills.tsx
+components ApprovedSkillsDisclosure SkillRow
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchAttachments.tsx
+components WorkbenchAttachmentIntake WorkbenchAttachButton
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchFileReferences.tsx
+components AgentOptionRow FileOptionRow PickerOptions FileReferencePopover FileReferenceChips
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchInbox.module.css
+4 local .cmpInbox
+14 local .cmpInboxSummary
+21 local .cmpInboxList
+30 local .cmpInboxItem  | border=1px solid var(--border-subtle)
+42 local .cmpInboxBadge  | border=1px solid var(--border-subtle) · padding=1px var(--space-2)
+52 local .cmpInboxBadge[data-delivery="steer"]
+56 local .cmpInboxText  | flex=1 1 12rem
+64 local .cmpInboxText[data-empty="true"]
+69 local .cmpInboxActions
+76 local .cmpInboxError
+84 local .cmpInboxErrorText  | flex=1 1 16rem
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchInbox.tsx
+components InboxRow CodingWorkbenchInbox
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchInboxPanel.tsx
+components CodingWorkbenchInboxPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchInfoPanel.tsx
+components InformationFacts OptionalTaskWorkspaceManager TaskWorkspaceLocation ContextLegend ContextUsageAvailable ContextUsageSummary ContextUsagePanel CodingWorkbenchInfoPanel InformationDetails
+257 style inlineSize
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchIssueIntake.module.css
+1 local .cmp-issue-actions
+7 local .cmp-issue-alert  | border-inline-start=3px solid var(--feedback-danger)
+18 local .cmp-issue-alert:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+22 local .cmp-issue-support
+28 local .cmp-issue-grant-id
+33 local .cmp-issue-feedback
+38 local .cmp-issue-alert
+44 local .cmp-issue-hint
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchIssueIntake.tsx
+components CodingWorkbenchIssueIntake IssueSupportId GitHubIssueAccessGrant
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJiraIssueHint.tsx
+components CodingWorkbenchJiraIssueHint
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchLocationNotices.tsx
+components LocationBindingNotices WorkspaceHoldNotice
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchMcpServers.tsx
+components CodingWorkbenchMcpServers McpServersView ServerRow AuthorizationControl
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchModelActivation.tsx
+components CodingWorkbenchModelActivation
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchModelCards.tsx
+components CodexSubscriptionAuthCard AuthTruth CodexSetup SetupMethods SetupStatus SetupPlan
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPromptInputs.module.css
+5 local .cmpPicker  | padding=8px · border=1px solid var(--popover-border, var(--border-subtle))
+18 local .cmpPickerStatus
+27 local .cmpPickerStatus[data-state="error"]
+31 local .cmpPickerList  | gap=4px · max-height=220px
+42 local .cmpOption  | column-gap=8px · min-height=36px · padding=5px 8px · border=1px solid var(--border-subtle) · border-radius=7px
+58 local .cmpOption:hover, .cmpOption:focus-visible, .cmpOption[data-highlighted="true"]  | background=color-mix(in oklch, var(--accent) 10%, transparent)
+65 local .cmpOptionIcon  | width=18px · height=18px
+72 local .cmpOptionText
+77 local .cmpOptionName, .cmpOptionDirectory
+85 local .cmpOptionName  | font-size=12px
+90 local .cmpOptionDirectory  | font-size=10.5px
+96 local .cmpCommandOption
+100 local .cmpOptionDescription  | font-size=10.5px
+109 local .cmpPickerAction  | min-height=28px · padding=3px 10px · border=1px solid var(--border-subtle) · border-radius=7px
+121 local .cmpPickerAction:hover  | background=color-mix(in oklch, var(--accent) 10%, transparent)
+126 local .cmpPickerAction:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+131 local .cmpChips  | gap=6px · padding=4px 2px
+140 local .cmpChip  | gap=6px · max-width=min(340px, 100%) · min-height=30px · padding=3px 4px 3px 7px · border=1px solid var(--accent-line) · background=color-mix(in oklch, var(--accent) 7%, var(--card-surface))
+153 local .cmpChipPath  | font-size=12px
+161 local .cmpChipRemove  | width=22px · height=22px · border-radius=6px
+174 local .cmpChipRemove:hover
+179 local .cmpChipRemove:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchQuestions.tsx
+components CodingWorkbenchQuestions CodingWorkbenchQuestionsSurface QuestionStatus QuestionRequestForm QuestionField
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryAdd.tsx
+components RepositoryAddDialog
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryRemove.tsx
+components TasksConfirmation RemoveDialogDetails RepositoryRemoveDialog
+262 style object PATH_STYLE
+269 style object NOTE_STYLE
+276 style object MEMORY_NOTE_STYLE
+285 style object CHECK_STYLE
+307 style {CHECK_STYLE}
+335 style {PATH_STYLE}
+337 style {NOTE_STYLE}
+342 style {MEMORY_NOTE_STYLE}
+348 style {NOTE_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositorySelector.tsx
+components RepositoryMenu RepositoryChip BranchChip LocationChip SelectorField SelectorNotice FolderNotice GitEscape NoProjectNotice SelectorRecovery LocationSelectorField BranchSelectorField ReconnectAction SelectorRecoveryForState SelectorRecoveryNotice RepositorySelectorField ReconnectNotice SelectorRemoveDialog CodingWorkbenchRepositorySelector
+284 style display
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchResearchGrant.tsx
+components ResearchGrantChip ResearchGrantFacts ResearchFact
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSchedules.tsx
+components CodingWorkbenchSchedules ScheduleActions
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSetup.tsx
+components SetupNotices SetupActionRow CodingWorkbenchSetup SetupCard
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSetupHint.tsx
+components CodingWorkbenchSetupHint
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTrustAffordance.tsx
+components CodingWorkbenchTrustAffordance TrustRestrictedNotice

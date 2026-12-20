@@ -346,7 +346,8 @@ describe("startRegistryEgressProxy", () => {
     const userconfig = writeRegistryEgressUserconfig(parent, proxy).path;
     expect(userconfig.startsWith(join(parent, ".keiko-npm-"))).toBe(true);
     expect(readFileSync(userconfig, "utf8")).toBe(
-      `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
+      `; keiko-owner-pid=${String(process.pid)}\n` +
+        `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
         `https-proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n`,
     );
     if (process.platform !== "win32") {
@@ -642,13 +643,15 @@ describe("startRegistryEgressProxy", () => {
     await expect(closed).resolves.toBeDefined();
   });
 
-  it("refuses to start for a registry that is not a credential-free https URL", async () => {
-    await expect(
-      startRegistryEgressProxy({ registry: "http://registry.npmjs.org/" }),
-    ).rejects.toThrow(TypeError);
-    await expect(
-      startRegistryEgressProxy({ registry: "https://user:secret@registry.npmjs.org/" }),
-    ).rejects.toThrow(TypeError);
+  it("refuses to start for a registry that is not a credential-free http or https URL", async () => {
+    for (const registry of [
+      "https://user:secret@registry.npmjs.org/",
+      "http://user:secret@nexus.example.test/npm/",
+      "ftp://registry.npmjs.org/",
+      "file:///srv/registry/",
+    ]) {
+      await expect(startRegistryEgressProxy({ registry }), registry).rejects.toThrow(TypeError);
+    }
   });
 });
 

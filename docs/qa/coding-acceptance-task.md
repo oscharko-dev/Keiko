@@ -127,14 +127,15 @@ The scripted model:
 4. runs the check again, unless the case skips that check or makes it stale.
 
 In the #4519 cases it also calls Keiko's governed verifier (`keiko_verification`, the `test`
-verifier) directly after its edit or after its second check. On macOS that verifier needs a
-running container runtime, so without one it runs none of the project's commands. It must then
-answer at once that it cannot run here: it asks no one to allow the package scripts, installs
-nothing, and the run's own shell check counts as the verification. One case puts a `docker` client
-on `PATH` that only reports a stopped engine and points `DOCKER_HOST` at a socket file nobody
-serves, as a Docker Desktop that is installed and not running can leave behind; it passes only when
-Keiko never calls that client. These cases run in Supervised workspace only: the verifier's
-refusal does not depend on the mode, and the cases without it cover all three modes.
+verifier) directly after its edit or after its second check. On a Mac without a running container
+runtime that verifier runs the project's check under Seatbelt with the step's descendant owner
+(ADR-0043 D22, #4878); before that it ran none of the project's commands. Outside Full access the
+run then waits for the person to allow the project's package scripts (ADR-0147); the harness gives
+that Allow as the Workbench does and counts it. One case puts a `docker` client on `PATH` that only
+reports a stopped engine and points `DOCKER_HOST` at a socket file nobody serves, as a Docker
+Desktop that is installed and not running can leave behind; it passes only when Keiko never calls
+that client and the governed check still runs. No governed installation writes a lockfile or
+`package.json` (`--no-save`), and every case compares the files outside `src/` before and after.
 
 The script carries its own check command and target file, so the Maven cases edit `Invoice.java`. The production policy reads that command as a test check
 (`openCodeNativeVerificationKind`), and a unit test pins that.

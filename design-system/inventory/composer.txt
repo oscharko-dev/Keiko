@@ -1,0 +1,160 @@
+Source index · 6d0c959fa · composer
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx
+components AttachmentChip AttachmentStrip AttachDropZone AttachButton AttachRejectionAlert SentDocumentsNoteImpl SentImagesNote
+173 style {NATIVE_LIST_KEEP_PADDING_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/ChatDraftStatus.tsx
+components ChatDraftStatus
+
+packages/keiko-ui/src/app/components/desktop/composer/ComposerShell.tsx
+components ComposerTextarea ComposerShell
+74 DOM height
+75 DOM height
+
+packages/keiko-ui/src/app/components/desktop/composer/MarkdownComposer.module.css
+1 local .cmpRoot  | border-radius=8px
+6 local .cmpRoot:has([data-keyboard-focus="true"]:focus-visible)  | outline=1px solid var(--fg-muted) · outline-offset=4px
+12 local .cmpRoot:has([data-keyboard-focus="true"]:focus-visible)
+17 local .cmpEditor  | min-height=64px · max-height=min(420px, 45dvh) · font=400 15px/1.5 var(--font-ui) · padding=3px 4px
+33 local .cmpEditor > p:first-child:last-child:empty::before
+39 local .cmpEditor p  | margin=6px 0
+43 local .cmpEditor > p:first-child
+46 local .cmpEditor h1  | font-size=24px
+49 local .cmpEditor h2  | font-size=19px
+52 local .cmpEditor h3  | font-size=16px
+55 local .cmpEditor h1, .cmpEditor h2, .cmpEditor h3  | margin=12px 0 6px
+62 local .cmpEditor ul, .cmpEditor ol  | padding-left=24px · margin=8px 0
+67 local .cmpEditor li  | margin=4px 0
+70 local .cmpEditor blockquote  | margin=10px 0 · padding=2px 14px · border-left=3px solid var(--accent-line)
+76 local .cmpEditor strong
+79 local .cmpEditor code  | font=500 12.5px/1.6 var(--font-mono) · padding=1px 5px · border=1px solid var(--line-soft) · border-radius=5px
+87 local .cmpEditor [data-markdown-link]
+91 local .cmpEditor [data-markdown-image]
+94 local .cmpEditor:focus-visible
+97 local .cmpEditor [data-placeholder]::before
+105 local .cmpCode  | margin=10px 0 · border=1px solid var(--line-soft) · border-radius=8px
+114 local .cmpCode:focus-within
+117 local .cmpCodeHeader  | gap=8px · padding=5px 10px · border-bottom=1px solid var(--line-soft)
+126 local .cmpLanguage  | font=500 11px var(--font-mono) · border-radius=4px · padding=4px
+135 local .cmpLanguage:focus-visible, .cmpContinue:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+140 local .cmpContinue  | border-radius=4px · font=400 11px var(--font-ui) · padding=4px 6px
+149 local .cmpContinue:hover
+153 local .cmpCodeHost  | min-height=84px
+156 local .cmpFallback  | min-height=84px · max-height=240px · padding=10px 14px · font=400 13px/1.6 var(--font-mono)
+170 local .cmpNotice  | padding=3px 10px · font=400 11px/1.5 var(--font-ui)
+175 local .cmpNotice:not([hidden])
+
+packages/keiko-ui/src/app/components/desktop/composer/MarkdownComposer.tsx
+components MarkdownComposer
+
+packages/keiko-ui/src/app/components/desktop/composer/composer-code-runtime.ts
+172 DOM height
+
+packages/keiko-ui/src/app/components/desktop/composer/composerParts.module.css
+6 local .cmpComposerFooter .cmpComposerWrap
+13 local .cmpComposerNotice  | padding-inline=4px
+24 local .cmpComposerNotice[data-state="failed"]
+28 local .cmpComposerNotice[data-state="danger"]
+37 local .cmpModelChip.cmpModelChip  | min-width=min(9rem, 100%) · max-width=min(22rem, 100%)
+43 local .cmpModelChip.cmpModelChip .cmpModelChipSelect
+
+packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.module.css
+4 local .cmpMdeRoot  | border=1px solid var(--border-default)
+15 local .cmpMdeRoot:focus-within
+19 local .cmpMdeBar  | min-height=44px · padding=6px 8px 6px 10px · border-bottom=1px solid var(--border-subtle)
+28 local .cmpMdeGrow
+31 local .cmpMdeTools  | gap=2px
+39 local .cmpMdeDivider  | width=1px · height=18px · margin=0 6px
+45 local .cmpMdeRoot .cmpMdeTool  | width=30px · border=1px solid transparent
+56 local .cmpMdeRoot .cmpMdeTool:hover:enabled
+60 local .cmpMdeRoot .cmpMdeTool[aria-pressed="true"]
+65 local .cmpMdeRoot .cmpMdeTool:disabled
+69 local .cmpMdeBlock  | min-width=128px · padding=0 8px · border=1px solid var(--border-subtle) · font=var(--weight-medium) 12.5px var(--font-ui)
+81 local .cmpMdeViews  | gap=2px · padding=3px · border=1px solid var(--border-subtle)
+92 local .cmpMdeViews button  | gap=6px · height=26px · padding=0 10px · border-radius=calc(var(--radius-control) - 3px)
+105 local .cmpMdeViews button:hover:enabled
+108 local .cmpMdeViews button[aria-pressed="true"]  | box-shadow=inset 0 0 0 1px var(--border-subtle)
+113 local .cmpMdeViews button:disabled
+118 local .cmpMdeRoot .cmpMdeTool:focus-visible, .cmpMdeBlock:focus-visible, .cmpMdeViews button:focus-visible, .cmpMdeMeta summary:focus-visible, .cmpMdePreview:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=1px
+128 local .cmpMdeMetadata[data-guided="true"]
+136 local .cmpMdeMeta  | border-bottom=1px solid var(--border-subtle)
+140 local .cmpMdeMeta summary  | padding=8px 14px
+149 local .cmpMdeMetaCount
+154 local .cmpMdeMeta textarea  | padding=10px 16px 14px · border-top=1px solid var(--border-subtle) · font=400 12.5px/1.6 var(--font-mono)
+168 local .cmpMdeBody
+173 local .cmpMdePage
+181 local .cmpMdeDocument  | padding=26px 32px 48px
+194 local .cmpMdeDocument > :first-child
+197 local .cmpMdeDocument h1  | margin=4px 0 16px · font-size=25px · letter-spacing=-0.01em
+204 local .cmpMdeDocument h2  | margin=26px 0 11px · padding-bottom=6px · border-bottom=1px solid var(--border-subtle) · font-size=18px
+211 local .cmpMdeDocument h3  | margin=20px 0 8px
+216 local .cmpMdeDocument p  | margin=11px 0
+219 local .cmpMdeDocument ul, .cmpMdeDocument ol  | margin=11px 0 · padding-left=22px
+224 local .cmpMdeDocument li  | margin=5px 0
+227 local .cmpMdeDocument li > p
+230 local .cmpMdeDocument strong
+233 local .cmpMdeDocument code  | padding=1px 6px · border=1px solid var(--border-subtle) · border-radius=5px · font=500 12.5px var(--font-mono)
+241 local .cmpMdeDocument blockquote  | margin=14px 0 · padding=3px 16px · border-left=3px solid var(--accent-line)
+247 local .cmpMdeDocument hr  | margin=22px 0 · border-top=1px solid var(--border-default)
+252 local .cmpMdeDocument [data-markdown-link]  | text-underline-offset=2px
+257 local .cmpMdeDocument [data-markdown-image]
+260 local .cmpMdeDocument [data-placeholder]::before
+269 local .cmpMdeSource  | padding=22px 26px
+282 local .cmpMdeRoot[data-view="split"] .cmpMdeSource  | border-right=1px solid var(--border-default)
+285 local .cmpMdePreview  | padding=22px 28px
+294 local .cmpMdeStatus  | min-height=28px · padding=4px 12px · border-top=1px solid var(--border-subtle) · font=400 11.5px var(--font-ui)
+305 local .cmpMdeNotice
+312 local .cmpMdeViews span
+315 local .cmpMdeDocument  | padding=18px 16px 32px
+318 local .cmpMdeRoot[data-view="split"] .cmpMdeBody
+321 local .cmpMdeRoot[data-view="split"] .cmpMdeSource  | border-bottom=1px solid var(--border-default)
+327 local .cmpMdeRoot, .cmpMdeViews
+331 local .cmpMdeRoot .cmpMdeTool[aria-pressed="true"], .cmpMdeViews button[aria-pressed="true"]  | outline=1px solid Highlight
+
+packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.tsx
+components MarkdownEditor DocumentFrontMatter FormattedSurface SourceSurface FrontMatterField MarkdownStatus
+
+packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditorToolbar.tsx
+components ToolButton BlockStyleSelect HistoryButtons MarkdownEditorToolbar MarkdownViewSwitch
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeed.module.css
+4 local .cmpWait  | font-size=var(--text-body-sm, 13px)
+13 local .cmpWaitClock
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.module.css
+5 local .cmpSpeed
+16 local .cmpSpeedFace  | width=30px · height=30px · border-radius=9px
+31 local .cmpSpeedFace:hover, .cmpSpeedFace:focus-visible, .cmpSpeed[data-open] .cmpSpeedFace  | background=color-mix(in oklch, var(--text-primary) 7%, transparent)
+37 local .cmpSpeedFace:focus-visible  | outline-offset=2px
+42 local .cmpSpeed[data-level="fast"]
+48 local .cmpSpeed[data-level="moderate"]
+54 local .cmpSpeed[data-level="slow"]
+60 local .cmpSpeedDial
+65 local .cmpSpeedTrack
+69 local .cmpSpeedFill
+76 local .cmpSpeed:not([data-level]) .cmpSpeedFill
+80 local .cmpSpeedNeedle  | transform-origin=12px 14px
+87 local .cmpSpeedTip  | bottom=calc(100% + 8px) · gap=2px · max-width=min(260px, calc(100vw - 16px)) · padding=10px 12px · border=1px solid var(--border-default) · font-size=12px
+116 local .cmpSpeedTip::after  | height=8px
+123 local .cmpSpeed:hover:not([data-dismissed]) .cmpSpeedTip, .cmpSpeed:has(.cmpSpeedFace:focus-visible):not([data-dismissed]) .cmpSpeedTip, .cmpSpeed[data-open] .cmpSpeedTip
+130 local .cmpSpeedTipTitle  | gap=7px · font-size=12.5px
+139 local .cmpSpeedTipDot  | width=8px · height=8px
+146 local .cmpSpeedTipRate  | margin-top=4px · font-size=16px
+154 local .cmpSpeedTipLine
+158 local .cmpSpeedTipFoot  | margin-top=6px · padding-top=6px · border-top=1px solid var(--border-subtle) · font-size=11.5px
+166 local .cmpSpeed, .cmpSpeedFill, .cmpSpeedNeedle, .cmpSpeedTip
+175 local .cmpSpeedTrack
+179 local .cmpSpeedFill, .cmpSpeedNeedle
+184 local .cmpSpeedTipDot
+189 local .cmpSpeedFace:focus-visible
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.tsx
+components Dial ModelSpeedGauge
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedIndicator.tsx
+components ModelWaitNotice ChatModelProgressNotice ToolWaitNotice
+
+packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedReadingContext.tsx
+components ModelSpeedReadingProvider

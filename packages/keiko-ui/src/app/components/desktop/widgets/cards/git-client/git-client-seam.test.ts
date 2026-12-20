@@ -349,6 +349,7 @@ describe("useGitActions", () => {
           workspaceAvailable: true,
         },
       })),
+      initializeRepository: vi.fn<GitClientSeam["initializeRepository"]>(),
       cloneRepository: vi.fn(async () => ({
         project: {
           path: "/r",

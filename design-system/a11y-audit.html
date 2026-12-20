@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="keiko-tokens.css" />
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="audit-palette.generated.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="keiko-inputs.css" />
     <style>
@@ -412,13 +413,20 @@
           ? '<span class="m-verdict aaa">AAA</span>'
           : '<span class="m-verdict aa">AA</span>';
       }
+      var pairs = [];
+      CHECKS.forEach(function (c) {
+        if (c.cat) curMin = c.min;
+        else pairs.push({ fg: c.fg, bg: c.bg, base: c.base, min: curMin });
+      });
+      var measurements = KeikoA11y.measureBatch(pairs);
+      var pairIndex = 0;
       CHECKS.forEach(function (c) {
         if (c.cat) {
           html += '<tr><td class="m-cat" colspan="8">' + c.cat + "</td></tr>";
           curMin = c.min;
           return;
         }
-        var res = KeikoA11y.measure({ fg: c.fg, bg: c.bg, base: c.base, min: curMin });
+        var res = measurements[pairIndex++];
         function cell(m) {
           var r = res.ratios[m];
           return '<td class="m-num">' + (Number.isNaN(r) ? "—" : r.toFixed(2)) + "</td>";

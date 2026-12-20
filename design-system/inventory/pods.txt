@@ -1,0 +1,225 @@
+Source index · 6d0c959fa · pods
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/connector-windows-context.tsx
+components ConnectorWindowsProvider
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ConnectorPickerWidget.module.css
+1 local .lazyWidgetScope
+5 local .lazyWidgetScope:global(.connector-picker)  | gap=8px · padding=12px 14px · font-size=12.5px
+16 local .lazyWidgetScope :global(.connector-picker-label)  | font-size=11px · letter-spacing=0.04em
+24 local .lazyWidgetScope :global(.connector-picker-select)  | min-height=28px · padding=6px 9px · border=1px solid var(--border-strong) · font-size=12.5px
+35 local .lazyWidgetScope :global(.connector-picker-select):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+41 local .lazyWidgetScope :global(.connector-picker-status), .lazyWidgetScope :global(.connector-picker-empty)  | gap=8px · padding=12px 14px · font-size=12.5px
+52 local .lazyWidgetScope :global(.connector-picker-empty p)
+56 local .lazyWidgetScope :global(.connector-picker-error)  | gap=8px · margin=12px 14px · padding=9px 11px · border=1px solid var(--border-strong) · background=color-mix(in oklch, var(--feedback-danger) 12%, var(--surface-primary)) · font-size=12.5px
+70 local .lazyWidgetScope :global(.connector-picker-error p)
+74 local .lazyWidgetScope :global(.connector-picker-retry)  | min-height=24px · padding=3px 10px · border=1px solid var(--border-strong) · font-size=12px
+85 local .lazyWidgetScope :global(.connector-picker-retry):hover
+89 local .lazyWidgetScope :global(.connector-picker-retry):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+95 local .lazyWidgetScope :global(.connector-picker-retry)  | transition=border-color 0.15s ease
+100 local .lazyWidgetScope :global(.connector-picker-selected)  | gap=6px · font-size=12px
+109 local .lazyWidgetScope :global(.connector-picker-guidance)  | min-height=20px · padding=1px 6px · border=1px solid var(--border-strong) · font-size=10.5px
+126 local .lazyWidgetScope :global(.connector-picker-guidance[data-tone="warning"])  | background=color-mix(in oklch, var(--feedback-warning) 12%, var(--surface-primary))
+131 local .lazyWidgetScope :global(.connector-picker-guidance[data-tone="danger"])  | background=color-mix(in oklch, var(--feedback-danger) 12%, var(--surface-primary))
+136 local .lazyWidgetScope :global(.connector-picker-notice)  | font-size=11.5px
+142 local .lazyWidgetScope :global(.connector-picker-notice[data-tone="danger"])
+146 local .lazyWidgetScope :global(.connector-picker-notice[data-tone="muted"])
+150 local .lazyWidgetScope :global(.connector-picker-footer)  | padding-top=4px
+155 local .lazyWidgetScope :global(.connector-picker-create-link)  | height=36px · padding=0 18px · border-radius=10px · font-size=12.5px
+163 local .lazyWidgetScope :global(.connector-picker-create-link):hover
+167 local .lazyWidgetScope :global(.connector-picker-create-link):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+172 local .lazyWidgetScope:global(.connector-node)
+184 local .lazyWidgetScope :global(.connector-node-manage)  | min-height=44px
+201 local .lazyWidgetScope :global(.connector-node-manage):hover
+205 local .lazyWidgetScope :global(.connector-node-manage):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+210 local .lazyWidgetScope :global(.connector-node-icon)  | width=56px · height=56px · border=1px solid var(--border-strong)
+222 local .lazyWidgetScope :global(.connector-node-title)  | font-size=16px
+231 local .lazyWidgetScope :global(.connector-node-kicker)  | font-size=12px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ConnectorPickerWidget.tsx
+components LoadingState ErrorState EmptyState SelectedBadge EmptyPicker KnowledgeConnectorNode BoundKnowledgeConnectorNode BoundJiraConnectorNode BoundGitHubConnectorNode ConnectorPickerWidget
+666 style {NATIVE_BLOCK_STYLE}
+672 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-actions.tsx
+components SourcePickerIntro NativeSourcePickerActions SourcePickerPanel ConnectSourcePathRow SourceDisplayNameRow RepositoryModeRow SpecificFilesDisclosure RepositoryFilesNote ConnectSourceFields ConnectSourceForm ActionProgress ProgressBar IndexActionRow MaintenanceActionsGroup ConfirmModal AffectedSetsNotice CapsuleActions
+1085 style {progressStyle(value)}
+1176 style {NATIVE_FIELDSET_RESET_STYLE}
+1314 style {NATIVE_DIALOG_STYLE}
+1346 style marginTop
+
+packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-detail.tsx
+components SectionHeading MoreRowsButton MetricCard ProgressBar ProgressRow IndexingStatusSection EmbeddingCompatibilitySection OverviewRow OverviewSection ContextualHealthCallout ContextualRetrievalSection SourcesSection PrivacySection DiagnosticGroupRow DiagnosticRow HealthDiagnosticsSection JobTimestamp JobRow IndexingJobsSection IndexingRecoverySection LargeDocumentRow LargeDocumentSection CapsuleDetail
+284 style {progressStyle(value)}
+770 style {NATIVE_BLOCK_STYLE}
+986 style {NATIVE_BLOCK_STYLE}
+1069 style {progressStyle(total > 0 ? src.indexedCount / total : 0)}
+1073 style {progressStyle(total > 0 ? src.failedCount / total : 0)}
+1077 style {progressStyle(total > 0 ? src.skippedCount / total : 0)}
+
+packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-rename.tsx
+components RenameFields CapsuleRename
+
+packages/keiko-ui/src/app/local-knowledge/[capsuleId]/source-rebind-control.tsx
+components SourceRebindControl
+
+packages/keiko-ui/src/app/local-knowledge/capsule-detail.module.css
+1 local .detailPage  | gap=14px · max-width=920px · padding-block=18px 24px
+7 local .backButton
+12 local .detailContent  | gap=16px
+16 local .cmpJobWithFileErrors
+20 local .explainable
+26 local .explainable:not(.explainableBlock)
+30 local .explainableBlock
+35 local .explainable:focus-visible  | border-radius=6px · outline=2px solid var(--focus-ring) · outline-offset=3px
+41 local .helpTooltip  | top=calc(100% + 8px) · max-width=min(340px, calc(100vw - 48px)) · padding=8px 10px · border=1px solid var(--popover-border) · border-radius=8px · font-size=12px
+62 local .explainable[data-placement="top"] .helpTooltip  | bottom=calc(100% + 8px)
+67 local .explainableBlock > .helpTooltip  | left=10px
+71 local .explainableBlock > :global(.lkd-metric-card), .explainableBlock > :global(.lkd-status-bar-row), .explainableBlock > :global(.lkd-status-callout)
+77 local .podHeader  | min-height=34px
+82 local .podTitle
+89 local .sourceSetup  | padding=16px · gap=14px · border=1px solid var(--border-subtle)
+100 local .sourceSetupHeader  | gap=12px
+107 local .sourceSetupTitle  | font-size=15px
+115 local .sourceSetupDescription  | max-width=560px · margin=4px 0 0 · font-size=12.5px
+123 local .sourcePickerPanel  | gap=12px · padding=12px · border=1px solid var(--border-subtle) · border-radius=8px
+134 local .sourcePickerCopy  | gap=4px
+141 local .sourcePickerTitle  | font-size=13px
+148 local .sourcePickerDescription  | font-size=12px
+154 local .sourcePickerFormats  | font-size=11.5px
+160 local .sourcePickerActions  | gap=8px
+167 local .sourcePickerActions :global(.lk-btn)  | min-inline-size=148px
+172 local .selectedSourceNote  | margin=-2px 0 0 · font-size=12px
+179 local .sourceSetup :global(.lkd-connect-form)  | gap=12px
+184 local .sourceSetup :global(.lkd-connect-row)  | gap=7px
+188 local .sourceSetup :global(.lkd-connect-path-group)
+192 local .sourceSetup :global(.lkd-connect-path-group .lk-btn)
+196 local .specificFilesDisclosure  | margin=-2px 0 0
+202 local .specificFilesSummary  | gap=8px · min-height=28px · font-size=12px
+214 local .specificFilesSummary::-webkit-details-marker
+218 local .specificFilesDisclosure textarea  | margin-top=6px
+222 local .indexPrompt  | padding-top=2px
+226 local .maintenanceDisclosure, .advancedDisclosure  | border-top=1px solid var(--border-subtle)
+231 local .maintenanceDisclosure  | margin-top=2px · padding-top=4px
+236 local .advancedDisclosure  | padding-top=6px
+240 local .disclosureSummary  | grid-template-columns=max-content minmax(0, 1fr) 24px · gap=10px · min-height=34px · font-size=13px
+253 local .disclosureSummary::-webkit-details-marker
+257 local .disclosureIcon  | width=22px · height=22px · border=1px solid var(--border-subtle) · border-radius=999px
+270 local .disclosureIcon::before, .disclosureIcon::after  | border-radius=999px
+281 local .disclosureIcon::before  | width=8px · height=1.5px
+286 local .disclosureIcon::after  | width=1.5px · height=8px
+291 local .maintenanceDisclosure[open] .disclosureIcon::after, .advancedDisclosure[open] .disclosureIcon::after, .specificFilesDisclosure[open] .disclosureIcon::after
+297 local .disclosureSummary > span:nth-child(2)  | font-size=12px
+305 local .maintenanceDisclosure :global(.lkd-limit-note)  | margin=6px 0 10px
+309 local .maintenanceDisclosure :global(.lkd-actions-group)  | padding-bottom=2px
+313 local .advancedStack  | gap=18px · padding-top=14px
+320 local .capsulePodGlyph, .capsuleSetGlyph
+328 local .capsulePodGlyph  | width=15px · height=15px
+334 local .capsulePodGlyph::before, .capsulePodGlyph::after
+341 local .capsulePodGlyph::before
+346 local .capsulePodGlyph::after  | inset=2px
+351 local .capsuleSetGlyph  | width=14px · height=14px · border=2px solid currentColor · border-radius=3px · box-shadow=inset 0 0 0 2px var(--surface-inset)
+359 local .capsuleRowInfo
+363 local .capsuleRowInfo :global(.lk-capsule-name)
+369 local .detailPage  | padding-inline=18px
+373 local .sourceSetup  | padding=14px
+377 local .sourcePickerPanel, .sourceSetup :global(.lkd-connect-path-group)
+382 local .sourcePickerActions
+386 local .helpTooltip  | max-width=min(280px, calc(100vw - 36px))
+390 local .disclosureSummary  | grid-template-columns=minmax(0, 1fr) 24px
+394 local .disclosureSummary > span:nth-child(2)
+
+packages/keiko-ui/src/app/local-knowledge/capsule-set-compose.tsx
+components MemberCheckbox CapsuleSetComposeDialog
+142 style display marginLeft color
+226 style {NATIVE_DIALOG_STYLE}
+
+packages/keiko-ui/src/app/local-knowledge/capsule/capsule-detail-page-body.tsx
+components CapsuleDetailPageBody
+
+packages/keiko-ui/src/app/local-knowledge/capsule/error.tsx
+components CapsuleDetailRouteError
+
+packages/keiko-ui/src/app/local-knowledge/capsule/page.tsx
+components CapsuleDetailPage
+
+packages/keiko-ui/src/app/local-knowledge/connector-graph.tsx
+components AlertBanner CreateCapsuleDialog DisconnectConfirmDialog DeleteCapsuleSetConfirmDialog EmbeddingGuidanceBadge EmbeddingGuidanceDescription ManualRefreshPanel SetCountsList IndexOrCancelBtn CapsuleRowActions CapsuleRow EmptyState CapsuleSection CapsuleSetRow CapsuleSetSection GraphPageHeader ConnectorGraph
+219 style {NATIVE_DIALOG_STYLE}
+308 style {NATIVE_DIALOG_STYLE}
+365 style {NATIVE_DIALOG_STYLE}
+684 style {NATIVE_FIELDSET_RESET_STYLE}
+878 style display flexDirection gap listStyle padding margin
+888 style display
+989 style display color
+1043 style display flexDirection gap listStyle padding margin
+1053 style display
+1320 style {NATIVE_BLOCK_STYLE}
+1330 style flex minHeight overflowY
+
+packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.module.css
+4 local .cmpMigrationBanner  | border=1px solid var(--feedback-warning)
+16 local .cmpMigrationBanner[data-tone="danger"]
+21 local .cmpMigrationTitle
+27 local .cmpMigrationText
+33 local .cmpMigrationActions
+39 local .cmpMigrationPods
+48 local .cmpMigrationPod  | border-left=3px solid var(--border-subtle)
+58 local .cmpMigrationPod[data-tone="ok"]
+62 local .cmpMigrationPod[data-tone="warn"]
+66 local .cmpMigrationPod[data-tone="danger"]
+70 local .cmpMigrationPodName
+75 local .cmpMigrationPodState
+82 local .cmpMigrationDialog.cmpMigrationDialog  | width=min(640px, calc(100vw - 32px))
+86 local .cmpMigrationNote
+92 local .cmpMigrationPodChoices
+100 local .cmpMigrationChoice  | border=1px solid var(--border-subtle)
+110 local .cmpMigrationChoiceLegend
+117 local .cmpMigrationChoiceOption input, .cmpMigrationDelete input
+122 local .cmpMigrationChoiceOption  | min-height=24px
+132 local .cmpMigrationDelete  | border=1px solid var(--feedback-danger)
+143 local .cmpMigrationDeleteWarning, .cmpMigrationError
+151 local .cmpMigrationBanner, .cmpMigrationDelete, .cmpMigrationChoice, .cmpMigrationPod
+
+packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.tsx
+components ProgressList StopButton BannerActions MigrationBanner ConfirmStep ChoiceGroup PodChoiceList ChooseStep StartHint DeleteAcknowledgement StartButton DialogActions DialogError DialogFrame MigrationDialog EmbeddingMigrationPanel
+908 style {NATIVE_DIALOG_STYLE}
+
+packages/keiko-ui/src/app/local-knowledge/detail-help.tsx
+components Explainable
+
+packages/keiko-ui/src/app/local-knowledge/html-manual-pod-refresh.tsx
+components HtmlManualPodRefresh ConfirmRow
+
+packages/keiko-ui/src/app/local-knowledge/manual-pod-job-progress.tsx
+components ManualPodGapCounts ManualPodGapReasons ManualPodProgressView
+
+packages/keiko-ui/src/app/local-knowledge/manual-refresh-panel.module.css
+4 local .panelScope
+12 local .panelScope:global(.lkd-manual-refresh)  | margin-top=6px · padding=8px 10px · border=1px solid var(--line-soft) · gap=6px
+23 local .panelScope :global(.lkd-manual-refresh-heading)  | gap=8px
+30 local .panelScope :global(.lkd-manual-refresh-title)  | font-size=11px · letter-spacing=0.05em
+38 local .panelScope :global(.lkd-manual-refresh-counts)  | font-size=11.5px
+46 local .panelScope :global(.lkd-manual-refresh-counts) dt
+51 local .panelScope :global(.lkd-manual-refresh-counts) dt::after
+55 local .panelScope :global(.lkd-manual-refresh-counts) dd  | margin=0 14px 0 0
+61 local .panelScope :global(.lkd-manual-refresh-note)  | font-size=11.5px
+68 local .panelScope :global(.lkd-manual-refresh-guidance)  | padding-left=16px · gap=2px · font-size=11.5px
+
+packages/keiko-ui/src/app/local-knowledge/pod-drag-handle.tsx
+components PodDragHandle
+44 DOM cursor
+50 DOM cursor
+59 DOM cursor
+193 style left top
+
+packages/keiko-ui/src/app/local-knowledge/pod-icon.tsx
+components PodIcon
+
+packages/keiko-ui/src/app/local-knowledge/set-counts.module.css
+5 local .scope :global(.lkd-set-counts)  | font-size=11.5px
+13 local .scope :global(.lkd-set-counts) dt
+18 local .scope :global(.lkd-set-counts) dt::after
+22 local .scope :global(.lkd-set-counts) dd  | margin=0 14px 0 0
+28 local .scope :global(.lkd-set-counts-reasons)  | padding-left=16px · gap=2px · font-size=11.5px

@@ -32,6 +32,7 @@ import type {
   WindowsTreeKillResult,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  executionRootSeatbeltEnvironment,
   planIsolatedRun,
   probeBackends,
   resolveLocalDockerEndpoint,
@@ -76,6 +77,14 @@ import {
   type WindowsStepLaunch,
 } from "./windows-step.js";
 import { planWindowsStepNode, type WindowsStepNodeProbe } from "./windows-step-node.js";
+import {
+  darwinStepStdio,
+  takeDarwinStepCustody,
+  unprovenEnd,
+  type DarwinStepCustody,
+  type DarwinStepDescendantPorts,
+  type DescendantSweepEvidence,
+} from "./darwin-step-custody.js";
 
 export interface SpawnOptions {
   readonly cwd: string;
@@ -91,6 +100,7 @@ export interface SpawnOptions {
   readonly windowsVerbatimArguments?: boolean | undefined;
   // Descriptor 3 carries the private Git credential exchange for a governed HTTPS push.
   // For a Windows AppContainer step (#4496), descriptors 3 and 4 carry launch frames and answers.
+  // For a macOS execution-root step (#4878), descriptor 3 is the step's sandbox member.
   readonly stdio?:
     ["pipe", "pipe", "pipe", "pipe"] | ["pipe", "pipe", "pipe", "pipe", "pipe"] | undefined;
 }
@@ -190,6 +200,11 @@ export interface RunCommandDeps {
   readonly windowsStepPreparationTimeoutMs?: number | undefined;
   // Hermetic test seam: how the step Node.js plan reads an install's npm CLI script (#4492).
   readonly windowsStepNodeProbe?: WindowsStepNodeProbe | undefined;
+  // #4878: receives each macOS execution-root step's descendant sweep (darwin-step-custody.ts), so
+  // a composition that owns a log port records it. A callback that throws fails the step closed.
+  readonly onDescendantsSwept?: DescendantSweepEvidence | undefined;
+  // Hermetic test seam: the process table and settle time of that sweep.
+  readonly darwinStepDescendants?: DarwinStepDescendantPorts | undefined;
 }
 
 // Body-free evidence of a termination decision, handed to the optional `onTerminated` seam below.
@@ -1804,6 +1819,13 @@ interface RunState {
   // A `windows-appcontainer` step (#4496): the supervisor's answers, the descriptor that ends the
   // step, and the removal of the supervisor copy, run once when the run settles.
   windowsStep: WindowsStepState | undefined;
+  // A macOS execution-root step (#4878): the custody of its sandbox instance, and the failure its
+  // sweep left when it could not prove that every process of the step ended.
+  darwinCustody: DarwinStepCustody | undefined;
+  descendantFailure: Error | undefined;
+  // Whether the step's command had run out of time when it exited. The sweep that follows is
+  // cleanup time, not step time, so it never turns a timely exit into a timeout.
+  timedOutAtExit: boolean | undefined;
 }
 
 interface WindowsStepState {
@@ -1958,6 +1980,7 @@ function cleanup(state: RunState, signal: AbortSignal): void {
   disarmTerminationEscalation(state);
   state.windowsTerminationReservation?.release();
   state.windowsStep?.release();
+  state.darwinCustody?.release();
   // Remove the ephemeral HOME exactly once, on whichever settle path fires first (C5).
   if (!state.homeCleaned && state.home !== undefined && state.homeDir !== undefined) {
     state.homeCleaned = true;
@@ -2163,7 +2186,8 @@ function settleClosedChild(
   ctx.state.settled = true;
   // The step has ended. Releasing its drives and copy spends cleanup time, not the step budget.
   const completion = ctx.state.windowsStep?.completion;
-  const timedOut = completion === undefined && commandTimedOutAtClose(ctx);
+  const timedOut =
+    completion === undefined && (ctx.state.timedOutAtExit ?? commandTimedOutAtClose(ctx));
   cleanup(ctx.state, ctx.input.signal);
   const exitCode =
     completion === undefined
@@ -2193,6 +2217,8 @@ function unconfirmedExitCode(
   code: number | null,
   timedOut: boolean,
 ): number | null | Error {
+  // A step whose processes could not all be proven ended fails closed, whatever else happened.
+  if (ctx.state.descendantFailure !== undefined) return ctx.state.descendantFailure;
   if (ctx.state.spawnCallbackError !== undefined) return ctx.state.spawnCallbackError;
   if (ctx.state.childProcessError !== undefined) return ctx.state.childProcessError;
   if (timedOut) return new CommandTimeoutError("command timed out", timeoutOf(ctx));
@@ -2278,8 +2304,23 @@ function settleOnClose(
   resolve: (r: CommandResult) => void,
   reject: (e: unknown) => void,
 ): void {
+  const custody = ctx.state.darwinCustody;
+  if (custody !== undefined) {
+    // The command's exit starts the sweep; its stdio may stay open until the sweep ends a holder.
+    ctx.child.once("exit", () => {
+      ctx.state.timedOutAtExit = commandTimedOutAtClose(ctx);
+      disarmCommandTriggers(ctx.state, ctx.input.signal);
+      void endDarwinStep(ctx, custody);
+    });
+  }
   ctx.child.on("close", (code, signalName) => {
-    settleClosedChild(ctx, code, signalName, resolve, reject);
+    if (custody === undefined || ctx.state.settled) {
+      settleClosedChild(ctx, code, signalName, resolve, reject);
+      return;
+    }
+    void endDarwinStep(ctx, custody).then(() => {
+      settleClosedChild(ctx, code, signalName, resolve, reject);
+    });
   });
   ctx.child.once("spawn", () => {
     ctx.state.spawnConfirmed = true;
@@ -2392,6 +2433,9 @@ function createRunState(
     homeCleaned: false,
     windowsTerminationReservation,
     windowsStep: undefined,
+    darwinCustody: undefined,
+    descendantFailure: undefined,
+    timedOutAtExit: undefined,
   };
 }
 
@@ -2528,16 +2572,46 @@ function spawnChild(
       // supervisor's own child, gets a console window of its own (#4597, #4621).
       windowsHide: true,
       ...(target.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
-      ...(target.windowsStep === undefined ? {} : { stdio: windowsStepStdio() }),
+      ...stepDescriptors(target),
     });
-    if (frames !== undefined && state.windowsStep !== undefined) {
-      startWindowsStep(child, state.windowsStep, frames, deadline);
-    }
+    startConfinedStep(child, { target, deps, state, frames, deadline });
     return child;
   } catch (error) {
     cleanup(state, input.signal);
     throw asError(error, "spawn failed");
   }
+}
+
+// The descriptors beyond the standard streams a confined step needs: the Windows supervisor's
+// control and answers (#4496), or the macOS step's sandbox member (#4878).
+function stepDescriptors(target: SpawnTarget): Pick<SpawnOptions, "stdio"> {
+  if (target.windowsStep !== undefined) return { stdio: windowsStepStdio() };
+  return confinedDarwinTarget(target) ? { stdio: darwinStepStdio() } : {};
+}
+
+// A Windows step receives its launch frames (#4496); a macOS execution-root step is held until its
+// member proves that it left nothing behind (#4878).
+function startConfinedStep(
+  child: ChildProcess,
+  step: {
+    readonly target: SpawnTarget;
+    readonly deps: RunCommandDeps;
+    readonly state: RunState;
+    readonly frames: ReturnType<typeof windowsStepFrames> | undefined;
+    readonly deadline: WindowsStepDeadline;
+  },
+): void {
+  const { target, deps, state, frames, deadline } = step;
+  if (frames !== undefined && state.windowsStep !== undefined) {
+    startWindowsStep(child, state.windowsStep, frames, deadline);
+  }
+  if (!confinedDarwinTarget(target) || child.pid === undefined) return;
+  state.darwinCustody = takeDarwinStepCustody(
+    child,
+    child.pid,
+    deps.darwinStepDescendants,
+    deps.onDescendantsSwept,
+  );
 }
 
 /**
@@ -2729,6 +2803,30 @@ function writeBoundedInput(ctx: ExecContext): void {
   }
 }
 
+// #4878: once the step's command has exited, its sandbox member ends every process of the step's
+// instance and proves that none remains. A sweep that proves nothing leaves the step's failure and
+// lets go of the streams a survivor may still hold, so the step settles, closed, instead of waiting
+// on them.
+function endDarwinStep(ctx: ExecContext, custody: DarwinStepCustody): Promise<void> {
+  return custody.end().then(
+    (sweep) => {
+      const failure = unprovenEnd(sweep);
+      if (failure === undefined) return;
+      ctx.state.descendantFailure ??= failure;
+      releaseDarwinStep(ctx.child, custody);
+    },
+    (error: unknown) => {
+      ctx.state.descendantFailure ??= asError(error, "command descendant sweep failed");
+      releaseDarwinStep(ctx.child, custody);
+    },
+  );
+}
+
+function releaseDarwinStep(child: ChildProcess, custody: DarwinStepCustody): void {
+  custody.release();
+  for (const stream of child.stdio) stream?.destroy();
+}
+
 function confinedDarwinTarget(target: SpawnTarget): boolean {
   return (
     target.attestation?.platform === "darwin" &&
@@ -2737,30 +2835,17 @@ function confinedDarwinTarget(target: SpawnTarget): boolean {
   );
 }
 
-function explicitOpenSslConfiguration(
-  input: RunCommandInput,
-  env: Readonly<Record<string, string>>,
-): boolean {
-  return (
-    ["OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES"].some((name) =>
-      Object.hasOwn(env, name),
-    ) ||
-    input.args.some((arg) => /^--(?:openssl-|enable-fips|force-fips)/u.test(arg)) ||
-    /--(?:openssl-|enable-fips|force-fips)/u.test(env.NODE_OPTIONS ?? "")
-  );
-}
-
 function commandEnvironment(
   input: RunCommandInput,
   deps: RunCommandDeps,
   target: SpawnTarget,
 ): Record<string, string> {
-  const env = buildChildEnv(deps.processEnv, deps.policy);
-  if (confinedDarwinTarget(target) && !explicitOpenSslConfiguration(input, env)) {
-    // Homebrew's ambient OpenSSL configuration lives outside the admitted execution root. A
-    // default child must not import it; explicitly admitted crypto configuration stays intact.
-    env.OPENSSL_CONF = "/dev/null";
-  }
+  const built = buildChildEnv(deps.processEnv, deps.policy);
+  // Homebrew's ambient OpenSSL configuration lives outside the admitted execution root: one rule
+  // in keiko-sandbox decides what a confined step imports (#4878).
+  const env = confinedDarwinTarget(target)
+    ? executionRootSeatbeltEnvironment(built, input.args)
+    : built;
   if (confinedDarwinTarget(target) && (input.command === "npm" || input.command === "npx")) {
     // npm's bare shell lookup can hit an unreadable caller bin directory in PATH. The system
     // shell is already admitted by the execution-root profile; bind its exact executable.

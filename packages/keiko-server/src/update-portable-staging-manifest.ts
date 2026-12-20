@@ -53,6 +53,7 @@ import {
   type WindowsGenerationBinding,
 } from "./update-portable-windows-generation.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { updateEgress } from "./package-source-resolution.js";
 
 export interface PortableStageAssets {
   readonly release: PortableRelease;
@@ -189,7 +190,7 @@ function fetchOptions(
   stage: StageRequest,
   extra: { readonly accept: string; readonly maxBytes: number },
 ): Parameters<typeof gatewayFetch>[1] {
-  const egress = options.egress?.();
+  const egress = updateEgress(options.egress?.());
   return {
     method: "GET",
     headers: { Accept: extra.accept, "User-Agent": "Keiko" },
@@ -198,7 +199,7 @@ function fetchOptions(
     log: processServerLogSink(),
     logContext: { correlationId: stage.correlationId },
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-    ...(egress === undefined ? {} : { egress }),
+    egress,
     ...(stage.signal === undefined ? {} : { signal: stage.signal }),
   };
 }

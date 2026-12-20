@@ -397,11 +397,21 @@ const UPDATE_REGISTRY_CHECKED_OPERATION = defineActivityLogOperation({
         "request-aborted",
         "network-unavailable",
         "unexpected-failure",
+        "registry-config-refused",
+        "egress-refused",
         "http-status",
         "size-exceeded",
         "json-invalid",
         "malformed-version",
       ],
+    },
+    // Which registry the check read (#4877): npm's public default, the one the person's or the
+    // administrator's npm configuration names for Keiko's scope, or none because that one was refused.
+    registrySource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["default", "configured", "refused"],
     },
     httpStatus: { type: "integer", dataClass: "count", required: false },
     updateAvailable: { type: "boolean", dataClass: "closed-enum", required: true },
@@ -417,20 +427,22 @@ const UPDATE_REGISTRY_CHECKED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// Every registry failure's error kind; a fetch failure keeps the kind its portable read has.
+const REGISTRY_ERROR_KIND: Readonly<Record<RegistryCheckFailure, ActivityLogErrorKind>> = {
+  "deadline-exceeded": portableFetchErrorKind("deadline-exceeded"),
+  "request-aborted": portableFetchErrorKind("request-aborted"),
+  "network-unavailable": portableFetchErrorKind("network-unavailable"),
+  "unexpected-failure": portableFetchErrorKind("unexpected-failure"),
+  "http-status": "unavailable",
+  "egress-refused": "unavailable",
+  "registry-config-refused": "validation-failed",
+  "size-exceeded": "validation-failed",
+  "json-invalid": "validation-failed",
+  "malformed-version": "validation-failed",
+};
+
 function registryErrorKind(failure: RegistryCheckFailure): ActivityLogErrorKind {
-  switch (failure) {
-    case "deadline-exceeded":
-    case "request-aborted":
-    case "network-unavailable":
-    case "unexpected-failure":
-      return portableFetchErrorKind(failure);
-    case "http-status":
-      return "unavailable";
-    case "size-exceeded":
-    case "json-invalid":
-    case "malformed-version":
-      return "validation-failed";
-  }
+  return REGISTRY_ERROR_KIND[failure];
 }
 
 /** One line per package-manager registry check, so an unusable registry names its cause (#3904). */
@@ -455,6 +467,7 @@ export function recordRegistryCheck(
       {
         status: registry.status,
         ...(failure === undefined ? {} : { failure }),
+        ...(registry.source === undefined ? {} : { registrySource: registry.source }),
         ...(registry.httpStatus === undefined ? {} : { httpStatus: registry.httpStatus }),
         updateAvailable,
         durationMs,

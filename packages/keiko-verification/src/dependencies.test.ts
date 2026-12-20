@@ -22,7 +22,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import {
   DEPENDENCY_APPROVED_REGISTRY,
-  DEPENDENCY_HOST_SHELL_ARGS,
   DEPENDENCY_INSTALL_ARGS,
   planDependencyBootstrap,
   runDependencyBootstrap,
@@ -1739,10 +1738,14 @@ describe("dependency bootstrap for the run's own shell", () => {
     );
     expect(result.summary).toMatchObject({ state: "installed", consumer: "host-shell" });
     expect(isVerificationDependencySummary(result.summary)).toBe(true);
-    expect(rec.calls()[0]?.args).toEqual([...DEPENDENCY_HOST_SHELL_ARGS]);
+    expect(rec.calls()[0]?.args).toEqual([...DEPENDENCY_INSTALL_ARGS]);
+    expect(rec.calls()[0]?.args).toContain("--no-save");
   });
 
-  it("keeps the governed steps' install and report unchanged", async () => {
+  // #4878: the governed steps install into the person's own folder as well (Seatbelt on macOS, the
+  // Windows step copy, bubblewrap on Linux), so their install leaves package.json and the lockfile
+  // exactly as the person had them, like the shell's.
+  it("installs for the governed steps with --no-save too, and keeps their report", async () => {
     const root = installedTargetFixture();
     const rec = recordingSpawn();
     scriptChildClose(rec.child, { exitCode: 0 });
@@ -1752,6 +1755,7 @@ describe("dependency bootstrap for the run's own shell", () => {
     );
     expect("consumer" in result.summary).toBe(false);
     expect(rec.calls()[0]?.args).toEqual([...DEPENDENCY_INSTALL_ARGS]);
+    expect(rec.calls()[0]?.args).toContain("--no-save");
   });
 
   it("binds the shell's tree to this host, apart from a container target's", async () => {
@@ -2185,5 +2189,58 @@ describe("dependency target receipt inspection", () => {
     writeFileSync(join(root, "node_modules", "changed.txt"), "changed");
     expect(planDependencyBootstrap(workspaceAt(root), fs, undefined, target).kind).toBe("install");
     expect(readDir).toHaveBeenCalled();
+  });
+});
+
+describe("planDependencyBootstrap — a configured registry (#4877)", () => {
+  const NEXUS = { url: "https://nexus.example.test/repository/npm-group/" } as const;
+  const plan = (
+    root: string,
+    registry?: Parameters<typeof planDependencyBootstrap>[5],
+  ): ReturnType<typeof planDependencyBootstrap> =>
+    planDependencyBootstrap(
+      workspaceAt(root),
+      nodeWorkspaceFs,
+      undefined,
+      undefined,
+      undefined,
+      registry,
+    );
+
+  it("admits lockfile entries on the configured registry and on npm's public one", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0", six: "1.0.0" } });
+    writeLockfile(root, {
+      "node_modules/left-pad": registryEntry("left-pad"),
+      "node_modules/six": {
+        ...registryEntry("six"),
+        resolved: `${NEXUS.url}six/-/six-1.3.0.tgz`,
+      },
+    });
+    expect(plan(root, NEXUS)).toEqual({ kind: "install", lockfile: "present" });
+    // Without the configured registry, the gateway's entry is an unapproved source.
+    expect(plan(root)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
+  it("still refuses a lockfile entry on any other host", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
+    writeLockfile(root, {
+      "node_modules/left-pad": {
+        ...registryEntry("left-pad"),
+        resolved: "https://elsewhere.example.test/left-pad/-/left-pad-1.3.0.tgz",
+      },
+    });
+    expect(plan(root, NEXUS)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
+  it("refuses the install when the configured registry is unusable, never using the public one", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
+    expect(plan(root, "unusable")).toEqual({
+      kind: "refused",
+      reason: "registry-unusable",
+      lockfile: "absent",
+    });
   });
 });

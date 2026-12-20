@@ -1,0 +1,261 @@
+Source index · 6d0c959fa · shell
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/AppShell.module.css
+1 local .gatewaySetupDialog  | width=min(760px, calc(100vw - 48px))
+12 local .gatewaySetupDialog::backdrop
+17 local .gatewaySetupDialog  | width=min(760px, calc(100vw - 28px)) · max-height=calc(100vh - 28px) · max-height=calc(100dvh - 28px)
+24 local .cmpSourceAlertStack  | bottom=14px · max-width=min(520px, calc(100% - 28px)) · max-height=calc(100% - 28px) · padding=6px
+42 local .cmpSourceAlertStack > *
+
+packages/keiko-ui/src/app/components/desktop/AppShell.tsx
+components GatewaySetupLoading FooterLoading LeftRailLoading AppShellInner AppShell AppShellFrame
+
+packages/keiko-ui/src/app/components/desktop/Footer.module.css
+1 local footer.cmpFooter  | min-block-size=40px
+10 local .cmpFooter .cmpBrand
+20 local .cmpWindows
+26 local .cmpFooter .cmpBrand
+31 local .cmpWindows
+outside base sheets --shell-right-rail-reserve
+
+packages/keiko-ui/src/app/components/desktop/Footer.tsx
+components FooterImpl
+188 style color
+
+packages/keiko-ui/src/app/components/desktop/Header.module.css
+1 local .cmpLayoutLock[aria-pressed="true"]
+6 local .cmpNoticeSlot  | height=32px
+15 local .cmpNoticeSlot + .cmpWindowTools
+24 local .cmpWindowTools .cmpHeaderTip[data-tip]::after  | top=calc(100% + 8px)
+29 local .cmpWindowTools .cmpHeaderTip[data-tip]:last-child::after
+37 local .cmpZoomTools  | border-right=1px solid var(--border-subtle)
+48 local .cmpZoomPercent.cmpZoomPercent  | min-width=48px
+
+packages/keiko-ui/src/app/components/desktop/Header.tsx
+components LayoutButton WorkspaceZoomTools HeaderTools HeaderImpl
+
+packages/keiko-ui/src/app/components/desktop/KeikoDesktop.tsx
+components KeikoDesktop
+
+packages/keiko-ui/src/app/components/desktop/LeftRail.module.css
+10 local .cmpCappedGroup
+17 local .cmpOutline.cmpOutline
+21 local .cmpOutline.cmpOutline:hover
+25 local .cmpOutline[data-open="true"]
+30 local .cmpCappedSlot
+35 local .cmpUnlimited
+39 local .cmpBadge  | top=-6px · right=-6px · min-width=17px · height=17px · box-shadow=0 0 0 2px var(--nav-surface) · line-height=17px
+59 local .cmpBadge[data-full="true"]  | box-shadow=inset 0 0 0 1.5px var(--warn), 0 0 0 2px var(--nav-surface)
+67 local .cmpDescription  | width=1px · height=1px · margin=-1px
+80 local .cmpBadge  | box-shadow=inset 0 0 0 1px CanvasText
+87 local .cmpBadge[data-full="true"]  | box-shadow=inset 0 0 0 2px MarkText
+
+packages/keiko-ui/src/app/components/desktop/LeftRail.tsx
+components RailButton CappedLauncherButton RailLaunchers LeftRailImpl
+
+packages/keiko-ui/src/app/components/desktop/RightRail.tsx
+components RightRailImpl
+
+packages/keiko-ui/src/app/components/desktop/TaskWorkspaceManager.module.css
+1 local .cmp-r
+8 local .cmp-t, .cmp-a, .cmp-rf, .cmp-clear  | border=1px solid var(--button-secondary-border)
+20 local .cmp-t  | grid-template-columns=18px minmax(0, 1fr) 14px · min-width=128px · max-width=min(240px, 32vw)
+31 local .cmp-t span
+37 local .cmp-t:hover, .cmp-t[aria-expanded="true"], .cmp-a:hover:not([aria-disabled="true"]), .cmp-rf:hover:not(:disabled), .cmp-clear:hover:not(:disabled)
+46 local .cmp-c
+50 local .cmp-t[aria-expanded="true"] .cmp-c
+54 local .cmp-p  | width=min(520px, calc(100vw - 24px)) · max-height=min(70vh, 620px) · border=1px solid var(--popover-border)
+75 local .cmp-r[data-placement="inline"]
+80 local .cmp-r[data-placement="inline"] > .cmp-p
+90 local .cmp-r[data-placement="inline"] .cmp-i
+94 local .cmp-r[data-placement="inline"] .cmp-as
+98 local .cmp-ph
+105 local .cmp-ph h2
+111 local .cmp-rf, .cmp-clear, .cmp-a
+122 local .cmp-list
+130 local .cmp-i  | border=1px solid var(--card-border)
+141 local .cmp-i[data-active="true"]
+145 local .cmp-id
+153 local .cmp-id strong, .cmp-id > span:nth-child(2)
+161 local .cmp-id > span:nth-child(2)
+167 local .cmp-meta, .cmp-active, .cmp-warn  | padding=2px var(--space-2)
+177 local .cmp-active
+181 local .cmp-warn
+186 local .cmp-as
+194 local .cmp-a[aria-disabled="true"], .cmp-rf:disabled, .cmp-clear:disabled
+201 local .cmp-empty
+206 local .cmp-e  | border=1px solid var(--feedback-danger)
+217 local .cmp-sr  | width=1px · height=1px
+228 local .cmp-t:focus-visible, .cmp-a:focus-visible, .cmp-rf:focus-visible, .cmp-clear:focus-visible  | outline-offset=2px
+237 local .cmp-t
+242 local .cmp-p  | top=48px · right=12px · left=12px · max-height=calc(100vh - 60px)
+251 local .cmp-i
+255 local .cmp-as
+261 local .cmp-t, .cmp-p, .cmp-a, .cmp-rf, .cmp-clear, .cmp-i, .cmp-e
+
+packages/keiko-ui/src/app/components/desktop/TaskWorkspaceManager.tsx
+components LifecycleButton WorkspaceActions WorkspaceItem WorkspaceInventory WorkspacePanelHeader ClearActiveButton WorkspacePanel TaskWorkspaceManagerImpl
+
+packages/keiko-ui/src/app/components/desktop/TaskWorkspaceSwitcher.module.css
+1 local .cmp-r
+8 local .cmp-t  | grid-template-columns=20px minmax(0, 1fr) 14px · min-width=150px · max-width=min(300px, 42vw) · border=1px solid var(--button-secondary-border)
+24 local .cmp-t:hover, .cmp-t[aria-expanded="true"]
+30 local .cmp-t:focus-visible, .cmp-pb:focus-visible, .cmp-sb:focus-visible, .cmp-mc input:focus-visible  | outline-offset=2px
+38 local .cmp-ti
+42 local .cmp-tn
+52 local .cmp-tc
+57 local .cmp-t[aria-expanded="true"] .cmp-tc
+61 local .cmp-p  | width=min(390px, calc(100vw - 24px)) · border=1px solid var(--popover-border)
+82 local .cmp-p h2
+88 local .cmp-c  | grid-template-columns=36px minmax(0, 1fr) · min-height=58px · border=1px solid var(--card-border)
+100 local .cmp-c[data-empty="true"]
+105 local .cmp-ci  | width=36px · height=36px
+115 local .cmp-cc  | gap=3px
+121 local .cmp-cc strong
+128 local .cmp-pt
+138 local .cmp-pb, .cmp-sb  | border=1px solid transparent
+151 local .cmp-pb
+158 local .cmp-pb:hover:not(:disabled)
+162 local .cmp-sb
+168 local .cmp-pb:disabled, .cmp-sb:disabled
+174 local .cmp-mf
+179 local .cmp-mf label
+185 local .cmp-mc
+191 local .cmp-mc input  | border=1px solid var(--input-border)
+203 local .cmp-mc input::placeholder
+207 local .cmp-e  | border=1px solid var(--feedback-danger)
+218 local .cmp-sr  | width=1px · height=1px
+230 local .cmp-t
+235 local .cmp-p  | top=48px · right=12px · left=12px
+245 local .cmp-t, .cmp-p, .cmp-c, .cmp-pb, .cmp-sb, .cmp-mc input, .cmp-e
+
+packages/keiko-ui/src/app/components/desktop/Workspace.tsx
+components ConnectAnnouncer WorkspaceClipboardStatusView WorkspaceMarqueeOverlay WorkspaceConnectHint WorkspaceEmptyState WorkspaceScene Workspace
+799 style left top width height
+876 style {style}
+880 style left top width height
+891 style display
+920 style width height zIndex transform
+1124 style object bgStyle
+1152 style object sceneStyle
+1495 style {bgStyle}
+1537 style {sceneStyle}
+
+packages/keiko-ui/src/app/components/desktop/WorkspaceClipboardStatus.module.css
+8 local .cmp-clipboard-status  | bottom=18px · max-width=min(80%, 480px) · padding=6px 14px · border=1px solid var(--accent-line) · border-radius=999px · background=color-mix(in oklch, var(--accent) 10%, var(--surface-overlay)) · font-size=12.5px · transition=opacity 160ms ease
+29 local .cmp-clipboard-status[data-visible="true"]
+34 local .cmp-clipboard-status
+
+packages/keiko-ui/src/app/components/desktop/WorkspaceControls.module.css
+2 local .cmpWorkspaceLayout  | border=1px solid color-mix(in oklch, var(--accent) var(--frame-border-strength, 34%), var(--border-default)) · background=color-mix( in oklab, var(--background-primary), white var(--workspace-bg-brightness, 0%) ) · box-shadow=inset 0 1px 0 oklch(1 0 0 / 0.025), inset 0 0 0 1px color-mix(in oklch, var(--border-subtle) 52%, transparent)
+23 local .cmpWorkspaceViewport
+29 local .cmpWorkspaceLayout  | border-radius=12px
+33 local .cmpWorkspaceViewport
+39 local .cmpViewportWindow.cmpViewportWindow  | max-width=max(188px, calc(100cqw / var(--workspace-scene-zoom, 1))) · max-height=max(180px, calc(100cqh / var(--workspace-scene-zoom, 1)))
+45 local .cmpViewportWindow[data-max="true"]
+outside base sheets --frame-border-strength --workspace-bg-brightness --workspace-scene-zoom
+
+packages/keiko-ui/src/app/components/desktop/WorkspacePersistenceBoundary.tsx
+components WorkspacePersistenceBoundary
+
+packages/keiko-ui/src/app/components/desktop/WorkspaceReplaceBufferContext.tsx
+components WorkspaceReplaceBufferProvider
+
+packages/keiko-ui/src/app/components/desktop/WorkspaceRestorationNotice.tsx
+components RestorationStatus WorkspaceRestorationNotice WorkspaceRestorationStatus
+
+packages/keiko-ui/src/app/components/desktop/WorkspaceSelection.module.css
+1 local .cmpWorkspaceSurface[data-layout-locked="true"] [data-window-header]
+5 local .cmpWorkspaceSurface[data-layout-locked="true"] [data-window-body]
+9 local .marquee  | border=1px solid var(--accent-line) · border-radius=14px · background=linear-gradient(135deg, var(--selection-surface), transparent 72%), color-mix(in oklch, var(--accent) 12%, transparent) · box-shadow=0 0 0 1px color-mix(in oklch, var(--accent) 24%, transparent), 0 16px 46px var(--accent-glow)
+23 local .workspaceWindow:focus-visible
+27 local .workspaceWindow:focus-visible:not([data-selected="true"])  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=3px
+32 local .workspaceWindow.workspaceWindow[data-top="true"], .workspaceWindow.workspaceWindow[data-selected="true"]
+41 local .selectionRing  | box-shadow=0 0 0 2px var(--accent)
+51 local .marquee, .workspaceWindow, .selectionRing
+
+packages/keiko-ui/src/app/components/desktop/WorkspaceShader.tsx
+components WorkspaceShader
+136 DOM opacity
+141 DOM opacity
+214 DOM width
+215 DOM height
+
+packages/keiko-ui/src/app/components/desktop/context/ActiveWorkspaceContext.tsx
+components ActiveWorkspaceProvider
+
+packages/keiko-ui/src/app/components/desktop/interactionGuards.ts
+208 DOM cursor
+209 DOM userSelect
+210 DOM cursor
+211 DOM userSelect
+220 DOM cursor
+221 DOM userSelect
+
+packages/keiko-ui/src/app/components/desktop/widgets/BoundRootTarget.module.css
+1 local .cmpHost
+8 local .cmpPicker  | gap=8px · border-bottom=1px solid var(--border-default) · font-size=12px · padding=8px 10px
+18 local .cmpSelect  | border=1px solid var(--border-default) · border-radius=6px · padding=5px 7px
+29 local .cmpBody
+36 local .cmpDenied  | gap=4px · padding=16px 14px
+43 local .cmpDeniedTitle  | font-size=13px
+49 local .cmpDeniedBody  | font-size=12px
+
+packages/keiko-ui/src/app/components/desktop/widgets/BoundRootTarget.tsx
+components BoundRootDenied BoundRootPicker BoundRootTarget
+
+packages/keiko-ui/src/app/components/desktop/widgets/ManagedTaskWorkspaceGate.tsx
+components ManagedTaskWorkspaceGate
+
+packages/keiko-ui/src/app/components/desktop/widgets/SelectionAwareWorkspaceHosts.tsx
+components ChatChoice ChatChoiceNotice ChatNotFound ChatBindPending BoundChatBody ChatHostAlert ChatWindowSessionHost BoundChatAlerts ChatCreationRetry BoundChatWindowSessionHost EditorWindowSessionHost FilesWindowSessionHost
+1367 style {NATIVE_FIELDSET_RESET_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/StagePlaceholder.tsx
+components StagePlaceholder
+24 style display
+
+packages/keiko-ui/src/app/components/desktop/widgets/WindowChunkFallback.tsx
+components WindowChunkFallback
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceUnavailable.module.css
+1 local .root  | grid-template-columns=40px minmax(0, 1fr) auto
+12 local .icon  | width=40px · height=40px · border=1px solid var(--border-accent)
+23 local .copy
+28 local .copy strong
+32 local .copy > span
+39 local .button  | border=1px solid var(--button-secondary-border)
+49 local .button:hover
+53 local .button:focus-visible  | outline-offset=2px
+59 local .root  | grid-template-columns=40px minmax(0, 1fr)
+63 local .button
+70 local .icon, .button
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ManagedTaskWorkspaceUnavailable.tsx
+components ManagedTaskWorkspaceUnavailable
+
+packages/keiko-ui/src/app/components/desktop/widgets/index.tsx
+components PersistRepositoryRootBinding BoundRootSurface SearchPanelSessionHost SettingsPanelSessionHost
+
+packages/keiko-ui/src/app/components/desktop/windows/ConnectionsLayer.tsx
+components FlowParticles ConnectionsLayerImpl
+453 style left top
+
+packages/keiko-ui/src/app/components/desktop/windows/WindowFrame.tsx
+components TooSmall WindowFrameImpl
+95 style object WINDOW_TRAFFIC_GROUP_STYLE
+631 DOM cursor
+674 DOM cursor
+691 DOM cursor
+1531 style {sectionStyle}
+1556 style {contentZoomStyle}
+1574 style color
+1641 style {WINDOW_TRAFFIC_GROUP_STYLE}
+1703 style {bodyStyle}
+
+packages/keiko-ui/src/app/components/desktop/workspace-appearance.ts
+112 DOM setProperty
+120 DOM setProperty
+128 DOM setProperty
+133 DOM setProperty

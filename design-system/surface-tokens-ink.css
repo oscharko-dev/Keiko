@@ -1,0 +1,22 @@
+/* Reference additions: ink, shell and editor gutter. Imported by surface-tokens.css. */
+:root {
+  --ink-muted: var(--text-secondary);
+  --shadow-ink-rgb: 0 0 0;
+  --shell-rail-width: 50px;
+  --shell-right-rail-reserve: var(--shell-rail-width);
+  --win-zoom-pct: color-mix(in oklch, var(--text-primary), var(--text-secondary));
+  --ai-confidence-low: var(--text-secondary);
+}
+[data-theme="light"] {
+  --shadow-ink-rgb: 20 30 25;
+}
+html:root {
+  --ed-gutter-fg: var(--text-secondary);
+  --ed-whitespace: var(--text-secondary);
+  --ed-ghost: var(--text-secondary);
+  --ed-agent-ghost: var(--text-secondary);
+  --ed-diff-ins-line: var(--change-added-line);
+  --ed-diff-ins-gutter: var(--text-primary);
+  --ed-diff-rem-gutter: var(--text-primary);
+  --ed-find-match-active: color-mix(in srgb, var(--warn) 20%, transparent);
+}

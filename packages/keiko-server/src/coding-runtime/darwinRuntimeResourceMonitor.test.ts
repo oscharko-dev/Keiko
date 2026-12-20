@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
-import type { DarwinProcessIdsReader } from "./darwinProcessTable.js";
+import type { DarwinProcessIdsReader } from "@oscharko-dev/keiko-sandbox";
 import { DarwinRuntimeResourceMonitor } from "./darwinRuntimeResourceMonitor.js";
 import type {
   ResourceSamplingSandboxMembership,
   SandboxMember,
   SandboxMemberSelf,
   SandboxResourceSample,
-} from "./darwinSandboxMembership.js";
+} from "@oscharko-dev/keiko-sandbox";
 import type { NativeRuntimeResourceLimitReason } from "./runtimeProcessSupervisor.js";
 
 function runMonitor(

@@ -274,7 +274,8 @@ describe("workflow Node toolchain parity", () => {
     // The whole-project dev SonarCloud analysis, moved out of CI's coverage-sonar job (#4812,
     // sonar-dev-analysis.yml), adds one.
     // The test selector on the base checkout in change-scope (#4900) adds one.
-    expect(withSetupNode).toHaveLength(59);
+    // The Windows governed-checks lane without a container runtime (#4878) adds one.
+    expect(withSetupNode).toHaveLength(60);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {

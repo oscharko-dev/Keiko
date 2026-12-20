@@ -1,0 +1,146 @@
+Source index · 6d0c959fa · skills
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/skills/JiraStarterTemplates.tsx
+components JiraStarterTemplates
+
+packages/keiko-ui/src/app/components/desktop/skills/JiraTemplateMetadata.module.css
+1 local .cmpForm  | padding=12px 14px
+9 local .cmpForm h4
+15 local .cmpFieldset
+24 local .cmpChoices  | grid-template-columns=repeat(auto-fit, minmax(min(100%, 220px), 1fr))
+31 local .cmpField  | gap=4px
+37 local .cmpField > label
+42 local .cmpField select  | padding=6px 9px · border=1px solid var(--input-border)
+52 local .cmpHelp  | gap=4px var(--space-2)
+61 local .cmpRules  | border-top=1px solid var(--border-subtle)
+65 local .cmpRules summary  | padding-block=6px
+71 local .cmpRules summary:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=1px
+76 local .cmpCheckbox
+82 local .cmpRuleValues  | gap=4px
+91 local .cmpRuleValues li  | gap=4px · padding-inline-start=8px · border=1px solid var(--border-subtle)
+102 local .cmpRuleValues li[data-offered="false"]
+
+packages/keiko-ui/src/app/components/desktop/skills/JiraTemplateMetadata.tsx
+components ChoiceHelp ProjectChoice TypeOptions IssueTypeChoice MetadataNotices JiraTemplateMetadata
+
+packages/keiko-ui/src/app/components/desktop/skills/JiraTemplateRuleFields.tsx
+components ListField RuleValues ActivationField FieldRequirement DetailsStatus JiraTemplateRuleFields
+
+packages/keiko-ui/src/app/components/desktop/skills/JiraTemplateTools.tsx
+components PodSelect BindControl TemplateRow JiraTemplateList TemplateStatus JiraTemplateProposal ProposalLine WithoutProposalLine ProposalList
+
+packages/keiko-ui/src/app/components/desktop/skills/MarkdownSkillAuthor.tsx
+components MarkdownSkillAuthor SkillSource
+
+packages/keiko-ui/src/app/components/desktop/skills/MarkdownSkillControl.module.css
+2 local .cmpControls  | max-width=220px · gap=4px · font-size=12.5px
+15 local .cmpControls > button  | min-height=34px · border=1px solid var(--border-subtle) · border-radius=10px · padding=6px 12px
+24 local .cmpControls > button:hover:not(:disabled)
+29 local .cmpControls button:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+33 local .cmpControls button:disabled
+37 local .cmpChip  | max-width=160px · min-height=34px · border-radius=10px · border=1px solid var(--accent)
+46 local .cmpChip button  | padding=5px 9px
+57 local .cmpChip button:first-child
+62 local .cmpChip button:last-child  | flex=0 0 28px · padding=5px
+66 local .cmpChipName
+70 local .cmpRevision  | font-size=12px
+78 local .cmpDialog  | width=min(1440px, 100%) · height=min(920px, 100%)
+82 local .cmpManager  | grid-template-columns=minmax(280px, 1fr) 2fr
+92 local .cmpDialog :where(button), .cmpUploadButton, .cmpFilePicker  | gap=7px · border=1px solid var(--button-secondary-border) · font=var(--weight-medium) 13px var(--font-ui)
+109 local .cmpDialog :where(button:hover:enabled:not([aria-disabled="true"])), .cmpUploadButton:hover, .cmpFilePicker:hover
+114 local .cmpDialog .cmpPrimary
+120 local .cmpDialog .cmpPrimary:hover:enabled
+124 local .cmpDialog .cmpIconButton
+131 local .cmpDialog .cmpIconButton:hover:enabled
+136 local .cmpDialog .cmpDanger  | border-color=color-mix(in oklch, var(--feedback-danger) 45%, transparent)
+141 local .cmpDialog .cmpDanger:hover:enabled  | background=color-mix(in oklch, var(--feedback-danger) 14%, transparent)
+145 local .cmpDialog .cmpActive
+150 local .cmpDialog :where(button:disabled), .cmpDialog :where(button[aria-disabled="true"]:not([aria-pressed="true"])), .cmpUploadButton[data-disabled="true"], .cmpFilePicker[data-disabled="true"]
+157 local .cmpDialog button:focus-visible, .cmpUploadButton:focus-within, .cmpFilePicker:focus-within, .cmpDialog input:focus-visible, .cmpDialog select:focus-visible, .cmpDialog textarea:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+168 local .cmpLibrary  | border-right=1px solid var(--border-subtle)
+176 local .cmpLibraryActions  | padding=16px 16px 12px
+182 local .cmpLibraryActions .cmpPrimary
+185 local .cmpLibraryActions > button:not(.cmpPrimary), .cmpLibraryActions > label
+190 local .cmpGroups  | padding=4px 8px 12px
+197 local .cmpGroup + .cmpGroup  | margin-top=14px · padding-top=14px · border-top=1px solid var(--border-subtle)
+202 local .cmpGroupHead  | padding=4px 8px 6px
+208 local .cmpGroupHead h3  | letter-spacing=0.06em
+216 local .cmpCount  | min-width=20px · padding=0 6px · font=var(--weight-medium) 11px / 18px var(--font-mono)
+225 local .cmpGroupHint  | margin=0 8px 8px
+230 local .cmpItems
+236 local .cmpRow
+241 local .cmpRow > .cmpItem
+245 local .cmpDialog .cmpToggle  | gap=6px · height=28px · padding=0 10px · font-size=12px
+253 local .cmpDialog .cmpItem  | gap=2px · padding=8px 10px 8px 12px · border=1px solid transparent
+269 local .cmpDialog .cmpItem:hover:enabled
+273 local .cmpDialog .cmpItem[aria-current="true"]
+278 local .cmpDialog .cmpItem[aria-current="true"]::before  | inset=8px auto 8px 0 · width=3px · border-radius=0 3px 3px 0
+286 local .cmpItemName
+292 local .cmpStatus  | gap=7px
+302 local .cmpDot  | width=7px · height=7px · transform=translateY(-1px)
+310 local .cmpStatus[data-state="ok"] .cmpDot
+313 local .cmpStatus[data-state="ok"]
+316 local .cmpStatus[data-state="mismatch"]
+319 local .cmpStatus[data-state="mismatch"] .cmpDot
+322 local .cmpEmpty  | padding=6px 10px 10px
+329 local .cmpDialog .cmpLink  | height=30px · margin=4px 0 0 · padding=0 10px
+338 local .cmpDialog .cmpLink:hover:enabled
+342 local .cmpPod  | margin=0 8px 8px
+350 local .cmpPod select, .cmpField input, .cmpField textarea  | padding=7px 10px · border=1px solid var(--input-border) · font=13px var(--font-ui)
+361 local .cmpPod select
+364 local .cmpFootnote  | padding=10px 16px 14px · border-top=1px solid var(--border-subtle)
+372 local .cmpAlert  | margin=0 16px 10px · padding=8px 10px · border=1px solid color-mix(in oklch, var(--feedback-danger) 40%, transparent)
+387 local .cmpWorkspace
+394 local .cmpDiscard  | padding=10px 20px · border-bottom=1px solid color-mix(in oklch, var(--feedback-warning) 40%, transparent)
+403 local .cmpDiscard > span
+407 local .cmpEmptyWorkspace  | padding=32px
+417 local .cmpEmptyWorkspace h3  | margin=8px 0 0
+422 local .cmpEmptyWorkspace p  | margin=0 0 10px
+427 local .cmpEmptyIcon  | width=52px · height=52px · border=1px solid var(--border-accent)
+437 local .cmpInline
+443 local .cmpDocument  | padding=16px 20px 20px · gap=10px
+451 local .cmpDocumentHead
+458 local .cmpTitle  | flex=1 1 260px
+462 local .cmpTitle h3
+470 local .cmpMeta  | gap=8px · margin-top=4px
+479 local .cmpBadge  | padding=1px 8px · border=1px solid var(--border-subtle)
+487 local .cmpBadge[data-kind="template"]
+492 local .cmpDirty
+495 local .cmpDirty::before
+498 local .cmpTemplateLine  | padding=8px 12px · border=1px solid var(--border-subtle)
+504 local .cmpEditorFrame
+508 local .cmpDocument > .cmpAlert
+511 local .cmpConfirm
+525 local .cmpForm  | gap=12px · width=min(720px, 100%) · padding=28px 32px
+533 local .cmpForm h3
+538 local .cmpForm > p
+542 local .cmpForm [role="alert"]
+545 local .cmpField  | gap=6px
+553 local .cmpField textarea
+557 local .cmpInline .cmpField  | flex=0 1 220px
+560 local .cmpInline:has(.cmpField)
+563 local .cmpFilePicker
+566 local .cmpProposals  | gap=8px
+574 local .cmpProposals li  | padding=10px 12px · border=1px solid var(--border-subtle)
+586 local .cmpProposalNote
+592 local .cmpManager  | grid-template-rows=minmax(160px, 34%) 1fr
+596 local .cmpLibrary  | border-bottom=1px solid var(--border-subtle)
+600 local .cmpFootnote
+605 local .cmpChip, .cmpDialog, .cmpDialog .cmpItem[aria-current="true"]
+610 local .cmpDot
+
+packages/keiko-ui/src/app/components/desktop/skills/MarkdownSkillControl.tsx
+components MarkdownSkillControl MarkdownSkillNotice SelectedSkillChip
+
+packages/keiko-ui/src/app/components/desktop/skills/MarkdownSkillDialog.tsx
+components DialogHeader MarkdownSkillDialog
+
+packages/keiko-ui/src/app/components/desktop/skills/SkillChatToggle.tsx
+components SkillChatToggle
+
+packages/keiko-ui/src/app/components/desktop/skills/SkillLibraryPane.tsx
+components SkillLibraryPane TemplateGroup LibraryActions LibraryGroup LibraryStatus RefusalNotice
+
+packages/keiko-ui/src/app/components/desktop/skills/SkillWorkspacePane.tsx
+components SkillWorkspacePane DiscardBar EmptyWorkspace DocumentEditor OpenTemplateStatus DocumentMeta DocumentHeader DeleteConfirm DocumentFileActions

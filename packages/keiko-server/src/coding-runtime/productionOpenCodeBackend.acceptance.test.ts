@@ -23,9 +23,10 @@
 // read. The model installs the dependency in its own shell call, then runs the project's tests.
 //
 // Where `with-dependency` starts without its dependencies (#4522), the run calls Keiko's governed
-// verifier, whose dependency installation for the run's own shell (ADR-0043 D17) fetches `semver`
+// verifier, whose dependency installation for the host's tree (ADR-0043 D17, D22) fetches `semver`
 // from the public npm registry through its registry egress proxy, without install scripts. Those
-// cases, and only those, reach a registry outside this machine.
+// cases, and only those, reach a registry outside this machine. The governed checks run under
+// Seatbelt with the step's descendant owner (#4878).
 //
 // Runs where the dev-lane functional suite runs: macOS with `KEIKO_OPENCODE_DEV_LANE_FUNCTIONAL=1`
 // and the staged payload (`npm run dev:coding-runtime:stage`). Set `KEIKO_ACCEPTANCE_EVIDENCE_FILE`
@@ -66,6 +67,7 @@ import { createInMemoryUiStore } from "../store/index.js";
 import { withLocalCheckout } from "../task-workspace/local-checkout.js";
 import {
   functionalChatModelId,
+  functionalGet,
   functionalPost,
   startFunctionalDiscoveryServer,
   type FunctionalDiscoveryServer,
@@ -227,6 +229,11 @@ interface AcceptanceObservation {
   readonly verificationBlockedReason: unknown;
   readonly approvalCount: number;
   readonly denialCount: number;
+  /**
+   * How often the person allowed the project's package scripts while the run waited for it
+   * (ADR-0147): the Workbench's one Allow, outside Full access, before a governed check runs them.
+   */
+  readonly trustGrantCount: number;
   readonly testerCheckExitCode: number;
   /** The checks the project counted while the run worked, before the tester's own check. */
   readonly runCheckCount: number;
@@ -383,8 +390,13 @@ function unverified(
 
 const VERIFIED_MODES = ["supervised-coding", "autonomous-delivery", "governed-assist"] as const;
 
-/** The `coding-runtime.verification` line of a governed test verifier refused for want of isolation. */
-const ISOLATION_REFUSED = "not-run test:isolation-unavailable";
+/**
+ * The `coding-runtime.verification` line of a governed test verifier that ran and passed. On a Mac
+ * without a running container runtime it runs under Seatbelt (ADR-0043 D22, #4878); before that it
+ * was refused for want of isolation and ran none of the project's commands. A governed check that
+ * ran and failed writes no such line: its summary is the run's `test:failed`.
+ */
+const GOVERNED_PASSED = "passed test:passed";
 
 const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
   ...VERIFIED_MODES.map((mode): AcceptanceExpectation => ({
@@ -457,9 +469,9 @@ const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
   })),
   // #4522: a managed task worktree is a fresh checkout without `node_modules`, and below Full
   // access the run's shell reaches no public registry. The run asks Keiko's governed verifier,
-  // which installs the declared dependencies for that shell on this host (ADR-0043 D17) and still
-  // runs none of the project's commands; the shell then runs the check. In every mode, in both
-  // work locations; each of these cases ended not verified before the change.
+  // which installs the declared dependencies into the host's tree that its Seatbelt steps and the
+  // run's shell share (ADR-0043 D17, D22), without writing a lockfile, and runs the still failing
+  // check; the shell then runs the check after the edit. In every mode, in both work locations.
   ...VERIFIED_MODES.flatMap((mode) =>
     (["managed-worktree", "own-folder"] as const).map((workspace): AcceptanceExpectation => ({
       id: `dependency-installed-by-keiko-${workspace}-${mode}`,
@@ -471,7 +483,15 @@ const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
       },
       check: (observed): void => {
         expectVerifiedInMode(observed, mode, 1);
-        expect(observed.governedVerifications).toEqual([ISOLATION_REFUSED]);
+        // The governed check ran and failed before the edit: no verification line, and the
+        // project itself counted all three checks (expectEveryCase), the governed one included.
+        expect(observed.governedVerifications).toEqual([]);
+        expect(observed.verificationSummaries).toEqual([
+          "test:failed",
+          "test:failed",
+          "test:passed",
+        ]);
+        expect(observed.runCheckCount).toBe(3);
         expect(observed.dependencyBootstraps).toEqual(["host-shell:installed:-:refused=0"]);
       },
     })),
@@ -499,6 +519,7 @@ const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
       });
       expect(observed.verificationSummaries).toEqual(["test:failed", "test:failed", "test:failed"]);
       expect(observed.governedVerifications).toEqual([]);
+      expect(observed.trustGrantCount).toBe(1);
       expect(observed.dependencyBootstraps).toEqual([
         "host-shell:refused:lockfile-mismatch:refused=-",
       ]);
@@ -520,63 +541,64 @@ const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
       expect(observed.dependencyBootstraps).toEqual([]);
     },
   },
-  // #4519: Keiko's governed verifier needs an enforcing isolation backend, which a Mac without a
-  // running container runtime does not have, so it runs none of the project's commands. In the
-  // native profile that refusal does not block the run: its own shell check is the verification.
+  // #4519, #4878: Keiko's governed verifier needs an enforcing isolation backend. A Mac without a
+  // running container runtime has one since ADR-0043 D22, Seatbelt with the step's descendant
+  // owner, so the governed check runs the project's own tests beside the run's shell check, after
+  // the person allowed the project's package scripts. The case id keeps its history's name.
   {
     id: "governed-refused-then-shell",
-    title: "verifies through its shell check after the governed verifier is refused for isolation",
+    title: "verifies with Keiko's governed check on a Mac without a container runtime",
     acceptanceCase: { ...verified("no-dependencies", "supervised-coding"), governed: "after-edit" },
     check: (observed): void => {
-      expectVerifiedInMode(observed, "supervised-coding");
-      expect(observed.governedVerifications).toEqual([ISOLATION_REFUSED]);
+      expectVerifiedInMode(observed, "supervised-coding", 1);
+      expect(observed.governedVerifications).toEqual([GOVERNED_PASSED]);
     },
   },
   {
     id: "shell-failed-then-governed-refused",
-    title:
-      "never reports success for a failing shell check followed by a refused governed verifier",
+    title: "never reports success for a failing shell check followed by a failing governed check",
     acceptanceCase: {
       ...unverified("supervised-coding", "wrong", "verify"),
       governed: "after-check",
     },
     check: (observed): void => {
-      // The refusal leaves the failing shell check the run's last word: the check was red before
-      // the edit, so no repair phase starts (target-unproven), and the refused verifier never
-      // settles the run as blocked.
+      // The governed check fails as the shell check did: the check never passed in the run, so no
+      // repair phase starts (target-unproven), and the run is never settled as blocked.
       expectNotVerified(observed, "supervised-coding", { testsPassOutsideKeiko: false });
-      expect(observed.governedVerifications).toEqual([ISOLATION_REFUSED]);
+      expect(observed.governedVerifications).toEqual([]);
+      expect(observed.trustGrantCount).toBe(1);
       expect(observed.verificationBlockedReason).toBeUndefined();
     },
   },
   {
     id: "docker-stopped",
-    title: "verifies through its shell check while Docker is installed and not running",
+    title: "verifies under Keiko's own sandbox while Docker is installed and not running",
     acceptanceCase: {
       ...verified("no-dependencies", "supervised-coding"),
       governed: "after-edit",
       docker: "stopped",
     },
     check: (observed): void => {
-      expectVerifiedInMode(observed, "supervised-coding");
-      expect(observed.governedVerifications).toEqual([ISOLATION_REFUSED]);
+      // #4878: a Docker that does not answer is no backend, so the governed check runs under
+      // Seatbelt as on a Mac without Docker, instead of being skipped.
+      expectVerifiedInMode(observed, "supervised-coding", 1);
+      expect(observed.governedVerifications).toEqual([GOVERNED_PASSED]);
       // The leftover socket answers no connection, so Keiko never hands a step to the stopped
       // engine's client: a step it ran there would fail as if the project's own check had failed.
       expect(observed.dockerClientCalls).toBe(0);
     },
   },
   // #4519: a governed verifier that attempted no installation must not tell the run that one
-  // failed. Since #4522 it installs for the run's shell wherever the dependencies are missing, so
-  // the case where it attempts none is a folder whose tree Keiko did not install: it leaves that
-  // tree alone, says so on its own line (nothing installed), and the run hears only the isolation
-  // refusal.
+  // failed. Since #4522 it installs the host's tree wherever the dependencies are missing, so the
+  // case where it attempts none is a folder whose tree Keiko did not install: it leaves that tree
+  // alone, says so on its own line (nothing installed), and its check runs on that tree (#4878).
   {
     id: "dependency-foreign-tree-left-alone",
     title: "leaves a tree Keiko did not install alone and reports no failed installation",
     acceptanceCase: { ...verified("with-dependency", "supervised-coding"), governed: "after-edit" },
     check: (observed): void => {
-      expectVerifiedInMode(observed, "supervised-coding");
-      expect(observed.governedVerifications).toEqual([ISOLATION_REFUSED]);
+      expectVerifiedInMode(observed, "supervised-coding", 1);
+      expect(observed.governedVerifications).toEqual([GOVERNED_PASSED]);
       expect(observed.dependencyBootstraps).toEqual(["host-shell:none:-:refused=-"]);
     },
   },
@@ -703,6 +725,11 @@ function expectVerifiedInMode(
   // this workspace-contained work.
   expect(observed.approvalCount).toBe(mode === "governed-assist" ? 3 + governedCalls : 0);
   expect(observed.denialCount).toBe(0);
+  // A governed check runs the project's package scripts: outside Full access the person allows
+  // them once (ADR-0147), and Full access admits them under its own envelope.
+  expect(observed.trustGrantCount).toBe(
+    governedCalls > 0 && mode !== "autonomous-delivery" ? 1 : 0,
+  );
 }
 
 function expectSucceeded(observed: AcceptanceObservation, mode: AcceptanceMode): void {
@@ -881,12 +908,11 @@ async function observeAcceptanceCase(
     const served = await serveAcceptance(prepared, script);
     const runId = await startAcceptanceRun(served, acceptanceCase, prepared.repository);
     const editDone = (): boolean => readFileSync(target, "utf8") !== prepared.original;
-    const asks = await settleAnsweringEveryAsk(
-      served,
-      runId,
-      () => (acceptanceCase.check === "denied" && editDone() ? "denied" : "approved"),
-      footprint.scan,
-    );
+    const asks = await settleAnsweringEveryAsk(served, runId, {
+      decide: () => (acceptanceCase.check === "denied" && editDone() ? "denied" : "approved"),
+      allowScripts: () => allowPackageScripts(served, prepared),
+      onPoll: footprint.scan,
+    });
     footprint.scan();
     const snapshot = await acceptanceRunOperations(served, runId).getSnapshot(runId);
     return { runId, asks, state: snapshot?.state };
@@ -904,6 +930,7 @@ async function observeAcceptanceCase(
     state: run.state,
     approvalCount: asks.approved,
     denialCount: asks.denied,
+    trustGrantCount: asks.trustGrants,
     runCheckCount,
     repositoryRequests: requestDifference(requestsBefore, requestsAfter),
     ...(prepared.surroundings === undefined ? {} : { credentialFootprint: footprint.result(log) }),
@@ -1328,29 +1355,37 @@ function acceptanceRunOperations(
   return operations;
 }
 
+/** How the person in front of the run answers what it asks. */
+interface AcceptancePerson {
+  readonly decide: () => "approved" | "denied";
+  /** The Workbench's Allow for the project's package scripts (ADR-0147). */
+  readonly allowScripts: () => Promise<void>;
+  readonly onPoll?: () => void;
+}
+
+interface AcceptanceAnswers {
+  readonly approved: number;
+  readonly denied: number;
+  readonly trustGrants: number;
+}
+
 /** Waits for the run to settle, answering every ask the way the person in front of it would. */
 async function settleAnsweringEveryAsk(
   served: FunctionalDiscoveryServer,
   runId: string,
-  decide: () => "approved" | "denied",
-  onPoll: () => void = () => undefined,
-): Promise<{ readonly approved: number; readonly denied: number }> {
-  const answered = { approved: 0, denied: 0 };
+  person: AcceptancePerson,
+): Promise<AcceptanceAnswers> {
+  const answered = { approved: 0, denied: 0, trustGrants: 0 };
+  // A pause is answered once: the run resumes itself when the grant lands (ADR-0147), and a poll
+  // that still sees the same revision must not grant again.
+  const allowed = new Set<number>();
   await vi.waitFor(
     async () => {
-      onPoll();
+      person.onPoll?.();
       const snapshot = await acceptanceRunOperations(served, runId).getSnapshot(runId);
-      const pending = snapshot?.pendingPermission;
-      if (snapshot?.state === "awaiting-approval" && pending !== undefined) {
-        const decision = decide();
-        const result = await acceptanceRunOperations(served, runId).decideApproval(runId, {
-          requestId: pending.requestId,
-          decision,
-          expectedRevision: snapshot.revision,
-        });
-        // A decision the orchestrator refused (a newer revision) is not an answer; the next
-        // poll answers the ask again.
-        if (result.ok) answered[decision] += 1;
+      if (snapshot !== undefined) {
+        await answerApproval(served, runId, snapshot, person, answered);
+        await answerScriptTrust(snapshot, person, allowed, answered);
       }
       const current = await acceptanceRunOperations(served, runId).getSnapshot(runId);
       expect(TERMINAL_STATES.has(current?.state ?? "idle")).toBe(true);
@@ -1358,6 +1393,61 @@ async function settleAnsweringEveryAsk(
     { timeout: 200_000, interval: 200 },
   );
   return answered;
+}
+
+type AcceptanceSnapshot = NonNullable<Awaited<ReturnType<CodingRunOperations["getSnapshot"]>>>;
+
+/** The person's answer to a pending approval. */
+async function answerApproval(
+  served: FunctionalDiscoveryServer,
+  runId: string,
+  snapshot: AcceptanceSnapshot,
+  person: AcceptancePerson,
+  answered: { approved: number; denied: number },
+): Promise<void> {
+  const pending = snapshot.pendingPermission;
+  if (snapshot.state !== "awaiting-approval" || pending === undefined) return;
+  const decision = person.decide();
+  const result = await acceptanceRunOperations(served, runId).decideApproval(runId, {
+    requestId: pending.requestId,
+    decision,
+    expectedRevision: snapshot.revision,
+  });
+  // A decision the orchestrator refused (a newer revision) is not an answer; the next poll
+  // answers the ask again.
+  if (result.ok) answered[decision] += 1;
+}
+
+/** The person's Allow for a run paused on the project's package scripts, once per pause. */
+async function answerScriptTrust(
+  snapshot: AcceptanceSnapshot,
+  person: AcceptancePerson,
+  allowed: Set<number>,
+  answered: { trustGrants: number },
+): Promise<void> {
+  if (snapshot.pauseReason !== "workspace-script-trust" || allowed.has(snapshot.revision)) return;
+  allowed.add(snapshot.revision);
+  await person.allowScripts();
+  answered.trustGrants += 1;
+}
+
+/**
+ * What the Workbench's Allow does for a run paused on package-script trust: it grants the
+ * repository while the repository is restricted, else the run's own worktree root, whose manifest
+ * is then a decision of its own (`CodingWorkbenchTrustAffordance`, ADR-0147 D3).
+ */
+async function allowPackageScripts(
+  served: FunctionalDiscoveryServer,
+  prepared: PreparedAcceptanceCase,
+): Promise<void> {
+  const query = new URLSearchParams({ projectId: prepared.repository });
+  const status = await functionalGet(`${served.baseUrl}/api/editor/verification/trust?${query}`);
+  const repository = (await status.json()) as { readonly trust?: unknown };
+  const projectId = repository.trust === "restricted" ? prepared.repository : prepared.runRoot;
+  const granted = await functionalPost(served.baseUrl, "/api/editor/verification/trust", {
+    projectId,
+  });
+  expect(granted.status, await granted.clone().text()).toBe(200);
 }
 
 /**
@@ -1457,8 +1547,8 @@ function outsideSourceDigest(acceptanceCase: AcceptanceCase, folder: string): st
 /**
  * What Keiko's governed installation may add to a `with-dependency` folder that starts without its
  * dependencies (#4522): the installed tree, which the project's own ignore file names. A lockfile
- * is not on this list: that installation writes none (`--no-save`), so a new `package-lock.json`
- * fails the comparison.
+ * is not on this list: no governed installation writes one (`--no-save`, #4878), so a new
+ * `package-lock.json` fails the comparison.
  */
 function installOutput(acceptanceCase: AcceptanceCase): readonly string[] {
   return acceptanceCase.project === "with-dependency" && acceptanceCase.dependencies === "missing"

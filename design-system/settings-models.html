@@ -35,6 +35,9 @@
         overflow: hidden;
         font: 13px/1.45 var(--font-ui);
         color: var(--fg);
+        /* The available pane can be narrow even on a desktop with the rail open. */
+        container-type: inline-size;
+        overflow-wrap: anywhere;
       }
       .sm-tabs {
         display: flex;
@@ -192,6 +195,7 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        flex-wrap: wrap;
       }
       .sm-pick small {
         color: var(--fg-muted);
@@ -220,8 +224,8 @@
       }
       .sm-checks {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 6px 18px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
       }
       .sm-detail-f {
         display: flex;
@@ -229,12 +233,6 @@
         align-items: center;
         gap: 12px;
         color: var(--fg-muted);
-      }
-      .sm-menu {
-        position: absolute;
-        right: 14px;
-        top: 46px;
-        z-index: 2;
       }
       .sm-rel {
         position: relative;
@@ -332,13 +330,56 @@
         text-transform: uppercase;
         letter-spacing: 0.05em;
       }
-      @media (max-width: 760px) {
-        .sm-row,
-        .sm-row--role {
+      .sm-tabs,
+      .sm-act,
+      .sm-detail-f,
+      .sm-dlg-f,
+      .sm-sec-h {
+        flex-wrap: wrap;
+      }
+      .sm-name,
+      .sm-st,
+      .sm-pick,
+      .sm .c-btn,
+      .sm-dlg .c-btn {
+        white-space: normal;
+      }
+      .sm-pick,
+      .sm .c-btn,
+      .sm-dlg .c-btn {
+        block-size: auto;
+        min-block-size: var(--control-height);
+        padding-block: var(--space-2);
+      }
+      .sm-body,
+      .sm-sec,
+      .sm-detail {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .sm .sm-menu {
+        position: static;
+        margin: 0 var(--space-5) var(--space-5) auto;
+        max-inline-size: calc(100% - 2 * var(--space-5));
+      }
+      @container (max-width: 44rem) {
+        .sm-row {
           grid-template-columns: 28px minmax(0, 1fr);
         }
         .sm-row > :nth-child(n + 3) {
-          grid-column: 2;
+          grid-column: 1 / -1;
+        }
+        .sm-detail {
+          margin-inline: var(--space-4);
+        }
+        .sm-act,
+        .sm-detail-f {
+          justify-content: flex-start;
+        }
+        .sm-val {
+          justify-self: start;
+        }
+        .sm-body {
+          padding-inline: var(--space-5);
         }
       }
     </style>
@@ -357,7 +398,8 @@
           Settings → Models is where a person connects the model gateway, decides which model does
           which job, and activates and checks each model. It reads top to bottom in that order:
           connection, roles, models. Every row has the same shape, every button the same height, and
-          colour only speaks when something really failed.
+          status uses an icon and words. These static layouts show the connection, menu and dialog
+          states without changing any settings.
         </p>
         <fieldset class="lang-switch" aria-label="Example language">
           <button type="button" data-lang-set="en" aria-pressed="true">EN</button
@@ -377,7 +419,13 @@
             person activates and checks each model.
           </p>
         </div>
-        <figure class="sm mock" id="mock-overview" lang="en" aria-label="Settings, Models tab">
+        <figure
+          class="sm mock"
+          id="mock-overview"
+          lang="en"
+          aria-label="Settings, Models tab"
+          data-label="overview"
+        >
           <div class="sm-tabs">
             <span aria-current="page" data-copy="tab.models">Models</span><span>MCP</span
             ><span data-copy="tab.general">General</span><span>Editor</span
@@ -492,7 +540,11 @@
                   <div class="sm-act">
                     <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.check">
                       Check again</button
-                    ><button class="c-iconbtn" aria-label="More actions for qwen3-32b">
+                    ><button
+                      class="c-iconbtn"
+                      aria-label="More actions for qwen3-32b"
+                      data-label="model0"
+                    >
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
                   </div>
@@ -514,7 +566,11 @@
                   <div class="sm-act">
                     <button class="c-btn c-btn--sm c-btn--accent" data-copy="act.activate">
                       Activate</button
-                    ><button class="c-iconbtn" aria-label="More actions for gpt-oss-120b">
+                    ><button
+                      class="c-iconbtn"
+                      aria-label="More actions for gpt-oss-120b"
+                      data-label="model1"
+                    >
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
                   </div>
@@ -536,7 +592,11 @@
                   <div class="sm-act">
                     <button class="c-btn c-btn--sm c-btn--accent" data-copy="act.activate">
                       Activate</button
-                    ><button class="c-iconbtn" aria-label="More actions for llama-3.3-70b-instruct">
+                    ><button
+                      class="c-iconbtn"
+                      aria-label="More actions for llama-3.3-70b-instruct"
+                      data-label="model2"
+                    >
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
                   </div>
@@ -660,7 +720,12 @@
             deep check, Copy check report, Deactivate.
           </p>
         </div>
-        <figure class="sm mock" id="mock-details" lang="en">
+        <p>
+          The illustration shows an active model with its checks expanded. Its open menu offers a
+          thorough check, copying the report and deactivation. The controls in this illustration are
+          static.
+        </p>
+        <figure class="sm mock" id="mock-details" lang="en" inert>
           <div class="sm-body">
             <div class="sm-list sm-rel">
               <div class="sm-row">
@@ -682,6 +747,7 @@
                   ><button
                     class="c-iconbtn"
                     aria-label="More actions for qwen3-32b"
+                    data-label="model0"
                     aria-expanded="true"
                   >
                     <span class="ico" data-licon="ellipsis" data-size="16"></span>
@@ -750,7 +816,11 @@
                 >
                 <div class="sm-act">
                   <button class="c-btn c-btn--sm" data-copy="act.retry">Try again</button
-                  ><button class="c-iconbtn" aria-label="More actions for gpt-oss-120b">
+                  ><button
+                    class="c-iconbtn"
+                    aria-label="More actions for gpt-oss-120b"
+                    data-label="model1"
+                  >
                     <span class="ico" data-licon="ellipsis" data-size="16"></span>
                   </button>
                 </div>
@@ -772,7 +842,11 @@
                 <div class="sm-act">
                   <button class="c-btn c-btn--sm c-btn--accent" disabled data-copy="act.activate">
                     Activate</button
-                  ><button class="c-iconbtn" aria-label="More actions for llama-3.3-70b-instruct">
+                  ><button
+                    class="c-iconbtn"
+                    aria-label="More actions for llama-3.3-70b-instruct"
+                    data-label="model2"
+                  >
                     <span class="ico" data-licon="ellipsis" data-size="16"></span>
                   </button>
                 </div>
@@ -962,7 +1036,7 @@
         </figure>
         <p class="sm-cap">
           Warning level (amber glyph, neutral card): the person can act now and nothing is lost yet.
-          The only red in this flow is the hub's own Delete, with its own confirmation.
+          Confirm Delete in the hub with a neutral action. Red is reserved for an actual failure.
         </p>
       </section>
 
@@ -1088,6 +1162,10 @@
             "act.check": "Erneut prüfen",
             "act.activate": "Aktivieren",
             "act.retry": "Erneut versuchen",
+            model0: "Weitere Aktionen für qwen3-32b",
+            model1: "Weitere Aktionen für gpt-oss-120b",
+            model2: "Weitere Aktionen für llama-3.3-70b-instruct",
+            overview: "Einstellungen, Registerkarte Modelle",
             "menu.deep": "Gründlich prüfen (dauert länger)",
             "menu.copy": "Prüfbericht kopieren",
             "menu.deact": "Deaktivieren",
@@ -1125,12 +1203,22 @@
         nodes.forEach(function (n) {
           n.dataset.en = n.textContent;
         });
+        const labels = document.querySelectorAll("[data-label]");
+        labels.forEach((node) => {
+          node.dataset.english = node.getAttribute("aria-label");
+        });
         var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
         var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
         function apply(lang) {
           var table = COPY[lang];
           nodes.forEach(function (n) {
             n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
+          });
+          labels.forEach((node) => {
+            node.setAttribute(
+              "aria-label",
+              table ? table[node.dataset.label] : node.dataset.english,
+            );
           });
           mocks.forEach(function (m) {
             m.setAttribute("lang", table ? lang : "en");

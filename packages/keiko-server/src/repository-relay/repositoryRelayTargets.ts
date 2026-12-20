@@ -7,7 +7,7 @@
  * written to a run; the run holds a capability for one repository instead.
  */
 
-export type RepositoryEcosystem = "maven" | "npm";
+export type RepositoryEcosystem = "maven" | "npm" | "pypi";
 
 export type RepositoryCredential =
   | { readonly kind: "basic"; readonly username: string; readonly password: string }
@@ -39,9 +39,18 @@ export type RepositoryRefusalReason = (typeof REPOSITORY_REFUSAL_REASONS)[number
 
 export type RepositoryRefusalCounts = Readonly<Partial<Record<RepositoryRefusalReason, number>>>;
 
-/** Where a Maven repository was declared; an npm registry is `registry` or `scoped-registry`. */
+/**
+ * Where a Maven repository was declared; an npm registry is `registry` or `scoped-registry`, a
+ * Python index `index` or `extra-index`.
+ */
 export type RepositorySource =
-  "mirror" | "repository" | "plugin-repository" | "registry" | "scoped-registry";
+  | "mirror"
+  | "repository"
+  | "plugin-repository"
+  | "registry"
+  | "scoped-registry"
+  | "index"
+  | "extra-index";
 
 export interface ResolvedRepository {
   readonly ecosystem: RepositoryEcosystem;

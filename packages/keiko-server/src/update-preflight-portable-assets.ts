@@ -26,6 +26,7 @@ import {
 } from "./update-preflight-registry.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { updateEgress } from "./package-source-resolution.js";
 
 const RELEASE_OWNER = "oscharko-dev";
 const RELEASE_REPO = "keiko";
@@ -187,7 +188,7 @@ async function fetchLatestRelease(
         logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
         timeoutMs: Math.max(1, Math.min(UPDATE_PREFLIGHT_TIMEOUT_MS, deadlineAt - Date.now())),
         maxResponseBytes: MAX_RELEASE_METADATA_BYTES,
-        egress: currentGatewayEgressConfig(deps),
+        egress: updateEgress(currentGatewayEgressConfig(deps)),
       }),
     { deadlineAt },
   );

@@ -14,6 +14,10 @@ Keiko reads at start. A ceiling set here cannot be raised from Keiko's interface
 | `KEIKO_HTTPS_PROXY`, `KEIKO_NO_PROXY`, `KEIKO_CA_BUNDLE_PATH`       | Routes Keiko's own outbound connections through your proxy and trusts your certificate authority ([what leaves your machine](what-leaves-your-machine.md#proxies-and-your-own-certificate-authority)). `KEIKO_HTTP_PROXY` and the standard `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` names work as well; the `KEIKO_` names take precedence.                                                                       | Certificate verification cannot be switched off. A proxy address must not contain credentials. With a proxy, a request to a host name that Keiko does not pin is sent only when the gateway configuration file sets `egress.acknowledgeProxiedHostnamePolicy: true`, an explicit acknowledgement, not a check, that your proxy applies Keiko's blocked-address policy. A pinned request needs no acknowledgement: Keiko checks the address itself and hands the proxy that vetted address. The Jira, Confluence and GitHub connections, remote MCP servers, the requests Keiko's server makes to sign in to them (discovery, client registration, token exchange and refresh), and the Maven and npm relay are pinned, for example. The sign-in page itself opens in the person's browser and follows that browser's network settings, not Keiko's proxy settings. Hosts that `NO_PROXY` sends directly need no acknowledgement either. | [ADR-0038](../adr/ADR-0038-outbound-egress.md)                                                                                                                |
 | Credential vault keys, for example `KEIKO_PROVIDER_CREDENTIALS_KEY` | Supplies the keys of the local credential vaults through environment variables, for example injected by your secrets manager, instead of the operating system's keychain.                                                                                                                                                                                                                                           | Keiko still seals credentials with AES-256-GCM. **On macOS** a Coding run's shell can read the start environment of every process of the same account, in every mode, so a key given to Keiko this way can be read from a run ([macOS boundary limits](../coding-runtime/macos-native-boundary.md#limits)). On macOS, keep the keys in the keychain.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | [local runtime state](../local-runtime-state-contract.md), [ADR-0046](../adr/ADR-0046-local-credential-vault.md)                                              |
 
+Keiko reads and installs packages from the sources your package managers are configured with.
+For a network that reaches packages only through an artifact gateway such as Nexus or Artifactory,
+see [Running Keiko behind Nexus, Artifactory and corporate proxies](package-gateways.md).
+
 This version offers no memory: the interface shows none, and memory that an earlier version stored
 stays encrypted and untouched
 ([owner decisions](../owner-decisions.md#memory-is-off-until-a-person-allows-it-2026-12-17)).
@@ -38,7 +42,8 @@ Use these only when a reviewed need requires them.
 ## Not available yet
 
 - A switch for the automatic update check:
-  [#4784](https://github.com/oscharko-dev/Keiko/issues/4784). Until then you can block
-  `registry.npmjs.org` and `api.github.com` at your proxy. The check then reports that the update
-  source could not be reached, and Keiko keeps working.
+  [#4784](https://github.com/oscharko-dev/Keiko/issues/4784). Until then you can block the update
+  source at your proxy: the npm registry your npm configuration names for `@oscharko-dev` (npm's
+  public registry when none is configured) and `api.github.com`. The check then reports that the
+  update source could not be reached, and Keiko keeps working.
 - Central policy files or MDM profiles. All controls above are environment variables.

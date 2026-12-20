@@ -22,12 +22,14 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
     <style>
       /* Git-window showcase — scoped to this page only; every value reads a design token. */
       .gw-frame {
+        container-type: inline-size;
         width: 100%;
         max-width: 1180px;
-        height: 660px;
+        height: auto;
         display: flex;
         flex-direction: column;
       }
@@ -36,6 +38,8 @@
         display: flex;
         flex-direction: column;
         min-height: 0;
+        /* Let the frame follow the reference column, including beside the navigation rail. */
+        min-block-size: min(660px, 80dvh);
       }
       .gw-body {
         flex: 1;
@@ -48,7 +52,7 @@
         display: flex;
         flex-direction: column;
       }
-      .gw-win .gw-hide {
+      .gw-win [hidden] {
         display: none;
       }
 
@@ -285,7 +289,7 @@
       .gw-stat-del {
         font-family: var(--font-mono);
         font-size: 11px;
-        color: var(--danger);
+        color: var(--change-removed);
       }
 
       .gw-files {
@@ -312,6 +316,26 @@
       .gw-file.sel {
         background: var(--accent-dim);
         box-shadow: inset 2px 0 0 var(--accent);
+      }
+      @media (forced-colors: active) {
+        .gw-win :is(.gw-file, .gw-commitrow)[aria-current="true"] {
+          border-inline-start: 4px solid ButtonText;
+        }
+        .gw-stagebox {
+          border: var(--stroke) solid ButtonText;
+        }
+      }
+      .gw-spoken {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .gw-jump {
+        align-self: flex-start;
+        margin: var(--space-3) var(--space-5);
       }
       .gw-stagebox {
         display: inline-flex;
@@ -366,12 +390,12 @@
         background: color-mix(in oklch, var(--ok) 16%, transparent);
       }
       .gw-status.D {
-        color: var(--danger);
-        background: color-mix(in oklch, var(--danger) 16%, transparent);
+        color: var(--change-removed);
+        background: color-mix(in oklch, var(--change-removed) 16%, transparent);
       }
       .gw-status.R {
-        color: var(--warn);
-        background: color-mix(in oklch, var(--warn) 16%, transparent);
+        color: var(--text-secondary);
+        background: color-mix(in oklch, var(--text-secondary) 16%, transparent);
       }
 
       /* Commit composer */
@@ -386,6 +410,7 @@
       }
       .gw-aihdr {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 7px;
       }
@@ -400,6 +425,8 @@
       }
       .gw-regen {
         display: inline-flex;
+        white-space: nowrap;
+        margin-inline-start: auto;
         align-items: center;
         gap: 5px;
         border: 0;
@@ -470,21 +497,13 @@
         color: var(--fg-muted);
         cursor: pointer;
       }
-      .gw-commit {
-        display: flex;
-        align-items: center;
+      .ds .gw-frame .c-btn {
         justify-content: center;
-        gap: 8px;
-        height: 40px;
-        border-radius: 9px;
-        border: 0;
-        background: var(--accent);
-        color: var(--ink-inverse);
-        font: 650 13px var(--font-ui);
-        cursor: pointer;
-      }
-      .gw-commit:hover {
-        background: var(--accent-bright);
+        min-block-size: var(--target-touch);
+        max-inline-size: 100%;
+        height: auto;
+        padding-block: var(--space-4);
+        white-space: normal;
       }
       .gw-flow {
         display: flex;
@@ -538,17 +557,16 @@
         font-size: 13px;
         font-weight: 500;
         color: var(--fg);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
         line-height: 1.3;
       }
       .gw-cmeta {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 7px;
         font-size: 11px;
-        color: var(--fg-faint);
+        color: var(--text-secondary);
       }
       .gw-cmeta .hash {
         font-family: var(--font-mono);
@@ -565,6 +583,11 @@
         box-shadow: inset 0 0 0 1px var(--accent-line);
       }
 
+      .gw-commitrow.sel :is(.gw-avatar, .gw-head-pill) {
+        background: var(--surface-inset);
+        color: var(--text-primary);
+      }
+
       /* Right pane / diff */
       .gw-right {
         flex: 1;
@@ -574,14 +597,25 @@
         background: var(--ed-bg);
       }
       .gw-diffhdr {
-        height: 44px;
+        flex-wrap: wrap;
+        padding-block: var(--space-3);
+        min-block-size: var(--target-touch);
         flex: none;
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 0 14px;
+        padding-inline: var(--space-6);
         border-bottom: 1px solid var(--line-soft);
         background: var(--surface);
+      }
+      .gw-comparison {
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+      }
+      .gw-scope {
+        color: var(--text-secondary);
+        font-size: var(--text-label);
+        margin-top: var(--space-2);
       }
       .gw-path {
         font-family: var(--font-mono);
@@ -645,6 +679,14 @@
         background: var(--card);
         color: var(--accent-text);
         box-shadow: inset 0 0 0 1px var(--accent-line);
+      }
+      .gw-detail {
+        flex: 1;
+        min-inline-size: 0;
+        padding-inline-end: var(--space-7);
+      }
+      .gw-detail > div {
+        flex-wrap: wrap;
       }
       .gw-agent .nm {
         font-size: 12px;
@@ -718,10 +760,12 @@
         flex: 1;
         min-height: 0;
         overflow: auto;
+        scroll-margin-block-start: var(--space-3);
         font-family: var(--font-mono);
         font-size: 12.5px;
         line-height: 1.55;
         padding-bottom: 10px;
+        max-block-size: min(34rem, 100dvh - 2 * var(--space-6));
       }
       .gw-drow {
         display: flex;
@@ -736,6 +780,7 @@
       }
       .gw-hunk {
         display: block;
+        overflow-wrap: anywhere;
         width: 100%;
         padding: 5px 14px;
         font-size: 11.5px;
@@ -749,8 +794,8 @@
         flex: none;
         text-align: right;
         padding: 2px 10px 2px 0;
-        color: var(--ed-gutter-fg);
-        opacity: 0.8;
+        color: var(--text-primary);
+        opacity: 1;
         user-select: none;
       }
       .gw-gut.new {
@@ -776,9 +821,11 @@
       .gw-code {
         flex: 1;
         min-width: 0;
+        margin: 0;
         padding: 2px 12px 2px 4px;
-        white-space: pre;
-        overflow: hidden;
+        font: inherit;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
       }
       .t-kw {
         color: var(--ed-syn-keyword);
@@ -812,13 +859,29 @@
         flex-direction: column;
         gap: 8px;
       }
+      .gw-cdetail dl {
+        display: grid;
+        gap: var(--space-4) var(--space-5);
+        grid-template-columns: max-content minmax(0, 1fr);
+        font-size: var(--text-body);
+      }
+      .gw-cdetail dt {
+        color: var(--text-secondary);
+      }
+      .gw-cdetail dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+        font-family: var(--font-mono);
+      }
       .gw-cdetail .ttl {
+        margin: 0;
         font-size: 14px;
         font-weight: 600;
         color: var(--fg);
       }
       .gw-cdetail .row {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 9px;
         font-size: 11.5px;
@@ -839,65 +902,24 @@
       .gw-connect {
         flex: 1;
         min-height: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 40px;
+        display: grid;
+        justify-items: center;
+        align-items: safe center;
+        padding: clamp(var(--space-5), 4cqi, var(--space-9));
         overflow-y: auto;
       }
       .gw-connect-col {
-        width: 100%;
-        max-width: 520px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        text-align: center;
+        inline-size: min(100%, var(--measure-dialog));
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
       }
-      .gw-medallion {
-        display: grid;
-        place-items: center;
-        width: 72px;
-        height: 72px;
-        border-radius: 20px;
-        background: var(--inset);
-        color: var(--fg-dim);
-        box-shadow: inset 0 0 0 1px var(--line-soft);
+      .gw-connect .gw-cactions {
+        margin-top: var(--space-5);
       }
-      .gw-ctitle {
-        font-size: 19px;
-        font-weight: 600;
-        color: var(--fg);
-        margin-top: 20px;
-        letter-spacing: -0.01em;
-      }
-      .gw-csub {
-        font-size: 13.5px;
-        color: var(--fg-muted);
-        line-height: 1.6;
-        margin-top: 8px;
-        max-width: 400px;
-      }
-      .gw-cactions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-top: 22px;
-      }
-      .gw-primary {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 40px;
-        padding: 0 18px;
-        border-radius: 9px;
-        border: 0;
-        background: var(--accent);
-        color: var(--ink-inverse);
-        font: 650 13px var(--font-ui);
-        cursor: pointer;
-      }
-      .gw-primary:hover {
-        background: var(--accent-bright);
+      @container (max-width: 31rem) {
+        .gw-cactions {
+          flex-direction: column;
+        }
       }
       .gw-recent {
         width: 100%;
@@ -932,13 +954,12 @@
       .gw-recent-med {
         display: grid;
         place-items: center;
-        width: 34px;
-        height: 34px;
+        width: var(--control-height);
+        height: var(--control-height);
         flex: none;
-        border-radius: 9px;
-        background: var(--accent-dim);
-        color: var(--accent-text);
-        box-shadow: inset 0 0 0 1px var(--accent-line);
+        border-radius: var(--radius-control);
+        background: var(--surface-inset);
+        color: var(--text-secondary);
       }
       .gw-recent-name {
         font-size: 13.5px;
@@ -950,28 +971,6 @@
         font-size: 11px;
         color: var(--fg-faint);
       }
-      .gw-hint {
-        display: flex;
-        align-items: flex-start;
-        gap: 9px;
-        margin-top: 22px;
-        padding: 11px 13px;
-        border-radius: 11px;
-        background: var(--accent-dim);
-        box-shadow: inset 0 0 0 1px var(--accent-line);
-        text-align: left;
-      }
-      .gw-hint .spk {
-        display: inline-flex;
-        color: var(--accent-text);
-        margin-top: 1px;
-      }
-      .gw-hint .tx {
-        font-size: 12px;
-        color: var(--fg-muted);
-        line-height: 1.55;
-      }
-
       /* State switcher (preview affordance only) */
       .gw-states {
         margin: 0;
@@ -1001,6 +1000,82 @@
         color: var(--accent-text);
         box-shadow: inset 0 0 0 1px var(--accent-line);
       }
+
+      @media (pointer: coarse) {
+        .ds .gw-frame button,
+        .ds .gw-states button {
+          min-inline-size: var(--target-touch);
+          min-block-size: var(--target-touch);
+        }
+        .gw-win .kx-winhead,
+        .gw-tabs,
+        .gw-diffhdr {
+          height: auto;
+          min-block-size: calc(var(--target-touch) + var(--stroke));
+        }
+        .gw-agent .gw-detail {
+          padding-inline-end: var(--target-touch);
+        }
+      }
+
+      @container (max-width: 56rem) {
+        .gw-win,
+        .gw-body,
+        .gw-left,
+        .gw-right,
+        .gw-changes,
+        .gw-diff {
+          flex: none;
+          inline-size: 100%;
+          min-inline-size: 0;
+        }
+        .gw-body {
+          flex-direction: column;
+        }
+        .gw-left {
+          border-right: none;
+        }
+        .gw-toolbar,
+        .gw-toolbar-empty,
+        .gw-actions,
+        .gw-diffhdr,
+        .gw-cdetail .row,
+        .gw-win .kx-winhead {
+          height: auto;
+          flex-wrap: wrap;
+          row-gap: var(--space-3);
+          padding-block: var(--space-3);
+        }
+        .gw-cell {
+          padding: var(--space-3) var(--space-5);
+          max-inline-size: 100%;
+        }
+        .gw-actions {
+          border: 0;
+          padding-inline: var(--space-5);
+        }
+        .gw-btn {
+          height: auto;
+          min-block-size: var(--control-height);
+        }
+        .gw-file,
+        .gw-commitrow {
+          gap: var(--space-3);
+          padding-inline: var(--space-3);
+        }
+        .gw-file > *,
+        .gw-commitrow > *,
+        .gw-agent > * {
+          min-width: 0;
+        }
+        .gw-diffhdr .gw-path {
+          overflow-wrap: anywhere;
+          min-inline-size: 0;
+        }
+        .gw-diff {
+          min-block-size: min(10rem, 60dvh);
+        }
+      }
     </style>
   </head>
   <body class="ds">
@@ -1014,16 +1089,13 @@
         <div class="ey">Patterns · Git</div>
         <h1>Git window</h1>
         <p class="lead">
-          The surface where a developer reviews working changes, stages files, writes a commit, and
-          opens pull requests — plus a commit <b style="color: var(--fg)">History</b> view and a
-          <b style="color: var(--fg)">Connect repository</b> empty state. It keeps the information
-          architecture of GitHub Desktop but renders entirely in the Keiko hand: monochrome
-          warm-neutral surfaces, the orca-green accent reserved for selection and AI, the Lift icon
-          set, and the editor diff palette. Ships in production as the
-          <code style="font-family: var(--font-mono); color: var(--accent-text)"
-            >cards/git-client</code
-          >
-          window.
+          Review changes, stage files and prepare commits in Changes. Open History to inspect an
+          earlier commit. The examples below show the <a href="MIGRATION.md">migration target</a>.
+        </p>
+        <p class="lead">
+          The shipped Connect panel shows a branch icon, a separate row of actions and a hint below
+          Recent. The proposed Empty view brings the instructions and actions together in one
+          compact hint above Recent.
         </p>
       </header>
 
@@ -1042,9 +1114,16 @@
             <div class="num">01 — SHOWCASE</div>
             <h2>The window, in three states</h2>
             <p>
-              Changes and History share the window head, toolbar and two-column shell; only the left
-              column and the right-pane header swap. Empty replaces the body with one centred
-              Connect panel and mutes the toolbar.
+              Select a file in Changes to compare the index with HEAD (staged) or the working tree
+              with the index (unstaged). Each patch names its file, scope and revision. Press Right
+              Arrow on a file or choose View selected patch. Press Escape in the patch or choose
+              Back to file to return to the selected row. Explain diff opens a sample explanation.
+              In History, use the arrow keys to browse and Enter to inspect a commit’s metadata.
+              Never show a working change under a commit heading. The examples use fictional data.
+              Repository commands illustrate placement and do not run. Empty shows one
+              <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
+              visible when the actions stack. Use the same primary ink and surface pair for Commit
+              and Connect.
             </p>
           </div>
           <fieldset class="gw-states" aria-label="Preview state">
@@ -1145,7 +1224,7 @@
                 <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
                   <span class="gw-cap">Current branch</span>
                   <span style="display: flex; align-items: center; gap: 7px"
-                    ><span class="gw-val">main</span
+                    ><span class="gw-val" id="gw-branch">main</span
                     ><span class="gw-prbadge"
                       >#15640
                       <span style="display: inline-flex; color: var(--ok)"
@@ -1186,7 +1265,7 @@
             </div>
 
             <!-- toolbar: empty/muted -->
-            <div class="gw-toolbar-empty" data-when="empty">
+            <div class="gw-toolbar-empty" data-when="empty" hidden>
               <span class="gw-muted"
                 ><span class="ico" data-licon="folder" data-size="16"></span
                 ><span style="color: var(--fg-muted)">Select a repository</span></span
@@ -1223,11 +1302,16 @@
                     ></span>
                     <span class="gw-sumtext">3 of 4 files staged</span>
                     <span style="flex: 1"></span>
-                    <span class="gw-stat-add">+67</span>
-                    <span class="gw-stat-del">−69</span>
+                    <span class="gw-stat-add">+8</span>
+                    <span class="gw-stat-del">−2</span>
                   </div>
                   <div class="gw-files">
-                    <button class="gw-file sel">
+                    <button
+                      class="gw-file sel"
+                      data-patch="patch-switcher"
+                      data-line="131"
+                      data-explanation="The switcher compares the contents of two text diffs with textDiffEquals. Non-text comparisons stay unchanged."
+                    >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
                       ><span
@@ -1242,7 +1326,12 @@
                         ><span class="gw-fdir">app/src/ui/diff/</span></span
                       ><span class="gw-status M">M</span>
                     </button>
-                    <button class="gw-file">
+                    <button
+                      class="gw-file"
+                      data-patch="patch-split"
+                      data-line="43"
+                      data-explanation="Side-by-side view uses the same text comparison as the switcher."
+                    >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
                       ><span
@@ -1257,7 +1346,12 @@
                         ><span class="gw-fdir">app/src/ui/diff/</span></span
                       ><span class="gw-status M">M</span>
                     </button>
-                    <button class="gw-file">
+                    <button
+                      class="gw-file"
+                      data-patch="patch-helper"
+                      data-line="2"
+                      data-explanation="This staged file adds the comparison used by both views."
+                    >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
                       ><span
@@ -1269,10 +1363,15 @@
                           flex: 1;
                         "
                         ><span class="gw-fname">diff-helpers.ts</span
-                        ><span class="gw-fdir">app/src/lib/diff/</span></span
+                        ><span class="gw-fdir">app/src/ui/diff/</span></span
                       ><span class="gw-status A">A</span>
                     </button>
-                    <button class="gw-file">
+                    <button
+                      class="gw-file"
+                      data-patch="patch-spacing"
+                      data-line="88"
+                      data-explanation="The working tree adds more space between diff rows. This change is outside the staged commit."
+                    >
                       <span class="gw-stagebox off"></span
                       ><span
                         style="
@@ -1287,6 +1386,7 @@
                       ><span class="gw-status M">M</span>
                     </button>
                   </div>
+                  <button class="gw-btn gw-jump">View selected patch</button>
                   <div class="gw-composer">
                     <div class="gw-aihdr">
                       <span class="spk"
@@ -1299,21 +1399,20 @@
                       </button>
                     </div>
                     <div class="gw-summary-field">
-                      Short-circuit identical text diffs with textDiffEquals
+                      Share text equality checks across both diff views
                     </div>
                     <div class="gw-desc-field">
-                      Adds a guard so identical text diffs skip re-comparison. Verified against the
-                      diff regression suite.
+                      Use textDiffEquals in the switcher and side-by-side view.
                     </div>
                     <div class="gw-coauthors">
                       <span class="clbl">Co-authors</span>
                       <span class="gw-chip">@tidy-dev</span>
                       <span class="gw-chip">@sergiou87</span>
-                      <button class="gw-addco">
+                      <button class="gw-addco" aria-label="Add co-author">
                         <span class="ico" data-licon="plus" data-size="13"></span>
                       </button>
                     </div>
-                    <button class="gw-commit">
+                    <button class="gw-commit c-btn c-btn--primary">
                       <span class="ico" data-licon="commit" data-size="16"></span>Commit to main
                     </button>
                     <div class="gw-flow">
@@ -1332,8 +1431,13 @@
                 </div>
 
                 <!-- history -->
-                <div class="gw-history" data-when="history">
-                  <button class="gw-commitrow sel">
+                <div class="gw-history" data-when="history" hidden>
+                  <button
+                    class="gw-commitrow sel"
+                    data-sha="a3f9c213ede65ae2a71ca013d4fbcbda05199142"
+                    data-parents="1"
+                    data-count="3"
+                  >
                     <span class="gw-avatar" style="width: 28px; height: 28px; font-size: 10.5px"
                       >OS</span
                     ><span
@@ -1341,26 +1445,38 @@
                       ><span class="gw-cmsg"
                         >Rerender diff when newlines are added to end of file</span
                       ><span class="gw-cmeta"
-                        ><span class="hash">a3f9c21</span><span>·</span><span>oscharko-dev</span
-                        ><span>·</span><span>3 minutes ago</span
+                        ><span class="hash"></span><span>·</span
+                        ><span class="gw-author">oscharko-dev</span><span>·</span
+                        ><span class="gw-time">3 minutes ago</span
                         ><span class="gw-head-pill">HEAD</span></span
                       ></span
                     >
                   </button>
-                  <button class="gw-commitrow">
+                  <button
+                    class="gw-commitrow"
+                    data-sha="7b1e0044537c2859f417c92a172baeaea2aa90f1"
+                    data-parents="1"
+                    data-count="1"
+                  >
                     <span class="gw-avatar" style="width: 28px; height: 28px; font-size: 10.5px"
                       >OS</span
                     ><span
                       style="display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1"
                       ><span class="gw-cmsg"
-                        >Add textDiffEquals helper to short-circuit identical diffs</span
+                        >Keep keyboard focus on the selected side of a split diff</span
                       ><span class="gw-cmeta"
-                        ><span class="hash">7b1e004</span><span>·</span><span>oscharko-dev</span
-                        ><span>·</span><span>2 hours ago</span></span
+                        ><span class="hash"></span><span>·</span
+                        ><span class="gw-author">oscharko-dev</span><span>·</span
+                        ><span class="gw-time">2 hours ago</span></span
                       ></span
                     >
                   </button>
-                  <button class="gw-commitrow">
+                  <button
+                    class="gw-commitrow"
+                    data-sha="c52aa18c7b8479dd78f33f0e75f92dbe581edbb1"
+                    data-parents="1"
+                    data-count="2"
+                  >
                     <span class="gw-avatar" style="width: 28px; height: 28px; font-size: 10.5px"
                       >TI</span
                     ><span
@@ -1368,32 +1484,45 @@
                       ><span class="gw-cmsg"
                         >Extract seamless diff switcher into its own module</span
                       ><span class="gw-cmeta"
-                        ><span class="hash">c52aa18</span><span>·</span><span>tidy-dev</span
-                        ><span>·</span><span>Yesterday</span></span
+                        ><span class="hash"></span><span>·</span
+                        ><span class="gw-author">tidy-dev</span><span>·</span
+                        ><span class="gw-time">Yesterday</span></span
                       ></span
                     >
                   </button>
-                  <button class="gw-commitrow">
+                  <button
+                    class="gw-commitrow"
+                    data-sha="0049fd207a64b7fe21bad9e0477dddc192d51db7"
+                    data-parents="1"
+                    data-count="2"
+                  >
                     <span class="gw-avatar" style="width: 28px; height: 28px; font-size: 10.5px"
                       >SE</span
                     ><span
                       style="display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1"
                       ><span class="gw-cmsg">Bump keiko-ui to 0.2.8</span
                       ><span class="gw-cmeta"
-                        ><span class="hash">0049fd2</span><span>·</span><span>sergiou87</span
-                        ><span>·</span><span>2 days ago</span></span
+                        ><span class="hash"></span><span>·</span
+                        ><span class="gw-author">sergiou87</span><span>·</span
+                        ><span class="gw-time">2 days ago</span></span
                       ></span
                     >
                   </button>
-                  <button class="gw-commitrow">
+                  <button
+                    class="gw-commitrow"
+                    data-sha="9d3b7a1a3c359ad8aec8f4ccd6b84e025e8467fc"
+                    data-parents="1"
+                    data-count="4"
+                  >
                     <span class="gw-avatar" style="width: 28px; height: 28px; font-size: 10.5px"
                       >OS</span
                     ><span
                       style="display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1"
                       ><span class="gw-cmsg">Redact secrets before memory capture</span
                       ><span class="gw-cmeta"
-                        ><span class="hash">9d3b7a1</span><span>·</span><span>oscharko-dev</span
-                        ><span>·</span><span>3 days ago</span></span
+                        ><span class="hash"></span><span>·</span
+                        ><span class="gw-author">oscharko-dev</span><span>·</span
+                        ><span class="gw-time">3 days ago</span></span
                       ></span
                     >
                   </button>
@@ -1404,9 +1533,13 @@
               <div class="gw-right">
                 <!-- diff header (changes) -->
                 <div class="gw-diffhdr" data-when="changes">
-                  <span class="gw-path">app/src/ui/diff/<b>seamless-diff-switcher.tsx</b></span>
+                  <div class="gw-comparison" id="gw-comparison" aria-live="polite">
+                    <div class="gw-path"><span></span><b></b></div>
+                    <div class="gw-scope"></div>
+                  </div>
                   <span style="flex: 1"></span>
-                  <button class="gw-explain">
+                  <button class="gw-btn gw-back">Back to file</button>
+                  <button class="gw-explain" aria-controls="gw-explanation" aria-expanded="true">
                     <span class="ico" data-licon="spark" data-size="15"></span>Explain diff
                   </button>
                   <button class="gw-iconbtn" aria-label="Unified / split">
@@ -1417,186 +1550,244 @@
                   </button>
                 </div>
 
-                <!-- commit detail header (history) -->
-                <div class="gw-cdetail" data-when="history">
-                  <div class="ttl">Rerender diff when newlines are added to end of file</div>
+                <section
+                  class="gw-cdetail"
+                  data-when="history"
+                  aria-label="Commit details"
+                  tabindex="0"
+                  hidden
+                >
+                  <h3 class="ttl" aria-live="polite">Commit details</h3>
                   <div class="row">
-                    <span class="gw-avatar" style="width: 22px; height: 22px; font-size: 9.5px"
-                      >OS</span
-                    >
-                    <span class="nm">oscharko-dev</span><span>committed</span>
-                    <span class="gw-hashchip">a3f9c21</span><span>·</span><span>3 minutes ago</span>
-                    <span style="flex: 1"></span>
-                    <span style="color: var(--fg-faint)">3 files changed</span
-                    ><span class="gw-stat-add">+67</span><span class="gw-stat-del">−69</span>
+                    <span class="nm"></span><span>committed</span> <span class="gw-hashchip"></span
+                    ><span>·</span><span class="gw-date"></span>
+                  </div>
+                  <dl>
+                    <dt>Commit</dt>
+                    <dd class="gw-sha"></dd>
+                    <dt>Parents</dt>
+                    <dd class="gw-parents"></dd>
+                    <dt>Changed files</dt>
+                    <dd class="gw-count-files"></dd>
+                    <dt>References</dt>
+                    <dd class="gw-refs"></dd>
+                  </dl>
+                </section>
+
+                <!-- Keep the file disclosure independent of the selected tab. -->
+                <div data-when="changes">
+                  <div class="gw-agent" id="gw-explanation">
+                    <span class="av"
+                      ><span class="ico" data-licon="spark" data-size="16"></span
+                    ></span>
+                    <div class="gw-detail">
+                      <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
+                        <span class="nm">Keiko</span>
+                        <span class="gw-conf"><span class="dot"></span>High confidence</span>
+                      </div>
+                      <div class="bd"></div>
+                      <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
+                        <span class="gw-cite"
+                          ><span style="color: var(--fg-dim)"
+                            ><span class="ico" data-licon="code" data-size="12"></span></span
+                          ><span class="gw-location"></span
+                        ></span>
+                        <button class="gw-open">
+                          Open file <span class="ico" data-licon="external" data-size="12"></span>
+                        </button>
+                      </div>
+                    </div>
+                    <button class="gw-close" aria-label="Dismiss">
+                      <span class="ico" data-licon="close" data-size="13"></span>
+                    </button>
                   </div>
                 </div>
-
-                <!-- agent explain card (changes only) -->
-                <div class="gw-agent" data-when="changes">
-                  <span class="av"
-                    ><span class="ico" data-licon="spark" data-size="16"></span
-                  ></span>
-                  <div style="flex: 1; min-width: 0; padding-right: 18px">
-                    <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
-                      <span class="nm">Keiko</span>
-                      <span class="gw-conf"><span class="dot"></span>High confidence</span>
-                    </div>
-                    <div class="bd">
-                      This change adds a <code>textDiffEquals()</code> guard so
-                      <code style="color: var(--fg-muted)">isSameDiff</code> stops comparing full
-                      diff text on every render. Behaviour is unchanged for non-text diffs.
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
-                      <span class="gw-cite"
-                        ><span style="color: var(--fg-dim)"
-                          ><span class="ico" data-licon="code" data-size="12"></span></span
-                        >seamless-diff-switcher.tsx · L130</span
-                      >
-                      <button class="gw-open">
-                        Open file <span class="ico" data-licon="external" data-size="12"></span>
-                      </button>
-                    </div>
-                  </div>
-                  <button class="gw-close" aria-label="Dismiss">
-                    <span class="ico" data-licon="close" data-size="13"></span>
-                  </button>
-                </div>
-
-                <!-- diff body -->
-                <div class="gw-diff">
+                <section
+                  class="gw-diff"
+                  data-when="changes"
+                  aria-label="Selected file changes"
+                  aria-describedby="gw-comparison"
+                  tabindex="0"
+                ></section>
+                <template id="patch-switcher">
                   <div class="gw-drow"><span class="gw-hunk">@@ -19,6 +19,7 @@ import {</span></div>
                   <div class="gw-drow">
                     <span class="gw-gut">19</span><span class="gw-gut new">19</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { Loading } <span class="t-kw">from</span>
-                      <span class="t-str">'../lib/loading'</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { Loading } <span class="t-kw">from</span> <span class="t-str">'../lib/loading'</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">20</span><span class="gw-gut new">20</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { getFileContents }
-                      <span class="t-kw">from</span>
-                      <span class="t-str">'./syntax-highlighting'</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { getFileContents } <span class="t-kw">from</span> <span class="t-str">'./syntax-highlighting'</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">21</span><span class="gw-gut new">21</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { getTextDiffWithBottomDummyHunk }
-                      <span class="t-kw">from</span>
-                      <span class="t-str">'./text-diff-expansion'</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { getTextDiffWithBottomDummyHunk } <span class="t-kw">from</span> <span class="t-str">'./text-diff-expansion'</span></pre>
                   </div>
                   <div class="gw-drow add">
                     <span class="gw-gut"></span><span class="gw-gut new">22</span
-                    ><span class="gw-sign">+</span
-                    ><span class="gw-code"
-                      ><span class="t-kw">import</span> { textDiffEquals }
-                      <span class="t-kw">from</span>
-                      <span class="t-str">'./diff-helpers'</span></span
-                    >
+                    ><span class="gw-sign">+</span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-kw">import</span> { textDiffEquals } <span class="t-kw">from</span> <span class="t-str">'./diff-helpers'</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">22</span><span class="gw-gut new">23</span
-                    ><span class="gw-sign"></span><span class="gw-code"> </span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code"></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">23</span><span class="gw-gut new">24</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"><span class="t-cm">/**</span></span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code"><span class="t-cm">/**</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">24</span><span class="gw-gut new">25</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code"
-                      ><span class="t-cm">
-                        * The time (in milliseconds) we allow when loading a diff</span
-                      ></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    ><span class="t-cm"> * The time (in milliseconds) we allow when loading a diff</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-hunk"
-                      >@@ -127,7 +128,7 @@ function isSameDiff(prevDiff: IDiff, newDiff: IDiff)
+                      >@@ -127,6 +128,6 @@ function isSameDiff(prevDiff: IDiff, newDiff: IDiff)
                       {</span
                     >
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">127</span><span class="gw-gut new">128</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code">
-                      prevDiff <span class="t-op">===</span> newDiff
-                      <span class="t-op">||</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    >  prevDiff <span class="t-op">===</span> newDiff <span class="t-op">||</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">128</span><span class="gw-gut new">129</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code">
-                      (<span class="t-fn">isTextDiff</span>(prevDiff)
-                      <span class="t-op">&&</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    >  (<span class="t-fn">isTextDiff</span>(prevDiff) <span class="t-op">&&</span></pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">129</span><span class="gw-gut new">130</span
-                    ><span class="gw-sign"></span
-                    ><span class="gw-code">
-                      <span class="t-fn">isTextDiff</span>(newDiff)
-                      <span class="t-op">&&</span></span
-                    >
+                    ><span class="gw-sign"></span>
+                    <pre
+                      class="gw-code"
+                    >    <span class="t-fn">isTextDiff</span>(newDiff) <span class="t-op">&&</span></pre>
                   </div>
                   <div class="gw-drow del">
                     <span class="gw-gut">130</span><span class="gw-gut new"></span
-                    ><span class="gw-sign">−</span
-                    ><span class="gw-code">
-                      prevDiff<span class="t-op">.</span><span class="t-pr">text</span>
-                      <span class="t-op">===</span> newDiff<span class="t-op">.</span
-                      ><span class="t-pr">text</span>)</span
-                    >
+                    ><span class="gw-sign">−</span>
+                    <pre
+                      class="gw-code"
+                    >    prevDiff<span class="t-op">.</span><span class="t-pr">text</span> <span class="t-op">===</span> newDiff<span class="t-op">.</span><span class="t-pr">text</span>)</pre>
                   </div>
                   <div class="gw-drow add">
                     <span class="gw-gut"></span><span class="gw-gut new">131</span
-                    ><span class="gw-sign">+</span
-                    ><span class="gw-code">
-                      <span class="t-fn">textDiffEquals</span>(prevDiff, newDiff))</span
-                    >
+                    ><span class="gw-sign">+</span>
+                    <pre
+                      class="gw-code"
+                    >    <span class="t-fn">textDiffEquals</span>(prevDiff, newDiff))</pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">131</span><span class="gw-gut new">132</span
-                    ><span class="gw-sign"></span><span class="gw-code"> )</span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code">)</pre>
                   </div>
                   <div class="gw-drow">
                     <span class="gw-gut">132</span><span class="gw-gut new">133</span
-                    ><span class="gw-sign"></span><span class="gw-code"> }</span>
+                    ><span class="gw-sign"></span>
+                    <pre class="gw-code">}</pre>
                   </div>
-                </div>
+                </template>
+                <template id="patch-split"
+                  ><div class="gw-drow"><span class="gw-hunk">@@ -4,0 +5 @@</span></div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">5</span>
+                    <span class="gw-sign">+</span>
+                    <pre class="gw-code">import { textDiffEquals } from './diff-helpers'</pre>
+                  </div>
+                  <div class="gw-drow"><span class="gw-hunk">@@ -42 +43 @@</span></div>
+                  <div class="gw-drow del">
+                    <span class="gw-gut">42</span><span class="gw-gut new"></span
+                    ><span class="gw-sign">−</span>
+                    <pre class="gw-code">return previous.text === next.text</pre>
+                  </div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">43</span
+                    ><span class="gw-sign">+</span>
+                    <pre class="gw-code">return textDiffEquals(previous, next)</pre>
+                  </div></template
+                ><template id="patch-helper"
+                  ><div class="gw-drow"><span class="gw-hunk">@@ -0,0 +1,4 @@</span></div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">1</span
+                    ><span class="gw-sign">+</span>
+                    <pre class="gw-code">import type { TextDiff } from "./types"</pre>
+                  </div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">2</span
+                    ><span class="gw-sign">+</span>
+                    <pre class="gw-code">
+export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
+                  </div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">3</span
+                    ><span class="gw-sign">+</span>
+                    <pre class="gw-code">  return a.text === b.text</pre>
+                  </div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">4</span
+                    ><span class="gw-sign">+</span>
+                    <pre class="gw-code">}</pre>
+                  </div></template
+                ><template id="patch-spacing"
+                  ><div class="gw-drow"><span class="gw-hunk">@@ -88 +88 @@</span></div>
+                  <div class="gw-drow del">
+                    <span class="gw-gut">88</span><span class="gw-gut new"></span
+                    ><span class="gw-sign">−</span>
+                    <pre class="gw-code">.diff { gap: var(--space-3) }</pre>
+                  </div>
+                  <div class="gw-drow add">
+                    <span class="gw-gut"></span><span class="gw-gut new">88</span
+                    ><span class="gw-sign">+</span>
+                    <pre class="gw-code">.diff { gap: var(--space-4) }</pre>
+                  </div></template
+                >
               </div>
             </div>
 
             <!-- body: empty / connect -->
-            <div class="gw-connect" data-when="empty">
+            <div class="gw-connect" data-when="empty" hidden>
               <div class="gw-connect-col">
-                <div class="gw-medallion">
-                  <span class="ico" data-licon="branch" data-size="28"></span>
-                </div>
-                <div class="gw-ctitle">No repository connected</div>
-                <div class="gw-csub">
-                  Connect a folder or repository to review changes, stage commits, and open pull
-                  requests — all in one window.
-                </div>
-                <div class="gw-cactions">
-                  <button class="gw-primary">
-                    <span class="ico" data-licon="folder" data-size="16"></span>Connect repository
-                  </button>
-                  <button class="gw-btn">
-                    <span class="lead"
-                      ><span class="ico" data-licon="link" data-size="15"></span></span
-                    >Clone from URL
-                  </button>
+                <div class="gw-hint c-msg c-msg--hint c-msg--compact">
+                  <span class="c-msg-ico" aria-hidden="true">
+                    <span class="ico" data-licon="folder" data-size="16"></span>
+                  </span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt">Connect a repository to review changes</div>
+                    <div class="c-msg-tx">
+                      Choose a local folder, clone from a URL or reopen a recent repository to stage
+                      changes and draft commits.
+                    </div>
+                    <div class="gw-cactions c-msg-act">
+                      <button class="gw-primary c-btn c-btn--primary">
+                        <span class="ico" data-licon="folder" data-size="16"></span>Connect
+                        repository
+                      </button>
+                      <button class="gw-btn c-btn">
+                        <span class="ico" data-licon="link" data-size="15"></span>Clone from URL
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 <div class="gw-recent">
                   <div class="gw-recent-lbl">Recent</div>
@@ -1614,15 +1805,6 @@
                       ><span class="ico" data-licon="chevronR" data-size="15"></span
                     ></span>
                   </button>
-                </div>
-                <div class="gw-hint">
-                  <span class="spk"
-                    ><span class="ico" data-licon="spark" data-size="14"></span
-                  ></span>
-                  <span class="tx"
-                    >Once a repository is connected, Keiko can summarize your working changes and
-                    draft commit messages for you.</span
-                  >
                 </div>
               </div>
             </div>
@@ -1695,10 +1877,13 @@
               <code style="font-family: var(--font-mono); color: var(--accent-text)">--info</code>,
               <b style="color: var(--ok)">A</b>
               <code style="font-family: var(--font-mono); color: var(--accent-text)">--ok</code>,
-              <b style="color: var(--danger)">D</b>
-              <code style="font-family: var(--font-mono); color: var(--accent-text)">--danger</code
-              >, <b style="color: var(--warn)">R</b>
-              <code style="font-family: var(--font-mono); color: var(--accent-text)">--warn</code>.
+              <b style="color: var(--change-removed)">D</b>
+              <code style="font-family: var(--font-mono); color: var(--accent-text)"
+                >--change-removed</code
+              >, <b style="color: var(--text-secondary)">R</b>
+              <code style="font-family: var(--font-mono); color: var(--accent-text)"
+                >--text-secondary</code
+              >.
             </p>
           </div>
           <div
@@ -1743,7 +1928,9 @@
               <code style="font-family: var(--font-mono); color: var(--accent-text)"
                 >--ed-syn-*</code
               >
-              tokens.
+              tokens. Wrap long lines within the code column. Keep the sign and both line numbers
+              beside the first line. Never clip a path or hide the end of a change. Focus the named
+              diff region for keyboard scrolling.
             </p>
           </div>
         </div>
@@ -1751,61 +1938,7 @@
     </main>
 
     <script src="theme-control.js"></script>
-    <script>
-      (function () {
-        var win = document.getElementById("gwWin");
-        function applyWhen() {
-          var state = win.dataset.state;
-          win.querySelectorAll("[data-when]").forEach(function (el) {
-            var ok = el.dataset.when.split(" ").includes(state);
-            el.classList.toggle("gw-hide", !ok);
-          });
-        }
-        function setTab(tab) {
-          win.dataset.state = tab;
-          win.querySelectorAll(".gw-tab").forEach(function (t) {
-            t.classList.toggle("on", t.dataset.tab === tab);
-          });
-          applyWhen();
-        }
-        // top state switcher (preview affordance only — not a product interaction)
-        document.querySelectorAll(".gw-states button").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            var go = btn.dataset.go;
-            document.querySelectorAll(".gw-states button").forEach(function (b) {
-              var on = b === btn;
-              b.classList.toggle("on", on);
-              b.setAttribute("aria-pressed", on ? "true" : "false");
-            });
-            if (go === "empty") {
-              win.dataset.state = "empty";
-              applyWhen();
-            } else {
-              setTab(go);
-            }
-          });
-        });
-        // in-window tabs
-        win.querySelectorAll(".gw-tab").forEach(function (t) {
-          t.addEventListener("click", function () {
-            var tab = t.dataset.tab;
-            setTab(tab);
-            document.querySelectorAll(".gw-states button").forEach(function (b) {
-              var on = b.dataset.go === tab;
-              b.classList.toggle("on", on);
-              b.setAttribute("aria-pressed", on ? "true" : "false");
-            });
-          });
-        });
-        // dismiss the explain card (preview)
-        var close = win.querySelector(".gw-close");
-        if (close)
-          close.addEventListener("click", function () {
-            var c = win.querySelector(".gw-agent");
-            if (c) c.style.display = "none";
-          });
-        setTab("changes");
-      })();
-    </script>
+    <script src="reference.js"></script>
+    <script src="git-window.js"></script>
   </body>
 </html>

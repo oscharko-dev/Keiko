@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { Writable } from "node:stream";
 import {
   chmodSync,
   existsSync,
@@ -157,6 +158,13 @@ async function runNativeContainmentFixture(
     shell: false,
     detached: true,
     windowsHide: true,
+    // The step's sandbox member answers on descriptor 3 (#4878). This fixture proves the profile,
+    // not the sweep (exec.darwin-custody.test.ts), so it only lets the member go once the step exits.
+    stdio: ["pipe", "pipe", "pipe", "pipe"],
+  });
+  child.once("exit", () => {
+    const member = child.stdio[3];
+    if (member instanceof Writable) member.end("exit\n");
   });
   const out: Buffer[] = [],
     err: Buffer[] = [];

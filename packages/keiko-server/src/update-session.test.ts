@@ -2,7 +2,8 @@ import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CommandCancelledError, type CommandResult } from "@oscharko-dev/keiko-tools";
+import { CommandCancelledError, runCommand, type CommandResult } from "@oscharko-dev/keiko-tools";
+import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type {
   UpdateCandidateSnapshot,
   UpdateInstallMode,
@@ -329,6 +330,66 @@ describe("UpdateSessionManager", () => {
       "@oscharko-dev/keiko@0.2.12",
     ]);
     expect(manager.getStatus().activeSession?.logs?.stdoutPreview).toContain("[REDACTED]");
+  });
+
+  // #4877: the update's npm runs with an empty private home; without this it saw neither the
+  // person's registry (an artifact gateway) nor Keiko's proxy and certificate authority.
+  it("gives the npm update the person's npm configuration, Keiko's proxy and its CA", async () => {
+    const deps: Parameters<NonNullable<UpdateSessionManagerOptions["runCommandImpl"]>>[1][] = [];
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: {
+        NPM_CONFIG_USERCONFIG: "/corp/home/.npmrc",
+        npm_config_registry: "https://nexus.example.test/repository/npm-group/",
+      },
+      egress: () => ({
+        httpsProxy: "http://proxy.example.test:3128",
+        noProxy: ["nexus.example.test"],
+        caBundlePath: "/etc/corp/ca.pem",
+      }),
+      runCommandImpl: (_input, runDeps) => {
+        deps.push(runDeps);
+        return Promise.resolve(commandResult({}));
+      },
+    });
+
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "restart-required");
+
+    expect(deps[0]?.policy.pinnedEnv).toMatchObject({
+      npm_config_userconfig: "/corp/home/.npmrc",
+      npm_config_registry: "https://nexus.example.test/repository/npm-group/",
+      npm_config_https_proxy: "http://proxy.example.test:3128",
+      npm_config_noproxy: "nexus.example.test",
+      NODE_EXTRA_CA_CERTS: "/etc/corp/ca.pem",
+      NODE_USE_SYSTEM_CA: "1",
+    });
+  });
+
+  // #4877 lab: the installation's own folder lies below `node_modules`, which the real command
+  // runner refuses as a working directory, so the in-app npm update failed before npm started.
+  it("runs the npm update through the real command runner from a private empty folder", async () => {
+    const roots: string[] = [];
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      runCommandImpl: (input, runDeps) => {
+        roots.push(runDeps.workspace.root);
+        return runCommand(input, {
+          ...runDeps,
+          resolveExecutable: () => process.execPath,
+          // The real runner up to the spawn; the spawned program is an empty Node script, so no
+          // package manager runs.
+          spawn: (_command, _args, options) => nodeSpawnFn(process.execPath, ["-e", ""], options),
+        });
+      },
+    });
+
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "restart-required");
+
+    expect(roots).toHaveLength(1);
+    expect(roots[0]).not.toContain("node_modules");
+    await expect(readdir(roots[0] ?? "")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("surfaces a restart command that targets the running port and state directory", () => {

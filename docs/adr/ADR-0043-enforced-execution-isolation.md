@@ -136,6 +136,20 @@ launch path, where a tampered one refuses the Coding run. A supervisor that cann
 `unreadable` outcome with a diagnostic, never an exception out of the probe. A Maven project (1.16) is also planned when no backend can enforce at all, so the run
 denies it as isolation unavailable instead of reporting a missing script.
 
+1.21 — #4878 adds D22 (2026-12-18): a macOS host without Docker or Podman runs governed
+execution-root steps (type check, tests, lint, build, the assured pre-filter and the command runner)
+under Seatbelt with the step's sandbox member, the attested descendant owner of the native coding
+runtime, and a step settles only once the member proves that no process of its sandbox instance
+remains. D9's macOS paragraph is amended accordingly. D20 is amended in the same change: on Windows
+the Coding run's check commands and the workflow verify stages take the verifier's own step scope.
+
+1.22 — #4877 amends D17 (2026-12-19): the dependency install reads from the default registry that
+the person's or administrator's own npm configuration names, resolved by the server outside the
+workspace, with that registry's credential, instead of npm's public registry alone. The egress proxy
+reaches it through Keiko's forward proxy unless `NO_PROXY` names its host, and forwards plain reads
+of a registry that serves only `http`. A configured registry the install cannot use refuses the
+bootstrap as `registry-unusable`.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -297,9 +311,10 @@ later verified commit's clean-candidate fact false (PR #4095). Without one, the 
 `.keiko-sandbox-tmp` directory of the root is used; a per-run directory anywhere else fails closed
 before spawn.
 On macOS, assured execution-root runs select Docker/Podman with its existing private PID namespace
-and container lifetime; without one, admission fails closed before spawn. Filesystem-scoped Seatbelt
-cannot own a detached `setsid` descendant after the command exits, so it no longer qualifies for
-this selection. Network-only native Seatbelt and gateway routes retain their existing qualified
+and container lifetime when one is installed. Without one they run under Seatbelt with the step's
+sandbox member (D22, #4878); a host without that member's interpreter fails closed before spawn.
+Filesystem-scoped Seatbelt alone cannot own a detached `setsid` descendant after the command exits,
+so Seatbelt qualifies for this selection only together with the member. Network-only native Seatbelt and gateway routes retain their existing qualified
 contracts. The direct macOS containment profile denies reads and writes outside the canonical
 accepted root, except
 readonly OS/runtime paths, narrowly selected toolchain libraries, and ancestor directory metadata.
@@ -314,9 +329,9 @@ API: sysctl process-table and argument queries are outside that qualified proof.
 individual file, network, signal and process-info restrictions only, not full process isolation
 or command lifetime. The actual isolated regression returned
 `exitCode:0` while a detached owned child could still write after settlement. Signaling the original
-process group cannot contain a child that has left it. Native macOS assured execution may qualify
+process group cannot contain a child that has left it. Native macOS assured execution qualifies
 again only with the existing attested descendant owner wired through the command lifecycle, with
-actual zero-live settlement proof; that integration remains follow-up work in #3899/#3901.
+actual zero-live settlement proof; D22 wires it (#4878).
 
 `network:"none"` denies host and external network access. The direct Seatbelt profile also denies
 its own loopback, whereas the container has a private loopback namespace. An explicitly selected
@@ -335,7 +350,9 @@ Pure planners require the caller's already canonical workspace-contained cwd, an
 actually enter that directory. `runCommand` owns both operations; the platform proof supplies both
 instead of passing a `/var` alias and inheriting the test runner's cwd. The retained direct Darwin
 profile fixture binds `OPENSSL_CONF=/dev/null` so Node does not
-import ambient Homebrew OpenSSL configuration outside its root. Explicit policy-admitted OpenSSL
+import ambient Homebrew OpenSSL configuration outside its root; since #4878 the product and every
+execution-root profile test take that rule from one place, keiko-sandbox
+`executionRootSeatbeltEnvironment`. Explicit policy-admitted OpenSSL
 environment configuration, Node crypto flags, and admitted `NODE_OPTIONS` remain intact. Workspace
 configurations work in that profile proof; configurations outside the admitted root remain refused
 by its filesystem boundary. These fixture facts do not certify Seatbelt command lifetime, a native
@@ -719,7 +736,9 @@ for it and the steps are reported as isolation unavailable, never as missing dep
 reads the workspace's `package.json`; when it declares dependencies and npm's own hidden lockfile
 (`node_modules/.package-lock.json`) is absent or older than the manifest or a lockfile, or Keiko
 has not recorded a completed install for that tree, it runs
-the fixed base command `npm install --ignore-scripts --no-audit --no-fund --no-progress --loglevel=error`
+the fixed base command
+`npm install --ignore-scripts --no-save --no-audit --no-fund --no-progress --loglevel=error` (`--no-save`
+for every consumer since D22)
 with the server-owned target flags described below, through the same keiko-tools command boundary
 as every step (`DEPENDENCY_INSTALL_COMMAND_RULES`: `npm install` and nothing else, no leading flags, `-c`/`--call` denied), under
 `DEPENDENCY_INSTALL_LIMITS` (20 minutes wall time since the 2026-11-24 owner decision, 1 MiB output) and with **host network**. This is the
@@ -732,7 +751,8 @@ by the plan's own steps (`npm run …`, `npx`, `node --test`). Those steps run w
 which every server verification path uses, requires an enforcing backend and refuses a step it
 cannot confine; only a caller that explicitly selects the `inherit` compatibility mode lets steps
 inherit host network. The child receives the ephemeral empty HOME every
-governed command receives (C5), so only npm's default registry configuration applies, and a
+governed command receives (C5). Its registry is the one the server resolves from the person's or
+administrator's npm configuration outside the workspace (#4877, below), and a
 project-level `.npmrc` permits only the closed guard settings `strict-allow-scripts=true`,
 `ignore-scripts=true` and `engine-strict=true`, plus blank and comment lines. Every other setting,
 unreadable or oversized config, interpolation or unsafe descriptor refuses the bootstrap
@@ -799,7 +819,10 @@ orchestrator installs for that shell instead (`consumer: "host-shell"` on the su
 install. Windows enables this consumer with its own proof (#4496); until then a Windows native run
 keeps the plan above. The steps are still refused for isolation and the report keeps
 that refusal; the shell then runs the project's own check, which the native policy reads as the
-run's evidence (ADR-0137). This install:
+run's evidence (ADR-0137). Since D22 (#4878) a Mac without a container runtime runs its steps under
+Seatbelt, so this paragraph's "no step can run" holds only where Seatbelt's descendant owner is
+missing; Seatbelt steps share the host's tree with the shell and install it under the same
+`host-shell` rules below. This install:
 
 - installs for the host as it is: no target probe, no target flags and no foreign-target check, since
   the tree is for the host itself, and its receipt is bound to the host identity;
@@ -840,11 +863,11 @@ did not complete, lives in the server process: after a restart such a tree count
 when its hidden lockfile is newer than its inputs, and is left alone until its manifest or a lockfile
 changes. A finished tree that no longer matches its inputs without a newer manifest or lockfile
 (packages removed by hand) is left alone too; the shell's check then fails and nothing is reported
-as verified. Only the approved public registry is reachable, within the install's wall-time limit
+as verified. Only the approved registry is reachable, within the install's wall-time limit
 (`DEPENDENCY_INSTALL_LIMITS.wallTimeMs`). A tree whose manifest or lockfile changed after npm wrote
-it is installed into from that registry, so a dependency only an internal repository serves makes
-that install fail; the run installs such dependencies in its shell through the credential relay
-(ADR-0184).
+it is installed into from that registry, so a dependency that only a repository other than the
+configured default registry serves makes that install fail; the run installs such dependencies in
+its shell through the credential relay (ADR-0184).
 
 When this install succeeds, the refusal the model reads (`VERIFICATION_NOT_RUN`) adds one fixed
 sentence: the dependencies are now installed for its shell without install scripts, the project's
@@ -892,11 +915,29 @@ that reaches a folder a symbolic link places outside the workspace, or whose sea
 bounds refuses the bootstrap (`refused`, `workspaces-unresolved`).
 Each entry of `package-lock.json`, `npm-shrinkwrap.json` and npm's hidden lockfile of the installed
 tree must be the workspace itself, a folder or link inside it, a package bundled in its parent's
-tarball, or a package fetched over HTTPS from the approved registry (`DEPENDENCY_APPROVED_REGISTRY`,
-npm's default `https://registry.npmjs.org/`, without credentials or another port) against a
-Subresource Integrity hash; anything else refuses the bootstrap, and a lockfile that is unreadable
-or older than version 2 refuses it as `lockfile-unreadable`. Holding the host to that one public
-registry excludes private, loopback and link-local destinations by construction.
+tarball, or a package fetched from the approved registry's origin, or over HTTPS from npm's public
+registry (`DEPENDENCY_APPROVED_REGISTRY`, which npm moves onto the approved registry), without
+credentials, against a Subresource Integrity hash; anything else refuses the bootstrap, and a
+lockfile that is unreadable or older than version 2 refuses it as `lockfile-unreadable`.
+
+**The approved registry (#4877).** Without a configured registry the approved registry is npm's
+public one, and holding the host to it excludes private, loopback and link-local destinations by
+construction. A network that reaches packages only through an artifact gateway (Nexus, Artifactory)
+names that gateway in the person's or administrator's npm configuration, and the install was then
+unusable there. The server now resolves the default `registry` of that configuration, the global
+config next to npm, the user config and Keiko's `npm_config_registry`, outside the workspace, with
+the credential written for the registry's path, and hands it to the bootstrap
+(`DependencyRegistry`). That registry may be private or loopback, because the person or the
+administrator named it, never the project. The credential reaches npm only in the private user
+config of that one install, and it travels as npm sends it. A configured registry that cannot be
+used (an unresolved placeholder, a refused credential) refuses the bootstrap as
+`registry-unusable`, never falling back to the public registry. Its egress: when Keiko's egress
+names a forward proxy for the registry's host and `NO_PROXY` does not exempt it, the loopback proxy
+opens its tunnels through that proxy (an `http://` proxy without a credential, Keiko's egress rule);
+an `https` registry still gets only a `CONNECT` tunnel carrying npm's own TLS session. A registry
+that serves only `http` (an internal gateway without TLS) gets no tunnel: the loopback proxy
+forwards npm's `GET` and `HEAD` requests for that registry's origin, without its own proxy
+credential or hop-by-hop headers, and refuses everything else as before.
 
 A registry package may itself declare a URL, Git, tarball-file or folder dependency, which no
 pre-install check can see, so the install is confined as well (`registryEgress.ts`; PR #3452
@@ -904,8 +945,9 @@ review, CWE-918). npm runs with `proxy` and `https-proxy` set to a loopback prox
 starts for that one install, an empty `noproxy`, the registry pinned, `allow-git=none`,
 `allow-remote=none`, `allow-file=none` and `allow-directory=root`. The proxy tunnels a
 `CONNECT` to the approved registry's own host and port and answers every other destination with
-`403`: another host or port, an IP literal, a plain-HTTP request. It never sees plaintext: what
-flows through a tunnel is npm's TLS session, verified against the registry's certificate. A Git
+`403`: another host or port, an IP literal, a plain-HTTP request other than a read of an approved
+`http` registry. For an `https` registry it never sees plaintext: what flows through a tunnel is
+npm's TLS session, verified against the registry's certificate. A Git
 dependency therefore fails before git runs, a URL before it is fetched, and a tarball file or a
 folder, which needs no network and so never reaches the proxy, before npm reads it (`EALLOWGIT`,
 `EALLOWREMOTE`, `EALLOWFILE`, `EALLOWDIRECTORY`). `allow-directory` is `root`, not `none`: npm
@@ -917,8 +959,9 @@ later, and an npm that fetched a URL anyway would still fail at the proxy. Any r
 destination settles the bootstrap `refused`, including one npm tolerates because it names an
 optional dependency and installs around it: a package in the tree still reached for an unapproved
 source. A proxy that cannot start never runs npm, and a proxy that faults during the install fails
-the bootstrap, because its egress was cut rather than confined. The install reaches the registry directly, as it did before, so a network that requires
-an upstream proxy is not supported. After npm exits, the tree it installed is still held to the
+the bootstrap, because its egress was cut rather than confined. The install reaches the registry
+directly, or through Keiko's forward proxy when Keiko's egress names one for the registry's host
+(#4877). After npm exits, the tree it installed is still held to the
 same rule through its hidden lockfile: an install that left none, or one naming another source, is
 `refused` and its steps are skipped.
 
@@ -1320,8 +1363,25 @@ boundary (D9). On Windows the verifier selects it in this order:
   (`phase`, `refusalCode`) on the step's correlation. A drive-absolute `PATH` entry that no granted
   folder names lexically, such as Scoop's `current` junction, is named through its real folder's
   drive letter; the grants do not change, and relative entries and shares are never resolved.
-- **Scope.** This decides repository verification only. It does not decide the Windows tool profile
-  or the runtime confinement of D11 and D18, and D13 still holds.
+- **Scope.** This decides repository verification and, since #4878, the governed check commands
+  below. It does not decide the Windows tool profile or the runtime confinement of D11 and D18, and
+  D13 still holds.
+- **Governed commands and workflow checks (#4878, 2026-12-18).** On Windows without a container runtime the verifier already ran its
+  steps in the D21 step backend, but the governed command runner (a Coding run's package-script
+  command) and the workflow verify stages never received the step supervisor and were refused.
+  keiko-server `withGovernedWindowsStep` (verificationExecution.ts) is now the one Windows step
+  scope: the verifier's probe, supervisor, private step Node.js, private step copy and
+  per-workspace exclusivity. The command runner runs its task in that copy and, at every spawn,
+  requires the copy's manifest to be the bytes the real root's script trust stands on; the workflow
+  verify stages receive the scope as the `verificationStepScope` port of keiko-workflows. A host
+  whose probe selects a served container runtime, or no backend at all, is unchanged. `keiko verify`
+  (the CLI on the person's own folder) and the editor's assured pre-filter still have no supervisor
+  there: their steps are denied and the run fails with the D9/D20 reason, never reported as passed or
+  skipped. The `windows-governed-checks` lane proves the verifier and the command on a hosted
+  Windows runner whose Docker is stopped and taken off PATH, and fails on any skipped test.
+  A check task's file changes stay in the private copy and are not kept, as for every governed
+  check; a `run` task (a server, a watcher, a generator) keeps its closed refusal, because it would
+  lose its effects and hold the workspace's check scope for its whole life.
 - **Open.** The container-backed loop from a Windows checkout, with dependencies installed for the
   container's target, is not yet qualified (#4068 W8).
 
@@ -1568,3 +1628,60 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     pinned from the launch response (`nativeRuntimeProcessBackend.windows-grants.test.ts`) and the
     sweep itself by `gateway_profiles.test.c` on the Windows job.
 - **Scope.** D13 still holds.
+
+## Addendum — macOS governed checks without a container runtime (2026-12-18)
+
+### D22 — A Seatbelt execution-root step settles only once its sandbox member proves its end
+
+- **Problem.** On a Mac without Docker or Podman every governed execution-root step (the verifier's
+  type check, tests, lint and build, the assured pre-filter, the governed command runner) was
+  refused as isolation unavailable, because D9 had withdrawn Seatbelt from that selection until the
+  attested descendant owner of #3899/#3901 was wired through the command lifecycle. That owner has
+  been proven for the native coding runtime since #4521 (ADR-0163 D9); it was never connected to the
+  command boundary, so a typical customer Mac skipped every check (#4878).
+- **Selection.** `selectEnforcingBackend` keeps Linux bubblewrap, then Docker, then Podman. On
+  `darwin` it then selects `seatbelt` for an execution-root run only when the probe reports
+  `seatbeltDescendantOwner` (`/usr/bin/perl`, the OS's own interpreter, is executable). A host that
+  has a container runtime keeps its container path unchanged; no other platform selects Seatbelt for
+  an execution-root run.
+- **Launch.** The execution-root Seatbelt profile is unchanged. The wrapped command starts the step
+  through `/bin/sh` with its sandbox member beside it on descriptor 3, in the same sandbox instance
+  and in a process group of its own (keiko-sandbox `darwin-sandbox-membership.ts`); the step's
+  command keeps its own PID, streams and process group, and descriptor 3 is closed before it runs.
+- **Settlement.** keiko-tools `runCommand` (the one spawn boundary, D2) holds descriptor 3. Once the
+  step's command has exited, the sweep of keiko-sandbox `darwin-descendant-sweep.ts` (moved there
+  from keiko-server so both owners share one proof) ends every process of the instance through the
+  member and proves from kernel facts that none remains. Only then does the step settle with its own
+  result. A sweep that proves nothing (`survivors`, `unproven`, `listing-failed`,
+  `membership-unavailable`) fails the step closed with `CommandDescendantsUnprovenError` and lets go
+  of the streams a survivor may still hold; it never counts as a finished or passed check.
+  Timeouts and cancellation signal the command's process group as before; the sweep then ends what
+  left it.
+- **Evidence.** Each sweep is recorded as `coding-runtime.descendants.swept` under the step's
+  correlation id, by the verifier, the runtime-target probe, the assured pre-filter and the command
+  runner (`onDescendantsSwept` on `RunCommandDeps`).
+- **Proofs.** `exec.darwin-custody.test.ts` pins selection, launch, settlement and the fail-closed
+  outcomes with a scripted member, and on the real macOS kernel ends a detached descendant before
+  the step settles against an unconfined positive control. The macOS native-boundary lane runs the
+  functional Coding Workbench journeys whose verification must pass on a runner without a container
+  runtime; before D22 they were excluded there because that runner refused every check.
+- **Docker installed, not running.** A Docker whose engine does not answer is no backend (#4519).
+  The run then goes to the backend the host has without it, Seatbelt with its descendant owner on
+  macOS as on Windows its supervisor's step backend, instead of being refused; a host with no
+  other enforcing backend stays refused for that Docker. The steps run with exactly the backends
+  the probe planned with, so the unserved Docker never takes them back.
+- **The person's tree.** Seatbelt steps run on this host, against the person's own `node_modules`,
+  which the run's shell uses too. Their D17 install is that tree's install, under the host-shell
+  rules of #4522 (consumer `host-shell`): for this host as it is, without a target probe, leaving a
+  finished tree Keiko did not install alone, and refusing what such an install cannot give. A
+  refused or failed install skips the steps as dependencies unavailable. These rules are stricter
+  than a container's: a project that needs install scripts, or a Yarn or pnpm root without its
+  tree, is refused here where a container step would install it, and a finished tree Keiko did not
+  install (even one built for another platform) is used as it is. Every governed install, for
+  any consumer, passes `--no-save`: npm writes neither `package.json` nor a lockfile, and only the
+  tree under `node_modules` changes. A step that runs package scripts still needs the person's
+  script trust (ADR-0147) outside Full access; the run waits for that grant as for any governed
+  check.
+- **Scope.** D9's file, network, signal and process-info restrictions are unchanged. On Windows
+  the same class is closed by D20's governed-command amendment (#4878).
+

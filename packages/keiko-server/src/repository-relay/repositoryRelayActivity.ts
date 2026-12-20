@@ -43,6 +43,7 @@ const REASONS = [
   "upstream-rejected",
   "content-encoding-refused",
   "packument-invalid",
+  "index-invalid",
   "credential-in-response",
   "credential-in-response-header",
   "credential-spelling-unbounded",
@@ -61,6 +62,31 @@ const REASONS = [
 export type RepositoryRelayReason = (typeof REASONS)[number];
 
 const OPTIONAL_COUNT = { type: "integer", dataClass: "count", required: false } as const;
+// The relay's optional closed classes: which ecosystem, method, credential and upstream answer.
+const ECOSYSTEM_FIELD = {
+  type: "string",
+  dataClass: "closed-enum",
+  required: false,
+  values: ["maven", "npm", "pypi"],
+} as const;
+const METHOD_FIELD = {
+  type: "string",
+  dataClass: "closed-enum",
+  required: false,
+  values: [...REPOSITORY_RELAY_METHODS],
+} as const;
+const CREDENTIAL_KIND_FIELD = {
+  type: "string",
+  dataClass: "closed-enum",
+  required: false,
+  values: ["none", "basic", "bearer"],
+} as const;
+const UPSTREAM_STATUS_CLASS_FIELD = {
+  type: "string",
+  dataClass: "closed-enum",
+  required: false,
+  values: ["2xx", "3xx", "4xx", "5xx"],
+} as const;
 
 const REPOSITORY_RELAY_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -73,30 +99,10 @@ const REPOSITORY_RELAY_OPERATION = defineActivityLogOperation({
     action: { type: "string", dataClass: "closed-enum", required: true, values: [...ACTIONS] },
     outcome: { type: "string", dataClass: "closed-enum", required: true, values: [...OUTCOMES] },
     reason: { type: "string", dataClass: "closed-enum", required: false, values: [...REASONS] },
-    ecosystem: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: false,
-      values: ["maven", "npm"],
-    },
-    method: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: false,
-      values: [...REPOSITORY_RELAY_METHODS],
-    },
-    credentialKind: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: false,
-      values: ["none", "basic", "bearer"],
-    },
-    upstreamStatusClass: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: false,
-      values: ["2xx", "3xx", "4xx", "5xx"],
-    },
+    ecosystem: ECOSYSTEM_FIELD,
+    method: METHOD_FIELD,
+    credentialKind: CREDENTIAL_KIND_FIELD,
+    upstreamStatusClass: UPSTREAM_STATUS_CLASS_FIELD,
     // The settled summary of one binding: what its run asked for and what became of it.
     requestCount: OPTIONAL_COUNT,
     relayedCount: OPTIONAL_COUNT,
@@ -133,7 +139,7 @@ export interface RepositoryRelayLine
       | "redirectCount"
       | "responseBytes"
     > {
-  readonly ecosystem?: "maven" | "npm" | undefined;
+  readonly ecosystem?: "maven" | "npm" | "pypi" | undefined;
   readonly method?: RepositoryRelayMethod | undefined;
   readonly credentialKind?: "none" | "basic" | "bearer" | undefined;
   readonly upstreamStatusClass?: "2xx" | "3xx" | "4xx" | "5xx" | undefined;

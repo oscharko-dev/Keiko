@@ -19,6 +19,12 @@ Amends:
   Full access, beside the read-only Maven cache (owner decision 2026-11-22, D6). The policy matrix
   is unchanged.
 
+Amended (2026-12-18, #4877, approved for 1.7.0): the relay also serves the person's Python package
+indexes to `pip` and `uv` (D2, D3), and npm's global configuration is a target source beside the
+user `~/.npmrc` (D2). The same resolution now also names the npm registry of Keiko's update check,
+its in-app npm update and the governed verifier's dependency install
+(`packages/keiko-server/src/package-source-resolution.ts`).
+
 Builds on [ADR-0181](ADR-0181-shared-managed-mcp-host.md) and its MCP credential relay (#3903 AC3).
 On Windows it relies on the loopback relay of [ADR-0043](ADR-0043-enforced-execution-isolation.md)
 D21.
@@ -60,8 +66,13 @@ authenticates the capability itself.
 ### D2 — Targets and credentials come from the person, never from the project or the run
 
 - **Targets.** A relay target is a mirror, or a repository or plugin repository of an active profile,
-  from the person's own user-level `~/.m2/settings.xml`, or a registry from the person's own
-  user-level `~/.npmrc`. A workspace `.mvn` directory, a project `.npmrc`, an environment variable
+  from the person's own user-level `~/.m2/settings.xml`, a registry from npm's configuration as the
+  person's own npm reads it (the global config next to npm's installation, then the user
+  `~/.npmrc` or the file `npm_config_userconfig` names, the later one winning per key), or a Python
+  package index from pip's and uv's system and user configuration (`pip.conf`/`pip.ini`,
+  `PIP_CONFIG_FILE`, `uv.toml`, `UV_CONFIG_FILE`) and their `PIP_*`/`UV_*` index variables. A
+  Python credential is taken out of the index URL's user info, or from uv's
+  `UV_INDEX_<NAME>_USERNAME`/`_PASSWORD`; the URL the run is given carries only the capability. A workspace `.mvn` directory, a project `.npmrc`, an environment variable
   of the run or a request can neither add a target nor change one. Keiko's own origin is never a
   target; loopback spellings of its port count as its origin. Configured loopback and private-network
   targets are allowed, because an internal repository is exactly that.
@@ -100,7 +111,9 @@ authenticates the capability itself.
 
 - **Methods.** `GET` and `HEAD` only. Nothing is published, and a query string is refused.
 - **Paths.** The path must match the layout grammar of its ecosystem: Maven artifacts, POMs,
-  checksums, signatures and metadata; npm packuments and tarballs. Nothing is decoded or
+  checksums, signatures and metadata; npm packuments and tarballs; Python index pages
+  (`<index>/<project>/`, PEP 503 and PEP 691), distribution files (wheels, source archives and the
+  legacy formats pip still reads) and their PEP 658 `.metadata`. Nothing is decoded or
   normalised, and a dot segment, an encoded slash outside a scoped npm name, an absolute URL or a
   directory request is refused. An npm tarball path names its package exactly: everything before
   the `-` directory is the name, so `pkg/extra/-/pkg-1.0.0.tgz` is refused. An npm tarball may also
@@ -109,7 +122,12 @@ authenticates the capability itself.
   `replace-registry-host` moves the pinned URL onto the relay, keeping the URL's path (#4491). Only a
   tarball shape directly under that base path is admitted, relative to the base. The path kind
   decides how the body is read: POMs, metadata, module files and checksums are text; jars and other
-  files are binary; packuments are text; tarballs are binary.
+  files are binary; packuments are text; tarballs are binary; Python index pages are text and must be
+  UTF-8 (`index-invalid` otherwise), distribution files and their metadata are binary. A Python
+  binding's base is the folder that holds the index (`.../pypi-group/` for
+  `.../pypi-group/simple/`), so the relative file links Nexus-style indexes write stay below the
+  binding; an absolute link under that base is moved onto the relay, a link to another host is left
+  as it is.
 - **Redirects.** At most three. A same-origin redirect keeps the credential. A cross-origin
   redirect is followed only to `https`, never to Keiko's own origin, and without the credential.
   The network rule: a public upstream may be redirected only to public addresses, a private one
@@ -339,6 +357,11 @@ D9) and up to three redirects (D3). The difference follows from what each relay 
   activates by `-P` reaches its real URL without a credential, and an inactive-profile repository that
   shares an id with a bound one makes that id unrelayed (`id-ambiguous`), never a credential for the
   other host.
+- **Python on Windows.** uv reads its user file under `XDG_CONFIG_HOME` on macOS and Linux. On
+  Windows the run's uv file is written both there and under the run's private profile
+  (`AppData\Roaming\uv`); which one a given uv release reads there has not been qualified on a
+  Windows machine yet.
+- **Other package managers.** Yarn Berry, Go, Cargo and NuGet are not routed through the relay.
 - **Gradle.** Gradle names its repositories in build scripts. It is not covered yet; an init script
   in the private Gradle home can bind it to the same relay later.
 - **Git hosts.** Check runs, reviews and comments on the Git host are not covered.

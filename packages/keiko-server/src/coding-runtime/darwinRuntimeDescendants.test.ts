@@ -7,7 +7,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import type { ProcessRecord, ProcessTable } from "./darwinProcessTable.js";
+import type { ProcessRecord, ProcessTable } from "@oscharko-dev/keiko-sandbox";
 import {
   RuntimeDescendantTracker,
   sweepProvesEnd,
@@ -18,7 +18,7 @@ import {
   type SandboxMember,
   type SandboxMembership,
   type SandboxMemberSelf,
-} from "./darwinSandboxMembership.js";
+} from "@oscharko-dev/keiko-sandbox";
 
 const RUN_ID = "run-descendants";
 // The run's root (identity 400) forked the member (500); every process of the run is forked later.

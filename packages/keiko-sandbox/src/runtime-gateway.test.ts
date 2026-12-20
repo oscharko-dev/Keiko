@@ -23,7 +23,11 @@ import {
   type RuntimeGatewayConfinement,
   type RuntimeGatewayConfinementInput,
 } from "./runtime-gateway.js";
-import { SEATBELT_DENY_EGRESS_PROFILE } from "./backends.js";
+import {
+  SEATBELT_DENY_EGRESS_PROFILE,
+  executionRootSeatbeltEnvironment,
+  executionRootSystemReadRoots,
+} from "./backends.js";
 import { resolveDarwinGitExecutable } from "./darwin-git.js";
 import { scanNativeLinkedFiles } from "./native-linked-files.js";
 import { nativeToolchainReadRoots } from "./native-toolchain-roots.js";
@@ -1769,14 +1773,22 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
             network: "none",
             filesystem: "execution-root",
           },
-          [dirname(process.execPath)],
+          // The product's own read roots (#4878): a narrower list here failed on a Homebrew
+          // Node.js that the product's step sandbox runs fine.
+          executionRootSystemReadRoots(),
         );
-        const confined = run(
+        const confined = runDetailed(
           "/usr/bin/sandbox-exec",
           ["-p", profile, process.execPath, "-e", script],
-          { HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" },
+          // The product's step environment: a Homebrew Node.js cannot read its OpenSSL
+          // configuration inside this profile and refuses to start without it (#4878).
+          executionRootSeatbeltEnvironment({ HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" }, [
+            "-e",
+            script,
+          ]),
           ws,
         );
+        expect(confined.stdout, confined.stderr).not.toBe("");
         expect(JSON.parse(confined.stdout)).toEqual({
           capabilityRead: false,
           launcherSecretRead: false,

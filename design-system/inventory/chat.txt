@@ -1,0 +1,146 @@
+Source index · 6d0c959fa · chat
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.module.css
+1 local .cmpPipeline
+8 local .cmpTitle
+13 local .cmpSteps
+21 local .cmpStep
+29 local .cmpStep:not(:last-child)::after  | inset-inline-start=11px · border-inline-start=1px solid var(--border-strong)
+38 local .cmpIcon  | border=1px solid var(--border-strong)
+50 local .cmpStep[data-state="done"] .cmpIcon
+56 local .cmpStep[data-state="active"] .cmpIcon
+63 shared 0%, 100%
+67 shared 50%  | box-shadow=0 0 0 5px var(--accent-dim)
+73 local from
+77 shared to
+84 local .cmpStep[data-state="done"] .cmpIcon  | animation=cmp-step-done 240ms ease-out
+88 local .cmpStep[data-state="active"] .cmpIcon  | animation=cmp-step-active 1.6s ease-in-out infinite
+93 local .cmpStep[data-state="approval"] .cmpIcon, .cmpStep[data-state="input"] .cmpIcon, .cmpStep[data-state="attention"] .cmpIcon, .cmpStep[data-state="blocked"] .cmpIcon
+100 local .cmpStep[data-state="failed"] .cmpIcon
+104 local .cmpCopy
+111 local .cmpState
+116 local .cmpMore
+120 local .cmpAnnouncement  | width=1px · height=1px · margin=-1px
+135 local .cmpSteps
+141 local .cmpStep  | flex=0 1 12rem
+145 local .cmpStep::after
+150 local .cmpToolDetails  | max-block-size=15rem
+
+packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.tsx
+components StepIcon GitHubCatalogDetails ProcessingStep EarlierStepsToggle ChatProcessingPipeline
+
+packages/keiko-ui/src/app/components/desktop/ChatWindow.module.css
+1 local .composerLayer
+5 local .cmpBatchModeLabel  | margin=0 0 12px · font-size=12px
+13 local .cmpDraftNotice  | padding=2px 12px · border-radius=6px · font-size=12px
+24 local .cmpDraftNotice > button  | min-height=24px · margin-inline-start=6px · padding=2px 6px
+35 local .cmpDraftNotice + .cmpFooter .cmpBox  | padding=6px
+39 local .cmpDraftNotice + .cmpFooter .normalLayer  | gap=4px
+43 local .cmpDraftNotice + .cmpFooter [data-markdown-composer]  | min-height=40px · padding=4px 10px
+48 local .cmpDraftNotice + .cmpFooter [data-markdown-composer] > p  | margin-block=2px
+53 local .cmpBatchFailedTranscript  | max-height=7rem
+60 local .pendingVoiceTurnNotice, .sessionNotice  | gap=12px · padding=10px 12px · border=1px solid var(--warning-border, var(--border-subtle)) · border-radius=10px · font-size=0.875rem
+76 local .pendingVoiceTurnNotice, .sessionNotice
+83 local .normalLayer  | gap=10px · transition=opacity 280ms cubic-bezier(0.2, 0.8, 0.2, 1) 70ms, transform 360ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms, filter 220ms ease 60ms
+97 local .composerLayer.voiceLayer  | inset=12px · transform=translate3d(0, 8px, 0) scale(0.975) · filter=blur(0.8px) · transition=opacity 240ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 300ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 200ms ease
+113 local .voiceDialogBox .normalLayer  | transform=translate3d(0, 6px, 0) scale(0.99) · filter=blur(0.8px) · transition-delay=0ms
+121 local .voiceDialogBox .voiceLayer, .voiceDialogBox[data-voice-aura="on"] > .voiceLayer  | transition=opacity 300ms cubic-bezier(0.2, 0.8, 0.2, 1) 70ms, transform 360ms cubic-bezier(0.2, 0.8, 0.2, 1) 70ms, filter 220ms ease 70ms
+134 local .voiceLayer :global(.cmp-bar-voice-dialog)
+139 local .cmp-voice-content  | width=min(100%, 680px)
+147 local .cmp-partial-transcript  | bottom=calc(50% + 34px) · font-size=0.875rem
+167 local .cmp-voice-attachments  | top=calc(50% + 34px) · gap=2px
+177 local .cmp-voice-attachments-label  | font-size=0.8125rem
+185 local .voiceLayer :global(.cmp-bar-main-voice-dialog)  | gap=12px
+191 local .voiceLayer :global(.cmp-icon)  | width=40px · height=40px · border-color=color-mix(in oklch, var(--border-subtle) 58%, transparent) · background=color-mix(in oklch, var(--surface-secondary) 42%, transparent)
+199 local .voiceLayer :global(.cmp-icon:hover)  | background=color-mix(in oklch, var(--surface-secondary) 66%, transparent) · border-color=color-mix(in oklch, var(--border-subtle) 76%, transparent)
+205 local .normalLayer, .composerLayer.voiceLayer, .voiceDialogBox .normalLayer, .voiceDialogBox .voiceLayer, .voiceDialogBox[data-voice-aura="on"] > .voiceLayer
+215 local .turnEndState  | font-size=0.75rem · margin-block=0.25rem
+222 local .contextWindowNotice  | font-size=0.78rem · padding=0.5rem 0.75rem
+229 local .memoryControls  | gap=0.35rem
+235 local .memoryActivationButton  | background=color-mix(in oklch, var(--surface-primary) 78%, transparent) · border=1px solid var(--border-subtle) · border-radius=9px · height=32px · min-width=32px · transition=background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease, opacity 0.15s ease · width=32px
+258 local .memoryActivationButton[data-enabled="true"]  | background=color-mix(in oklch, var(--accent) 22%, var(--surface-primary)) · border-color=color-mix(in oklch, var(--accent) 78%, var(--border-strong)) · box-shadow=0 0 0 1px var(--accent) · box-shadow=0 0 0 1px color-mix(in oklch, var(--accent) 18%, transparent), 0 0 18px color-mix(in oklch, var(--accent) 38%, transparent)
+271 local .memoryActivationButton:hover  | background=color-mix(in oklch, var(--surface-secondary) 68%, transparent)
+279 local .memoryActivationButton[data-enabled="true"]:hover  | background=color-mix(in oklch, var(--accent) 26%, var(--surface-primary)) · border-color=color-mix(in oklch, var(--accent) 88%, var(--border-strong))
+288 local .memoryActivationButton:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+293 local .memoryBudgetSetting  | gap=0.35rem · margin-block=0.75rem · padding=0.75rem · border=1px solid var(--border-subtle) · border-radius=0.6rem
+303 local .cmpMemoryContextGroup  | gap=0.4rem
+309 local .cmpMemoryContextGroup > h2  | font-size=0.8125rem
+316 local .cmpMemoryProfileFacts  | gap=0.25rem · padding-inline-start=1.25rem · font-size=0.8125rem
+326 local .memoryBudgetSetting > label  | font-size=0.8125rem
+332 local .memoryBudgetSetting > p  | font-size=0.75rem
+339 local .memoryBudgetControl  | gap=0.5rem
+345 local .memoryBudgetControl input  | width=min(10rem, 100%) · padding=0.4rem 0.55rem · border=1px solid var(--border-subtle) · border-radius=0.45rem
+356 local .memoryBudgetControl input:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+361 local .memoryBudgetControl span  | font-size=0.75rem
+366 local .responseVersionControl  | gap=0.4rem 0.65rem · margin-block-start=0.5rem
+374 local .responseVersionLabel  | font-size=0.75rem · gap=0.4rem
+382 local .responseVersionSelect  | border=1px solid var(--border-subtle) · border-radius=0.35rem · padding=0.2rem 1.6rem 0.2rem 0.4rem
+391 local .responseVersionSummary  | font-size=0.75rem
+396 local article.cmpUserMessage[data-role="user"][data-layout="turn"] > .cmpUserMessageBubble
+402 local article.cmpUserMessage[data-role="user"][data-layout="turn"] > .cmpUserMessageBubble
+409 local article.cmpUserMessage[data-separate-tools="true"]
+414 local .cmpSeparateTools
+421 local .cmpStop  | width=36px · height=36px · border-radius=10px · border=1px solid var(--border-strong)
+434 local .cmpStop:hover  | background=color-mix(in oklab, var(--feedback-danger) 12%, var(--surface-elevated)) · border-color=color-mix(in oklab, var(--feedback-danger) 60%, var(--border-strong))
+440 local .cmpStop:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+445 local .cmpStop[data-tip]::after  | bottom=calc(100% + 8px) · max-width=min(180px, calc(100vw - 24px)) · padding=4px 8px · border-radius=6px · border=1px solid var(--popover-border) · font-size=11px · transition=opacity 0.15s ease
+468 local .cmpStop[data-tip]:hover::after, .cmpStop[data-tip]:focus-visible::after
+474 local .cmpModelSpeedRow
+outside base sheets --warning-surface --warning-border
+
+packages/keiko-ui/src/app/components/desktop/ChatWindow.tsx
+components MessageCopyButton MessageRegenerateButton ChatBubbleMarkdown ChatBubbleContentArea ResponseVersionSelector ChatBubbleFooterActions ChatBubbleGroundedSection ChatTurnStatus ChatBubbleImpl KeikoMessageMark TypingBubble ConversationThreadImpl ChatPendingTurn WaitStatusRegion ChatTypingRow ConversationQuestionMapImpl RepositoryFilePickerPanel RepositoryReferenceStrip VoiceDialogMicMuteButton ChatSkillControl ComposerContextControls ModelCheckNotice GitHubModelNotice ComposerControlNotices ComposerConnectorsControl VoiceFinishSpeakingButton VoiceDialogComposerControls ComposerStopButton ComposerSendButton ComposerBar ChatSourceTransitionStatus NoModelAlert LoadingStatus SendLifecycleStatus ComposerRepositoryPickerInline ComposerStatusRow VoiceDialogAttachments BatchVoiceStatus VoiceTranscriptStatus ComposerVoiceOverlay ComposerCoreImpl EmptyComposerState NoChatState GroundingModeSelect GroundingCatalogStatus LocalKnowledgeScopeControl ChatScopeHeaderImpl GroundedAnswerPanelImpl MemoryActionCandidateCard LiveCodingSessionSentence MemoryActionUpdateCard MemoryActionForgetButtons MemoryActionForgetCard MemoryActionRejectedCard MemoryStatementResults MemoryActionCard MemoryDisclosureButton MemoryActivationButton MemoryBudgetSetting StandingMemoryProfile RetrievedMemoryCard MemoryContextDetails MemoryPanelImpl ChatWindowStatusHeader EmptyOrNoChatState ChatWindowLog SessionNotice EmptySessionFeedback ComposerSkillNotice ComposerSendNotice ChatWindowComposerFooter ChatWindow
+330 style object REPOSITORY_RESULT_ITEM_STYLE
+331 style object REPOSITORY_RESULT_BUTTON_STYLE
+437 style object CHAT_TURN_CONTENT_VISIBILITY_STYLE
+1170 style {NATIVE_BLOCK_STYLE}
+1483 style {NATIVE_BLOCK_STYLE}
+1494 style {conversationTurnSpacerStyle(turnWindow.beforeCount)}
+1501 style {CHAT_TURN_CONTENT_VISIBILITY_STYLE}
+1573 style {conversationTurnSpacerStyle(turnWindow.afterCount)}
+1712 DOM setProperty
+1811 style { { "--wave-width": "8px", } as CSSProperties }
+2239 style {NATIVE_LIST_STYLE}
+2242 style {REPOSITORY_RESULT_ITEM_STYLE}
+2249 style {REPOSITORY_RESULT_BUTTON_STYLE}
+2299 style {NATIVE_LIST_KEEP_PADDING_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/WorkflowHandoff.tsx
+components RunSummaryCard
+77 style color
+
+packages/keiko-ui/src/app/components/desktop/codingTaskHandoff.tsx
+components StartCodingTaskButton
+
+packages/keiko-ui/src/app/components/desktop/context/ChatSessionContext.tsx
+components ChatSessionProvider
+
+packages/keiko-ui/src/app/components/desktop/widgets/ChatChoiceNotice.module.css
+4 local .cmpNotice  | gap=8px 11px · padding=11px 15px · border-bottom=1px solid color-mix(in oklch, var(--feedback-info) 42%, var(--border-default)) · background=color-mix(in oklch, var(--feedback-info) 10%, var(--surface-primary)) · font-size=13px
+16 local .cmpNoticeText
+22 local .cmpNoticeActions  | gap=8px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistoryDeleteConfirm.tsx
+components ChatHistoryDeleteConfirm
+87 style {NATIVE_DIALOG_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistoryPanel.tsx
+components ChatHistoryPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistorySelection.module.css
+1 local .cmpToolbar  | gap=8px · padding=8px 0 · border-bottom=1px solid var(--border-subtle)
+11 local .cmpSelectAll  | gap=8px · font-size=12px
+20 local .cmpCheckbox  | width=16px · height=16px
+30 local .cmpCheckbox:disabled
+34 local .cmpCheckbox:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=3px
+39 local .cmpRow.cmpRow  | column-gap=10px
+44 local .cmpRow > .cmpCheckbox  | margin-top=2px
+50 local .cmpActions
+54 local .cmpSelected.cmpSelected
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistorySelectionToolbar.tsx
+components SelectAllChats DeleteSelectedChats ChatHistorySelectionToolbar
+
+packages/keiko-ui/src/lib/useFollowNewest.ts
+91 DOM setProperty

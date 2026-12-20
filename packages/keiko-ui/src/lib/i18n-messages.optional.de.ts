@@ -4174,6 +4174,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "agentRunWidget.apply.confirmPlural": "Übernahme bestätigen ({count} Dateien)",
   "agentRunWidget.apply.apply": "Übernehmen",
   "agentRunWidget.controls.cancel": "Abbrechen",
+  "gitClientWindow.initialize.action": "Git-Repository anlegen",
+  "gitClientWindow.initialize.title": "In diesem Ordner ein Git-Repository anlegen?",
+  "gitClientWindow.initialize.body":
+    "Keiko legt in diesem Ordner ein lokales Git-Repository mit dem Branch main an. Deine Dateien bleiben unverändert, und es wird nichts committet oder hochgeladen.",
+  "gitClientWindow.initialize.busy": "Wird angelegt…",
+  "gitClientWindow.initialize.failed": "Das Repository konnte nicht angelegt werden. {reason}",
   "gitClientWindow.confirm.branchSwitch.title": "Branchwechsel bestätigen",
   "gitClientWindow.confirm.branchSwitch.body":
     "Zu {branch} wechseln? Dateien im Arbeitsbaum können sich ändern. Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",

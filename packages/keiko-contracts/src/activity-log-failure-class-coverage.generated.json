@@ -15707,6 +15707,12 @@
               "required": false
             },
             {
+              "name": "relayPypiBoundCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "relayRefusalReasons",
               "type": "string-array",
               "dataClass": "closed-enum",
@@ -61117,6 +61123,12 @@
               "required": false
             },
             {
+              "name": "registrySource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "status",
               "type": "string",
               "dataClass": "closed-enum",
@@ -61751,6 +61763,18 @@
             },
             {
               "name": "refusalReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "registryProxied",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "registrySource",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false

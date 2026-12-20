@@ -1306,7 +1306,8 @@ line records `bind`
 summary per binding when its run is released (request, relayed, refused, failed, cancelled,
 upstream client and server error and redirect counts, bytes, duration), under the run's
 correlation. The admission line `coding-runtime.native-build-settings.admitted` adds
-`relayMavenBoundCount`, `relayNpmBoundCount`, `relayRefusedCount`, the closed
+`relayMavenBoundCount`, `relayNpmBoundCount`, `relayPypiBoundCount` (the person's pip and uv
+indexes, #4877), `relayRefusedCount`, the closed
 `relayRefusalReasons` (including `id-ambiguous`, `rewrite-missed` and the informational
 `profile-inactive`) and the closed `relayNpmTarballRouting`: how the run's npm reaches its
 registries' tarballs. npm moves them onto the relay itself when the default registry is bound and
@@ -1604,6 +1605,23 @@ still ending, a session gone while starting or an invalid target (409), an unava
 shutting-down service (503), and any other closed adapter failure (502). The response carries the
 same code and the request's correlation id; an unclassified error still reaches the top-level
 catch with its frames. Closed values, one count and one duration only.
+
+## Governed macOS check steps without a container runtime (#4878)
+
+`coding-runtime.descendants.swept` is also written for every governed macOS execution-root step that
+ran under Seatbelt (ADR-0043 D22): verifier steps and the runtime-target probe under the
+verification run's correlation id, command-runner runs under the run's correlation id, and assured
+pre-filter steps under `UNKNOWN_CORRELATION_ID`, like their termination lines. The `runId` the line
+names is that correlation id. `clean` or `reaped` means every process the step started was proven
+ended before the step settled; any other `outcome` is a warning line, and the step failed closed
+with `CommandDescendantsUnprovenError` whatever its own exit code was. The CLI's `keiko verify` and
+the workflow engine's planned verification run the same sweep but do not record it yet.
+
+On Windows without a container runtime (ADR-0043 D20, governed commands) a command-runner run and a
+workflow verify stage resolve the same step scope as the verifier, so their
+`editor.verification.windows-step-supervisor` and `editor.verification.windows-step-copy` lines
+appear under the command run's or the workflow run's correlation id, exactly as a verification run's
+do.
 
 ## Confined Windows verification steps and the step Node.js
 
