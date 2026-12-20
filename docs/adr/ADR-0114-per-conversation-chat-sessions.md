@@ -187,6 +187,16 @@ windows.
    read for the same turn. Only that revision may be cleared or restored. A completed response
    refreshes the transcript from storage, including intervening turns and regenerated messages
    committed in another tab. Newer sends and navigation invalidate a pending refresh.
+   The initial Chat code owns the post-commit read and reconciles the stored turn even when
+   a stale tab cannot load an optional module. After New chat, a successful history read
+   takes precedence over the shorter creation page. Only a read started before creation can
+   omit the new Chat merely because of timing. A later complete list that omits it stays
+   authoritative unless a separate lookup finds it. If the read fails, Chat retains the known
+   conversations for that project and reports the failure separately from any module error.
+   The browser limits its wait for optional code to five seconds. This does not limit a model
+   request or a transcript read. Diagnostics identify the module and correlation without
+   recording conversation content. An unavailable error formatter leaves the local fallback
+   visible. A late result cannot replace a newer notice or reopen a dismissed one.
    Both send routes reject the whole request before admission when the combined list exceeds
    16 attachments or when more than 16 document contexts arrive. The draft and staged items
    stay available for editing. The correlated rejection records only the attachment-limit reason
