@@ -3974,6 +3974,8 @@ function persistGatewayConfig(
       diagnostics: deps.diagnostics,
     },
   );
+  const holder = deps.gatewayConfig;
+  if (holder?.storagePath === storagePath) holder.recordStoredConfiguration?.();
 }
 
 interface SetupRequest {
@@ -8687,9 +8689,12 @@ const PER_MODEL_CONNECTION_OVERRIDE_RE =
 // that equals the gateway key for one session made a separately vaulted reranker look like it
 // shared the gateway credential (review finding on #4464).
 const RERANKER_CONNECTION_OVERRIDES: ReadonlySet<string> = new Set([
+  "KEIKO_RERANKER_MODEL_ID",
   "KEIKO_RERANKER_BASE_URL",
   "KEIKO_RERANKER_API_KEY",
   "KEIKO_RERANKER_API_KEY_HEADER_NAME",
+  "KEIKO_RERANKER_API",
+  "KEIKO_RERANKER_TIMEOUT_MS",
 ]);
 
 function isTransientConnectionOverride(name: string): boolean {
@@ -8739,9 +8744,8 @@ export function durableGatewayConfigForUpdate(
   correlationId: string,
 ): GatewayConfig | undefined {
   const { storagePath } = gatewayConfig;
-  return existsSync(storagePath)
-    ? durableStoredGatewayConfig(storagePath, deps, correlationId)
-    : current;
+  if (existsSync(storagePath)) return durableStoredGatewayConfig(storagePath, deps, correlationId);
+  return gatewayConfig.hasStoredConfiguration?.() === true ? undefined : current;
 }
 
 // The persisted file, parsed; undefined when nothing is stored or the file cannot be parsed.

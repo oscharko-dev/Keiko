@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { ServerResponse, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +20,9 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   createDefaultEmbeddingCapability,
+  parseGatewayConfig,
   type LiteLLMRerankRequest,
+  type RerankerConfig,
   type RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
@@ -99,6 +108,8 @@ interface FixtureGatewayConfig {
   })[];
   readonly retrieval?: { readonly embeddingModelId: string };
   readonly grounding: { readonly maxRerankCandidates: number };
+  readonly reranker?: RerankerConfig;
+  readonly rerankerDisabled?: true;
 }
 
 function fixtureGatewayConfig(
@@ -121,11 +132,12 @@ function fixtureGatewayConfig(
 function retrievalSettingsFixture(
   env: Readonly<Record<string, string>> = {},
   embeddingChoice?: string,
+  saved: FixtureGatewayConfig | null = fixtureGatewayConfig(undefined, embeddingChoice),
 ): { deps: UiHandlerDeps; configPath: string } {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-retrieval-settings-"));
   tempDirectories.push(dir);
   const configPath = join(dir, "keiko.config.json");
-  writeFileSync(configPath, JSON.stringify(fixtureGatewayConfig(undefined, embeddingChoice)));
+  if (saved !== null) writeFileSync(configPath, JSON.stringify(saved));
   const deps = buildUiHandlerDeps({
     configPath,
     evidenceDir: join(dir, "evidence"),
@@ -786,3 +798,131 @@ function confirmSetupChange(
     embeddingSelection: { action: "confirm", revision },
   });
 }
+
+const FILE_RERANKER = {
+  modelId: RERANKER,
+  api: "cohere",
+  baseUrl: BASE_URL,
+  apiKey: "synthetic-stored-reranker-credential",
+  timeoutMs: 1_000,
+} as const satisfies RerankerConfig;
+
+const STALE_GATEWAY_RESULT = {
+  status: 409,
+  body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
+};
+
+describe("Roles rejects unaccepted saved configuration", () => {
+  const baseline = fixtureGatewayConfig();
+  const withReranker = { ...baseline, reranker: FILE_RERANKER };
+
+  it.each([
+    { label: "a newly configured reranker", before: baseline, changed: withReranker },
+    { label: "a removed reranker", before: withReranker, changed: baseline },
+    {
+      label: "a moved reranker",
+      before: withReranker,
+      changed: {
+        ...baseline,
+        reranker: { ...FILE_RERANKER, baseUrl: "https://different.example.invalid/v1" },
+      },
+    },
+    {
+      label: "reranker Off",
+      before: baseline,
+      changed: { ...baseline, rerankerDisabled: true } as const,
+    },
+    {
+      label: "different grounding limits",
+      before: baseline,
+      changed: { ...baseline, grounding: { maxRerankCandidates: 24 } },
+    },
+    {
+      label: "a moved Chat provider",
+      before: baseline,
+      changed: {
+        ...baseline,
+        providers: baseline.providers.map((candidate) =>
+          candidate.modelId === "work-chat"
+            ? { ...candidate, baseUrl: "https://different.example.invalid/v1" }
+            : candidate,
+        ),
+      },
+    },
+  ])("rejects $label before either role can publish it", async ({ before, changed }) => {
+    const { deps, configPath } = retrievalSettingsFixture({}, undefined, before);
+    try {
+      const current = currentGatewayConfig(deps);
+      const edited = JSON.stringify(changed);
+      writeFileSync(configPath, edited);
+      const preview = await changeRoles(deps, { action: "preview-embedding", modelId: AFTER });
+      const off = await changeRoles(deps, { action: "set-reranker", modelId: null });
+      for (const result of [preview, off]) expect(result).toMatchObject(STALE_GATEWAY_RESULT);
+      expect(currentGatewayConfig(deps)).toBe(current);
+      expect(readFileSync(configPath, "utf8")).toBe(edited);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("refuses role changes after the previously loaded gateway file is removed", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    try {
+      const current = currentGatewayConfig(deps);
+      rmSync(configPath);
+      const preview = await changeRoles(deps, { action: "preview-embedding", modelId: AFTER });
+      const off = await changeRoles(deps, { action: "set-reranker", modelId: null });
+      for (const result of [preview, off]) expect(result).toMatchObject(STALE_GATEWAY_RESULT);
+      expect(currentGatewayConfig(deps)).toBe(current);
+      expect(existsSync(configPath)).toBe(false);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("allows the accepted in-memory gateway to save its first file", async () => {
+    const { deps, configPath } = retrievalSettingsFixture({}, undefined, null);
+    try {
+      deps.gatewayConfig?.set(parseGatewayConfig(fixtureGatewayConfig()), true);
+      expect(existsSync(configPath)).toBe(false);
+      const { revision } = await previewEmbedding(deps);
+      expect(
+        (await changeRoles(deps, { action: "confirm-embedding", modelId: AFTER, revision })).status,
+      ).toBe(200);
+      expect(existsSync(configPath)).toBe(true);
+      rmSync(configPath);
+      const preview = await changeRoles(deps, { action: "preview-embedding", modelId: BEFORE });
+      expect(preview).toMatchObject(STALE_GATEWAY_RESULT);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps reranker environment overrides out of an embedding-only save", async () => {
+    const { deps, configPath } = retrievalSettingsFixture(
+      {
+        KEIKO_RERANKER_MODEL_ID: "temporary-ranker",
+        KEIKO_RERANKER_API: "tei",
+        KEIKO_RERANKER_TIMEOUT_MS: "7788",
+      },
+      undefined,
+      withReranker,
+    );
+    try {
+      const { revision } = await previewEmbedding(deps);
+      expect(
+        (await changeRoles(deps, { action: "confirm-embedding", modelId: AFTER, revision })).status,
+      ).toBe(200);
+      expect(currentGatewayConfig(deps)?.reranker).toMatchObject({
+        modelId: "temporary-ranker",
+        api: "tei",
+        timeoutMs: 7_788,
+      });
+      expect(JSON.parse(readFileSync(configPath, "utf8")) as unknown).toMatchObject({
+        reranker: { modelId: RERANKER, api: "cohere", timeoutMs: 1_000 },
+      });
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+});

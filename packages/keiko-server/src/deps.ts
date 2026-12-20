@@ -779,6 +779,9 @@ export interface RuntimeGatewayConfig {
     ((reporter: (report: ContextWindowReport) => void) => void) | undefined;
   readonly initializationCorrelationId?: string | undefined;
   readonly storagePath: string;
+  /** Whether this gateway source has already been loaded from or saved to its durable file. */
+  readonly hasStoredConfiguration?: (() => boolean) | undefined;
+  readonly recordStoredConfiguration?: (() => void) | undefined;
   current(): GatewayConfig | undefined;
   /** Accepted connection/source snapshot, retained when its active catalog becomes empty. */
   readonly configured?: (() => GatewayConfig | undefined) | undefined;
@@ -1894,6 +1897,16 @@ function recordConfigLoadFailure(
   );
 }
 
+interface ResolvedGatewayConfiguration {
+  readonly config: GatewayConfig | undefined;
+  readonly configPresent: boolean;
+  readonly fromStorage: boolean;
+}
+
+interface LoadedGatewayConfiguration extends ResolvedGatewayConfiguration {
+  readonly storagePath: string;
+}
+
 // Loads the config without leaking the path or any secret on failure: a missing/invalid config file
 // falls back to KEIKO_MODEL_* env wiring when present, otherwise it is a normal "no config" state.
 // Only a missing local file is that normal state; every other load failure is recorded.
@@ -1906,17 +1919,21 @@ function resolveConfig(
     readonly correlationId: string;
     readonly diagnostics: ServerDiagnosticSink | undefined;
   },
-): { config: GatewayConfig | undefined; configPresent: boolean } {
+): ResolvedGatewayConfiguration {
   const path = configPath ?? localConfigPath;
   try {
-    return { config: loadConfigFromFile(path, env, { secretResolver }), configPresent: true };
+    return {
+      config: loadConfigFromFile(path, env, { secretResolver }),
+      configPresent: true,
+      fromStorage: true,
+    };
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
     if (configPath !== undefined || existsSync(localConfigPath)) {
       recordConfigLoadFailure(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);
-    return { config, configPresent: config !== undefined };
+    return { config, configPresent: config !== undefined, fromStorage: false };
   }
 }
 
@@ -2284,24 +2301,27 @@ function runtimeCatalogFacets(
 }
 
 function createRuntimeGatewayConfig(
-  initial: GatewayConfig | undefined,
-  initialPresent: boolean,
-  storagePath: string,
+  loaded: LoadedGatewayConfiguration,
   env: EnvSource,
   bootstrapCorrelationId: string,
 ): RuntimeGatewayConfig {
   const state: RuntimeGatewayState = {
-    config: initial,
-    configured: initial,
-    present: initialPresent,
+    config: loaded.config,
+    configured: loaded.config,
+    present: loaded.configPresent,
     verification: UNVERIFIED_GATEWAY,
     generation: 0,
     observations: new Map(),
     listeners: gatewayConfigListeners(),
   };
+  let hasStoredConfiguration = loaded.fromStorage;
   const spend = acquireGatewaySpendBudgetForEnv(env);
   return {
-    storagePath,
+    storagePath: loaded.storagePath,
+    hasStoredConfiguration: (): boolean => hasStoredConfiguration,
+    recordStoredConfiguration(): void {
+      hasStoredConfiguration = true;
+    },
     initializationCorrelationId: bootstrapCorrelationId,
     spendBudget: spend.budget,
     releaseSpendBudget: spend.release,
@@ -4720,7 +4740,7 @@ function loadRuntimeGatewayConfig(
   runtimeConfigPath: string,
   resolvedEvidenceDir: string,
   bootstrapCorrelationId: string,
-): { config: GatewayConfig | undefined; configPresent: boolean; storagePath: string } {
+): LoadedGatewayConfiguration {
   const effectiveConfigPath = options.configPath ?? runtimeConfigPath;
   const securityLogSink = processServerLogSinkFor(bootstrapCorrelationId);
   migrateLocalConfigCredentials({
@@ -8699,13 +8719,7 @@ function buildInitialGatewayState(
   return {
     config: loaded.config,
     configPresent: loaded.configPresent,
-    runtimeConfig: createRuntimeGatewayConfig(
-      loaded.config,
-      loaded.configPresent,
-      loaded.storagePath,
-      options.env,
-      bootstrapCorrelationId,
-    ),
+    runtimeConfig: createRuntimeGatewayConfig(loaded, options.env, bootstrapCorrelationId),
     egress: resolveConfiguredEgress(options.configPath, options.env, runtimeConfigPath),
   };
 }
