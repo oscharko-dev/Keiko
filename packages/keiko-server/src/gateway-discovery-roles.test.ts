@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GatewaySetupEmbeddingChangeResponse } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   ERROR_CODES,
   createDefaultChatCapability,
@@ -30,7 +31,7 @@ import { configuredEmbeddingModelIds } from "./local-knowledge-handlers.js";
 import { createServerLogger, getServerLogger, setServerLogger } from "./observability/index.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { stopConfiguredConversationReadiness } from "./gateway-readiness.js";
-import type { RouteContext } from "./routes.js";
+import type { RouteContext, RouteResult } from "./routes.js";
 
 // Discovery puts EVERY model into the right place — for both gateways. These tests pin the roles a
 // LiteLLM-style `/model/info` inventory resolves to (chat, embedding, voice, rerank, unsupported),
@@ -1355,14 +1356,28 @@ describe("a reranker stored as an embedding model", () => {
     );
   }
 
+  async function approveReclassification(deps: UiHandlerDeps): Promise<RouteResult> {
+    const body = { preserveExisting: true, apiKey: "rotated-token" };
+    const previous = currentGatewayConfig(deps);
+    const preview = await handleGatewaySetup(ctx(body), deps);
+    expect(preview.status).toBe(202);
+    const { embeddingChange } = preview.body as GatewaySetupEmbeddingChangeResponse;
+    expect(embeddingChange).toMatchObject({ fromModelId: "bge-reranker-v2-m3", toModelId: null });
+    expect(currentGatewayConfig(deps)).toBe(previous);
+    return handleGatewaySetup(
+      ctx({
+        ...body,
+        embeddingSelection: { action: "confirm", revision: embeddingChange.revision },
+      }),
+      deps,
+    );
+  }
+
   it("re-classifies it as a reranker on a preserve-mode save and wires it after the probe", async () => {
     const { deps } = await setupFixture(CHAT_ONLY, rerankerHostedAt(GATEWAY_A));
     storeRerankerAsEmbedding(deps);
 
-    const result = await handleGatewaySetup(
-      ctx({ preserveExisting: true, apiKey: "rotated-token" }),
-      deps,
-    );
+    const result = await approveReclassification(deps);
 
     expect(result.status).toBe(200);
     const config = currentGatewayConfig(deps);
@@ -1383,10 +1398,7 @@ describe("a reranker stored as an embedding model", () => {
     const { deps } = await setupFixture(CHAT_ONLY, rerankerHostedAt());
     storeRerankerAsEmbedding(deps);
 
-    const result = await handleGatewaySetup(
-      ctx({ preserveExisting: true, apiKey: "rotated-token" }),
-      deps,
-    );
+    const result = await approveReclassification(deps);
 
     expect(result.status).toBe(200);
     const config = currentGatewayConfig(deps);
