@@ -39,7 +39,6 @@ import { logGroundedPromptSelection } from "./chat-activity.js";
 import { createHash } from "node:crypto";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
-  createSqliteAuditSink,
   getCapsule,
   getCapsuleSet,
   listCapsuleSources,
@@ -128,6 +127,12 @@ import {
   type KnowledgeEmbeddingEpoch,
   withKnowledgeEvidenceEpoch,
 } from "./knowledge-embedding-epoch.js";
+import {
+  beginKnowledgeContextAudit,
+  recordKnowledgeRetrieval,
+  referenceAllowsEvidencePersistence,
+  withKnowledgeContextDispatchObservation,
+} from "./grounded-knowledge-audit.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
@@ -201,13 +206,6 @@ const QUERY_TRANSFORM_MAX_CHARS = 240;
 const MAX_CITATION_LABEL_PART_CHARS = 160;
 const MAX_CITATION_LABEL_CHARS = 512;
 const METADATA_WHITESPACE_PATTERN = /\s+/gu;
-
-interface CapsuleUsageSummary {
-  readonly capsuleId: KnowledgeCapsuleId;
-  readonly sourceIds: readonly KnowledgeSourceId[];
-  readonly chunkIds: readonly string[];
-  readonly referenceCount: number;
-}
 
 interface AskInput {
   readonly chatId: string;
@@ -942,7 +940,6 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     private readonly model: ModelPort,
     private readonly modelId: string,
     private readonly store: KnowledgeStore,
-    private readonly auditSink: ReturnType<typeof createSqliteAuditSink>,
     private readonly redactExcerpt: (value: string) => string,
     private readonly limits: ReturnType<typeof currentGroundingLimits>,
     private readonly context: AnswerGeneratorContext,
@@ -951,20 +948,6 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   public async generate(input: AnswerGeneratorInput): Promise<string> {
     this.lastInput = input;
     const response = await this.answerResponse(input);
-    const occurredAt = Date.now();
-    for (const usage of summariseReferenceUsage(this.sentReferences)) {
-      if (!capsuleAllowsEvidencePersistence(getCapsule(this.store, usage.capsuleId))) continue;
-      this.auditSink.emit({
-        kind: "model-context-sent",
-        capsuleId: usage.capsuleId,
-        sourceIds: usage.sourceIds,
-        chunkIds: usage.chunkIds,
-        referenceCount: usage.referenceCount,
-        citationCount: this.sentReferences.length,
-        modelId: this.modelId,
-        occurredAt,
-      });
-    }
     this.measuredPromptTokens = response.usage.promptTokens;
     // Only a natural stop is complete: a length cut, a content filter, an error or a cancellation is not.
     this.lastComplete = response.finishReason === "stop";
@@ -1252,13 +1235,17 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     purpose: GroundedSynthesisPurpose,
   ): Promise<NormalizedResponse> {
     const toolTurn = this.context.deps.chatToolTurn;
-    if (toolTurn === undefined) return this.model.call(request, signal);
+    const model = withKnowledgeContextDispatchObservation(
+      this.model,
+      beginKnowledgeContextAudit(this.store, this.sentReferences, this.modelId),
+    );
+    if (toolTurn === undefined) return model.call(request, signal);
     const limits = profile ?? DEFAULT_CONTEXT_PROFILE;
     const outputTokensMax = limits.reservedOutputTokens;
     return callPluralGroundedSynthesis({
       purpose,
       retryFollows,
-      model: this.model,
+      model,
       deps: this.context.deps,
       evidenceCount: this.sentReferences.length,
       evidenceSources: sentReferenceSources(this.sentReferences, this.redactExcerpt),
@@ -1453,103 +1440,6 @@ function citationStableId(
 
 function selectedSourceCount(selected: SelectedLocalKnowledgeScope): number {
   return new Set(selected.capsules.flatMap((capsule) => capsule.sourceIds)).size;
-}
-
-function summariseReferenceUsage(
-  references: readonly AnswerGeneratorInput["references"][number][],
-): readonly CapsuleUsageSummary[] {
-  const byCapsule = new Map<
-    KnowledgeCapsuleId,
-    { sourceIds: Set<KnowledgeSourceId>; chunkIds: Set<string>; referenceCount: number }
-  >();
-  for (const reference of references) {
-    const current = byCapsule.get(reference.capsuleId) ?? {
-      sourceIds: new Set<KnowledgeSourceId>(),
-      chunkIds: new Set<string>(),
-      referenceCount: 0,
-    };
-    current.sourceIds.add(reference.citation.sourceId);
-    current.chunkIds.add(String(reference.chunkId));
-    current.referenceCount += 1;
-    byCapsule.set(reference.capsuleId, current);
-  }
-  return [...byCapsule.entries()]
-    .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1))
-    .map(([capsuleId, value]) => ({
-      capsuleId,
-      sourceIds: [...value.sourceIds].sort((a, b) => (String(a) < String(b) ? -1 : 1)),
-      chunkIds: [...value.chunkIds].sort((a, b) => a.localeCompare(b)),
-      referenceCount: value.referenceCount,
-    }));
-}
-
-function capsuleAllowsEvidencePersistence(capsule: KnowledgeCapsule | undefined): boolean {
-  if (capsule === undefined) return false;
-  return resolveScopeModelUsePolicy([capsule]).operations.evidencePersistence === "allow";
-}
-
-function referenceAllowsEvidencePersistence(
-  store: KnowledgeStore,
-  reference: RetrievalReference,
-): boolean {
-  return capsuleAllowsEvidencePersistence(getCapsule(store, reference.capsuleId));
-}
-
-function emitRetrievalAudit(
-  sink: ReturnType<typeof createSqliteAuditSink>,
-  selected: SelectedLocalKnowledgeScope,
-  result: Awaited<ReturnType<typeof runGroundedAnswer>>,
-  occurredAt: number,
-): void {
-  const usage = summariseReferenceUsage(result.references);
-  if (usage.length === 0) {
-    for (const capsule of selected.capsules) {
-      if (!capsuleAllowsEvidencePersistence(capsule)) continue;
-      sink.emit({
-        kind: "retrieval-performed",
-        capsuleId: capsule.id,
-        sourceIds: capsule.sourceIds,
-        chunkIds: [],
-        referenceCount: 0,
-        noEvidence: result.noEvidence,
-        occurredAt,
-      });
-    }
-    return;
-  }
-  for (const entry of usage) {
-    const capsule = selected.capsules.find((item) => String(item.id) === String(entry.capsuleId));
-    if (!capsuleAllowsEvidencePersistence(capsule)) continue;
-    sink.emit({
-      kind: "retrieval-performed",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      noEvidence: result.noEvidence,
-      occurredAt,
-    });
-  }
-}
-
-function emitAnswerContextAudit(
-  sink: ReturnType<typeof createSqliteAuditSink>,
-  store: KnowledgeStore,
-  result: Awaited<ReturnType<typeof runGroundedAnswer>>,
-  occurredAt: number,
-): void {
-  for (const entry of summariseReferenceUsage(result.references)) {
-    if (!capsuleAllowsEvidencePersistence(getCapsule(store, entry.capsuleId))) continue;
-    sink.emit({
-      kind: "answer-context-assembled",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      citationCount: entry.referenceCount,
-      occurredAt,
-    });
-  }
 }
 
 export const LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES = 100;
@@ -3161,11 +3051,6 @@ function publishScopedGroundedAnswer(
   elapsedMs: number,
 ): GroundedAnswer {
   const { chat, input, deps, env, selected, result, context } = persistedInput;
-  const auditSink = createSqliteAuditSink(env.store);
-  const occurredAt = Date.now();
-  emitRetrievalAudit(auditSink, selected, result, occurredAt);
-  if (result.references.length > 0)
-    emitAnswerContextAudit(auditSink, env.store, result, occurredAt);
   const assistantContent = scopedAssistantContent(result, input, selected, deps);
   logScopedAnswerEvidence(result, deps, context.correlationId);
   const persisted = persistRedactedGroundedExchange(deps, chat, input, assistantContent);
@@ -3219,7 +3104,6 @@ function createScopedAnswerGenerator(
     ),
     modelId,
     env.store,
-    createSqliteAuditSink(env.store),
     (value: string): string => redactText(deps, value),
     limits,
     context,
@@ -3364,6 +3248,9 @@ async function runScopedGroundedAnswer(
     {
       ...scopedQuestionSources(deps, env, selected, limits, { ...ports, modelId, correlationId }),
       answerGenerator: generator,
+      observeRetrieval: (retrieval): void => {
+        recordKnowledgeRetrieval(env.store, selected.capsules, retrieval);
+      },
       ...promptOnlyFollowUpSearch(deps),
       signal,
     },

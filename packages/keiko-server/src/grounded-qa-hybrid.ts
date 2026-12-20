@@ -39,8 +39,6 @@ import {
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { persistConnectedContextEvidence } from "@oscharko-dev/keiko-evidence";
 import {
-  createSqliteAuditSink,
-  getCapsule,
   readCitationExcerpt,
   resolveScopeModelUsePolicy,
   runLocalKnowledgeRetrieval,
@@ -48,12 +46,7 @@ import {
   type RetrievalResult,
   type VectorIndexOptions,
 } from "@oscharko-dev/keiko-local-knowledge";
-import type {
-  KnowledgeCapsule,
-  KnowledgeCapsuleId,
-  KnowledgeSourceId,
-  RetrievalReference,
-} from "@oscharko-dev/keiko-contracts";
+import type { KnowledgeCapsule, RetrievalReference } from "@oscharko-dev/keiko-contracts";
 import {
   rerankAndSelect,
   withFinalMarkers,
@@ -99,6 +92,12 @@ import {
   type KnowledgeEmbeddingEpoch,
   withKnowledgeEvidenceEpoch,
 } from "./knowledge-embedding-epoch.js";
+import {
+  beginKnowledgeContextAudit,
+  recordKnowledgeRetrieval,
+  referenceAllowsEvidencePersistence,
+  withKnowledgeContextDispatchObservation,
+} from "./grounded-knowledge-audit.js";
 
 import {
   type Redactor,
@@ -274,8 +273,12 @@ export type ConnectorRetrieve = (
   selected: SelectedLocalKnowledgeScope,
   signal?: AbortSignal,
 ) => Promise<RetrievalResult>;
+interface HybridAnswerOptions extends GroundedAnswerOptions {
+  readonly observeContextDispatch?: (() => void) | undefined;
+}
+
 export interface HybridAnswerer {
-  (system: string, user: string, options?: GroundedAnswerOptions): Promise<GroundedAnswerPayload>;
+  (system: string, user: string, options?: HybridAnswerOptions): Promise<GroundedAnswerPayload>;
   readonly remainingSynthesisCalls?: GroundedSynthesisCallBudget["remaining"];
   readonly pendingSynthesisUsage?: GroundedSynthesisCallBudget["pendingUsage"];
   readonly takeFailedSynthesisUsage?: GroundedSynthesisCallBudget["takeUsage"];
@@ -625,18 +628,6 @@ function connectorsDenyExternalReranking(connectors: readonly RetrievedConnector
   );
 }
 
-function capsuleAllowsEvidencePersistence(capsule: KnowledgeCapsule | undefined): boolean {
-  if (capsule === undefined) return false;
-  return resolveScopeModelUsePolicy([capsule]).operations.evidencePersistence === "allow";
-}
-
-function referenceAllowsEvidencePersistence(
-  store: KnowledgeStore,
-  reference: RetrievalReference,
-): boolean {
-  return capsuleAllowsEvidencePersistence(getCapsule(store, reference.capsuleId));
-}
-
 // ─── Folder retrieval (mirrors runMultiSourceAsk's loop) ──────────────────────
 
 // Bounded concurrency for folder retrieval, mirroring MAX_CONNECTOR_RETRIEVAL_CONCURRENCY below:
@@ -927,13 +918,8 @@ async function retrieveConnectorIntoSlot(
       },
     };
   }
-  const outcome = await retrieveOneConnector(
-    retrieve,
-    store,
-    inputs.scope,
-    inputs.selected,
-    signal,
-  );
+  const { scope, selected } = inputs;
+  const outcome = await retrieveOneConnector(retrieve, store, scope, selected, signal);
   if ("status" in outcome) {
     return {
       kind: "skipped",
@@ -945,6 +931,7 @@ async function retrieveConnectorIntoSlot(
       },
     };
   }
+  recordKnowledgeRetrieval(store, inputs.selected.capsules, outcome);
   return {
     kind: "retrieved",
     value: {
@@ -1120,7 +1107,7 @@ export function createHybridAnswerer(
     lastPrompt: undefined,
   };
   return Object.assign(
-    (system: string, user: string, options: GroundedAnswerOptions = {}) =>
+    (system: string, user: string, options: HybridAnswerOptions = {}) =>
       hybridGatewayAnswer(ctx, system, user, options),
     {
       remainingSynthesisCalls: (): number => synthesisBudget.remaining(),
@@ -1141,7 +1128,7 @@ async function hybridGatewayAnswer(
   ctx: HybridGatewayRepairContext,
   system: string,
   user: string,
-  options: GroundedAnswerOptions,
+  options: HybridAnswerOptions,
 ): Promise<GroundedAnswerResult> {
   const countsBefore = capturePluralSynthesisCounts(ctx.synthesisBudget);
   ctx.sourceEvidenceCount = options.sourceEvidenceCount;
@@ -1156,7 +1143,7 @@ async function hybridGatewayAnswer(
     retryFollows: options.retryFollows,
     deps: ctx.deps,
     evidenceCount: ctx.sourceEvidenceCount,
-    model: ctx.model,
+    model: withKnowledgeContextDispatchObservation(ctx.model, options.observeContextDispatch),
     signal: ctx.signal,
     budget: ctx.synthesisBudget,
     grants,
@@ -1863,151 +1850,6 @@ function persistFolderEvidence(
   return { firstRunId, runIds };
 }
 
-interface CapsuleUsageSummary {
-  readonly capsuleId: KnowledgeCapsuleId;
-  readonly sourceIds: readonly KnowledgeSourceId[];
-  readonly chunkIds: readonly string[];
-  readonly referenceCount: number;
-}
-
-function summariseReferenceUsage(
-  references: readonly RetrievalReference[],
-): readonly CapsuleUsageSummary[] {
-  const byCapsule = new Map<
-    KnowledgeCapsuleId,
-    { sourceIds: Set<KnowledgeSourceId>; chunkIds: Set<string>; referenceCount: number }
-  >();
-  for (const reference of references) {
-    const current = byCapsule.get(reference.capsuleId) ?? {
-      sourceIds: new Set<KnowledgeSourceId>(),
-      chunkIds: new Set<string>(),
-      referenceCount: 0,
-    };
-    current.sourceIds.add(reference.citation.sourceId);
-    current.chunkIds.add(String(reference.chunkId));
-    current.referenceCount += 1;
-    byCapsule.set(reference.capsuleId, current);
-  }
-  return [...byCapsule.entries()]
-    .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1))
-    .map(([capsuleId, value]) => ({
-      capsuleId,
-      sourceIds: [...value.sourceIds].sort((a, b) => (String(a) < String(b) ? -1 : 1)),
-      chunkIds: [...value.chunkIds].sort((a, b) => a.localeCompare(b)),
-      referenceCount: value.referenceCount,
-    }));
-}
-
-function selectedConnectorReferences(
-  selected: readonly SelectedCandidate<HybridPayload>[],
-): readonly RetrievalReference[] {
-  return selected
-    .filter((s): s is SelectedCandidate<ConnectorPayload> => s.kind === "connector")
-    .map((s) => s.payload.reference);
-}
-
-function emitRetrievalAuditForConnector(
-  sink: ReturnType<typeof createSqliteAuditSink>,
-  src: RetrievedConnector,
-  occurredAt: number,
-): void {
-  const usage = summariseReferenceUsage(src.references);
-  if (usage.length === 0) {
-    for (const capsule of src.selected.capsules) {
-      if (!capsuleAllowsEvidencePersistence(capsule)) continue;
-      sink.emit({
-        kind: "retrieval-performed",
-        capsuleId: capsule.id,
-        sourceIds: capsule.sourceIds,
-        chunkIds: [],
-        referenceCount: 0,
-        noEvidence: true,
-        occurredAt,
-      });
-    }
-    return;
-  }
-  for (const entry of usage) {
-    const capsule = src.selected.capsules.find(
-      (item) => String(item.id) === String(entry.capsuleId),
-    );
-    if (!capsuleAllowsEvidencePersistence(capsule)) continue;
-    sink.emit({
-      kind: "retrieval-performed",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      noEvidence: false,
-      occurredAt,
-    });
-  }
-}
-
-function emitAnswerContextAudit(
-  sink: ReturnType<typeof createSqliteAuditSink>,
-  store: KnowledgeStore,
-  selected: readonly SelectedCandidate<HybridPayload>[],
-  modelId: string,
-  occurredAt: number,
-): void {
-  for (const entry of summariseReferenceUsage(selectedConnectorReferences(selected))) {
-    if (!capsuleAllowsEvidencePersistence(getCapsule(store, entry.capsuleId))) continue;
-    sink.emit({
-      kind: "answer-context-assembled",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      citationCount: entry.referenceCount,
-      occurredAt,
-    });
-    sink.emit({
-      kind: "model-context-sent",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      citationCount: entry.referenceCount,
-      modelId,
-      occurredAt,
-    });
-  }
-}
-
-function persistConnectorAudit(
-  store: KnowledgeStore,
-  connectors: readonly RetrievedConnector[],
-  selected: readonly SelectedCandidate<HybridPayload>[],
-  modelId: string,
-): void {
-  const sink = createSqliteAuditSink(store);
-  const occurredAt = Date.now();
-  for (const src of connectors) {
-    emitRetrievalAuditForConnector(sink, src, occurredAt);
-  }
-  emitAnswerContextAudit(sink, store, selected, modelId, occurredAt);
-}
-
-function persistHybridEvidence(
-  ctx: HybridGroundedAskCtx,
-  sources: RetrievedSources,
-  store: KnowledgeStore,
-  selected: readonly SelectedCandidate<HybridPayload>[],
-  cited: readonly SelectedCandidate<HybridPayload>[],
-  completedSynthesisCallCount: number | undefined,
-): Pick<HybridGroundedAnswer, "evidenceRunId" | "evidenceRunIds"> {
-  const folder = persistFolderEvidence(
-    ctx,
-    sources.folders,
-    cited,
-    completedSynthesisCallCount,
-    sentFolderPacks(sources.folders, selected),
-  );
-  persistConnectorAudit(store, sources.connectors, selected, ctx.modelId);
-  return { evidenceRunId: folder.firstRunId, evidenceRunIds: folder.runIds };
-}
-
 // ─── Assembly + public entry ──────────────────────────────────────────────────
 
 interface RetrievedSources {
@@ -2121,16 +1963,20 @@ function hybridAnswerContextPack(
 function hybridEvidenceForAnswer(
   ctx: HybridGroundedAskCtx,
   sources: RetrievedSources,
-  store: KnowledgeStore,
   selected: readonly SelectedCandidate<HybridPayload>[],
   cited: readonly SelectedCandidate<HybridPayload>[],
   sourceEvidenceAvailable: boolean,
   completedSynthesisCallCount: number | undefined,
 ): Pick<HybridGroundedAnswer, "evidenceRunId" | "evidenceRunIds"> {
-  if (sourceEvidenceAvailable)
-    return persistHybridEvidence(ctx, sources, store, selected, cited, completedSynthesisCallCount);
-  persistConnectorAudit(store, sources.connectors, [], ctx.modelId);
-  return { evidenceRunIds: [] };
+  if (!sourceEvidenceAvailable) return { evidenceRunIds: [] };
+  const folder = persistFolderEvidence(
+    ctx,
+    sources.folders,
+    cited,
+    completedSynthesisCallCount,
+    sentFolderPacks(sources.folders, selected),
+  );
+  return { evidenceRunId: folder.firstRunId, evidenceRunIds: folder.runIds };
 }
 
 function hybridUncertaintyForAnswer(
@@ -2203,7 +2049,6 @@ function projectHybridAnswer(
     evidence: hybridEvidenceForAnswer(
       ctx,
       sources,
-      store,
       selected,
       cited,
       sourceEvidenceAvailable,
@@ -2344,6 +2189,7 @@ function hybridPromptContextField(
 
 interface ResolvedAnswerer {
   readonly answer: HybridAnswerer;
+  readonly knowledgeStore?: KnowledgeStore | undefined;
 }
 
 interface AnswerMeta {
@@ -2353,8 +2199,11 @@ interface AnswerMeta {
   readonly connectorResult: ConnectorRetrieval;
 }
 
-function resolveHybridAnswerer(ctx: HybridGroundedAskCtx): ResolvedAnswerer | RouteResult {
-  if (ctx.answer !== undefined) return { answer: ctx.answer };
+function resolveHybridAnswerer(
+  ctx: HybridGroundedAskCtx,
+  knowledgeStore?: KnowledgeStore,
+): ResolvedAnswerer | RouteResult {
+  if (ctx.answer !== undefined) return { answer: ctx.answer, knowledgeStore };
   const readinessAdmission =
     ctx.readinessAdmission ?? captureConversationReadinessAdmission(ctx.deps, ctx.modelId);
   if ("status" in readinessAdmission) return readinessAdmission;
@@ -2369,6 +2218,7 @@ function resolveHybridAnswerer(ctx: HybridGroundedAskCtx): ResolvedAnswerer | Ro
     ctx.deps,
   );
   return {
+    knowledgeStore,
     answer: createHybridAnswerer(
       withMarkdownSkillAdmission(
         withKnowledgeEvidenceEpoch(model, ctx.assertEvidenceCurrent),
@@ -2851,7 +2701,7 @@ async function answerAndAssemble(
   if (selected.length === 0) {
     return await assembleHybridNoEvidenceRoute(ctx, store, meta, selected, limits, reranker);
   }
-  const answerer = resolveHybridAnswerer(ctx);
+  const answerer = resolveHybridAnswerer(ctx, store);
   if ("status" in answerer) return answerer;
   const { assistant, sent, promptCtx } = await answerHybridWithinWindow(ctx, answerer, selected);
   ensureNotCancelled(ctx.signal);
@@ -3069,9 +2919,18 @@ async function hybridAnswerAttempt(
   ctx.assertEvidenceCurrent?.();
   logFittedHybridSelection(promptCtx, sent, system, user);
   observePlan({ sent, promptCtx });
+  const observeContextDispatch =
+    answerer.knowledgeStore === undefined
+      ? undefined
+      : beginKnowledgeContextAudit(
+          answerer.knowledgeStore,
+          sent.filter(isConnectorCandidate).map((selected) => selected.payload.reference),
+          ctx.modelId,
+        );
   const assistant = normalizeGroundedAnswerPayload(
     await answerer.answer(system, user, {
       retryFollows,
+      observeContextDispatch,
       sourceEvidenceCount: sent.length,
       modelInputTokensMax: budget.modelInputTokensMax - usage.promptTokens,
       modelOutputTokensMax: budget.modelOutputTokensMax - usage.completionTokens,
@@ -3080,6 +2939,7 @@ async function hybridAnswerAttempt(
         : { deadlineAtMs: (ctx.startedAtMs ?? Date.now()) + budget.elapsedMsMax }),
     }),
   );
+  if (assistant.modelInvoked !== false) observeContextDispatch?.();
   return { assistant, sent, promptCtx };
 }
 

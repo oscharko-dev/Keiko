@@ -521,6 +521,7 @@ interface AuditReferenceCounts {
   readonly kind: string;
   readonly referenceCount: number;
   readonly citationCount: number;
+  readonly modelId?: string;
 }
 
 function auditReferenceCountsFor(capsuleId: KnowledgeCapsuleId): readonly AuditReferenceCounts[] {
@@ -540,6 +541,7 @@ function auditReferenceCountsFor(capsuleId: KnowledgeCapsuleId): readonly AuditR
       const details = JSON.parse(row.details_json) as {
         readonly referenceCount?: unknown;
         readonly citationCount?: unknown;
+        readonly modelId?: unknown;
       };
       if (typeof details.referenceCount !== "number" || typeof details.citationCount !== "number") {
         throw new Error("expected metadata-only reference counts");
@@ -548,6 +550,7 @@ function auditReferenceCountsFor(capsuleId: KnowledgeCapsuleId): readonly AuditR
         kind: row.kind,
         referenceCount: details.referenceCount,
         citationCount: details.citationCount,
+        ...(typeof details.modelId === "string" ? { modelId: details.modelId } : {}),
       };
     });
   } finally {
@@ -1648,7 +1651,7 @@ describe("hybrid grounded ask — 1 folder + 1 connector", () => {
     );
     expect(auditReferenceCountsFor(capsuleId)).toEqual([
       { kind: "answer-context-assembled", referenceCount: 1, citationCount: 1 },
-      { kind: "model-context-sent", referenceCount: 1, citationCount: 1 },
+      { kind: "model-context-sent", referenceCount: 1, citationCount: 1, modelId: CHAT_MODEL },
     ]);
     const manifest = JSON.parse(evidenceJson[0] ?? "{}") as {
       readonly connectedContext?: {
@@ -4432,7 +4435,7 @@ it.each(["scoped", "hybrid"] as const)(
       const answer = result.body as GroundedAnswer;
       const body = mode === "hybrid" ? asHybrid(answer) : asLocalKnowledge(answer);
       const citations = body.groundingKind === "hybrid" ? body.knowledgeCitations : body.citations;
-      expect(citations.map(({ lineage }) => lineage?.capsuleId)).toEqual([active]);
+      expect(citations.map(({ lineage }) => lineage.capsuleId)).toEqual([active]);
       expect(prompts).toHaveLength(1);
       expect(prompts[0]).toContain(REPLACEMENT_WITNESS);
       expect(prompts[0]).not.toContain("Retired foreign evidence");
@@ -4963,10 +4966,163 @@ describe("hybrid central embedding cutover (#4821)", () => {
         diagnosticOutcome: "request-refused",
       });
       expect(JSON.stringify(refusal)).not.toContain(HOLDOVER_WITNESS);
+      for (const pod of pods) {
+        expect(auditKindsFor(pod).filter((kind) => kind === "retrieval-performed")).toHaveLength(1);
+        expect(auditReferenceCountsFor(pod)).toEqual([
+          { kind: "answer-context-assembled", referenceCount: 1, citationCount: 1 },
+          { kind: "model-context-sent", referenceCount: 1, citationCount: 1, modelId: CHAT_MODEL },
+        ]);
+      }
     } finally {
       knowledgeStore.close();
     }
   });
+
+  it("retains scoped retrieval and model audit when a held citation judgment refuses publication", async () => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 2);
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const chat = canonicalCutoverChat(store, knowledgeStore, pods, "scoped");
+      const config = canonicalCutoverConfig();
+      const judge = entailmentGatewayConfig();
+      const entered = deferred<boolean>();
+      const calls: GatewayCallRequest[] = [];
+      const pending = handleGroundedAsk(
+        routeCtx(
+          JSON.stringify({
+            chatId: chat.id,
+            content: CUTOVER_QUESTION,
+            modelId: ENTAILMENT_MODEL,
+          }),
+        ),
+        {
+          ...cutoverDeps(),
+          config: {
+            ...config,
+            providers: [...config.providers, ...judge.providers],
+            capabilities: [...(config.capabilities ?? []), ...(judge.capabilities ?? [])],
+          },
+          modelPortFactory: () => ({
+            call: async (request): Promise<NormalizedResponse> => {
+              calls.push(request);
+              if (request.responseFormat?.type === "json_schema") {
+                entered.resolve(true);
+                await resume.promise;
+                return fixtureGroundedResponse(ENTAILMENT_MODEL, '{"verdict":"supported"}');
+              }
+              return fixtureGroundedResponse(
+                ENTAILMENT_MODEL,
+                "The handover policy is documented [1].",
+              );
+            },
+          }),
+        },
+      );
+      try {
+        expect(await Promise.race([entered.promise, pending.then(() => false)])).toBe(true);
+        expect(calls.at(-1)?.messages.at(-1)?.content).toContain("<ge-excerpt>");
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({
+        status: 409,
+        body: { error: { code: "GROUNDING_SCOPE_CHANGED" } },
+      });
+      expect(calls).toHaveLength(2);
+      expect(store.listMessages(chat.id).map(({ role }) => role)).toEqual(["user"]);
+      const oldest = pods[0];
+      if (oldest === undefined) throw new TypeError("Expected a Pod id");
+      expect(auditKindsFor(oldest).filter((kind) => kind === "retrieval-performed")).toHaveLength(
+        1,
+      );
+      expect(auditReferenceCountsFor(oldest)).toEqual([
+        { kind: "answer-context-assembled", referenceCount: 1, citationCount: 1 },
+        {
+          kind: "model-context-sent",
+          referenceCount: 1,
+          citationCount: 1,
+          modelId: ENTAILMENT_MODEL,
+        },
+      ]);
+    } finally {
+      knowledgeStore.close();
+    }
+  });
+
+  it.each(["scoped", "hybrid"] as const)(
+    "retains an observed %s provider dispatch when the index changes before the response",
+    async (mode) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      const resume = deferred<undefined>();
+      try {
+        const pods = await seedCutoverPods(knowledgeStore, 2);
+        await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+        const chat = canonicalCutoverChat(store, knowledgeStore, pods, mode);
+        const dispatched = deferred<boolean>();
+        const pending = handleGroundedAsk(
+          routeCtx(
+            JSON.stringify({
+              chatId: chat.id,
+              content: CUTOVER_QUESTION,
+              modelId: CHAT_MODEL,
+            }),
+          ),
+          {
+            ...cutoverDeps(),
+            config: canonicalCutoverConfig(),
+            modelPortFactory: () => ({
+              call: async (request): Promise<NormalizedResponse> => {
+                request.refreshAttemptMessages?.(request.messages);
+                const grant = request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 20 });
+                dispatched.resolve(true);
+                await resume.promise;
+                const response = fixtureGroundedResponse(
+                  CHAT_MODEL,
+                  "The handover policy is documented [1].",
+                );
+                grant?.settle(response.usage, true, "observed");
+                return response;
+              },
+            }),
+          },
+        );
+        try {
+          expect(await Promise.race([dispatched.promise, pending.then(() => false)])).toBe(true);
+          expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+        } finally {
+          resume.resolve(undefined);
+        }
+        expect(await pending).toMatchObject({
+          status: 409,
+          body: { error: { code: "GROUNDING_SCOPE_CHANGED" } },
+        });
+        expect(store.listMessages(chat.id).map(({ role }) => role)).toEqual(["user"]);
+        for (const pod of pods) {
+          expect(auditKindsFor(pod).filter((kind) => kind === "retrieval-performed")).toHaveLength(
+            1,
+          );
+          expect(auditReferenceCountsFor(pod)).toEqual([
+            { kind: "answer-context-assembled", referenceCount: 1, citationCount: 1 },
+            {
+              kind: "model-context-sent",
+              referenceCount: 1,
+              citationCount: 1,
+              modelId: CHAT_MODEL,
+            },
+          ]);
+        }
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
 
   it("checks the epoch again at a deferred physical answer send", async () => {
     const knowledgeStore = openKnowledgeStore({
@@ -5015,6 +5171,12 @@ describe("hybrid central embedding cutover (#4821)", () => {
       expect(await pending).toMatchObject({ status: 409 });
       expect(sends).toBe(0);
       expect(store.listMessages(chatId)).toHaveLength(0);
+      for (const pod of pods) {
+        expect(auditKindsFor(pod).filter((kind) => kind === "retrieval-performed")).toHaveLength(1);
+        expect(auditReferenceCountsFor(pod)).toEqual([
+          { kind: "answer-context-assembled", referenceCount: 1, citationCount: 1 },
+        ]);
+      }
     } finally {
       knowledgeStore.close();
     }
