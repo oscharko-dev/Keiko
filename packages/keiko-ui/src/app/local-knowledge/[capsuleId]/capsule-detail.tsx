@@ -55,7 +55,7 @@ import { failureCause, type FailureCause } from "../failure-cause";
 import Link from "next/link";
 import { STATUS_LABEL_KEYS } from "../connector-graph-types";
 import { useResumeAction } from "./use-resume-action";
-import { useCapsuleDetail } from "./capsule-detail-state";
+import { useCapsuleDetail, type CapsuleDetailState } from "./capsule-detail-state";
 import {
   CapsuleActions,
   type CapsuleActionsParts,
@@ -773,7 +773,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
 
 interface ContextualRetrievalSectionProps {
   readonly data: CapsuleDetailData;
-  readonly onSaved: (data: CapsuleDetailData) => void;
+  readonly beginReplacement: CapsuleDetailState["beginReplacement"];
   readonly updateImpl?: typeof updateCapsuleContextualRetrieval;
 }
 
@@ -818,7 +818,7 @@ function ContextualHealthCallout({
 
 function ContextualRetrievalSection({
   data,
-  onSaved,
+  beginReplacement,
   updateImpl = updateCapsuleContextualRetrieval,
 }: ContextualRetrievalSectionProps): ReactNode {
   const t = useTranslate();
@@ -857,17 +857,19 @@ function ContextualRetrievalSection({
         ? { documentContextMaxChars: parsedDocumentContextMaxChars }
         : {}),
     };
+    const finishReplacement = beginReplacement();
     setBusy(true);
     setMessage(null);
     setError(null);
     try {
       const updated = await updateImpl(data.capsule.id, next);
-      onSaved(updated);
-      setMessage(t("localKnowledge.detail.context.saved"));
+      if (finishReplacement(updated)) setMessage(t("localKnowledge.detail.context.saved"));
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t("localKnowledge.detail.context.saveFailed"),
-      );
+      if (finishReplacement(null)) {
+        setError(
+          cause instanceof Error ? cause.message : t("localKnowledge.detail.context.saveFailed"),
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -2026,7 +2028,7 @@ interface TechnicalDetailsProps {
   readonly liveData: CapsuleDetailData | null;
   readonly maintenance: ReactNode;
   readonly reload: () => void;
-  readonly replaceData: (next: CapsuleDetailData) => void;
+  readonly beginReplacement: CapsuleDetailState["beginReplacement"];
   readonly resumeImpl: typeof resumeCapsuleLargeDocuments | undefined;
   readonly updateContextualRetrievalImpl: typeof updateCapsuleContextualRetrieval | undefined;
 }
@@ -2219,7 +2221,7 @@ function TechSettingsRows(props: TechnicalDetailsProps): ReactNode {
       >
         <ContextualRetrievalSection
           data={data}
-          onSaved={props.replaceData}
+          beginReplacement={props.beginReplacement}
           {...(props.updateContextualRetrievalImpl !== undefined
             ? { updateImpl: props.updateContextualRetrievalImpl }
             : {})}
@@ -2448,7 +2450,7 @@ function PodPageLayout({
         liveData={parts.liveDetail}
         maintenance={parts.maintenance}
         reload={reload}
-        replaceData={state.replaceData}
+        beginReplacement={state.beginReplacement}
         resumeImpl={props.resumeImpl}
         updateContextualRetrievalImpl={props.updateContextualRetrievalImpl}
       />
