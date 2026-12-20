@@ -74,6 +74,7 @@ import {
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
   expectActivityLogProof,
+  expectRegisteredActivityLogLine,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 
@@ -1347,14 +1348,15 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
         );
         expect(refusals).toHaveLength(1);
         const line = formatActivityLogProofLine(refusals[0] ?? {});
-        expect(expectActivityLogProof("search.central-embedding-refused.line", line)).toMatchObject(
-          {
-            correlationId: "foreign-repository-pod-fixture",
-            capsuleIdDigest: expect.stringMatching(/^[a-f0-9]{16}$/u) as unknown,
-            refusalReason: "index-model-mismatch",
-            refusedPodCount: 1,
-          },
-        );
+        expect(
+          expectRegisteredActivityLogLine("search.central-embedding-refused", line),
+        ).toMatchObject({
+          correlationId: "foreign-repository-pod-fixture",
+          errorKind: "validation-failed",
+          capsuleIdDigest: expect.stringMatching(/^[a-f0-9]{16}$/u) as unknown,
+          refusalReason: "index-model-mismatch",
+          refusedPodCount: 1,
+        });
         expect(line).not.toContain(POD_CAPSULE_ID);
         expect(line).not.toContain(ROOT);
         expect(line).not.toContain(QUERY.text);
