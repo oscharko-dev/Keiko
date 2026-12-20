@@ -18,6 +18,11 @@ import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
 import type { AtlassianCredentialPublicMetadata } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { KnowledgeCapsule } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
+import {
+  GATEWAY_RETRIEVAL_SETTINGS_PATH,
+  type EmbeddingMigrationStatusResponse,
+  type GatewayRetrievalSettings,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
@@ -2256,4 +2261,220 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     });
     assertNoPageErrors();
   });
+});
+
+const ORIGINAL = "e2e-embedding-model";
+const REPLACEMENT = "e2e-embedding-replacement";
+const HEALTHY_RANKER = "e2e-rank-healthy";
+const FLAT_RANKER = "e2e-rank-flat";
+const SEARCH_MODEL_POD = "Search model journey";
+
+function retrievalFixtureGateway(prefix = ""): string {
+  const port = Number(process.env.KEIKO_LK_E2E_MOCK_GATEWAY_PORT ?? "42186");
+  return `http://127.0.0.1:${String(port)}${prefix}/v1`;
+}
+
+async function openRetrievalSettings(
+  page: Page,
+  locale: "en" | "de",
+  theme: "light" | "dark",
+): Promise<void> {
+  await page.addInitScript(
+    (preferences) => {
+      localStorage.setItem("keiko.locale", preferences.locale);
+      localStorage.setItem("keiko.theme", preferences.theme);
+    },
+    { locale, theme },
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: locale === "de" ? "Einstellungen" : "Settings" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+}
+
+async function captureDialog(dialog: Locator, name: string): Promise<void> {
+  await dialog.screenshot({
+    path: evidenceScreenshotPath(`docs/design-system/evidence/4821/${name}.png`),
+    animations: "disabled",
+  });
+}
+
+async function seedCentralModels(request: APIRequestContext): Promise<void> {
+  await apiJson(
+    request,
+    "post",
+    "/api/gateway/setup",
+    {
+      preserveExisting: true,
+      baseUrl: retrievalFixtureGateway(),
+      apiKey: "e2e-mock",
+      deploymentNames: ["e2e-chat-model", ORIGINAL, REPLACEMENT],
+      embeddingModelIds: [ORIGINAL, REPLACEMENT],
+    },
+    200,
+  );
+}
+
+async function cancelGatewaySetupSearchChange(page: Page, settings: Locator): Promise<void> {
+  const configPath = join(STATE_DIR, "keiko.local-knowledge.e2e.config.json");
+  const configDigest = (): string =>
+    createHash("sha256").update(readFileSync(configPath)).digest("hex");
+  const original = configDigest();
+  await settings.getByRole("button", { name: "Edit connection" }).click();
+  const setup = page.getByRole("dialog");
+  await setup.getByText("Replace model gateway settings", { exact: true }).click();
+  await setup.getByLabel(/^base url/iu).fill(retrievalFixtureGateway("/edited-gateway"));
+  await setup.getByLabel(/^api token/iu).fill("e2e-mock");
+  await setup.getByRole("button", { name: "Test & save" }).click();
+  const review = page.getByRole("dialog", { name: "Change the search model?" });
+  await expect(
+    review.getByText(`The connection for ${ORIGINAL} will change.`, { exact: false }),
+  ).toBeVisible();
+  expect(configDigest()).toBe(original);
+  await captureDialog(review, "gateway-setup-search-confirmation-light-en");
+  const cancelled = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/gateway/setup",
+  );
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await cancelled).status()).toBe(200);
+  await expect(review).toBeHidden();
+  expect(configDigest()).toBe(original);
+  await setup.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(setup).toBeHidden();
+}
+
+function roles(request: APIRequestContext): Promise<GatewayRetrievalSettings> {
+  return apiJson(request, "get", GATEWAY_RETRIEVAL_SETTINGS_PATH);
+}
+
+function migration(request: APIRequestContext): Promise<EmbeddingMigrationStatusResponse> {
+  return apiJson(request, "get", MIGRATION_PATH);
+}
+
+async function chooseReranker(
+  page: Page,
+  settings: Locator,
+  request: APIRequestContext,
+): Promise<void> {
+  await settings.getByRole("button", { name: "Choose reranker" }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+  const ranker = dialog.getByRole("combobox", { name: "Reranker" });
+  await ranker.selectOption(FLAT_RANKER);
+  await dialog.getByRole("button", { name: "Save reranker" }).click();
+  await expect(dialog.getByText(/did not pass its check/u)).toBeVisible();
+  expect((await roles(request)).rerankerModelId).toBeNull();
+  await ranker.selectOption(HEALTHY_RANKER);
+  await dialog.getByRole("button", { name: "Save reranker" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await roles(request)).rerankerModelId).toBe(HEALTHY_RANKER);
+}
+
+async function confirmSearchModel(
+  page: Page,
+  settings: Locator,
+  request: APIRequestContext,
+  previous: EmbeddingMigrationStatusResponse,
+): Promise<void> {
+  const search = settings.getByRole("combobox", { name: "Search model" });
+  const dialog = page.getByRole("dialog", { name: "Change the search model?" });
+  await search.selectOption(REPLACEMENT);
+  const podCount = previous.pods.length;
+  const documentCount = previous.pods.reduce((sum, pod) => sum + pod.documentCount, 0);
+  await expect(
+    dialog.getByText(
+      `Knowledge Pods affected (${String(podCount)}) · Documents affected (${String(documentCount)})`,
+    ),
+  ).toBeVisible();
+  await captureDialog(dialog, "search-model-confirmation-light-en");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await roles(request)).effectiveEmbeddingModelId).toBe(ORIGINAL);
+  expect((await migration(request)).needed).toBe(false);
+
+  await search.selectOption(REPLACEMENT);
+  await dialog.getByRole("button", { name: "Change and choose Pods" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await roles(request)).effectiveEmbeddingModelId).toBe(REPLACEMENT);
+  expect(await migration(request)).toMatchObject({
+    active: { modelId: ORIGINAL },
+    target: { modelId: REPLACEMENT },
+    needed: true,
+    running: false,
+  });
+}
+
+async function captureGermanConfirmation(page: Page, request: APIRequestContext): Promise<void> {
+  const german = await page.context().newPage();
+  try {
+    await resetWorkspaceState(german);
+    await openRetrievalSettings(german, "de", "dark");
+    await german.getByRole("combobox", { name: "Suchmodell" }).selectOption(ORIGINAL);
+    const dialog = german.getByRole("dialog", { name: "Suchmodell wechseln?" });
+    await captureDialog(dialog, "search-model-confirmation-dark-de");
+    await dialog.getByRole("button", { name: "Abbrechen" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await roles(request)).effectiveEmbeddingModelId).toBe(REPLACEMENT);
+  } finally {
+    await german.close();
+  }
+}
+
+async function processPodAgain(page: Page, request: APIRequestContext): Promise<void> {
+  const hub = page.getByRole("region", { name: /^Knowledge Pods/u });
+  await hub.getByRole("button", { name: "Choose what happens to each pod" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Change the search model?" });
+  await confirmation.getByRole("button", { name: "Continue" }).click();
+  const choices = page.getByRole("dialog", { name: "What should happen to each Knowledge Pod?" });
+  await choices
+    .getByRole("group", { name: "For all pods" })
+    .getByRole("radio", { name: "Leave as is" })
+    .check();
+  await choices
+    .getByRole("group", { name: `${SEARCH_MODEL_POD} · 1 documents` })
+    .getByRole("radio", { name: "Process again" })
+    .check();
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
+  );
+  await choices.getByRole("button", { name: "Start processing" }).click();
+  expect((await started).status()).toBe(202);
+  await expect.poll(async () => (await migration(request)).active?.modelId).toBe(REPLACEMENT);
+}
+
+test("Models confirms the search choice and opens the real Pods migration @retrieval-settings", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await seedCentralModels(request);
+  mkdirSync(CORPUS_DATA_ROOT, { recursive: true });
+  await ensureProject(request);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-settings-search-model-"));
+  writeFileSync(
+    join(folder, "model-selection.md"),
+    "A synthetic document about search model selection.",
+  );
+  const id = await createCapsule(request, SEARCH_MODEL_POD);
+  const path = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
+  try {
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    await expectIndexed(request, id);
+    const previous = await migration(request);
+    expect(previous.active?.modelId).toBe(ORIGINAL);
+    await resetWorkspaceState(page);
+    await openRetrievalSettings(page, "en", "light");
+    const settings = page.getByRole("region", { name: /^Settings/u });
+    await cancelGatewaySetupSearchChange(page, settings);
+    await chooseReranker(page, settings, request);
+    await confirmSearchModel(page, settings, request, previous);
+    await processPodAgain(page, request);
+    await captureGermanConfirmation(page, request);
+  } finally {
+    await apiJson(request, "delete", path, {});
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

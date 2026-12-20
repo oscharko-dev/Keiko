@@ -5,6 +5,14 @@ import { clearTimeout, setTimeout } from "node:timers";
 
 const DEFAULT_PORT = 42186;
 const VECTOR_DIMENSIONS = 8;
+const RETRIEVAL_SETTINGS_MODELS = [
+  { model_name: "e2e-chat-model", model_info: { mode: "chat" } },
+  { model_name: "e2e-embedding-model", model_info: { mode: "embedding" } },
+  { model_name: "e2e-embedding-replacement", model_info: { mode: "embedding" } },
+  { model_name: "e2e-rank-healthy", model_info: { mode: "rerank" } },
+  { model_name: "e2e-rank-flat", model_info: { mode: "rerank" } },
+];
+
 const MAX_BODY_BYTES = 1_000_000;
 // G4 (#4321): keep the real local indexing job observable in the overview. Ordinary
 // qualification retains its immediate deterministic embedding response.
@@ -124,24 +132,48 @@ function reportRequestFailure(error) {
   process.stderr.write(`[local-knowledge-e2e-server] request failed: ${kind} at ${frame}\n`);
 }
 
+async function handleRerank(req, res) {
+  const body = await readJsonBody(req);
+  if (!Array.isArray(body.documents) || typeof body.query !== "string") {
+    jsonResponse(res, 400, { error: "missing fixture rank inputs" });
+    return;
+  }
+  const results = body.documents
+    .map((text, index) => ({ index, score: text === body.query ? 0.96 : 0.11 }))
+    .sort((left, right) => right.score - left.score)
+    .map(({ index, score }) => ({
+      index,
+      relevance_score: body.model === "e2e-rank-flat" ? 0.5 : score,
+    }));
+  jsonResponse(res, 200, { results: results.slice(0, body.top_n) });
+}
+
 async function handleRequest(req, res) {
   try {
-    if (req.method === "GET" && req.url === "/v1/models") {
-      jsonResponse(res, 200, {
-        object: "list",
-        data: [{ id: "e2e-chat-model" }, { id: "e2e-embedding-model" }],
-      });
-      return;
+    const path = String(req.url).replace(/^\/edited-gateway(?=\/)/u, "");
+    switch (`${String(req.method)} ${path}`) {
+      case "GET /model/info":
+      case "GET /v1/model/info":
+        jsonResponse(res, 200, { data: RETRIEVAL_SETTINGS_MODELS });
+        return;
+      case "POST /v1/rerank":
+        await handleRerank(req, res);
+        return;
+      case "GET /v1/models":
+        jsonResponse(res, 200, {
+          object: "list",
+          data: [{ id: "e2e-chat-model" }, { id: "e2e-embedding-model" }],
+        });
+        return;
+      case "POST /v1/embeddings":
+        await handleEmbeddings(req, res);
+        return;
+      case "POST /v1/chat/completions":
+        await handleChat(req, res);
+        return;
+      default:
+        jsonResponse(res, 404, { error: "not found" });
     }
-    if (req.method === "POST" && req.url === "/v1/embeddings") {
-      await handleEmbeddings(req, res);
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/chat/completions") {
-      await handleChat(req, res);
-      return;
-    }
-    jsonResponse(res, 404, { error: "not found" });
   } catch (error) {
     // KEIKO-0406: a malformed body, an over-size rejection from readJsonBody and an internal bug in
     // handleEmbeddings/handleChat/vectorFor all collapse to the same cause-less 400. Without this
