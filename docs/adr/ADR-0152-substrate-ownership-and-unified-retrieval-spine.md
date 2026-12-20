@@ -349,9 +349,13 @@ stored active model still defines which Knowledge Pods can answer. A compatible
 Pod can answer keyword searches in Chat and Editor. Dense search resumes after a compatible
 provider is configured or a migration publishes replacement indexes.
 
-Roles compares the saved and accepted search configurations, including automatic model order and
-effective connections after environment overrides. A mismatch requires restarting Keiko to load
-the saved configuration. Roles verifies and publishes the same prepared active configuration.
+Before preview or save, Roles compares the saved gateway configuration with the configuration
+Keiko accepted at startup or at the last update. It checks both the configured and effective
+connections, including environment overrides, model order, other roles and operator settings.
+If the accepted file changed or disappeared, restart Keiko to load the new state. A gateway
+configured only in memory can still save its first file. A choice changes only its own role.
+Temporary reranker overrides stay out of the file. Roles verifies and publishes the same prepared
+active configuration.
 
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
