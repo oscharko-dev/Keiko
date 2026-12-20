@@ -1313,7 +1313,7 @@ test("voice dialogue @smoke — an oversized attachment list stays staged and th
   await expect(page.getByText("Sent with your next spoken turn")).toHaveCount(0);
   await expect(
     page.getByText(
-      "Your spoken question was sent without attachments. The files are still selected. Try again with up to 16.",
+      "Your spoken question was sent without attachments because more than 16 files were selected. Try again with up to 16.",
     ),
   ).toBeInViewport();
   const scope = expectCanonicalVoiceSend(sends, "what is the deploy status");

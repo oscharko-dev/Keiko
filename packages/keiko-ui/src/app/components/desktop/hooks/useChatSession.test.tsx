@@ -5551,7 +5551,7 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
       expect(result.current.lastSentImages).toEqual([]);
       expect(result.current.messages.filter((row) => row.content === final)).toHaveLength(1);
       expect(result.current.notice).toBe(
-        "Your spoken question was sent without attachments. The files are still selected. Try again with up to 16.",
+        "Your spoken question was sent without attachments because more than 16 files were selected. Try again with up to 16.",
       );
       expect(result.current.error).toBeUndefined();
       expect(request?.[2]).toEqual(expect.any(String));
