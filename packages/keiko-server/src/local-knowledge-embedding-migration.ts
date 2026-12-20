@@ -622,43 +622,43 @@ const REFUSAL_RESPONSES: Partial<
 > = {
   "already-running": {
     code: "MIGRATION_RUNNING",
-    message: "An embedding-model change is already running.",
+    message: "A search model change is already running.",
   },
-  "no-central-model": { code: "NO_EMBEDDING_MODEL", message: "No embedding model is configured." },
+  "no-central-model": { code: "NO_EMBEDDING_MODEL", message: "No search model is configured." },
   "migration-not-needed": {
     code: "MIGRATION_NOT_NEEDED",
-    message: "The configured embedding model is already the active one.",
+    message: "The configured search model is already active.",
   },
   "undecided-pods": {
     code: "MIGRATION_CHOICES_INCOMPLETE",
-    message: "Choose re-index, delete or leave for every Knowledge Pod.",
+    message: "Choose whether to process again, delete or leave each Knowledge Pod as it is.",
   },
   "unknown-pod": {
     code: "MIGRATION_CHOICES_INCOMPLETE",
-    message: "Choose re-index, delete or leave for every Knowledge Pod.",
+    message: "Choose whether to process again, delete or leave each Knowledge Pod as it is.",
   },
   "cancelled-while-starting": {
     code: "MIGRATION_CANCELLED",
-    message: "The embedding-model change was cancelled before it started.",
+    message: "The search model change was cancelled before it started.",
   },
   "pod-not-left-behind": {
     code: "MIGRATION_CHOICES_INCOMPLETE",
-    message: "Only Knowledge Pods that need a re-index can be re-indexed or deleted here.",
+    message: "You can process or delete pods here when they need to be processed again.",
   },
   "target-not-configured": {
     code: "NO_EMBEDDING_MODEL",
-    message: "The new embedding model is not configured.",
+    message: "The new search model is not configured.",
   },
   "target-changed": {
     code: "MIGRATION_TARGET_CHANGED",
-    message: "The embedding model changed since you chose. Review the change again.",
+    message: "The search model changed since you chose. Review the change again.",
   },
 };
 
 function refusalResponse(reason: MigrationRefusal): RouteResult {
   const response = REFUSAL_RESPONSES[reason] ?? {
     code: "MIGRATION_REFUSED",
-    message: "The embedding-model change was refused.",
+    message: "The search model change was refused.",
   };
   return conflictResult(response.code, response.message);
 }

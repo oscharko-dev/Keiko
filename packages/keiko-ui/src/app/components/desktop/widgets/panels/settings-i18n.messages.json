@@ -1816,12 +1816,12 @@
     "de": "Zuletzt verwendetes Chat-Modell"
   },
   "settings.models.roleEmbedding": {
-    "en": "Embedding model",
-    "de": "Embedding-Modell"
+    "en": "Search model",
+    "de": "Suchmodell"
   },
   "settings.models.roleEmbeddingHint": {
-    "en": "Builds the search index for every Knowledge Pod.",
-    "de": "Erstellt den Suchindex für jeden Knowledge Pod."
+    "en": "Processes documents for search in every Knowledge Pod.",
+    "de": "Liest Dokumente für die Suche in allen Knowledge Pods ein."
   },
   "settings.models.roleReranker": {
     "en": "Reranker",

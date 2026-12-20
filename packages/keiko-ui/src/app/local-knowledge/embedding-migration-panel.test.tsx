@@ -78,7 +78,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(await screen.findByText(/changed from old-embed to qwen3-embedding-8b/)).toBeVisible();
 
     const user = await openDialog();
-    const dialog = screen.getByRole("dialog", { name: "Change the embedding model?" });
+    const dialog = screen.getByRole("dialog", { name: "Change the search model?" });
     expect(within(dialog).getByText("Knowledge Pods affected: 2. Documents: 5.")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
@@ -93,14 +93,14 @@ describe("EmbeddingMigrationPanel", () => {
     render(<EmbeddingMigrationPanel onPodsChanged={onPodsChanged} />);
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    const start = screen.getByRole("button", { name: "Start re-indexing" });
+    const start = screen.getByRole("button", { name: "Start processing" });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription(
       "Choose an option for every pod to continue. Still open: 2.",
     );
 
     const all = screen.getByRole("group", { name: "For all pods" });
-    await user.click(within(all).getByRole("radio", { name: "Re-index now" }));
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
     await user.click(start);
 
     await waitFor(() =>
@@ -133,7 +133,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(start).toHaveAccessibleDescription("Confirm the deletion to continue.");
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Delete these pods and everything indexed in them permanently",
+        name: "Permanently delete these pods and the data Keiko prepared for searching",
       }),
     );
     await user.click(start);
@@ -151,7 +151,7 @@ describe("EmbeddingMigrationPanel", () => {
   it("asks for confirmation again, with no choice kept, when the model changes while the dialog is open", async () => {
     fetchMock.mockResolvedValue(NEEDED);
     startMock.mockRejectedValue(
-      new Error("The embedding model changed since you chose. Review the change again."),
+      new Error("The search model changed since you chose. Review the change again."),
     );
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     const user = await openDialog();
@@ -160,31 +160,29 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(within(all).getByRole("radio", { name: "Delete" }));
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Delete these pods and everything indexed in them permanently",
+        name: "Permanently delete these pods and the data Keiko prepared for searching",
       }),
     );
     fetchMock.mockResolvedValue({ ...NEEDED, target: { modelId: "other-embed" } });
     await user.click(screen.getByRole("button", { name: "Start and delete pods (2)" }));
 
-    expect(
-      await screen.findByRole("dialog", { name: "Change the embedding model?" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Change the search model?" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.queryByRole("checkbox", { name: /Delete these pods/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Start re-indexing" })).toBeDisabled();
+    expect(screen.queryByRole("checkbox", { name: /delete these pods/iu })).toBeNull();
+    expect(screen.getByRole("button", { name: "Start processing" })).toBeDisabled();
     expect(startMock).toHaveBeenCalledTimes(1);
     expect(startMock).toHaveBeenCalledWith(TARGET, expect.any(Array));
   });
 
   it("shows the server's refusal inside the dialog", async () => {
     fetchMock.mockResolvedValue(NEEDED);
-    startMock.mockRejectedValue(new Error("An embedding-model change is already running."));
+    startMock.mockRejectedValue(new Error("A search model change is already running."));
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const all = screen.getByRole("group", { name: "For all pods" });
     await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
-    await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("already running");
   });
@@ -194,10 +192,10 @@ describe("EmbeddingMigrationPanel", () => {
     cancelMock.mockResolvedValue(NEEDED);
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
 
-    expect(await screen.findByText("Re-indexing: 4 of 9 passages")).toBeVisible();
-    expect(screen.getByText("Left as is: answers again only after a re-index")).toBeVisible();
-    expect(screen.getByText(/pods indexed with old-embed keep answering with it/)).toBeVisible();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Stop re-indexing" }));
+    expect(await screen.findByText("Processing: 4 of 9 passages")).toBeVisible();
+    expect(screen.getByText("Left as is: needs processing before it can answer")).toBeVisible();
+    expect(screen.getByText(/pods processed with old-embed keep answering with it/)).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Stop processing" }));
     await waitFor(() => expect(cancelMock).toHaveBeenCalledTimes(1));
   });
 
@@ -216,7 +214,7 @@ describe("EmbeddingMigrationPanel", () => {
   it("refreshes the pod list when the dialog opens and after a refused start", async () => {
     fetchMock.mockResolvedValue(NEEDED);
     startMock.mockRejectedValue(
-      new Error("Choose re-index, delete or leave for every Knowledge Pod."),
+      new Error("Choose whether to process again, delete or leave each Knowledge Pod as it is."),
     );
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     await screen.findByRole("button", { name: "Choose what happens to each pod" });
@@ -226,7 +224,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const all = screen.getByRole("group", { name: "For all pods" });
     await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
-    await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
 
     await screen.findByRole("alert");
     await waitFor(() => expect(fetchMock.mock.calls).toHaveLength(before + 2));
@@ -242,7 +240,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(within(alpha).getByRole("radio", { name: "Delete" }));
     await user.click(within(beta).getByRole("radio", { name: "Leave as is" }));
     const ack = screen.getByRole("checkbox", {
-      name: "Delete these pods and everything indexed in them permanently",
+      name: "Permanently delete these pods and the data Keiko prepared for searching",
     });
     await user.click(ack);
     expect(screen.getByRole("button", { name: "Start and delete pods (1)" })).toBeEnabled();
@@ -257,7 +255,7 @@ describe("EmbeddingMigrationPanel", () => {
     ).toBeVisible();
     expect(
       screen.getByRole("checkbox", {
-        name: "Delete these pods and everything indexed in them permanently",
+        name: "Permanently delete these pods and the data Keiko prepared for searching",
       }),
     ).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Start and delete pods (1)" })).toBeDisabled();
@@ -273,8 +271,8 @@ describe("EmbeddingMigrationPanel", () => {
       screen.getByRole("heading", { name: "What should happen to each Knowledge Pod?" }),
     ).toHaveFocus();
     const all = screen.getByRole("group", { name: "For all pods" });
-    await user.click(within(all).getByRole("radio", { name: "Re-index now" }));
-    await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
 
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await user.keyboard("{Escape}");
@@ -290,7 +288,7 @@ describe("EmbeddingMigrationPanel", () => {
       ],
     });
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
-    expect(await screen.findByText("Failed: not every passage could be re-indexed")).toBeVisible();
+    expect(await screen.findByText("Failed: some passages could not be processed")).toBeVisible();
   });
 
   it("offers a retry after a pod failed, keeping every earlier choice", async () => {
@@ -304,13 +302,15 @@ describe("EmbeddingMigrationPanel", () => {
     startMock.mockResolvedValue(RUNNING);
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
     expect(await screen.findByText(/failed for 1 of 2 Knowledge Pods/)).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent("Knowledge Pods not re-indexed: 1.");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Knowledge Pods that still need processing: 1.",
+    );
 
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     const alpha = screen.getByRole("group", { name: "Alpha · 3 documents" });
-    expect(within(alpha).getByRole("radio", { name: "Re-index now" })).toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
+    expect(within(alpha).getByRole("radio", { name: "Process again" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
 
     await waitFor(() =>
       expect(startMock).toHaveBeenCalledWith(TARGET, [
@@ -329,20 +329,20 @@ describe("EmbeddingMigrationPanel", () => {
     });
     startMock.mockResolvedValue({ ...RUNNING, needed: false });
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
-    expect(await screen.findByText(/do not answer until they are re-indexed/)).toHaveTextContent(
+    expect(await screen.findByText(/can answer again once they are processed/)).toHaveTextContent(
       "Beta",
     );
 
     const user = userEvent.setup();
-    expect(screen.getByText(/indexed with another embedding model/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Re-index these pods" }));
+    expect(screen.getByText(/used a different search model/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Process these pods again" }));
     expect(screen.queryByRole("group", { name: "Alpha · 3 documents" })).toBeNull();
     const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
     expect(within(beta).queryByRole("radio", { name: "Leave as is" })).toBeNull();
     // Re-index is preselected, delete is not: Start needs no further choice.
-    expect(within(beta).getByRole("radio", { name: "Re-index now" })).toBeChecked();
+    expect(within(beta).getByRole("radio", { name: "Process again" })).toBeChecked();
     expect(within(beta).getByRole("radio", { name: "Delete" })).not.toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
 
     await waitFor(() =>
       expect(startMock).toHaveBeenCalledWith(TARGET, [
@@ -368,7 +368,7 @@ describe("EmbeddingMigrationPanel", () => {
     const current = await screen.findByText(`Already on ${TARGET}: keeps answering`);
     expect(current).toBeVisible();
     expect(current.closest("li")).toHaveAttribute("data-tone", "neutral");
-    expect(screen.queryByText("Left as is: answers again only after a re-index")).toBeNull();
+    expect(screen.queryByText("Left as is: needs processing before it can answer")).toBeNull();
   });
 
   it("offers a retry when re-indexing a pod left behind failed", async () => {
@@ -391,20 +391,20 @@ describe("EmbeddingMigrationPanel", () => {
     expect(await screen.findByText(/failed for 1 of these Knowledge Pods/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
     const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
-    expect(within(beta).getByRole("radio", { name: "Re-index now" })).toBeChecked();
+    expect(within(beta).getByRole("radio", { name: "Process again" })).toBeChecked();
   });
 
   it("says in words when stopping failed and gives the button back", async () => {
     fetchMock.mockResolvedValue(RUNNING);
     cancelMock.mockRejectedValue(new Error("offline"));
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
-    const stop = await screen.findByRole("button", { name: "Stop re-indexing" });
+    const stop = await screen.findByRole("button", { name: "Stop processing" });
     expect(screen.getByText(/Pods you chose to delete are already deleted/)).toBeVisible();
 
     await userEvent.setup().click(stop);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be stopped");
-    expect(screen.getByRole("button", { name: "Stop re-indexing" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop processing" })).toBeEnabled();
   });
 
   it("never lets a status read that began before a start overwrite the started run", async () => {
@@ -422,14 +422,14 @@ describe("EmbeddingMigrationPanel", () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const all = screen.getByRole("group", { name: "For all pods" });
-    await user.click(within(all).getByRole("radio", { name: "Re-index now" }));
-    await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
-    expect(await screen.findByRole("button", { name: "Stop re-indexing" })).toBeVisible();
+    await user.click(within(all).getByRole("radio", { name: "Process again" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
+    expect(await screen.findByRole("button", { name: "Stop processing" })).toBeVisible();
 
     answerFirstRead(NEEDED);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("button", { name: "Stop re-indexing" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Stop processing" })).toBeVisible();
   });
 
   it("says plainly when the old model is gone and the pods cannot answer", async () => {

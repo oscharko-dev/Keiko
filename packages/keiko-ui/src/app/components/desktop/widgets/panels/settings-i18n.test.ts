@@ -9,6 +9,15 @@ import settingsMessages from "./settings-i18n.messages.json";
 import { useSettingsTranslate } from "./settings-i18n";
 
 describe("settings tab translations", () => {
+  it("uses the Knowledge Pods search model label and processing terms", () => {
+    expect(settingsMessages["settings.models.roleEmbedding"]).toEqual({
+      en: "Search model",
+      de: "Suchmodell",
+    });
+    expect(settingsMessages["settings.models.roleEmbeddingHint"].en).toMatch(/process/iu);
+    expect(settingsMessages["settings.models.roleEmbeddingHint"].de).toMatch(/liest.*ein/iu);
+  });
+
   it("contains exact English and German labels for the Debugging tab", () => {
     expect(settingsMessages["settings.tabs.debugging"]).toEqual({
       en: "Debugging",
