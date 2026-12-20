@@ -1,4 +1,5 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
+import { pairedBrowserStorageState } from "./support/paired-browser-config.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import {
@@ -1842,6 +1843,20 @@ test("processes a previously indexed document Pod again through the migration pa
   }
 });
 
+async function changePodNoticeLanguage(page: Page, to: "en" | "de"): Promise<void> {
+  const german = to === "de";
+  const from = german ? "Settings" : "Einstellungen";
+  const language = german ? "Interface language" : "Sprache der Oberfläche";
+  await page.getByRole("button", { name: from, exact: true }).click();
+  await page.getByRole("button", { name: german ? "General" : "Allgemein", exact: true }).click();
+  await page.getByRole("combobox", { name: language }).click();
+  await page.getByRole("option", { name: german ? "Deutsch" : "English", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", to);
+  await page
+    .getByRole("button", { name: german ? "Einstellungen" : "Settings", exact: true })
+    .click();
+}
+
 async function capturePodMismatchNotice(page: Page, chat: Locator): Promise<void> {
   const before = await page.evaluate(() => document.documentElement.dataset.theme);
   for (const theme of ["light", "dark"] as const) {
@@ -1856,6 +1871,18 @@ async function capturePodMismatchNotice(page: Page, chat: Locator): Promise<void
       animations: "disabled",
     });
   }
+  await changePodNoticeLanguage(page, "de");
+  const translated = page.getByRole("region", { name: /^Chat(?: —|$)/u }).filter({
+    has: page.getByRole("button", { name: "Knowledge Pods öffnen", exact: true }),
+  });
+  await expect(
+    translated.getByText(/muss mit dem aktuellen Suchmodell neu eingelesen werden/u),
+  ).toBeVisible();
+  await translated.screenshot({
+    path: evidenceScreenshotPath("docs/design-system/evidence/4821/chat-pod-refusal-dark-de.png"),
+    animations: "disabled",
+  });
+  await changePodNoticeLanguage(page, "en");
   await page.emulateMedia({ colorScheme: null });
   await page.evaluate((theme) => {
     if (theme === undefined) delete document.documentElement.dataset.theme;
@@ -2301,7 +2328,14 @@ async function openRetrievalSettings(
   } else {
     await page.goto("/");
   }
-  await page.getByRole("button", { name: locale === "de" ? "Einstellungen" : "Settings" }).click();
+  const settings = page.getByRole("button", {
+    name: locale === "de" ? "Einstellungen" : "Settings",
+    exact: true,
+  });
+  // Another tab can already have persisted this singleton. The rail button toggles it.
+  await expect(settings).toBeVisible();
+  if ((await settings.getAttribute("aria-pressed")) !== "true") await settings.click();
+  await expect(settings).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
 }
@@ -2427,12 +2461,20 @@ async function confirmSearchModel(
 }
 
 async function captureGermanConfirmation(page: Page, request: APIRequestContext): Promise<void> {
-  const german = await page.context().newPage();
+  // Use the ordinary paired fixture with independent workspace storage. A second tab in the
+  // same context can restore the foreground Pods window over the Settings dialog.
+  const browser = page.context().browser();
+  if (browser === null) throw new Error("Missing browser for the second language");
+  const german = await browser.newPage({
+    baseURL: new URL(page.url()).origin,
+    storageState: pairedBrowserStorageState(),
+  });
   try {
     await resetWorkspaceState(german);
     await openRetrievalSettings(german, "de", "dark", "home");
     await german.getByRole("combobox", { name: "Suchmodell" }).selectOption(ORIGINAL);
     const dialog = german.getByRole("dialog", { name: "Suchmodell wechseln?" });
+    await dialog.getByRole("button", { name: "Abbrechen" }).click({ trial: true });
     await captureDialog(dialog, "search-model-confirmation-dark-de");
     await dialog.getByRole("button", { name: "Abbrechen" }).click();
     await expect(dialog).toBeHidden();
