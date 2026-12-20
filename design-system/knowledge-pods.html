@@ -2138,8 +2138,10 @@
                 <tr>
                   <td>Needs your approval / Freigabe nötig</td>
                   <td>warn · <code>shieldCheck</code></td>
-                  <td>Review</td>
-                  <td>A Jira write waits for the person's approval (today's approvals panel).</td>
+                  <td>Review in Chat</td>
+                  <td>
+                    The chat that requested a Jira write shows its preview and approval controls.
+                  </td>
                 </tr>
                 <tr>
                   <td>Failed / Fehlgeschlagen</td>
@@ -2222,11 +2224,9 @@
           <span class="tag">Voice</span>
           <div>
             German copy addresses the person with <b>du</b>, like Settings › Models, the calm hints
-            and the RAG migration panel. The glossary changes every place that says the same thing
-            in the same change: the pod surfaces, the RAG migration panel
-            (<code>localKnowledge.migration.*</code>, “neu indexieren”) and the embedding role in
-            Settings › Models (“neu indiziert”). The technical words stay only under Technical
-            details.
+            and the RAG migration panel. The pod surfaces, the migration panel and the search model
+            role in Settings › Models all use “Process again” and “Neu einlesen” for the same
+            action. Technical vocabulary belongs under Technical details.
           </div>
         </div>
       </section>
@@ -2740,16 +2740,19 @@
                 </tr>
                 <tr>
                   <td class="old">
-                    Jira sync: scope (project keys, JQL, limits), start and cancel sync, progress,
-                    change summary
+                    Jira Cloud scope and sync: project keys, JQL, limits, start and cancel sync,
+                    progress and change summary
                   </td>
-                  <td>Jira pod page › Scope and sync, same controls; progress in the row meta</td>
+                  <td>
+                    The Atlassian Connectors page holds scope and sync for Jira Cloud. Data Center
+                    Jira Pods read live from Jira.
+                  </td>
                 </tr>
                 <tr>
                   <td class="old">Jira write approvals: approve, reject, risk, reason, preview</td>
                   <td>
-                    Row state “Needs your approval” with action Review → Jira pod page › Approvals,
-                    same content and controls
+                    Chat shows the preview, risk and approval or rejection controls for a write from
+                    that conversation.
                   </td>
                 </tr>
                 <tr>

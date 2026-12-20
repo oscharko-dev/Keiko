@@ -559,6 +559,7 @@ function MaintenanceActionsGroup(props: MaintenanceActionsGroupProps): ReactNode
           key={button.kind}
           type="button"
           variant="ghost"
+          className={podRowStyles.cmpMaintenanceAction}
           data-recommended={recommendedFor(button.kind, props) ? "true" : "false"}
           aria-label={t(button.aria, { name: capsuleDisplayName })}
           title={t(button.help)}

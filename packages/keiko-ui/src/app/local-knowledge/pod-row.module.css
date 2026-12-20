@@ -403,6 +403,12 @@
   justify-items: stretch;
 }
 
+.cmpMaintenanceAction[data-recommended="true"] {
+  border-color: color-mix(in oklch, var(--feedback-warning) 48%, var(--border-subtle));
+  background: color-mix(in oklch, var(--feedback-warning) 9%, var(--button-secondary-surface));
+  color: var(--text-primary);
+}
+
 /* Delete in the header: quiet at rest, red only on hover and keyboard focus. */
 .cmpQuietDestructive {
   gap: 6px;

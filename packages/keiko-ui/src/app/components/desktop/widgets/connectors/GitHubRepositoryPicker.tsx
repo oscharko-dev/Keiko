@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   isGitHubConnectorRepositorySlug,
@@ -225,14 +227,14 @@ function NameField({
           onAdd();
         }}
       />
-      <button
+      <Button
         type="button"
-        className="lk-btn lk-btn-ghost"
+        variant="ghost"
         disabled={blocked || name.trim() === ""}
         onClick={onAdd}
       >
         {t("githubPods.repositoryByNameAdd")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -294,14 +296,14 @@ function MoreRepositories({
   const t = useOptionalWidgetTranslate();
   if (catalog.error === undefined && catalog.page.nextPage === undefined) return null;
   return (
-    <button
+    <Button
       type="button"
-      className="lk-btn lk-btn-ghost"
+      variant="ghost"
       disabled={disabled || catalog.loading}
       onClick={catalog.error === undefined ? catalog.next : catalog.retry}
     >
       {t(catalog.error === undefined ? "githubPods.loadMore" : "githubPods.retry")}
-    </button>
+    </Button>
   );
 }
 
