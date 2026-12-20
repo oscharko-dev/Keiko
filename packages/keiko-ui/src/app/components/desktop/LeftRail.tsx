@@ -11,6 +11,10 @@ import styles from "./LeftRail.module.css";
 import { Icons, type IconName } from "./Icons";
 import type { Theme } from "./hooks/useTheme";
 import { isWindowTypeOffered } from "./windows/interfaceOffer";
+import {
+  useKnowledgePodsProcessing,
+  type KnowledgePodsProcessing,
+} from "./useKnowledgePodsProcessing";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const NewChatIcon = Icons.newChat;
@@ -64,22 +68,49 @@ function railLabel(id: RailToolId, t: ReturnType<typeof useTranslate>): string {
   return id === "governedGit" ? "Git" : t(`rail.${id}`);
 }
 
+// The ring's circumference for r = 4.6 in a 12 x 12 box.
+const RING_LENGTH = 2 * Math.PI * 4.6;
+// Without a document total the ring still shows that something runs, as a short arc.
+const RING_UNKNOWN_SHARE = 0.25;
+
+/** A small accent ring on the Knowledge Pods tile while a pod is processed; no motion. */
+function ProcessingRing({ share }: { readonly share: number | undefined }): ReactNode {
+  const shown = Math.max(0.08, share ?? RING_UNKNOWN_SHARE);
+  return (
+    <svg className={styles.cmpRing} viewBox="0 0 12 12" aria-hidden="true" data-testid="rail-ring">
+      <circle cx="6" cy="6" r="4.6" className={styles.cmpRingTrack} />
+      <circle
+        cx="6"
+        cy="6"
+        r="4.6"
+        className={styles.cmpRingArc}
+        strokeDasharray={RING_LENGTH}
+        strokeDashoffset={RING_LENGTH * (1 - shown)}
+      />
+    </svg>
+  );
+}
+
 function RailButton({
   tool,
   label,
   active,
   onClick,
+  ring,
 }: {
   readonly tool: RailTool;
   readonly label: string;
   readonly active: boolean;
   readonly onClick: () => void;
+  /** Only for the Knowledge Pods tile while a pod is processed. */
+  readonly ring?: KnowledgePodsProcessing | undefined;
 }): ReactNode {
   const Icon = Icons[tool.icon];
+  const processing = ring?.processing === true;
   return (
     <button
       type="button"
-      className="rail-btn"
+      className={processing ? `rail-btn ${styles.cmpRingHost}` : "rail-btn"}
       data-active={active ? "true" : "false"}
       data-side="left"
       aria-label={label}
@@ -88,7 +119,41 @@ function RailButton({
       onClick={onClick}
     >
       <Icon size={19} />
+      {processing ? <ProcessingRing share={ring.share} /> : null}
     </button>
+  );
+}
+
+function SecondaryTools({
+  memoryAllowed,
+  openTools,
+  onTool,
+}: {
+  readonly memoryAllowed: boolean;
+  readonly openTools: ReadonlySet<string>;
+  readonly onTool: (id: string) => void;
+}): ReactNode {
+  const t = useTranslate();
+  const ring = useKnowledgePodsProcessing();
+  return (
+    <div className="rail-group">
+      {offeredSecondary(memoryAllowed).map((tool) => {
+        const knowledge = tool.id === "localKnowledge";
+        const label = railLabel(tool.id, t);
+        return (
+          <RailButton
+            key={tool.id}
+            tool={tool}
+            label={
+              knowledge && ring.processing ? t("rail.localKnowledge.processing", { label }) : label
+            }
+            active={openTools.has(tool.id)}
+            onClick={() => onTool(tool.id)}
+            ring={knowledge ? ring : undefined}
+          />
+        );
+      })}
+    </div>
   );
 }
 
@@ -264,17 +329,7 @@ function LeftRailImpl({
         ))}
       </div>
       <span className="spacer" />
-      <div className="rail-group">
-        {offeredSecondary(memoryAllowed).map((tool) => (
-          <RailButton
-            key={tool.id}
-            tool={tool}
-            label={railLabel(tool.id, t)}
-            active={openTools.has(tool.id)}
-            onClick={() => onTool(tool.id)}
-          />
-        ))}
-      </div>
+      <SecondaryTools memoryAllowed={memoryAllowed} openTools={openTools} onTool={onTool} />
       <div className="rail-div" />
       {/* SH-01: aria-pressed reflects current state (true = light theme is active);
           the action label describes the next state — "Dark mode" when light, "Light

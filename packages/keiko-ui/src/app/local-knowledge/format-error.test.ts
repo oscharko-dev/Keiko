@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api";
-import { formatError } from "./format-error";
+import { formatError, isRunPausedByPerson } from "./format-error";
 
 describe("local-knowledge formatError", () => {
   it("renders API messages before their diagnostic code", () => {
@@ -18,5 +18,16 @@ describe("local-knowledge formatError", () => {
   it("keeps generic errors human-readable and masks unknown thrown values", () => {
     expect(formatError(new Error("Index is rebuilding"))).toBe("Index is rebuilding");
     expect(formatError(500)).toBe("An unexpected error occurred.");
+  });
+});
+
+describe("isRunPausedByPerson", () => {
+  it("reads only the server's paused-run code as the person's own pause", () => {
+    expect(
+      isRunPausedByPerson(new ApiError("indexing-cancelled", "Indexing job was cancelled.", 409)),
+    ).toBe(true);
+    expect(isRunPausedByPerson(new ApiError("indexing-already-running", "busy", 409))).toBe(false);
+    expect(isRunPausedByPerson(new Error("indexing-cancelled"))).toBe(false);
+    expect(isRunPausedByPerson(undefined)).toBe(false);
   });
 });

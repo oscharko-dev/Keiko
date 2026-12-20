@@ -1,7 +1,537 @@
-/* Knowledge Pod row and message styles (design-system/knowledge-pods.html). */
+/* One row shape for every kind of Knowledge Pod (design-system/knowledge-pods.html#overview):
+   mark, name with one meta line, state as glyph and word, one next step, delete, more. Calm at
+   rest: no colour blocks, the state colour sits on its glyph only. */
+
+.cmpPodRow {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(9.5rem, auto) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* Narrow windows keep the name readable: state and actions move below it. */
+@container (max-width: 560px) {
+  .cmpPodRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cmpPodRow > .cmpPodActions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+
+.cmpPodList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  container-type: inline-size;
+}
+
+.cmpPodList > li {
+  display: block;
+}
+
+.cmpGroup {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cmpName {
+  display: block;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpMeta {
+  display: block;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--surface-inset);
+  color: var(--text-accent);
+}
+
+.cmpState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.cmpState svg {
+  flex: none;
+}
+
+.cmpState[data-tone="ok"] svg {
+  color: var(--feedback-success);
+}
+
+.cmpState[data-tone="run"] svg {
+  color: var(--text-accent);
+}
+
+.cmpState[data-tone="warn"] svg {
+  color: var(--feedback-warning);
+}
+
+.cmpState[data-tone="danger"] svg {
+  color: var(--feedback-danger);
+}
+
+.cmpState[data-tone="hint"] {
+  color: var(--text-secondary);
+}
+
+.cmpState[data-tone="hint"] svg {
+  color: var(--text-tertiary);
+}
+
+.cmpPodActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The next step is the secondary button (components.html c-btn): it keeps one width, so the
+   column of actions lines up from row to row. */
+.cmpNext {
+  min-inline-size: 10.5rem;
+  border: 1px solid var(--button-secondary-border);
+  background: var(--button-secondary-surface);
+  color: var(--button-secondary-text);
+  white-space: nowrap;
+}
+
+.cmpNext:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--button-secondary-surface-hover);
+}
+
+/* Delete is an icon button (c-iconbtn--destructive): no frame at rest, neutral colour, red only
+   on hover and keyboard focus, where the person is about to act. */
+.cmpTrash {
+  padding: 0;
+  width: 30px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.cmpTrash:hover:not(:disabled),
+.cmpTrash:focus-visible {
+  background: color-mix(in oklch, var(--feedback-danger) 12%, transparent);
+  color: var(--feedback-danger);
+}
+
+/* Collection details, opened from the row's menu. */
+.cmpDetails {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-primary);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* Create pod: one primary button with a menu of kinds. */
+.cmpCreateTrigger {
+  gap: 6px;
+}
+
+.cmpHeadText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The overview header spans the list's width: the text takes the room, Create pod sits at the
+   list's right edge, also when the header wraps on a narrow window. */
+.cmpOverviewHeadText {
+  flex: 1 1 18rem;
+}
+
+.cmpOverviewActions {
+  margin-inline-start: auto;
+}
+
+.cmpSubtitle {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.cmpMenuMark {
+  color: var(--text-accent);
+}
+
+.cmpMenuMarkNeutral {
+  color: var(--text-primary);
+}
+
+/* Delete dialog: neutral consequence lines; only the confirm button is red. */
+.cmpConsequences {
+  display: grid;
+  gap: 9px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpConsequences li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+  color: var(--text-primary);
+}
+
+.cmpConsequences li svg {
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.cmpConsequences li[data-kept="true"] svg {
+  color: var(--feedback-success);
+}
+
+/* The title's trash mark: with the confirm button the only red, because deleting cannot be undone. */
+.cmpDeleteTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cmpDeleteMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--feedback-danger) 14%, transparent);
+  color: var(--feedback-danger);
+}
+
+.cmpUndo {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* The GitHub mark follows the text colour (black on light, white on dark), never the accent. */
+.cmpMarkNeutral {
+  color: var(--text-primary);
+}
+
+.cmpRowStack {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Overview: one framed list, kinds separated by group headers (knowledge-pods.html#overview).
+   Rows inside the frame are separated by a hairline, not drawn as cards.
+   --------------------------------------------------------------------------- */
+
+/* No overflow clip: a row's ⋯ menu opens over the rows below and past the frame's edge. The first
+   group band takes the frame's top corners instead of a clip. */
+.cmpFrame {
+  --cmp-frame-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--cmp-frame-radius, 10px);
+  background: var(--surface-primary);
+}
+
+/* A group header sits on the raised card surface, a step above the rows (knowledge-pods.html). */
+.cmpFrame .cmpGroup {
+  margin: 0;
+  padding: 9px 14px 7px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-secondary);
+}
+
+.cmpFrame .cmpGroup:first-child {
+  border-top: 0;
+}
+
+/* A section that renders nothing (Jira without pods) may stand first: the band after it is first. */
+.cmpFrame > :empty:first-child + * .cmpGroup:first-child,
+.cmpFrame > :empty:first-child + .cmpGroup,
+.cmpFrame > :first-child .cmpGroup:first-child,
+.cmpFrame > .cmpGroup:first-child {
+  border-radius: calc(var(--cmp-frame-radius, 10px) - 1px) calc(var(--cmp-frame-radius, 10px) - 1px)
+    0 0;
+}
+
+/* The dialogs' one-line name field: the shell's field look (globals.css .mc-dialog-textarea). */
+.cmpDialogInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-height, 36px);
+  padding: 8px 10px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-surface);
+  color: var(--input-text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.cmpDialogInput[aria-invalid="true"] {
+  border-color: var(--input-border-error);
+}
+
+.cmpDialogInput:disabled {
+  opacity: 0.6;
+}
+
+.cmpDialogInput:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.cmpFrame .cmpPodList {
+  gap: 0;
+  margin: 0;
+}
+
+.cmpFrame .cmpPodList > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cmpFrame .cmpPodList > li > article {
+  /* The same row height as a Jira or GitHub Pod row in the same list (connectors.module.css). */
+  min-height: calc(var(--control-height) + var(--space-4) * 2 + var(--space-2));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 10px 14px;
+}
+
+/* ---------------------------------------------------------------------------
+   Pod page (knowledge-pods.html#pod)
+   --------------------------------------------------------------------------- */
+
+.cmpPodHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.cmpPodHead > .cmpHeadText {
+  flex: 1;
+  min-width: 12rem;
+  gap: 4px;
+}
+
+.cmpPodSection {
+  display: grid;
+  gap: 10px;
+}
+
+/* A pod with documents: heading and description left, Add documents right, the list below. */
+.cmpDocsSection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 16px;
+}
+
+.cmpDocsSection > * {
+  grid-column: 1 / -1;
+}
+
+.cmpDocsSection > .cmpDocsHead {
+  grid-column: 1;
+}
+
+.cmpDocsSection > .cmpDocsAdd {
+  display: grid;
+  grid-column: 2;
+  justify-items: end;
+  gap: 8px;
+}
+
+/* Open options, path entry, a note, a question or a hint take the full width under the heading,
+   so the description beside the button never shrinks to a narrow column. A card that needs the
+   room says so with data-docs-wide. */
+.cmpDocsSection
+  > .cmpDocsAdd:has(
+    details[open],
+    input:not([type="hidden"]),
+    [aria-expanded="true"],
+    [role="status"],
+    [role="alert"],
+    [data-docs-wide]
+  ) {
+  grid-column: 1 / -1;
+  justify-items: stretch;
+}
+
+.cmpDocsAdd .cmpAddRow {
+  justify-items: end;
+}
+
+/* Under the button, what went wrong uses the same full width as the path entry. */
+.cmpDocsAdd .cmpAddRow > [role="alert"] {
+  justify-self: stretch;
+}
+
+.cmpDocsAdd .cmpAddOptions {
+  justify-items: end;
+}
+
+.cmpDocsAdd .cmpAddOptions:has(details[open], input) {
+  justify-items: stretch;
+}
+
+/* Delete in the header: quiet at rest, red only on hover and keyboard focus. */
+.cmpQuietDestructive {
+  gap: 6px;
+}
+
+.cmpQuietDestructive:hover:not(:disabled),
+.cmpQuietDestructive:focus-visible {
+  color: var(--feedback-danger);
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
+}
+
+.cmpAddButton {
+  gap: 6px;
+}
+
+/* The pod's name with its quiet pencil; while renaming, the form takes the name's line. */
+.cmpTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.cmpTitleRow > form {
+  flex: 1 0 100%;
+}
+
+/* A quiet icon-only button (the pencil, a row's more): no frame at rest, a soft tile on hover. */
+.cmpIconButton {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.cmpIconButton:hover,
+.cmpIconButton:focus-visible {
+  background: var(--surface-inset);
+  color: var(--text-primary);
+}
+
+/* The pod page header's one action row: the next step, Delete, more; same height, centred. */
+.cmpHeaderActions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.cmpAddRow {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+/* The empty pod: the hint is the page, with one Add documents button. */
+.cmpEmptyCard {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 18px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-primary);
+  text-align: center;
+}
+
+.cmpEmptyCard > details {
+  justify-self: stretch;
+  text-align: start;
+}
+
+/* Path entry (where no system dialog exists) above the closed More options. */
+.cmpAddOptions {
+  display: grid;
+  gap: 8px;
+  justify-self: stretch;
+  text-align: start;
+}
+
+.cmpEmptyIcon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+}
+
+.cmpEmptyTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cmpEmptyText {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cmpHelp {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
 
 /* The design system's inline message (design-system/components.css .c-msg): neutral for a calm
-   hint, amber for attention. The level sits on the icon tile and a tinted border only. */
+   hint, amber for attention. The level sits on the icon tile only. */
 .cmpMsg {
   --sev: var(--text-tertiary);
   display: flex;
@@ -13,10 +543,10 @@
   background: var(--surface-primary);
 }
 
+/* Amber names attention on the icon only; the card stays neutral, as .c-msg--warn does. A tinted
+   card is the danger level's alone (design-system/messages.html#mapping). */
 .cmpMsg[data-tone="warn"] {
   --sev: var(--feedback-warning);
-  border-color: color-mix(in oklch, var(--sev, var(--text-tertiary)) 40%, var(--border-default));
-  background: color-mix(in oklch, var(--sev, var(--text-tertiary)) 8%, var(--surface-primary));
 }
 
 .cmpMsgIcon {
@@ -54,4 +584,175 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
+}
+
+/* The run of a pod being processed (design-system/knowledge-pods.html#mock-long): one accent bar
+   for the documents, a calm card for the large document being read, its three steps, the time.
+   No spinner and no pulsing; the bars only grow. */
+.cmpRun {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.cmpBar {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--surface-inset);
+}
+
+.cmpBar > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--text-accent);
+}
+
+.cmpRowBar {
+  max-width: 220px;
+  margin-top: 6px;
+}
+
+.cmpRunCard {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control, 8px);
+  background: var(--surface-primary);
+}
+
+.cmpRunDoc,
+.cmpSteps > li,
+.cmpDocList > li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.cmpRunDoc .cmpName {
+  font-weight: 500;
+}
+
+.cmpSteps,
+.cmpDocList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpSteps > li[data-status="now"],
+.cmpDocList > li[data-status="now"] {
+  color: var(--text-primary);
+}
+
+.cmpSteps > li[data-status="done"] svg,
+.cmpSteps > li[data-status="now"] svg,
+.cmpDocList > li svg {
+  color: var(--text-accent);
+}
+
+.cmpStepBar {
+  grid-column: 2 / -1;
+}
+
+.cmpNum,
+.cmpTime {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpTime {
+  color: var(--text-secondary);
+}
+
+.cmpDot {
+  width: 7px;
+  height: 7px;
+  margin-left: 3px;
+  border: 1.5px solid var(--text-tertiary);
+  border-radius: 99px;
+}
+
+/* The overview row's identity opens the pod on a click that did not drag, and on Enter or Space.
+   The name underlines on hover, so the click target is visible without colour. */
+.cmpOpenHandle {
+  cursor: pointer;
+}
+
+.cmpOpenHandle:hover .cmpName {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The pod's documents (knowledge-pods.html#pod): one framed list of rows, like the overview's
+   rows. Each row: the kind as an icon, the name, where it lives with its count, the state in
+   words, ⋯. The full path is the location's tooltip only. */
+.cmpSourceList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-primary);
+}
+
+.cmpSourceRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px 10px 14px;
+}
+
+.cmpSourceRow + .cmpSourceRow {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cmpSourceIcon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+}
+
+.cmpSourceText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cmpSourceLocation {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Choose folder again opens under its row, full width. */
+.cmpSourceRebind {
+  grid-column: 2 / -1;
+}
+
+/* Narrow windows keep the name readable: the state moves under it. */
+@container (max-width: 520px) {
+  .cmpSourceRow {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .cmpSourceRow > [data-testid="pod-source-state"] {
+    grid-column: 2;
+    grid-row: 2;
+  }
 }

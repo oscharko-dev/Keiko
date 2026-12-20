@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type { CapsuleListEntry } from "./connector-graph-types";
+import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
+import { capsuleRowState, capsuleSetRowLevel } from "./pod-row-state";
+
+function run(
+  overrides: Partial<LocalKnowledgeCapsuleRunSummary> = {},
+): LocalKnowledgeCapsuleRunSummary {
+  return {
+    status: "running",
+    startedAt: 1,
+    totalDocuments: 5,
+    processedDocuments: 2,
+    failedDocuments: 0,
+    skippedDocuments: 0,
+    resumableDocuments: 0,
+    ...overrides,
+  };
+}
+
+function capsule(overrides: Partial<CapsuleListEntry> = {}): CapsuleListEntry {
+  return {
+    id: "cap-1" as KnowledgeCapsuleId,
+    displayName: "Pod",
+    lifecycleState: "ready",
+    sourceCount: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+describe("capsuleRowState", () => {
+  it.each([
+    [{ lifecycleState: "indexing" }, "processing", "run", "pause"],
+    [{ lifecycleState: "ready" }, "ready", "ok", "use-in-chat"],
+    [{ lifecycleState: "draft" }, "needs-processing", "warn", "process-now"],
+    [{ lifecycleState: "stale" }, "needs-processing", "warn", "process-now"],
+    [{ lifecycleState: "error" }, "failed", "danger", "retry"],
+    [{ lifecycleState: "deleting" }, "deleting", "hint", undefined],
+    [{ lifecycleState: "draft", sourceCount: 0 }, "empty", "hint", "add-documents"],
+  ] as const)("maps %o to %s (%s) with next step %s", (overrides, kind, tone, next) => {
+    const state = capsuleRowState(capsule(overrides));
+    expect(state).toMatchObject({ kind, tone, next });
+  });
+
+  it.each(["embedding-mismatch", "reindex-recommended"] as const)(
+    "asks a ready pod to be processed again after %s",
+    (code) => {
+      const state = capsuleRowState(
+        capsule({
+          knowledgePod: {
+            readiness: "degraded",
+            reindexRecommended: true,
+            queryEmbeddingAllowed: false,
+            guidance: { code, scope: "pod", tone: "warning" },
+          },
+        }),
+      );
+      expect(state).toMatchObject({ kind: "needs-processing", tone: "warn", next: "process-now" });
+    },
+  );
+
+  it("keeps red for a real failure only", () => {
+    const tones = (["draft", "indexing", "ready", "stale", "deleting", "error"] as const).map(
+      (lifecycleState) => [lifecycleState, capsuleRowState(capsule({ lifecycleState })).tone],
+    );
+    expect(tones.filter(([, tone]) => tone === "danger")).toEqual([["error", "danger"]]);
+  });
+});
+
+describe("capsuleRowState — long runs (knowledge-pods.html#mock-long-states)", () => {
+  it("reads a run Keiko stopped by being closed as Interrupted, amber, with Continue", () => {
+    const state = capsuleRowState(
+      capsule({ lifecycleState: "indexing", latestRun: run({ resumeJobId: "job-1" }) }),
+    );
+    expect(state).toMatchObject({ kind: "interrupted", tone: "warn", next: "continue" });
+  });
+
+  it("keeps a live run Processing", () => {
+    const state = capsuleRowState(capsule({ lifecycleState: "indexing", latestRun: run() }));
+    expect(state).toMatchObject({ kind: "processing", tone: "run", next: "pause" });
+  });
+
+  it.each(["ready", "stale", "draft", "error"] as const)(
+    "reads a pause a person chose as Paused, neutral, even when the pod is %s",
+    (lifecycleState) => {
+      const state = capsuleRowState(
+        capsule({ lifecycleState, latestRun: run({ status: "cancelled", finishedAt: 2 }) }),
+      );
+      expect(state).toMatchObject({
+        kind: "paused",
+        tone: "hint",
+        glyph: "pause",
+        next: "continue",
+      });
+    },
+  );
+
+  it("reads a finished run with unreadable documents as Partly read, amber, with Show", () => {
+    const state = capsuleRowState(
+      capsule({ latestRun: run({ status: "succeeded", finishedAt: 2, failedDocuments: 1 }) }),
+    );
+    expect(state).toMatchObject({ kind: "partly-read", tone: "warn", next: "show" });
+  });
+
+  it("keeps a failed run red with Try again, and a clean run Ready", () => {
+    expect(
+      capsuleRowState(capsule({ lifecycleState: "error", latestRun: run({ status: "failed" }) })),
+    ).toMatchObject({ kind: "failed", tone: "danger", next: "retry" });
+    expect(
+      capsuleRowState(capsule({ latestRun: run({ status: "succeeded", processedDocuments: 5 }) })),
+    ).toMatchObject({ kind: "ready", tone: "ok" });
+  });
+});
+
+describe("capsuleSetRowLevel", () => {
+  it.each([
+    ["ready", "ok"],
+    ["indexing", "run"],
+    ["error", "danger"],
+    ["stale", "warn"],
+    ["degraded", "warn"],
+    ["unavailable", "warn"],
+    ["draft", "hint"],
+    [undefined, "hint"],
+  ] as const)("maps readiness %s to tone %s", (readiness, tone) => {
+    expect(capsuleSetRowLevel(readiness).tone).toBe(tone);
+  });
+});

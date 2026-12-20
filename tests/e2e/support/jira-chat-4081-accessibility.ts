@@ -80,6 +80,7 @@ async function presentation(
   session: EvidenceSession,
   surface: Locator,
   mode: Presentation,
+  modal = false,
 ): Promise<void> {
   const { page, emulation } = session;
   const scale = mode.zoom ?? 1;
@@ -100,12 +101,9 @@ async function presentation(
     window.dispatchEvent(new CustomEvent("keiko:theme-change", { detail: theme }));
   }, mode.theme);
   await expect(page.locator("html")).toHaveAttribute("data-theme", mode.theme);
-  const frame = surface.locator(
-    "xpath=ancestor-or-self::section[contains(concat(' ', normalize-space(@class), ' '), ' window ')][1]",
-  );
-  if ((await frame.getAttribute("data-max")) !== String(mode.maximize === true))
-    await keyboardActivate(frame.locator(".win-traffic-maximize"));
-  await expect(frame).toHaveAttribute("data-max", String(mode.maximize === true));
+  // A modal dialog is placed against the viewport and makes the windows behind it inert, so only
+  // a surface inside a window has a window to maximize.
+  if (!modal) await windowPresentation(surface, mode);
   await surface.scrollIntoViewIfNeeded();
   await page.evaluate(async () => {
     await new Promise<void>((resolve) =>
@@ -120,6 +118,15 @@ async function presentation(
         .map((animation) => animation.finished),
     );
   });
+}
+
+async function windowPresentation(surface: Locator, mode: Presentation): Promise<void> {
+  const frame = surface.locator(
+    "xpath=ancestor-or-self::section[contains(concat(' ', normalize-space(@class), ' '), ' window ')][1]",
+  );
+  if ((await frame.getAttribute("data-max")) !== String(mode.maximize === true))
+    await keyboardActivate(frame.locator(".win-traffic-maximize"));
+  await expect(frame).toHaveAttribute("data-max", String(mode.maximize === true));
 }
 
 async function measuredPresentation(
@@ -277,6 +284,8 @@ async function screenshotEvidence(
  */
 interface CaptureScope {
   readonly window?: Locator;
+  /** The surface is a modal dialog over the workspace (no window of its own). */
+  readonly modal?: boolean;
   readonly prepare?: () => Promise<void>;
 }
 
@@ -288,7 +297,7 @@ async function capture(
   scope: CaptureScope = {},
 ): Promise<Record<string, unknown>> {
   const { page, locale, captures, info } = session;
-  await presentation(session, scope.window ?? surface, mode);
+  await presentation(session, scope.window ?? surface, mode, scope.modal);
   await scope.prepare?.();
   const violations = await runAxe(page, "html");
   const geometry = await measuredPresentation(page, surface);
@@ -328,10 +337,15 @@ async function captureMatrix(
   scope: CaptureScope = {},
 ): Promise<void> {
   for (const mode of PRESENTATIONS) await capture(session, surface, stage, mode, scope);
-  await presentation(session, scope.window ?? surface, { name: "reset", theme: "dark" });
+  await presentation(
+    session,
+    scope.window ?? surface,
+    { name: "reset", theme: "dark" },
+    scope.modal,
+  );
 }
 
-async function formEvidence(session: EvidenceSession, form: Locator, hub: Locator): Promise<void> {
+async function formEvidence(session: EvidenceSession, form: Locator): Promise<void> {
   const copy = JIRA_BROWSER_COPY[session.locale];
   const label = form.getByLabel(copy.label, { exact: true });
   await label.focus();
@@ -340,14 +354,13 @@ async function formEvidence(session: EvidenceSession, form: Locator, hub: Locato
   await session.page.keyboard.press("Tab");
   await expect(form.getByLabel(copy.token, { exact: true })).toBeFocused();
   await expect(form.getByLabel(copy.token, { exact: true })).toHaveAttribute("type", "password");
-  await hub
-    .getByRole("heading", {
-      name: session.locale === "de" ? "Jira Live-Pods" : "Jira Live Pods",
-      exact: true,
-    })
-    .scrollIntoViewIfNeeded();
-  await capture(session, hub, "hub-create-context", { name: "dark", theme: "dark" });
-  await captureMatrix(session, form, "hub-create-form");
+  // The Jira form opens from the hub's create menu as a dialog over the hub
+  // (design-system/knowledge-pods.html#create), placed against the viewport, not inside a window.
+  const dialog = session.page.getByRole("dialog").filter({ has: form });
+  await expect(dialog).toBeVisible();
+  const scope = { modal: true };
+  await capture(session, dialog, "hub-create-context", { name: "dark", theme: "dark" }, scope);
+  await captureMatrix(session, form, "hub-create-form", scope);
   await expect(form.getByRole("button", { name: copy.create, exact: true })).toBeVisible();
 }
 
@@ -581,7 +594,7 @@ export async function jiraAccessibilityJourney(
     await createAndConnect(page, region, `Jira accessibility ${locale}`, {
       locale,
       activate: keyboardActivate,
-      inspectForm: (form, hub) => formEvidence(session, form, hub),
+      inspectForm: (form) => formEvidence(session, form),
     });
     await connectorsEvidence(session, region, `Jira accessibility ${locale}`);
     await selectAskForApproval(page, region, locale, keyboardActivate);

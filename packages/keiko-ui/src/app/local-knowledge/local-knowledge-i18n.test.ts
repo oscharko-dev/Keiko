@@ -19,13 +19,10 @@ import {
 } from "./local-knowledge-i18n";
 
 describe("local knowledge translations", () => {
-  it("interpolates every named value in selected-document summaries", () => {
+  it("interpolates every named value", () => {
     expect(
-      translateLocalKnowledge("en", "localKnowledge.detail.connect.selectedDocuments", {
-        count: 3,
-        root: "/repo/docs",
-      }),
-    ).toBe("Selected documents: 3 from /repo/docs");
+      translateLocalKnowledge("en", "localKnowledge.pod.delete.keptIn", { location: "tmp › docs" }),
+    ).toBe("Your files in tmp › docs stay untouched.");
     expect(
       translateLocalKnowledge("de", "localKnowledge.detail.diagnostics.groupAria", {
         severity: "Warnung",
@@ -138,13 +135,13 @@ describe("Knowledge Pod guidance copy", () => {
         "embedding-mismatch",
         "pod",
         "Embedding mismatch",
-        "Semantic retrieval is disabled for this pod until it is reindexed locally.",
+        "Semantic retrieval is disabled for this pod until it is processed again locally.",
       ],
       [
         "embedding-mismatch",
         "pod-set",
         "Embedding mismatch",
-        "Semantic retrieval is disabled for affected set members until they are reindexed locally.",
+        "Semantic retrieval is disabled for affected set members until they are processed again locally.",
       ],
       [
         "embedding-unavailable",
@@ -161,13 +158,13 @@ describe("Knowledge Pod guidance copy", () => {
       [
         "reindex-recommended",
         "pod",
-        "Reindex recommended",
+        "Processing again recommended",
         "Compatibility is unverified; lexical fallback remains available.",
       ],
       [
         "reindex-recommended",
         "pod-set",
-        "Reindex recommended",
+        "Processing again recommended",
         "Compatibility is unverified for affected set members; lexical fallback remains available.",
       ],
       [
@@ -222,13 +219,13 @@ describe("Knowledge Pod guidance copy", () => {
         "members-not-ready",
         "pod-set",
         "Members not ready",
-        "Some set members are indexing, stale, or draft; refresh or index them before relying on this set.",
+        "Some set members are processing, stale, or draft; refresh or process them before relying on this set.",
       ],
       [
         "retrieval-degraded",
         "pod-set",
         "Retrieval degraded",
-        "Some set members have no sources, no vectors, or degraded indexing; lexical fallback may be the only available path.",
+        "Some set members have no sources, no vectors, or degraded processing; lexical fallback may be the only available path.",
       ],
       [
         "embedding-readiness-warning",
@@ -240,7 +237,7 @@ describe("Knowledge Pod guidance copy", () => {
         "manual-ready",
         "pod",
         "HTML manual",
-        "Ready for chat retrieval through Local Knowledge. 3 docs · 8 chunks · 2 vectors.",
+        "Ready for chat retrieval through Knowledge Pods. 3 docs · 8 chunks · 2 vectors.",
       ],
       [
         "manual-degraded",
@@ -251,7 +248,7 @@ describe("Knowledge Pod guidance copy", () => {
       [
         "manual-indexing",
         "pod",
-        "Manual indexing",
+        "Manual processing",
         "Manual retrieval is stale; it is not yet ready to contribute evidence.",
       ],
       [
@@ -288,7 +285,7 @@ describe("Knowledge Pod guidance copy", () => {
       "Handbuch-Abruf (Status: veraltet); noch nicht bereit, Belege beizusteuern.",
     );
     expect(knowledgePodGuidanceText(guidanceOf("manual-ready", "pod"), de).description).toBe(
-      "Bereit für die Chat-Suche über Lokales Wissen. 3 Dok. · 8 Chunks · 2 Vektoren.",
+      "Bereit für die Chat-Suche über Knowledge Pods. 3 Dok. · 8 Chunks · 2 Vektoren.",
     );
   });
 });

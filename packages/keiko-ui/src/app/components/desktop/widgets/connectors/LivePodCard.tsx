@@ -2,12 +2,25 @@
 // One Jira Pod (owner decision 2026-11-02): its name, base URL and a status chip in one row, one
 // visible primary action, and the secondary actions behind a single "…" menu. A healthy Pod shows
 // no explanatory text; a Pod that needs attention shows one remediation line and the action that
-// resolves it. The embedded Knowledge Pods overview keeps only the name and actions when healthy
-// (owner decision 2026-11-04); standalone connector settings retain the address and health chip.
+// resolves it. In the Knowledge Pods overview the card takes the one row shape of every pod
+// (design-system/knowledge-pods.html#overview): name with its address host, state as glyph and
+// word, one next step, delete, more. Standalone connector settings keep the chip.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PodDragHandle } from "@/app/local-knowledge/pod-drag-handle";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
+import {
+  PodRowActions,
+  PodStateLabel,
+  PodTrashButton,
+  placeOnCanvasItems,
+  podRowStyles,
+} from "@/app/local-knowledge/pod-row";
+import type { PodRowGlyph, PodRowTone } from "@/app/local-knowledge/pod-row-state";
+import {
+  dispatchUseInChat,
+  type LocalKnowledgeConnectorDragPayload,
+} from "@/app/local-knowledge/connector-drag";
 import { useLocalKnowledgeTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import type {
@@ -39,19 +52,29 @@ export function livePodState(
   return status === "ok" ? { kind: "ready" } : { kind: "failed", status };
 }
 
+type LiveBadge = "indexing" | "stale" | "draft" | "ready" | "error";
+
+function liveStateView(
+  state: LivePodState,
+  t: ReturnType<typeof useTranslate>,
+): { readonly badge: LiveBadge; readonly label: string } {
+  if (state.kind === "verifying")
+    return { badge: "indexing", label: t("atlassianConnectors.verify.verifying") };
+  if (state.kind === "unknown")
+    return { badge: "stale", label: t("atlassianConnectors.live.state.unknown") };
+  if (state.kind === "unverified")
+    return { badge: "draft", label: t("atlassianConnectors.list.healthUnknown") };
+  if (state.kind === "ready")
+    return { badge: "ready", label: t("atlassianConnectors.live.state.ready") };
+  return {
+    badge: verifyStatusTone(state.status) === "warning" ? "stale" : "error",
+    label: t(verifyStatusLabelKey(state.status)),
+  };
+}
+
 function StatusChip({ state }: { readonly state: LivePodState }): ReactNode {
   const t = useTranslate();
-  const view = {
-    verifying: { badge: "indexing", label: t("atlassianConnectors.verify.verifying") },
-    unknown: { badge: "stale", label: t("atlassianConnectors.live.state.unknown") },
-    unverified: { badge: "draft", label: t("atlassianConnectors.list.healthUnknown") },
-    ready: { badge: "ready", label: t("atlassianConnectors.live.state.ready") },
-    failed: {
-      badge:
-        state.kind === "failed" && verifyStatusTone(state.status) === "warning" ? "stale" : "error",
-      label: state.kind === "failed" ? t(verifyStatusLabelKey(state.status)) : "",
-    },
-  }[state.kind];
+  const view = liveStateView(state, t);
   return (
     <span
       className={`lk-badge ${styles.cmpPodChip}`}
@@ -60,6 +83,30 @@ function StatusChip({ state }: { readonly state: LivePodState }): ReactNode {
     >
       {view.label}
     </span>
+  );
+}
+
+// The overview row says its state as glyph and word, like every other pod row. A check that was
+// never run is a to-do (amber), a refused check is red only when it is a real failure.
+const ROW_LEVEL: Readonly<
+  Record<LiveBadge, { readonly tone: PodRowTone; readonly glyph: PodRowGlyph }>
+> = {
+  indexing: { tone: "run", glyph: "clock" },
+  stale: { tone: "warn", glyph: "alert" },
+  draft: { tone: "warn", glyph: "alert" },
+  ready: { tone: "ok", glyph: "success" },
+  error: { tone: "danger", glyph: "error" },
+};
+
+function EmbeddedStatus({ state }: { readonly state: LivePodState }): ReactNode {
+  const t = useTranslate();
+  const lk = useLocalKnowledgeTranslate();
+  const view = liveStateView(state, t);
+  const level = ROW_LEVEL[view.badge];
+  // A working Jira Pod is connected; its other states keep the connection page's words.
+  const label = state.kind === "ready" ? lk("localKnowledge.pod.state.connected") : view.label;
+  return (
+    <PodStateLabel tone={level.tone} glyph={level.glyph} label={label} testId="acx-pod-state" />
   );
 }
 
@@ -150,16 +197,16 @@ function verifyAnnouncementContent(
   );
 }
 
-function repairAction(state: LivePodState): "verify" | "refresh" | undefined {
+/** The one repair a live pod row offers, if any. */
+type RepairAction = "verify" | "refresh" | undefined;
+
+function repairAction(state: LivePodState): RepairAction {
   if (state.kind === "unknown") return "refresh";
   if (state.kind === "unverified" || state.kind === "failed") return "verify";
   return undefined;
 }
 
-function useMenuItems(
-  ctrl: CardController,
-  repair: "verify" | "refresh" | undefined,
-): ActionsMenuItem[] {
+function useMenuItems(ctrl: CardController, repair: RepairAction): ActionsMenuItem[] {
   const t = useTranslate();
   const items: ActionsMenuItem[] = [];
   if (repair !== "verify") {
@@ -197,6 +244,78 @@ function useMenuItems(
   return items;
 }
 
+function livePodPayload(
+  connector: AtlassianConnectorMetadata,
+): LocalKnowledgeConnectorDragPayload | undefined {
+  if (connector.deployment !== "data-center" || connector.livePod === undefined) return undefined;
+  return { kind: "jira-live", id: connector.livePod.podId, label: connector.displayName };
+}
+
+// The overview row of a Jira Pod (design-system/knowledge-pods.html#overview): one next step
+// (the repair while one is needed, Use in chat when connected), a visible delete that opens the
+// card's own remove confirmation, and Place on canvas in the menu.
+function embeddedNextLabel(
+  repair: RepairAction,
+  t: ReturnType<typeof useTranslate>,
+  lk: ReturnType<typeof useLocalKnowledgeTranslate>,
+): string {
+  if (repair === "verify") return t("atlassianConnectors.verify.button");
+  if (repair === "refresh") return t("atlassianConnectors.live.refresh");
+  return lk("localKnowledge.pod.action.useInChat");
+}
+
+function runEmbeddedNext(
+  repair: RepairAction,
+  ctrl: CardController,
+  payload: LocalKnowledgeConnectorDragPayload | undefined,
+): void {
+  if (repair === "verify") ctrl.verify();
+  else if (repair === "refresh") ctrl.refresh();
+  else if (payload !== undefined) dispatchUseInChat(payload);
+}
+
+function EmbeddedLivePodActions({
+  connector,
+  ctrl,
+  repair,
+  items,
+}: {
+  readonly connector: AtlassianConnectorMetadata;
+  readonly ctrl: CardController;
+  readonly repair: RepairAction;
+  readonly items: ActionsMenuItem[];
+}): ReactNode {
+  const t = useTranslate();
+  const lk = useLocalKnowledgeTranslate();
+  const payload = livePodPayload(connector);
+  const name = connector.displayName;
+  const nextLabel = embeddedNextLabel(repair, t, lk);
+  return (
+    <PodRowActions
+      next={{
+        label: nextLabel,
+        ariaLabel: lk("localKnowledge.pod.action.named", { action: nextLabel, name }),
+        disabled: ctrl.busy || (repair === undefined && payload === undefined),
+        onClick: () => runEmbeddedNext(repair, ctrl, payload),
+      }}
+      trash={
+        <PodTrashButton
+          label={lk("localKnowledge.pod.action.delete", { name })}
+          title={lk("common.delete")}
+          disabled={ctrl.busy}
+          onClick={ctrl.askDelete}
+        />
+      }
+      menuLabel={t("atlassianConnectors.live.more", { name })}
+      menuItems={[
+        ...items,
+        ...placeOnCanvasItems(payload, lk("localKnowledge.pod.menu.placeOnCanvas")),
+      ]}
+      busy={ctrl.busy}
+    />
+  );
+}
+
 export function LivePodActions({
   connector,
   ctrl,
@@ -211,12 +330,16 @@ export function LivePodActions({
   const t = useTranslate();
   const repair = repairAction(state);
   const items = useMenuItems(ctrl, repair);
+  if (embedded)
+    return (
+      <EmbeddedLivePodActions connector={connector} ctrl={ctrl} repair={repair} items={items} />
+    );
   return (
     <div className={`acx-actions ${styles.cmpPodActions}`}>
       <JiraPodWorkspaceAction
         connector={connector}
         disabled={ctrl.busy}
-        primary={!embedded && repair === undefined}
+        primary={repair === undefined}
       />
       {repair === undefined ? null : (
         <button
@@ -241,6 +364,12 @@ export function LivePodActions({
   );
 }
 
+/** The address in the row's meta line: the host only, as the person typed it. */
+function addressHost(baseUrl: string): string {
+  // A malformed stored address is shown as stored; the card's checks report it.
+  return URL.canParse(baseUrl) ? new URL(baseUrl).host : baseUrl;
+}
+
 function LivePodIdentity({
   connector,
   embedded,
@@ -263,6 +392,7 @@ function LivePodIdentity({
       <PodDragHandle
         payload={{ kind: "jira-live", id: connector.livePod.podId, label: connector.displayName }}
         name={connector.displayName}
+        meta={addressHost(connector.baseUrl)}
         label={t("localKnowledge.row.dragJiraPod", { name: connector.displayName })}
       />
     );
@@ -289,9 +419,9 @@ export function LivePodHeader({
 }): ReactNode {
   return (
     <>
-      <div className={styles.cmpPodHead}>
+      <div className={embedded ? podRowStyles.cmpPodRow : styles.cmpPodHead}>
         <LivePodIdentity connector={connector} embedded={embedded} />
-        {embedded && state.kind === "ready" ? null : <StatusChip state={state} />}
+        {embedded ? <EmbeddedStatus state={state} /> : <StatusChip state={state} />}
         {actions}
       </div>
       <StatusHint state={state} />

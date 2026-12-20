@@ -110,10 +110,17 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Verify connection", "Refresh status", "Rename Pod", "Replace token", "Remove Pod"]);
+    ).toEqual([
+      "Verify connection",
+      "Refresh status",
+      "Rename Pod",
+      "Replace token",
+      "Remove Pod",
+      "Place on canvas",
+    ]);
     expect(within(menu).getByRole("menuitem", { name: "Verify connection" })).toHaveFocus();
     await user.keyboard("{ArrowUp}");
-    expect(within(menu).getByRole("menuitem", { name: "Remove Pod" })).toHaveFocus();
+    expect(within(menu).getByRole("menuitem", { name: "Place on canvas" })).toHaveFocus();
     expect(await axe(container)).toHaveNoViolations();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
@@ -205,20 +212,21 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       const card = await screen.findByTestId("acx-connector");
       expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent(label);
       expect(card).not.toHaveTextContent(connector.baseUrl);
-      expect(within(card).getByRole("button", { name: "Verify connection" })).toHaveClass(
-        "lk-btn-primary",
-      );
-      expect(within(card).getByRole("button", { name: "Add to workspace" })).not.toHaveClass(
-        "lk-btn-primary",
-      );
+      // The repair is the row's one next step; Use in chat waits until the Pod is connected.
+      expect(
+        within(card).getByRole("button", { name: "Verify connection: Lab Jira" }),
+      ).toBeVisible();
+      expect(within(card).queryByRole("button", { name: /Use in chat/u })).toBeNull();
+      expect(within(card).getByRole("button", { name: "Delete Lab Jira" })).toBeVisible();
     },
   );
   it("exposes Live actions without Data indexing, sync, export or invented storage state", async () => {
     render(<AtlassianConnectorsPanel client={client()} jiraLive />);
     const card = await screen.findByTestId("acx-connector");
-    expect(within(card).getByRole("button", { name: "Add to workspace" })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Use in chat: Lab Jira" })).toBeVisible();
     await userEvent.click(within(card).getByRole("button", { name: "More actions: Lab Jira" }));
     expect(screen.getByRole("menuitem", { name: "Rename Pod" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Place on canvas" })).toBeVisible();
     expect(
       within(card).queryByRole("button", { name: /\b(?:index|reindex|sync|export|capsule)\b/iu }),
     ).not.toBeInTheDocument();
@@ -232,9 +240,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     const user = userEvent.setup();
     render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
-    await user.type(screen.getByLabelText("Label"), "Lab Jira");
-    await user.type(screen.getByLabelText("Base URL"), "https://jira.example.invalid");
-    await user.type(screen.getByLabelText("API token"), "synthetic-pat");
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
+    await user.type(screen.getByLabelText("Address"), "https://jira.example.invalid");
+    await user.type(screen.getByLabelText("Access token"), "synthetic-pat");
     await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
     expect(await screen.findByTestId("acx-connector")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "More actions: Lab Jira" }));
@@ -247,7 +255,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     });
     render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await podAction("Rename Pod");
-    const name = screen.getByLabelText("Label");
+    const name = screen.getByLabelText("Name", { exact: true });
     await userEvent.clear(name);
     await userEvent.type(name, "Renamed Jira");
     await userEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -273,19 +281,19 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     });
     const { container } = render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await podAction("Replace token");
-    await userEvent.type(screen.getByLabelText("New API token"), "synthetic-replacement-pat");
+    await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
     const form = screen.getByRole("form", { name: "Replace Jira token" });
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(api.updateConnector).toHaveBeenCalledOnce();
-    expect(screen.getByLabelText("New API token")).toHaveValue("");
+    expect(screen.getByLabelText("New access token")).toHaveValue("");
     expect(container.innerHTML).not.toContain("synthetic-replacement-pat");
     await act(async () => {
       finish?.(rotatedWith("ok"));
     });
     expect(await screen.findByTestId("acx-verify-status")).toHaveTextContent("Connection verified");
     expect(api.verifyConnector).not.toHaveBeenCalled();
-    expect(screen.queryByLabelText("New API token")).toBeNull();
+    expect(screen.queryByLabelText("New access token")).toBeNull();
     expect(api.updateConnector).toHaveBeenCalledWith(LIVE.authRef, {
       expectedGeneration: 1,
       apiToken: "synthetic-replacement-pat",
@@ -294,7 +302,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
   async function submitReplacement(api: AtlassianConnectorsClient): Promise<void> {
     render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await podAction("Replace token");
-    await userEvent.type(screen.getByLabelText("New API token"), "synthetic-replacement-pat");
+    await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
     await userEvent.click(screen.getByRole("button", { name: "Save token" }));
   }
   it("shows only Verifying while the server stores and verifies a replaced token, then the state it reports (#4353)", async () => {
@@ -329,9 +337,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     const card = await screen.findByTestId("acx-connector");
     expect(await within(card).findByText("Authentication failed")).toBeVisible();
     expect(card).toHaveTextContent("The token was rejected.");
-    expect(within(card).getByRole("button", { name: "Verify connection" })).toHaveClass(
-      "lk-btn-primary",
-    );
+    expect(within(card).getByRole("button", { name: "Verify connection: Lab Jira" })).toBeVisible();
     expect(api.verifyConnector).not.toHaveBeenCalled();
   });
   it("shows a Pod the server left unverified as not verified with its repair action (#4353)", async () => {
@@ -339,7 +345,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await submitReplacement(api);
     const card = await screen.findByTestId("acx-connector");
     expect(await within(card).findByText("Not verified yet")).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Verify connection" })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Verify connection: Lab Jira" })).toBeVisible();
     expect(api.verifyConnector).not.toHaveBeenCalled();
   });
   it("announces only the current state, never the previous result beside a running check (#4353)", () => {
@@ -460,7 +466,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     });
     const { container } = render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await podAction("Replace token");
-    await userEvent.type(screen.getByLabelText("New API token"), "synthetic-replacement-pat");
+    await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
     await userEvent.click(screen.getByRole("button", { name: "Save token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
     expect(diagnostic).toHaveBeenCalledWith(
@@ -481,7 +487,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     expect(api.updateConnector).toHaveBeenCalledOnce();
     await userEvent.click(screen.getByRole("button", { name: "Refresh status" }));
     expect(await screen.findByText("Verify the connection before using this Pod.")).toBeVisible();
-    expect(screen.queryByLabelText("New API token")).toBeNull();
+    expect(screen.queryByLabelText("New access token")).toBeNull();
     expect(api.updateConnector).toHaveBeenCalledOnce();
   });
   it("supports keyboard name editing and clears a replacement token when cancelled", async () => {
@@ -490,16 +496,16 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     const { container } = render(<AtlassianConnectorsPanel client={api} jiraLive />);
     (await screen.findByRole("button", { name: "More actions: Lab Jira" })).focus();
     await user.keyboard("{Enter}{ArrowDown}{ArrowDown}{Enter}");
-    expect(screen.getByLabelText("Label")).toHaveFocus();
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveFocus();
     expect(await axe(container)).toHaveNoViolations();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await podAction("Replace token");
-    expect(screen.getByLabelText("New API token")).toHaveFocus();
-    await user.type(screen.getByLabelText("New API token"), "synthetic-cancelled-pat");
+    expect(screen.getByLabelText("New access token")).toHaveFocus();
+    await user.type(screen.getByLabelText("New access token"), "synthetic-cancelled-pat");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(container.innerHTML).not.toContain("synthetic-cancelled-pat");
     await podAction("Replace token");
-    expect(screen.getByLabelText("New API token")).toHaveValue("");
+    expect(screen.getByLabelText("New access token")).toHaveValue("");
     expect(api.updateConnector).not.toHaveBeenCalled();
   });
   it("explains removal of all Chat bindings, focuses the safe choice and requires confirmation", async () => {
@@ -524,7 +530,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     );
     try {
       await podAction("Token ersetzen", "Weitere Aktionen: Lab Jira");
-      expect(screen.getByLabelText("Neues API-Token")).toHaveFocus();
+      expect(screen.getByLabelText("Neues Zugriffstoken")).toHaveFocus();
       expect(screen.getByText(/Tokenwechsel stoppt den aktuellen Zugriff/u)).toBeVisible();
       expect(await axe(container)).toHaveNoViolations();
       await userEvent.click(screen.getByRole("button", { name: "Abbrechen" }));

@@ -1,15 +1,21 @@
 "use client";
 
 // Issue #189 Slice 4 — "beschriften": inline rename of a capsule's display name and
-// description. Renders a compact Rename toggle in the capsule detail header; on save it
+// description. Renders a quiet pencil beside the pod's name in the page header
+// (knowledge-pods.html#pod); the open form takes the name's line; on save it
 // PATCHes /capsules/:id and asks the parent to reload so every section reflects the new
 // label. Metadata editing is intentionally not exposed yet (no store migration).
 
 import { useEffect, useRef, useState, type ReactNode, type Ref, type SubmitEvent } from "react";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import { Icons } from "@/app/components/desktop/Icons";
 import { renameCapsule, type RenameCapsulePatch } from "@/lib/local-knowledge-api";
 import { useLocalKnowledgeTranslate as useTranslate } from "../local-knowledge-i18n";
 import { formatError } from "../format-error";
+import podRowStyles from "../pod-row.module.css";
+
+// PascalCase names for the shared glyphs used as JSX components here.
+const { edit: EditIcon } = Icons;
 
 // Minimal patch: only fields that actually changed. Returns null when nothing changed so
 // the caller can close the editor without a no-op request (the BFF rejects empty patches).
@@ -199,12 +205,13 @@ export function CapsuleRename({
     return (
       <button
         type="button"
-        className="lk-btn lk-btn-ghost"
+        className={podRowStyles.cmpIconButton}
         aria-label={t("localKnowledge.detail.rename.buttonFor", { name: displayName })}
+        title={t("localKnowledge.detail.rename.button")}
         ref={renameButtonRef}
         onClick={open}
       >
-        {t("localKnowledge.detail.rename.button")}
+        <EditIcon size={14} />
       </button>
     );
   }

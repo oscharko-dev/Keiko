@@ -140,6 +140,7 @@ import { WINDOW_LAUNCHER_TYPES, COMMAND_TOOL_TYPES, type Command } from "./works
 import "./widgets";
 import { localizedWindowTitle, WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
 import type { AppWindow, Connection } from "./windows/types";
+import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "./windows/connectionUtils";
 import {
   beginChatScopeTransition,
   chatScopeSourceTransition,
@@ -3180,6 +3181,21 @@ function AppShellInner(): ReactNode {
     },
     [pending, session.activeProject?.path, session.creationModelChoice, ws.api],
   );
+  // "Use in chat" from the Knowledge Pods overview opens a new chat directly, as the New chat
+  // dialog does with its default title; the workspace then connects the pod to it. At the
+  // parallel-session limit `add` refuses the window and the limit notice explains.
+  const openChatForKnowledge = useCallback((): string | null => {
+    const cfg = prepareNewWindowCfg(
+      "chat",
+      { [CHAT_TITLE_IS_DEFAULT_CFG_KEY]: true },
+      undefined,
+      session.activeProject?.path,
+      session.creationModelChoice,
+    );
+    const createdId = ws.api.add("chat", cfg);
+    if (createdId !== null) focusCreatedWindow(createdId);
+    return createdId;
+  }, [session.activeProject?.path, session.creationModelChoice, ws.api]);
   const closeDialog = useCallback((): void => {
     setPending(null);
     setNewWindowOpener(null);
@@ -3437,7 +3453,12 @@ function AppShellInner(): ReactNode {
                           />
                         )}
                         <div className="stage" id="main" tabIndex={-1}>
-                          <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat}>
+                          <Workspace
+                            ws={ws}
+                            wsRef={wsRef}
+                            onNewChat={onNewChat}
+                            onOpenChatForKnowledge={openChatForKnowledge}
+                          >
                             <UpdateStartupNotice
                               ready={updateStartupReady}
                               openUpdates={openUpdatesFromStartup}

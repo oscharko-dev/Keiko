@@ -49,9 +49,10 @@ export async function openBrowser(chat, origin) {
 }
 async function createPodThroughForm(page, hub, session, options, label) {
   const tokenFile = options.tokenFile ?? join(session.directory, "secrets", "api-token");
-  await hub.getByRole("button", { name: "Create Jira Pod", exact: true }).click();
+  await hub.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Jira\b/u }).click();
   stage("hub-open");
-  const form = hub.getByTestId("acx-add-form");
+  const form = page.getByTestId("acx-add-form");
   await form.getByLabel("Label", { exact: true }).fill(label);
   await form
     .getByLabel("Base URL", { exact: true })
@@ -65,9 +66,9 @@ async function createPodThroughForm(page, hub, session, options, label) {
 /** Reuse a recorded verified Pod by identity; creation still goes through the existing UI. */
 export async function createPod(page, session, options = {}) {
   const label = options.label ?? "Browser Jira";
-  const trigger = page.getByRole("button", { name: "Local Knowledge", exact: true });
+  const trigger = page.getByRole("button", { name: "Knowledge Pods", exact: true });
   await trigger.click();
-  const hub = page.getByRole("region", { name: /Local Knowledge/ });
+  const hub = page.getByRole("region", { name: /Knowledge Pods/ });
   try {
     const identity =
       options.podId === undefined

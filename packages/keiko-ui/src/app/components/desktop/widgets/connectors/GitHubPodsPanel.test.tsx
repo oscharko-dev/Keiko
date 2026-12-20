@@ -95,16 +95,18 @@ const LABELS = {
     create: "Create GitHub Pod",
     save: "Save GitHub Pod",
     more: "More actions: Alpha",
-    name: "Label",
+    name: "Name",
     primary: "Default repository",
     remove: "Remove Pod",
     keep: "Keep Pod",
     confirm: /^Remove this GitHub Pod\?/u,
     failed: "The action failed. Try again.",
     verify: "Verify connection",
+    place: "Place on canvas",
+    useInChat: "Use in chat: Alpha",
     verified: "GitHub connection verified.",
     replace: "Replace token",
-    newToken: "New API token",
+    newToken: "New access token",
     saveToken: "Save token",
     update: "Update connection",
     updateChip: "Update required",
@@ -134,16 +136,18 @@ const LABELS = {
     save: "GitHub-Pod speichern",
     create: "GitHub-Pod erstellen",
     more: "Weitere Aktionen: Alpha",
-    name: "Bezeichnung",
+    name: "Name",
     primary: "Standard-Repository",
     remove: "Pod entfernen",
     keep: "Pod behalten",
     confirm: /^Diesen GitHub-Pod entfernen\?/u,
     failed: "Die Aktion ist fehlgeschlagen. Versuche es erneut.",
     verify: "Verbindung prüfen",
+    place: "Im Arbeitsbereich platzieren",
+    useInChat: "Im Chat verwenden: Alpha",
     verified: "GitHub-Verbindung bestätigt.",
     replace: "Token ersetzen",
-    newToken: "Neues API-Token",
+    newToken: "Neues Zugriffstoken",
     saveToken: "Token speichern",
     update: "Verbindung aktualisieren",
     updateChip: "Aktualisierung nötig",
@@ -202,6 +206,11 @@ async function showPods(
 type User = ReturnType<typeof userEvent.setup>;
 
 /** Opens the "…" menu of the Alpha card and chooses one action, as a person does. */
+/** A row's next-step button is named by its action and the Pod: "Replace token: Alpha". */
+function nextName(action: string, pod: string = POD.displayName): string {
+  return `${action}: ${pod}`;
+}
+
 async function choose(user: User, more: string, action: string): Promise<HTMLElement> {
   const trigger = await screen.findByRole("button", { name: more });
   const card = trigger.closest("li");
@@ -242,9 +251,9 @@ describe("GitHub Pods hub", () => {
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const form = await screen.findByRole("form", { name: "Create GitHub Pod" });
     const edit = within(form);
-    await user.type(edit.getByLabelText("Label"), "Release review");
+    await user.type(edit.getByLabelText("Name", { exact: true }), "Release review");
     await user.selectOptions(edit.getByLabelText("GitHub connection"), CONNECTION.id);
-    expect(edit.getByLabelText("Label")).toHaveValue("Release review");
+    expect(edit.getByLabelText("Name", { exact: true })).toHaveValue("Release review");
     await user.click(await edit.findByRole("checkbox", { name: "org/one" }));
     await user.click(edit.getByRole("button", { name: "Load more repositories" }));
     await user.click(await edit.findByRole("checkbox", { name: "org/two" }));
@@ -272,10 +281,10 @@ describe("GitHub Pods hub", () => {
     render(<GitHubPodsPanel />);
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
-    await user.type(edit.getByLabelText("Label"), "Release review");
-    expect(edit.getByLabelText("Base URL")).toHaveValue("https://github.com");
+    await user.type(edit.getByLabelText("Name", { exact: true }), "Release review");
+    expect(edit.getByLabelText("Address")).toHaveValue("https://github.com");
     expect(edit.queryByLabelText("GitHub connection")).not.toBeInTheDocument();
-    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-token");
     await user.click(edit.getByRole("button", { name: "Verify connection" }));
     await user.click(await edit.findByRole("checkbox", { name: "org/one" }));
     return edit;
@@ -289,7 +298,7 @@ describe("GitHub Pods hub", () => {
       "https://github.com",
       "synthetic-token",
     );
-    expect(edit.queryByLabelText("API token")).not.toBeInTheDocument();
+    expect(edit.queryByLabelText("Access token")).not.toBeInTheDocument();
     await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
     expect(createGitHubPod).toHaveBeenCalledExactlyOnceWith({
       displayName: "Release review",
@@ -326,7 +335,7 @@ describe("GitHub Pods hub", () => {
       id: CONNECTION.id,
       generation: CONNECTION.generation,
     });
-    expect(await edit.findByLabelText("API token")).toBeVisible();
+    expect(await edit.findByLabelText("Access token")).toBeVisible();
     expect(
       edit.queryByRole("button", { name: "Remove unused connection" }),
     ).not.toBeInTheDocument();
@@ -354,7 +363,7 @@ describe("GitHub Pods hub", () => {
     vi.mocked(saveGitHubConnection).mockResolvedValue({ status: "saved", connection: second });
     vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [CONNECTION, second] });
     await user.selectOptions(edit.getByLabelText("GitHub connection"), "new");
-    await user.type(edit.getByLabelText("API token"), "synthetic-second-token");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-second-token");
     await user.click(edit.getByRole("button", { name: "Verify connection" }));
     await user.click(await edit.findByRole("checkbox", { name: "org/one" }));
     await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
@@ -382,12 +391,12 @@ describe("GitHub Pods hub", () => {
     const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
     const choice = edit.getByLabelText("GitHub connection");
     await user.selectOptions(choice, "new");
-    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-token");
     // The token fields are hidden now; a hidden field must hold no secret.
     await user.selectOptions(choice, CONNECTION.id);
-    expect(edit.queryByLabelText("API token")).not.toBeInTheDocument();
+    expect(edit.queryByLabelText("Access token")).not.toBeInTheDocument();
     await user.selectOptions(choice, "new");
-    expect(edit.getByLabelText("API token")).toHaveValue("");
+    expect(edit.getByLabelText("Access token")).toHaveValue("");
     expect(saveGitHubConnection).not.toHaveBeenCalled();
   });
 
@@ -406,7 +415,7 @@ describe("GitHub Pods hub", () => {
     const { unmount } = render(<GitHubPodsPanel />);
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
-    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-token");
     await user.click(edit.getByRole("button", { name: "Verify connection" }));
     unmount();
     expect(removeGitHubConnection).not.toHaveBeenCalled();
@@ -427,10 +436,10 @@ describe("GitHub Pods hub", () => {
     render(<GitHubPodsPanel />);
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
-    await user.type(edit.getByLabelText("API token"), "synthetic-token");
+    await user.type(edit.getByLabelText("Access token"), "synthetic-token");
     await user.click(edit.getByRole("button", { name: "Verify connection" }));
     expect(await edit.findByRole("alert")).toBeVisible();
-    expect(edit.getByLabelText("API token")).toHaveValue("");
+    expect(edit.getByLabelText("Access token")).toHaveValue("");
   });
 });
 
@@ -443,14 +452,17 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     const cards = await screen.findAllByTestId("github-pod");
     expect(cards).toHaveLength(2);
     for (const card of cards) {
-      expect(within(card).getAllByRole("button")).toHaveLength(3);
+      // The drag handle, one next step, the trash and the menu.
+      expect(within(card).getAllByRole("button")).toHaveLength(4);
       expect(within(card).queryByTestId("github-pod-state")).not.toBeInTheDocument();
     }
+    expect(screen.getByRole("button", { name: labels.useInChat })).toBeEnabled();
     expect(await menuActions(user, labels.more)).toEqual([
       labels.verify,
       labels.edit,
       labels.replace,
       labels.remove,
+      labels.place,
     ]);
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -497,7 +509,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await showPods(locale);
     await choose(user, labels.more, labels.edit);
     const edit = within(await screen.findByRole("form", { name: labels.edit }));
-    const name = edit.getByLabelText(labels.name);
+    const name = edit.getByLabelText(labels.name, { exact: true });
     await user.clear(name);
     await user.type(name, "Renamed review");
     await user.click(edit.getByRole("button", { name: labels.save }));
@@ -1023,13 +1035,15 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(await menuActions(user, labels.more)).not.toContain(labels.replace);
     // The list answers without the paused replacement once it finished.
     vi.mocked(listGitHubPods).mockResolvedValue([POD, OTHER]);
-    await user.click(card.getByRole("button", { name: labels.resume }));
+    await user.click(card.getByRole("button", { name: nextName(labels.resume) }));
     expect(await card.findByText(labels.verified)).toBeVisible();
     // The card names the operation it shows, so it cannot act on a later replacement.
     expect(resumeGitHubTokenRotation).toHaveBeenCalledExactlyOnceWith(CONNECTION, OPERATION);
     expect(rotateGitHubToken).not.toHaveBeenCalled();
     await vi.waitFor(() => {
-      expect(screen.queryByRole("button", { name: labels.resume })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: nextName(labels.resume) }),
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -1045,7 +1059,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     });
     const [alpha] = await screen.findAllByTestId("github-pod");
     const card = within(alpha as HTMLElement);
-    await user.click(card.getByRole("button", { name: labels.resume }));
+    await user.click(card.getByRole("button", { name: nextName(labels.resume) }));
     const alert = await card.findByRole("alert");
     expect(alert).toHaveTextContent(labels.paused);
     // The card says it once: the notice of the answer, not the hint of the list as well.
@@ -1074,7 +1088,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(resumeGitHubTokenRotation).not.toHaveBeenCalled();
     expect(rotateGitHubToken).not.toHaveBeenCalled();
     await vi.waitFor(() => {
-      expect(screen.queryByRole("button", { name: labels.resume })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: nextName(labels.resume) }),
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -1097,7 +1113,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     });
     const [alpha] = await screen.findAllByTestId("github-pod");
     const card = within(alpha as HTMLElement);
-    await user.click(card.getByRole("button", { name: labels.resume }));
+    await user.click(card.getByRole("button", { name: nextName(labels.resume) }));
     expect(await card.findByRole("alert")).toHaveTextContent(
       formatGitHubResetTime(resetAt, locale),
     );
@@ -1124,11 +1140,11 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await showPods(locale, { connectionsFail: true });
     await choose(user, labels.more, labels.edit);
     const form = within(await screen.findByRole("form", { name: labels.edit }));
-    const name = form.getByLabelText(labels.name);
+    const name = form.getByLabelText(labels.name, { exact: true });
     await user.clear(name);
     await user.type(name, "Renamed Alpha");
     // No token is asked for: the Pod keeps the connection it has.
-    expect(form.queryByLabelText("API token")).not.toBeInTheDocument();
+    expect(form.queryByLabelText("Access token")).not.toBeInTheDocument();
     await user.click(form.getByRole("button", { name: labels.save }));
     await vi.waitFor(() => expect(updateGitHubPod).toHaveBeenCalledTimes(1));
     expect(updateGitHubPod).toHaveBeenCalledWith(POD.id, {
@@ -1167,8 +1183,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await showPods(locale, { pods: [stale], connections: [renewed] });
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
     expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.updateChip);
-    expect(card.getAllByRole("button")[1]).toBeDisabled();
-    await user.click(card.getByRole("button", { name: labels.update }));
+    // A Pod that needs repair cannot be placed on the canvas: the menu does not offer it.
+    expect(await menuActions(user, labels.more)).not.toContain(labels.place);
+    await user.click(card.getByRole("button", { name: nextName(labels.update) }));
     expect(updateGitHubPod).toHaveBeenCalledExactlyOnceWith(POD.id, {
       expectedRevision: POD.revision,
       connection: { id: CONNECTION.id, generation: 2 },
@@ -1182,7 +1199,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
     expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.missing);
     expect(await menuActions(user, labels.more)).toEqual([labels.remove]);
-    await user.click(card.getByRole("button", { name: labels.edit }));
+    await user.click(card.getByRole("button", { name: nextName(labels.edit) }));
     expect(await screen.findByRole("form", { name: labels.edit })).toBeVisible();
   });
 
@@ -1197,8 +1214,8 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     });
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
     expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
-    expect(card.queryByRole("button", { name: labels.update })).not.toBeInTheDocument();
-    await user.click(card.getByRole("button", { name: labels.replace }));
+    expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
+    await user.click(card.getByRole("button", { name: nextName(labels.replace) }));
     expect(card.getByLabelText(labels.newToken)).toHaveFocus();
     expect(updateGitHubPod).not.toHaveBeenCalled();
   });
@@ -1238,8 +1255,8 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
         await vi.advanceTimersByTimeAsync(10);
       });
       expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
-      expect(card.getByRole("button", { name: labels.replace })).toBeVisible();
-      expect(card.queryByRole("button", { name: labels.update })).not.toBeInTheDocument();
+      expect(card.getByRole("button", { name: nextName(labels.replace) })).toBeVisible();
+      expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -1269,7 +1286,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       await vi.waitFor(() => {
         expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.expired);
       });
-      expect(card.queryByRole("button", { name: labels.update })).not.toBeInTheDocument();
+      expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -1289,7 +1306,11 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       </I18nProvider>,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.connectionsFailed);
-    expect(await menuActions(user, labels.more)).toEqual([labels.edit, labels.remove]);
+    expect(await menuActions(user, labels.more)).toEqual([
+      labels.edit,
+      labels.remove,
+      labels.place,
+    ]);
     await user.click(screen.getByRole("button", { name: labels.retry }));
     await vi.waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(await menuActions(user, labels.more)).toContain(labels.verify);
@@ -1305,7 +1326,8 @@ it("adds the exact GitHub Pod to the workspace through the connector drop event"
   window.addEventListener(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, drop);
   try {
     await showPods("en");
-    await user.click(await screen.findByRole("button", { name: "Add Alpha to workspace" }));
+    await user.click(await screen.findByRole("button", { name: "More actions: Alpha" }));
+    await user.click(screen.getByRole("menuitem", { name: "Place on canvas" }));
     expect(drop).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         detail: {

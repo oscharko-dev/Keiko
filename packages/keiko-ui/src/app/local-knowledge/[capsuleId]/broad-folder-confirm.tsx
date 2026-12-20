@@ -15,7 +15,7 @@ import podRowStyles from "../pod-row.module.css";
 const FolderIcon = Icons.folder;
 
 /** The last segment of a folder path, as the person knows it from the dialog. */
-function folderNameOf(path: string): string {
+export function folderNameOf(path: string): string {
   // A plain scan, not a trailing-separator regex: linear on any input.
   let end = path.length;
   while (end > 0 && (path[end - 1] === "/" || path[end - 1] === "\\")) end -= 1;

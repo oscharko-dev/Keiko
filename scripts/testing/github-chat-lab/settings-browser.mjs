@@ -211,7 +211,7 @@ export async function openPodHub(page) {
   const panel = page.getByRole("region", { name: "GitHub Pods", exact: true });
   // The rail button toggles the window, and a restored layout may already show it.
   if (!(await panel.isVisible()))
-    await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+    await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
   await panel.waitFor();
   return panel;
 }

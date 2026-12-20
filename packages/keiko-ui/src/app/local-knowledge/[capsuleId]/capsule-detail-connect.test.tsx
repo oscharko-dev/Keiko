@@ -119,12 +119,18 @@ const CONNECTED_POD: CapsuleDetailData = {
   ],
 };
 
+// Processing starts by itself after an add; the run's own poll stays in flight.
+const ACTIONS = {
+  startIndexingImpl: vi.fn().mockResolvedValue({ ok: true, capsuleId: ID }),
+  fetchCapsuleDetailImpl: vi.fn((): Promise<never> => new Promise<never>(() => undefined)),
+};
+
 beforeEach(() => {
   connectCapsuleSourceMock.mockReset();
 });
 
 describe("CapsuleDetail — connect a source (#4335)", () => {
-  it("confirms the connection, keeps the page mounted and offers Index now", async () => {
+  it("confirms the add, keeps the page mounted and starts processing by itself", async () => {
     const user = userEvent.setup();
     connectCapsuleSourceMock.mockResolvedValue({ capsule: CAPSULE });
     let releaseReread: (detail: CapsuleDetailData) => void = () => undefined;
@@ -137,33 +143,36 @@ describe("CapsuleDetail — connect a source (#4335)", () => {
         }),
       )
       .mockResolvedValue(CONNECTED_POD);
-    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} />);
+    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} actionImpls={ACTIONS} />);
 
-    await user.type(await screen.findByLabelText(/source path/i), "/tmp/docs");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
+    await user.click(await screen.findByRole("button", { name: /^add documents$/i }));
+    await user.type(await screen.findByLabelText(/folder or file/i), "/tmp/docs");
+    await user.click(screen.getByRole("button", { name: /^add$/i }));
 
     // While the page re-reads the pod it stays on screen and already confirms the connection.
-    expect(await screen.findByText(/next step: index it/i)).toHaveTextContent("/tmp/docs");
+    expect(await screen.findByText(/^Added docs\.$/u)).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Fresh Pod" })).toBeInTheDocument();
     expect(screen.queryByText(/loading/i)).toBeNull();
 
     releaseReread(CONNECTED_POD);
-    const indexButton = await screen.findByRole("button", {
-      name: /index this knowledge pod now/i,
-    });
-    await waitFor(() => expect(indexButton).toHaveFocus());
+    expect(ACTIONS.startIndexingImpl).toHaveBeenCalledWith(ID);
+    const pause = await screen.findByRole("button", { name: /pause/i });
+    await waitFor(() => expect(pause).toHaveFocus());
   });
 
   it("keeps a failed connect visible and shows no confirmation", async () => {
     const user = userEvent.setup();
     connectCapsuleSourceMock.mockRejectedValue(new Error("Path is outside the workspace"));
-    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(EMPTY_POD)} />);
+    render(
+      <CapsuleDetail fetchDetailImpl={() => Promise.resolve(EMPTY_POD)} actionImpls={ACTIONS} />,
+    );
 
-    await user.type(await screen.findByLabelText(/source path/i), "/nope");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
+    await user.click(await screen.findByRole("button", { name: /^add documents$/i }));
+    await user.type(await screen.findByLabelText(/folder or file/i), "/nope");
+    await user.click(screen.getByRole("button", { name: /^add$/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/outside the workspace/i);
-    expect(screen.queryByText(/next step: index it/i)).toBeNull();
+    expect(screen.queryByText(/^Added docs\.$/u)).toBeNull();
   });
 
   it("keeps the pod view and shows a failed re-read inline instead of an error page", async () => {
@@ -174,14 +183,15 @@ describe("CapsuleDetail — connect a source (#4335)", () => {
       .mockResolvedValueOnce(EMPTY_POD)
       .mockRejectedValueOnce(new Error("Re-read unavailable"))
       .mockResolvedValue(CONNECTED_POD);
-    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} />);
+    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} actionImpls={ACTIONS} />);
 
-    await user.type(await screen.findByLabelText(/source path/i), "/tmp/docs");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
+    await user.click(await screen.findByRole("button", { name: /^add documents$/i }));
+    await user.type(await screen.findByLabelText(/folder or file/i), "/tmp/docs");
+    await user.click(screen.getByRole("button", { name: /^add$/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/re-read unavailable/i);
     expect(screen.getByRole("heading", { level: 1, name: "Fresh Pod" })).toBeInTheDocument();
-    expect(screen.getByText(/next step: index it/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Added docs\.$/u)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /retry/i }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
