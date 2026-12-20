@@ -322,6 +322,11 @@ matching document must rank first with a strictly higher score, and the magnitud
 score must exceed `1e-6`. An unsuccessful probe leaves a named reranker out of the chat and
 embedding lists. The probe's threshold has no effect on a retrieval request.
 
+After the runtime gateway publishes a changed central model, `gateway.retrieval.model-changed`
+records one line per changed role with the originating correlation and the previous and next model
+ID digests. A missing side has no digest. The embedding event records the configured target that
+the published gateway selects. The knowledge store records the later migration cutover separately.
+
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
 ([`grounded-context-pack-reranker.ts:67-89`](../../packages/keiko-server/src/grounded-context-pack-reranker.ts#L67-L89)).

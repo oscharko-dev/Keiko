@@ -240,6 +240,7 @@ import {
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { correlationIdOrUnknown, newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { logRetrievalModelChanges } from "./gateway-retrieval-model-evidence.js";
 import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
 import {
@@ -2180,6 +2181,7 @@ function setRuntimeGateway(
   correlationId?: string,
   configured = next,
 ): void {
+  const previous = state.config;
   const kept = unchangedActivations(state, next);
   state.config = next;
   state.configured = configured;
@@ -2189,6 +2191,7 @@ function setRuntimeGateway(
   state.generation++;
   for (const observation of kept) state.observations.set(observation.modelId, observation);
   syncActivation(state, "configuration-changed", correlationId);
+  logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
 }
 
@@ -2207,8 +2210,10 @@ function refineRuntimeCatalog(
   next: GatewayConfig,
   correlationId?: string,
 ): void {
+  const previous = state.config;
   state.configured = mergeConfiguredGateway(state, next);
   state.config = next;
+  logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
 }
 
@@ -2225,18 +2230,25 @@ function replaceRuntimeCatalog(
     refineRuntimeCatalog(state, active, correlationId);
     return true;
   }
-  const previous = new Map(state.config?.providers.map((provider) => [provider.modelId, provider]));
+  const previous = state.config;
+  const previousProviders = new Map(
+    previous?.providers.map((provider) => [provider.modelId, provider]),
+  );
   const next = new Map(active.providers.map((provider) => [provider.modelId, provider]));
   state.configured = mergeConfiguredGateway(state, active);
   state.config = active;
   state.generation++;
   state.verification = UNVERIFIED_GATEWAY;
   for (const [id, observation] of state.observations) {
-    if (next.has(id) && JSON.stringify(next.get(id)) === JSON.stringify(previous.get(id))) {
+    if (
+      next.has(id) &&
+      JSON.stringify(next.get(id)) === JSON.stringify(previousProviders.get(id))
+    ) {
       state.observations.set(id, { ...observation, generation: state.generation });
     } else state.observations.delete(id);
   }
   syncActivation(state, "configuration-changed", correlationId);
+  logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
   return true;
 }
