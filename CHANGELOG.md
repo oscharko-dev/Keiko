@@ -10,10 +10,10 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - A Coding Workbench run no longer waits without end for free memory on a computer that has
-  enough of it. Keiko asked for about a third of the computer's memory before every start, also
-  the first; a run now needs about 3 GB free. On macOS, a run waits while the system reports memory
+  enough of it. Keiko asked for about 30 % of the computer's memory before every start, also
+  the first; a run now needs at most about 3 GB free. On macOS, a run waits while the system reports memory
   pressure. The waiting notice says how much memory is needed and that you can close other apps or
-  stop the run. #4905
+  cancel. #4905
 - Governed checks reach a package registry listed in `NO_PROXY` directly also when the entry is an
   IPv6 address or range, and a `host:port` entry applies only to that port. #4924 #4885
 

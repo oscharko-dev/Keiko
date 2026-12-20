@@ -77,8 +77,9 @@ export const RUN_START_RESERVATION_CAP_BYTES = GIB;
 
 /**
  * Proportional shares bound small hosts; absolute caps bound large ones. 1.7.0 asked a quarter of
- * physical memory plus a fifth of the rest for every start, also the first: 51 GB on a 128 GB Mac
- * and 6.4 GB on 16 GB, so a single run waited without end on a host that was not short of memory.
+ * physical memory plus a sixteenth of the rest for every start, also the first: 38 GiB on a 128 GiB
+ * Mac and 4.75 GiB on 16 GiB, so a single run waited without end on a host that was not short.
+ * The 1 GiB per start is a conservative estimate for one OpenCode runtime start, not a measurement.
  */
 export function startupMemoryBudget(physicalBytes: number): StartupMemoryBudget | undefined {
   if (!Number.isSafeInteger(physicalBytes) || physicalBytes <= 0) return undefined;
@@ -156,7 +157,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     } catch {
       for (const waiter of this.waiters) recordQueued(waiter, "observation-unavailable");
     }
-    const pressured = this.options.pressured?.() === true;
+    const pressured = this.pressureOnce();
     for (const waiter of this.waiters) {
       const reason = this.waitReason(availableBytes, pressured);
       if (reason === undefined) this.admit(waiter);
@@ -169,12 +170,18 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
     }
   }
 
-  private waitReason(availableBytes: number, pressured: boolean): WaitReason | undefined {
+  /** Reads the OS pressure at most once per drain, and only when the byte budget would admit. */
+  private pressureOnce(): () => boolean {
+    let reading: boolean | undefined;
+    return (): boolean => (reading ??= this.options.pressured?.() === true);
+  }
+
+  private waitReason(availableBytes: number, pressured: () => boolean): WaitReason | undefined {
     const budget = this.budget;
     if (budget === undefined || !Number.isSafeInteger(availableBytes) || availableBytes <= 0)
       return "observation-unavailable";
     const requiredBytes = budget.headroomBytes + budget.reservationBytes;
-    if (pressured || availableBytes < requiredBytes) return "memory-pressure";
+    if (availableBytes < requiredBytes || pressured()) return "memory-pressure";
     if (availableBytes < requiredBytes + this.starting * budget.reservationBytes)
       return "in-flight-starts";
     return undefined;

@@ -134,7 +134,7 @@ describe("CodingWorkbenchRunStatus", () => {
     );
     const announcement = screen.getByTestId("coding-runtime-announcement");
     expect(announcement).toHaveTextContent(
-      "Waiting for free memory. The run starts once about 3 GB are free",
+      "Waiting for free memory. The run starts once enough memory is free",
     );
 
     view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);

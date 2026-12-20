@@ -98,7 +98,7 @@ describe("native startup memory admission", () => {
     });
     const small = startupMemoryBudget(16 * GIB);
     expect(small?.headroomBytes).toBe(2 * GIB);
-    expect(small?.reservationBytes).toBeLessThanOrEqual(GIB);
+    expect(small?.reservationBytes).toBe(Math.floor((14 * GIB) / 16));
     expect(startupMemoryBudget(PHYSICAL_BYTES)).toEqual({
       headroomBytes: 1_600,
       reservationBytes: 300,
@@ -122,6 +122,7 @@ describe("native startup memory admission", () => {
   it.each([
     ["16 GiB host with 5 GiB available", 16 * GIB, 5 * GIB],
     ["32 GiB MacBook with an IDE open and 6 GiB available", 32 * GIB, 6 * GIB],
+    ["128 GiB host with 12 GiB available", 128 * GIB, 12 * GIB],
   ] as const)(
     "admits five parallel starts on a %s as memory allows, in order",
     async (_label, physical, available) => {
@@ -130,7 +131,6 @@ describe("native startup memory admission", () => {
       if (budget === undefined) throw new Error("the host has a budget");
       const fit = Math.floor((available - budget.headroomBytes) / budget.reservationBytes);
       expect(fit).toBeGreaterThanOrEqual(1);
-      expect(fit).toBeLessThan(5);
       const { admission, lines } = fixture(available, physical);
       const signal = new AbortController().signal;
       const runIds = [
@@ -141,11 +141,12 @@ describe("native startup memory admission", () => {
         "coding-run-5",
       ];
       const starts = runIds.map((runId) => admission.acquire(runId, signal));
-      expect(admittedRuns(lines)).toEqual(runIds.slice(0, fit));
-      expect(lines.at(-1)).toMatchObject({
-        correlationId: "coding-run-5",
-        extra: { state: "queued", reason: "in-flight-starts" },
-      });
+      expect(admittedRuns(lines)).toEqual(runIds.slice(0, Math.min(fit, runIds.length)));
+      if (fit < runIds.length)
+        expect(lines.at(-1)).toMatchObject({
+          correlationId: "coding-run-5",
+          extra: { state: "queued", reason: "in-flight-starts" },
+        });
       const releases: (() => void)[] = [];
       for (const [index, start] of starts.entries()) {
         if (index >= fit) {
