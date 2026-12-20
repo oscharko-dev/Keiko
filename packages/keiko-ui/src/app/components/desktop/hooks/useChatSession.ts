@@ -120,7 +120,7 @@ import type { PendingDocument } from "./documentContext";
 import { sleepUnlessAborted } from "./abortable-sleep";
 export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
 import type { PendingAttachmentPreparation } from "./chat-attachment-upload";
-import type { SettledStopTurn } from "./chat-turn-recovery";
+import type { SettledStopTurn, UnsentDraftInput, UnsentDraftSession } from "./chat-turn-recovery";
 import type {
   CanonicalVoiceDeliveryRuntime,
   CanonicalVoiceQueueDelivery,
@@ -877,6 +877,7 @@ function sessionWithoutProject(previous: SessionState, projectPath: string): Ses
 // The send in flight and the chat and project it was started in. The project is the send's own, not
 // the navigation target, which may already name another project while this answer still arrives.
 interface SendControllerOwner {
+  readonly correlationId?: string;
   readonly kind: "composer" | "canonical-voice";
   readonly conversationId: string;
   readonly projectPath: string;
@@ -1160,7 +1161,7 @@ interface UngroundedSendRequest {
   readonly attachments: readonly ConversationAttachmentDescriptorWire[];
   readonly memory: ConversationMemoryRequestWire;
   readonly clientTurnId: string | undefined;
-  readonly correlationId?: string;
+  readonly correlationId: string;
 }
 
 function desktopChatInputForUngrounded(
@@ -1201,7 +1202,7 @@ interface SendAttemptRequest {
   readonly attachmentSnapshot: readonly PendingAttachment[];
   readonly forceBuffered: boolean;
   readonly clientTurnId: string | undefined;
-  readonly correlationId?: string;
+  readonly correlationId: string;
 }
 
 interface GroundedSendRequest extends Pick<
@@ -1690,6 +1691,36 @@ function selectCanonicalVoiceDeliveryRuntime(
   }
   const fallback = canonicalVoicePageOutbox.runtimes.get(fallbackOwner);
   return fallback === undefined ? undefined : { owner: fallbackOwner, registration: fallback };
+}
+
+type DraftRecoveryActivity = "restored" | "skipped-owner" | "skipped-draft" | "skipped-unproven";
+
+function reportDraftRecovery(input: UnsentDraftInput, activity: DraftRecoveryActivity): void {
+  const prefix = input.scopeRefusal ? "scope-refusal" : "send-failure";
+  reportClientDiagnostic(
+    input.scopeRefusal
+      ? "Keiko scope-refused composer recovery."
+      : "Keiko failed composer recovery.",
+    { correlationId: input.correlationId, composerActivity: `${prefix}-${activity}` },
+  );
+}
+
+// Keep the proof, revision check and report available even if a stale tab cannot reload the
+// optional scope reader. A more recent edit or a different chat always wins.
+export async function recoverUnsentDraft(
+  input: UnsentDraftInput,
+  session: UnsentDraftSession,
+): Promise<void> {
+  const recovery = await loadChatTurnRecovery(input.correlationId);
+  if (!session.owns()) return reportDraftRecovery(input, "skipped-owner");
+  if (!input.recoverable) return reportDraftRecovery(input, "skipped-unproven");
+  if (input.scopeRefusal && recovery !== undefined) {
+    await recovery.refreshRefusedScope(input, session);
+    if (!session.owns()) return reportDraftRecovery(input, "skipped-owner");
+  }
+  if (!session.draftIsCurrent()) return reportDraftRecovery(input, "skipped-draft");
+  session.restore(input.text);
+  reportDraftRecovery(input, "restored");
 }
 
 type ChatTurnRecovery = typeof import("./chat-turn-recovery");
@@ -3524,6 +3555,7 @@ function transcriptDecision(
 }
 
 interface TypedDraftRecovery extends SentAttachmentContext {
+  readonly correlationId: string;
   readonly pending?: boolean | undefined;
   readonly confirmedAssistantId?: string | undefined;
   readonly failedCanonicalTurn?: boolean | undefined;
@@ -3799,18 +3831,29 @@ function pendingStopTarget(
     return { chatId: saved.chatId, reference: Promise.resolve(saved.canonicalTurnRef) };
   return undefined;
 }
+function reportStopFailure(
+  message: "Chat stop notice failed." | "Chat pending turn cancellation failed.",
+  error: unknown,
+  correlationId: string | undefined,
+): void {
+  reportClientDiagnostic(message, {
+    kind: "other",
+    correlationId: correlationIdOf(error) ?? correlationId,
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+  });
+}
 /** Tells the server to stop a leased turn the browser has already detached from. */
-async function noticeServerOfStop(chatId: string, clientTurnId: string): Promise<void> {
+async function noticeServerOfStop(
+  chatId: string,
+  clientTurnId: string,
+  correlationId: string | undefined,
+): Promise<void> {
   try {
     const canonicalTurnRef = await canonicalTurnReferenceForClient(chatId, clientTurnId);
     await cancelDesktopChatTurn({ chatId, canonicalTurnRef });
   } catch (error) {
-    reportClientDiagnostic("Chat stop notice failed.", {
-      kind: "other",
-      correlationId: correlationIdOf(error),
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
+    reportStopFailure("Chat stop notice failed.", error, correlationId);
   }
 }
 function restoredToolTurnStatus(message: ChatMessage): SendStatus {
@@ -5189,7 +5232,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       return new Promise<SendAttemptOutcome>((resolve, reject) => {
         const context: StreamFailureContext = {
           kind: "other",
-          correlationId: request.correlationId ?? newClientCorrelationId(),
+          correlationId: request.correlationId,
         };
         prepareStream(signal, context.correlationId)
           .then((tools) => {
@@ -5529,7 +5572,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         project: request.project,
         documentContext: documentBundle.entries,
         attachments,
-        ...(correlationId === undefined ? {} : { correlationId }),
+        correlationId,
       };
       const terminal =
         request.forceBuffered || staged.some((attachment) => attachment.kind === "image")
@@ -5817,6 +5860,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       chatId: string,
       reference: Promise<string>,
       controller: AbortController | null,
+      correlationId: string | undefined,
     ): Promise<void> => {
       const owner = pendingToolStopOwnerRef.current;
       const predecessor = owner.attempt;
@@ -5838,11 +5882,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
         // No running worker: the review may have been decided elsewhere, so show the saved state.
         if (!outcome.cancelled)
-          settled = await loadChatTurnRecovery().then((recovery) =>
+          settled = await loadChatTurnRecovery(correlationId).then((recovery) =>
             recovery?.readSettledStopTurn(
               sessionStateRef.current.activeChat,
               chatId,
               canonicalTurnRef,
+              correlationId,
             ),
           );
       } catch (error_) {
@@ -5850,12 +5895,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         attempt ??= claimStoppedTurn(owner, predecessor, { chatId, controller });
         if (attempt !== undefined && ownsStoppedTurn(owner, attempt))
           setError(t("chat.pendingCancellation.unconfirmed"));
-        reportClientDiagnostic("Chat pending turn cancellation failed.", {
-          kind: "other",
-          correlationId: correlationIdOf(error_),
-          errorKind: bffRequestErrorKind(error_),
-          errorEvidence: clientErrorEvidence(error_),
-        });
+        reportStopFailure("Chat pending turn cancellation failed.", error_, correlationId);
       } finally {
         if (attempt !== undefined) settleStoppedToolTurn(owner, attempt, failed);
         if (settled !== undefined) presentSettledStop(owner, settled);
@@ -5867,6 +5907,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const cancelSend = useCallback(() => {
     if (!isInFlight(sendStatusRef.current)) return;
     const controller = sendControllerRef.current;
+    const correlationId = sendControllerOwnerRef.current?.correlationId;
     const target = pendingStopTarget({
       awaitingDecision: sendStatusRef.current === "awaiting-decision",
       live: sendCanonicalIdentityRef.current,
@@ -5878,7 +5919,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       activeChatId: activeChatIdRef.current,
     });
     if (target !== undefined) {
-      launchChatWork(stopPendingToolTurn(target.chatId, target.reference, controller));
+      launchChatWork(
+        stopPendingToolTurn(target.chatId, target.reference, controller, correlationId),
+      );
       return;
     }
     // The transport aborts at once. A turn that carried the bounded lease may still have a review
@@ -5886,7 +5929,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const leased = sendCanonicalIdentityRef.current;
     controller?.abort();
     releaseCancelledSendController();
-    if (leased !== null) launchChatWork(noticeServerOfStop(leased.chatId, leased.clientTurnId));
+    if (leased !== null)
+      launchChatWork(noticeServerOfStop(leased.chatId, leased.clientTurnId, correlationId));
   }, [releaseCancelledSendController, stopPendingToolTurn]);
 
   // ADR-0154 D4 barge-in. Unlike cancelSend (the visible stop control, which cancels whatever the
@@ -5969,19 +6013,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const { terminal } = input;
       if (input.draftRevision === undefined || terminal.status !== "failed") return;
       const recoverable = isRecoverableFailedSend(input);
-      const correlationId = terminal.correlationId ?? newClientCorrelationId();
-      const recovery = await loadChatTurnRecovery(correlationId);
-      if (recovery === undefined) {
-        // Without the recovery code, still hand a provably unsent text back to its composer.
-        if (
-          recoverable &&
-          ownsSubmittedTurn(input) &&
-          draftRevisionRef.current === input.draftRevision
-        )
-          setDraft(input.text);
-        return;
-      }
-      await recovery.recoverUnsentDraft(
+      const correlationId = terminal.correlationId ?? input.correlationId;
+      await recoverUnsentDraft(
         { ...input, scopeRefusal: isScopeChangeRefusal(terminal), recoverable, correlationId },
         {
           owns: () => ownsSubmittedTurn(input),
@@ -6113,6 +6146,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           ? expectedMarkdownSkillSelection(markdownSkill)
           : canonicalTarget.expectedSkillSelectionRevision;
       const clientTurnId = options?.clientTurnId ?? crypto.randomUUID();
+      const correlationId = options?.correlationId ?? newClientCorrelationId();
       const optimistic =
         options?.optimisticMessage ?? canonicalVoiceOptimisticMessage(chat.id, content);
       // Synchronously commit to "queued" so a re-entrant call in the same tick
@@ -6142,12 +6176,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       pendingToolStopOwnerRef.current = {};
       sendControllerOwnerRef.current = {
         kind: canonicalTarget === undefined ? "composer" : "canonical-voice",
+        correlationId,
         conversationId: chat.id,
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
       // Warm the optional recovery code in parallel. Transcript reads never wait for it.
-      void loadChatTurnRecovery(options?.correlationId);
+      void loadChatTurnRecovery(correlationId);
       setLatestMemory(undefined);
       try {
         const { terminal, ...attachments } = await executeSendAttempt({
@@ -6163,7 +6198,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           githubReviewPublication: options?.githubReviewPublication,
           expectedSkillSelectionRevision,
           clientTurnId,
-          ...(options?.correlationId === undefined ? {} : { correlationId: options.correlationId }),
+          correlationId,
         });
         if (terminal.status === "failed" && terminal.scopeChanged === true)
           void markdownSkill.refresh();
@@ -6179,6 +6214,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         });
         const recovery: TypedDraftRecovery = {
           ...attachments,
+          correlationId,
           confirmedAssistantId:
             settled.status === "completed" ? settled.assistantMessageId : undefined,
           pending,

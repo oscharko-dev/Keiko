@@ -23,6 +23,7 @@ export async function readSettledStopTurn(
   chat: Chat | undefined,
   chatId: string,
   canonicalTurnRef: string,
+  correlationId?: string,
 ): Promise<SettledStopTurn | undefined> {
   if (chat?.id !== chatId) return undefined;
   try {
@@ -34,7 +35,7 @@ export async function readSettledStopTurn(
   } catch (error) {
     reportClientDiagnostic("Chat settled turn read after Stop failed.", {
       kind: "other",
-      correlationId: correlationIdOf(error),
+      correlationId: correlationIdOf(error) ?? correlationId,
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
     });
@@ -66,43 +67,24 @@ export interface UnsentDraftSession {
   readonly upsert: (chat: Chat) => void;
 }
 
-type DraftRecoveryActivity = "restored" | "skipped-owner" | "skipped-draft" | "skipped-unproven";
-
-function reportDraftRecovery(input: UnsentDraftInput, activity: DraftRecoveryActivity): void {
-  const prefix = input.scopeRefusal ? "scope-refusal" : "send-failure";
-  reportClientDiagnostic(
-    input.scopeRefusal
-      ? "Keiko scope-refused composer recovery."
-      : "Keiko failed composer recovery.",
-    { correlationId: input.correlationId, composerActivity: `${prefix}-${activity}` },
-  );
-}
-
 // A refused turn may have a newer draft in another window. While its scope refresh runs,
 // release only the provisional edit over an empty saved base so that revision can arrive.
-function releaseProvisionalDraft(input: UnsentDraftInput, session: UnsentDraftSession): void {
-  if (!input.scopeRefusal || !session.draftIsCurrent()) return;
+function releaseProvisionalDraft(session: UnsentDraftSession): void {
+  if (!session.draftIsCurrent()) return;
   const entry = session.draftEntry();
   if (!entry.pending && entry.base?.text === "") session.clearDraftState();
 }
 
-/** Returns a failed send's typed text to the composer while its session still owns that send. */
-export async function recoverUnsentDraft(
+/** Refresh a refused scope while its original chat still owns this send. */
+export async function refreshRefusedScope(
   input: UnsentDraftInput,
   session: UnsentDraftSession,
 ): Promise<void> {
-  if (!session.owns()) return reportDraftRecovery(input, "skipped-owner");
-  if (!input.recoverable) return reportDraftRecovery(input, "skipped-unproven");
-  releaseProvisionalDraft(input, session);
+  releaseProvisionalDraft(session);
   const refreshingChat = session.activeChat();
-  const refreshed = input.scopeRefusal
-    ? await refreshScopeRefusedChat(input, input.correlationId)
-    : undefined;
-  if (!session.owns()) return reportDraftRecovery(input, "skipped-owner");
-  if (refreshed !== undefined && session.activeChat() === refreshingChat) session.upsert(refreshed);
-  if (!session.draftIsCurrent()) return reportDraftRecovery(input, "skipped-draft");
-  session.restore(input.text);
-  reportDraftRecovery(input, "restored");
+  const refreshed = await refreshScopeRefusedChat(input, input.correlationId);
+  if (refreshed !== undefined && session.owns() && session.activeChat() === refreshingChat)
+    session.upsert(refreshed);
 }
 
 /** Re-reads the refused chat so the composer shows the scope the server holds now. */

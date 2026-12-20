@@ -68,6 +68,7 @@ import {
   notifyChatUpsert,
   pickChatModelId,
   RUN_SUMMARY_SYNC_INTERVAL_MS,
+  recoverUnsentDraft,
   resolveSelectedModelId,
   type SendMessageOutcome,
   type UseChatSessionResult,
@@ -4773,7 +4774,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
           expectedGroundingScopeIdentity: refreshed.groundingScopeIdentity,
         }),
         expect.any(AbortSignal),
-        undefined,
+        expect.stringMatching(/^[a-zA-Z0-9-]{1,128}$/u),
       );
     },
   );
@@ -4967,7 +4968,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
         expectedGroundingScopeIdentity: persisted.groundingScopeIdentity,
       }),
       expect.any(AbortSignal),
-      undefined,
+      expect.stringMatching(/^[a-zA-Z0-9-]{1,128}$/u),
     );
     expect(result.current.activeChat?.connectedScopes).toEqual(persisted.connectedScopes);
   });
@@ -10966,7 +10967,6 @@ describe("Chat turn recovery", () => {
   });
 
   it("never replaces a draft edited while the refused scope refreshed", async () => {
-    const { recoverUnsentDraft } = await import("./chat-turn-recovery");
     const active = chat();
     const updated = chat({ title: "Refreshed" });
     const session: import("./chat-turn-recovery").UnsentDraftSession = {
