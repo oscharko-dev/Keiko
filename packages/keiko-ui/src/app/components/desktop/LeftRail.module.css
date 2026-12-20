@@ -90,3 +90,33 @@
     box-shadow: inset 0 0 0 2px MarkText;
   }
 }
+
+/* Knowledge Pods tile while a pod is processed (design-system/knowledge-pods.html#mock-long-states):
+   a small accent ring in the corner, still, its arc the share of documents done. */
+.cmpRingHost {
+  position: relative;
+}
+
+.cmpRing {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 12px;
+  height: 12px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.cmpRing circle {
+  fill: none;
+  stroke-width: 2;
+}
+
+.cmpRingTrack {
+  stroke: var(--border-default);
+}
+
+.cmpRingArc {
+  stroke: var(--text-accent);
+  stroke-linecap: round;
+}

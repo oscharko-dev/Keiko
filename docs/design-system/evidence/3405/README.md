@@ -1399,3 +1399,10 @@ The release branch merged the Knowledge Pod search label into the 1.6.0 message 
 text or layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the
 three records bind the merged sources. The macOS captures were not kept; the committed Linux
 captures stay.
+
+## Knowledge Pods name and glossary — 2026-12-19 (1.7.0)
+
+The message catalogs now name the Local Knowledge window "Knowledge Pods" and carry the new Knowledge
+Pods texts, including the broad-folder confirmation, on top of the 1.6.0 catalogs. No updater text or
+layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records
+bind the new sources. The captures were not kept; the committed Linux captures stay.

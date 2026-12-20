@@ -37,6 +37,7 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { formatError } from "./format-error";
+import { useConfirmDialogEscape } from "./disconnect-dialog";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -782,22 +783,6 @@ function DialogActions(props: ActionsProps): ReactNode {
   );
 }
 
-function useEscape(dialogRef: RefObject<HTMLDialogElement | null>, onCancel: () => void): void {
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onCancel();
-    };
-    dialog.addEventListener("keydown", onKeyDown);
-    return (): void => {
-      dialog.removeEventListener("keydown", onKeyDown);
-    };
-  }, [dialogRef, onCancel]);
-}
-
 // Moves focus to the step's title whenever the step changes, so the new question is announced and
 // focus never stays on a button that just turned disabled.
 function useStepFocus(
@@ -823,7 +808,7 @@ function useDialogFocus(
   useDialogTabTrap(dialogRef);
   // The dialog is the focus scope: focus a person already moved into it (a step title) stays there.
   useModalInteractionLock({ initialFocusRef: cancelRef, modalFocusScopeRef: dialogRef });
-  useEscape(dialogRef, onCancel);
+  useConfirmDialogEscape(dialogRef, onCancel);
 }
 
 // A retry starts from the choices of the run that settled: a failed or finished pod keeps

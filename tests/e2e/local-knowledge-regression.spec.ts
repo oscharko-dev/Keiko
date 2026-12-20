@@ -46,9 +46,10 @@ const JIRA_LAYOUT_POD: AtlassianCredentialPublicMetadata = {
 const EXPECTED_POD_ROW_LAYOUT = {
   rowHeight: 54,
   paddingTop: 10,
-  paddingRight: 12,
+  // design-system/knowledge-pods.html .kp-row: padding 10px 14px, name weight 600.
+  paddingRight: 14,
   paddingBottom: 10,
-  paddingLeft: 12,
+  paddingLeft: 14,
   iconWidth: 32,
   iconHeight: 32,
   iconRadius: "8px",
@@ -58,7 +59,7 @@ const EXPECTED_POD_ROW_LAYOUT = {
   glyphOffsetY: 8.5,
   gap: 10,
   fontSize: "13px",
-  fontWeight: "500",
+  fontWeight: "600",
 };
 const CORPUS_ROOT =
   process.env.KEIKO_LK_E2E_CORPUS ?? "/Users/oscharko-dev/Keiko-Test-Data/Local-Knowledge-E2E";
@@ -656,10 +657,17 @@ async function expectIndexed(
   return current;
 }
 
-// #2485: the large-documents section moved inside the collapsed "Status, sources, and
-// diagnostics" disclosure on the pod detail page — open it before asserting the region.
+// The large-documents section lives inside the one collapsed "Technical details" disclosure on the
+// pod page (design-system/knowledge-pods.html#pod) — open it before asserting the region.
 async function openAdvancedDiagnostics(page: Page): Promise<void> {
-  await page.getByText("Status, sources, and diagnostics").click();
+  await page.getByText("Technical details", { exact: true }).click();
+}
+
+// Inside Technical details every topic is one closed row (Index, Large documents, Maintenance,
+// Limits, …); open the named row before asserting what it holds.
+async function openTechnicalRow(page: Page, id: string): Promise<void> {
+  const row = page.getByTestId(`pod-tech-${id}`);
+  if ((await row.getAttribute("open")) === null) await row.locator("summary").first().click();
 }
 
 async function assertSmallPdfLargeDocumentEvidence(
@@ -689,6 +697,7 @@ async function assertSmallPdfLargeDocumentEvidence(
   expect(countRows("extraction_checkpoints", smallPdfId)).toBeGreaterThan(0);
   await page.goto(`/local-knowledge/capsule?capsuleId=${encodeURIComponent(smallPdfId)}`);
   await openAdvancedDiagnostics(page);
+  await openTechnicalRow(page, "large");
   const largeDocuments = page.getByRole("region", { name: "Large documents" });
   await expect(largeDocuments.getByRole("heading", { name: "Large documents" })).toBeVisible();
   await expect(largeDocuments.getByRole("status")).toHaveText("Idle");
@@ -724,6 +733,7 @@ async function assertLargeDocumentResumeControl(
   expect(interruptedDetail.largeDocumentHealth?.resumableDocuments.length ?? 0).toBeGreaterThan(0);
   await page.goto(`/local-knowledge/capsule?capsuleId=${encodeURIComponent(smallPdfId)}`);
   await openAdvancedDiagnostics(page);
+  await openTechnicalRow(page, "large");
   await expect(largeDocuments.getByText("Cancelled")).toBeVisible();
   await expect(largeDocuments.getByText(/resumable/u)).toBeVisible();
   await expect(
@@ -742,7 +752,7 @@ async function openLocalKnowledge(page: Page): Promise<void> {
   // to take effect.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if ((await heading.count()) > 0) break;
-    await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+    await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
     const appeared = await heading
       .waitFor({ state: "attached", timeout: 10_000 })
       .then(() => true)
@@ -834,7 +844,8 @@ async function captureGroundingCatalogEvidence(
 }
 
 async function uiCreateCapsule(page: Page, displayName: string): Promise<KnowledgeCapsule> {
-  await page.getByRole("button", { name: "Create Knowledge Pod", exact: true }).click();
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Documents/u }).click();
   const createDialog = page.getByRole("dialog", { name: "Create Knowledge Pod" });
   await expect(createDialog.getByRole("textbox")).toHaveCount(1);
   await expect(createDialog.getByRole("radio")).toHaveCount(0);
@@ -861,8 +872,8 @@ async function uiCreateCapsule(page: Page, displayName: string): Promise<Knowled
     modelUsePolicy: standardPodModelUsePolicy(),
   });
   await expect(page.getByRole("heading", { name: displayName.trim(), exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Select documents", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Back to Knowledge Pods", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Add documents", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to all Knowledge Pods", exact: true }).click();
   await expect(
     page.getByRole("article", { name: `Knowledge Pod: ${displayName.trim()}` }),
   ).toBeVisible();
@@ -871,15 +882,13 @@ async function uiCreateCapsule(page: Page, displayName: string): Promise<Knowled
 
 async function uiOpenCapsuleMenu(page: Page, displayName: string): Promise<Locator> {
   const row = page.getByRole("article", { name: `Knowledge Pod: ${displayName}` });
-  await row.getByRole("button", { name: `Actions for Knowledge Pod ${displayName}` }).click();
-  return row.getByRole("menu", { name: `Actions for Knowledge Pod ${displayName}` });
+  await row.getByRole("button", { name: `More for ${displayName}` }).click();
+  return row.getByRole("menu", { name: `More for ${displayName}` });
 }
 
 async function uiOpenCapsuleDetails(page: Page, displayName: string): Promise<void> {
   const menu = await uiOpenCapsuleMenu(page, displayName);
-  await menu
-    .getByRole("menuitem", { name: `Open details for Knowledge Pod ${displayName}`, exact: true })
-    .click();
+  await menu.getByRole("menuitem", { name: "Open", exact: true }).click();
 }
 
 async function expectPodRowFits(row: Locator, width: number): Promise<void> {
@@ -946,7 +955,7 @@ function podRowGeometry(element: Element): Record<string, number | string> | nul
 }
 
 async function expectPodRowsMatch(page: Page, knowledgeRow: Locator): Promise<void> {
-  const jiraSection = page.getByRole("region", { name: "Jira Live Pods", exact: true });
+  const jiraSection = page.getByRole("region", { name: "Jira", exact: true });
   const jiraRow = jiraSection.getByTestId("acx-connector");
   await expect
     .poll(async () => {
@@ -960,15 +969,16 @@ async function expectPodRowsMatch(page: Page, knowledgeRow: Locator): Promise<vo
         ...knowledgeLayout
       } = knowledge;
       const { iconX: jiraIconX, glyphX: jiraGlyphX, nameX: jiraNameX, ...jiraLayout } = jira;
+      // Each group of the one list: its heading to its first row is the same distance.
       const knowledgeGap = await knowledgeRow.evaluate((element) => {
-        const header = element.closest(".lk-page")?.querySelector(".lk-header");
+        const header = element.closest('[data-testid="pod-list-frame"]')?.querySelector("h2");
         return header === null || header === undefined
           ? null
           : element.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
       });
       const jiraGap = await jiraSection.evaluate((element) => {
-        const header = element.querySelector(".lk-header");
-        const row = element.querySelector(".acx-card");
+        const header = element.querySelector("h2");
+        const row = element.querySelector('[data-testid="acx-connector"]');
         return header === null || row === null
           ? null
           : row.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
@@ -992,44 +1002,19 @@ async function expectPodRowsMatch(page: Page, knowledgeRow: Locator): Promise<vo
     });
 }
 
+// One list (design-system/knowledge-pods.html): Jira Pods are a group of the same list, headed
+// "Jira", with the same row as a Knowledge Pod. No Jira Pod means no group and no placeholder; a Jira
+// Pod is created from the page's one Create menu.
 async function expectJiraPodSection(page: Page, healthy: boolean, width: number): Promise<void> {
-  const section = page.getByRole("region", { name: "Jira Live Pods", exact: true });
-  await expect(section.getByRole("heading")).toHaveCount(1);
-  const toolbar = section.locator("header");
-  await expect(toolbar.getByRole("heading", { name: "Jira Live Pods", exact: true })).toBeVisible();
-  const createJira = toolbar.getByRole("button", { name: "Create Jira Pod", exact: true });
-  await expect(createJira).toBeVisible();
-  await expect
-    .poll(async () =>
-      Math.abs(
-        (await createJira.evaluate((element) => element.getBoundingClientRect().width)) -
-          (await page
-            .getByRole("button", { name: "Create Knowledge Pod", exact: true })
-            .evaluate((element) => element.getBoundingClientRect().width)),
-      ),
-    )
-    .toBeLessThan(0.1);
-  await expectPodRowFits(section, width);
+  const section = page.getByRole("region", { name: "Jira", exact: true });
   if (!healthy) {
-    const empty = section.getByText("No Jira Pods yet.", { exact: true });
-    await expect(empty).toBeVisible();
-    await expect
-      // The layout height: on a narrow viewport the workspace scene zooms out (#4756), which scales
-      // the painted box but not the row's own layout.
-      .poll(() => empty.evaluate((element) => (element as HTMLElement).offsetHeight))
-      .toBe(54);
-    expect(
-      await toolbar.evaluate((element) => {
-        const empty = element.parentElement?.querySelector(".acx-empty");
-        return (
-          empty !== null &&
-          empty !== undefined &&
-          (element.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
-        );
-      }),
-    ).toBe(true);
+    await expect(section).toHaveCount(0);
+    await expect(page.getByText("No Jira Pods yet.", { exact: true })).toHaveCount(0);
     return;
   }
+  await expect(section.getByRole("heading")).toHaveCount(1);
+  await expect(section.getByRole("heading", { name: "Jira", exact: true })).toBeVisible();
+  await expectPodRowFits(section, width);
   const card = section.getByTestId("acx-connector");
   await expect(card.locator(".lk-capsule-name")).toHaveText(JIRA_LAYOUT_POD.displayName);
   await expect
@@ -1042,11 +1027,19 @@ async function expectJiraPodSection(page: Page, healthy: boolean, width: number)
         ),
     )
     .toBe(true);
+  // The row names the host, never the full address, and says its state in words.
   await expect(card.getByText(JIRA_LAYOUT_POD.baseUrl, { exact: true })).toHaveCount(0);
-  await expect(card.getByTestId("acx-pod-state")).toHaveCount(0);
+  await expect(card.getByText("jira.example.invalid", { exact: true })).toBeVisible();
+  await expect(card.getByTestId("acx-pod-state")).toHaveText("Connected");
   await expect(card.locator(".acx-hint")).toHaveCount(0);
-  await expect(card.getByRole("button")).toHaveCount(3);
-  await expect(card.getByRole("button", { name: "Add to workspace", exact: true })).toBeVisible();
+  // Drag identity, Use in chat, a visible Delete, and More: the same four as a Knowledge Pod row.
+  await expect(card.getByRole("button")).toHaveCount(4);
+  await expect(
+    card.getByRole("button", { name: `Use in chat: ${JIRA_LAYOUT_POD.displayName}`, exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("button", { name: `Delete ${JIRA_LAYOUT_POD.displayName}`, exact: true }),
+  ).toBeVisible();
   await expectPodRowFits(card, width);
   const actions = card.getByRole("button", {
     name: `More actions: ${JIRA_LAYOUT_POD.displayName}`,
@@ -1074,14 +1067,23 @@ async function uiRenameCapsule(page: Page, fromName: string, toName: string): Pr
   await input.fill(toName);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("heading", { name: toName })).toBeVisible();
-  await page.getByRole("button", { name: "Back to Knowledge Pods" }).click();
+  await page.getByRole("button", { name: "Back to all Knowledge Pods" }).click();
   await expect(page.getByRole("article", { name: `Knowledge Pod: ${toName}` })).toBeVisible();
 }
 
-// #2485: the limit summary, refresh/repair/rebuild, and delete controls live inside the collapsed
-// "Maintenance and deletion" disclosure on the pod detail page — open it before using them.
-async function openMaintenanceSection(page: Page): Promise<void> {
-  await page.getByText("Maintenance and deletion").click();
+// Repair/re-embed/rebuild live in Technical details › Maintenance and the size limit in
+// Technical details › Limits on the pod page; Process changes sits in the header's ⋯ menu and
+// Delete in the header itself.
+async function openTechnicalDetailsRow(page: Page, id: "limits"): Promise<void> {
+  await page.getByText("Technical details", { exact: true }).click();
+  await openTechnicalRow(page, id);
+}
+
+// One "Add documents" button. The stubbed capability lists no combined dialog, so the button opens
+// the Folder… / Files… menu (the Windows and Linux path).
+async function chooseDocuments(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Add documents", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files…", exact: true }).click();
 }
 
 // Epic #1941 (ADR-0118) — the picker buttons open the NATIVE OS dialog through the BFF. Real OS
@@ -1090,7 +1092,7 @@ async function openMaintenanceSection(page: Page): Promise<void> {
 // network layer: the capability answers "supported" (CI runs on Linux where the real BFF answers
 // false), and the open route first reports a user cancellation, then a validated two-file pick.
 // This proves the UI contract end-to-end: cancellation mutates nothing, a pick folds into the
-// shared root + relative files, and Connect proceeds with exactly that state.
+// shared root + relative files, and the add connects exactly that source.
 // #2485: the capability answer is module-memoized in the UI for the whole session
 // (nativeFileDialogSupported caches its first result). On Linux CI the real BFF answers
 // unsupported, so the stub MUST be registered before the app's very first capability fetch
@@ -1122,48 +1124,56 @@ async function stubNativeFileDialog(page: Page, smallFilesRoot: string): Promise
 async function uiExercisePicker(page: Page, capsuleName: string): Promise<void> {
   const smallFilesRoot = join(CORPUS_DATA_ROOT, "small-files");
   await uiOpenCapsuleDetails(page, capsuleName);
-  // The limit summary sits in the maintenance disclosure. #3687 (501e8d199) pinned the shared byte
-  // presenter to exactly one fraction digit ("1.0 GB"; capsule-actions.test.tsx and format.test.ts
-  // hold the same pin), superseding the "1 GB" spelling #2155 had produced.
-  await openMaintenanceSection(page);
-  await expect(page.getByText(/Maximum single file size: 1\.0 GB/u)).toBeVisible();
-  // #2485: Epic #1941/#2097 replaced the source combobox + Browse flow with the native-dialog
-  // picker buttons ("Select folder" / "Select documents") feeding the shared "Source path" +
-  // specific-documents scope. The stubbed endpoints above still prove the same UI contract.
-  const selectDocuments = page.getByRole("button", { name: "Select documents" });
-  await expect(selectDocuments).toBeEnabled();
-  // First pick: the user cancels the native dialog — a non-event that changes no field.
-  await selectDocuments.click();
-  await expect(page.getByLabel("Source path")).toHaveValue("");
+  // The size limit sits in Technical details › Limits. #3687 (501e8d199) pinned the shared byte
+  // presenter to exactly one fraction digit ("1.0 GB"; format.test.ts holds the same pin): the
+  // row's summary and its body both show it.
+  await openTechnicalDetailsRow(page, "limits");
+  const limits = page.getByTestId("pod-tech-limits");
+  await expect(limits.getByText("1.0 GB per file · no time limit", { exact: true })).toBeVisible();
+  await expect(limits.getByText(/A file may be up to 1\.0 GB\./u)).toBeVisible();
+  // First pick: the user cancels the native dialog — a non-event that connects nothing.
+  let connections = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/connection")) {
+      connections += 1;
+    }
+  });
+  await chooseDocuments(page);
+  await expect(page.getByRole("button", { name: "Add documents", exact: true })).toBeEnabled();
+  expect(connections).toBe(0);
 
-  // Second pick: the native dialog returns two validated files under one folder, folded into the
-  // shared root plus relative files (specific-documents scope expands to show them).
-  await selectDocuments.click();
-  await expect(page.getByLabel("Source path")).toHaveValue(smallFilesRoot);
-  const relativeDocuments = page.getByLabel("Relative document paths");
-  await expect(relativeDocuments).toHaveValue(/readme\.md/u);
-  await expect(relativeDocuments).toHaveValue(/notes\.txt/u);
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Index this Knowledge Pod now" })).toBeVisible();
-  await page.getByRole("button", { name: "Back to Knowledge Pods" }).click();
+  // Second pick: two validated files under one folder fold into the shared root plus relative
+  // files, and the add connects that one source.
+  const connection = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && new URL(request.url()).pathname.endsWith("/connection"),
+  );
+  await chooseDocuments(page);
+  const body = (await connection).postDataJSON() as {
+    readonly scope: { readonly rootPath: string; readonly files: readonly string[] };
+  };
+  expect(body.scope.rootPath).toBe(smallFilesRoot);
+  expect([...body.scope.files].sort()).toEqual(["notes.txt", "readme.md"]);
+  await page.getByRole("button", { name: "Back to all Knowledge Pods" }).click();
   await page.unroute("**/api/native-file-dialog/open");
   await page.unroute("**/api/native-file-dialog/capability");
 }
 
+// Delete sits quietly in the pod page header and opens the shared delete dialog: asked once,
+// no typed name.
 async function uiDeleteCapsule(page: Page, displayName: string): Promise<void> {
   await uiOpenCapsuleDetails(page, displayName);
-  await openMaintenanceSection(page);
-  await page.getByRole("button", { name: `Delete Knowledge Pod ${displayName}` }).click();
-  await expect(page.getByRole("dialog", { name: "Delete Knowledge Pod" })).toBeVisible();
-  await page.getByLabel("Type the pod name to confirm").fill("wrong name");
-  await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
-  await page.getByLabel("Type the pod name to confirm").fill(displayName);
-  await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Cancel" }).click();
+  const deleteButton = page.getByRole("button", { name: `Delete Knowledge Pod ${displayName}` });
+  await deleteButton.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByText("Your files stay untouched.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("heading", { name: displayName })).toBeVisible();
-  await page.getByRole("button", { name: `Delete Knowledge Pod ${displayName}` }).click();
-  await page.getByLabel("Type the pod name to confirm").fill(displayName);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await deleteButton.click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete pod", exact: true })
+    .click();
   // AUDIT-E1821-001: the pod is a set member at this call site, so the affected-sets notice
   // gates navigation back to the list until acknowledged.
   await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -1183,9 +1193,11 @@ async function uiCombineCapsules(
   await expect(
     page.getByRole("article", { name: `Knowledge Pod: ${secondCapsuleName}` }),
   ).toBeVisible();
-  const combineButton = page.getByRole("button", { name: "Create Knowledge Pod Set" });
-  await expect(combineButton).toBeEnabled();
-  await combineButton.click();
+  // Collections are created from the one "Create pod" menu (knowledge-pods.html, slice 1).
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  const combineItem = page.getByRole("menuitem", { name: /^Collection/u });
+  await expect(combineItem).not.toHaveAttribute("aria-disabled", "true");
+  await combineItem.click();
   const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod Set" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Create Knowledge Pod Set" }).click();
@@ -1210,12 +1222,11 @@ async function uiAddAndDragPayload(page: Page, capsuleName: string): Promise<voi
   // before the click has landed, and it fails loudly if the add ever stops adding.
   const connectorWindows = page.locator('.window[data-window-id^="connector-"]');
   const connectorWindowsBefore = await connectorWindows.count();
-  await page
-    .getByRole("button", { name: `Add to workspace: Knowledge Pod ${capsuleName}` })
-    .click();
+  const menu = await uiOpenCapsuleMenu(page, capsuleName);
+  await menu.getByRole("menuitem", { name: "Place on canvas", exact: true }).click();
   await expect(connectorWindows).toHaveCount(connectorWindowsBefore + 1);
   const payload = await page
-    .getByRole("button", { name: `Drag Knowledge Pod ${capsuleName} to the workspace` })
+    .getByRole("button", { name: `Open Knowledge Pod ${capsuleName}` })
     .evaluate((node) => {
       const event = new DragEvent("dragstart", {
         bubbles: true,
@@ -1249,7 +1260,12 @@ async function runRegressionPass(
   // separates "empty because the reset worked" from "empty because the backend is down".
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.locator(".lk-alert[role='alert']")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Create Knowledge Pod Set" })).toBeDisabled();
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /^Collection/u })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await page.keyboard.press("Escape");
 
   const uiCapsule = `E2E Pass ${passLabel} UI`;
   const renamedUiCapsule = `E2E Pass ${passLabel} UI Renamed`;
@@ -1371,13 +1387,10 @@ async function runRegressionPass(
   await openLocalKnowledge(page);
   const disconnectMenu = await uiOpenCapsuleMenu(page, `E2E Pass ${passLabel} Disconnect`);
   await disconnectMenu
-    .getByRole("menuitem", {
-      name: `Disconnect Knowledge Pod E2E Pass ${passLabel} Disconnect`,
-      exact: true,
-    })
+    .getByRole("menuitem", { name: "Remove documents from pod", exact: true })
     .click();
-  await expect(page.getByRole("dialog", { name: "Disconnect Knowledge Pod" })).toBeVisible();
-  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Remove documents from pod" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect
     .poll(() => countRows("capsule_sources", disconnectId), {
       timeout: 10_000,
@@ -1427,7 +1440,7 @@ async function uiObserveIndexingOverview(
   request: APIRequestContext,
   capsule: KnowledgeCapsule,
 ): Promise<void> {
-  await page.getByRole("button", { name: "Back to Knowledge Pods", exact: true }).click();
+  await page.getByRole("button", { name: "Back to all Knowledge Pods", exact: true }).click();
   const row = page.getByRole("article", { name: `Knowledge Pod: ${capsule.displayName}` });
   const cancel = row.getByRole("button", {
     name: `Cancel indexing for Knowledge Pod ${capsule.displayName}`,
@@ -1475,28 +1488,25 @@ test("keeps document selection and indexing bound to the newly created Knowledge
   const current = await uiCreateCapsule(page, "Source ownership current");
   try {
     const currentRow = page.getByRole("article", { name: `Knowledge Pod: ${current.displayName}` });
-    await currentRow
-      .getByRole("button", { name: `Add documents to Knowledge Pod ${current.displayName}` })
-      .click();
+    await currentRow.getByRole("button", { name: `Add documents: ${current.displayName}` }).click();
     await expect(
       page.getByRole("heading", { name: current.displayName, exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Select documents", exact: true }).click();
-    await expect(page.getByLabel("Source path")).toHaveValue("");
-    await page.getByRole("button", { name: "Select documents", exact: true }).click();
-    await expect(page.getByLabel("Source path")).toHaveValue(corpus.smallFiles);
+    // The first pick is cancelled and connects nothing; the second adds the two files.
+    await chooseDocuments(page);
+    await expect(page.getByRole("button", { name: "Add documents", exact: true })).toBeEnabled();
     const connection = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname.endsWith("/connection"),
     );
-    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await chooseDocuments(page);
     const connected = await connection;
     expect(new URL(connected.url()).pathname).toBe(
       `/api/local-knowledge/capsules/${encodeURIComponent(current.id)}/connection`,
     );
     expect(connected.status()).toBe(201);
-    await page.getByRole("button", { name: "Index this Knowledge Pod now", exact: true }).click();
+    // Processing starts by itself after documents are added; nobody clicks Process now.
     if (Number(process.env.KEIKO_LK_E2E_EMBEDDING_DELAY_MS ?? "0") > 0) {
       await test.step("G4: overview settles native indexing without remount or reload", async () => {
         await uiObserveIndexingOverview(page, request, current);
@@ -1510,12 +1520,10 @@ test("keeps document selection and indexing bound to the newly created Knowledge
     expect(indexed.health.vectorCount).toBeGreaterThan(0);
     expect(countRows("capsule_sources", previous.id)).toBe(0);
     expect(countRows("documents", previous.id)).toBe(0);
-    await page.getByRole("button", { name: "Back to Knowledge Pods", exact: true }).click();
-    await expect(currentRow.getByRole("button", { name: /start indexing/u })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to all Knowledge Pods", exact: true }).click();
+    await expect(currentRow.getByRole("button", { name: /^Process now/u })).toHaveCount(0);
     await expect(
-      currentRow.getByRole("button", {
-        name: `Add to workspace: Knowledge Pod ${current.displayName}`,
-      }),
+      currentRow.getByRole("button", { name: `More for ${current.displayName}` }),
     ).toBeEnabled();
   } finally {
     for (const capsule of [previous, current]) {
@@ -1580,26 +1588,20 @@ test("creates a Knowledge Pod from its name with the normal model-use policy", a
     const row = page.getByRole("article", { name: "Knowledge Pod: Name-only Knowledge Pod" });
     await expect(row).toHaveAccessibleDescription("");
     const name = row.getByRole("button", {
-      name: "Drag Knowledge Pod Name-only Knowledge Pod to the workspace",
+      name: "Open Knowledge Pod Name-only Knowledge Pod",
       exact: true,
     });
-    await expect(name).toHaveText("Name-only Knowledge Pod");
-    await expect(
-      row.getByRole("button", { name: /^(?:Start indexing|Cancel indexing)/u }),
-    ).toHaveCount(0);
+    // The open handle carries the name and, beneath it, the row's one meta line (concept: one list
+    // with state). The name itself stays exactly the pod's name.
+    await expect(name.locator(".lk-capsule-name")).toHaveText("Name-only Knowledge Pod");
+    await expect(name).toHaveText("Name-only Knowledge PodNo documents yet");
+    await expect(row.getByRole("button", { name: /^(?:Process now|Pause)/u })).toHaveCount(0);
     const addDocuments = row.getByRole("button", {
-      name: "Add documents to Knowledge Pod Name-only Knowledge Pod",
+      name: "Add documents: Name-only Knowledge Pod",
     });
-    const actions = row.getByRole("button", {
-      name: "Actions for Knowledge Pod Name-only Knowledge Pod",
-    });
-    const menu = row.getByRole("menu", {
-      name: "Actions for Knowledge Pod Name-only Knowledge Pod",
-    });
-    const details = menu.getByRole("menuitem", {
-      name: "Open details for Knowledge Pod Name-only Knowledge Pod",
-      exact: true,
-    });
+    const actions = row.getByRole("button", { name: "More for Name-only Knowledge Pod" });
+    const menu = row.getByRole("menu", { name: "More for Name-only Knowledge Pod" });
+    const details = menu.getByRole("menuitem", { name: "Open", exact: true });
     const desktopViewport = page.viewportSize();
     if (desktopViewport === null) throw new TypeError("Expected a configured browser viewport.");
     try {
@@ -1628,15 +1630,9 @@ test("creates a Knowledge Pod from its name with the normal model-use policy", a
     await expectPodRowsMatch(page, row);
     const connectorWindows = page.locator('.window[data-window-id^="connector-"]');
     const connectorWindowsBefore = await connectorWindows.count();
-    const jiraSection = page.getByRole("region", { name: "Jira Live Pods", exact: true });
-    await jiraSection
-      .getByTestId("acx-connector")
-      .getByRole("button", { name: "Add to workspace", exact: true })
-      .click();
-    await expect(connectorWindows).toHaveCount(connectorWindowsBefore + 1);
+    const jiraSection = page.getByRole("region", { name: "Jira", exact: true });
+    // A Jira Pod reaches the workspace by dragging its row, like every pod.
     const jiraNode = connectorWindows.last().getByTestId("knowledge-connector-node");
-    await expect(jiraNode.getByText(JIRA_LAYOUT_POD.displayName, { exact: true })).toBeVisible();
-    await expect(jiraNode.getByText("Verified Jira Pod", { exact: true })).toHaveCount(0);
     const dragIdentity = jiraSection.getByRole("button", {
       name: `Drag Jira Pod ${JIRA_LAYOUT_POD.displayName} to the workspace`,
     });
@@ -1658,30 +1654,34 @@ test("creates a Knowledge Pod from its name with the normal model-use policy", a
     await page.mouse.down();
     await page.mouse.move(dropPoint.x, dropPoint.y, { steps: 12 });
     await page.mouse.up();
-    await expect(connectorWindows).toHaveCount(connectorWindowsBefore + 2);
+    await expect(connectorWindows).toHaveCount(connectorWindowsBefore + 1);
+    await expect(jiraNode.getByText(JIRA_LAYOUT_POD.displayName, { exact: true })).toBeVisible();
+    await expect(jiraNode.getByText("Verified Jira Pod", { exact: true })).toHaveCount(0);
     await expect(connectorWindows.last().getByRole("img", { name: "Jira" })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("pod-workspace.png"), fullPage: true });
     jiraDisplayName = "Renamed Layout Jira Pod";
     await page.reload();
-    await expect(connectorWindows).toHaveCount(connectorWindowsBefore + 2);
+    await expect(connectorWindows).toHaveCount(connectorWindowsBefore + 1);
     await expect(jiraNode.getByText(jiraDisplayName, { exact: true })).toBeVisible();
     await expect(jiraNode.getByText("Verified Jira Pod", { exact: true })).toHaveCount(0);
     await expect(jiraNode.getByText("Live Jira tools", { exact: true })).toHaveCount(0);
     await expect(jiraNode.getByRole("img", { name: "Jira" })).toBeVisible();
     await expect(jiraNode.getByText(JIRA_LAYOUT_POD.displayName, { exact: true })).toHaveCount(0);
     await page.getByRole("heading", { name: "Knowledge Pods", level: 1, exact: true }).click();
+    // Keyboard order of a row: the next step, the visible Delete, then More.
     await addDocuments.focus();
+    await page.keyboard.press("Tab");
+    await expect(
+      row.getByRole("button", { name: "Delete Name-only Knowledge Pod", exact: true }),
+    ).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(actions).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(details).toBeFocused();
-    await expect(details).toHaveText("Details");
+    await expect(details).toHaveText("Open");
     await expect(
-      menu.getByRole("menuitem", {
-        name: "Disconnect Knowledge Pod Name-only Knowledge Pod",
-        exact: true,
-      }),
-    ).toHaveText("Disconnect");
+      menu.getByRole("menuitem", { name: "Remove documents from pod", exact: true }),
+    ).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(
       page.getByRole("heading", { name: "Name-only Knowledge Pod", exact: true }),
@@ -1739,6 +1739,8 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
       },
       201,
     );
+    // Pair first: an unpaired browser only sees "Connect this browser" (ADR-0114 D1).
+    await resetWorkspaceState(page);
     await page.addInitScript(
       ({ argument: { chatId, title }, storageKeys }) => {
         window.localStorage.setItem(

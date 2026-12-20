@@ -31,6 +31,7 @@ import { providerLabelKey } from "./connector-labels";
 import { TextField } from "./TextField";
 import { VerifyConnectionStatus } from "./VerifyConnectionStatus";
 import { useConnectorOperation } from "./useConnectorOperation";
+import styles from "./connectors.module.css";
 
 export type AddConnectorClient = Pick<
   AtlassianConnectorsClient,
@@ -366,7 +367,11 @@ function EntryForm({
         </p>
       ) : null}
       <div className="acx-actions">
-        <button type="submit" className="lk-btn lk-btn-primary" disabled={busy}>
+        <button
+          type="submit"
+          className={`lk-btn lk-btn-primary ${styles.cmpPrimaryStep ?? ""}`}
+          disabled={busy}
+        >
           {t(submitLabelKey(busy, controller.jiraLive, controller.verifying))}
         </button>
         <button type="button" className="lk-btn" onClick={onClose} disabled={busy}>
@@ -399,7 +404,12 @@ function VerifyPhase({
   return (
     <div className="acx-form" data-testid="acx-add-verify">
       <div className="acx-actions">
-        <button type="button" className="lk-btn lk-btn-primary" onClick={runVerify} disabled={busy}>
+        <button
+          type="button"
+          className={`lk-btn lk-btn-primary ${styles.cmpPrimaryStep ?? ""}`}
+          onClick={runVerify}
+          disabled={busy}
+        >
           {busy
             ? t("atlassianConnectors.verify.verifying")
             : t("atlassianConnectors.verify.button")}

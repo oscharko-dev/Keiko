@@ -520,7 +520,12 @@ registerWindowRender("settings", (cfg, ctx) => (
 ));
 registerWindowRender("workspaceTrust", () => <WorkspaceTrustPanel />);
 registerWindowRender("updates", () => <UpdateWindow />);
-registerWindowRender("localKnowledge", () => <ConnectorGraph showBackToWorkspace={false} />);
+registerWindowRender("localKnowledge", (_cfg, ctx) => (
+  <ConnectorGraph
+    showBackToWorkspace={false}
+    onOpenModelSettings={() => ctx.openWindow("settings", { initialTab: "models" })}
+  />
+));
 // Issue #2213 (Epic #2092, ADR-0126) — workspace Problems panel; jump-to-line via ctx.openEditorFile.
 registerWindowRender("problems", (cfg, ctx) => {
   const configuredRoot = str(cfg, "projectPath");

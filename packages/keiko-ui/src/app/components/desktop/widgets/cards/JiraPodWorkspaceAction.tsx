@@ -29,7 +29,7 @@ export function JiraPodWorkspaceAction({
   );
 }
 
-export function LivePodWorkspaceAction({
+function LivePodWorkspaceAction({
   payload,
   disabled = false,
   primary = false,

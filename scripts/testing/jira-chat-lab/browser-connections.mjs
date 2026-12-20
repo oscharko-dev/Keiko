@@ -144,8 +144,8 @@ async function vacantWorkspacePoint(page) {
 }
 
 async function placeJiraNode(page, method) {
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
-  const hub = page.getByRole("region", { name: /Local Knowledge/ });
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
+  const hub = page.getByRole("region", { name: /Knowledge Pods/ });
   const card = hub.getByTestId("acx-connector").filter({ hasText: "Browser Jira" });
   const source = card.getByRole("button", { name: "Add to workspace", exact: true });
   if (method === "keyboard") {
@@ -158,7 +158,7 @@ async function placeJiraNode(page, method) {
   }
   // The rail opens the hub and brings it forward; the hub's own control closes it, so that it
   // does not cover the node on the canvas.
-  await page.getByRole("button", { name: "Close Local Knowledge window", exact: true }).click();
+  await page.getByRole("button", { name: "Close Knowledge Pods window", exact: true }).click();
   await hub.waitFor({ state: "hidden" });
   // The Pod's node on the canvas carries its label. A verified Pod is quiet there: the line that
   // names an unavailable Pod is absent once the node has read the Pod's state.

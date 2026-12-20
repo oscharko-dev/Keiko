@@ -44,3 +44,38 @@
 .cmpActionsMenuItem[data-danger="true"] {
   color: var(--feedback-danger);
 }
+
+/* A menu item with a kind's mark and one line on what it is for (the Create pod menu). */
+.cmpActionsMenuItemRich {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-block: 6px;
+  white-space: normal;
+}
+
+.cmpActionsMenuItemRich[aria-disabled="true"] {
+  cursor: default;
+  color: var(--text-tertiary);
+}
+
+.cmpActionsMenuItemIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--surface-inset);
+}
+
+.cmpActionsMenuItemText {
+  display: grid;
+  gap: 1px;
+}
+
+.cmpActionsMenuItemText small {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}

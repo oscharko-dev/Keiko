@@ -7,6 +7,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
+import { ApiError } from "@/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CapsuleDetail, resumeButtonLabel, staleChunksTone } from "./capsule-detail";
 import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
@@ -180,11 +181,26 @@ async function openAdvanced(
   user: ReturnType<typeof userEvent.setup>,
   t: I18nTranslate = englishT,
 ): Promise<void> {
-  await user.click(await screen.findByText(t("localKnowledge.detail.advanced.summary")));
+  await user.click(await screen.findByText(t("localKnowledge.detail.tech.title")));
 }
 
+// The three summary cards at the top of Technical details carry the search model, the vectors and
+// the latest run (knowledge-pods.html#pod); the job and vector pins read them there.
+async function techSummary(): Promise<ReturnType<typeof within>> {
+  return within(await screen.findByTestId("pod-tech-summary"));
+}
+
+// Opens one closed row of Technical details by its test id ("maintenance", "jobs", …).
+async function openTechRow(user: ReturnType<typeof userEvent.setup>, id: string): Promise<void> {
+  const row = await screen.findByTestId(`pod-tech-${id}`);
+  const summary = row.querySelector("summary");
+  if (summary === null) throw new Error(`Technical details row ${id} has no summary`);
+  await user.click(summary);
+}
+
+// Maintenance lives inside the one Technical details disclosure, which is closed by default.
 async function openMaintenance(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByText("Maintenance and deletion"));
+  await openAdvanced(user);
 }
 
 // ---------------------------------------------------------------------------
@@ -250,7 +266,7 @@ describe("CapsuleDetail — overview section", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("This Knowledge Pod no longer exists.");
     });
 
-    expect(screen.getByRole("link", { name: /back to Knowledge Pods/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^All pods$/i })).toHaveAttribute(
       "href",
       "/local-knowledge",
     );
@@ -284,12 +300,12 @@ describe("CapsuleDetail — overview section", () => {
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
     await openAdvanced(user);
 
-    // STATUS_LABEL_KEYS maps "ready" → "Indexed" — same terminology as the
+    // STATUS_LABEL_KEYS maps "ready" → "Ready" — same terminology as the
     // connector-graph capsule list (uiux-fix F033, C006).
     await waitFor(() => {
-      const badge = screen.getByRole("status", { name: /Status: Indexed/i });
+      const badge = screen.getByRole("status", { name: /Status: Ready/i });
       expect(badge).toBeInTheDocument();
-      expect(badge.textContent).toBe("Indexed");
+      expect(badge.textContent).toBe("Ready");
     });
   });
 
@@ -434,12 +450,14 @@ describe("CapsuleDetail — index status section", () => {
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} />);
 
     const status = within(await screen.findByRole("region", { name: "Index status" }));
-    expect(status.getByText("Not indexed")).toBeInTheDocument();
-    expect(status.getByText("No indexed chunks yet")).toBeInTheDocument();
-    expect(status.queryByText("All chunks embedded")).not.toBeInTheDocument();
+    const summary = await techSummary();
+    expect(summary.getByText("Not processed")).toBeInTheDocument();
+    expect(summary.getByText("No processed chunks yet")).toBeInTheDocument();
+    expect(summary.queryByText("All chunks embedded")).not.toBeInTheDocument();
+    expect(summary.queryByText(englishT("localKnowledge.detail.tech.vectors.match"))).toBeNull();
     expect(status.queryByRole("img", { name: /Indexed chunks with embeddings/u })).toBeNull();
     expect(
-      status.queryByText("Index and vectors are aligned for indexed documents."),
+      status.queryByText("Index and vectors are aligned for processed documents."),
     ).not.toBeInTheDocument();
   });
 
@@ -468,7 +486,7 @@ describe("CapsuleDetail — index status section", () => {
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} />);
 
     await waitFor(() => {
-      expect(screen.getByText("Indexed documents")).toBeInTheDocument();
+      expect(screen.getByText("Processed documents")).toBeInTheDocument();
     });
 
     expect(screen.getByText("76 / 80")).toBeInTheDocument();
@@ -479,7 +497,7 @@ describe("CapsuleDetail — index status section", () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
 
-    const label = await screen.findByText("Indexed documents");
+    const label = await screen.findByText("Processed documents");
     await user.hover(label);
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -526,11 +544,11 @@ describe("CapsuleDetail — partial source indexing", () => {
   }
 
   it.each([
-    ["en", "Index status", "1 document could not be indexed.", "Repair failed files"],
+    ["en", "Index status", "1 document could not be processed.", "Repair failed files"],
     [
       "de",
       "Indexstatus",
-      "1 Dokument konnte nicht indexiert werden.",
+      "1 Dokument konnte nicht eingelesen werden.",
       "Fehlgeschlagene Dateien reparieren",
     ],
   ] as const)(
@@ -545,24 +563,26 @@ describe("CapsuleDetail — partial source indexing", () => {
         </I18nProvider>,
       );
       const status = within(await screen.findByRole("region", { name: title }));
+      const summary = await techSummary();
       expect(status.getByText("2 / 3")).toBeInTheDocument();
-      expect(status.getByText("4 / 4")).toBeInTheDocument();
+      expect(summary.getByText("4 / 4")).toBeInTheDocument();
       const note = status.getByText((text) => text.startsWith(failure));
       expect(note).toHaveTextContent(action);
       expect(note).toHaveTextContent(
         locale === "en"
-          ? "Successfully indexed documents remain available."
-          : "Erfolgreich indexierte Dokumente bleiben verfügbar.",
+          ? "Successfully processed documents remain available."
+          : "Erfolgreich eingelesene Dokumente bleiben verfügbar.",
       );
       expect(
-        status.getByText(
+        summary.getByText(
           locale === "en" ? "Completed with file errors" : "Mit Dateifehlern abgeschlossen",
         ),
       ).toBeInTheDocument();
       expect(note).toHaveAttribute("data-tone", "warn");
       expect(status.queryByText(/current source set|aktuellen Quellensatz/u)).toBeNull();
       const t = locale === "en" ? englishT : germanT;
-      await user.click(screen.getByText(t("localKnowledge.detail.actions.maintenance")));
+      await openAdvanced(user, t);
+      await openTechRow(user, "maintenance");
       expect(
         screen.getByRole("button", {
           name: t("localKnowledge.detail.actions.repair.aria", { name: BASE_CAPSULE.displayName }),
@@ -572,8 +592,8 @@ describe("CapsuleDetail — partial source indexing", () => {
   );
 
   it.each([
-    ["en", "2 documents could not be indexed."],
-    ["de", "2 Dokumente konnten nicht indexiert werden."],
+    ["en", "2 documents could not be processed."],
+    ["de", "2 Dokumente konnten nicht eingelesen werden."],
   ] as const)("localizes multiple current file failures in %s", async (locale, failure) => {
     window.localStorage.setItem(I18N_STORAGE_KEY, locale);
     await loadLocaleMessages(locale);
@@ -586,8 +606,8 @@ describe("CapsuleDetail — partial source indexing", () => {
   });
 
   it.each([
-    ["en", "Indexed chunks with embeddings"],
-    ["de", "Indexierte Chunks mit Embeddings"],
+    ["en", "Processed chunks with embeddings"],
+    ["de", "Eingelesene Chunks mit Embeddings"],
   ] as const)(
     "scopes visible and accessible coverage to indexed chunks in %s",
     async (locale, label) => {
@@ -606,9 +626,9 @@ describe("CapsuleDetail — partial source indexing", () => {
   it("labels a succeeded job with its own file errors in the latest metric and history", async () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(partialDetail())} />);
-    const status = within(await screen.findByRole("region", { name: "Index status" }));
-    expect(status.getByText("Completed with file errors")).toBeInTheDocument();
-    expect(status.queryByText("Succeeded")).toBeNull();
+    const summary = await techSummary();
+    expect(summary.getByText("Completed with file errors")).toBeInTheDocument();
+    expect(summary.queryByText("Succeeded")).toBeNull();
     await openAdvanced(user);
     expect(screen.getAllByText("Completed with file errors")).toHaveLength(2);
   });
@@ -618,8 +638,8 @@ describe("CapsuleDetail — partial source indexing", () => {
       <CapsuleDetail fetchDetailImpl={resolveDetail(partialDetail({}, { failedDocuments: 0 }))} />,
     );
     const status = within(await screen.findByRole("region", { name: "Index status" }));
-    expect(status.getByText("Succeeded")).toBeInTheDocument();
-    expect(status.getByText(/1 document could not be indexed\./u)).toBeInTheDocument();
+    expect((await techSummary()).getByText("Succeeded")).toBeInTheDocument();
+    expect(status.getByText(/1 document could not be processed\./u)).toBeInTheDocument();
   });
 
   it("does not carry an older job's failures into a successfully repaired index", async () => {
@@ -634,9 +654,9 @@ describe("CapsuleDetail — partial source indexing", () => {
     };
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} />);
     const status = within(await screen.findByRole("region", { name: "Index status" }));
-    expect(status.getByText("Succeeded")).toBeInTheDocument();
+    expect((await techSummary()).getByText("Succeeded")).toBeInTheDocument();
     expect(status.getByText("3 / 3")).toBeInTheDocument();
-    expect(status.queryByText(/could not be indexed/u)).toBeNull();
+    expect(status.queryByText(/could not be processed/u)).toBeNull();
     await openAdvanced(user);
     expect(screen.getAllByText("Completed with file errors")).toHaveLength(1);
   });
@@ -650,9 +670,9 @@ describe("CapsuleDetail — partial source indexing", () => {
     render(
       <CapsuleDetail fetchDetailImpl={resolveDetail(partialDetail({}, { status: jobStatus }))} />,
     );
-    const status = within(await screen.findByRole("region", { name: "Index status" }));
-    expect(status.getByText(label)).toBeInTheDocument();
-    expect(status.queryByText("Completed with file errors")).toBeNull();
+    const summary = await techSummary();
+    expect(summary.getByText(label)).toBeInTheDocument();
+    expect(summary.queryByText("Completed with file errors")).toBeNull();
   });
 
   it.each([
@@ -669,7 +689,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       render(<CapsuleDetail fetchDetailImpl={resolveDetail(partialDetail(health, job))} />);
       const status = within(await screen.findByRole("region", { name: "Index status" }));
       expect(status.getByText(explanation)).toBeInTheDocument();
-      expect(status.getByText(/1 document could not be indexed\./u)).toBeInTheDocument();
+      expect(status.getByText(/1 document could not be processed\./u)).toBeInTheDocument();
     },
   );
 });
@@ -737,12 +757,12 @@ describe("CapsuleDetail — contextual retrieval section", () => {
     });
 
     expect(
-      screen.getByText(/Adds a context-generation chat call per chunk during indexing/i),
+      screen.getByText(/Adds a context-generation chat call per chunk during processing/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/Run Full rebuild \/ rechunk after saving/i)).toBeInTheDocument();
     expect(screen.getAllByText("Disabled").length).toBeGreaterThan(0);
     expect(
-      screen.getByRole("checkbox", { name: /generate retrieval context at index time/i }),
+      screen.getByRole("checkbox", { name: /generate retrieval context while processing/i }),
     ).not.toBeChecked();
     expect(screen.getByLabelText(/context model id/i)).toBeDisabled();
   });
@@ -761,10 +781,10 @@ describe("CapsuleDetail — contextual retrieval section", () => {
     await openAdvanced(user);
     await screen.findByRole("heading", { name: "Contextual retrieval" });
     await user.click(
-      screen.getByRole("checkbox", { name: /generate retrieval context at index time/i }),
+      screen.getByRole("checkbox", { name: /generate retrieval context while processing/i }),
     );
     await user.type(screen.getByLabelText(/context model id/i), "context-chat");
-    await user.click(screen.getByRole("checkbox", { name: /fail indexing/i }));
+    await user.click(screen.getByRole("checkbox", { name: /fail processing/i }));
     await user.type(screen.getByLabelText(/generated context character limit/i), "320");
     await user.type(screen.getByLabelText(/document context character limit/i), "8000");
     await user.click(screen.getByRole("button", { name: /save retrieval settings/i }));
@@ -804,7 +824,7 @@ describe("CapsuleDetail — contextual retrieval section", () => {
     await screen.findByRole("heading", { name: "Contextual retrieval" });
 
     expect(
-      screen.getByRole("checkbox", { name: /generate retrieval context at index time/i }),
+      screen.getByRole("checkbox", { name: /generate retrieval context while processing/i }),
     ).toBeChecked();
     expect(screen.getByLabelText(/context model id/i)).toHaveValue("context-chat");
     expect(screen.getByLabelText(/generated context character limit/i)).toHaveValue(640);
@@ -854,40 +874,51 @@ describe("CapsuleDetail — contextual retrieval section", () => {
 // ---------------------------------------------------------------------------
 
 describe("CapsuleDetail — sources section", () => {
-  it("renders source display name and scope kind", async () => {
-    const user = userEvent.setup();
+  it("shows each source as a row: kind, name, where it lives with its count, state", async () => {
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
-    await openAdvanced(user);
-
-    await waitFor(() => {
-      expect(screen.getByText("Project Docs")).toBeInTheDocument();
-    });
-
-    expect(screen.getByText("folder")).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Knowledge Pod sources" });
+    const row = within(list).getByTestId("pod-source-row");
+    // The kind is the row's icon, named for assistive technology; the raw kind never shows.
+    expect(within(row).getByRole("img", { name: "Folder" })).toBeInTheDocument();
+    expect(within(row).getByText("Project Docs")).toBeInTheDocument();
+    // The folder a person recognises with its count; the full path only as its tooltip.
+    const location = within(row).getByText("tmp › project-docs · 10 documents");
+    expect(location).toHaveAttribute("title", "/tmp/project-docs");
+    expect(screen.queryByText("/tmp/project-docs")).toBeNull();
+    expect(screen.queryByText("folder")).toBeNull();
   });
 
-  it("renders indexed / failed / skipped counts", async () => {
-    const user = userEvent.setup();
+  it("says Processed in words, and unreadable documents as attention, never red", async () => {
+    const clean: CapsuleDetailData = {
+      ...FULL_DETAIL,
+      sources: [{ ...FULL_DETAIL.sources[0]!, failedCount: 0, skippedCount: 0 }],
+    };
+    const { unmount } = render(<CapsuleDetail fetchDetailImpl={resolveDetail(clean)} />);
+    const ok = await screen.findByTestId("pod-source-state");
+    expect(ok).toHaveTextContent(/^Processed$/u);
+    expect(ok).toHaveAttribute("data-tone", "ok");
+    unmount();
+
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
-    await openAdvanced(user);
-
-    await waitFor(() => {
-      expect(screen.getByText("8 indexed")).toBeInTheDocument();
-    });
-
-    expect(screen.getByText("1 failed")).toBeInTheDocument();
-    expect(screen.getByText("1 skipped")).toBeInTheDocument();
+    const failed = await screen.findByTestId("pod-source-state");
+    expect(failed).toHaveTextContent(/^1 document unreadable$/u);
+    expect(failed).toHaveAttribute("data-tone", "warn");
   });
 
-  it("renders empty-sources placeholder when sources array is empty", async () => {
+  it("keeps Choose folder again in the row's more menu", async () => {
     const user = userEvent.setup();
+    render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
+    await user.click(await screen.findByRole("button", { name: "More actions for Project Docs" }));
+    expect(screen.getByRole("menuitem", { name: /Choose folder again/u })).toBeInTheDocument();
+  });
+
+  it("shows the empty pod's add-documents step when the sources array is empty", async () => {
     const noSources: CapsuleDetailData = { ...FULL_DETAIL, sources: [] };
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(noSources)} />);
-    await openAdvanced(user);
 
-    await waitFor(() => {
-      expect(screen.getByText("No sources attached to this pod.")).toBeInTheDocument();
-    });
+    // The empty pod page speaks in its own step, open, instead of a placeholder line.
+    expect(await screen.findByText(englishT("localKnowledge.add.empty.title"))).toBeVisible();
+    expect(screen.queryByRole("list", { name: /sources/i })).toBeNull();
   });
 
   it("submits a source root rebind and reloads capsule detail", async () => {
@@ -909,11 +940,11 @@ describe("CapsuleDetail — sources section", () => {
     render(<CapsuleDetail fetchDetailImpl={fetchDetail} />);
     await openAdvanced(user);
 
-    await waitFor(() => {
-      expect(screen.getByText("Project Docs")).toBeInTheDocument();
-    });
-    await user.click(screen.getByRole("button", { name: "Rebind" }));
+    await user.click(await screen.findByRole("button", { name: "More actions for Project Docs" }));
+    await user.click(screen.getByRole("menuitem", { name: /Choose folder again/u }));
     const input = screen.getByLabelText("Replacement folder root");
+    // The form opens with the keyboard in its path field.
+    expect(input).toHaveFocus();
     await user.clear(input);
     await user.type(input, "/tmp/project-docs-new");
     await user.click(screen.getByRole("button", { name: "Save root" }));
@@ -926,6 +957,46 @@ describe("CapsuleDetail — sources section", () => {
         body: JSON.stringify({ rootPath: "/tmp/project-docs-new" }),
       }),
     );
+  });
+
+  it("removes the pod's only documents after one confirm and reloads", async () => {
+    const user = userEvent.setup();
+    const fetchDetail = vi.fn().mockResolvedValue(FULL_DETAIL);
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ ok: true, capsuleId: "cap-test-1" }))),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CapsuleDetail fetchDetailImpl={fetchDetail} />);
+    await user.click(await screen.findByRole("button", { name: "More actions for Project Docs" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove from pod" }));
+    const dialog = screen.getByRole("dialog", { name: /Remove documents from pod/u });
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/local-knowledge/capsules/cap-test-1/connection",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("offers no removal for one of several document rows", async () => {
+    const user = userEvent.setup();
+    const twoSources: CapsuleDetailData = {
+      ...FULL_DETAIL,
+      sources: [
+        FULL_DETAIL.sources[0]!,
+        { ...FULL_DETAIL.sources[0]!, sourceId: "src-2", displayName: "Second Docs" },
+      ],
+    };
+    render(<CapsuleDetail fetchDetailImpl={vi.fn().mockResolvedValue(twoSources)} />);
+
+    await user.click(await screen.findByRole("button", { name: "More actions for Project Docs" }));
+    expect(screen.getByRole("menuitem", { name: /Choose folder again/u })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Remove from pod" })).toBeNull();
   });
 });
 
@@ -1060,7 +1131,7 @@ describe("CapsuleDetail — indexing jobs section", () => {
     await openAdvanced(user);
 
     await waitFor(() => {
-      expect(screen.getByText("No indexing jobs recorded yet.")).toBeInTheDocument();
+      expect(screen.getByText("No processing runs recorded yet.")).toBeInTheDocument();
     });
   });
 
@@ -1344,7 +1415,7 @@ describe("CapsuleDetail — large-document progress", () => {
       />,
     );
     const button = await screen.findByRole("button", {
-      name: "Resume interrupted large-document indexing",
+      name: "Resume interrupted large-document processing",
     });
     await userEvent.click(button);
     await waitFor(() => {
@@ -1384,12 +1455,41 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} resumeImpl={resumeImpl} />);
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Resume interrupted indexing" }),
+      await screen.findByRole("button", { name: "Resume interrupted processing" }),
     );
 
     await waitFor(() => {
       expect(resumeImpl).toHaveBeenCalledWith(detail.capsule.id, "job-abandoned");
     });
+  });
+
+  it("shows no error when the person pauses the resumed run", async () => {
+    const detail: CapsuleDetailData = {
+      ...FULL_DETAIL,
+      health: {
+        ...FULL_DETAIL.health,
+        indexingRecovery: {
+          jobId: "job-paused",
+          state: "resumable",
+          sourceCount: 1,
+          processedDocuments: 0,
+        },
+      },
+    };
+    const resumeImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("indexing-cancelled", "Indexing job was cancelled.", 409));
+    render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} resumeImpl={resumeImpl} />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Resume interrupted processing" }),
+    );
+    await waitFor(() => {
+      expect(resumeImpl).toHaveBeenCalledWith(detail.capsule.id, "job-paused");
+    });
+    await (resumeImpl.mock.results[0]?.value as Promise<unknown>).catch(() => undefined);
+    await screen.findByRole("button", { name: "Resume interrupted processing" });
+    expect(screen.queryByText(/Indexing job was cancelled/u)).toBeNull();
   });
 });
 

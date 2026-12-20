@@ -124,8 +124,8 @@ async function bindByLasso(page, card, chat, context) {
     .getByRole("button", { name: `Add ${POD_LABEL} to workspace`, exact: true })
     .press("Enter");
   await page
-    .getByRole("region", { name: /^Local Knowledge(?: —.*)?$/u })
-    .getByRole("button", { name: "Minimize Local Knowledge window", exact: true })
+    .getByRole("region", { name: /^Knowledge Pods(?: —.*)?$/u })
+    .getByRole("button", { name: "Minimize Knowledge Pods window", exact: true })
     .press("Enter");
   const node = page.locator(".window").filter({
     has: page.getByTestId("knowledge-connector-node").filter({ hasText: POD_LABEL }),
@@ -197,7 +197,7 @@ async function runBrowserWalk(page, context, token, repository) {
   await activateUnverifiedModel(page);
   const [fromContext, fromLasso] = await setupChats(page, context.projectPath);
   const { podId } = await createPod(page, token, repository);
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
 
   const { region } = await focusWorkflowChat(page, context, fromContext.id);
   await connectPodFromPanel(page, region, POD_LABEL);

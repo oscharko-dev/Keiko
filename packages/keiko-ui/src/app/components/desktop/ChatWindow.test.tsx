@@ -2210,7 +2210,7 @@ describe("ChatWindow local knowledge scope disclosure", () => {
     // The bound pod is listed but no longer ready: it keeps its name and its real state, and is
     // not selectable. Only a pod the catalog does not list at all reads as "(unavailable)".
     expect(
-      screen.getByRole("option", { name: "Knowledge Pod: Stale knowledge (indexing)" }),
+      screen.getByRole("option", { name: "Knowledge Pod: Stale knowledge (processing)" }),
     ).toBeDisabled();
 
     await user.keyboard("{Escape}");
@@ -2381,14 +2381,14 @@ describe("ChatWindow local knowledge scope disclosure", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "Grounding mode" })).toHaveTextContent(
-        "Knowledge Pod: test (indexing)",
+        "Knowledge Pod: test (processing)",
       );
     });
     // The scope chip names the pod and its state; the raw id never reaches the person.
-    expect(screen.getByLabelText("test (indexing)")).toBeInTheDocument();
+    expect(screen.getByLabelText("test (processing)")).toBeInTheDocument();
     expect(screen.queryByText(/87251961/u)).toBeNull();
     await openCombobox(user, "Grounding mode");
-    expect(screen.getByRole("option", { name: "Knowledge Pod: test (indexing)" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Knowledge Pod: test (processing)" })).toBeDisabled();
     expect(screen.queryByRole("option", { name: "Knowledge Pod (unavailable)" })).toBeNull();
   });
 
@@ -7479,7 +7479,7 @@ describe("The answer of a turn that ended early, worded in the person's language
       "Diese Anfrage wurde nicht abgeschlossen. Die Anmeldung bei Jira ist fehlgeschlagen.",
     );
     expect(text).toContain("Das Zugangs-Token ist möglicherweise abgelaufen");
-    expect(text).toContain("Öffne das Fenster Lokales Wissen");
+    expect(text).toContain("Öffne das Fenster Knowledge Pods");
     expect(text).not.toContain("Knowledge-Pods-Hub");
     expect(text).not.toContain(": Die");
   });

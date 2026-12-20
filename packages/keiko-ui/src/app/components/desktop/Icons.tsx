@@ -12,7 +12,7 @@
    Welle-2/3/4 components rely on the full set being present here — do not prune. */
 import type { CSSProperties, ReactNode } from "react";
 
-interface IcoProps {
+export interface IcoProps {
   readonly size?: number;
   readonly sw?: number;
   readonly vb?: number;
@@ -24,7 +24,7 @@ interface IcoProps {
   readonly "aria-hidden"?: boolean | "true" | "false";
 }
 
-function Ico({
+export function Ico({
   size = 18,
   sw = 1.6,
   vb = 24,
