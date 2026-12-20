@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import {
   CODING_TASK_EXPORT_SCHEMA,
   CODING_TASK_EXPORT_SCHEMA_VERSION,
-  CODING_TASK_IMPORT_MAX_MESSAGES,
+  type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { redact } from "@oscharko-dev/keiko-security";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -109,7 +109,7 @@ function lines(
     .map((event) => ({ correlationId: event.correlationId, level: event.level, ...event.extra }));
 }
 
-function stored(taskId: string): readonly { role: string; content: string; timestamp: number }[] {
+function stored(taskId: string): readonly ChatMessage[] {
   return history().detail(taskId, OPERATOR)?.messages ?? [];
 }
 
@@ -163,6 +163,20 @@ describe("coding task import", () => {
       "assistant",
       "The clock is shared between tests.",
     );
+    history().append(source.id, "run-source", "keiko-note-1", "user", "Check the clock", "keiko");
+    history().begin({
+      projectPath: root,
+      title: "Recheck the results",
+      modelId: "coding",
+      workspaceId: "ws_source",
+      taskId: "task_source",
+      branch: "keiko/task/source",
+      operatorDigest: OPERATOR,
+      conversationId: source.id,
+      runId: "scheduled-source",
+      intent: "Recheck the results",
+      intentKind: "scheduled",
+    });
     const detail = history().detail(source.id, OPERATOR);
     if (detail === undefined) throw new Error("source task missing");
     const exported = buildCodingTaskExport(detail, {
@@ -180,7 +194,7 @@ describe("coding task import", () => {
       kind: "imported",
       response: {
         source: "keiko-task-export",
-        messageCount: 2,
+        messageCount: 4,
         omittedMessageCount: 0,
         skippedMessageCount: 0,
         task: { title: "Fix the flaky test", origin: "imported", ...SCOPE },
@@ -190,9 +204,13 @@ describe("coding task import", () => {
     expect(task?.id).not.toBe(source.id);
     // The synthetic run the import binds is no run to continue, so the task names none.
     expect(task).not.toHaveProperty("latestRunId");
-    expect(stored(task?.id ?? "").map(({ role, content }) => [role, content])).toEqual([
-      ["user", "Why does the suite flake?"],
-      ["assistant", "The clock is shared between tests."],
+    expect(
+      stored(task?.id ?? "").map(({ role, content, taskType }) => [role, content, taskType]),
+    ).toEqual([
+      ["user", "Why does the suite flake?", undefined],
+      ["assistant", "The clock is shared between tests.", undefined],
+      ["user", "Check the clock", "keiko-continuation"],
+      ["user", "Recheck the results", "scheduled-continuation"],
     ]);
     expect(
       history()
@@ -301,32 +319,38 @@ describe("coding task import", () => {
     expect(result).toMatchObject({ response: { task: { title: "Imported task" } } });
   });
 
-  it("keeps a long message whole across stored messages and only the newest 200", async () => {
+  it("keeps a long message whole and retains every message in an import within the byte bound", async () => {
     const long = `${"a".repeat(CODING_HISTORY_MESSAGE_MAX_CHARS - 1)}\u{1F600}tail`;
-    const many = Array.from({ length: CODING_TASK_IMPORT_MAX_MESSAGES + 4 }, (_, position) => ({
+    const many = Array.from({ length: 204 }, (_, position) => ({
       role: "user" as const,
       text: `message ${String(position)}`,
     }));
     const split = await imported(exportFile([{ role: "user", text: long }]));
     const splitTask = split.result.kind === "imported" ? split.result.response.task : undefined;
+    expect(split.result).toMatchObject({ response: { messageCount: 1 } });
     expect(
       stored(splitTask?.id ?? "")
         .map(({ content }) => content)
         .join(""),
     ).toBe(long);
-    expect(stored(splitTask?.id ?? "")).toHaveLength(2);
+    expect(stored(splitTask?.id ?? "")).toHaveLength(1);
 
     const { result, sink } = await imported(exportFile(many));
     const task = result.kind === "imported" ? result.response.task : undefined;
     expect(result).toMatchObject({
-      response: { messageCount: CODING_TASK_IMPORT_MAX_MESSAGES, omittedMessageCount: 4 },
+      response: { messageCount: 204, omittedMessageCount: 0 },
     });
-    expect(stored(task?.id ?? "")[0]?.content).toBe("message 4");
+    const newest = history().detail(task?.id ?? "", OPERATOR);
+    if (newest?.before === undefined)
+      throw new Error("Missing cursor for the import's first page.");
+    expect(history().detail(task?.id ?? "", OPERATOR, newest.before)?.messages[0]?.content).toBe(
+      "message 0",
+    );
     expect(lines(sink).at(-1)).toMatchObject({
       event: "completed",
-      omittedMessageCount: 4,
-      completeness: "partial",
-      loss: "event-dropped",
+      omittedMessageCount: 0,
+      completeness: "complete",
+      loss: "none",
     });
   });
 
@@ -355,9 +379,26 @@ describe("coding task import", () => {
 
   it("refuses an export of a later schema version rather than half-reading it", async () => {
     const { result } = await imported(
-      exportFile([{ role: "user", text: "x" }], { schemaVersion: 2, newField: true }),
+      exportFile([{ role: "user", text: "x" }], {
+        schemaVersion: CODING_TASK_EXPORT_SCHEMA_VERSION + 1,
+        newField: true,
+      }),
     );
     expect(result).toEqual({ kind: "refused", reason: "unsupported-version" });
+  });
+
+  it("still opens version 1 exports and reports their recorded omissions", async () => {
+    const { result } = await imported(
+      exportFile([{ role: "user", text: "Earlier version" }], {
+        schemaVersion: 1,
+        truncated: true,
+        omittedMessageCount: 3,
+      }),
+    );
+    expect(result).toMatchObject({
+      kind: "imported",
+      response: { messageCount: 1, omittedMessageCount: 3 },
+    });
   });
 
   it("refuses a file that holds no conversation text", async () => {

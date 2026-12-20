@@ -120,6 +120,23 @@ function jsonDocument(source: CodingHistoryDetail): CodingTaskExportDocument {
 }
 
 describe("coding task export document", () => {
+  it("identifies each automatic author in Markdown and JSON exports", () => {
+    const source = detail([
+      message(1, "Please start"),
+      { ...message(2, "Continue after the check"), taskType: "keiko-continuation" },
+      { ...message(3, "Revisit the test results"), taskType: "scheduled-continuation" },
+    ]);
+    expect(jsonDocument(source).messages).toMatchObject([
+      { index: 1, role: "user", text: "Please start" },
+      { index: 2, role: "user", taskType: "keiko-continuation" },
+      { index: 3, role: "user", taskType: "scheduled-continuation" },
+    ]);
+    const markdown = built(source, "markdown").response.content;
+    expect(markdown).toContain("## 1. You ·");
+    expect(markdown).toContain("## 2. Keiko ·");
+    expect(markdown).toContain("## 3. Scheduled continuation ·");
+  });
+
   it("is a versioned document carrying the stored conversation in order", () => {
     const document = jsonDocument(
       detail([
@@ -284,7 +301,9 @@ describe("coding task export markdown", () => {
     );
     expect(response.content).toContain("# Keiko coding task export");
     expect(response.content).toContain("> Untrusted historical data.");
-    expect(response.content).toContain("`keiko-coding-task-export v1`");
+    expect(response.content).toContain(
+      `\`keiko-coding-task-export v${String(CODING_TASK_EXPORT_SCHEMA_VERSION)}\``,
+    );
     expect(response.content).toContain(`pinned by this build: \`${OPENCODE_PINNED_VERSION}\``);
     expect(response.content).toContain("## 1. You · 2026-10-24T12:00:01.000Z");
     expect(response.content).toContain("## 2. Coding agent · 2026-10-24T12:00:02.000Z");
@@ -361,6 +380,23 @@ describe("coding task export size bound", () => {
     expect(document.messages.at(0)?.index).toBe(document.omittedMessageCount + 1);
     expect(document.messages.at(-1)?.index).toBe(8);
     expect(document.truncated).toBe(true);
+  });
+
+  it("counts omitted messages and preserves absolute indices beyond the newest page", () => {
+    const newest = { ...detail(messages.slice(4), {}, true), before: "previous-page" };
+    const readEarlier = vi.fn(() => detail(messages.slice(0, 4)));
+    const result = buildCodingTaskExport(
+      newest,
+      options("json", { maxBytes: 3_900 }),
+      readEarlier,
+      () => messages.length,
+    );
+    if (result.kind !== "built") throw new Error("Expected an export of the newest messages.");
+    const document = JSON.parse(result.response.content) as CodingTaskExportDocument;
+    expect(readEarlier).not.toHaveBeenCalled();
+    expect(document.omittedMessageCount + document.messageCount).toBe(messages.length);
+    expect(document.messages.at(-1)?.index).toBe(messages.length);
+    expect(document.messages.at(0)?.index).toBe(document.omittedMessageCount + 1);
   });
 
   it("refuses rather than writes a file that cannot hold even its own header", () => {

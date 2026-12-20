@@ -440,6 +440,8 @@ export interface CodingHistoryDetail {
   readonly task: CodingHistoryTask;
   readonly messages: readonly ChatMessage[];
   readonly truncated: boolean;
+  /** Opaque message id for the next earlier page, scoped to this task. */
+  readonly before?: string;
 }
 
 /**
@@ -455,9 +457,18 @@ export function isCodingTaskExportFormat(value: unknown): value is CodingTaskExp
 }
 
 export const CODING_TASK_EXPORT_SCHEMA = "keiko-coding-task-export";
-export const CODING_TASK_EXPORT_SCHEMA_VERSION = 1;
+export const CODING_TASK_EXPORT_SCHEMA_VERSION = 2;
 /** Hard ceiling of one exported file; older messages are omitted, explicitly, to stay below it. */
 export const CODING_TASK_EXPORT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** A historical prompt written by Keiko or issued by a scheduled continuation. */
+export type CodingTaskAutomaticMessageType = "keiko-continuation" | "scheduled-continuation";
+
+export function isCodingTaskAutomaticMessageType(
+  value: unknown,
+): value is CodingTaskAutomaticMessageType {
+  return value === "keiko-continuation" || value === "scheduled-continuation";
+}
 
 export interface CodingTaskExportMessage {
   /**
@@ -466,6 +477,7 @@ export interface CodingTaskExportMessage {
    */
   readonly index: number;
   readonly role: ChatRole;
+  readonly taskType?: CodingTaskAutomaticMessageType;
   /** Redacted again at the export boundary; absolute host paths are workspace-relative or masked. */
   readonly text: string;
   /** ISO-8601 instant the message was stored. */
@@ -521,13 +533,11 @@ export interface CodingTaskExportResponse {
 
 /**
  * The user-controlled import of a saved coding task (#3904 AC4): a Keiko task export
- * (`keiko-coding-task-export` v1, JSON) or a session transcript saved by the original OpenCode
+ * (`keiko-coding-task-export` v1 or v2, JSON) or a session transcript saved by the original OpenCode
  * (`opencode export`). The file becomes a new Coding History task of the active workspace. Read
  * back, it is untrusted historical data: it grants no permission and no authority.
  */
 export const CODING_TASK_IMPORT_MAX_BYTES = 16 * 1024 * 1024;
-/** Coding History lists the newest 200 messages of a task; an import keeps no more than that. */
-export const CODING_TASK_IMPORT_MAX_MESSAGES = 200;
 export const CODING_TASK_IMPORT_SOURCES = ["keiko-task-export", "opencode-session"] as const;
 export type CodingTaskImportSource = (typeof CODING_TASK_IMPORT_SOURCES)[number];
 
@@ -536,7 +546,7 @@ export interface CodingTaskImportResponse {
   readonly source: CodingTaskImportSource;
   /** Messages the new task holds. */
   readonly messageCount: number;
-  /** Older messages left out to stay within `CODING_TASK_IMPORT_MAX_MESSAGES`. */
+  /** Older messages omitted by the source export before the file was saved. */
   readonly omittedMessageCount: number;
   /** Entries that carried no conversation text: system messages, tool-only or empty turns. */
   readonly skippedMessageCount: number;

@@ -409,6 +409,35 @@ export function listMessagesLimited(
   );
 }
 
+/** The newest rows before an optional message in this conversation, in chronological order. */
+export function listRecentMessageRows(
+  db: DatabaseSync,
+  chatId: string,
+  limit: number,
+  beforeMessageId: string | undefined,
+): readonly ChatMessage[] | undefined {
+  if (beforeMessageId === undefined) {
+    return listMessagesLimited(db, chatId, limit);
+  }
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw invalidRequest("limit must be a positive integer.");
+  }
+  const anchor = db
+    .prepare("SELECT timestamp, rowid FROM chat_messages WHERE id = ? AND chat_id = ?")
+    .get(beforeMessageId, chatId);
+  if (typeof anchor?.timestamp !== "number" || typeof anchor.rowid !== "number") return undefined;
+  const rows = db
+    .prepare(SQL_LIST_GATEWAY_PAGE_BEFORE)
+    .all(
+      chatId,
+      anchor.timestamp,
+      anchor.timestamp,
+      anchor.rowid,
+      limit,
+    ) as unknown as MessageRow[];
+  return rows.reverse().map((row) => rowToMessage(db, row));
+}
+
 export function listMessagesPrefixLimited(
   db: DatabaseSync,
   chatId: string,

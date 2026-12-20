@@ -106,6 +106,48 @@ function fixture(): {
   return { history, id: task.id, sink };
 }
 
+describe("long Coding History tasks", () => {
+  it("exports older messages when the complete task fits in the file budget", () => {
+    const { history, id, sink } = fixture();
+    const runId = "b98ffdea-fc67-4e81-b1da-c5a987198123";
+    for (let index = 0; index < 205; index += 1) {
+      store.codingHistory?.append(
+        id,
+        runId,
+        `answer-${String(index)}`,
+        "assistant",
+        "Check complete.",
+      );
+    }
+
+    const result = history.exportTask(
+      { taskId: id, correlationId: "export-long", authenticated: true, requestedFormat: "json" },
+      {
+        keikoVersion: "1.6.0",
+        opencodeRuntimePinnedVersion: "1.1.11",
+        redactText: (text) => text,
+        now: () => 0,
+      },
+    );
+    if (result.kind !== "exported") throw new Error("Export failed.");
+    expect(result.response).toMatchObject({ messageCount: 206, truncated: false });
+    expect(JSON.parse(result.response.content)).toMatchObject({
+      omittedMessageCount: 0,
+      messages: expect.arrayContaining([
+        expect.objectContaining({ text: "Inspect a private source file" }),
+      ]),
+    });
+    const line = sink.events
+      .filter(
+        ({ op, correlationId }) =>
+          op === "coding-runtime.history.export" && correlationId === "export-long",
+      )
+      .at(-1);
+    if (line === undefined) throw new Error("Missing export receipt.");
+    expect(formatActivityLogProofLine(line)).not.toContain("Inspect a private source file");
+  });
+});
+
 function completedFeed(): ReturnType<
   ReturnType<typeof createCodingSafeActivityProjection>["currentContent"]
 > {
@@ -843,6 +885,34 @@ describe("paired coding conversation history", () => {
         contextByteCount: 2,
         contextDigest: createHash("sha256").update("[]").digest("hex"),
       },
+    });
+  });
+
+  it("uses the context budget across pages and retains automatic authors", () => {
+    const { history, id, sink } = fixture();
+    const firstRun = "b98ffdea-fc67-4e81-b1da-c5a987198123";
+    history.captureNative(firstRun, [
+      { messageId: "automatic", role: "user", content: "Check progress", origin: "keiko" },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        messageId: `answer-${String(i)}`,
+        role: "assistant" as const,
+        content: `Result ${String(i)}`,
+      })),
+    ]);
+    store.codingHistory?.bindRun(id, "context-after-page");
+
+    const context = history.initialContext("context-after-page");
+    const entries = JSON.parse(context?.split("\n").at(-1) ?? "null") as readonly unknown[];
+    expect(entries).toContainEqual({
+      role: "user",
+      content: "Check progress",
+      taskType: "keiko-continuation",
+    });
+    expect(entries).toHaveLength(207);
+    expect(sink.events.at(-1)?.extra).toMatchObject({
+      truncated: false,
+      sourceMessageCount: 207,
+      messageCount: 207,
     });
   });
 });

@@ -146,7 +146,13 @@ describe("forking a Coding History task", () => {
 
     // The runtime that could not fork natively replays these as context (`messagesBeforeRun`),
     // exactly like a follow-up; the fork's own intent is not among them.
-    expect(contents(history().messagesBeforeRun(fork.task.id, "run-fork-1"))).toEqual([
+    expect(
+      contents(
+        [...history().messagesBeforeRun(fork.task.id, "run-fork-1")]
+          .reverse()
+          .flatMap(({ messages }) => messages),
+      ),
+    ).toEqual([
       "First question",
       "First answer",
       "Second question",
@@ -326,7 +332,7 @@ describe("forking a Coding History task", () => {
     expect(shown(source.id)).toEqual(source.messages);
   });
 
-  it("refuses a fork point in a conversation Coding History no longer lists in full, and forks it whole", () => {
+  it("forks at exact user turns in a conversation longer than the history page", () => {
     const task = history().begin({ ...binding(), runId: "run-long", intent: "m0" });
     for (let index = 1; index < 205; index += 1) {
       history().append(
@@ -338,16 +344,48 @@ describe("forking a Coding History task", () => {
       );
     }
     const listed = shown(task.id);
-    const user = listed.find((message) => message.role === "user");
+    const before = listed.find((message) => message.content === "m202");
 
     expect(
-      history().planFork({ ...binding(), sourceId: task.id, beforeMessageId: user?.id ?? "" }),
-    ).toBeUndefined();
+      history().planFork({ ...binding(), sourceId: task.id, beforeMessageId: before?.id ?? "" }),
+    ).toEqual({
+      boundary: { kind: "turn", ordinal: 101, userTurnCount: 103 },
+      inheritedCount: 202,
+      sourceCount: 205,
+    });
     expect(history().planFork({ ...binding(), sourceId: task.id })).toMatchObject({
       boundary: { kind: "end" },
-      inheritedCount: 200,
-      sourceCount: 200,
+      inheritedCount: 205,
+      sourceCount: 205,
     });
+  });
+
+  it("keeps the automatic authors of inherited messages", () => {
+    const source = history().begin({ ...binding(), runId: "start", intent: "Human intent" });
+    history().append(source.id, "start", "note-1", "user", "Continue the task", "keiko");
+    history().begin({
+      ...binding(),
+      conversationId: source.id,
+      runId: "wake",
+      intent: "Recheck the outcome",
+      intentKind: "scheduled",
+    });
+    const originals = shown(source.id);
+    const fork = history().fork({
+      ...binding(),
+      sourceId: source.id,
+      runId: "fork",
+      intent: "Compare the results",
+    });
+    const copied = shown(fork.task.id).slice(0, originals.length);
+    expect(copied.map(({ content, taskType }) => [content, taskType])).toEqual(
+      originals.map(({ content, taskType }) => [content, taskType]),
+    );
+    expect(copied.map(({ taskType }) => taskType)).toEqual([
+      undefined,
+      "keiko-continuation",
+      "scheduled-continuation",
+    ]);
   });
 
   it("forks a task that has only its intent", () => {
