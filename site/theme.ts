@@ -1,0 +1,95 @@
+// Pick a complete palette before the first paint. Only a deliberate change is stored.
+((): void => {
+  const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const root = document.documentElement;
+  const key = "keiko-site-theme";
+  let choice = readTheme();
+  function readTheme(): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function apply(): void {
+    const dark = choice === "dark" || (choice !== "light" && scheme.matches);
+    root.dataset.theme = dark ? "dark" : "light";
+    document.querySelector("#theme")?.setAttribute("aria-pressed", String(dark));
+  }
+  function installThemeButton(): void {
+    const button = document.querySelector("#theme");
+    if (!button) return;
+    apply();
+    button.removeAttribute("hidden");
+    button.addEventListener("click", () => {
+      choice = root.dataset.theme === "light" ? "dark" : "light";
+      apply();
+      try {
+        window.localStorage.setItem(key, choice);
+      } catch {
+        button.setAttribute("title", "Theme applies to this page only");
+      }
+    });
+  }
+  function installNavigation(): void {
+    const menu = document.querySelector("details.sections");
+    const trigger = menu?.querySelector("summary");
+    if (!(menu instanceof HTMLDetailsElement && trigger)) return;
+    const compact = window.matchMedia("(max-width: 62rem)");
+    function close(): void {
+      if (compact.matches && menu instanceof HTMLDetailsElement) menu.open = false;
+    }
+    function layout(): void {
+      if (!(menu instanceof HTMLDetailsElement && trigger)) return;
+      const active = document.activeElement;
+      const focusedLink = menu.querySelector("nav")?.contains(active);
+      menu.open = !compact.matches || Boolean(focusedLink);
+      if (active === trigger && !compact.matches) menu.querySelector("a")?.focus();
+    }
+    compact.addEventListener("change", layout);
+    layout();
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && compact.matches && menu.open) {
+        close();
+        trigger.focus();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) return;
+      if (!menu.contains(event.target) || event.target.closest("a")) close();
+    });
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof Node && !menu.contains(event.target)) close();
+    });
+  }
+  function installCopy(): void {
+    const copy = document.querySelector(".copy-command button");
+    const output = document.querySelector(".copy-command [role=status]");
+    const code = document.querySelector(".install-box code");
+    if (!copy || !output || !code || !window.isSecureContext || !("clipboard" in navigator)) return;
+    copy.removeAttribute("hidden");
+    copy.addEventListener("click", () => {
+      void navigator.clipboard.writeText(code.textContent.trim()).then(
+        () => {
+          output.textContent = "Commands copied.";
+        },
+        () => {
+          const selection = window.getSelection();
+          selection?.selectAllChildren(code);
+          output.textContent = "Copy the commands manually.";
+        },
+      );
+    });
+  }
+  apply();
+  scheme.addEventListener("change", apply);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) choice = readTheme();
+    apply();
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    installThemeButton();
+    installNavigation();
+    installCopy();
+  });
+})();

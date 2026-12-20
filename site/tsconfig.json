@@ -3,11 +3,13 @@
     "module": "NodeNext",
     "target": "ES2023",
     "strict": true,
-    "allowJs": true,
-    "checkJs": true,
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "noEmit": true,
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["*.js", "../design-system/reference.d.ts"]
+  "include": ["*.ts", "../design-system/reference.d.ts"]
 }

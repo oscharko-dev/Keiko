@@ -6,7 +6,7 @@
     <title>A passing test can miss half the policy · Keiko</title>
     <meta
       name="description"
-      content="Turn a sentence in a release guide into a change you can inspect, then test the case a simple count misses."
+      content="Turn a rule about reviewers into four test cases. One catches a problem even a correct count can hide."
     />
     <link rel="icon" href="../design-system/assets/keiko-logo.svg" />
     <script src="theme.js"></script>
@@ -25,10 +25,15 @@
       <a href="index.html#top" class="brand"
         ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
       >
-      <nav aria-label="Product">
-        <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
-        ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
-      </nav>
+      <details class="sections">
+        <summary>
+          Product <span data-licon="chevron" aria-hidden="true" data-size="15"></span>
+        </summary>
+        <nav aria-label="Product">
+          <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
+          ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
+        </nav>
+      </details>
       <div class="tools">
         <a href="docs.html">Docs</a><a href="blog.html" aria-current="location">Blog</a>
         <button id="theme" hidden aria-label="Dark mode" type="button">
@@ -46,55 +51,60 @@
         <a href="blog.html">Keiko blog</a>
         <p class="label">Field note · Coding Workbench</p>
         <h1>A passing test can miss half the policy</h1>
-        <div class="art patch" aria-hidden="true">
-          <div>
+        <div class="art rule" aria-hidden="true">
+          <div class="leaf">
             <span
               ><span aria-hidden="true" data-licon="branch" data-size="18"></span>
-              src/release.ts</span
+              release.test.ts</span
             ><code>− approvals &gt;= 1</code><code>+ approvals &gt;= 2</code>
           </div>
-          <span class="test-mark"
-            ><span aria-hidden="true" data-licon="check" data-size="24"></span
-          ></span>
+          <div class="badge">
+            <span aria-hidden="true" data-licon="check" data-size="18"></span>
+          </div>
         </div>
         <p>
-          A release guide requires two approvals, including the release owner’s. Changing a
-          threshold from one to two fixes the count. Two reviewers who are neither the owner nor
-          authorised to act in that role can still pass a count-only check.
+          A release requires two approvals, including the release owner’s. Changing a threshold from
+          one to two fixes the count. Two reviewers could still approve the release without the
+          owner.
         </p>
         <h2>Find the decision point</h2>
         <p>
-          Open Coding Workbench, choose a practice repository and check the branch. Start in
-          <strong>Ask for approval</strong>. Ask Keiko to locate the approval check and the tests
-          that exercise it. Review its plan before allowing a change.
+          Open <strong>Coding Workbench</strong>, choose a practice repository with an approval
+          check and verify your branch. Start in
+          <a href="docs.html#permissions">Ask for approval</a>. Give Keiko a narrow task.
         </p>
+        <blockquote>
+          Find the release approval check and the tests that exercise it. Show me where reviewer
+          identity matters. Wait for my review before editing.
+        </blockquote>
         <h2>Make the failure visible</h2>
         <p>
-          Write down the expected outcomes first. Give Keiko these examples and ask for the smallest
-          relevant test run.
+          Write down the expected outcomes first. Ask Keiko to cover these cases and run the
+          relevant tests before changing the implementation.
         </p>
         <dl>
           <dt>One approval, from the owner</dt>
           <dd>Block the release. A second reviewer is missing.</dd>
           <dt>Two reviewers, neither the owner</dt>
-          <dd>Block the release. The count alone can’t settle this case.</dd>
+          <dd>Block the release. This case exposes a count-only check.</dd>
+          <dt>The owner approves twice</dt>
+          <dd>Block the release. Two events can represent a single person.</dd>
           <dt>The owner and a second reviewer</dt>
           <dd>Allow the release if the other release requirements are met.</dd>
         </dl>
         <h2>Inspect the result</h2>
         <p>
-          Read the diff. Confirm where reviewer identity is checked, including whether that check
-          already exists elsewhere. Inspect the test command and its output after the last edit. A
-          green check only covers the cases that command ran.
+          If the new tests already pass, look upstream. An earlier check might remove duplicate
+          approvals or enforce ownership. Confirm the test actually reaches that check.
         </p>
         <p>
-          Keep the decision to deliver the change separate. When an approval appears, check the
-          exact action and destination before granting it.
+          For a failing case, review the proposed change and inspect the diff. Recheck the command
+          and its output after the last edit. A green check only covers the cases that command ran.
         </p>
         <aside>
           <p class="label">Read next</p>
-          <a href="check-a-citation.html"
-            >Can you trace an answer back to the rule?
+          <a href="partly-read.html"
+            >What “Partly read” means for an answer
             <span aria-hidden="true" data-licon="chevronR" data-size="18"></span
           ></a>
         </aside>

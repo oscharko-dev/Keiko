@@ -25,10 +25,15 @@
       <a href="#top" class="brand"
         ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
       >
-      <nav aria-label="Product">
-        <a href="#pods">Knowledge Pods</a><a href="#chat">Chat</a><a href="#coding">Coding</a
-        ><a href="#enterprise">Enterprise</a>
-      </nav>
+      <details class="sections">
+        <summary>
+          Product <span data-licon="chevron" aria-hidden="true" data-size="15"></span>
+        </summary>
+        <nav aria-label="Product">
+          <a href="#pods">Knowledge Pods</a><a href="#chat">Chat</a><a href="#coding">Coding</a
+          ><a href="#enterprise">Enterprise</a>
+        </nav>
+      </details>
       <div class="tools">
         <a href="docs.html">Docs</a><a href="blog.html">Blog</a>
         <button id="theme" hidden aria-label="Dark mode" type="button">
@@ -71,10 +76,14 @@
         </svg>
         <section class="hero wrap" aria-labelledby="headline">
           <div class="claim">
+            <p class="label">
+              <span aria-hidden="true" data-licon="layers" data-size="18"></span> Local-first AI
+              workspace
+            </p>
             <h1 id="headline">Ask your docs.<br /><em>Work on code.</em></h1>
             <p>
-              Keiko is a local-first AI workspace that brings Chat, Knowledge Pods and Coding
-              Workbench together on your computer.
+              Keiko brings Chat, Knowledge Pods and Coding Workbench together on your computer.
+              Choose your model and decide what it can do.
             </p>
             <details class="install">
               <summary class="c-btn c-btn--primary">
@@ -83,18 +92,21 @@
                 <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
               </summary>
               <div class="install-box">
-                <p>
-                  With Node.js 26.13.1 or later in the 26.x series, run these commands in your
-                  terminal.
-                </p>
+                <p>Use Node.js 26.13.1 or a later 26.x release. Run each line in your terminal.</p>
                 <pre><code>npm install -g @oscharko-dev/keiko
 keiko start</code></pre>
+                <div class="copy-command">
+                  <button type="button" class="c-btn" hidden>
+                    <span data-licon="copy" data-size="16" aria-hidden="true"></span>Copy commands</button
+                  ><span role="status"></span>
+                </div>
                 <a href="docs.html#install"
                   >Read the installation guide
                   <span aria-hidden="true" data-licon="chevronR" data-size="15"></span
                 ></a>
               </div>
             </details>
+            <span class="systems">Windows and macOS</span>
           </div>
           <figure
             class="demo workspace"
@@ -146,7 +158,7 @@ keiko start</code></pre>
                       </div>
                       <div class="answer" data-show="3.5">
                         <p data-stream="4,7">
-                          You need two approvals, including the release owner’s. [1]
+                          You need two approvals. One must come from the release owner. [1]
                         </p>
                         <div class="source" data-show="7.2" data-point="8.6">
                           <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
@@ -195,15 +207,40 @@ keiko start</code></pre>
               </svg>
             </div>
             <figcaption tabindex="-1">
-              <span>Release planning · From question to citation</span
+              <div class="steps" role="group" aria-label="View a step" hidden>
+                <button
+                  type="button"
+                  data-time="3.55"
+                  data-description="The question asks how many approvals a release needs."
+                >
+                  Ask</button
+                ><button
+                  type="button"
+                  data-time="7.18"
+                  data-description="The answer says two approvals, including the release owner’s."
+                >
+                  Answer</button
+                ><button
+                  type="button"
+                  data-time="10.6"
+                  data-description="The first citation points to page 8 of Release guide.pdf."
+                >
+                  Source
+                </button>
+              </div>
+              <span class="outcome"
+                >Two approvals are required. One must come from the release owner, according to page
+                8.</span
               ><button
                 hidden
                 class="c-btn playback"
                 type="button"
                 aria-label="Pause workspace demo"
               >
-                <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
+                <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                ><span aria-hidden="true" data-licon="play" data-size="15"></span><span>Pause</span>
               </button>
+              <span role="status" class="step-description"></span>
             </figcaption>
           </figure>
         </section>
@@ -211,7 +248,7 @@ keiko start</code></pre>
       <div class="wrap story">
         <div class="chapter">
           <p class="label">Inside Keiko</p>
-          <h2>One release decision,<br />from policy to test.</h2>
+          <h2>From a release guide<br />to a passing test.</h2>
           <p>
             A release guide requires two approvals. The code only checks for one. Here’s how to find
             the difference and test a change.
@@ -221,10 +258,10 @@ keiko start</code></pre>
           <section class="feature" id="pods" aria-labelledby="pods-title">
             <div class="copy">
               <p class="label">Knowledge Pods</p>
-              <h2 id="pods-title">Give the answer a source.</h2>
+              <h2 id="pods-title">Start with two documents.</h2>
               <p>
-                Add the release guide and checklist to a Knowledge Pod. The files and index stay on
-                your computer. Remote models can receive text for indexing and answers.
+                Add the release guide and checklist to a Knowledge Pod. Keiko stores the index
+                locally. A remote model can receive text for indexing and answers.
               </p>
               <a class="more" href="docs.html#knowledge"
                 >Create your first Pod
@@ -246,7 +283,13 @@ keiko start</code></pre>
                     ><span aria-hidden="true" data-licon="close" data-size="15"></span>
                   </div>
                   <div class="body">
-                    <strong>Release guides</strong>
+                    <div class="pod-header">
+                      <strong>Release guides</strong
+                      ><span class="c-pill"
+                        ><span data-licon="plus" data-size="15" aria-hidden="true"></span>Add
+                        documents</span
+                      >
+                    </div>
                     <div class="file" data-show="1" data-point="2.7">
                       <span aria-hidden="true" data-licon="files" data-size="18"></span> Release
                       guide.pdf
@@ -258,12 +301,12 @@ keiko start</code></pre>
                     <div class="track" data-show="2.8"><div data-progress></div></div>
                     <div class="run-state">
                       <div class="result" data-show="2.8" data-until="6">
-                        <span aria-hidden="true" data-licon="clock" data-size="18"></span> Indexing
-                        documents…
+                        <span aria-hidden="true" data-licon="clock" data-size="18"></span>
+                        Processing…
                       </div>
                       <div class="result ok" data-show="6">
                         <span aria-hidden="true" data-licon="check" data-size="18"></span> Ready · 2
-                        documents
+                        documents <span class="c-pill">Use in chat</span>
                       </div>
                     </div>
                     <div class="reply" data-show="6.7">
@@ -291,7 +334,29 @@ keiko start</code></pre>
                 </svg>
               </div>
               <figcaption tabindex="-1">
-                <span>Index two files and use the guide to answer a question.</span
+                <div class="steps" role="group" aria-label="View a step" hidden>
+                  <button
+                    type="button"
+                    data-time="2.68"
+                    data-description="Release guide.pdf and Checklist.md are in the Release guides Pod."
+                  >
+                    Files</button
+                  ><button
+                    type="button"
+                    data-time="4.72"
+                    data-description="Keiko is processing both documents."
+                  >
+                    Process</button
+                  ><button
+                    type="button"
+                    data-time="12"
+                    data-description="Both documents are ready. The guide says one approval is insufficient."
+                  >
+                    Answer
+                  </button>
+                </div>
+                <span class="outcome"
+                  >The Pod processes two files. Chat cites page 8 of the release guide.</span
                 ><button
                   hidden
                   class="c-btn playback"
@@ -299,8 +364,10 @@ keiko start</code></pre>
                   aria-label="Pause indexing demo"
                 >
                   <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                  ><span aria-hidden="true" data-licon="play" data-size="15"></span
                   ><span>Pause</span>
                 </button>
+                <span role="status" class="step-description"></span>
               </figcaption>
             </figure>
           </section>
@@ -363,7 +430,29 @@ keiko start</code></pre>
                 </svg>
               </div>
               <figcaption tabindex="-1">
-                <span>Open the cited page and check the approval rule.</span
+                <div class="steps" role="group" aria-label="View a step" hidden>
+                  <button
+                    type="button"
+                    data-time="3.88"
+                    data-description="The release owner and one other reviewer must approve."
+                  >
+                    Answer</button
+                  ><button
+                    type="button"
+                    data-time="5.9"
+                    data-description="The citation links to page 8 of the release guide."
+                  >
+                    Citation</button
+                  ><button
+                    type="button"
+                    data-time="9.4"
+                    data-description="The source passage confirms both parts of the rule."
+                  >
+                    Page 8
+                  </button>
+                </div>
+                <span class="outcome"
+                  >Page 8 confirms that one reviewer must be the release owner.</span
                 ><button
                   hidden
                   class="c-btn playback"
@@ -371,8 +460,10 @@ keiko start</code></pre>
                   aria-label="Pause citations demo"
                 >
                   <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                  ><span aria-hidden="true" data-licon="play" data-size="15"></span
                   ><span>Pause</span>
                 </button>
+                <span role="status" class="step-description"></span>
               </figcaption>
             </figure>
           </section>
@@ -382,7 +473,8 @@ keiko start</code></pre>
             <p class="label">From Chat to Coding Workbench</p>
             <h2 id="turn">Turn the evidence into a task.</h2>
             <p>
-              Start with the number of approvals. Give Keiko a specific task in your repository.
+              Choose the part of the rule you want to test, then describe that change in Coding
+              Workbench.
             </p>
             <div class="trail">
               <div class="excerpt">
@@ -395,7 +487,19 @@ keiko start</code></pre>
               <svg viewBox="0 0 220 130" width="220" height="130" fill="none" aria-hidden="true">
                 <path d="M7 65H57C117 65 96 14 150 14H211 M57 65C117 65 96 116 150 116H211" />
                 <path class="trace" d="M7 65H57C117 65 96 14 150 14H211" pathLength="1" />
+                <path
+                  class="tip"
+                  stroke="none"
+                  d="M7 65H57C117 65 96 14 150 14H211"
+                  pathLength="1"
+                />
                 <path class="trace" d="M7 65H57C117 65 96 116 150 116H211" pathLength="1" />
+                <path
+                  class="tip"
+                  stroke="none"
+                  d="M7 65H57C117 65 96 116 150 116H211"
+                  pathLength="1"
+                />
                 <circle cx="7" cy="65" r="5" />
                 <circle cx="211" cy="14" r="5" />
                 <circle cx="211" cy="116" r="5" />
@@ -504,15 +608,38 @@ keiko start</code></pre>
               </svg>
             </div>
             <figcaption tabindex="-1">
-              <span>The count test passes with a minimum of two approvals.</span
+              <div class="steps" role="group" aria-label="View a step" hidden>
+                <button
+                  type="button"
+                  data-time="5.28"
+                  data-description="The task is to change the minimum count and run the test."
+                >
+                  Plan</button
+                ><button
+                  type="button"
+                  data-time="7.62"
+                  data-description="The condition in src/release.ts changes from at least one approval to at least two."
+                >
+                  Diff</button
+                ><button
+                  type="button"
+                  data-time="11"
+                  data-description="The count test passes. The owner requirement needs a separate test."
+                >
+                  Test
+                </button>
+              </div>
+              <span class="outcome">The count test passes with a minimum of two approvals.</span
               ><button
                 hidden
                 class="c-btn playback"
                 type="button"
                 aria-label="Pause workbench demo"
               >
-                <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
+                <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                ><span aria-hidden="true" data-licon="play" data-size="15"></span><span>Pause</span>
               </button>
+              <span role="status" class="step-description"></span>
             </figcaption>
           </figure>
         </section>
@@ -531,7 +658,7 @@ keiko start</code></pre>
             <section class="feature" id="gateways" aria-labelledby="gateways-title">
               <div class="copy">
                 <p class="label">Gateways and proxies</p>
-                <h2 id="gateways-title">Install on your network.</h2>
+                <h2 id="gateways-title">Install through your proxy.</h2>
                 <p>
                   Point npm at an approved registry, such as a Nexus proxy. Install and update from
                   that source. Configure your organisation’s model gateway separately.
@@ -567,7 +694,28 @@ keiko start</code></pre>
                   </div>
                 </div>
                 <figcaption tabindex="-1">
-                  <span>Install and update Keiko through your npm registry.</span
+                  <div class="steps" role="group" aria-label="View a step" hidden>
+                    <button
+                      type="button"
+                      data-time="4.65"
+                      data-description="npm installs Keiko from the configured registry. The user starts Keiko."
+                    >
+                      Install</button
+                    ><button
+                      type="button"
+                      data-time="10.35"
+                      data-description="After the release reaches Nexus, the user stops Keiko and installs the latest package."
+                    >
+                      Update</button
+                    ><button
+                      type="button"
+                      data-time="12.35"
+                      data-description="The user restarts Keiko with the updated package."
+                    >
+                      Start
+                    </button>
+                  </div>
+                  <span class="outcome">Install and update Keiko through your npm registry.</span
                   ><button
                     hidden
                     class="c-btn playback"
@@ -575,15 +723,17 @@ keiko start</code></pre>
                     aria-label="Pause updates demo"
                   >
                     <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                    ><span aria-hidden="true" data-licon="play" data-size="15"></span
                     ><span>Pause</span>
                   </button>
+                  <span role="status" class="step-description"></span>
                 </figcaption>
               </figure>
             </section>
             <section class="feature" id="enterprise" aria-labelledby="enterprise-title">
               <div class="copy">
                 <p class="label">Enterprise</p>
-                <h2 id="enterprise-title">Decide what can run.</h2>
+                <h2 id="enterprise-title">Approve a single push.</h2>
                 <p>
                   Choose a local model or a company gateway on Windows or macOS. Review a proposed
                   push before approving it once. The Activity Log records operations with sensitive
@@ -611,24 +761,36 @@ keiko start</code></pre>
                         approval
                       </div>
                       <p data-stream="0.2,2.7">Push the count change to fix/approvals.</p>
-                      <div class="request" data-show="3">
-                        <strong
-                          ><span aria-hidden="true" data-licon="permission" data-size="18"></span>
-                          Push · Approval required</strong
-                        >
-                        <p>High risk · Check the commit and destination before you approve.</p>
-                        <div class="file">
-                          <span aria-hidden="true" data-licon="branch" data-size="18"></span>
-                          Release tools · fix/approvals · c8d42af
+                      <div class="decision">
+                        <div class="request" data-show="3" data-until="8.35">
+                          <strong
+                            ><span aria-hidden="true" data-licon="permission" data-size="18"></span>
+                            Push</strong
+                          >
+                          <p>Approval required · Risk: High</p>
+                          <div class="file">
+                            <span aria-hidden="true" data-licon="branch" data-size="18"></span>
+                            Release tools · fix/approvals · c8d42af
+                          </div>
+                          <div class="choices">
+                            <span class="c-btn c-btn--primary" data-point="8">Approve once</span
+                            ><span class="c-btn">Deny</span>
+                          </div>
                         </div>
-                        <div class="choices">
-                          <span class="c-btn c-btn--primary" data-point="8">Approve once</span
-                          ><span class="c-btn">Deny</span>
+                        <div class="request" data-show="8.4">
+                          <strong class="ok"
+                            ><span aria-hidden="true" data-licon="check" data-size="18"></span
+                            >Approved once</strong
+                          >
+                          <div class="file">
+                            <span aria-hidden="true" data-licon="branch" data-size="18"></span
+                            >Release tools · fix/approvals · c8d42af
+                          </div>
+                          <p class="result">
+                            <span data-licon="clock" data-size="18" aria-hidden="true"></span
+                            >Running…
+                          </p>
                         </div>
-                      </div>
-                      <div class="result ok" data-show="8.2">
-                        <span aria-hidden="true" data-licon="check" data-size="18"></span> Approved
-                        for this action
                       </div>
                     </div>
                   </div>
@@ -649,7 +811,29 @@ keiko start</code></pre>
                   </svg>
                 </div>
                 <figcaption tabindex="-1">
-                  <span>Approve one push to the reviewed branch.</span
+                  <div class="steps" role="group" aria-label="View a step" hidden>
+                    <button
+                      type="button"
+                      data-time="2.98"
+                      data-description="The user requests a push to fix/approvals."
+                    >
+                      Request</button
+                    ><button
+                      type="button"
+                      data-time="5.42"
+                      data-description="The approval prompt identifies the repository, branch and commit. The user can approve once or deny."
+                    >
+                      Review</button
+                    ><button
+                      type="button"
+                      data-time="9.65"
+                      data-description="After a one-time approval, the push is running."
+                    >
+                      Result
+                    </button>
+                  </div>
+                  <span class="outcome"
+                    >A one-time approval lets the reviewed push proceed. The task resumes.</span
                   ><button
                     hidden
                     class="c-btn playback"
@@ -657,8 +841,10 @@ keiko start</code></pre>
                     aria-label="Pause approval demo"
                   >
                     <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                    ><span aria-hidden="true" data-licon="play" data-size="15"></span
                     ><span>Pause</span>
                   </button>
+                  <span role="status" class="step-description"></span>
                 </figcaption>
               </figure>
             </section>

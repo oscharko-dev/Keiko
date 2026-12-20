@@ -26,10 +26,15 @@
       <a href="index.html#top" class="brand"
         ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
       >
-      <nav aria-label="Product">
-        <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
-        ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
-      </nav>
+      <details class="sections">
+        <summary>
+          Product <span data-licon="chevron" aria-hidden="true" data-size="15"></span>
+        </summary>
+        <nav aria-label="Product">
+          <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
+          ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
+        </nav>
+      </details>
       <div class="tools">
         <a href="docs.html" aria-current="page">Docs</a><a href="blog.html">Blog</a>
         <button id="theme" hidden aria-label="Dark mode" type="button">
@@ -43,14 +48,24 @@
     </header>
 
     <main class="wrap manual" id="main">
+      <header class="manual-intro prose">
+        <p class="label">Keiko documentation</p>
+        <h1>Getting started</h1>
+        <p class="lead">
+          Install Keiko, connect a model and follow a rule from a document to a code review.
+        </p>
+      </header>
       <nav aria-label="Documentation" class="directory">
-        <h2>Documentation</h2>
-        <div class="finder" hidden>
-          <label for="find"
-            ><span aria-hidden="true" data-licon="search" data-size="18"></span> Search
-            guides</label
-          >
-          <input type="search" id="find" placeholder="Try “proxy”" autocomplete="off" />
+        <h2 class="label">On this page</h2>
+        <div class="finder" role="search" hidden>
+          <label for="find">Search guides</label>
+          <div>
+            <span aria-hidden="true" data-licon="search" data-size="18"></span
+            ><input type="search" id="find" placeholder="Try “proxy”" autocomplete="off" />
+            <button type="button" aria-label="Clear search" hidden>
+              <span aria-hidden="true" data-licon="close" data-size="18"></span>
+            </button>
+          </div>
           <p role="status"></p>
         </div>
         <div class="chapters">
@@ -85,12 +100,6 @@
         </div>
       </nav>
       <article class="prose">
-        <p class="label">Getting started</p>
-        <h1>Meet your workspace</h1>
-        <p class="lead">
-          Connect your model, ask a question about a document and use the answer to guide a code
-          review.
-        </p>
         <div class="route">
           <a href="#knowledge"
             ><span aria-hidden="true" data-licon="database" data-size="26"></span>Choose a source</a
@@ -109,9 +118,14 @@
           <pre><code>npm install -g @oscharko-dev/keiko
 keiko start</code></pre>
           <p>
-            Keiko opens in your browser. By default, its local data lives in a
-            <code>.keiko</code> folder in the starting directory. You choose the project separately.
-            Run <code>keiko stop</code> when you’re done.
+            If you see <strong>Connect browser</strong>, select it and continue in the connected
+            window or follow the approval instructions. If the connection fails, reopen Keiko from
+            its launcher.
+          </p>
+          <p>
+            By default, Keiko keeps local data in a <code>.keiko</code> folder in the starting
+            directory. You choose the project separately. Run <code>keiko stop</code> when you’re
+            done.
           </p>
           <a href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md"
             >Installation options for Windows and macOS
@@ -120,16 +134,21 @@ keiko start</code></pre>
         </section>
         <section id="models" tabindex="-1">
           <h2>Connect a model</h2>
-          <p>
-            Open <strong>Settings → Models</strong>. Configure a local model endpoint or the gateway
-            your organisation provides. Use the connection details from your administrator. Keep
-            credentials out of chat messages.
-          </p>
-          <p>
-            Select a chat model and choose <strong>Activate</strong>. If a model is listed but
-            inactive, check that the connection still works and that you have access to the
-            deployment. A change to the connection can require activation again.
-          </p>
+          <ol>
+            <li>
+              When gateway setup opens, enter the <strong>Base URL</strong> and
+              <strong>API token</strong> for your approved model gateway. Check the address and
+              choose <strong>Test &amp; save</strong>. Keep tokens out of chat messages.
+            </li>
+            <li>
+              Open <strong>Settings → Models</strong>. Choose a chat model and select
+              <strong>Activate</strong>. Wait for the readiness check to finish.
+            </li>
+            <li>
+              For document search, activate an embedding model too. Check which services process
+              your data <a href="#privacy">before adding documents</a>.
+            </li>
+          </ol>
           <a
             href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0171-gateway-readiness-capability-reconciliation.md"
             >How model activation works
@@ -139,27 +158,32 @@ keiko start</code></pre>
         <section id="knowledge" tabindex="-1">
           <h2>Create a Knowledge Pod</h2>
           <p>
-            Start with a small folder of documents you are allowed to use. Check your embedding
-            model before indexing. A remote embedding provider can receive document text even before
-            you ask a question.
+            Start with a small set of documents you are allowed to use. Processing can send document
+            text to a remote model before you ask a question.
           </p>
           <ol>
             <li>
-              Open <strong>Knowledge Pods</strong>, create a Pod and give it a name such as
-              <strong>Release guides</strong>.
+              Open <strong>Knowledge Pods</strong>. Select <strong>Create pod</strong> →
+              <strong>Documents</strong> and give the Pod a name.
             </li>
             <li>
-              Choose <strong>Select folder</strong> for the whole folder or
-              <strong>Select documents</strong> for individual files. Check the source path and
-              select <strong>Connect</strong>.
+              Choose <strong>Add documents</strong>. On Windows or macOS, select
+              <strong>Files…</strong> for individual files or <strong>Folder…</strong> to include a
+              folder and its subfolders.
             </li>
             <li>
-              Choose <strong>Index now</strong>. Wait until indexing finishes and check the document
-              count.
+              With a search model active, <strong>Processing</strong> starts automatically. If Keiko
+              asks for a search model, choose <strong>Open Settings › Models</strong> and activate
+              an embedding model. Your files stay added.
+            </li>
+            <li>
+              Check the document count. Once the Pod shows <strong>Ready</strong>, choose
+              <strong>Use in chat</strong> to start a conversation with that source.
             </li>
           </ol>
           <p>
-            If a file is missing, verify the connected path and indexing status before relying on an
+            Seeing <strong>Partly read</strong>?
+            <a href="partly-read.html">Check which documents need attention</a> before relying on an
             answer.
           </p>
           <a href="check-a-citation.html"
@@ -170,8 +194,8 @@ keiko start</code></pre>
         <section id="citations" tabindex="-1">
           <h2>Check a citation</h2>
           <p>
-            Start a new Chat. Under <strong>Sources</strong>, select your Knowledge Pod. Ask a
-            precise question about one rule in your documents.
+            In Chat, check the selected Pod under <strong>Sources</strong>. Ask a precise question
+            about one rule in your documents.
           </p>
           <blockquote>How many approvals are required, and who must give one of them?</blockquote>
           <p>
@@ -241,10 +265,13 @@ keiko start</code></pre>
             carry the package and its dependencies for your platform. Check the active registry
             locally before installing.
           </p>
-          <pre><code>npm config get registry</code></pre>
+          <pre><code>npm config get @oscharko-dev:registry
+npm config get registry</code></pre>
           <p>
-            To update a global npm installation after the new release is available in your registry,
-            finish active work, then run these commands from your usual starting folder.
+            If the first command returns <code>undefined</code>, npm uses the default registry shown
+            by the second command for Keiko. To update a global npm installation after the new
+            release is available in your registry, finish active work, then run these commands from
+            your usual starting folder.
           </p>
           <pre><code>keiko stop
 npm install -g @oscharko-dev/keiko@latest
@@ -262,9 +289,10 @@ keiko start</code></pre>
         <section id="privacy" tabindex="-1">
           <h2>Where data goes</h2>
           <p>
-            Keiko runs on your computer. A local index does not guarantee local processing.
-            Depending on your configuration, prompts, conversation history and relevant excerpts can
-            reach the selected model provider. A connected Pod can contact its source service.
+            Keiko keeps your document index on your computer.
+            <a href="local-models.html">Check where each model runs</a>. Depending on your
+            configuration, prompts, conversation history and relevant excerpts can reach the
+            selected model provider. A connected Pod can contact its source service.
           </p>
           <p>
             For a local workflow, check the endpoints for both generation and embeddings. Review

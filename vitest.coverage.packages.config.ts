@@ -82,7 +82,7 @@ export default defineConfig({
       // Keep reached-source counters in the shard blobs so an identical dev
       // tree can combine the PR results with its complement. Only the chosen
       // workspaces are judged and passed to the changed-file scanner on the PR.
-      include: ["src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
+      include: ["src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}", "site/*.ts"],
       exclude: [
         "packages/keiko-ui/**",
         "**/*.test.*",

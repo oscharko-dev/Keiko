@@ -1,28 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { chromium } from "@playwright/test";
-import { exportSite } from "./export.js";
+import { chromium, type Page } from "@playwright/test";
+import { exportSite, readPublication } from "./export.ts";
 
-/** @typedef {import("@playwright/test").Page} Page */
-/** @param {Page} page @param {string} directory @returns {Promise<void>} */
-async function open(page, directory) {
+async function open(page: Page, directory: string): Promise<void> {
   await page.route("**/*", (route) => {
     const url = new globalThis.URL(route.request().url());
     const file = resolve(directory, url.pathname.slice(1));
     assert.equal(url.origin, "https://demo.test");
-    assert.ok(file.startsWith(directory + sep));
-    return route.fulfill({ path: file });
+    assert.ok(file.startsWith(join(directory, "product") + sep));
+    const contentType = file.endsWith(".js") ? "text/javascript" : undefined;
+    return route.fulfill({
+      path: file,
+      contentType,
+      headers: { "X-Content-Type-Options": "nosniff" },
+    });
   });
   await page.goto("https://demo.test/product/index.html");
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
 }
 
-/** @param {Page} page @returns {Promise<void>} */
-async function checkLayout(page) {
+async function checkLayout(page: Page): Promise<void> {
   await page.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
   for (const width of [320, 390, 650, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 800 });
@@ -42,14 +46,53 @@ async function checkLayout(page) {
         );
       }),
     );
-    assert.deepEqual(aligned, [true, true], "Composer alignment at " + width);
+    assert.deepEqual(aligned, [true, true], `Composer alignment at ${String(width)}`);
     if (width !== 320 && width !== 1440) continue;
     await checkPage(page);
   }
 }
 
-/** @param {Page} page @returns {Promise<void>} */
-async function checkPage(page) {
+async function checkNavigation(page: Page): Promise<void> {
+  const nav = page.getByRole("navigation", { name: "Product" });
+  const summary = page.locator("details.sections > summary");
+  if (page.viewportSize()?.width === 320) {
+    await page.locator(".mast .brand").focus();
+    await page.keyboard.press("Tab");
+    assert.equal((await summary.innerText()).trim(), "Product");
+    assert.ok(await summary.evaluate((el) => el.matches(":focus")));
+    await page.keyboard.press("Enter");
+    assert.equal(await nav.getByRole("link").count(), 4);
+    for (const target of ["pods", "chat", "coding", "enterprise"]) {
+      await page.keyboard.press("Tab");
+      const link = nav.locator("a:focus");
+      assert.ok((await link.getAttribute("href"))?.endsWith("#" + target));
+    }
+    await page.keyboard.press("Escape");
+    assert.ok(await summary.evaluate((el) => el.matches(":focus")));
+    assert.equal(await nav.isVisible(), false);
+  } else {
+    await nav.waitFor({ state: "visible" });
+    assert.equal(await summary.isVisible(), false);
+    assert.equal(await nav.getByRole("link").count(), 4);
+  }
+}
+
+async function checkTextSpacing(page: Page): Promise<void> {
+  const style = await page.addStyleTag({
+    content: `
+    * {line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important}
+    p {margin-block-end: 2em !important}
+  `,
+  });
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  await style.evaluate((el) => {
+    el.parentNode?.removeChild(el);
+  });
+  assert.equal(width, 320, page.url());
+}
+
+async function checkPage(page: Page): Promise<void> {
+  if (page.viewportSize()?.width === 320) await checkTextSpacing(page);
   assert.deepEqual(
     await page
       .locator("[data-licon]")
@@ -60,16 +103,7 @@ async function checkPage(page) {
       ),
     [],
   );
-  const nav = page.getByRole("navigation", { name: "Product" });
-  assert.equal(await nav.getByRole("link").count(), 4);
-  if (page.viewportSize()?.width === 320) {
-    await page.locator(".mast .brand").focus();
-    for (const target of ["pods", "chat", "coding", "enterprise"]) {
-      await page.keyboard.press("Tab");
-      const link = nav.locator("a:focus");
-      assert.ok((await link.getAttribute("href"))?.endsWith("#" + target));
-    }
-  }
+  await checkNavigation(page);
   const failures = await page.evaluate(async () => {
     const result = await window.axe.run({
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
@@ -79,12 +113,9 @@ async function checkPage(page) {
   assert.deepEqual(failures, [], page.url());
 }
 
-/** @param {Page} page @returns {Promise<void>} */
-async function checkLibrary(page) {
+async function checkLibrary(page: Page): Promise<void> {
   const scheme = await page.locator("html").getAttribute("data-theme");
-  const publication = JSON.parse(
-    await readFile(join(import.meta.dirname, "publication.json"), "utf8"),
-  );
+  const publication = await readPublication(import.meta.dirname);
   for (const name of ["docs", "blog", ...publication.posts]) {
     await page.goto("https://demo.test/product/" + name + ".html");
     await page.addScriptTag({
@@ -110,8 +141,7 @@ async function checkLibrary(page) {
   }
 }
 
-/** @param {Page} page @returns {Promise<void>} */
-async function checkThemePaint(page) {
+async function checkThemePaint(page: Page): Promise<void> {
   // A complete style change must not briefly combine light ink with a light button.
   const switches = await page.evaluate(async () => {
     const theme = window.document.querySelector("#theme");
@@ -119,7 +149,7 @@ async function checkThemePaint(page) {
     const targets = Array.from(
       window.document.querySelectorAll(".install summary, .playback, .choices .c-btn"),
     );
-    const read = () =>
+    const read = (): string[] =>
       targets.map((el) => {
         const css = window.getComputedStyle(el);
         return [css.color, css.backgroundColor, css.borderTopColor].join("/");
@@ -131,7 +161,7 @@ async function checkThemePaint(page) {
       const colors = new Set([read().join("|")]);
       const start = window.performance.now();
       do {
-        await new Promise(window.requestAnimationFrame);
+        await new Promise((resolve) => window.requestAnimationFrame(resolve));
         colors.add(read().join("|"));
       } while (window.performance.now() - start < 200);
       samples.push({ changed: read().some((ink, i) => ink !== previous[i]), count: colors.size });
@@ -149,10 +179,9 @@ async function checkThemePaint(page) {
   }
 }
 
-/** @param {Page} page @returns {Promise<void>} */
-async function checkScroll(page) {
+async function checkScroll(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const offset = async (/** @type {number} */ part) =>
+  const offset = async (part: number): Promise<number> =>
     page.locator(".handoff").evaluate(async (el, part) => {
       const box = el.getBoundingClientRect();
       window.scrollBy(0, box.y + (box.height - window.innerHeight) * part);
@@ -170,8 +199,11 @@ async function checkScroll(page) {
   assert.ok(Math.abs((await offset(0.15)) - a) < 0.02);
 }
 
-/** @param {Page} page @param {string} selector @param {string} state @returns {Promise<void>} */
-async function waitForPlayback(page, selector, state) {
+async function waitForPlayback(
+  page: Page,
+  selector: string,
+  state: "running" | "paused",
+): Promise<void> {
   await page.waitForFunction(
     ({ selector, state }) => {
       const animations =
@@ -182,13 +214,14 @@ async function waitForPlayback(page, selector, state) {
   );
 }
 
-/** @param {Page} page @returns {Promise<void>} */
-async function checkPlayback(page) {
+async function checkPlayback(page: Page): Promise<void> {
   await page.mouse.move(1, 1);
   for (const name of ["workspace", "citations", "workbench", "indexing", "updates", "approval"]) {
     const selector = "." + name + " .scene";
     const scene = page.locator(selector);
-    await scene.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await scene.evaluate((el) => {
+      el.scrollIntoView({ block: "center" });
+    });
     await waitForPlayback(page, selector, "running");
     await scene.hover();
     await waitForPlayback(page, selector, "paused");
@@ -202,11 +235,11 @@ async function checkPlayback(page) {
     await waitForPlayback(page, selector, "paused");
     await button.press("Space");
     await waitForPlayback(page, selector, "running");
-    await scene.evaluate((el) =>
+    await scene.evaluate((el) => {
       el.getAnimations({ subtree: true }).forEach((effect) => {
         effect.currentTime = 12500;
-      }),
-    );
+      });
+    });
     assert.equal(
       await scene.evaluate((el) =>
         Array.from(el.querySelectorAll("[data-show]:not([data-until])")).every(
@@ -217,6 +250,9 @@ async function checkPlayback(page) {
     );
   }
   await waitForPlayback(page, ".workspace .scene", "paused");
+}
+
+async function checkMotionPreference(page: Page): Promise<void> {
   await page.locator(".workbench .playback").press("Enter");
   await waitForPlayback(page, ".workbench .scene", "paused");
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -234,7 +270,7 @@ async function checkPlayback(page) {
   assert.equal(await page.locator(".draft [data-until]:visible").count(), 0);
 }
 
-test("Static export works at a subpath and loads only local files", async (t) => {
+await test("Static export works at a subpath and loads only local files", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "keiko-site-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, "product");
@@ -242,15 +278,14 @@ test("Static export works at a subpath and loads only local files", async (t) =>
   await assert.rejects(exportSite(directory), { code: "EEXIST" });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  /** @type {string[]} */
-  const errors = [];
-  for (const colorScheme of /** @type {const} */ (["light", "dark"])) {
+  const errors: string[] = [];
+  for (const colorScheme of ["light", "dark"] as const) {
     const page = await browser.newPage({ colorScheme, reducedMotion: "reduce" });
     page.on("pageerror", (error) => errors.push(error.message));
     page.setDefaultTimeout(5000);
     await open(page, root);
     assert.equal(await page.locator("html").getAttribute("data-theme"), colorScheme);
-    await page.locator("summary").press("Enter");
+    await page.locator(".install summary").press("Enter");
     assert.match(
       await page.locator("pre:visible").innerText(),
       /npm install -g @oscharko-dev\/keiko/u,
@@ -268,6 +303,7 @@ test("Static export works at a subpath and loads only local files", async (t) =>
   await checkThemePaint(page);
   await checkScroll(page);
   await checkPlayback(page);
+  await checkMotionPreference(page);
   const added = page.locator(".diff code").last();
   assert.ok(
     await added.evaluate((el) => {

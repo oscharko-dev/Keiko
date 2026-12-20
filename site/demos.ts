@@ -1,11 +1,15 @@
 // All effects in a scene share one 17-second clock. The HTML alone is the final frame.
-(() => {
+((): void => {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const seconds = 17;
 
-  /** @param {Animation[]} items @param {HTMLElement} element @param {number} start
-   * @param {number} [end] @param {boolean} [slide] @returns {void} */
-  function reveal(items, element, start, end = seconds, slide = false) {
+  function reveal(
+    items: Animation[],
+    element: HTMLElement,
+    start: number,
+    end = seconds,
+    slide = false,
+  ): void {
     const hidden = { opacity: 0, transform: slide ? "translateY(5px)" : "none" };
     const shown = { opacity: 1, transform: "none" };
     const fade = Math.min(slide ? 0.48 : 0.16, (end - start) / 2);
@@ -24,9 +28,10 @@
     );
   }
 
-  /** @param {Animation[]} items @param {HTMLElement} element @returns {void} */
-  function stream(items, element) {
+  function stream(items: Animation[], element: HTMLElement): void {
     const [start, end] = (element.dataset.stream ?? "").split(",").map(Number);
+    if (start === undefined || end === undefined || end <= start || !Number.isFinite(end - start))
+      return;
     const typing = element.closest(".draft, .terminal");
     const text = element.textContent.trim().replaceAll(/\s+/gu, " ");
     const words = typing ? Array.from(text) : text.split(" ");
@@ -45,8 +50,7 @@
     });
   }
 
-  /** @param {Animation[]} items @param {HTMLElement} scene @returns {void} */
-  function cursor(items, scene) {
+  function cursor(items: Animation[], scene: HTMLElement): void {
     const target = scene.querySelector("[data-point]");
     if (!(target instanceof HTMLElement)) return;
     const pointer = scene.querySelector(".pointer");
@@ -73,10 +77,8 @@
     );
   }
 
-  /** @param {HTMLElement} scene @returns {Animation[]} */
-  function timeline(scene) {
-    /** @type {Animation[]} */
-    const items = [];
+  function timeline(scene: HTMLElement): Animation[] {
+    const items: Animation[] = [];
     for (const element of elements(scene, "[data-show]")) {
       reveal(
         items,
@@ -114,13 +116,77 @@
     return items;
   }
 
-  /** @param {ParentNode} root @param {string} selector @returns {HTMLElement[]} */
-  function elements(root, selector) {
+  function elements(root: ParentNode, selector: string): HTMLElement[] {
     return Array.from(root.querySelectorAll(selector)).filter((el) => el instanceof HTMLElement);
   }
 
-  /** @param {Animation[]} items @param {boolean} active @returns {void} */
-  function play(items, active) {
+  function setLabel(button: HTMLElement, paused: boolean): void {
+    const title = paused ? "Resume" : "Pause";
+    const label = button.getAttribute("aria-label") ?? "";
+    button.setAttribute("aria-label", label.replace(/^\w+/u, title));
+    button.dataset.state = paused ? "paused" : "playing";
+    const caption = button.lastElementChild;
+    if (caption) caption.textContent = title;
+  }
+
+  function controls(figure: HTMLElement, button: HTMLElement, steps: HTMLElement): void {
+    if (
+      reduced.matches &&
+      (steps.contains(document.activeElement) || document.activeElement === button)
+    ) {
+      figure.querySelector("figcaption")?.focus({ preventScroll: true });
+    }
+    steps.hidden = reduced.matches;
+    button.hidden = reduced.matches;
+  }
+
+  interface State {
+    visible: boolean;
+    paused: boolean;
+    hovered: boolean;
+    focused: boolean;
+  }
+  function runs(state: State): boolean {
+    return (
+      state.visible &&
+      !document.hidden &&
+      !reduced.matches &&
+      !state.paused &&
+      !state.hovered &&
+      !state.focused
+    );
+  }
+  function bindVisibility(
+    figure: HTMLElement,
+    scene: HTMLElement,
+    state: State,
+    refresh: () => void,
+  ): void {
+    new IntersectionObserver((entries) => {
+      state.visible = entries.at(-1)?.isIntersecting ?? false;
+      refresh();
+    }).observe(scene);
+    figure.addEventListener("pointerenter", (event) => {
+      state.hovered = event.pointerType === "mouse";
+      refresh();
+    });
+    figure.addEventListener("pointerleave", () => {
+      state.hovered = false;
+      refresh();
+    });
+    figure.addEventListener("focusin", () => {
+      state.focused = true;
+      refresh();
+    });
+    figure.addEventListener("focusout", () => {
+      state.focused = false;
+      refresh();
+    });
+    document.addEventListener("visibilitychange", refresh);
+    reduced.addEventListener("change", refresh);
+  }
+
+  function setPlayback(items: Animation[], active: boolean): void {
     for (const effect of items) {
       if (reduced.matches) effect.cancel();
       else if (active) effect.play();
@@ -128,81 +194,57 @@
     }
   }
 
-  /** @param {HTMLElement} button @param {boolean} paused @returns {void} */
-  function updateButton(button, paused) {
-    const title = paused ? "Resume" : "Pause";
-    const label = button.getAttribute("aria-label") ?? "";
-    button.setAttribute("aria-label", label.replace(/^\w+/u, title));
-    const icon = button.firstElementChild;
-    const caption = button.lastElementChild;
-    if (icon && window.LiftGlyph)
-      icon.innerHTML = window.LiftGlyph.svg(paused ? "play" : "pause", 15);
-    if (caption) caption.textContent = title;
-  }
-
-  /** @param {HTMLElement} figure @param {HTMLElement} button @returns {void} */
-  function updateControls(figure, button) {
-    if (reduced.matches && document.activeElement === button) {
-      figure.querySelector("figcaption")?.focus({ preventScroll: true });
-    }
-    button.hidden = reduced.matches;
-  }
-
-  /** @param {HTMLElement} figure @returns {void} */
-  function setup(figure) {
+  function setup(figure: HTMLElement): void {
     const [scene] = elements(figure, ".scene");
     const [button] = elements(figure, ".playback");
-    let visible = false;
-    let paused = false;
-    let hovered = false;
-    let focused = false;
-    /** @type {Animation[] | undefined} */
-    let items;
-    /** @returns {void} */
-    function refresh() {
-      updateControls(figure, button);
-      const active =
-        visible && !document.hidden && !reduced.matches && !paused && !hovered && !focused;
+    const [steps] = elements(figure, ".steps");
+    if (!scene || !button || !steps) return;
+    const state: State = { visible: false, paused: false, hovered: false, focused: false };
+    const markers = elements(steps, "[data-time]");
+    const description = figure.querySelector(".step-description");
+    function clearStep(): void {
+      if (description) description.textContent = "";
+      for (const step of markers) step.removeAttribute("aria-pressed");
+    }
+    let items: Animation[] | undefined;
+    const refresh = (): void => {
+      if (reduced.matches) clearStep();
+      controls(figure, button, steps);
+      const active = runs(state);
       if (!items && active) items = timeline(scene);
       if (!items) return;
-      play(items, active);
-      // A paused scene stays on the final still when motion is enabled again.
-      scene.classList.toggle("playing", items[0].playState !== "idle");
+      setPlayback(items, active);
+      scene.classList.toggle("playing", items[0]?.playState !== "idle");
+    };
+    bindVisibility(figure, scene, state, refresh);
+    for (const marker of markers) {
+      marker.addEventListener("click", () => {
+        if (reduced.matches) return;
+        state.paused = true;
+        items ??= timeline(scene);
+        for (const effect of items) {
+          effect.pause();
+          effect.currentTime = Number(marker.dataset.time) * 1000;
+        }
+        for (const step of markers) step.setAttribute("aria-pressed", String(step === marker));
+        if (description) description.textContent = marker.dataset.description ?? "";
+        setLabel(button, true);
+        refresh();
+      });
     }
-    new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      refresh();
-    }).observe(scene);
-    figure.addEventListener("pointerenter", (event) => {
-      hovered = event.pointerType === "mouse";
-      refresh();
-    });
-    figure.addEventListener("pointerleave", () => {
-      hovered = false;
-      refresh();
-    });
-    figure.addEventListener("focusin", () => {
-      focused = true;
-      refresh();
-    });
-    figure.addEventListener("focusout", () => {
-      focused = false;
-      refresh();
-    });
     button.addEventListener("click", () => {
-      paused = !paused;
-      if (!paused) {
-        hovered = false;
-        focused = false;
+      state.paused = !state.paused;
+      if (!state.paused) {
+        clearStep();
+        state.hovered = false;
+        state.focused = false;
       }
-      updateButton(button, paused);
+      setLabel(button, state.paused);
       refresh();
     });
-    document.addEventListener("visibilitychange", refresh);
-    reduced.addEventListener("change", refresh);
     refresh();
   }
-  if ("IntersectionObserver" in window && "animate" in Element.prototype) {
+  if ("IntersectionObserver" in window && typeof Element.prototype.animate === "function") {
     elements(document, ".demo").forEach(setup);
   }
 })();
