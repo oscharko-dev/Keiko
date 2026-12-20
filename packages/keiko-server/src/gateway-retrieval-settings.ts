@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 
 import type {
   GatewayEmbeddingChangePreview,
@@ -10,6 +11,7 @@ import type { GatewayConfig, ModelProviderConfig } from "@oscharko-dev/keiko-mod
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { RuntimeGatewayConfig, UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { logEmbeddingSelection } from "./gateway-retrieval-model-evidence.js";
 import {
   catalogConnectionMatches,
   discoverGatewayRerankers,
@@ -37,6 +39,7 @@ interface SelectionContext {
   readonly current: GatewayConfig;
   readonly configured: GatewayConfig;
   readonly generation: number;
+  readonly storageDigest: string | undefined;
   readonly correlationId: string;
   readonly signal: AbortSignal;
 }
@@ -46,6 +49,7 @@ interface PendingEmbeddingSelection {
   readonly modelId: string | null;
   readonly impactRevision: string;
   readonly generation: number;
+  readonly storageDigest: string | undefined;
   readonly targetProvider: string;
 }
 
@@ -136,8 +140,16 @@ function unchangedGateway(context: SelectionContext): boolean {
   context.signal.throwIfAborted();
   return (
     context.holder.generation() === context.generation &&
-    context.holder.current() === context.current
+    context.holder.current() === context.current &&
+    gatewayStorageDigest(context.holder) === context.storageDigest
   );
+}
+
+function gatewayStorageDigest(holder: RuntimeGatewayConfig): string | undefined {
+  const { storagePath } = holder;
+  return existsSync(storagePath)
+    ? createHash("sha256").update(readFileSync(storagePath)).digest("hex")
+    : undefined;
 }
 
 function targetEmbedding(
@@ -156,18 +168,22 @@ function previewEmbedding(context: SelectionContext, modelId: string | null): Ro
     return refused(context, "NO_EMBEDDING_MODEL", "Choose an available search model.");
   const impact = readEmbeddingSelectionImpact(context.deps);
   if (impact.running) return migrationRunning(context);
+  const previous = impact.active ?? centralEmbeddingModel(context.current);
+  const sameEmbeddingSpace =
+    previous?.modelId === target.modelId && previous.provider === target.provider;
   const preview: GatewayEmbeddingChangePreview = {
     revision: randomUUID(),
-    fromModelId: impact.active?.modelId ?? centralEmbeddingModel(context.current)?.modelId ?? null,
+    fromModelId: previous?.modelId ?? null,
     toModelId: target.modelId,
-    podCount: impact.podCount,
-    documentCount: impact.documentCount,
+    podCount: sameEmbeddingSpace ? 0 : impact.podCount,
+    documentCount: sameEmbeddingSpace ? 0 : impact.documentCount,
   };
   pendingEmbeddingSelections.set(context.holder, {
     preview,
     modelId,
     impactRevision: impact.revision,
     generation: context.generation,
+    storageDigest: context.storageDigest,
     targetProvider: target.provider,
   });
   return { status: 200, body: preview };
@@ -210,7 +226,8 @@ function confirmedEmbeddingTarget(
   if (
     pending?.preview.revision !== request.revision ||
     pending.modelId !== request.modelId ||
-    pending.generation !== context.generation
+    pending.generation !== context.generation ||
+    pending.storageDigest !== context.storageDigest
   )
     return undefined;
   const target = targetEmbedding(context, request.modelId);
@@ -246,12 +263,16 @@ async function confirmEmbedding(
   else raw.retrieval = { embeddingModelId: request.modelId };
   const result = applyGatewayUpdate(context, raw);
   pendingEmbeddingSelections.delete(context.holder);
+  logEmbeddingSelection("confirmed", pending.preview, correlationId);
   return result;
 }
 
 function cancelEmbedding(context: SelectionContext, revision: string): RouteResult {
   const pending = pendingEmbeddingSelections.get(context.holder);
-  if (pending?.preview.revision === revision) pendingEmbeddingSelections.delete(context.holder);
+  if (pending?.preview.revision === revision) {
+    pendingEmbeddingSelections.delete(context.holder);
+    logEmbeddingSelection("cancelled", pending.preview, context.correlationId);
+  }
   return { status: 200, body: { cancelled: true } };
 }
 
@@ -412,17 +433,18 @@ export async function handleSetGatewayRetrievalSettings(
       ),
     };
   const cancellation = createRequestCancellation(ctx, "Retrieval settings request disconnected.");
-  const context = {
-    deps,
-    holder,
-    current,
-    configured: holder.configured?.() ?? current,
-    generation: holder.generation(),
-    correlationId,
-    signal: cancellation.signal,
-  };
   try {
     cancellation.signal.throwIfAborted();
+    const context = {
+      deps,
+      holder,
+      current,
+      configured: holder.configured?.() ?? current,
+      generation: holder.generation(),
+      storageDigest: gatewayStorageDigest(holder),
+      correlationId,
+      signal: cancellation.signal,
+    };
     return await runRoleRequest(context, request);
   } catch (error) {
     return roleRequestFailed(deps, correlationId, error);

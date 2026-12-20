@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { ServerResponse, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -15,9 +15,30 @@ import {
   type LiteLLMRerankRequest,
   type RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
+import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
+import {
+  addSourceToCapsule,
+  createCapsule,
+  getCapsule,
+  readActiveCentralEmbedding,
+  readEmbeddingMigrationTarget,
+} from "@oscharko-dev/keiko-local-knowledge";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 
+import { deferred } from "./_support.js";
 import { buildUiHandlerDeps, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import { normalizeDiscoveryPayloadForSetup } from "./gateway-setup.js";
+import {
+  activeCentralEmbeddingProvider,
+  centralEmbeddingModel,
+} from "./local-knowledge-handlers.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { matchRoute, type RouteResult } from "./routes.js";
 
 const BASE_URL = "https://retrieval.example.invalid/v1";
@@ -27,9 +48,43 @@ const RERANKER = "query-ranker";
 const tempDirectories: string[] = [];
 
 afterEach(() => {
+  resetServerLogger();
   for (const directory of tempDirectories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
+
+function captureSelectionLog(): ReturnType<typeof createBufferedServerLogSink> {
+  const sink = createBufferedServerLogSink();
+  setServerLogger(createServerLogger({ sink, level: "info" }));
+  return sink;
+}
+
+function expectSelectionLog(
+  sink: ReturnType<typeof captureSelectionLog>,
+  outcome: "confirmed" | "cancelled",
+  podCount: number,
+  documentCount: number,
+): void {
+  const event = sink.events.find(
+    (line) =>
+      line.op === "gateway.retrieval.embedding-selection" && line.extra?.outcome === outcome,
+  );
+  if (event === undefined) throw new Error("Expected a search model selection record.");
+  expectActivityLogProof(
+    "gateway.retrieval.embedding-selection.line",
+    formatActivityLogProofLine(event),
+  );
+  expect(event).toMatchObject({
+    correlationId: "retrieval-settings-test",
+    extra: {
+      outcome,
+      podCount,
+      documentCount,
+    },
+  });
+  expect(event.extra?.targetModelIdDigest).toMatch(/^[0-9a-f]{16}$/u);
+  expect(JSON.stringify(event)).not.toContain(AFTER);
+}
 
 function provider(modelId: string): { modelId: string; baseUrl: string; apiKey: string } {
   return { modelId, baseUrl: BASE_URL, apiKey: "synthetic-retrieval-credential" };
@@ -96,20 +151,62 @@ async function changeRoles(
   return result;
 }
 
-async function previewEmbedding(deps: UiHandlerDeps): Promise<GatewayEmbeddingChangePreview> {
+async function previewEmbedding(
+  deps: UiHandlerDeps,
+  podCount = 0,
+  documentCount = 0,
+): Promise<GatewayEmbeddingChangePreview> {
   const preview = await changeRoles(deps, { action: "preview-embedding", modelId: AFTER });
   expect(preview.status).toBe(200);
   expect(preview.body).toMatchObject({
     fromModelId: BEFORE,
     toModelId: AFTER,
-    podCount: 0,
-    documentCount: 0,
+    podCount,
+    documentCount,
   });
   return preview.body as GatewayEmbeddingChangePreview;
 }
 
+function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsuleId {
+  const opened = openKnowledgeStoreForDeps(deps);
+  const config = currentGatewayConfig(deps);
+  const model = centralEmbeddingModel(config);
+  if (model === undefined) throw new Error("Expected an embedding provider.");
+  const capsuleId = "existing-knowledge-pod" as KnowledgeCapsuleId;
+  const sourceId = "existing-source" as KnowledgeSourceId;
+  try {
+    createCapsule(opened.store, {
+      id: capsuleId,
+      displayName: "Existing Pod",
+      tags: [],
+      retrievalEffort: "default",
+      outputMode: "answers",
+      answerGroundingPolicy: "require-citations",
+      lifecycleState: "ready",
+      storageReference: "capsules/existing-knowledge-pod",
+      embeddingModelIdentity: { ...model, vectorDimensions: 8, vectorMetric: "cosine" },
+    });
+    addSourceToCapsule(opened.store, capsuleId, {
+      id: sourceId,
+      displayName: "Synthetic documents",
+      tags: [],
+      scope: { kind: "folder", rootPath, recursive: true },
+    });
+    opened.store._internal.db
+      .prepare(
+        "INSERT INTO documents (id, capsule_id, source_id, document_path, size_bytes, media_type, content_hash, parser_id, parser_version, last_extracted_at, status, safe_display_name) VALUES ('doc-settings', ?, ?, 'note.txt', 12, 'text/plain', 'fixture-hash', 'text', '1', 10, 'extracted', 'note.txt')",
+      )
+      .run(capsuleId, sourceId);
+    expect(activeCentralEmbeddingProvider(config, opened.store)?.modelId).toBe(BEFORE);
+    return capsuleId;
+  } finally {
+    opened.close();
+  }
+}
+
 describe("central retrieval settings", () => {
   it("leaves durable and active configuration untouched on preview and cancel", async () => {
+    const sink = captureSelectionLog();
     const { deps, configPath } = retrievalSettingsFixture();
     try {
       const saved = readFileSync(configPath, "utf8");
@@ -123,12 +220,99 @@ describe("central retrieval settings", () => {
       expect(readFileSync(configPath, "utf8")).toBe(saved);
       expect(currentGatewayConfig(deps)).toBe(current);
       expect(deps.gatewayConfig?.generation()).toBe(generation);
+      expectSelectionLog(sink, "cancelled", 0, 0);
       const stale = await changeRoles(deps, {
         action: "confirm-embedding",
         modelId: AFTER,
         revision: preview.revision,
       });
       expect(stale.status).toBe(409);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps the active embedding and existing Pod identity until migration is chosen", async () => {
+    const sink = captureSelectionLog();
+    const { deps, configPath } = retrievalSettingsFixture();
+    try {
+      const capsuleId = seedExistingPod(deps, dirname(configPath));
+      const preview = await previewEmbedding(deps, 1, 1);
+      expect(
+        (
+          await changeRoles(deps, {
+            action: "confirm-embedding",
+            revision: preview.revision,
+            modelId: AFTER,
+          })
+        ).status,
+      ).toBe(200);
+      expect(currentGatewayConfig(deps)?.retrieval?.embeddingModelId).toBe(AFTER);
+      const store = openKnowledgeStoreForDeps(deps);
+      try {
+        expect(
+          activeCentralEmbeddingProvider(currentGatewayConfig(deps), store.store)?.modelId,
+        ).toBe(BEFORE);
+        expect(readActiveCentralEmbedding(store.store)?.modelId).toBe(BEFORE);
+        expect(getCapsule(store.store, capsuleId)?.embeddingModelIdentity.modelId).toBe(BEFORE);
+        expect(readEmbeddingMigrationTarget(store.store)).toBeUndefined();
+      } finally {
+        store.close();
+      }
+      expectSelectionLog(sink, "confirmed", 1, 1);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("asks for another preview if Pods change while the new model is checked", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    const started = deferred<undefined>();
+    const verified = deferred<readonly string[]>();
+    Object.assign(deps, {
+      gatewayEmbeddingProbe: () => {
+        started.resolve(undefined);
+        return verified.promise;
+      },
+    });
+    try {
+      const original = readFileSync(configPath, "utf8");
+      const preview = await previewEmbedding(deps);
+      const result = changeRoles(deps, {
+        action: "confirm-embedding",
+        revision: preview.revision,
+        modelId: AFTER,
+      });
+      await started.promise;
+      seedExistingPod(deps, dirname(configPath));
+      verified.resolve([AFTER]);
+      expect(await result).toMatchObject({
+        status: 409,
+        body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
+      });
+      expect(readFileSync(configPath, "utf8")).toBe(original);
+    } finally {
+      verified.resolve([]);
+      await deps.dispose?.();
+    }
+  });
+
+  it("does not overwrite a gateway file edited after the preview", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    try {
+      const preview = await previewEmbedding(deps);
+      const edited = `${readFileSync(configPath, "utf8")}\n`;
+      writeFileSync(configPath, edited);
+      expect(
+        (
+          await changeRoles(deps, {
+            action: "confirm-embedding",
+            revision: preview.revision,
+            modelId: AFTER,
+          })
+        ).status,
+      ).toBe(409);
+      expect(readFileSync(configPath, "utf8")).toBe(edited);
     } finally {
       await deps.dispose?.();
     }
@@ -195,6 +379,11 @@ describe("central retrieval settings", () => {
       expect(readFileSync(configPath, "utf8")).toBe(original);
       expect((await changeRoles(deps, settings)).status).toBe(200);
       expect(currentGatewayConfig(deps)?.reranker?.modelId).toBe(RERANKER);
+      expect((await changeRoles(deps, { action: "set-reranker", modelId: null })).status).toBe(200);
+      expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+      expect(JSON.parse(readFileSync(configPath, "utf8")) as unknown).toMatchObject({
+        rerankerDisabled: true,
+      });
       expect(rerankRequest).toHaveBeenCalledTimes(2);
     } finally {
       await deps.dispose?.();

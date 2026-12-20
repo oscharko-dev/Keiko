@@ -329,9 +329,11 @@ the published gateway selects. The knowledge store records the later migration c
 
 Settings > Models previews the affected Pod and document counts before accepting an explicit
 search-model choice. The confirmation belongs to one configuration generation and target binding.
-The server checks the current Pod inventory and migration activity before and after the embedding
-probe, then publishes through the existing sealed configuration writer. Cancel consumes the preview
-without publishing. The Knowledge Pods hub owns choices and processing after the change. Reranker
+The server checks the saved configuration, current Pod inventory and migration activity before and
+after the embedding probe, then publishes through the existing sealed configuration writer. Cancel
+consumes the preview without publishing. `gateway.retrieval.embedding-selection` records either
+outcome with the target model digest and the preview's affected Pod and document counts. The
+Knowledge Pods hub owns choices and processing after the change. Reranker
 choices come from the gateway's role inventory and use the shared probe before publication. A
 saved Off choice survives connection edits through `rerankerDisabled`.
 
