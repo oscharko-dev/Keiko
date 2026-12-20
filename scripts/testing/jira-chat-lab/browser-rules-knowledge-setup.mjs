@@ -215,10 +215,7 @@ async function connectBrowserSource(page, capsuleId, scope, signal) {
   await page.getByLabel("Folder or file", { exact: true }).fill(scope.rootPath);
   if (scope.kind === "files") {
     await page
-      .getByRole("button", {
-        name: "Options: Only some documents, name, code repository",
-        exact: true,
-      })
+      .getByText("Options: Only some documents, name, code repository", { exact: true })
       .click();
     await page
       .getByLabel("Process only specific documents", { exact: true })

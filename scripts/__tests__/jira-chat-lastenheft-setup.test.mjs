@@ -135,10 +135,7 @@ function uiFixture(options = {}) {
     } else if (role === "button" && name === "Add documents") {
       expect(state.addFormOpen).toBe(false);
       state.addFormOpen = true;
-    } else if (
-      role === "button" &&
-      name === "Options: Only some documents, name, code repository"
-    ) {
+    } else if (role === "text" && name === "Options: Only some documents, name, code repository") {
       expect(state.addFormOpen).toBe(true);
       expect(state.addOptionsOpen).toBe(false);
       state.addOptionsOpen = true;
@@ -177,6 +174,7 @@ function uiFixture(options = {}) {
   const page = {
     getByRole: (role, { name } = {}) => locator(role, name),
     getByLabel: (name) => locator("label", name),
+    getByText: (name) => locator("text", name),
     getByTestId: (id) => locator("test-id", id),
     locator: (selector) => locator(selector),
     waitForResponse: (predicate) =>
