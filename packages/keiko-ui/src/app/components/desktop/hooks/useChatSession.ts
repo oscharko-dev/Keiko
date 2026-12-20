@@ -1182,10 +1182,7 @@ function desktopChatInputForUngrounded(
     ...(attachments.some((attachment) => attachment.kind === "image")
       ? { attachmentIntent: "deliver-images-to-selected-model" as const }
       : {}),
-    ...(clientTurnId === undefined ? {} : { clientTurnId }),
-    ...(clientTurnId === undefined || chat.groundingScopeIdentity === undefined
-      ? {}
-      : { expectedGroundingScopeIdentity: chat.groundingScopeIdentity }),
+    ...turnRequestIdentity(chat, clientTurnId),
   };
 }
 
@@ -1239,12 +1236,17 @@ function sendDelivery(
   };
 }
 
-function expectedGroundedScopeIdentity(
+function turnRequestIdentity(
   chat: Chat,
   clientTurnId: string | undefined,
-): Pick<Parameters<typeof askGrounded>[0], "expectedGroundingScopeIdentity"> {
-  if (clientTurnId === undefined || chat.groundingScopeIdentity === undefined) return {};
-  return { expectedGroundingScopeIdentity: chat.groundingScopeIdentity };
+): Pick<Parameters<typeof askGrounded>[0], "clientTurnId" | "expectedGroundingScopeIdentity"> {
+  if (clientTurnId === undefined) return {};
+  return {
+    clientTurnId,
+    ...(chat.groundingScopeIdentity === undefined
+      ? {}
+      : { expectedGroundingScopeIdentity: chat.groundingScopeIdentity }),
+  };
 }
 
 interface SendAttemptExecution extends SentAttachmentContext {
@@ -5219,10 +5221,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         memory,
         ...(documentContext.length > 0 ? { documentContext } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
-        ...(clientTurnId === undefined ? {} : { clientTurnId }),
-        ...(clientTurnId === undefined || chat.groundingScopeIdentity === undefined
-          ? {}
-          : { expectedGroundingScopeIdentity: chat.groundingScopeIdentity }),
+        ...turnRequestIdentity(chat, clientTurnId),
       };
       return new Promise<SendAttemptOutcome>((resolve, reject) => {
         const context: StreamFailureContext = {
@@ -5447,8 +5446,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             content,
             modelId,
             memory,
-            ...(clientTurnId === undefined ? {} : { clientTurnId }),
-            ...expectedGroundedScopeIdentity(chat, clientTurnId),
+            ...turnRequestIdentity(chat, clientTurnId),
             expectedSkillSelectionRevision,
           },
           signal,

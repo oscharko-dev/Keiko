@@ -286,11 +286,8 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
         fallback={fallback}
         onChange={(value) => void preview(value || null)}
       />
-      {choice === null ? (
-        error === null ? null : (
-          <p role="status">{t(error)}</p>
-        )
-      ) : (
+      {choice === null && error !== null ? <p role="status">{t(error)}</p> : null}
+      {choice !== null ? (
         <RoleDialog
           title={t("settings.models.roleChangeSearch")}
           action={t(searchModelChangeAction(choice.preview))}
@@ -302,7 +299,7 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
         >
           <SearchModelChangeImpact preview={choice.preview} />
         </RoleDialog>
-      )}
+      ) : null}
     </>
   );
 }

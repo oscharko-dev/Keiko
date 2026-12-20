@@ -23,7 +23,7 @@ export function InlineMessage({
   actions,
   children,
   ...attributes
-}: InlineMessageProps): ReactNode {
+}: Readonly<InlineMessageProps>): ReactNode {
   const titleId = useId();
   return (
     <section
