@@ -2320,29 +2320,36 @@ async function cancelGatewaySetupSearchChange(page: Page, settings: Locator): Pr
   const configDigest = (): string =>
     createHash("sha256").update(readFileSync(configPath)).digest("hex");
   const original = configDigest();
-  await settings.getByRole("button", { name: "Edit connection" }).click();
+  const editConnection = settings.getByRole("button", { name: "Edit connection" });
+  await editConnection.press("Enter");
   const setup = page.getByRole("dialog");
   await setup.getByText("Replace model gateway settings", { exact: true }).click();
   await setup.getByLabel(/^base url/iu).fill(retrievalFixtureGateway("/edited-gateway"));
   await setup.getByLabel(/^api token/iu).fill("e2e-mock");
-  await setup.getByRole("button", { name: "Test & save" }).click();
+  const testAndSave = setup.getByRole("button", { name: "Test & save" });
+  await testAndSave.press("Enter");
   const review = page.getByRole("dialog", { name: "Change the search model?" });
   await expect(
     review.getByText(`The connection for ${ORIGINAL} will change.`, { exact: false }),
   ).toBeVisible();
+  await expect(review.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   expect(configDigest()).toBe(original);
   await captureDialog(review, "gateway-setup-search-confirmation-light-en");
+  await page.keyboard.press("Tab");
+  await expect(review.getByRole("button", { name: "Change and choose Pods" })).toBeFocused();
   const cancelled = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/gateway/setup",
   );
-  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.keyboard.press("Escape");
   expect((await cancelled).status()).toBe(200);
   await expect(review).toBeHidden();
   expect(configDigest()).toBe(original);
+  await expect(testAndSave).toBeFocused();
   await setup.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(setup).toBeHidden();
+  await expect(editConnection).toBeFocused();
 }
 
 function roles(request: APIRequestContext): Promise<GatewayRetrievalSettings> {

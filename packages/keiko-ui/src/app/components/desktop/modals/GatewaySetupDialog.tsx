@@ -42,6 +42,7 @@ import type { ModelCapability, VoiceProviderLocality } from "@/lib/types";
 import { Icons } from "../Icons";
 import KeikoSelect from "../KeikoSelect";
 import { useTheme } from "../hooks/useTheme";
+import { restoreModalTriggerFocus } from "../hooks/useModalInteractionLock";
 import { NATIVE_BLOCK_STYLE } from "../native-element-styles";
 import dynamic from "next/dynamic";
 import { notifyGatewayConfigUpdated } from "../widgets/shared/gatewaySetupBus";
@@ -2790,6 +2791,10 @@ function GatewaySetupEmbeddingConfirmation({
   onConfirm,
 }: GatewaySetupEmbeddingConfirmationProps): ReactNode {
   const t = useSettingsTranslate();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!busy) cancelRef.current?.focus();
+  }, [busy]);
   return (
     <div className="gw-form">
       <div className="gw-head">
@@ -2800,7 +2805,13 @@ function GatewaySetupEmbeddingConfirmation({
       </div>
       <GatewaySetupStatus error={error} errorCode={errorCode} success={undefined} busy={busy} />
       <div className="gw-actions">
-        <button type="button" className="gw-cancel" disabled={busy} onClick={onCancel}>
+        <button
+          ref={cancelRef}
+          type="button"
+          className="gw-cancel"
+          disabled={busy}
+          onClick={onCancel}
+        >
           {t("settings.models.roleCancel")}
         </button>
         <button type="button" className="gw-submit" disabled={busy} onClick={onConfirm}>
@@ -2832,7 +2843,8 @@ export function GatewaySetupDialog({
   const secretsNoteId = useId();
   const baseUrlRef = useRef<HTMLInputElement>(null);
   const figmaAccessTokenRef = useRef<HTMLInputElement>(null);
-  const triggerRef = useRef<HTMLElement | null>(null);
+  const draftTriggerRef = useRef<HTMLElement | null>(null);
+  const restoreDraftFocus = useRef(false);
   const reloadTimerRef = useRef<number | undefined>(undefined);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -3153,11 +3165,12 @@ export function GatewaySetupDialog({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog === null) return undefined;
+    const active = document.activeElement;
+    const trigger = active instanceof HTMLElement ? active : null;
     if (!dialog.open) dialog.showModal();
     const root = document.documentElement;
     bumpDatasetOpenCounter(root, "keikoModalOpenCount", "data-keiko-modal-open");
     bumpDatasetOpenCounter(root, "keikoGatewaySetupOpenCount", "data-keiko-gateway-setup-open");
-    triggerRef.current = document.activeElement as HTMLElement | null;
     if (preserveExisting) {
       (figmaAccessTokenRef.current ?? baseUrlRef.current)?.focus();
     } else {
@@ -3170,7 +3183,7 @@ export function GatewaySetupDialog({
       dropDatasetOpenCounter(root, "keikoModalOpenCount", "data-keiko-modal-open");
       dropDatasetOpenCounter(root, "keikoGatewaySetupOpenCount", "data-keiko-gateway-setup-open");
       if (dialog.open) dialog.close();
-      triggerRef.current?.focus?.();
+      restoreModalTriggerFocus(trigger, undefined, { modalScope: dialog });
     };
   }, [preserveExisting]);
 
@@ -3228,19 +3241,25 @@ export function GatewaySetupDialog({
     };
   }, []);
 
-  // After a failed test the controls are re-enabled but nothing was focused
-  // (the disabled submit dropped focus to <body>, killing the Tab trap) —
-  // return focus to the Base URL field so the user can correct directly
-  // (audit C186/C084).
   useEffect(() => {
-    if (error !== undefined && !busy) {
-      if (preserveExisting && baseUrl.trim() === "" && apiKey.trim() === "") {
-        (figmaAccessTokenRef.current ?? baseUrlRef.current)?.focus();
-      } else {
-        baseUrlRef.current?.focus();
-      }
-    }
-  }, [apiKey, baseUrl, busy, error, preserveExisting]);
+    if (embeddingChange !== undefined || !restoreDraftFocus.current) return;
+    restoreDraftFocus.current = false;
+    (draftTriggerRef.current ?? dialogRef.current)?.focus();
+  }, [embeddingChange]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null || error === undefined || busy || embeddingChange !== undefined) return;
+    const credentialsUnchanged = [baseUrl, apiKey].every((value) => value.trim() === "");
+    const field =
+      preserveExisting && credentialsUnchanged
+        ? (figmaAccessTokenRef.current ?? baseUrlRef.current)
+        : baseUrlRef.current;
+    const focusable = focusableInside(dialog);
+    const correctionField = focusable.find((target) => target === field);
+    const draftTrigger = focusable.find((target) => target === draftTriggerRef.current);
+    (correctionField ?? draftTrigger ?? dialog).focus();
+  }, [apiKey, baseUrl, busy, embeddingChange, error, preserveExisting]);
 
   function applyUploadedConfig(fields: GatewayConfigUploadFields): void {
     if (fields.baseUrl !== undefined) setBaseUrl(fields.baseUrl);
@@ -3414,10 +3433,10 @@ export function GatewaySetupDialog({
       action: "cancel",
       revision: embeddingChange.revision,
     };
+    restoreDraftFocus.current = true;
     setEmbeddingChange(undefined);
     setError(undefined);
     setErrorCode(undefined);
-    window.requestAnimationFrame(() => baseUrlRef.current?.focus());
     void bffFetchJson("/api/gateway/setup", {
       method: "POST",
       body: JSON.stringify({ embeddingSelection: selection }),
@@ -3430,6 +3449,13 @@ export function GatewaySetupDialog({
 
   async function submit(): Promise<void> {
     if (busy || (embeddingChange === undefined && !canSubmit)) return;
+    if (embeddingChange === undefined) {
+      const active = document.activeElement;
+      draftTriggerRef.current =
+        active instanceof HTMLElement && dialogRef.current?.contains(active) === true
+          ? active
+          : null;
+    }
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
