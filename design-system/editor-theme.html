@@ -75,14 +75,12 @@
       }
       .ed-main {
         display: grid;
-        grid-template-columns: 1fr 56px;
+        grid-template-columns: minmax(0, 1fr) 56px;
       }
       .ed-code {
-        display: flex;
         font: 400 13px/1.65 var(--font-mono);
         background: var(--ed-bg);
         padding: 10px 0;
-        overflow: hidden;
       }
       .ed-gutter {
         flex: none;
@@ -98,7 +96,6 @@
       .ed-lines {
         flex: 1;
         min-width: 0;
-        white-space: pre;
         color: var(--ed-fg);
       }
       .ed-line {
@@ -252,30 +249,6 @@
       }
       .t-re {
         color: var(--ed-syn-regexp);
-      }
-
-      /* variant segmented control */
-      .vseg {
-        display: inline-flex;
-        background: var(--inset);
-        border: 1px solid var(--line-soft);
-        border-radius: 9px;
-        padding: 3px;
-        gap: 2px;
-      }
-      .vseg button {
-        font: 600 12px var(--font-ui);
-        color: var(--fg-muted);
-        background: transparent;
-        border: 0;
-        padding: 6px 14px;
-        border-radius: 6px;
-        cursor: pointer;
-      }
-      .vseg button[aria-pressed="true"] {
-        background: var(--card);
-        color: var(--fg);
-        box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.18);
       }
 
       /* swatch tables */
@@ -432,32 +405,16 @@
 
       <!-- LIVE EDITOR -->
       <section class="sec" id="live">
-        <div
-          class="sec-head"
-          style="
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-between;
-            gap: 20px;
-            flex-wrap: wrap;
-          "
-        >
-          <div>
-            <div class="num">01 — SHOWCASE</div>
-            <h2>The surface, assembled</h2>
-            <p>
-              Every token below, working together. Switch the variant to preview dark, light and
-              high-contrast in place.
-            </p>
-          </div>
-          <div class="vseg" role="group" aria-label="Editor variant">
-            <button type="button" data-variant="dark" aria-pressed="true">Dark</button>
-            <button type="button" data-variant="light" aria-pressed="false">Light</button>
-            <button type="button" data-variant="hc" aria-pressed="false">High-contrast</button>
-          </div>
+        <div class="sec-head">
+          <div class="num">01 — SHOWCASE</div>
+          <h2>Reading code</h2>
+          <p>
+            Use Appearance and Contrast in the navigation to compare this example with the rest of
+            the workspace. On a narrow screen, open Browse first.
+          </p>
         </div>
 
-        <div class="ed-demo" id="edDemo" data-theme="dark">
+        <div class="ed-demo" id="edDemo">
           <div class="ed-tabs">
             <div class="ed-tab on"><span class="dot"></span>client.ts<span class="x">×</span></div>
             <div class="ed-tab">workspace.tsx</div>
@@ -491,7 +448,7 @@
                 ><span class="ed-line"
                   ><span class="t-key">export</span> <span class="t-key">interface</span>
                   <span class="t-typ">Agent</span> <span class="t-pun">{</span></span
-                ><span class="ed-line active">
+                ><span class="ed-line active indent">
                   <span class="t-prop">id</span><span class="t-op">:</span>
                   <span class="t-typ">string</span><span class="t-pun">;</span>
                   <span class="t-prop">status</span><span class="t-op">:</span>
@@ -508,13 +465,13 @@
                   ><span class="t-op">&lt;</span><span class="t-typ">Agent</span
                   ><span class="t-pun">[]</span><span class="t-op">&gt;</span>
                   <span class="t-pun">{</span></span
-                ><span class="ed-line">
+                ><span class="ed-line indent">
                   <span class="t-key">const</span> <span class="t-var">res</span>
                   <span class="t-op">=</span> <span class="t-key">await</span>
                   <span class="t-fn">fetch</span><span class="t-pun">(</span
                   ><span class="t-str">`/api/agents`</span><span class="t-pun">)</span
                   ><span class="t-pun">;</span></span
-                ><span class="ed-line">
+                ><span class="ed-line indent">
                   <span class="t-key">if</span> <span class="t-pun">(</span
                   ><span class="t-op">!</span><span class="t-var">res</span
                   ><span class="t-op">.</span><span class="t-prop">ok</span
@@ -523,7 +480,7 @@
                   ><span class="t-pun">(</span><span class="t-var">res</span
                   ><span class="t-op">.</span><span class="t-prop">statusText</span
                   ><span class="t-pun">)</span><span class="t-pun">;</span></span
-                ><span class="ed-line">
+                ><span class="ed-line indent">
                   <span class="t-key">return</span> <span class="t-var">res</span
                   ><span class="t-op">.</span><span class="t-fn">json</span
                   ><span class="t-pun">(</span><span class="t-pun">)</span
@@ -551,10 +508,14 @@
             <span class="br"
               ><span class="ico" data-licon="branch" data-size="13"></span>codex/keiko-editor</span
             >
-            <span class="di e"><span class="ico" data-licon="error" data-size="13"></span>1</span>
-            <span class="di w"><span class="ico" data-licon="alert" data-size="13"></span>2</span>
+            <span class="di e"
+              ><span class="ico" data-licon="error" data-size="13"></span>1 error</span
+            >
+            <span class="di w"
+              ><span class="ico" data-licon="alert" data-size="13"></span>2 warnings</span
+            >
             <span class="sp"></span>
-            <span>Ln 5, Col 28</span>
+            <span>Ln 5, Col 44</span>
             <span>Spaces: 2</span>
             <span>UTF-8</span>
             <span>TypeScript</span>
@@ -836,12 +797,13 @@
           <p>
             Line backgrounds for the hunk, a stronger inline tint for the changed characters, and
             gutter signs. Greens are a dedicated diff hue; removals reuse
-            <code style="font-family: var(--font-mono); color: var(--accent-text)">--danger</code>.
-            A modified / word-diff middle state uses the info-hued
+            <code style="font-family: var(--font-mono); color: var(--accent-text)"
+              >--change-removed</code
+            >. A modified / word-diff middle state uses the info-hued
             <code style="font-family: var(--font-mono); color: var(--accent-text)"
               >--ed-diff-chg-*</code
             >
-            set, distinct from the green/red pair.
+            set, distinct from the insert and remove signs.
           </p>
         </div>
         <div class="ed-demo" style="box-shadow: none">
@@ -852,7 +814,7 @@
               <div style="color: var(--ed-diff-ins-gutter)">+&nbsp;15</div>
               <div>&nbsp;&nbsp;16</div>
             </div>
-            <div class="ed-lines" style="white-space: pre">
+            <div class="ed-lines">
               <span class="ed-line" style="background: var(--ed-diff-rem-line)">
                 <span class="t-key">const</span> <span class="t-var">res</span>
                 <span class="t-op">=</span> <span class="t-key">await</span>
@@ -873,7 +835,7 @@
                 <span class="t-var">res</span><span class="t-op">.</span
                 ><span class="t-fn">json</span><span class="t-pun">(</span
                 ><span class="t-pun">)</span><span class="t-pun">;</span></span
-              ><span class="ed-line">
+              ><span class="ed-line indent">
                 <span class="t-key">return</span> <span class="t-var">agents</span
                 ><span class="t-pun">;</span></span
               >
@@ -952,7 +914,6 @@
                 <div>1</div>
                 <div>2</div>
                 <div>3</div>
-                <div>4</div>
               </div>
               <div class="ed-lines">
                 <span class="ed-line"
@@ -968,7 +929,7 @@
                       border: 1px solid var(--line);
                       border-radius: 8px;
                       padding: 4px;
-                      min-width: 180px;
+                      min-width: min(100%, 12rem);
                       box-shadow: var(--shadow-pop, 0 12px 30px -12px rgba(0, 0, 0, 0.6));
                     "
                     ><span
@@ -979,7 +940,7 @@
                         padding: 3px 8px;
                       "
                       ><span class="t-fn">filter</span
-                      ><span style="color: var(--fg-faint)">(predicate)</span></span
+                      ><span style="color: var(--text-primary)">(predicate)</span></span
                     ><span style="display: block; padding: 3px 8px"
                       ><span class="t-fn"
                         >find<span class="ed-suggest-match" style="text-decoration: underline"
@@ -1225,25 +1186,6 @@
       </section>
     </main>
 
-    <script>
-      // variant switcher — scopes the demo wrapper, not the whole page
-      var demo = document.getElementById("edDemo");
-      document.querySelectorAll(".vseg button").forEach(function (b) {
-        b.addEventListener("click", function () {
-          document.querySelectorAll(".vseg button").forEach(function (x) {
-            x.setAttribute("aria-pressed", "false");
-          });
-          b.setAttribute("aria-pressed", "true");
-          var v = b.dataset.variant;
-          demo.dataset.theme = v === "light" ? "light" : "dark";
-          if (v === "hc") {
-            demo.dataset.hc = "more";
-          } else {
-            delete demo.dataset.hc;
-          }
-        });
-      });
-    </script>
     <script src="theme-control.js"></script>
   </body>
 </html>

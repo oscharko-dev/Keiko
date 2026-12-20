@@ -265,6 +265,7 @@
                 aria-labelledby="reviewers-label"
               />
             </div>
+            <output class="c-field-hint" id="tag-note"></output>
           </div>
         </div>
       </section>
@@ -300,9 +301,12 @@
                   <path d="M12 16 V4 M7 9 l5-5 5 5" />
                   <path d="M5 16 v3 a1 1 0 0 0 1 1 h12 a1 1 0 0 0 1-1 v-3" /></svg
               ></span>
-              <div class="tt"><b>Click to upload</b> or drag &amp; drop</div>
-              <div class="ts" id="drop-help">PNG, SVG or PDF · up to 10 MB</div>
+              <div class="tt"><b>Choose a sample file</b> or drag &amp; drop</div>
+              <div class="ts" id="drop-help">Local preview only. File contents stay unread.</div>
             </button>
+            <input type="file" id="sample-file" aria-label="Sample files" hidden multiple />
+            <output class="c-field-hint" id="file-result">No files selected.</output>
+            <div class="c-label">Example of measured upload progress</div>
             <div class="c-fileitem">
               <span class="fi"
                 ><svg
@@ -326,62 +330,106 @@
             </div>
           </div>
           <div class="demo-stack">
-            <div class="c-label">Schedule</div>
-            <div class="c-datefield">
-              <span
+            <div class="c-label" id="schedule-title">Schedule</div>
+            <div class="c-datefield" id="schedule" role="group" aria-labelledby="schedule-title">
+              <input
+                type="number"
                 class="seg"
-                tabindex="0"
+                min="1"
+                max="31"
+                value="21"
+                required
                 role="spinbutton"
                 aria-label="Day"
                 aria-valuemin="1"
                 aria-valuemax="31"
                 aria-valuenow="21"
-                >21</span
-              ><span class="sep">/</span
-              ><span
+                aria-describedby="schedule-hint schedule-note"
+              /><span aria-hidden="true" class="sep">/</span
+              ><input
+                type="number"
                 class="seg"
-                tabindex="0"
+                min="1"
+                max="12"
+                value="6"
+                required
                 role="spinbutton"
                 aria-label="Month"
                 aria-valuemin="1"
                 aria-valuemax="12"
                 aria-valuenow="6"
-                >06</span
-              ><span class="sep">/</span
-              ><span
+                aria-describedby="schedule-hint schedule-note"
+              /><span aria-hidden="true" class="sep">/</span
+              ><input
+                type="number"
                 class="seg"
-                tabindex="0"
+                min="2026"
+                max="2030"
+                value="2026"
+                required
                 role="spinbutton"
                 aria-label="Year"
                 aria-valuemin="2026"
                 aria-valuemax="2030"
                 aria-valuenow="2026"
-                >2026</span
-              >
-              <button class="cal" aria-label="Open calendar">
-                <svg
-                  aria-hidden="true"
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <rect x="4" y="5.5" width="16" height="15" rx="2" />
-                  <path d="M4 9.5 H20 M8 3.5 V7 M16 3.5 V7" />
-                </svg>
-              </button>
+                aria-describedby="schedule-hint schedule-note"
+              />
             </div>
-            <div class="c-field-hint">Runs at 09:00 in the workspace timezone.</div>
+            <div class="c-field-hint" id="schedule-hint">
+              Day / month / year · 2026–2030. Runs at 09:00 in the workspace timezone.
+            </div>
+            <output class="c-field-hint" id="schedule-note"></output>
+            <label class="c-label" for="calendar">Or choose the same date from the calendar</label>
+            <input
+              id="calendar"
+              class="c-datefield"
+              type="date"
+              min="2026-01-01"
+              max="2030-12-31"
+              value="2026-06-21"
+              aria-describedby="schedule-note"
+            />
           </div>
         </div>
       </section>
     </main>
 
     <script>
+      // Native spin controls support typing, pasting and arrow keys.
+      const schedule = document.getElementById("schedule");
+      const [day, month, year] = schedule.querySelectorAll("input");
+      const calendar = document.getElementById("calendar");
+      function checkSchedule(source) {
+        const parts = [day, month, year];
+        const inRange = parts.every((part) => part.validity.valid);
+        const date = new Date(
+          Date.UTC(year.valueAsNumber, month.valueAsNumber - 1, day.valueAsNumber),
+        );
+        const invalidDay = inRange && date.getUTCMonth() !== month.valueAsNumber - 1;
+        for (const part of parts) {
+          if (part.value) part.setAttribute("aria-valuenow", part.value);
+          else part.removeAttribute("aria-valuenow");
+          const invalid = !part.validity.valid || (part === day && invalidDay);
+          part.setAttribute("aria-invalid", String(invalid));
+        }
+        // The native date field emits intermediate years such as 0002 while typing.
+        // Never replace the value of the field that owns the edit.
+        if (source !== calendar) {
+          calendar.value = inRange && !invalidDay ? date.toISOString().slice(0, 10) : "";
+        }
+        calendar.setAttribute("aria-invalid", String(!inRange || invalidDay));
+        const note = document.getElementById("schedule-note");
+        if (!inRange) note.textContent = "Enter a day, month and year within the stated range.";
+        else note.textContent = invalidDay ? "Choose a day that exists in this month." : "";
+      }
+      schedule.addEventListener("input", () => checkSchedule(schedule));
+      calendar.addEventListener("input", function () {
+        const date = calendar.valueAsDate;
+        day.value = date ? String(date.getUTCDate()) : "";
+        month.value = date ? String(date.getUTCMonth() + 1) : "";
+        year.value = date ? String(date.getUTCFullYear()) : "";
+        checkSchedule(calendar);
+      });
       // slider readouts
       var sl1 = document.getElementById("sl1"),
         sv1 = document.getElementById("sv1");
@@ -431,6 +479,7 @@
         cl.hidden = !o;
         ci.setAttribute("aria-expanded", o ? "true" : "false");
         if (!o) {
+          ci.value = sel;
           active = -1;
           ci.removeAttribute("aria-activedescendant");
         }
@@ -511,9 +560,7 @@
         paintCombo();
       });
       ci.addEventListener("blur", function () {
-        setTimeout(function () {
-          openList(false);
-        }, 120);
+        openList(false);
       });
       ci.addEventListener("keydown", function (e) {
         if (e.key === "ArrowDown") {
@@ -545,9 +592,16 @@
       // tag input
       var tf = document.getElementById("tagfield"),
         ti = document.getElementById("taginput");
+      function removeTag(tag) {
+        const name = tag.firstChild.textContent;
+        const next = tag.nextElementSibling?.querySelector("button") ?? ti;
+        tag.remove();
+        next.focus();
+        document.getElementById("tag-note").textContent = "Removed " + name + ".";
+      }
       tf.addEventListener("click", function (e) {
         var b = e.target.closest(".c-tag button");
-        if (b) b.parentNode.remove();
+        if (b) removeTag(b.parentElement);
         else ti.focus();
       });
       ti.addEventListener("keydown", function (e) {
@@ -564,11 +618,28 @@
           ti.value = "";
         } else if (e.key === "Backspace" && !ti.value) {
           var last = ti.previousElementSibling;
-          if (last) last.remove();
+          if (last) removeTag(last);
         }
       });
       // dropzone
       var dz = document.getElementById("drop");
+      const sampleFile = document.getElementById("sample-file");
+      function selectedFiles(files) {
+        if (!files.length) return;
+        const result =
+          files.length === 1 ? "Selected " + files[0].name : files.length + " files selected";
+        document.getElementById("file-result").textContent = result + ". No upload.";
+      }
+      dz.addEventListener("click", () => sampleFile.click());
+      sampleFile.addEventListener("change", () => {
+        selectedFiles(sampleFile.files);
+        sampleFile.value = "";
+        dz.focus();
+      });
+      dz.addEventListener("drop", (event) => {
+        event.preventDefault();
+        selectedFiles(event.dataTransfer.files);
+      });
       ["dragover", "dragenter"].forEach(function (ev) {
         dz.addEventListener(ev, function (e) {
           e.preventDefault();

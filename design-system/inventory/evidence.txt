@@ -1,0 +1,279 @@
+Source index · 6d0c959fa · evidence
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/AnswerCopyButton.tsx
+components AnswerCopyButton
+
+packages/keiko-ui/src/app/components/desktop/ChatConnectorsControl.tsx
+components ChatConnectorsControl
+
+packages/keiko-ui/src/app/components/desktop/ChatContextMeter.module.css
+1 local .cmpRoot
+6 local .cmpRoot[data-tone="warning"]
+9 local .cmpRoot[data-tone="critical"]
+12 local .cmpRoot[data-tone="unknown"]
+15 local .cmpTrigger  | width=32px · height=32px · border-radius=var(--radius-sm, 6px)
+27 local .cmpTrigger:hover
+30 local .cmpTrigger:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+34 local .cmpTrack
+38 local .cmpFill  | transition=stroke-dashoffset 200ms ease
+43 local .cmpPanel  | width=360px · max-width=calc(100vw - 32px) · padding=16px · border=1px solid var(--border-default) · border-radius=12px · box-shadow=0 8px 30px #0003 · font-size=12px
+60 local .cmpPanel h3  | margin=0 0 12px · font-size=14px
+65 local .cmpMetrics  | gap=4px
+70 local .cmpMetrics > div  | gap=16px
+75 local .cmpMetrics dt
+78 local .cmpMetrics dd
+82 local .cmpHelp  | margin=10px 0
+88 local .cmpTotal  | margin=0 0 8px
+93 local .cmpBar  | height=8px · border-radius=4px
+100 local .cmpBarSegment
+105 local .cmpBarSegment + .cmpBarSegment  | box-shadow=inset 1px 0 0 var(--surface-overlay)
+108 local .cmpLegend  | gap=4px · margin=12px 0 0
+115 local .cmpLegendRow  | grid-template-columns=12px minmax(0, 1fr) auto 3.5em · gap=8px
+121 local .cmpSwatch  | width=12px · height=12px · border-radius=4px
+127 local .cmpLegendLabel
+131 local .cmpProtected  | margin-inline-start=4px
+137 local .cmpLegendDetail  | font-size=11px
+142 local .cmpLegendValue, .cmpLegendShare
+147 local .cmpLegendShare
+150 local .cmpBarSegment[data-segment="system"], .cmpSwatch[data-segment="system"]
+154 local .cmpBarSegment[data-segment="summary"], .cmpSwatch[data-segment="summary"]
+158 local .cmpBarSegment[data-segment="messages"], .cmpSwatch[data-segment="messages"]
+162 local .cmpBarSegment[data-segment="knowledge"], .cmpSwatch[data-segment="knowledge"]
+166 local .cmpBarSegment[data-segment="source-capacity"], .cmpSwatch[data-segment="source-capacity"], .cmpBarSegment[data-segment="free"], .cmpSwatch[data-segment="free"]
+172 local .cmpSwatch[data-segment="source-capacity"], .cmpSwatch[data-segment="free"]  | box-shadow=inset 0 0 0 1px var(--border-default)
+176 local .cmpBarSegment[data-segment="source-capacity"], .cmpSwatch[data-segment="source-capacity"]  | background-image=repeating-linear-gradient( 45deg, transparent 0 4px, color-mix(in oklch, var(--fg-muted) 25%, transparent) 4px 5px )
+184 local .cmpBarSegment[data-segment="compaction-buffer"], .cmpSwatch[data-segment="compaction-buffer"], .cmpBarSegment[data-segment="output-reserve"], .cmpSwatch[data-segment="output-reserve"], .cmpBarSegment[data-segment="input-capacity-unavailable"], .cmpSwatch[data-segment="input-capacity-unavailable"], .cmpBarSegment[data-segment="safety-margin"], .cmpSwatch[data-segment="safety-margin"]  | background-color=color-mix(in oklch, var(--fg-muted) 35%, transparent) · background-image=repeating-linear-gradient( 135deg, transparent 0 3px, color-mix(in oklch, var(--surface-overlay) 55%, transparent) 3px 5px )
+199 local .cmpBarSegment[data-segment="output-reserve"], .cmpSwatch[data-segment="output-reserve"]  | background-color=color-mix(in oklch, var(--viz-4) 55%, transparent)
+203 local .cmpWarning  | margin=10px 0 · padding=6px 8px · border-radius=6px · box-shadow=inset 2px 0 0 var(--feedback-warning)
+211 local .cmpSavings
+214 local .cmpExplanation  | margin-top=12px · border-top=1px solid var(--border-default) · padding-top=8px
+219 local .cmpDetailsToggle  | gap=8px · padding=4px 0
+232 local .cmpDetailsToggle:hover
+235 local .cmpDetailsToggle:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px · border-radius=4px
+240 local .cmpChevron  | font-size=18px
+244 local .cmpDetailsToggle[aria-expanded="true"] .cmpChevron
+247 local .cmpCompact  | margin-top=12px · padding=7px 10px · border-radius=6px
+257 local .cmpCompact:disabled
+261 local .cmpCompact:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+265 local .cmpSpinning  | animation=context-spin 1.2s linear infinite
+269 shared to
+274 local .cmpFill
+277 local .cmpSpinning
+282 local .cmpBarSegment[data-segment="skill"], .cmpSwatch[data-segment="skill"]
+287 local .cmpBarSegment[data-segment="tools"], .cmpSwatch[data-segment="tools"]
+291 local .cmpConnectorsHeading  | margin=12px 0 4px · font-size=12px
+297 local .cmpConnectors  | gap=4px
+304 local .cmpConnectorRow  | grid-template-columns=minmax(0, 1fr) auto 4.5em · gap=8px
+310 local .cmpConnectorRow > :nth-child(2):last-child
+
+packages/keiko-ui/src/app/components/desktop/ChatContextMeter.tsx
+components ContextMetrics SegmentBar CompactionProtection SegmentRow ConnectorRow ConnectorList ContextBreakdown SourceCapacityWarning ContextNotes ContextSummary DeclaredInputLimit ContextFootnotes AutomaticCompactionNote SourcesPolicyNote ContextExplanation ContextDetails ContextRing ChatContextMeter
+135 style flexGrow
+564 style {disclosure.position}
+
+packages/keiko-ui/src/app/components/desktop/ChatContextMeterContainer.tsx
+components ChatContextMeterContainer
+
+packages/keiko-ui/src/app/components/desktop/ChatScopeNotice.module.css
+1 local .cmpScopeHeader[data-grounded]  | gap=4px 12px
+5 local .cmpGrounding[data-connected]  | flex=1 1 260px
+12 local .cmpScopeHeader[data-grounded="true"]  | padding-block=3px 4px
+16 local .cmpScopeHeader[data-grounded="true"] .cmpGrounding
+19 local .cmpScopeHeader[data-grounded="true"] .cmpPillWrap  | row-gap=2px
+23 local .cmpNotice  | gap=8px · font-size=12px
+32 local .cmpNotice button  | border=1px solid var(--border-default) · border-radius=6px · min-height=28px · padding=4px 8px
+40 local .cmpNotice button:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+44 local .cmpNotice [role="status"]  | flex=1 1 160px
+50 local .cmpNotice [role="status"]  | max-width=260px
+
+packages/keiko-ui/src/app/components/desktop/ChatScopeNotice.tsx
+components ChatScopeNotice
+
+packages/keiko-ui/src/app/components/desktop/ConnectedEvidenceInspection.module.css
+1 local .cmpInspection  | gap=8px
+6 local .cmpFiles
+10 local .cmpFiles summary
+13 local .cmpFiles table  | margin-block=8px
+18 local .cmpFiles caption
+22 local .cmpFiles th, .cmpFiles td  | padding=6px · border-bottom=1px solid var(--border-default)
+29 local .cmpFiles code
+32 local .cmpFiles button  | border=1px solid var(--border-default) · border-radius=4px · padding=4px 8px
+39 local .cmpFiles :is(button, summary):focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+
+packages/keiko-ui/src/app/components/desktop/ConnectedEvidenceInspection.tsx
+components EvidencePath ReadFilesTable OmittedFilesTable ManifestInspection ConnectedRetrievalNotice ConnectedEvidenceInspection
+
+packages/keiko-ui/src/app/components/desktop/ConnectedScopePill.tsx
+components ScopePillItem ConnectedScopePill
+296 style display gap alignItems flexWrap
+
+packages/keiko-ui/src/app/components/desktop/ConnectionNoticeUnavailable.tsx
+components ConnectionNoticeUnavailable SurfaceUnavailable
+
+packages/keiko-ui/src/app/components/desktop/ConnectorScopePill.tsx
+components ConnectorPillItem ConnectorScopeAnnouncer ConnectorScopePill
+
+packages/keiko-ui/src/app/components/desktop/ConnectorsMenu.module.css
+1 local .cmpRoot
+5 local .cmpTrigger  | gap=4px · height=32px · min-width=32px · padding=0 8px
+18 local .cmpTrigger:hover, .cmpTrigger[aria-expanded="true"]
+23 local .cmpTrigger:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+27 local .cmpCount  | font-size=11px
+33 local .cmpPanel  | gap=4px · max-width=calc(100vw - 32px) · padding=6px · border=1px solid var(--border-default) · border-radius=12px · box-shadow=0 8px 30px #0003 · font-size=13px
+51 local .cmpSection  | gap=1px
+55 local .cmpSection + .cmpSection  | padding-top=4px · border-top=1px solid var(--border-default)
+59 local .cmpSectionHead  | gap=8px · padding=6px 8px 2px
+66 local .cmpSectionHead h3  | font-size=11px · letter-spacing=0.02em
+73 local .cmpManage  | min-height=24px · margin=0 -6px · padding=0 6px · font-size=11px
+88 local .cmpManage:hover
+91 local .cmpManage:focus-visible, .cmpRow:focus-visible, .cmpMode:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=-2px
+97 local .cmpRow  | grid-template-columns=8px minmax(0, 1fr) 28px · column-gap=10px · min-height=34px · padding=4px 8px
+113 local .cmpRow:hover:not(:disabled)
+118 local .cmpRow:disabled
+121 local .cmpRow:disabled .cmpSwitch, .cmpRow:disabled .cmpDot
+125 local .cmpDot  | width=8px · height=8px
+131 local .cmpDot[data-tone="connected"]
+134 local .cmpDot[data-tone="attention"]
+138 local .cmpLabel
+142 local .cmpHint  | font-size=0.9em
+148 local .cmpSwitch  | width=28px · height=16px · border-radius=8px · background=color-mix(in oklch, var(--fg-muted) 45%, transparent) · transition=background 120ms ease
+158 local .cmpSwitch::after  | top=2px · left=2px · width=12px · height=12px · box-shadow=0 1px 2px #0004 · transition=transform 120ms ease
+170 local .cmpRow[aria-checked="true"] .cmpSwitch
+173 local .cmpRow[aria-checked="true"] .cmpSwitch::after  | transform=translateX(12px)
+176 local .cmpEmpty  | padding=4px 8px 8px · font-size=12px
+182 local .cmpModes  | gap=2px · margin=2px 6px 6px · padding=2px
+191 local .cmpMode  | min-height=28px · padding=2px 6px · font-size=12px
+203 local .cmpMode[aria-checked="true"]
+208 local .cmpMode:disabled
+212 local .cmpRows
+215 local .cmpStatus  | gap=4px 8px · padding=4px 8px 8px · font-size=12px
+225 local .cmpError  | padding=6px 8px · font-size=12px
+232 local .cmpSwitch, .cmpSwitch::after
+241 local .cmpSwitch  | border=1px solid ButtonText
+246 local .cmpSwitch::after  | top=1px · left=1px
+252 local .cmpRow[aria-checked="true"] .cmpSwitch
+256 local .cmpRow[aria-checked="true"] .cmpSwitch::after
+259 local .cmpRow:disabled .cmpSwitch
+262 local .cmpRow:disabled .cmpSwitch::after
+265 local .cmpMode  | border=1px solid transparent
+268 local .cmpMode[aria-checked="true"]
+
+packages/keiko-ui/src/app/components/desktop/ConnectorsMenu.tsx
+components ConnectorsIcon SwitchRow SectionHeader ServerSection ServerChoiceRow ServerChoices PodSwitches CatalogFailure PodSection GitHubPodSection KnowledgePodHelp ClearUnavailableButton KnowledgePodSection JiraAdministrationControl ModeSection ConnectorsPanelBody ConnectorsMenu
+881 style {disclosure.position}
+
+packages/keiko-ui/src/app/components/desktop/ContextStatusPanel.tsx
+components LaneRows ContextStatusPanel
+
+packages/keiko-ui/src/app/components/desktop/GitChangeScopePill.tsx
+components DescriptionActionButtons DescriptionPreview DescriptionResultStatus GitChangeDescriptionPanel ScopePillStatus PendingGitChangePillItem GitChangePillRow GitChangePillItem GitChangeScopeAnnouncer GitChangeScopePillContent GitChangeScopePill
+528 style display gap
+573 style display gap width
+580 style width whiteSpace maxHeight overflow resize margin
+636 style display flexWrap alignItems gap
+796 style {style}
+
+packages/keiko-ui/src/app/components/desktop/GroundedAnswer.module.css
+6 local .scope :global(.grounded-evidence-summary-badge)[data-activity-state="denied"]
+11 local .scope :global(.grounded-evidence-summary-badge)[data-activity-state="degraded"]
+16 local .scope :global(.grounded-evidence-summary-badge)[data-activity-state="unavailable"]
+21 local .scope :global(.grounded-evidence-summary-badge)[data-activity-state="skipped"]
+26 local .scope :global(.grounded-evidence-summary-badge)[data-activity-state="not-selected"]
+31 local .scope :global(.grounded-evidence-summary-badge)[data-activity-state="searched"]
+36 local .activityList
+41 local .activityListItem
+45 local .activityMeta
+49 local .citationListItem
+54 local .manualCitationAction
+59 local .manualCitationRange
+64 local .manualCitationAction :global(.grounded-citation-action-label)
+70 local .cmpCitationUnverified  | margin-left=6px · font-size=10px
+77 local .cmpOriginalDetails  | font-size=11px
+82 local .cmpOriginalDetails > summary
+87 local .cmpOriginalDetails > p
+93 local .cmpOriginalDetails > summary:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+
+packages/keiko-ui/src/app/components/desktop/GroundedAnswer.tsx
+components MetricRow RankingRationale SearchCoverageDetail ContextPackSummary CitationReference CitationDisclosureButton ActivityDisclosureButton CitationList KnowledgePodRetrievalActivityPanel GroundedEvidenceDisclosure UnverifiedSupportBadge LocalKnowledgeCitationList ManualCitationChip KnowledgeEditorCitationChip KnowledgeCitationWithoutPdf KnowledgeCitationChip OriginalUncertaintyDetails UncertaintyItem UncertaintyLine OmittedLine CoverageNotice AuditEvidenceLink LocalKnowledgeContextPackSummary HybridContextPackSummary GroundedAnswerWarnings FolderAuditDetails GroundedAnswer
+
+packages/keiko-ui/src/app/components/desktop/MissingEvidenceActions.tsx
+components DeclaredFileAction MissingEvidenceActions
+
+packages/keiko-ui/src/app/components/desktop/OwnAssessment.module.css
+5 local .cmpOwnAssessment  | border-left=2px dashed var(--line) · background=color-mix(in oklch, var(--surface-inset) 60%, transparent)
+13 local .cmpOwnAssessmentLabel
+
+packages/keiko-ui/src/app/components/desktop/OwnAssessment.tsx
+components OwnAssessmentNote AssessedAnswerBody
+
+packages/keiko-ui/src/app/components/desktop/RepositoryReferenceEvidence.module.css
+1 local .cmpCited
+5 local .cmpReadUncited
+9 local .cmpUnread
+
+packages/keiko-ui/src/app/components/desktop/SafeMarkdown.tsx
+components CopyFeedbackTimer CopyButton HighlightedCodeBlock PlainCodeBlock InlineCitationMarker InlineCitationGroup SafeMarkdownImpl
+262 style {{ "--sm-code-line-no-width": `${String(lineCountWidth)}ch` } as CSSProperties}
+585 style {TABLE_WRAP_STYLE}
+604 style {alignStyle}
+611 style {alignStyle}
+624 style object TABLE_WRAP_STYLE
+1142 style {literalUserInput ? { whiteSpace: "pre-wrap" } : undefined}
+
+packages/keiko-ui/src/app/components/desktop/ScopeConnectButton.tsx
+components ScopeConnectButton
+
+packages/keiko-ui/src/app/components/desktop/hooks/useScopePillError.tsx
+components ScopePillError
+
+packages/keiko-ui/src/app/components/desktop/repositoryReferences.tsx
+components ProseRepositoryReference RepositoryReferenceInline
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationHighlight.tsx
+components PdfCitationHighlight
+101 style left top width height
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationPreviewWindow.module.css
+1 local .lazyWidgetScope
+6 local .lazyWidgetScope:global(.pdfv-shell)  | background=linear-gradient( 180deg, color-mix(in oklch, var(--surface-primary) 94%, var(--surface-inset)), var(--surface-primary) )
+19 local .lazyWidgetScope :global(.pdfv-toolbar)  | gap=8px 14px · padding=6px 12px · border-bottom=1px solid var(--border-subtle) · background=color-mix(in oklch, var(--surface-primary) 68%, var(--surface-inset))
+32 local .lazyWidgetScope :global(.pdfv-group)  | gap=6px
+38 local .lazyWidgetScope .cmpIconButton  | width=30px · min-height=30px
+44 local .lazyWidgetScope :global(.pdfv-btn)  | gap=6px
+55 local .lazyWidgetScope :global(.tm-action):disabled, .lazyWidgetScope :global(.tm-action[aria-disabled="true"])
+61 local .lazyWidgetScope :global(.tm-action[aria-disabled="true"]):hover
+67 local .lazyWidgetScope :global(.tm-action):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+72 local .lazyWidgetScope :global(.pdfv-page-field)
+77 local .lazyWidgetScope :global(.pdfv-page-input)  | width=56px · min-height=30px · padding=4px 9px · border=1px solid var(--input-border) · font-size=12.5px
+90 local .lazyWidgetScope :global(.pdfv-page-input:focus-visible)  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+96 local .lazyWidgetScope :global(.pdfv-page-input:disabled)
+100 local .lazyWidgetScope :global(.pdfv-page-count), .lazyWidgetScope :global(.pdfv-zoom)  | font-size=12px
+106 local .lazyWidgetScope :global(.pdfv-zoom)  | min-width=56px · min-height=30px
+111 local .lazyWidgetScope :global(.pdfv-status)  | margin=20px
+115 local .lazyWidgetScope :global(.pdfv-retry)  | margin-top=8px
+119 local .lazyWidgetScope :global(.pdfv-scroll)  | padding=18px 18px 24px · background=radial-gradient( circle at top, color-mix(in oklch, var(--surface-inset) 72%, transparent), transparent 52% ), var(--surface-inset)
+133 local .lazyWidgetScope :global(.pdfv-page)  | margin=0 auto 18px
+140 local .lazyWidgetScope :global(.pdfv-page-spacer)  | width=1px
+146 local .lazyWidgetScope :global(.pdfv-page-frame)  | padding=12px · border=1px solid var(--border-subtle) · border-radius=calc(var(--radius-lg) + 2px) · background=color-mix(in oklch, var(--surface-primary) 88%, var(--surface-elevated))
+156 local .lazyWidgetScope :global(.pdfv-page-meta)  | margin=0 0 8px · font-size=11px · letter-spacing=0.04em
+163 local .lazyWidgetScope :global(.pdfv-page-canvas), .lazyWidgetScope :global(.pdfv-page-skeleton)
+171 local .lazyWidgetScope :global(.pdfv-page-skeleton)  | width=min(100%, 680px) · min-height=460px · border=1px dashed var(--border-subtle) · background=linear-gradient( 135deg, color-mix(in oklch, var(--surface-primary) 82%, var(--surface-elevated)), color-mix(in oklch, var(--surface-primary) 94%, var(--surface-inset)) )
+182 local .lazyWidgetScope :global(.pdfv-page-error)  | width=min(100%, 680px) · min-height=220px · padding=20px · border=1px dashed var(--border-strong)
+193 local .lazyWidgetScope :global(.pdfv-toolbar), .lazyWidgetScope :global(.pdfv-scroll)  | padding-left=12px · padding-right=12px
+199 local .lazyWidgetScope :global(.pdfv-page-frame)  | padding=10px
+207 local .cmpPageLayer
+212 local .cmpCitationBox  | border=2px solid var(--accent) · background=color-mix(in oklch, var(--accent) 10%, transparent)
+221 local .cmpCitationBox
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationPreviewWindow.tsx
+components PdfCanvasPage PdfCitationPreviewWindow
+477 DOM width
+478 DOM height
+1068 style minHeight
+1158 style height
+1166 style height
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/pdf-citation-preview-session.ts
+95 return BACK_TO_CHAT_HIGHLIGHT_ATTR = "data-back-to-chat-highlighted"
+96 return BACK_TO_CHAT_HIGHLIGHT_MS = 1800

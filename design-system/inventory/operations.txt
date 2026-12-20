@@ -1,0 +1,129 @@
+Source index · 6d0c959fa · operations
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/LazySupportReportButton.tsx
+components SupportReportPlaceholder LazySupportReportButton
+
+packages/keiko-ui/src/app/components/desktop/SupportReportButton.module.css
+1 local .cmpControl
+14 local .cmpFeedback  | flex=1 1 18rem
+22 local .cmpFeedback:empty  | inline-size=1px · block-size=1px
+30 local .cmpControl .cmpAction  | min-height=28px · padding=4px 8px
+43 local .cmpAction  | border=1px solid var(--button-secondary-border)
+55 local .cmpAction:hover:not(:disabled, [aria-disabled="true"])
+59 local .cmpAction:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=3px
+64 local .cmpAction:disabled, .cmpAction[aria-disabled="true"]
+
+packages/keiko-ui/src/app/components/desktop/SupportReportButton.tsx
+components SupportReportButton ReadyReportActions GlobalReportControls GlobalSupportReportAction
+
+packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.module.css
+7 local .cmpNotice, .cmpNotice.cmpNotice[data-severity]
+16 local .cmpNotice .cmpNoticeText, .cmpNotice[data-severity] .cmpNoticeText.cmpNoticeText
+24 local .cmpNotice .cmpNoticeAction, .cmpNotice .cmpNoticeAction:hover
+
+packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.tsx
+components NoticeLoadFailure UpdateStartupNotice
+
+packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNoticeContent.tsx
+components NoticeActions UpdateStartupNoticeContent
+
+packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css
+1 local .warningRemediation  | border-color=color-mix(in oklch, var(--feedback-warning) 52%, var(--border-subtle)) · background=linear-gradient( 145deg, color-mix(in oklch, var(--feedback-warning-surface) 72%, var(--surface-primary)), color-mix(in oklch, var(--surface-secondary) 72%, transparent) ) · box-shadow=inset 0 0 0 1px color-mix(in oklch, var(--feedback-warning) 6%, transparent)
+11 local .warningRemediation :global(.upd-action)  | border-color=color-mix(in oklch, var(--feedback-warning) 30%, var(--border-subtle)) · background=color-mix(in oklch, var(--feedback-warning-surface) 24%, var(--surface-primary))
+16 local .failedRemediation  | border-color=color-mix(in oklch, var(--feedback-danger) 40%, var(--border-subtle)) · background=linear-gradient( 145deg, color-mix(in oklch, var(--feedback-danger-surface) 38%, var(--surface-secondary)), color-mix(in oklch, var(--surface-secondary) 84%, transparent) )
+25 local .failedAction  | border-color=color-mix(in oklch, var(--feedback-danger) 34%, var(--border-subtle)) · background=color-mix(in oklch, var(--feedback-danger-surface) 26%, var(--surface-primary))
+30 local .failedCopy  | color=color-mix(in oklch, var(--feedback-danger) 78%, var(--text-secondary))
+34 local .cmpCommandLine > .cmpCommandCopyCode
+43 local :global(.workspace):has(:global(.window)[data-top="true"]:not([hidden]) .cmpReady) :global(.update-notice)
+
+packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx
+components ManualInstructionCopyTarget ManualInstructionCopyButton ManualInstructionCopyFrame SummaryCard RestartVerificationAction SessionPrimaryAction UpdateCheckButton PrimaryActions ProgressPanel RestartRequiredDetails RestartVerificationFeedback SessionOutcomePanel ImpactPanel PlannedRemediationPanel RemediationFeatureSummary RemediationActionButtons RemediationActionItem RemediationPanel ManualPath PortableVolumePath PortableUpdateUnavailablePath PortableSetupRequiredPath PortableExternallyManagedPath PortablePolicyDisabledPath PortableManualPath PatchNotesContent PatchNotes SessionLogPreview TechnicalDetails UpdateWindow
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/InspectorPanel.tsx
+components InspectorPanel
+27 style marginTop
+35 style color
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/NotificationsPanel.module.css
+1 local .lazyWidgetScope
+8 local .lazyWidgetScope :global(.nt-empty)  | font-size=12.5px · padding=26px 16px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/NotificationsPanel.tsx
+components NotificationsPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ResourcesPanel.tsx
+components ResourcesPanel
+15 style height
+19 style marginTop
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/TimelinePanel.module.css
+1 local .lazyWidgetScope
+5 local .lazyWidgetScope:global(.tl)  | padding=8px · gap=2px
+12 local .lazyWidgetScope :global(.tl-empty)  | font-size=12.5px · padding=26px 16px · gap=4px
+22 local .timeline  | gap=2px
+30 local .lazyWidgetScope :global(.tl-row)  | gap=10px · padding=7px 8px · border-radius=8px
+37 local .lazyWidgetScope :global(.tl-row:hover)
+41 local .lazyWidgetScope :global(.tl-dot)  | width=8px · height=8px · margin-top=5px
+50 local .lazyWidgetScope :global(.tl-body)  | gap=1px
+57 local .kind
+61 local .lazyWidgetScope :global(.tl-text)  | font-size=12.5px
+68 local .lazyWidgetScope :global(.tl-meta)  | font-size=10.5px
+outside base sheets --activity-color
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/TimelinePanel.tsx
+components TimelineEvent TimelinePanel
+53 style {style}
+outside base sheets --accent-cyan --accent-amber --state-success --state-danger --accent-violet
+
+packages/keiko-ui/src/app/components/desktop/workspace-trust/WorkspaceTrust.module.css
+1 local .cmpEditorMain
+8 local .cmpBanner, .cmpButton, .cmpBadge, .cmpPanel, .cmpCard, .cmpDialog
+17 local .cmpBadge  | min-height=22px · padding=2px 7px · border=1px solid var(--line) · border-radius=999px · font-size=11px
+33 local .cmpBadge[data-trust="trusted"]  | border-color=color-mix(in oklch, var(--accent) 55%, var(--line))
+38 local .cmpBadge[data-trust="restricted"]  | border-color=color-mix(in oklch, var(--warn, #d88919) 55%, var(--line))
+42 local .cmpBadge[data-trust="unavailable"]
+46 local .cmpBanner, .cmpPanel, .cmpDialog
+52 local .cmpEditorPanes
+57 local .cmpBanner  | gap=12px · padding=9px 12px · border=1px solid color-mix(in oklch, var(--warn, #d88919) 55%, var(--line)) · border-radius=var(--radius-control, 8px) · background=color-mix(in oklch, var(--warn, #d88919) 12%, var(--card))
+70 local .cmpEditorBanner  | margin=7px
+74 local .cmpBannerCopy, .cmpCardCopy
+80 local .cmpBannerTitle, .cmpCardTitle
+85 local .cmpBannerReason, .cmpCardReason, .cmpFailureDetails, .cmpIntro, .cmpHelp, .cmpPath  | margin=3px 0 0
+96 local .cmpFailureDetails  | gap=4px 12px · font-size=11px
+104 local .cmpButton  | min-height=34px · padding=6px 11px · border=1px solid var(--line) · border-radius=var(--radius-control, 7px)
+117 local .cmpButton:hover:not(:disabled)
+121 local .cmpButton:focus-visible, .cmpDialog:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+127 local .cmpButton:disabled
+132 local .cmpPrimary  | color=var(--accent-solid-ink, #fff)
+138 local .cmpDanger  | border-color=var(--danger, #c64141) · color=var(--danger, #c64141)
+143 local .cmpPanel  | padding=18px
+150 local .cmpPanelHeader  | margin-bottom=16px
+154 local .cmpPanelTitle, .cmpDialogTitle
+161 local .cmpList  | gap=10px
+169 local .cmpList > li
+173 local .cmpCard  | gap=16px · padding=14px · border=1px solid var(--line) · border-radius=var(--radius-lg, 10px)
+185 local .cmpState  | gap=6px · margin-top=8px · font-size=12px
+194 local .cmpState[data-trust="trusted"]
+198 local .cmpState[data-trust="restricted"]
+202 local .cmpState[data-trust="unavailable"]
+206 local .cmpAlert, .cmpEmpty  | padding=12px · border=1px solid var(--line) · border-radius=var(--radius-control, 8px)
+214 local .cmpDialogBackdrop  | padding=16px · background=color-mix(in oklch, #000 58%, transparent)
+224 local .cmpDialog  | width=min(520px, 100%) · max-height=min(640px, calc(100dvh - 32px)) · padding=20px · border=1px solid var(--line) · border-radius=var(--radius-floating, 12px) · box-shadow=var(--shadow-pop, 0 18px 45px rgb(0 0 0 / 35%))
+235 local .cmpDialogActions  | gap=8px · margin-top=18px
+244 local .cmpBanner, .cmpCard
+249 local .cmpButton
+255 local .cmpPanel  | padding=10px
+259 local .cmpDialogActions
+265 local .cmpButton
+272 local .cmpBanner, .cmpCard, .cmpDialog, .cmpButton
+279 local .cmpPrimary
+
+packages/keiko-ui/src/app/components/desktop/workspace-trust/WorkspaceTrustPanel.tsx
+components TrustRootCard WorkspaceTrustPanel
+
+packages/keiko-ui/src/app/components/desktop/workspace-trust/WorkspaceTrustSurfaces.tsx
+components WorkspaceTrustFailureDetails WorkspaceTrustBadge WorkspaceTrustBanner WorkspaceTrustDecisionDialog
+
+packages/keiko-ui/src/lib/ResourceLimitDecisionsTable.tsx
+components ResourceLimitDecisionsTable

@@ -61,6 +61,7 @@
       }
       .kp-body {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 22px;
         padding: 20px 22px 24px;
       }
@@ -363,6 +364,10 @@
       }
       .kp-full {
         margin-top: 22px;
+      }
+      .kp-scroll {
+        max-width: 100%;
+        overflow-x: auto;
       }
       .kp-rules {
         font-size: 13px;
@@ -685,10 +690,11 @@
         color: var(--fg-muted);
         font-size: 12px;
       }
-      .kp-help a,
-      .kp-link {
+      .kp-link,
+      .kp-help a {
         color: var(--text-accent);
-        text-decoration: none;
+        text-decoration: underline;
+        text-underline-offset: 2px;
       }
       .kp-chat {
         max-width: 620px;
@@ -963,71 +969,73 @@
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
-          <table class="kp-rules" style="width: 100%">
-            <thead>
-              <tr>
-                <th>Rule</th>
-                <th>What it means</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><b>One name</b></td>
-                <td>
-                  The rail, the window and the help say <b>Knowledge Pods</b>. Never “Local
-                  knowledge” for the same place.
-                </td>
-              </tr>
-              <tr>
-                <td><b>One row</b></td>
-                <td>
-                  Document, Jira and GitHub pods and collections share one row shape, and so does
-                  any future kind: mark, name, one line of meta, state, one action, delete, more.
-                  Kinds differ only by mark and meta.
-                </td>
-              </tr>
-              <tr>
-                <td><b>Plain words</b></td>
-                <td>
-                  The words of the person's work: documents, folder, process, collection. Index,
-                  vectors, chunks, embeddings and jobs appear only under Technical details (<a
-                    class="kp-link"
-                    href="#words"
-                    >05</a
-                  >).
-                </td>
-              </tr>
-              <tr>
-                <td><b>One next step</b></td>
-                <td>
-                  Each state has exactly one action on the row. A pod that is ready offers
-                  <b>Use in chat</b>; a pod that is empty offers <b>Add documents</b>.
-                </td>
-              </tr>
-              <tr>
-                <td><b>Delete is visible</b></td>
-                <td>
-                  Every row and every pod page shows delete without opening a menu. It is quiet at
-                  rest and asks once, with the consequences in plain words (<a
-                    class="kp-link"
-                    href="#delete"
-                    >06</a
-                  >).
-                </td>
-              </tr>
-              <tr>
-                <td><b>Calm states</b></td>
-                <td>
-                  Green check for ready, amber for “you need to do something”, red only when
-                  something really failed. Setup and empty states are hints, never alarms (<a
-                    class="kp-link"
-                    href="messages.html#mapping"
-                    >messages.html#mapping</a
-                  >).
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <section class="kp-scroll" tabindex="0" aria-label="Six rules for this surface table">
+            <table class="kp-rules" style="width: 100%">
+              <thead>
+                <tr>
+                  <th>Rule</th>
+                  <th>What it means</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>One name</b></td>
+                  <td>
+                    The rail, the window and the help say <b>Knowledge Pods</b>. Never “Local
+                    knowledge” for the same place.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>One row</b></td>
+                  <td>
+                    Document, Jira and GitHub pods and collections share one row shape, and so does
+                    any future kind: mark, name, one line of meta, state, one action, delete, more.
+                    Kinds differ only by mark and meta.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Plain words</b></td>
+                  <td>
+                    The words of the person's work: documents, folder, process, collection. Index,
+                    vectors, chunks, embeddings and jobs appear only under Technical details (<a
+                      class="kp-link"
+                      href="#words"
+                      >05</a
+                    >).
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>One next step</b></td>
+                  <td>
+                    Each state has exactly one action on the row. A pod that is ready offers
+                    <b>Use in chat</b>; a pod that is empty offers <b>Add documents</b>.
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Delete is visible</b></td>
+                  <td>
+                    Every row and every pod page shows delete without opening a menu. It is quiet at
+                    rest and asks once, with the consequences in plain words (<a
+                      class="kp-link"
+                      href="#delete"
+                      >06</a
+                    >).
+                  </td>
+                </tr>
+                <tr>
+                  <td><b>Calm states</b></td>
+                  <td>
+                    Green check for ready, amber for “you need to do something”, red only when
+                    something really failed. Setup and empty states are hints, never alarms (<a
+                      class="kp-link"
+                      href="messages.html#mapping"
+                      >messages.html#mapping</a
+                    >).
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
         </div>
       </section>
 
@@ -2076,136 +2084,140 @@
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
-          <table class="kp-rules" style="width: 100%">
-            <thead>
-              <tr>
-                <th>State (EN / DE)</th>
-                <th>Level</th>
-                <th>Row action</th>
-                <th>When</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Empty / Leer</td>
-                <td>hint · <code>folder</code></td>
-                <td>Add documents</td>
-                <td>Created, no documents yet.</td>
-              </tr>
-              <tr>
-                <td>Processing / Wird eingelesen</td>
-                <td>accent · <code>clock</code> + progress</td>
-                <td>Pause</td>
-                <td>A read-in is running; meta counts documents.</td>
-              </tr>
-              <tr>
-                <td>Ready / Bereit</td>
-                <td>ok · <code>success</code></td>
-                <td>Use in chat</td>
-                <td>Everything processed and matching the search model.</td>
-              </tr>
-              <tr>
-                <td>Partly read / Teilweise eingelesen</td>
-                <td>warn · <code>alert</code></td>
-                <td>Use in chat (hint on the page)</td>
-                <td>Some files could not be read; the rest answers.</td>
-              </tr>
-              <tr>
-                <td>Process again / Neu einlesen</td>
-                <td>warn · <code>alert</code></td>
-                <td>Process now</td>
-                <td>
-                  The central search model changed (Settings › Models). The pod refuses questions
-                  until it is processed again, and says so in the chat. While a change of search
-                  model is under way, the action opens the RAG migration panel's per-pod choice
-                  (process, delete, leave); there is no second flow.
-                </td>
-              </tr>
-              <tr>
-                <td>Renew access / Zugriff erneuern</td>
-                <td>warn · <code>key</code></td>
-                <td>Replace token</td>
-                <td>Jira or GitHub token expired or lost a permission.</td>
-              </tr>
-              <tr>
-                <td>Needs your approval / Freigabe nötig</td>
-                <td>warn · <code>shieldCheck</code></td>
-                <td>Review</td>
-                <td>A Jira write waits for the person's approval (today's approvals panel).</td>
-              </tr>
-              <tr>
-                <td>Failed / Fehlgeschlagen</td>
-                <td>danger · <code>error</code></td>
-                <td>Try again</td>
-                <td>Processing stopped with an error and nothing usable was written.</td>
-              </tr>
-            </tbody>
-          </table>
+          <section class="kp-scroll" tabindex="0" aria-label="Eight states, one action each table">
+            <table class="kp-rules" style="width: 100%">
+              <thead>
+                <tr>
+                  <th>State (EN / DE)</th>
+                  <th>Level</th>
+                  <th>Row action</th>
+                  <th>When</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Empty / Leer</td>
+                  <td>hint · <code>folder</code></td>
+                  <td>Add documents</td>
+                  <td>Created, no documents yet.</td>
+                </tr>
+                <tr>
+                  <td>Processing / Wird eingelesen</td>
+                  <td>accent · <code>clock</code> + progress</td>
+                  <td>Pause</td>
+                  <td>A read-in is running; meta counts documents.</td>
+                </tr>
+                <tr>
+                  <td>Ready / Bereit</td>
+                  <td>ok · <code>success</code></td>
+                  <td>Use in chat</td>
+                  <td>Everything processed and matching the search model.</td>
+                </tr>
+                <tr>
+                  <td>Partly read / Teilweise eingelesen</td>
+                  <td>warn · <code>alert</code></td>
+                  <td>Use in chat (hint on the page)</td>
+                  <td>Some files could not be read; the rest answers.</td>
+                </tr>
+                <tr>
+                  <td>Process again / Neu einlesen</td>
+                  <td>warn · <code>alert</code></td>
+                  <td>Process now</td>
+                  <td>
+                    The central search model changed (Settings › Models). The pod refuses questions
+                    until it is processed again, and says so in the chat. While a change of search
+                    model is under way, the action opens the RAG migration panel's per-pod choice
+                    (process, delete, leave); there is no second flow.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Renew access / Zugriff erneuern</td>
+                  <td>warn · <code>key</code></td>
+                  <td>Replace token</td>
+                  <td>Jira or GitHub token expired or lost a permission.</td>
+                </tr>
+                <tr>
+                  <td>Needs your approval / Freigabe nötig</td>
+                  <td>warn · <code>shieldCheck</code></td>
+                  <td>Review</td>
+                  <td>A Jira write waits for the person's approval (today's approvals panel).</td>
+                </tr>
+                <tr>
+                  <td>Failed / Fehlgeschlagen</td>
+                  <td>danger · <code>error</code></td>
+                  <td>Try again</td>
+                  <td>Processing stopped with an error and nothing usable was written.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
         </div>
 
         <div class="sub-head" id="words" style="margin-top: 26px"><h3>Words</h3></div>
         <div class="card" style="padding: 6px 18px">
-          <table class="kp-rules" style="width: 100%">
-            <thead>
-              <tr>
-                <th>Today</th>
-                <th>Instead (EN)</th>
-                <th>Instead (DE)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="old">Local knowledge (rail, window)</td>
-                <td>Knowledge Pods</td>
-                <td>Knowledge Pods</td>
-              </tr>
-              <tr>
-                <td class="old">Index / Indexing / Index now</td>
-                <td>Process / Processing</td>
-                <td>Einlesen / Wird eingelesen</td>
-              </tr>
-              <tr>
-                <td class="old">Re-index (required)</td>
-                <td>Process again</td>
-                <td>Neu einlesen</td>
-              </tr>
-              <tr>
-                <td class="old">Knowledge source, source path</td>
-                <td>Documents, folder, files</td>
-                <td>Dokumente, Ordner, Dateien</td>
-              </tr>
-              <tr>
-                <td class="old">Disconnect (a source)</td>
-                <td>Remove from pod</td>
-                <td>Aus dem Pod entfernen</td>
-              </tr>
-              <tr>
-                <td class="old">Knowledge Pod Set</td>
-                <td>Collection</td>
-                <td>Sammlung</td>
-              </tr>
-              <tr>
-                <td class="old">Add to workspace</td>
-                <td>Use in chat; placing on the canvas stays (⋯ Place on canvas, drag)</td>
-                <td>Im Chat verwenden; ⋯ Im Arbeitsbereich platzieren</td>
-              </tr>
-              <tr>
-                <td class="old">Jira Live Pods</td>
-                <td>Jira</td>
-                <td>Jira</td>
-              </tr>
-              <tr>
-                <td class="old">Label, Base URL, API token</td>
-                <td>Name, Address, Access token</td>
-                <td>Name, Adresse, Zugriffstoken</td>
-              </tr>
-              <tr>
-                <td class="old">Embedding model, vectors, chunks</td>
-                <td>Search model, passages (Technical details only)</td>
-                <td>Suchmodell, Abschnitte (nur Technische Details)</td>
-              </tr>
-            </tbody>
-          </table>
+          <section class="kp-scroll" tabindex="0" aria-label="Words table">
+            <table class="kp-rules" style="width: 100%">
+              <thead>
+                <tr>
+                  <th>Today</th>
+                  <th>Instead (EN)</th>
+                  <th>Instead (DE)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="old">Local knowledge (rail, window)</td>
+                  <td>Knowledge Pods</td>
+                  <td>Knowledge Pods</td>
+                </tr>
+                <tr>
+                  <td class="old">Index / Indexing / Index now</td>
+                  <td>Process / Processing</td>
+                  <td>Einlesen / Wird eingelesen</td>
+                </tr>
+                <tr>
+                  <td class="old">Re-index (required)</td>
+                  <td>Process again</td>
+                  <td>Neu einlesen</td>
+                </tr>
+                <tr>
+                  <td class="old">Knowledge source, source path</td>
+                  <td>Documents, folder, files</td>
+                  <td>Dokumente, Ordner, Dateien</td>
+                </tr>
+                <tr>
+                  <td class="old">Disconnect (a source)</td>
+                  <td>Remove from pod</td>
+                  <td>Aus dem Pod entfernen</td>
+                </tr>
+                <tr>
+                  <td class="old">Knowledge Pod Set</td>
+                  <td>Collection</td>
+                  <td>Sammlung</td>
+                </tr>
+                <tr>
+                  <td class="old">Add to workspace</td>
+                  <td>Use in chat; placing on the canvas stays (⋯ Place on canvas, drag)</td>
+                  <td>Im Chat verwenden; ⋯ Im Arbeitsbereich platzieren</td>
+                </tr>
+                <tr>
+                  <td class="old">Jira Live Pods</td>
+                  <td>Jira</td>
+                  <td>Jira</td>
+                </tr>
+                <tr>
+                  <td class="old">Label, Base URL, API token</td>
+                  <td>Name, Address, Access token</td>
+                  <td>Name, Adresse, Zugriffstoken</td>
+                </tr>
+                <tr>
+                  <td class="old">Embedding model, vectors, chunks</td>
+                  <td>Search model, passages (Technical details only)</td>
+                  <td>Suchmodell, Abschnitte (nur Technische Details)</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
         </div>
         <div class="note" style="margin-top: 16px">
           <span class="tag">Voice</span>
@@ -2540,70 +2552,74 @@
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
-          <table class="kp-rules" style="width: 100%">
-            <thead>
-              <tr>
-                <th>Kind</th>
-                <th>Mark</th>
-                <th>Rule</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Documents</td>
-                <td>
-                  <span class="kp-ico kp-ico--doc"
-                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
-                  ></span>
-                </td>
-                <td>Keiko's pod hexagon (PodIcon), in the accent text colour.</td>
-              </tr>
-              <tr>
-                <td>Jira</td>
-                <td>
-                  <span class="kp-ico"
-                    ><img src="../packages/keiko-ui/public/assets/brands/jira.svg" alt="Jira"
-                  /></span>
-                </td>
-                <td>
-                  Atlassian's official tile, unmodified (assets/brands/README.md). Never recoloured
-                  or redrawn; it is the one place brand blue appears.
-                </td>
-              </tr>
-              <tr>
-                <td>GitHub</td>
-                <td>
-                  <span class="kp-ico kp-ico--gh"
-                    ><svg aria-hidden="true"><use href="#mark-github" /></svg
-                  ></span>
-                </td>
-                <td>
-                  The GitHub mark in <code>currentColor</code>: black on light, white on dark, as
-                  GitHub's logo guidance allows. Source: <code>@primer/octicons</code> 19.44.0
-                  <code>mark-github-16</code> (MIT). The product renders it as an inline SVG
-                  component, because <code>currentColor</code> does not reach through an
-                  <code>&lt;img&gt;</code>; today's <code>assets/icons/github.svg</code> has a fixed
-                  fill of #181616 and sits on <code>--surface-inset</code>, which is near-black in
-                  dark mode. A mark beside a visible kind name is <code>aria-hidden</code>; a mark
-                  without one carries the name as its accessible name.
-                </td>
-              </tr>
-              <tr>
-                <td>Collection</td>
-                <td>
-                  <span class="kp-ico kp-ico--doc"
-                    ><svg aria-hidden="true"><use href="#mark-pod-set" /></svg
-                  ></span>
-                </td>
-                <td>
-                  Three pod hexagons lying in a stack, in the pod mark's green: a collection is made
-                  of pods and reads as their family. Same width and shoulder as the pod mark; stroke
-                  1.7 so three layers stay apart at 16&nbsp;px. Round caps and joins, currentColor,
-                  no fill. Like the pod mark it is a product mark and carries no seam.
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <section class="kp-scroll" tabindex="0" aria-label="Brand marks, exact and calm table">
+            <table class="kp-rules" style="width: 100%">
+              <thead>
+                <tr>
+                  <th>Kind</th>
+                  <th>Mark</th>
+                  <th>Rule</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Documents</td>
+                  <td>
+                    <span class="kp-ico kp-ico--doc"
+                      ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                    ></span>
+                  </td>
+                  <td>Keiko's pod hexagon (PodIcon), in the accent text colour.</td>
+                </tr>
+                <tr>
+                  <td>Jira</td>
+                  <td>
+                    <span class="kp-ico"
+                      ><img src="../packages/keiko-ui/public/assets/brands/jira.svg" alt="Jira"
+                    /></span>
+                  </td>
+                  <td>
+                    Atlassian's official tile, unmodified (assets/brands/README.md). Never
+                    recoloured or redrawn; it is the one place brand blue appears.
+                  </td>
+                </tr>
+                <tr>
+                  <td>GitHub</td>
+                  <td>
+                    <span class="kp-ico kp-ico--gh"
+                      ><svg aria-hidden="true"><use href="#mark-github" /></svg
+                    ></span>
+                  </td>
+                  <td>
+                    The GitHub mark in <code>currentColor</code>: black on light, white on dark, as
+                    GitHub's logo guidance allows. Source: <code>@primer/octicons</code> 19.44.0
+                    <code>mark-github-16</code> (MIT). The product renders it as an inline SVG
+                    component, because <code>currentColor</code> does not reach through an
+                    <code>&lt;img&gt;</code>; today's <code>assets/icons/github.svg</code> has a
+                    fixed fill of #181616 and sits on <code>--surface-inset</code>, which is
+                    near-black in dark mode. A mark beside a visible kind name is
+                    <code>aria-hidden</code>; a mark without one carries the name as its accessible
+                    name.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Collection</td>
+                  <td>
+                    <span class="kp-ico kp-ico--doc"
+                      ><svg aria-hidden="true"><use href="#mark-pod-set" /></svg
+                    ></span>
+                  </td>
+                  <td>
+                    Three pod hexagons lying in a stack, in the pod mark's green: a collection is
+                    made of pods and reads as their family. Same width and shoulder as the pod mark;
+                    stroke 1.7 so three layers stay apart at 16&nbsp;px. Round caps and joins,
+                    currentColor, no fill. Like the pod mark it is a product mark and carries no
+                    seam.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
         </div>
       </section>
 
@@ -2619,143 +2635,147 @@
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
-          <table class="kp-rules" style="width: 100%">
-            <thead>
-              <tr>
-                <th>Today</th>
-                <th>New place</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="old">
-                  Header: Create Knowledge Pod / Create Set; section buttons Create Jira / GitHub
-                  pod
-                </td>
-                <td>One <b>Create pod</b> menu: Documents, Jira, GitHub, Collection</td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Row: Index / Cancel / Add documents / Add to workspace / drag handle
-                </td>
-                <td>
-                  Row action by state (Add documents, Pause, Process now, Use in chat); drag from
-                  the row icon stays
-                </td>
-              </tr>
-              <tr>
-                <td class="old">Row menu: Details, Disconnect</td>
-                <td>
-                  Click the row = open; ⋯ Open, Rename, Add documents, Process changes, Add to
-                  collection
-                </td>
-              </tr>
-              <tr>
-                <td class="old">Pod page: Rename (+ description)</td>
-                <td>
-                  Rename in the header's action row, beside Use in chat and Delete; description in
-                  the same inline editor
-                </td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Connect source: folder, files, path, display name, code repository, only some
-                  documents
-                </td>
-                <td>
-                  One Add documents button (a Folder… / Files… menu on macOS and Windows; a broad
-                  folder asks once with its file count); Options disclosure for file types and code
-                  repository; path entry only where no system dialog exists; display name from the
-                  folder, editable on the source row
-                </td>
-              </tr>
-              <tr>
-                <td class="old">Index now (after connecting)</td>
-                <td>Starts by itself after adding documents</td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Maintenance: refresh changed, repair failed, re-embed, full rebuild
-                </td>
-                <td>
-                  ⋯ Process changes (header); Technical details › Maintenance for the other three
-                </td>
-              </tr>
-              <tr>
-                <td class="old">Maintenance: Delete (typed name)</td>
-                <td>Trash on row and pod header; one confirm dialog</td>
-              </tr>
-              <tr>
-                <td class="old">Source: disconnect, rebind, HTML manual refresh</td>
-                <td>
-                  Source row ⋯: Remove from pod, Choose new location, Check for a new manual version
-                </td>
-              </tr>
-              <tr>
-                <td class="old">Index status cards, discovery progress</td>
-                <td>Status line in the header; counts in Technical details</td>
-              </tr>
-              <tr>
-                <td class="old">Recovery: resume, large documents</td>
-                <td>Amber hint on the page with one action (Continue processing)</td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Status, sources and diagnostics: embedding compatibility, contextual retrieval
-                  settings, overview, privacy, parser diagnostics, jobs
-                </td>
-                <td>Technical details (closed by default), same content</td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Contextual retrieval settings (on/off, context model, fail when context cannot be
-                  made, limits) and their save
-                </td>
-                <td>Technical details › Context while processing, same editable controls</td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Jira card: verify, rename, edit address, replace token, refresh, remove
-                </td>
-                <td>
-                  Row: state + one action (Replace token, Review); click opens the Jira pod page:
-                  Connection (address, token, Check connection, Rename); trash on row and page
-                </td>
-              </tr>
-              <tr>
-                <td class="old">
-                  Jira sync: scope (project keys, JQL, limits), start and cancel sync, progress,
-                  change summary
-                </td>
-                <td>Jira pod page › Scope and sync, same controls; progress in the row meta</td>
-              </tr>
-              <tr>
-                <td class="old">Jira write approvals: approve, reject, risk, reason, preview</td>
-                <td>
-                  Row state “Needs your approval” with action Review → Jira pod page › Approvals,
-                  same content and controls
-                </td>
-              </tr>
-              <tr>
-                <td class="old">
-                  GitHub card and editor: verify, repair, edit address, repositories, rotate token,
-                  token guidance, remove
-                </td>
-                <td>
-                  Click opens the GitHub pod page: Connection (address, token with “Which token do I
-                  need?”, Check connection, Repair), Repositories (the repository picker); trash on
-                  row and page. Deleting the last GitHub pod removes its connection, as today
-                </td>
-              </tr>
-              <tr>
-                <td class="old">Set: compose (name, members, limit), add to workspace, delete</td>
-                <td>
-                  Create pod › Collection opens today's compose dialog (name, pods, limit) in the
-                  new dialog shell; collection row: Use in chat, trash, ⋯ Edit pods, Place on canvas
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <section class="kp-scroll" tabindex="0" aria-label="Where today's functions go table">
+            <table class="kp-rules" style="width: 100%">
+              <thead>
+                <tr>
+                  <th>Today</th>
+                  <th>New place</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="old">
+                    Header: Create Knowledge Pod / Create Set; section buttons Create Jira / GitHub
+                    pod
+                  </td>
+                  <td>One <b>Create pod</b> menu: Documents, Jira, GitHub, Collection</td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Row: Index / Cancel / Add documents / Add to workspace / drag handle
+                  </td>
+                  <td>
+                    Row action by state (Add documents, Pause, Process now, Use in chat); drag from
+                    the row icon stays
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">Row menu: Details, Disconnect</td>
+                  <td>
+                    Click the row = open; ⋯ Open, Rename, Add documents, Process changes, Add to
+                    collection
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">Pod page: Rename (+ description)</td>
+                  <td>
+                    Rename in the header's action row, beside Use in chat and Delete; description in
+                    the same inline editor
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Connect source: folder, files, path, display name, code repository, only some
+                    documents
+                  </td>
+                  <td>
+                    One Add documents button (a Folder… / Files… menu on macOS and Windows; a broad
+                    folder asks once with its file count); Options disclosure for file types and
+                    code repository; path entry only where no system dialog exists; display name
+                    from the folder, editable on the source row
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">Index now (after connecting)</td>
+                  <td>Starts by itself after adding documents</td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Maintenance: refresh changed, repair failed, re-embed, full rebuild
+                  </td>
+                  <td>
+                    ⋯ Process changes (header); Technical details › Maintenance for the other three
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">Maintenance: Delete (typed name)</td>
+                  <td>Trash on row and pod header; one confirm dialog</td>
+                </tr>
+                <tr>
+                  <td class="old">Source: disconnect, rebind, HTML manual refresh</td>
+                  <td>
+                    Source row ⋯: Remove from pod, Choose new location, Check for a new manual
+                    version
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">Index status cards, discovery progress</td>
+                  <td>Status line in the header; counts in Technical details</td>
+                </tr>
+                <tr>
+                  <td class="old">Recovery: resume, large documents</td>
+                  <td>Amber hint on the page with one action (Continue processing)</td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Status, sources and diagnostics: embedding compatibility, contextual retrieval
+                    settings, overview, privacy, parser diagnostics, jobs
+                  </td>
+                  <td>Technical details (closed by default), same content</td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Contextual retrieval settings (on/off, context model, fail when context cannot
+                    be made, limits) and their save
+                  </td>
+                  <td>Technical details › Context while processing, same editable controls</td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Jira card: verify, rename, edit address, replace token, refresh, remove
+                  </td>
+                  <td>
+                    Row: state + one action (Replace token, Review); click opens the Jira pod page:
+                    Connection (address, token, Check connection, Rename); trash on row and page
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    Jira sync: scope (project keys, JQL, limits), start and cancel sync, progress,
+                    change summary
+                  </td>
+                  <td>Jira pod page › Scope and sync, same controls; progress in the row meta</td>
+                </tr>
+                <tr>
+                  <td class="old">Jira write approvals: approve, reject, risk, reason, preview</td>
+                  <td>
+                    Row state “Needs your approval” with action Review → Jira pod page › Approvals,
+                    same content and controls
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">
+                    GitHub card and editor: verify, repair, edit address, repositories, rotate
+                    token, token guidance, remove
+                  </td>
+                  <td>
+                    Click opens the GitHub pod page: Connection (address, token with “Which token do
+                    I need?”, Check connection, Repair), Repositories (the repository picker); trash
+                    on row and page. Deleting the last GitHub pod removes its connection, as today
+                  </td>
+                </tr>
+                <tr>
+                  <td class="old">Set: compose (name, members, limit), add to workspace, delete</td>
+                  <td>
+                    Create pod › Collection opens today's compose dialog (name, pods, limit) in the
+                    new dialog shell; collection row: Use in chat, trash, ⋯ Edit pods, Place on
+                    canvas
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
         </div>
         <div class="note" style="margin-top: 16px">
           <span class="tag">Product</span>

@@ -123,8 +123,8 @@
               <div class="spec-row">
                 <div class="spec-k">Colour</div>
                 <div class="spec-v">
-                  Always <b>currentColor</b> &mdash; monochrome (grey-white). Green/red only on
-                  interaction.
+                  Always <b>currentColor</b> &mdash; monochrome (grey-white). Reserve red for
+                  confirmed failures.
                 </div>
               </div>
               <div class="spec-row">
@@ -240,8 +240,8 @@
                 Full screen whispers green.
               </div>
               <div class="ctl-note">
-                <span class="swatch" style="background: var(--danger)"></span>
-                Close whispers red.
+                <span class="swatch" style="background: var(--text-primary)"></span>
+                Close stays neutral.
               </div>
             </div>
           </div>
@@ -262,8 +262,9 @@
                   display: flex;
                   align-items: center;
                   gap: 8px;
-                  height: 38px;
-                  padding: 0 6px 0 12px;
+                  min-height: var(--control-height);
+                  flex-wrap: wrap;
+                  padding: var(--space-2) var(--space-4);
                   border-bottom: 1px solid var(--line-soft);
                 "
               >
