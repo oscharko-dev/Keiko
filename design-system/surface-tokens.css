@@ -1,5 +1,9 @@
 /* Reference additions. Load after semantic and editor tokens. Product adoption
    goes through product-token-bindings.json and the visual evidence workflow. */
+@import "./surface-tokens-states.css";
+@import "./surface-tokens-change.css";
+@import "./surface-tokens-ink.css";
+
 :root {
   --target-floor: 24px;
   --target-touch: 44px;
@@ -10,20 +14,6 @@
   --measure-dialog: 32rem;
   --workbench-column: 64rem;
 }
-
-/* Common interactive states share the product palette. */
-:root {
-  --control-edge: var(--text-tertiary);
-  --control-focus: var(--text-primary);
-  --control-offset: var(--space-1);
-  --control-disabled: var(--text-secondary);
-  --control-hover: var(--surface-secondary);
-  --control-selected: var(--surface-inset);
-  --control-invalid: var(--feedback-warning);
-  --progress-track: var(--surface-inset);
-  --progress-ink: var(--text-secondary);
-}
-
 /* Keep layout variables with the elements that consume them. */
 .c-composer {
   --composer-inset: var(--space-6);
@@ -36,17 +26,6 @@
   --console-text: var(--text-primary);
   --console-size: var(--text-body-sm);
 }
-:root {
-  --change-removed: var(--text-secondary);
-  --change-removed-line: color-mix(in srgb, var(--change-removed) 9%, transparent);
-  --change-added-line: color-mix(in srgb, var(--accent-text) 9%, transparent);
-}
-.book {
-  --tree-indent: var(--space-6);
-  --splitter-target: var(--target-floor);
-  --splitter-rule: var(--control-edge);
-}
-
 /* Resolve editor text and marks on their actual wells. */
 html:root {
   --date-segment-text-active: var(--text-primary);
@@ -58,48 +37,4 @@ html:root {
   --ed-inlay-bg: var(--surface-secondary);
   --ed-inlay-value-fg: var(--text-primary);
   --ed-inlay-value-bg: var(--surface-primary);
-}
-
-/* Supersede legacy uses of failure red in reference pages only. */
-html:root {
-  --ed-agent-reject: var(--text-primary);
-  --ed-diff-rem-line: var(--change-removed-line);
-  --ed-diff-rem-text: color-mix(in srgb, var(--change-removed) 18%, transparent);
-  --ed-vcs-removed: var(--change-removed);
-  --ed-breakpoint: var(--text-primary);
-  --ed-breakpoint-disabled: var(--text-secondary);
-  --ed-breakpoint-ring: var(--text-secondary);
-}
-
-/* Permission and destructive choices have equal visual weight. Only a
-   primary action uses the solid hover pair from the selected theme. */
-html:root {
-  --ai-permission-surface: var(--surface-primary);
-  --ai-permission-border: var(--border-default);
-  --button-primary-surface-hover: var(--accent-solid);
-  --button-danger-text: var(--text-primary);
-  --button-danger-surface: var(--surface-primary);
-  --context-item-text-danger: var(--text-primary);
-  --input-border-error: var(--control-invalid);
-}
-:root {
-  --ink-muted: var(--text-secondary);
-  --shadow-ink-rgb: 0 0 0;
-  --shell-rail-width: 50px;
-  --shell-right-rail-reserve: var(--shell-rail-width);
-  --win-zoom-pct: color-mix(in oklch, var(--text-primary), var(--text-secondary));
-  --ai-confidence-low: var(--text-secondary);
-}
-[data-theme="light"] {
-  --shadow-ink-rgb: 20 30 25;
-}
-html:root {
-  --ed-gutter-fg: var(--text-secondary);
-  --ed-whitespace: var(--text-secondary);
-  --ed-ghost: var(--text-secondary);
-  --ed-agent-ghost: var(--text-secondary);
-  --ed-diff-ins-line: var(--change-added-line);
-  --ed-diff-ins-gutter: var(--text-primary);
-  --ed-diff-rem-gutter: var(--text-primary);
-  --ed-find-match-active: color-mix(in srgb, var(--warn) 20%, transparent);
 }

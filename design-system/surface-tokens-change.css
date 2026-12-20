@@ -1,0 +1,18 @@
+/* Reference additions: change colours and permission choices. Imported by
+   surface-tokens.css. */
+:root {
+  --change-removed: var(--text-secondary);
+  --change-removed-line: color-mix(in srgb, var(--change-removed) 9%, transparent);
+  --change-added-line: color-mix(in srgb, var(--accent-text) 9%, transparent);
+}
+/* Permission and destructive choices have equal visual weight. Only a
+   primary action uses the solid hover pair from the selected theme. */
+html:root {
+  --ai-permission-surface: var(--surface-primary);
+  --ai-permission-border: var(--border-default);
+  --button-primary-surface-hover: var(--accent-solid);
+  --button-danger-text: var(--text-primary);
+  --button-danger-surface: var(--surface-primary);
+  --context-item-text-danger: var(--text-primary);
+  --input-border-error: var(--control-invalid);
+}

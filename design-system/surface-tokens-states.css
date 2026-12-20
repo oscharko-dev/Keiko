@@ -1,0 +1,29 @@
+/* Reference additions: shared interactive states, tree layout and legacy red overrides.
+   Imported by surface-tokens.css. */
+/* Common interactive states share the product palette. */
+:root {
+  --control-edge: var(--text-tertiary);
+  --control-focus: var(--text-primary);
+  --control-offset: var(--space-1);
+  --control-disabled: var(--text-secondary);
+  --control-hover: var(--surface-secondary);
+  --control-selected: var(--surface-inset);
+  --control-invalid: var(--feedback-warning);
+  --progress-track: var(--surface-inset);
+  --progress-ink: var(--text-secondary);
+}
+.book {
+  --tree-indent: var(--space-6);
+  --splitter-target: var(--target-floor);
+  --splitter-rule: var(--control-edge);
+}
+/* Supersede legacy uses of failure red in reference pages only. */
+html:root {
+  --ed-agent-reject: var(--text-primary);
+  --ed-diff-rem-line: var(--change-removed-line);
+  --ed-diff-rem-text: color-mix(in srgb, var(--change-removed) 18%, transparent);
+  --ed-vcs-removed: var(--change-removed);
+  --ed-breakpoint: var(--text-primary);
+  --ed-breakpoint-disabled: var(--text-secondary);
+  --ed-breakpoint-ring: var(--text-secondary);
+}
