@@ -144,7 +144,7 @@ describe("ConnectorPickerWidget", () => {
 
     expect(screen.getByTestId("knowledge-connector-node")).toBeInTheDocument();
     expect(screen.getByText("First KC")).toBeInTheDocument();
-    expect(screen.queryByText("Indexed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByText("Local Knowledge Pod")).not.toBeInTheDocument();
     expect(screen.getByTestId("knowledge-connector-node").className).toMatch(/lazyWidgetScope/);
     expect(screen.queryByText("cap-abc")).not.toBeInTheDocument();
@@ -230,7 +230,7 @@ describe("ConnectorPickerWidget", () => {
     expect(selectedBadge).not.toBeUndefined();
     expect(
       screen.getAllByText(
-        "Semantic retrieval is disabled for this pod until it is reindexed locally.",
+        "Semantic retrieval is disabled for this pod until it is processed again locally.",
       ),
     ).toHaveLength(2);
 
@@ -408,7 +408,7 @@ describe("ConnectorPickerWidget", () => {
         />
       </I18nProvider>,
     );
-    expect(await screen.findByText("Veraltet")).toBeInTheDocument();
+    expect(await screen.findByText("Neu einlesen nötig")).toBeInTheDocument();
     expect(screen.queryByText("Lokaler Knowledge Pod")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Verwalten: First KC" })).toBeInTheDocument();
   });
@@ -557,7 +557,7 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
 
     expect(await screen.findByRole("combobox")).toBeInTheDocument();
     const badge = screen.getAllByRole("status").find((el) => el.textContent?.includes("Handbook"));
-    expect(badge).toHaveTextContent("Handbook (Indexing)");
+    expect(badge).toHaveTextContent("Handbook (Processing)");
     expect(screen.queryByText(/cap-idx/u)).toBeNull();
 
     await user.click(screen.getByRole("combobox"));
@@ -575,7 +575,7 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
       </I18nProvider>,
     );
 
-    expect(await screen.findByText("Handbook (Wird indexiert)")).toBeInTheDocument();
+    expect(await screen.findByText("Handbook (Wird eingelesen)")).toBeInTheDocument();
   });
 
   it("shows the state of a selected pod even when no other pod is ready", async () => {
@@ -585,7 +585,7 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
       <ConnectorPickerWidget selectedKind="capsule" selectedId="cap-idx" onSelect={vi.fn()} />,
     );
 
-    expect(await screen.findByText("Handbook (Indexing)")).toBeInTheDocument();
+    expect(await screen.findByText("Handbook (Processing)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Create a Knowledge Pod/i })).toBeInTheDocument();
   });
 
@@ -652,7 +652,7 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
     expect(await screen.findByRole("combobox")).toBeInTheDocument();
     expect(
       await screen.findAllByText(
-        "Die semantische Suche ist für diesen Pod deaktiviert, bis er lokal neu indexiert wird.",
+        "Die semantische Suche ist für diesen Pod deaktiviert, bis er lokal neu eingelesen wird.",
       ),
     ).toHaveLength(2);
     await user.click(screen.getByRole("combobox"));
@@ -679,9 +679,9 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
     render(<ConnectorPickerWidget {...nodeProps} />);
 
     expect(await screen.findByText("Renamed")).toBeInTheDocument();
-    expect(screen.getByText("Indexing")).toBeInTheDocument();
+    expect(screen.getByText("Processing")).toBeInTheDocument();
     expect(screen.queryByText("Old name")).toBeNull();
-    expect(screen.queryByText("Indexed")).toBeNull();
+    expect(screen.queryByText("Ready")).toBeNull();
   });
 
   it("localizes the refreshed state in German", async () => {
@@ -696,7 +696,7 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
       </I18nProvider>,
     );
 
-    expect(await screen.findByText("Veraltet")).toBeInTheDocument();
+    expect(await screen.findByText("Neu einlesen nötig")).toBeInTheDocument();
   });
 
   it("says the pod is unavailable once the catalog no longer lists it", async () => {
@@ -706,7 +706,7 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
 
     expect(await screen.findByText("Unavailable")).toBeInTheDocument();
     expect(screen.getByText("Old name")).toBeInTheDocument();
-    expect(screen.queryByText("Indexed")).toBeNull();
+    expect(screen.queryByText("Ready")).toBeNull();
   });
 
   it("keeps the dropped label and state while the catalog cannot be read", async () => {
@@ -718,7 +718,7 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
       expect(mockFetchCapsules).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByText("Old name")).toBeInTheDocument();
-    expect(screen.queryByText("Indexed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByText("Unavailable")).toBeNull();
   });
 

@@ -122,7 +122,7 @@ describe("CapsuleSetComposeDialog — rendering", () => {
     );
 
     const member = await screen.findByRole("checkbox", { name: /Legacy vectors/i });
-    expect(await screen.findByText("Neuindexierung empfohlen")).toBeInTheDocument();
+    expect(await screen.findByText("Neu einlesen empfohlen")).toBeInTheDocument();
     expect(member).toHaveAccessibleDescription(
       "Die Kompatibilität ist ungeprüft; der lexikalische Fallback bleibt verfügbar.",
     );
@@ -159,7 +159,7 @@ describe("CapsuleSetComposeDialog — rendering", () => {
     );
 
     const member = screen.getByRole("checkbox", { name: /legacy vectors/i });
-    expect(screen.getByText("Reindex recommended")).toBeInTheDocument();
+    expect(screen.getByText("Processing again recommended")).toBeInTheDocument();
     expect(screen.getByText(/Compatibility is unverified/i)).toBeInTheDocument();
     expect(member).toHaveAccessibleDescription(/Compatibility is unverified/i);
   });

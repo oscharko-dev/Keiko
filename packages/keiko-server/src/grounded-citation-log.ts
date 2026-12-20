@@ -105,6 +105,8 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
     // and how many of them covered only part of the question. Counts only, never the terms.
     lexicalCandidateCount: { type: "integer", dataClass: "count", required: false },
     lexicalPartialCoverageCount: { type: "integer", dataClass: "count", required: false },
+    // Dense-lane leaders that fusion lifted back to their floor position (#4882). A count only.
+    denseLeaderLiftCount: { type: "integer", dataClass: "count", required: false },
     followUpSearchAddedReferenceCount: { type: "integer", dataClass: "count", required: false },
     followUpSearchOutcome: {
       type: "string",
@@ -164,6 +166,7 @@ export interface CitationReconciliationMetadata {
   readonly followUpSearchOutcome?: FollowUpSearchOutcome | undefined;
   readonly lexicalCandidateCount?: number | undefined;
   readonly lexicalPartialCoverageCount?: number | undefined;
+  readonly denseLeaderLiftCount?: number | undefined;
   readonly insufficiencyDeclaredCount?: number | undefined;
   readonly declaredInScopeCount?: number | undefined;
   readonly declaredUnreadInScopeCount?: number | undefined;
@@ -199,6 +202,7 @@ const CITATION_COUNT_KEYS = [
   "followUpSearchAddedReferenceCount",
   "lexicalCandidateCount",
   "lexicalPartialCoverageCount",
+  "denseLeaderLiftCount",
   "insufficiencyDeclaredCount",
   "declaredInScopeCount",
   "declaredUnreadInScopeCount",

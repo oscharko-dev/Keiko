@@ -3,11 +3,16 @@
 // all three actions call the correct injectable impl, and jest-axe on every state.
 
 import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticWriter,
+} from "@/lib/client-diagnostics";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CapsuleActions } from "./capsule-actions";
-import type { CapsuleActionsProps } from "./capsule-actions";
+import type { CapsuleActionsParts, CapsuleActionsProps } from "./capsule-actions";
 import { LOCAL_KNOWLEDGE_FILE_FILTERS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 import type { CapsuleSetId, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type {
@@ -166,413 +171,19 @@ function defaultProps(overrides: Partial<CapsuleActionsProps> = {}): CapsuleActi
   };
 }
 
-async function openMaintenance(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByText("Maintenance and deletion"));
+// The default layout shows the maintenance section open; the pod page places it inside Technical
+// details (capsule-detail.test.tsx proves that disclosure).
+async function openMaintenance(_user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await screen.findByRole("heading", { name: "Maintenance" });
 }
 
-// ---------------------------------------------------------------------------
-// Connect source
-// ---------------------------------------------------------------------------
-
-describe("CapsuleActions — connect source", () => {
-  it("clears a previous pod's source selection when the destination pod changes", async () => {
-    const user = userEvent.setup();
-    const props = defaultProps();
-    const { rerender } = render(<CapsuleActions {...props} />);
-    await user.type(screen.getByLabelText(/source path/i), "/documents/first-pod");
-    rerender(
-      <CapsuleActions
-        {...props}
-        capsuleId={makeCapsuleId("second")}
-        capsuleDisplayName="Second pod"
-      />,
-    );
-    expect(screen.getByLabelText(/source path/i)).toHaveValue("");
-    expect(screen.getByRole("button", { name: /^connect$/i })).toBeDisabled();
-  });
-
-  it("connects a folder scope by default", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    const onActionComplete = vi.fn();
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl, onActionComplete })} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/docs/manuals");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "folder",
-        rootPath: "/docs/manuals",
-        recursive: true,
-      });
-    });
-    expect(onActionComplete).toHaveBeenCalledOnce();
-  });
-
-  it("asks once with the file count before adding a broad folder, and keeps the form until then", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi
-      .fn()
-      .mockResolvedValueOnce({
-        confirmationRequired: { reason: "file-count", fileCount: 500, capped: true },
-      })
-      .mockResolvedValueOnce(connectedCapsuleResponse());
-    const onActionComplete = vi.fn();
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl, onActionComplete })} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/docs/archive");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    const question = await screen.findByRole("region", {
-      name: "“archive” holds a great many files",
-    });
-    expect(question).toHaveTextContent("more than 500 files");
-    expect(onActionComplete).not.toHaveBeenCalled();
-    expect(screen.getByLabelText(/source path/i)).toHaveValue("/docs/archive");
-    expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
-
-    await user.click(within(question).getByRole("button", { name: "Add this folder" }));
-
-    await waitFor(() => expect(onActionComplete).toHaveBeenCalledOnce());
-    expect(connectCapsuleSourceImpl).toHaveBeenLastCalledWith(
-      DEFAULT_ID,
-      { kind: "folder", rootPath: "/docs/archive", recursive: true },
-      undefined,
-      { confirmBroadFolder: true },
-    );
-  });
-
-  it("drops the question once the path changes, so it never adds a folder it did not count", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue({
-      confirmationRequired: { reason: "location", fileCount: 12, capped: false },
-    });
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/Users/ada/Desktop");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-    await screen.findByRole("region", { name: "“Desktop” is a whole user or drive folder" });
-
-    await user.type(screen.getByLabelText(/source path/i), "/Kunde");
-    expect(
-      screen.queryByRole("region", { name: /whole user or drive folder/i }),
-    ).not.toBeInTheDocument();
-    expect(connectCapsuleSourceImpl).toHaveBeenCalledOnce();
-  });
-
-  it("sends an optional explicit source display name", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/docs/manuals");
-    await user.type(
-      screen.getByLabelText(/display name \(optional\)/i),
-      "Engineering Manuals{enter}",
-    );
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(
-        DEFAULT_ID,
-        {
-          kind: "folder",
-          rootPath: "/docs/manuals",
-          recursive: true,
-        },
-        "Engineering Manuals",
-      );
-    });
-  });
-
-  it("builds a file-list source when relative document paths are provided", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    await user.click(screen.getByText("Index only specific documents"));
-    await user.type(screen.getByLabelText(/source path/i), "/repo");
-    await user.type(
-      screen.getByLabelText(/relative document paths/i),
-      "src/app.ts{enter}README.md{enter}src/app.ts",
-    );
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "files",
-        rootPath: "/repo",
-        files: ["src/app.ts", "README.md"],
-      });
-    });
-  });
-
-  it("lets the user browse a folder natively instead of typing the path manually", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    mockPickWithNativeDialog.mockResolvedValueOnce({ kind: "picked", paths: ["/repo/docs"] });
-
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    const browse = screen.getByRole("button", { name: /^select folder$/i });
-    await waitFor(() => expect(browse).not.toBeDisabled());
-    await user.click(browse);
-
-    await waitFor(() =>
-      expect(mockPickWithNativeDialog).toHaveBeenCalledWith({
-        mode: "open-directory",
-        title: "Choose a folder for this Knowledge Pod",
-      }),
-    );
-    expect(screen.getByLabelText(/source path/i)).toHaveValue("/repo/docs");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "folder",
-        rootPath: "/repo/docs",
-        recursive: true,
-      });
-    });
-  });
-
-  it("folds natively picked files into a shared root and relative file list", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    mockPickWithNativeDialog.mockResolvedValueOnce({
-      kind: "picked",
-      paths: ["/repo/README.md", "/repo/CHANGELOG.md"],
-    });
-
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    const browse = screen.getByRole("button", { name: /^select documents$/i });
-    await waitFor(() => expect(browse).not.toBeDisabled());
-    await user.click(browse);
-
-    await waitFor(() =>
-      expect(mockPickWithNativeDialog).toHaveBeenCalledWith({
-        mode: "open-files",
-        title: "Choose documents for this Knowledge Pod",
-        filters: NATIVE_DOCUMENT_FILTERS,
-      }),
-    );
-    expect(screen.getByLabelText(/source path/i)).toHaveValue("/repo");
-    expect(screen.getByLabelText(/relative document paths/i)).toHaveValue(
-      "README.md\nCHANGELOG.md",
-    );
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "files",
-        rootPath: "/repo",
-        files: ["README.md", "CHANGELOG.md"],
-      });
-    });
-  });
-
-  it("retains the valid picked subset and shows the localized partial-selection notice on a mixed pick (#2906 round 3)", async () => {
-    // Component-level regression for a mixed native pick (rejectedCount > 0): the transport-only
-    // count test (native-file-dialog.test.ts) proves rejectedCount is computed correctly, but not
-    // that this UI wiring surfaces it, or that it keeps the valid subset instead of discarding it.
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    mockPickWithNativeDialog.mockResolvedValueOnce({
-      kind: "picked",
-      paths: ["/repo/README.md", "/repo/CHANGELOG.md"],
-      rejectedCount: 1,
-    });
-
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    const browse = screen.getByRole("button", { name: /^select documents$/i });
-    await waitFor(() => expect(browse).not.toBeDisabled());
-    await user.click(browse);
-
-    // The valid subset is retained, not discarded, alongside the notice.
-    await waitFor(() => {
-      expect(screen.getByLabelText(/source path/i)).toHaveValue("/repo");
-    });
-    expect(screen.getByLabelText(/relative document paths/i)).toHaveValue(
-      "README.md\nCHANGELOG.md",
-    );
-    // Real singular grammar for rejectedCount === 1 (#2906 round 3): not "1 selected item(s) ...
-    // were skipped".
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "1 selected item could not be added and was skipped.",
-    );
-
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "files",
-        rootPath: "/repo",
-        files: ["README.md", "CHANGELOG.md"],
-      });
-    });
-  });
-
-  it("uses the picked file's parent folder as the shared root for the files scope", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    mockPickWithNativeDialog.mockResolvedValueOnce({
-      kind: "picked",
-      paths: ["/home/user/Desktop/Inside Agentic AI.pdf"],
-    });
-
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    const browse = screen.getByRole("button", { name: /^select documents$/i });
-    await waitFor(() => expect(browse).not.toBeDisabled());
-    await user.click(browse);
-
-    await waitFor(() =>
-      expect(screen.getByLabelText(/source path/i)).toHaveValue("/home/user/Desktop"),
-    );
-    expect(screen.getByLabelText(/relative document paths/i)).toHaveValue("Inside Agentic AI.pdf");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "files",
-        rootPath: "/home/user/Desktop",
-        files: ["Inside Agentic AI.pdf"],
-      });
-    });
-  });
-
-  it("shows the local knowledge limits next to the connect form", () => {
-    render(<CapsuleActions {...defaultProps()} />);
-    expect(screen.getByText(/Maximum single file size: 1\.0 GB/i)).toBeInTheDocument();
-  });
-
-  it("surfaces a calm message when the native dialog fails and keeps manual entry usable", async () => {
-    const user = userEvent.setup();
-    mockPickWithNativeDialog.mockResolvedValueOnce({ kind: "busy" });
-
-    render(<CapsuleActions {...defaultProps()} />);
-
-    const browse = screen.getByRole("button", { name: /^select folder$/i });
-    await waitFor(() => expect(browse).not.toBeDisabled());
-    await user.click(browse);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A native dialog is already open. Close it first.",
-    );
-    const manualInput = screen.getByLabelText(/source path/i);
-    await user.type(manualInput, "/manual/path");
-    expect(manualInput).toHaveValue("/manual/path");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Connect source — repository mode (Epic #2556 Target Outcome 2)
-// ---------------------------------------------------------------------------
-
-describe("CapsuleActions — connect source as a repository", () => {
-  it("connects a repository scope when repository mode is enabled", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    const onActionComplete = vi.fn();
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl, onActionComplete })} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/repo/keiko");
-    await user.click(screen.getByRole("checkbox", { name: /connect as a code repository/i }));
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "repository",
-        repositoryRoot: "/repo/keiko",
-      });
-    });
-    expect(onActionComplete).toHaveBeenCalledOnce();
-  });
-
-  it("shows a repository summary instead of the folder/document summary", async () => {
-    const user = userEvent.setup();
-    render(<CapsuleActions {...defaultProps()} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/repo/keiko");
-    expect(screen.getByText("Selected source: /repo/keiko")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("checkbox", { name: /connect as a code repository/i }));
-    expect(screen.getByText("Selected repository: /repo/keiko")).toBeInTheDocument();
-    expect(screen.queryByText("Selected source: /repo/keiko")).toBeNull();
-  });
-
-  it("disables specific-file selection while repository mode is enabled", async () => {
-    const user = userEvent.setup();
-    render(<CapsuleActions {...defaultProps()} />);
-
-    const nativeDocumentsButton = screen.getByRole("button", { name: /^select documents$/i });
-    await waitFor(() => expect(nativeDocumentsButton).not.toBeDisabled());
-
-    await user.click(screen.getByRole("checkbox", { name: /connect as a code repository/i }));
-
-    expect(nativeDocumentsButton).toBeDisabled();
-    const specificFilesSummary = screen
-      .getByText("Index only specific documents")
-      .closest("summary");
-    expect(specificFilesSummary).toHaveAttribute("aria-disabled", "true");
-    expect(
-      screen.getByText(
-        "Specific-file selection is unavailable in repository mode. The whole repository is connected as one code source.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("clears a pending specific-file selection when repository mode is enabled", async () => {
-    const user = userEvent.setup();
-    render(<CapsuleActions {...defaultProps()} />);
-
-    await user.click(screen.getByText("Index only specific documents"));
-    const filesTextarea = screen.getByLabelText(/relative document paths/i);
-    await user.type(filesTextarea, "src/app.ts");
-    expect(filesTextarea).toHaveValue("src/app.ts");
-
-    await user.click(screen.getByRole("checkbox", { name: /connect as a code repository/i }));
-
-    // The disclosure stays in the DOM (so a `details` re-open never needs to remount it) but is
-    // collapsed, disabled, and cleared -- it no longer contributes to the connected scope.
-    expect(filesTextarea).toHaveValue("");
-    expect(filesTextarea).toBeDisabled();
-    expect(filesTextarea).not.toBeVisible();
-  });
-
-  it("connects the ordinary folder scope, byte-identical, when repository mode stays off", async () => {
-    const user = userEvent.setup();
-    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
-    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
-
-    expect(
-      screen.getByRole("checkbox", { name: /connect as a code repository/i }),
-    ).not.toBeChecked();
-
-    await user.type(screen.getByLabelText(/source path/i), "/docs/manuals");
-    await user.click(screen.getByRole("button", { name: /^connect$/i }));
-
-    await waitFor(() => {
-      expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
-        kind: "folder",
-        rootPath: "/docs/manuals",
-        recursive: true,
-      });
-    });
-  });
-
-  it("jest-axe: connect form with repository mode enabled has no violations", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<CapsuleActions {...defaultProps()} />);
-
-    await user.type(screen.getByLabelText(/source path/i), "/repo/keiko");
-    await user.click(screen.getByRole("checkbox", { name: /connect as a code repository/i }));
-
-    const results = await axe(container);
-    expect(results).toHaveNoViolations();
-  });
-});
+// Process changes (refresh changed files) lives in the header's ⋯ menu.
+async function openRefresh(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByRole("button", { name: `More for ${DEFAULT_NAME}` }));
+  await user.click(
+    screen.getByRole("menuitem", { name: /refresh changed files for Knowledge Pod/i }),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Modal open / close
@@ -586,18 +197,19 @@ describe("CapsuleActions — modal open and close", () => {
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText(/delete Knowledge Pod/i)).toBeInTheDocument();
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName(`Delete “${DEFAULT_NAME}”?`);
+    // One delete behaviour (knowledge-pods.html#delete): no typed name, focus starts on Cancel.
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(dialog).getByText("Your files stay untouched.")).toBeInTheDocument();
   });
 
   it("opens the refresh modal when Refresh changed files is clicked", async () => {
     const user = userEvent.setup();
     render(<CapsuleActions {...defaultProps()} />);
 
-    await openMaintenance(user);
-    await user.click(
-      screen.getByRole("button", { name: /refresh changed files for Knowledge Pod/i }),
-    );
+    await openRefresh(user);
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
@@ -636,10 +248,10 @@ describe("CapsuleActions — modal open and close", () => {
 
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /cancel/i }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("closes the modal when Escape is pressed", async () => {
@@ -648,44 +260,32 @@ describe("CapsuleActions — modal open and close", () => {
 
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
 
 // ---------------------------------------------------------------------------
-// Delete — typed-name confirmation gate
+// Delete — one confirmation, no typed name (design-system/knowledge-pods.html#delete)
 // ---------------------------------------------------------------------------
 
-describe("CapsuleActions — delete typed-name confirmation", () => {
-  it("confirm button is disabled until the pod name is typed exactly", async () => {
+describe("CapsuleActions — delete confirmation", () => {
+  it("enables Delete pod at once and keeps Enter on Cancel from deleting", async () => {
     const user = userEvent.setup();
-    render(<CapsuleActions {...defaultProps()} />);
+    const deleteCapsuleImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
+    render(<CapsuleActions {...defaultProps({ deleteCapsuleImpl })} />);
 
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    const dialog = screen.getByRole("dialog");
-    const confirmBtn = within(dialog).getByRole("button", { name: /delete/i });
-
-    // Starts disabled
-    expect(confirmBtn).toBeDisabled();
-
-    // Partial match — still disabled
-    await user.type(within(dialog).getByRole("textbox"), "My Knowledge");
-    expect(confirmBtn).toBeDisabled();
-
-    // Clear and type wrong case — still disabled
-    await user.clear(within(dialog).getByRole("textbox"));
-    await user.type(within(dialog).getByRole("textbox"), "my knowledge base");
-    expect(confirmBtn).toBeDisabled();
-
-    // Exact match — enabled
-    await user.clear(within(dialog).getByRole("textbox"));
-    await user.type(within(dialog).getByRole("textbox"), DEFAULT_NAME);
-    expect(confirmBtn).not.toBeDisabled();
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "Delete pod" })).toBeEnabled();
+    // Focus starts on Cancel, so Enter alone never deletes.
+    await user.keyboard("{Enter}");
+    expect(deleteCapsuleImpl).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("calls deleteCapsuleImpl with the correct ID when confirmed", async () => {
@@ -697,15 +297,14 @@ describe("CapsuleActions — delete typed-name confirmation", () => {
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox"), DEFAULT_NAME);
-    await user.click(within(dialog).getByRole("button", { name: /^delete$/i }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete pod" }));
 
     await waitFor(() => {
       expect(deleteCapsuleImpl).toHaveBeenCalledWith(DEFAULT_ID);
     });
     expect(onActionComplete).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("routes successful delete through onDeleted instead of reloading the deleted capsule", async () => {
@@ -725,15 +324,14 @@ describe("CapsuleActions — delete typed-name confirmation", () => {
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox"), DEFAULT_NAME);
-    await user.click(within(dialog).getByRole("button", { name: /^delete$/i }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete pod" }));
 
     await waitFor(() => {
       expect(onDeleted).toHaveBeenCalledWith(response);
     });
     expect(onActionComplete).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("AUDIT-E1821-001: warns before navigating away when delete affects Knowledge Pod Sets", async () => {
@@ -751,9 +349,8 @@ describe("CapsuleActions — delete typed-name confirmation", () => {
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox"), DEFAULT_NAME);
-    await user.click(within(dialog).getByRole("button", { name: /^delete$/i }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete pod" }));
 
     const notice = await screen.findByRole("alertdialog");
     expect(notice.textContent).toContain("removed from 1 Knowledge Pod Set");
@@ -777,9 +374,8 @@ describe("CapsuleActions — delete typed-name confirmation", () => {
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox"), DEFAULT_NAME);
-    await user.click(within(dialog).getByRole("button", { name: /^delete$/i }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete pod" }));
 
     await waitFor(() => {
       expect(within(dialog).getByRole("alert")).toBeInTheDocument();
@@ -787,7 +383,7 @@ describe("CapsuleActions — delete typed-name confirmation", () => {
 
     expect(within(dialog).getByRole("alert").textContent).toContain("delete failed");
     // Modal stays open
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 });
 
@@ -819,14 +415,15 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /index this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
 
-    // The 202 resolved long ago, yet the run is visibly active from the polled job row.
-    expect(await screen.findByText("Indexing documents")).toBeInTheDocument();
-    expect(screen.getByText(/Still working/i)).toBeInTheDocument();
-    expect(screen.getByText("running")).toBeInTheDocument();
-    expect(screen.getByText("1 / 3")).toBeInTheDocument();
-    expect(screen.getByText("4 / 10")).toBeInTheDocument();
+    // The 202 resolved long ago, yet the run is visibly active from the polled job row: the pod
+    // page's run card counts the documents of the running job (knowledge-pods.html#mock-long).
+    expect(
+      await screen.findByRole("img", { name: "Processing 1 of 3 documents" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("pod-run-time")).toHaveTextContent(/^Running for /);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl).toHaveBeenCalledWith(DEFAULT_ID);
     });
@@ -866,14 +463,14 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /index this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
 
     // Several polls deliver only the stale row; the watch must stay busy and error-free.
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl.mock.calls.length).toBeGreaterThan(2);
     });
     expect(onActionComplete).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Indexing failed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Processing failed/i)).not.toBeInTheDocument();
 
     // The admitted job's own terminal row settles the watch.
     fetchCapsuleDetailImpl.mockResolvedValue(terminalDetail("succeeded", { id: "job-2" }));
@@ -908,7 +505,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /index this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl.mock.calls.length).toBeGreaterThan(2);
     });
@@ -940,7 +537,7 @@ describe("CapsuleActions — refresh action", () => {
     );
 
     // No click: the in-flight run attaches from the capsule's lifecycle state alone.
-    expect(await screen.findByText("Indexing documents")).toBeInTheDocument();
+    expect(await screen.findByTestId("pod-run")).toBeInTheDocument();
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl).toHaveBeenCalledWith(DEFAULT_ID);
     });
@@ -952,7 +549,7 @@ describe("CapsuleActions — refresh action", () => {
       },
       { timeout: 4_000 },
     );
-    expect(await screen.findByText(/Indexing failed/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Processing failed/i)).toBeInTheDocument();
   });
 
   it("calls refreshCapsuleImpl when confirmed", async () => {
@@ -961,10 +558,7 @@ describe("CapsuleActions — refresh action", () => {
     const onActionComplete = vi.fn();
     render(<CapsuleActions {...defaultProps({ refreshCapsuleImpl, onActionComplete })} />);
 
-    await openMaintenance(user);
-    await user.click(
-      screen.getByRole("button", { name: /refresh changed files for Knowledge Pod/i }),
-    );
+    await openRefresh(user);
 
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /refresh/i }));
@@ -975,7 +569,7 @@ describe("CapsuleActions — refresh action", () => {
     expect(onActionComplete).toHaveBeenCalledOnce();
   });
 
-  it("keeps long-running refreshes visibly active with live indexing progress", async () => {
+  it("hands a confirmed refresh to the page's run card with Pause, never a busy modal", async () => {
     const user = userEvent.setup();
     let finishRefresh: ((value: CapsuleActionResponse) => void) | undefined;
     const refreshCapsuleImpl = vi.fn(
@@ -993,37 +587,83 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await openMaintenance(user);
+    await openRefresh(user);
     await user.click(
-      screen.getByRole("button", { name: /refresh changed files for Knowledge Pod/i }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
     );
 
-    const dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: /^refresh$/i }));
-
-    expect(await within(dialog).findByText("Refreshing changed files")).toBeInTheDocument();
-    expect(within(dialog).getByText(/Still working/i)).toBeInTheDocument();
-    expect(within(dialog).getByText("running")).toBeInTheDocument();
-    expect(within(dialog).getByText("1 / 3")).toBeInTheDocument();
-    expect(within(dialog).getByText("4 / 10")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("pod-run")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^pause$/i })).toBeInTheDocument();
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl).toHaveBeenCalledWith(DEFAULT_ID);
     });
 
     finishRefresh?.({ ok: true, capsuleId: DEFAULT_ID });
     await waitFor(() => {
-      expect(onActionComplete).toHaveBeenCalledOnce();
+      expect(onActionComplete).toHaveBeenCalled();
     });
+    expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
+  });
+
+  it("treats the cancelled answer of a paused maintenance run as the pause, not an error", async () => {
+    const user = userEvent.setup();
+    let failRefresh: ((error: Error) => void) | undefined;
+    const refreshCapsuleImpl = vi.fn(
+      () =>
+        new Promise<CapsuleActionResponse>((_resolve, reject) => {
+          failRefresh = reject;
+        }),
+    );
+    const cancelIndexingImpl = vi.fn().mockResolvedValue(undefined);
+    const fetchCapsuleDetailImpl = vi.fn().mockResolvedValue(progressDetail());
+
+    render(
+      <CapsuleActions
+        {...defaultProps({ fetchCapsuleDetailImpl, refreshCapsuleImpl, cancelIndexingImpl })}
+      />,
+    );
+
+    await openRefresh(user);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+    );
+    await user.click(await screen.findByRole("button", { name: /^pause$/i }));
+    expect(cancelIndexingImpl).toHaveBeenCalledWith(DEFAULT_ID);
+
+    failRefresh?.(new Error("Indexing job was cancelled."));
+    await waitFor(() => {
+      expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows a failed maintenance run as an error on the page and records it", async () => {
+    const user = userEvent.setup();
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const refreshCapsuleImpl = vi.fn().mockRejectedValue(new Error("Capsule refresh failed."));
+
+    render(<CapsuleActions {...defaultProps({ refreshCapsuleImpl })} />);
+
+    await openRefresh(user);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Capsule refresh failed.");
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Knowledge Pod maintenance run failed.",
+      expect.objectContaining({ correlationId: expect.any(String) }),
+    );
+    resetClientDiagnosticWriter();
   });
 
   it("refresh confirm button is enabled without typing a name", async () => {
     const user = userEvent.setup();
     render(<CapsuleActions {...defaultProps()} />);
 
-    await openMaintenance(user);
-    await user.click(
-      screen.getByRole("button", { name: /refresh changed files for Knowledge Pod/i }),
-    );
+    await openRefresh(user);
 
     const dialog = screen.getByRole("dialog");
     const confirmBtn = within(dialog).getByRole("button", { name: /refresh/i });
@@ -1106,17 +746,29 @@ describe("CapsuleActions — full re-embed action", () => {
 // ---------------------------------------------------------------------------
 
 describe("CapsuleActions — ready Pod reindex access", () => {
-  it("keeps the normal Index now action available in ready Pod details", async () => {
+  // A ready pod is processed again through ⋯ Process changes (and Technical details › Maintenance);
+  // Process now is the next step only while the pod is not ready (spec #reachable).
+  it("keeps processing a ready pod again reachable through Process changes", async () => {
+    const user = userEvent.setup();
+    const refreshCapsuleImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
+    render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", refreshCapsuleImpl })} />);
+    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    await openRefresh(user);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /refresh/i }));
+    await waitFor(() => expect(refreshCapsuleImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
+  });
+
+  it("offers Process now while a pod with documents is not ready", async () => {
     const user = userEvent.setup();
     const startIndexingImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
-    render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", startIndexingImpl })} />);
-    await user.click(screen.getByRole("button", { name: "Index this Knowledge Pod now" }));
+    render(<CapsuleActions {...defaultProps({ lifecycleState: "stale", startIndexingImpl })} />);
+    await user.click(screen.getByRole("button", { name: "Process this Knowledge Pod now" }));
     await waitFor(() => expect(startIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
   });
 
   it("does not offer indexing without an attached source", () => {
     render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", sourceCount: 0 })} />);
-    expect(screen.queryByRole("button", { name: "Index this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
   });
 });
 
@@ -1152,7 +804,7 @@ describe("CapsuleActions — focus trap", () => {
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
 
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     // Focus should be inside dialog after opening
     const focusables = Array.from(
       dialog.querySelectorAll<HTMLElement>("button:not([disabled]),input:not([disabled])"),
@@ -1170,10 +822,7 @@ describe("CapsuleActions — focus trap", () => {
     const user = userEvent.setup();
     render(<CapsuleActions {...defaultProps()} />);
 
-    await openMaintenance(user);
-    await user.click(
-      screen.getByRole("button", { name: /refresh changed files for Knowledge Pod/i }),
-    );
+    await openRefresh(user);
 
     const dialog = screen.getByRole("dialog");
     const focusables = Array.from(
@@ -1200,13 +849,13 @@ describe("CapsuleActions — a11y", () => {
     expect(results).toHaveNoViolations();
   });
 
-  it("jest-axe: delete modal (before name input) has no violations", async () => {
+  it("jest-axe: delete confirmation has no violations", async () => {
     const user = userEvent.setup();
     const { container } = render(<CapsuleActions {...defaultProps()} />);
 
     await openMaintenance(user);
     await user.click(screen.getByRole("button", { name: /delete Knowledge Pod/i }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
 
     const results = await axe(container);
     expect(results).toHaveNoViolations();
@@ -1216,10 +865,7 @@ describe("CapsuleActions — a11y", () => {
     const user = userEvent.setup();
     const { container } = render(<CapsuleActions {...defaultProps()} />);
 
-    await openMaintenance(user);
-    await user.click(
-      screen.getByRole("button", { name: /refresh changed files for Knowledge Pod/i }),
-    );
+    await openRefresh(user);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
     const results = await axe(container);
@@ -1238,5 +884,136 @@ describe("CapsuleActions — a11y", () => {
 
     const results = await axe(container);
     expect(results).toHaveNoViolations();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Processing starts by itself after documents are added (spec #create)
+// ---------------------------------------------------------------------------
+
+async function addOneFolder(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  mockPickWithNativeDialog.mockResolvedValueOnce({ kind: "picked", paths: ["/docs/manuals"] });
+  const add = await screen.findByRole("button", { name: "Add documents" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  await user.click(screen.getByRole("menuitem", { name: "Folder…" }));
+}
+
+describe("CapsuleActions — adding documents", () => {
+  it("starts processing by itself after a successful add and shows Pause", async () => {
+    const user = userEvent.setup();
+    const startIndexingImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
+    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());
+    render(
+      <CapsuleActions
+        {...defaultProps({
+          sourceCount: 0,
+          lifecycleState: "draft",
+          startIndexingImpl,
+          connectCapsuleSourceImpl,
+          pollIntervalMs: 25,
+        })}
+      />,
+    );
+
+    await addOneFolder(user);
+
+    await waitFor(() => expect(startIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
+    expect(connectCapsuleSourceImpl).toHaveBeenCalledWith(DEFAULT_ID, {
+      kind: "folder",
+      rootPath: "/docs/manuals",
+      recursive: true,
+    });
+    expect(screen.getByText("Added manuals.")).toHaveAttribute("role", "status");
+    expect(await screen.findByRole("button", { name: /pause/i })).toBeEnabled();
+  });
+
+  it("starts nothing without a search model and shows the calm hint with one action", async () => {
+    const user = userEvent.setup();
+    const startIndexingImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
+    const onOpenModelSettings = vi.fn();
+    render(
+      <CapsuleActions
+        {...defaultProps({
+          sourceCount: 0,
+          lifecycleState: "draft",
+          startIndexingImpl,
+          searchModelAvailable: false,
+          onOpenModelSettings,
+        })}
+      />,
+    );
+
+    await addOneFolder(user);
+
+    const hint = await screen.findByText(
+      translateLocalKnowledge("en", "localKnowledge.searchModel.title"),
+    );
+    expect(hint).toBeVisible();
+    // A setup state is a calm hint, never an alert or a coloured error block.
+    expect(hint.closest("[role='alert']")).toBeNull();
+    expect(startIndexingImpl).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open Settings › Models" }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
+  });
+
+  it("pauses a running run through the existing cancel API", async () => {
+    const user = userEvent.setup();
+    const cancelIndexingImpl = vi.fn().mockResolvedValue({ ok: true });
+    render(
+      <CapsuleActions
+        {...defaultProps({ lifecycleState: "indexing", cancelIndexingImpl, pollIntervalMs: 25 })}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /pause/i }));
+
+    await waitFor(() => expect(cancelIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Header: Use in chat, quiet Delete through the shared dialog, ⋯ for the rest
+// ---------------------------------------------------------------------------
+
+describe("CapsuleActions — header actions", () => {
+  it("deletes from the header through the shared delete dialog", async () => {
+    const user = userEvent.setup();
+    const deleteCapsuleImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
+    const onDeleted = vi.fn();
+    render(<CapsuleActions {...defaultProps({ deleteCapsuleImpl, onDeleted })} />);
+
+    await user.click(screen.getByRole("button", { name: `Delete Knowledge Pod ${DEFAULT_NAME}` }));
+    const dialog = screen.getByRole("alertdialog", { name: /delete/i });
+    // The shared dialog: asked once, no typed name.
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: /^delete pod$/i }));
+
+    await waitFor(() => expect(deleteCapsuleImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
+    expect(onDeleted).toHaveBeenCalledOnce();
+  });
+
+  it("offers Use in chat only once the pod has documents", () => {
+    const { rerender } = render(<CapsuleActions {...defaultProps({ sourceCount: 0 })} />);
+    expect(screen.queryByRole("button", { name: `Use in chat: ${DEFAULT_NAME}` })).toBeNull();
+    rerender(<CapsuleActions {...defaultProps({ sourceCount: 1 })} />);
+    expect(screen.getByRole("button", { name: `Use in chat: ${DEFAULT_NAME}` })).toBeEnabled();
+  });
+
+  it("hands its parts to a layout, so the pod page can place them", () => {
+    const layout = vi.fn((_parts: CapsuleActionsParts): null => null);
+    render(<CapsuleActions {...defaultProps({ layout })} />);
+    const parts = layout.mock.calls.at(-1)?.[0] ?? {};
+    expect(Object.keys(parts).sort()).toEqual([
+      "actionDisabled",
+      "dialogs",
+      "documents",
+      "headerActions",
+      "liveDetail",
+      "maintenance",
+      "requestAction",
+      "run",
+    ]);
   });
 });

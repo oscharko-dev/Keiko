@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
+import podRowStyles from "@/app/local-knowledge/pod-row.module.css";
 import { AtlassianConnectorsPanel } from "./AtlassianConnectorsPanel";
 import {
   ATLASSIAN_CONNECTORS_CHANGED_EVENT,
@@ -102,10 +103,10 @@ describe("AtlassianConnectorsPanel", () => {
     render(<AtlassianConnectorsPanel client={client} pollIntervalMs={100000} />);
     await screen.findByTestId("acx-connector");
     await user.click(screen.getByRole("button", { name: "Add connector" }));
-    await user.type(screen.getByLabelText("Label"), "Ops");
-    await user.type(screen.getByLabelText("Base URL"), "https://x.atlassian.net");
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Ops");
+    await user.type(screen.getByLabelText("Address"), "https://x.atlassian.net");
     await user.type(screen.getByLabelText("Account email"), "me@example.com");
-    await user.type(screen.getByLabelText("API token"), "tok");
+    await user.type(screen.getByLabelText("Access token"), "tok");
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     expect(await screen.findByText("Ops")).toBeInTheDocument();
   });
@@ -122,10 +123,10 @@ describe("AtlassianConnectorsPanel", () => {
     const user = userEvent.setup();
     render(<AtlassianConnectorsPanel client={client} />);
     await user.click(screen.getByRole("button", { name: "Add connector" }));
-    await user.type(screen.getByLabelText("Label"), "Ops");
-    await user.type(screen.getByLabelText("Base URL"), "https://x.atlassian.net");
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Ops");
+    await user.type(screen.getByLabelText("Address"), "https://x.atlassian.net");
     await user.type(screen.getByLabelText("Account email"), "me@example.com");
-    await user.type(screen.getByLabelText("API token"), "synthetic-pat");
+    await user.type(screen.getByLabelText("Access token"), "synthetic-pat");
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     expect(await screen.findByText("Ops")).toBeVisible();
     await act(async () => {
@@ -209,12 +210,17 @@ it("shows only owned Live Pods in the Hub without sync or legacy approvals", asy
   const { container } = render(<AtlassianConnectorsPanel client={client} jiraLive />);
   const card = await screen.findByTestId("acx-connector");
   expect(card).toHaveTextContent("Live Jira");
+  // A verified Live Pod is "Connected": it is read live, never "Ready" after an indexing run.
+  expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Connected");
   expect(card).not.toHaveTextContent("Ready");
   expect(card).not.toHaveTextContent(live.baseUrl);
-  const addToWorkspace = screen.getByRole("button", { name: "Add to workspace" });
-  expect(addToWorkspace).toBeVisible();
-  expect(addToWorkspace).toHaveClass("lk-btn-ghost");
-  expect(addToWorkspace).not.toHaveClass("lk-btn-primary");
+  // One quiet next step on the row; placing on the canvas moved into the menu.
+  const useInChat = within(card).getByRole("button", { name: "Use in chat: Live Jira" });
+  expect(useInChat).toBeVisible();
+  // The quiet next step is the shared secondary button of every pod row, never the primary one.
+  expect(useInChat).toHaveClass(podRowStyles.cmpNext ?? "cmpNext");
+  expect(useInChat).not.toHaveClass("lk-btn-primary");
+  expect(within(card).getByRole("button", { name: "Delete Live Jira" })).toBeEnabled();
   const jiraLogo = within(card).getByRole("img", { name: "Jira" });
   expect(jiraLogo).toHaveAttribute("src", "/assets/brands/jira.svg?v=ad20a139");
   expect(jiraLogo).toHaveAttribute("width", "15");

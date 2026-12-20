@@ -209,25 +209,50 @@ export function browserKnowledgeDocuments(workspace) {
   };
 }
 
-async function connectBrowserSource(page, capsuleId, scope) {
+// Where no system dialog exists (the Linux lab), the pod page offers path entry, open, under
+// "Add documents"; processing starts by itself after each add, and the next add waits for it.
+async function connectBrowserSource(page, capsuleId, scope, signal) {
   const files = scope.kind === "files" ? scope.files : undefined;
   await page.getByLabel("Source path", { exact: true }).fill(scope.rootPath);
-  const disclosure = page.locator("summary").filter({ hasText: "Index only specific documents" });
-  if (files !== undefined) {
-    if (!(await page.getByLabel("Relative document paths", { exact: true }).isVisible()))
-      await disclosure.click();
-    await page.getByLabel("Relative document paths", { exact: true }).fill(files.join("\n"));
-  } else if (await page.getByLabel("Relative document paths", { exact: true }).isVisible()) {
-    await page.getByLabel("Relative document paths", { exact: true }).fill("");
-  }
-  const response = await responseAfter(
-    page,
-    "POST",
-    `/api/local-knowledge/capsules/${capsuleId}/connection`,
-    () => page.getByRole("button", { name: "Connect", exact: true }).click(),
+  await page
+    .getByLabel("Process only specific documents", { exact: true })
+    .fill(files === undefined ? "" : files.join("\n"));
+  const path = `/api/local-knowledge/capsules/${capsuleId}`;
+  const admitted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `${path}/index`,
+    { timeout: 60000 },
+  );
+  const response = await responseAfter(page, "POST", `${path}/connection`, () =>
+    page.getByRole("button", { name: "Add", exact: true }).click(),
   );
   assert.equal(response.status(), 201);
   assert.deepEqual(response.request().postDataJSON().scope, scope);
+  const started = await admitted;
+  assert.equal(started.status(), 202);
+  const { jobId } = await started.json();
+  await settledRun(page, path, jobId, signal);
+}
+
+async function settledRun(page, path, jobId, signal) {
+  assert.equal(typeof jobId, "string");
+  let detail;
+  await expect
+    .poll(
+      async () => {
+        signal?.throwIfAborted();
+        const response = await page.request.get(path);
+        assert.equal(response.status(), 200);
+        detail = await response.json();
+        const status = detail.indexingJobs.find((job) => job.id === jobId)?.status;
+        assert.ok(status !== "failed" && status !== "cancelled", "Actual indexing must succeed");
+        return status;
+      },
+      { timeout: 600000 },
+    )
+    .toBe("succeeded");
+  return detail;
 }
 
 function verifyBrowserPod(detail, expected, capsuleId) {
@@ -246,46 +271,33 @@ function verifyBrowserPod(detail, expected, capsuleId) {
     assert.equal(detail.health[key], 0);
 }
 
-async function indexedBrowserPod(page, capsuleId, expected, previous) {
+// After the adds the pod is normally ready already; a pod left mid-run or not ready (a resumed
+// checkpoint) settles its run or is processed through Process now, its next step.
+async function indexedBrowserPod(page, capsuleId, expected) {
   const path = `/api/local-knowledge/capsules/${capsuleId}`;
-  if (previous?.capsule.lifecycleState === "ready") {
-    verifyBrowserPod(previous, expected, capsuleId);
-    return previous;
+  const current = await (await page.request.get(path)).json();
+  if (current.capsule.lifecycleState === "ready") {
+    verifyBrowserPod(current, expected, capsuleId);
+    await expect(page.getByTestId("pod-page-state")).toContainText("Ready");
+    return current;
   }
-  let jobId = previous?.indexingJobs.find((job) => ["queued", "running"].includes(job.status))?.id;
+  let jobId = current.indexingJobs.find((job) => ["queued", "running"].includes(job.status))?.id;
   if (jobId === undefined) {
     expected.signal?.throwIfAborted();
     const admitted = await responseAfter(page, "POST", `${path}/index`, () =>
-      page.getByRole("button", { name: "Index this Knowledge Pod now", exact: true }).click(),
+      page.getByRole("button", { name: "Process this Knowledge Pod now", exact: true }).click(),
     );
     assert.equal(admitted.status(), 202);
     ({ jobId } = await admitted.json());
   }
-  assert.equal(typeof jobId, "string");
-  let detail;
-  await expect
-    .poll(
-      async () => {
-        expected.signal?.throwIfAborted();
-        const response = await page.request.get(path);
-        assert.equal(response.status(), 200);
-        detail = await response.json();
-        const status = detail.indexingJobs.find((job) => job.id === jobId)?.status;
-        assert.ok(status !== "failed" && status !== "cancelled", "Actual indexing must succeed");
-        return status;
-      },
-      { timeout: 600000 },
-    )
-    .toBe("succeeded");
+  const detail = await settledRun(page, path, jobId, expected.signal);
   verifyBrowserPod(detail, expected, capsuleId);
-  await expect(
-    page.getByRole("button", { name: "Index this Knowledge Pod now", exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByTestId("pod-page-state")).toContainText("Ready");
   return detail;
 }
 
 async function openedBrowserKnowledgePod(page, name, capsuleId, checkpoint) {
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
   if (capsuleId !== undefined) {
     const response = await page.request.get(`/api/local-knowledge/capsules/${capsuleId}`);
     assert.equal(response.status(), 200);
@@ -293,16 +305,13 @@ async function openedBrowserKnowledgePod(page, name, capsuleId, checkpoint) {
     assert.equal(detail.capsule.id, capsuleId);
     assert.equal(detail.capsule.displayName, name);
     checkpoint?.(detail.capsule);
-    await page
-      .getByRole("button", { name: `Actions for Knowledge Pod ${name}`, exact: true })
-      .click();
-    await page
-      .getByRole("menuitem", { name: `Open details for Knowledge Pod ${name}`, exact: true })
-      .click();
+    await page.getByRole("button", { name: `More for ${name}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "Open", exact: true }).click();
     await page.getByRole("heading", { name, exact: true }).waitFor();
     return { capsule: detail.capsule, detail };
   }
-  await page.getByRole("button", { name: "Create Knowledge Pod", exact: true }).click();
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Documents/u }).click();
   const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod", exact: true });
   await expect(dialog.getByRole("textbox")).toHaveCount(1);
   for (const role of ["radio", "checkbox", "combobox"])
@@ -329,7 +338,7 @@ async function connectBrowserSources(page, capsuleId, scopes, previous, signal) 
     signal?.throwIfAborted();
     const matches = previous.filter((source) => isDeepStrictEqual(source.scope, scope));
     assert.ok(matches.length <= 1);
-    if (matches.length === 0) await connectBrowserSource(page, capsuleId, scope);
+    if (matches.length === 0) await connectBrowserSource(page, capsuleId, scope, signal);
   }
 }
 
@@ -356,10 +365,10 @@ export async function createBrowserKnowledgePod(page, region, documents, options
     options.checkpoint,
   );
   await connectBrowserSources(page, capsule.id, scopes, detail?.sources ?? [], options.signal);
-  const indexed = await indexedBrowserPod(page, capsule.id, expected, detail);
+  const indexed = await indexedBrowserPod(page, capsule.id, expected);
   options.onIndexed?.(indexed);
   options.signal?.throwIfAborted();
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
   await region.getByLabel("Grounding mode", { exact: true }).click();
   await page.getByRole("option", { name: `Knowledge Pod: ${name}`, exact: true }).click();
   await expect(region.getByLabel("Grounding mode", { exact: true })).toContainText(name);

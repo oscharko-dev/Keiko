@@ -535,9 +535,10 @@ describe("dev quality workflows", () => {
       "github.event.workflow_run.head_sha == github.sha",
     ]);
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
-    // A skipped pull-request completion must never displace the pending dev analysis.
+    // A skipped pull-request completion, or an older dev completion that the job condition would
+    // skip, must never displace the pending analysis of the current dev head.
     expect(sonarDevWorkflow.concurrency.group).toContain(
-      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis'",
+      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis'",
     );
     expect(sonarDevWorkflow.concurrency.group).toContain("sonar-dev-analysis-ignored-{0}");
     expect(sonarDevWorkflow.concurrency["cancel-in-progress"]).toBe(false);

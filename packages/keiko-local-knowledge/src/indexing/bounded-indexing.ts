@@ -290,12 +290,26 @@ export interface BoundedEmbedResult {
   readonly cancelled: boolean;
 }
 
-function nextBatch(db: DatabaseSync, deps: BoundedEmbedDeps): readonly ChunkOffsetRow[] {
+function nextBatch(
+  db: DatabaseSync,
+  deps: BoundedEmbedDeps,
+  limit: number,
+): readonly ChunkOffsetRow[] {
   return db.prepare(SELECT_BOUNDED_CHUNKS_SQL).all({
     c: String(deps.capsuleId),
     d: String(deps.documentId),
-    limit: deps.batchSize,
+    limit,
   }) as unknown as readonly ChunkOffsetRow[];
+}
+
+// One window fills every in-flight request once the gateway has answered (#4780); before that it
+// is a single request, so a dead gateway is asked once. The window never holds more requests than
+// the resource policy still allows, and memory stays bounded by it.
+function windowLimit(deps: BoundedEmbedDeps, loop: EmbedLoopState): number {
+  const slots = loop.answered ? deps.concurrency : 1;
+  const allowed =
+    (deps.policy?.maxEmbeddingBatchCount ?? Number.POSITIVE_INFINITY) - loop.batchCount;
+  return deps.batchSize * Math.max(1, Math.min(slots, allowed));
 }
 
 function storedColumns(row: ChunkOffsetRow): StoredChunkIndexedTextColumns {
@@ -371,6 +385,7 @@ function embedOptions(deps: BoundedEmbedDeps): Parameters<typeof embedChunkBatch
     store: deps.store,
     pinnedIdentity: deps.identity,
     concurrency: deps.concurrency,
+    maxItemsPerRequest: deps.batchSize,
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
     ...(deps.retry !== undefined ? { retry: deps.retry } : {}),
     now: deps.now,
@@ -446,7 +461,9 @@ function sawCancellationError(acc: EmbedAccumulator): boolean {
 
 interface EmbedLoopState {
   previousFirstId?: string;
+  /** Embedding requests issued so far, which the resource policy bounds. */
   batchCount: number;
+  answered: boolean;
 }
 
 async function embedLoopStep(
@@ -459,16 +476,19 @@ async function embedLoopStep(
     markCancelled(acc);
     return "stop";
   }
-  const rows = nextBatch(db, deps);
+  const rows = nextBatch(db, deps, windowLimit(deps, loop));
   const firstRow = rows[0];
   if (firstRow === undefined || firstRow.id === loop.previousFirstId) return "stop";
   if (batchPolicyExceeded(deps, loop.batchCount)) {
     appendBatchPolicyError(acc);
     return "stop";
   }
-  loop.batchCount += 1;
+  loop.batchCount += Math.ceil(rows.length / deps.batchSize);
   loop.previousFirstId = firstRow.id;
-  if (await embedOneBatch(db, deps, rows, acc)) return "continue";
+  const embeddedBefore = acc.vectorCount;
+  const ok = await embedOneBatch(db, deps, rows, acc);
+  if (acc.vectorCount > embeddedBefore) loop.answered = true;
+  if (ok) return "continue";
   if (sawCancellationError(acc)) markCancelled(acc);
   return "stop";
 }
@@ -486,7 +506,7 @@ export async function embedDocumentChunksBounded(
     lastChunkId: null,
     cancelled: false,
   };
-  const loop: EmbedLoopState = { batchCount: 0 };
+  const loop: EmbedLoopState = { batchCount: 0, answered: false };
   for (;;) {
     if ((await embedLoopStep(db, deps, acc, loop)) === "stop") break;
   }

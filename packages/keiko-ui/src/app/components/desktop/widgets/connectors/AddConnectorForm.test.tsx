@@ -58,16 +58,16 @@ function makeClient(overrides: Partial<AddConnectorClient> = {}): AddConnectorCl
 }
 
 async function fillValid(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.type(screen.getByLabelText("Label"), "Docs");
-  await user.type(screen.getByLabelText("Base URL"), "https://x.atlassian.net");
+  await user.type(screen.getByLabelText("Name", { exact: true }), "Docs");
+  await user.type(screen.getByLabelText("Address"), "https://x.atlassian.net");
   await user.type(screen.getByLabelText("Account email"), "me@example.com");
-  await user.type(screen.getByLabelText("API token"), TOKEN);
+  await user.type(screen.getByLabelText("Access token"), TOKEN);
 }
 
 async function fillJira(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.type(screen.getByLabelText("Label"), "Team Jira");
-  await user.type(screen.getByLabelText("Base URL"), CREATED_JIRA.baseUrl);
-  await user.type(screen.getByLabelText("API token"), TOKEN);
+  await user.type(screen.getByLabelText("Name", { exact: true }), "Team Jira");
+  await user.type(screen.getByLabelText("Address"), CREATED_JIRA.baseUrl);
+  await user.type(screen.getByLabelText("Access token"), TOKEN);
 }
 
 afterEach(() => {
@@ -77,7 +77,7 @@ afterEach(() => {
 describe("AddConnectorForm — token field", () => {
   it("masks the token input and disables password-manager coupling", () => {
     render(<AddConnectorForm client={makeClient()} onCreated={vi.fn()} onClose={vi.fn()} />);
-    const token = screen.getByLabelText("API token");
+    const token = screen.getByLabelText("Access token");
     expect(token).toHaveAttribute("type", "password");
     expect(token).toHaveAttribute("autocomplete", "off");
   });
@@ -95,7 +95,7 @@ describe("AddConnectorForm — token field", () => {
     // The form advanced to the verify phase; the token input is unmounted.
     await screen.findByTestId("acx-add-verify");
     expect(onCreated).toHaveBeenCalledWith(METADATA);
-    expect(screen.queryByLabelText("API token")).toBeNull();
+    expect(screen.queryByLabelText("Access token")).toBeNull();
 
     // DOM scan: the token string appears nowhere in the rendered tree.
     expect(screen.queryByDisplayValue(TOKEN)).toBeNull();
@@ -121,12 +121,12 @@ describe("AddConnectorForm — validation", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<AddConnectorForm client={client} onCreated={vi.fn()} onClose={vi.fn()} />);
-    await user.type(screen.getByLabelText("Label"), "Docs");
-    await user.type(screen.getByLabelText("Base URL"), "http://insecure.example.com");
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Docs");
+    await user.type(screen.getByLabelText("Address"), "http://insecure.example.com");
     await user.type(screen.getByLabelText("Account email"), "me@example.com");
-    await user.type(screen.getByLabelText("API token"), TOKEN);
+    await user.type(screen.getByLabelText("Access token"), TOKEN);
     await user.click(screen.getByRole("button", { name: "Save connector" }));
-    expect(screen.getByText(/HTTPS URL with no embedded credentials/i)).toBeInTheDocument();
+    expect(screen.getByText(/HTTPS address with no embedded credentials/i)).toBeInTheDocument();
     expect(vi.mocked(client.createConnector)).not.toHaveBeenCalled();
   });
 
@@ -143,7 +143,7 @@ describe("AddConnectorForm — validation", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("displayName is required");
     });
-    expect(screen.getByLabelText("API token")).toBeInTheDocument();
+    expect(screen.getByLabelText("Access token")).toBeInTheDocument();
   });
 });
 
@@ -196,14 +196,17 @@ describe("Jira Live Pod creation", () => {
     expect(screen.queryByLabelText("Account email")).toBeNull();
     expect(screen.queryByLabelText("Provider")).toBeNull();
     // A Jira Pod connects Jira Data Center: no Confluence or Atlassian Cloud example.
-    expect(screen.getByLabelText("Label")).toHaveAttribute("placeholder", "e.g. Jira Data Center");
-    expect(screen.getByLabelText("Base URL")).toHaveAttribute(
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveAttribute(
+      "placeholder",
+      "e.g. Jira Data Center",
+    );
+    expect(screen.getByLabelText("Address")).toHaveAttribute(
       "placeholder",
       "https://jira.example.com",
     );
-    await user.type(screen.getByLabelText("Label"), "Lab Jira");
-    await user.type(screen.getByLabelText("Base URL"), "https://127.0.0.1:18443/jira");
-    await user.type(screen.getByLabelText("API token"), TOKEN);
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
+    await user.type(screen.getByLabelText("Address"), "https://127.0.0.1:18443/jira");
+    await user.type(screen.getByLabelText("Access token"), TOKEN);
     fireEvent.submit(screen.getByTestId("acx-add-form"));
     fireEvent.submit(screen.getByTestId("acx-add-form"));
     expect(client.createConnector).toHaveBeenCalledTimes(1);
@@ -252,8 +255,8 @@ describe("Jira Live Pod creation", () => {
     const verifying = await screen.findByRole("button", { name: "Verifying…" });
     expect(verifying).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    expect(screen.getByLabelText("API token")).toHaveValue("");
-    expect(screen.getByLabelText("Base URL")).toBeDisabled();
+    expect(screen.getByLabelText("Access token")).toHaveValue("");
+    expect(screen.getByLabelText("Address")).toBeDisabled();
     expect(screen.getByTestId("acx-add-form")).toHaveAttribute("aria-busy", "true");
     fireEvent.submit(screen.getByTestId("acx-add-form"));
     expect(client.createConnector).toHaveBeenCalledOnce();
@@ -356,13 +359,13 @@ it("retains the Jira creation identity when an uncertain response is retried", a
       jiraLive
     />,
   );
-  await user.type(screen.getByLabelText("Label"), "Lab Jira");
-  await user.type(screen.getByLabelText("Base URL"), "https://jira.example.invalid");
-  await user.type(screen.getByLabelText("API token"), TOKEN);
+  await user.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
+  await user.type(screen.getByLabelText("Address"), "https://jira.example.invalid");
+  await user.type(screen.getByLabelText("Access token"), TOKEN);
   await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
   await screen.findByRole("alert");
-  expect(screen.getByLabelText("API token")).toHaveValue("");
-  await user.type(screen.getByLabelText("API token"), TOKEN);
+  expect(screen.getByLabelText("Access token")).toHaveValue("");
+  await user.type(screen.getByLabelText("Access token"), TOKEN);
   await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(create).toHaveBeenCalledTimes(2);
@@ -383,7 +386,7 @@ it("drops a late create response after unmount and never retains the submitted P
   );
   await fillValid(user);
   await user.click(screen.getByRole("button", { name: "Save connector" }));
-  expect(screen.getByLabelText("API token")).toHaveValue("");
+  expect(screen.getByLabelText("Access token")).toHaveValue("");
   unmount();
   releases[0]?.(METADATA);
   await Promise.resolve();
@@ -393,8 +396,8 @@ it("drops a late create response after unmount and never retains the submitted P
 it("clears a typed PAT when the form is cancelled", async () => {
   const close = vi.fn();
   render(<AddConnectorForm client={makeClient()} onCreated={vi.fn()} onClose={close} />);
-  await userEvent.type(screen.getByLabelText("API token"), TOKEN);
+  await userEvent.type(screen.getByLabelText("Access token"), TOKEN);
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.getByLabelText("API token")).toHaveValue("");
+  expect(screen.getByLabelText("Access token")).toHaveValue("");
   expect(close).toHaveBeenCalledOnce();
 });

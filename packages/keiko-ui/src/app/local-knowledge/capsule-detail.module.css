@@ -4,13 +4,18 @@
   padding-block: 18px 24px;
 }
 
+/* "‹ All pods": the way back, quiet, chevron first (knowledge-pods.html#pod). */
 .backButton {
   align-self: flex-start;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .detailContent {
-  gap: 16px;
+  /* The concept's rhythm: header, hint, documents and Technical details each get room to breathe. */
+  gap: 28px;
 }
 
 .cmpJobWithFileErrors {
@@ -74,12 +79,9 @@
   height: 100%;
 }
 
-.podHeader {
-  align-items: center;
-  min-height: 34px;
-}
-
 .podTitle {
+  /* The pencil sits right after the name, not at the row's end. */
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -95,13 +97,6 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   box-shadow: var(--shadow-card);
-}
-
-.sourceSetupHeader {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .sourceSetupTitle {
@@ -120,67 +115,6 @@
   line-height: 1.45;
 }
 
-.sourcePickerPanel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 12px;
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-}
-
-.sourcePickerCopy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.sourcePickerTitle {
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.sourcePickerDescription {
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.sourcePickerFormats {
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.sourcePickerActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.sourcePickerActions :global(.lk-btn) {
-  min-inline-size: 148px;
-  justify-content: center;
-}
-
-.selectedSourceNote {
-  margin: -2px 0 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.sourceSetup :global(.lkd-connect-form) {
-  width: 100%;
-  gap: 12px;
-}
-
 .sourceSetup :global(.lkd-connect-row) {
   gap: 7px;
 }
@@ -191,6 +125,13 @@
 
 .sourceSetup :global(.lkd-connect-path-group .lk-btn) {
   white-space: nowrap;
+}
+
+.selectedSourceNote {
+  margin: -2px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .specificFilesDisclosure {
@@ -219,27 +160,15 @@
   margin-top: 6px;
 }
 
-.indexPrompt {
-  padding-top: 2px;
-}
-
-.maintenanceDisclosure,
 .advancedDisclosure {
+  padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.maintenanceDisclosure {
-  margin-top: 2px;
-  padding-top: 4px;
-}
-
-.advancedDisclosure {
-  padding-top: 6px;
-}
-
+/* "› Technical details  Search model, index, …": the chevron first, then the title and what is
+   inside, all at the start (knowledge-pods.html#pod). The chevron turns when open. */
 .disclosureSummary {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) 24px;
+  display: flex;
   gap: 10px;
   align-items: center;
   min-height: 34px;
@@ -254,60 +183,37 @@
   display: none;
 }
 
-.disclosureIcon {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  justify-self: end;
-  width: 22px;
-  height: 22px;
-  color: var(--text-secondary);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-}
-
-.disclosureIcon::before,
-.disclosureIcon::after {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  content: "";
-  background: currentColor;
-  border-radius: 999px;
-  transform: translate(-50%, -50%);
-}
-
-.disclosureIcon::before {
-  width: 8px;
-  height: 1.5px;
-}
-
-.disclosureIcon::after {
-  width: 1.5px;
-  height: 8px;
-}
-
-.maintenanceDisclosure[open] .disclosureIcon::after,
-.advancedDisclosure[open] .disclosureIcon::after,
-.specificFilesDisclosure[open] .disclosureIcon::after {
-  opacity: 0;
-}
-
-.disclosureSummary > span:nth-child(2) {
-  justify-self: end;
+.cmpDisclosureHint {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
-  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.maintenanceDisclosure :global(.lkd-limit-note) {
-  margin: 6px 0 10px;
+.cmpDisclosureChevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-tertiary);
+  transition: transform 120ms ease;
 }
 
-.maintenanceDisclosure :global(.lkd-actions-group) {
-  padding-bottom: 2px;
+details[open] > summary .cmpDisclosureChevron {
+  transform: rotate(90deg);
+}
+
+/* Options under Add documents: "Options: name, code repository ⌄"; the chevron turns when open. */
+.cmpOptionsChevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-tertiary);
+  transition: transform 120ms ease;
+}
+
+details[open] > summary .cmpOptionsChevron {
+  transform: rotate(180deg);
 }
 
 .advancedStack {
@@ -317,18 +223,76 @@
   padding-top: 14px;
 }
 
-.capsulePodGlyph,
-.capsuleSetGlyph {
-  display: block;
-  box-sizing: border-box;
+/* Technical details as one list of closed rows: name left, what it holds right
+   (knowledge-pods.html#pod). The controls sit inside, so every expert function stays reachable. */
+.cmpTechRows {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.cmpTechRow + .cmpTechRow {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cmpTechRowSummary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cmpTechRowSummary::-webkit-details-marker {
+  display: none;
+}
+
+.cmpTechRowSummary:hover {
+  background: var(--menu-item-surface-hover);
+}
+
+.cmpTechRowSummary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cmpTechRowLabel {
   flex: none;
-  color: currentColor;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.cmpTechRowValue {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmpTechRowBody {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 4px 14px 16px 36px;
 }
 
 .capsulePodGlyph {
   position: relative;
+  display: block;
+  box-sizing: border-box;
+  flex: none;
   width: 15px;
   height: 15px;
+  color: currentColor;
 }
 
 .capsulePodGlyph::before,
@@ -348,23 +312,6 @@
   background: var(--surface-inset);
 }
 
-.capsuleSetGlyph {
-  width: 14px;
-  height: 14px;
-  border: 2px solid currentColor;
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 2px var(--surface-inset);
-}
-
-.capsuleRowInfo {
-  display: block;
-}
-
-.capsuleRowInfo :global(.lk-capsule-name) {
-  display: block;
-  min-width: 0;
-}
-
 @media (max-width: 760px) {
   .detailPage {
     padding-inline: 18px;
@@ -374,24 +321,15 @@
     padding: 14px;
   }
 
-  .sourcePickerPanel,
   .sourceSetup :global(.lkd-connect-path-group) {
     grid-template-columns: 1fr;
-  }
-
-  .sourcePickerActions {
-    justify-content: flex-start;
   }
 
   .helpTooltip {
     max-width: min(280px, calc(100vw - 36px));
   }
 
-  .disclosureSummary {
-    grid-template-columns: minmax(0, 1fr) 24px;
-  }
-
-  .disclosureSummary > span:nth-child(2) {
+  .cmpDisclosureHint {
     display: none;
   }
 }

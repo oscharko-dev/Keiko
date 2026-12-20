@@ -354,12 +354,12 @@ export async function withProductBrowser(options, run) {
   }
 }
 
-/** The Local Knowledge window opens over everything else; a person minimizes it first. */
+/** The Knowledge Pods window opens over everything else; a person minimizes it first. */
 export async function minimizeLocalKnowledge(page, { required = false } = {}) {
-  const knowledge = page.getByRole("region", { name: /^Local Knowledge(?: —.*)?$/u });
+  const knowledge = page.getByRole("region", { name: /^Knowledge Pods(?: —.*)?$/u });
   if (!required && !(await knowledge.isVisible().catch(() => false))) return;
   await knowledge
-    .getByRole("button", { name: "Minimize Local Knowledge window", exact: true })
+    .getByRole("button", { name: "Minimize Knowledge Pods window", exact: true })
     .press("Enter");
 }
 

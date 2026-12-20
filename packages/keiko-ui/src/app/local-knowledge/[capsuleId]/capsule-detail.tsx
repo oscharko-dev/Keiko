@@ -1,11 +1,17 @@
 "use client";
 
-// Issue #198 — Capsule detail Client Component.
-// Four sections: Overview, Sources, Health Diagnostics, Indexing Job History.
+// Issue #198 — Capsule detail Client Component, the Knowledge Pod page
+// (design-system/knowledge-pods.html#pod): a header (mark, name, state, Use in chat, Delete, ⋯),
+// the amber partly-read hint, the Documents section with its one Add documents step, and every
+// expert section inside one Technical details disclosure, closed by default.
 // Parser diagnostics NEVER render raw extracted text — only severity/code/message/page_number.
 // State is split into capsule-detail-state.ts to keep each file under 400 LOC.
 
 import { useLocale } from "@/lib/i18n";
+import {
+  LOCAL_KNOWLEDGE_MAX_FILE_BYTES,
+  LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS,
+} from "@/lib/local-knowledge-limits";
 import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type {
@@ -23,6 +29,7 @@ import type {
 import { INDEXING_EMBEDDING_STOPPED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
 import { isTerminalExtractionPhase } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import { parseHtmlManualSourceTagMetadata } from "@oscharko-dev/keiko-contracts/runtime/html-manual-source";
+import { DERIVED_SOURCE_DISPLAY_NAME_FALLBACK } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
 import type {
   CapsuleDetail as CapsuleDetailData,
   CapsuleActionResponse,
@@ -42,17 +49,40 @@ import {
   unsupportedGuidanceText,
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
+  type LocalKnowledgeMessageKey,
 } from "../local-knowledge-i18n";
+import { failureCause, type FailureCause } from "../failure-cause";
 import Link from "next/link";
 import { STATUS_LABEL_KEYS } from "../connector-graph-types";
+import { useResumeAction } from "./use-resume-action";
 import { useCapsuleDetail } from "./capsule-detail-state";
-import { CapsuleActions } from "./capsule-actions";
+import {
+  CapsuleActions,
+  type CapsuleActionsParts,
+  type CapsuleActionsProps,
+} from "./capsule-actions";
+import { Icons } from "../../components/desktop/Icons";
+import { PodGlyphs } from "../pod-glyphs";
+import { PodMark } from "../pod-icon";
+import { PodStateLabel, podRowStyles } from "../pod-row";
+import { podState, type PodRowState, type PodStateInput } from "../pod-row-state";
 import { HtmlManualPodRefresh } from "../html-manual-pod-refresh";
+import {
+  ActionsMenu,
+  type ActionsMenuItem,
+} from "@/app/components/desktop/widgets/shared/ActionsMenu";
+import { DisconnectConfirmDialog } from "../disconnect-dialog";
+import { useSourceRemoval } from "./use-source-removal";
 import { CapsuleRename } from "./capsule-rename";
+import { processedAtText } from "../processed-at";
 import { SourceRebindControl } from "./source-rebind-control";
 import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
 import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
+
+// PascalCase names for the shared glyphs used as JSX components here.
+const { chevronR: ChevronRIcon } = Icons;
+const { alert: AlertGlyph } = PodGlyphs;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -84,16 +114,40 @@ function formatPercent(value: number): string {
   return `${Math.round(Math.max(0, Math.min(1, value)) * 100).toString()}%`;
 }
 
-function scopeLocation(scope: SourceIndexStats["scope"], t: I18nTranslate): string {
-  if (scope.kind === "folder") return scope.rootPath;
-  if (scope.kind === "repository") return scope.repositoryRoot;
-  return t(
+/** The folder a person recognises: its parent and its name ("Fachunterlagen › Kreditrichtlinien"). */
+function folderLabel(path: string): string {
+  const segments = path.split(/[\\/]+/u).filter((segment) => segment !== "");
+  return segments.length === 0 ? path : segments.slice(-2).join(" › ");
+}
+
+/**
+ * Where a source's documents are: the short folder label for the card, the full path for its
+ * tooltip only. Paths are never translated.
+ */
+function scopeLocation(
+  scope: SourceIndexStats["scope"],
+  t: I18nTranslate,
+): { readonly short: string; readonly full: string } {
+  if (scope.kind === "folder") return { short: folderLabel(scope.rootPath), full: scope.rootPath };
+  if (scope.kind === "repository") {
+    return { short: folderLabel(scope.repositoryRoot), full: scope.repositoryRoot };
+  }
+  const key =
     scope.files.length === 1
       ? "localKnowledge.detail.sources.selectedFiles.one"
-      : "localKnowledge.detail.sources.selectedFiles.many",
-    { root: scope.rootPath, count: scope.files.length },
-  );
+      : "localKnowledge.detail.sources.selectedFiles.many";
+  const count = scope.files.length;
+  return {
+    short: t(key, { root: folderLabel(scope.rootPath), count }),
+    full: t(key, { root: scope.rootPath, count }),
+  };
 }
+
+const SOURCE_KIND_LABEL = {
+  folder: "localKnowledge.detail.sources.kind.folder",
+  files: "localKnowledge.detail.sources.kind.files",
+  repository: "localKnowledge.detail.sources.kind.repository",
+} as const;
 
 function sourceTotal(src: SourceIndexStats): number {
   return src.indexedCount + src.failedCount + src.skippedCount;
@@ -253,7 +307,7 @@ function MetricCard({
   readonly value: ReactNode;
   readonly meta: ReactNode;
   readonly help?: string;
-  readonly tone?: "neutral" | "ok" | "warn" | "danger";
+  readonly tone?: ContextualTone;
 }): ReactNode {
   const card = (
     <div className="lkd-metric-card" data-tone={tone}>
@@ -452,7 +506,6 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
   const hasChunks = chunkCount > 0;
   const missingVectors = Math.max(0, chunkCount - vectorCount);
   const vectorTone = missingVectorsTone(missingVectors);
-  const remainingLabel = indexRemainingLabel(job, total, completed, t);
   const indexMessage = partialIndexMessage(data, job, t);
 
   return (
@@ -475,24 +528,6 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
             skipped: data.health.skippedDocuments,
           })}
           tone={indexedDocumentsTone(data)}
-        />
-        <MetricCard
-          label={t("localKnowledge.detail.index.vectors")}
-          help={t("localKnowledge.detail.help.vectors")}
-          value={`${vectorCount.toString()} / ${chunkCount.toString()}`}
-          meta={
-            hasChunks
-              ? missingVectorsMetaLabel(missingVectors, t)
-              : t("localKnowledge.detail.index.noIndexedChunks")
-          }
-          tone={hasChunks ? vectorTone : "neutral"}
-        />
-        <MetricCard
-          label={t("localKnowledge.detail.index.latestJob")}
-          help={t("localKnowledge.detail.help.latestJob")}
-          value={latestJobValueLabel(job, t)}
-          meta={remainingLabel}
-          tone={latestJobTone(job)}
         />
       </div>
       <div className="lkd-status-bars">
@@ -762,7 +797,7 @@ function ContextualHealthCallout({
   live,
 }: {
   readonly message: string;
-  readonly tone: "neutral" | "ok" | "warn" | "danger";
+  readonly tone: ContextualTone;
   readonly live: boolean;
 }): ReactNode {
   if (live) {
@@ -1000,102 +1035,219 @@ function ContextualRetrievalSection({
 // SourcesSection
 // ---------------------------------------------------------------------------
 
+const SOURCE_ICON = {
+  folder: Icons.folder,
+  files: Icons.file,
+  repository: Icons.code,
+} as const;
+
+interface SourceStateView {
+  readonly tone: PodRowState["tone"];
+  readonly glyph: PodRowState["glyph"];
+  readonly label: string;
+}
+
+/**
+ * A source's one state in words (knowledge-pods.html#pod). Documents that could not be read are
+ * attention, amber like the partly-read hint, never red: the rest of the pod still answers.
+ */
+function sourceStateView(
+  src: SourceIndexStats,
+  running: boolean,
+  t: I18nTranslate,
+): SourceStateView {
+  if (running) {
+    return { tone: "run", glyph: "clock", label: t("localKnowledge.source.state.processing") };
+  }
+  if (src.failedCount > 0) {
+    const label =
+      src.failedCount === 1
+        ? t("localKnowledge.source.state.unreadable.one")
+        : t("localKnowledge.source.state.unreadable.many", { count: src.failedCount });
+    return { tone: "warn", glyph: "alert", label };
+  }
+  if (sourceTotal(src) === 0) {
+    return { tone: "hint", glyph: "folder", label: t("localKnowledge.source.state.pending") };
+  }
+  return { tone: "ok", glyph: "success", label: t("localKnowledge.source.state.indexed") };
+}
+
+function lastPathSegment(path: string): string {
+  const segments = path.split(/[\\/]+/u).filter((segment) => segment !== "");
+  return segments.at(-1) ?? path;
+}
+
+// The server derives a source's name from its folder, turning dots into spaces; compared on that
+// shape, a stored name that matches neither the folder nor the file is one the person typed.
+function nameShape(value: string): string {
+  return value.replaceAll(".", " ").replace(/\s+/gu, " ").trim();
+}
+
+function singleFileOf(src: SourceIndexStats): string | undefined {
+  if (src.scope.kind !== "files" || src.scope.files.length !== 1) return undefined;
+  const [file] = src.scope.files;
+  return file === undefined ? undefined : lastPathSegment(file);
+}
+
+/**
+ * The name a source is shown by. A single added file is named by the file itself, with its
+ * folder as the secondary line; a name the person typed for it stays.
+ */
+export function sourceTitle(src: SourceIndexStats): string {
+  const file = singleFileOf(src);
+  if (file === undefined || src.scope.kind !== "files") return src.displayName;
+  const stored = nameShape(src.displayName);
+  const derived =
+    src.displayName === DERIVED_SOURCE_DISPLAY_NAME_FALLBACK ||
+    stored === nameShape(lastPathSegment(src.scope.rootPath)) ||
+    stored === nameShape(file);
+  return derived ? file : src.displayName;
+}
+
+/** "Fachunterlagen › Kreditrichtlinien · 6 documents"; a single file shows its folder. */
+function sourceMetaLine(src: SourceIndexStats, t: I18nTranslate): string {
+  const total = sourceTotal(src);
+  const where =
+    singleFileOf(src) !== undefined && src.scope.kind === "files"
+      ? folderLabel(src.scope.rootPath)
+      : scopeLocation(src.scope, t).short;
+  if (total === 0) return where;
+  const documents =
+    total === 1
+      ? t("localKnowledge.pod.meta.documents.one")
+      : t("localKnowledge.pod.meta.documents.many", { count: total });
+  return `${where} · ${documents}`;
+}
+
+/** The source's kind as an icon, its name, and where it lives with its count. */
+function SourceIdentity({
+  src,
+  t,
+}: {
+  readonly src: SourceIndexStats;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const Icon = SOURCE_ICON[src.scope.kind];
+  return (
+    <>
+      <span
+        className={podRowStyles.cmpSourceIcon}
+        role="img"
+        aria-label={t(SOURCE_KIND_LABEL[src.scope.kind])}
+      >
+        <Icon size={15} />
+      </span>
+      <div className={podRowStyles.cmpSourceText}>
+        <span className={podRowStyles.cmpName} title={sourceTitle(src)}>
+          {sourceTitle(src)}
+        </span>
+        <span className={podRowStyles.cmpSourceLocation} title={scopeLocation(src.scope, t).full}>
+          {sourceMetaLine(src, t)}
+        </span>
+      </div>
+    </>
+  );
+}
+
+/**
+ * One row of the pod's documents: its kind as an icon, name, where it lives with its count, the
+ * state in words and ⋯ (Choose folder again). The full path is the location's tooltip only.
+ */
+interface SourceRowProps {
+  readonly capsuleId: KnowledgeCapsuleId;
+  readonly src: SourceIndexStats;
+  /** While a run is under way the folder's last totals would contradict it: it says so instead. */
+  readonly running: boolean;
+  /** The pod's only document row may remove it; removing one of several has no server action. */
+  readonly removable: boolean;
+  readonly onActionComplete: () => void;
+}
+
+function sourceMenuItems(
+  props: SourceRowProps,
+  onRebind: () => void,
+  onRemove: () => void,
+  t: I18nTranslate,
+): readonly ActionsMenuItem[] {
+  const rebind: ActionsMenuItem = {
+    key: "rebind",
+    label: t("localKnowledge.detail.rebind.button"),
+    description: t("localKnowledge.detail.help.rebind"),
+    onSelect: onRebind,
+  };
+  if (!props.removable) return [rebind];
+  return [rebind, { key: "remove", label: t("localKnowledge.source.remove"), onSelect: onRemove }];
+}
+
+function SourceRow(props: SourceRowProps): ReactNode {
+  const { capsuleId, src, running, onActionComplete } = props;
+  const t = useTranslate();
+  const [rebinding, setRebinding] = useState(false);
+  const removal = useSourceRemoval(capsuleId, onActionComplete);
+  const state = sourceStateView(src, running, t);
+  return (
+    <li className={podRowStyles.cmpSourceRow} data-testid="pod-source-row">
+      <SourceIdentity src={src} t={t} />
+      <PodStateLabel {...state} testId="pod-source-state" />
+      <ActionsMenu
+        label={t("localKnowledge.source.more", { name: sourceTitle(src) })}
+        items={sourceMenuItems(props, () => setRebinding(true), removal.ask, t)}
+        disabled={running}
+      />
+      {removal.asking ? (
+        <DisconnectConfirmDialog
+          capsuleName={sourceTitle(src)}
+          onCancel={removal.cancel}
+          onConfirm={() => void removal.confirm()}
+        />
+      ) : null}
+      {removal.error !== null ? (
+        <div role="alert" className={`lk-alert ${podRowStyles.cmpSourceRebind}`}>
+          {removal.error}
+        </div>
+      ) : null}
+      {rebinding ? (
+        <div className={podRowStyles.cmpSourceRebind}>
+          <SourceRebindControl
+            capsuleId={capsuleId}
+            source={src}
+            opened
+            onClose={() => setRebinding(false)}
+            onRebound={onActionComplete}
+          />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 function SourcesSection({
   capsuleId,
   sources,
+  running,
   onActionComplete,
 }: {
   readonly capsuleId: KnowledgeCapsuleId;
   readonly sources: readonly SourceIndexStats[];
+  readonly running: boolean;
   readonly onActionComplete: () => void;
 }): ReactNode {
   const t = useTranslate();
-  if (sources.length === 0) {
-    return (
-      <section aria-labelledby="lkd-sources-heading">
-        <SectionHeading help={t("localKnowledge.detail.help.sources")}>
-          <span id="lkd-sources-heading">{t("localKnowledge.detail.sources.title")}</span>
-        </SectionHeading>
-        <p className="lkd-empty-note">{t("localKnowledge.detail.sources.empty")}</p>
-      </section>
-    );
-  }
-
+  // The Documents section names the list; an empty pod shows its Add documents card instead.
+  if (sources.length === 0) return null;
   return (
-    <section aria-labelledby="lkd-sources-heading">
-      <SectionHeading help={t("localKnowledge.detail.help.sources")}>
-        <span id="lkd-sources-heading">{t("localKnowledge.detail.sources.title")}</span>
-      </SectionHeading>
-      <ul className="lkd-list lkd-source-list" aria-label={t("localKnowledge.detail.sources.list")}>
-        {sources.map((src) => {
-          const total = sourceTotal(src);
-          const location = scopeLocation(src.scope, t);
-          return (
-            <li
-              key={src.sourceId}
-              className="lkd-source-card"
-              title={t("localKnowledge.detail.help.sourceCard")}
-            >
-              <div className="lkd-source-card-head">
-                <div>
-                  <div className="lkd-source-name" title={src.displayName}>
-                    {src.displayName}
-                  </div>
-                  <div className="lkd-source-path" title={location}>
-                    {location}
-                  </div>
-                </div>
-                <div className="lkd-source-card-actions">
-                  <span className="lkd-source-scope">{src.scope.kind}</span>
-                  <SourceRebindControl
-                    capsuleId={capsuleId}
-                    source={src}
-                    onRebound={onActionComplete}
-                  />
-                </div>
-              </div>
-              <div
-                className="lkd-source-coverage"
-                role="img"
-                title={t("localKnowledge.detail.help.sourceCoverage")}
-                aria-label={t("localKnowledge.detail.sources.coverage", {
-                  indexed: src.indexedCount,
-                  failed: src.failedCount,
-                  skipped: src.skippedCount,
-                })}
-              >
-                <span
-                  className="lkd-source-segment lkd-source-segment-ok"
-                  style={progressStyle(total > 0 ? src.indexedCount / total : 0)}
-                />
-                <span
-                  className="lkd-source-segment lkd-source-segment-fail"
-                  style={progressStyle(total > 0 ? src.failedCount / total : 0)}
-                />
-                <span
-                  className="lkd-source-segment lkd-source-segment-skip"
-                  style={progressStyle(total > 0 ? src.skippedCount / total : 0)}
-                />
-              </div>
-              <div
-                className="lkd-source-counts"
-                aria-label={t("localKnowledge.detail.documentCounts")}
-              >
-                <span className="lkd-count lkd-count-ok">
-                  {t("localKnowledge.detail.counts.indexed", { count: src.indexedCount })}
-                </span>
-                <span className="lkd-count lkd-count-fail">
-                  {t("localKnowledge.detail.counts.failed", { count: src.failedCount })}
-                </span>
-                <span className="lkd-count lkd-count-skip">
-                  {t("localKnowledge.detail.counts.skipped", { count: src.skippedCount })}
-                </span>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <ul className={podRowStyles.cmpSourceList} aria-label={t("localKnowledge.detail.sources.list")}>
+      {sources.map((src) => (
+        <SourceRow
+          key={src.sourceId}
+          capsuleId={capsuleId}
+          src={src}
+          running={running}
+          removable={sources.length === 1}
+          onActionComplete={onActionComplete}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -1428,45 +1580,49 @@ function IndexingRecoverySection({
   resumeImpl,
 }: IndexingRecoverySectionProps): ReactNode {
   const t = useTranslate();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, resume } = useResumeAction(
+    onActionComplete,
+    t("localKnowledge.detail.recovery.failed"),
+  );
+  const handleResume = (): Promise<void> =>
+    resume(() => (resumeImpl ?? resumeCapsuleLargeDocuments)(capsuleId, recovery.jobId));
 
-  async function handleResume(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      await (resumeImpl ?? resumeCapsuleLargeDocuments)(capsuleId, recovery.jobId);
-      onActionComplete();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("localKnowledge.detail.recovery.failed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  // A run still under way shows its own card under the header; only a run Keiko's end cut short
+  // asks for a step, as a calm amber hint with Continue (knowledge-pods.html#long, Interrupted).
+  if (recovery.state !== "resumable") return null;
+  const title = t("localKnowledge.detail.recovery.title");
   return (
-    <section className="lkd-status-section" aria-labelledby="lkd-indexing-recovery-heading">
-      <h2 id="lkd-indexing-recovery-heading">{t("localKnowledge.detail.recovery.title")}</h2>
-      <p role="status" aria-live="polite">
-        {t(`localKnowledge.detail.recovery.${recovery.state}`, {
-          sources: recovery.sourceCount,
-          processed: recovery.processedDocuments,
-        })}
-      </p>
-      {recovery.state === "resumable" ? (
-        <button
-          type="button"
-          className="lk-action-button"
-          disabled={busy}
-          aria-label={t("localKnowledge.detail.recovery.resumeAria")}
-          onClick={() => void handleResume()}
-        >
-          {busy
-            ? t("localKnowledge.detail.recovery.resuming")
-            : t("localKnowledge.detail.recovery.resume")}
-        </button>
-      ) : null}
-      {error !== null ? <div role="alert">{error}</div> : null}
+    <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
+      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
+        <AlertGlyph size={16} />
+      </span>
+      <div className={podRowStyles.cmpMsgBody}>
+        <p className={podRowStyles.cmpMsgTitle}>{title}</p>
+        <p className={podRowStyles.cmpMsgText}>
+          {t("localKnowledge.detail.recovery.resumable", {
+            sources: recovery.sourceCount,
+            processed: recovery.processedDocuments,
+          })}
+        </p>
+        <div className={podRowStyles.cmpMsgActions}>
+          <button
+            type="button"
+            className="lk-btn lk-btn-primary"
+            disabled={busy}
+            aria-label={t("localKnowledge.detail.recovery.resumeAria")}
+            onClick={() => void handleResume()}
+          >
+            {busy
+              ? t("localKnowledge.detail.recovery.resuming")
+              : t("localKnowledge.pod.action.continue")}
+          </button>
+        </div>
+        {error !== null ? (
+          <div role="alert" className="lk-alert">
+            {error}
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -1528,28 +1684,18 @@ function LargeDocumentSection({
   resumeImpl,
 }: LargeDocumentSectionProps): ReactNode {
   const t = useTranslate();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, resume } = useResumeAction(
+    onActionComplete,
+    t("localKnowledge.detail.large.resumeFailed"),
+  );
   if (health.progress.length === 0) return null;
 
   const activePhases = health.progress
     .filter((p) => !isTerminalExtractionPhase(p.phase))
     .map((p) => phaseLabel(p.phase, t));
 
-  async function handleResume(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      await (resumeImpl ?? resumeCapsuleLargeDocuments)(capsuleId);
-      onActionComplete();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t("localKnowledge.detail.large.resumeFailed"),
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
+  const handleResume = (): Promise<void> =>
+    resume(() => (resumeImpl ?? resumeCapsuleLargeDocuments)(capsuleId));
 
   return (
     <section aria-labelledby="lkd-large-doc-heading" className="lkd-status-section">
@@ -1614,12 +1760,27 @@ function LargeDocumentSection({
 export interface CapsuleDetailProps {
   readonly capsuleId?: KnowledgeCapsuleId;
   readonly onDeleted?: (response: CapsuleActionResponse) => void;
+  /** Opens Settings › Models, for the "activate a search model" hint. */
+  readonly onOpenModelSettings?: () => void;
   // Injectable fetch seam — defaults to the real BFF helper. Tests pass a mock
   // so they never hit the network, following the ConnectorGraph seam pattern.
   readonly fetchDetailImpl?: typeof import("@/lib/local-knowledge-api").fetchCapsuleDetail;
   // Injectable resume seam for the large-document Resume control (tests pass a mock).
   readonly resumeImpl?: typeof resumeCapsuleLargeDocuments;
   readonly updateContextualRetrievalImpl?: typeof updateCapsuleContextualRetrieval;
+  /** Injectable seams for the page's actions (tests pass mocks). */
+  readonly actionImpls?: Partial<
+    Pick<
+      CapsuleActionsProps,
+      | "connectCapsuleSourceImpl"
+      | "deleteCapsuleImpl"
+      | "repairCapsuleImpl"
+      | "refreshCapsuleImpl"
+      | "startIndexingImpl"
+      | "cancelIndexingImpl"
+      | "fetchCapsuleDetailImpl"
+    >
+  >;
 }
 
 function optionalResumeImplementation(resumeImpl: typeof resumeCapsuleLargeDocuments | undefined): {
@@ -1629,176 +1790,764 @@ function optionalResumeImplementation(resumeImpl: typeof resumeCapsuleLargeDocum
   return { resumeImpl };
 }
 
-export function CapsuleDetail({
-  capsuleId: providedCapsuleId,
-  onDeleted,
-  fetchDetailImpl,
-  resumeImpl,
-  updateContextualRetrievalImpl,
-}: CapsuleDetailProps = {}): ReactNode {
+// ---------------------------------------------------------------------------
+// Pod page — header, documents, Technical details (design-system/knowledge-pods.html#pod)
+// ---------------------------------------------------------------------------
+
+/** No search (embedding) model is active: adding documents starts nothing. */
+function searchModelMissing(data: CapsuleDetailData): boolean {
+  const reason = data.health.embeddingCompatibility?.reason;
+  return reason === "gateway-config-missing" || reason === "no-current-embedding-model";
+}
+
+function documentsLine(data: CapsuleDetailData, t: I18nTranslate): string | undefined {
+  const job = latestJob(data);
+  // One document under way is "1 document", never "0 of 1": its own steps show how far it is.
+  if (job?.status === "running" && job.totalDocuments === 1) {
+    return t("localKnowledge.pod.meta.documents.one");
+  }
+  if (job?.status === "running" && job.totalDocuments > 0) {
+    return t("localKnowledge.pod.state.processingCount", {
+      done: completedDocuments(job),
+      total: job.totalDocuments,
+    });
+  }
+  const count = data.health.documentCount;
+  if (count <= 0) return undefined;
+  if (count === 1) return t("localKnowledge.pod.meta.documents.one");
+  return t("localKnowledge.pod.meta.documents.many", { count });
+}
+
+/**
+ * The newest run as the row-state rule reads it. The page has the full job row; it marks a run the
+ * server can continue the same way the list does, so page and row always agree.
+ */
+function podPageRun(data: CapsuleDetailData): PodStateInput["latestRun"] {
+  const job = latestJob(data);
+  if (job === undefined) return undefined;
+  const recovery = data.health.indexingRecovery;
+  return {
+    status: job.status,
+    startedAt: job.startedAt,
+    totalDocuments: job.totalDocuments,
+    processedDocuments: job.processedDocuments,
+    failedDocuments: job.failedDocuments,
+    skippedDocuments: job.skippedDocuments,
+    resumableDocuments: data.health.resumableDocuments ?? 0,
+    ...(recovery?.state === "resumable" && recovery.jobId === job.id
+      ? { resumeJobId: recovery.jobId }
+      : {}),
+  };
+}
+
+/** The pod page's one state, the same rule the list row reads (pod-row-state.ts). */
+function podPageState(data: CapsuleDetailData): PodRowState {
+  return podState({
+    lifecycleState: data.capsule.lifecycleState,
+    sourceCount: data.sources.length,
+    searchModelChanged: data.health.embeddingCompatibility?.status === "incompatible",
+    latestRun: podPageRun(data),
+  });
+}
+
+/** When the pod answers, the line names when it was last processed ("processed today, 17:12"). */
+function processedAtSuffix(
+  data: CapsuleDetailData,
+  kind: PodRowState["kind"],
+  locale: string,
+  t: I18nTranslate,
+): string | undefined {
+  if (kind !== "ready" && kind !== "partly-read") return undefined;
+  const job = latestJob(data);
+  if (job?.status !== "succeeded" || job.finishedAt === undefined) return undefined;
+  // A stored time that is not a real instant says nothing rather than taking the page down.
+  if (Number.isNaN(new Date(job.finishedAt).getTime())) return undefined;
+  return processedAtText(job.finishedAt, Date.now(), locale, t);
+}
+
+function PodStateLine({ data }: { readonly data: CapsuleDetailData }): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const state = podPageState(data);
+  const documents = documentsLine(data, t);
+  const word = t(state.labelKey);
+  const line =
+    documents === undefined || state.kind === "empty"
+      ? word
+      : t("localKnowledge.pod.state.line", { state: word, documents });
+  const processedAt = processedAtSuffix(data, state.kind, locale, t);
+  const label = processedAt === undefined ? line : `${line} · ${processedAt}`;
+  return (
+    <PodStateLabel tone={state.tone} glyph={state.glyph} label={label} testId="pod-page-state" />
+  );
+}
+
+/**
+ * The header: mark, name with its pencil, state; one row of actions (the next step, Delete, more).
+ * While a run is under way the bar of documents sits right under it (knowledge-pods.html#create).
+ */
+function PodPageHeader({
+  data,
+  liveData,
+  actions,
+  rename,
+}: {
+  readonly data: CapsuleDetailData;
+  /** What the run's poll last read; the state line counts along with it while a run is watched. */
+  readonly liveData: CapsuleDetailData | null;
+  readonly actions: ReactNode;
+  /** The pencil beside the name; its form opens under the name. */
+  readonly rename: ReactNode;
+}): ReactNode {
+  return (
+    <header className={`lk-header ${podRowStyles.cmpPodHead}`}>
+      <span className={podRowStyles.cmpMark} aria-hidden="true">
+        <PodMark size={18} />
+      </span>
+      <div className={podRowStyles.cmpHeadText}>
+        <div className={podRowStyles.cmpTitleRow}>
+          <h1 className={`lk-title ${detailStyles.podTitle}`}>{data.capsule.displayName}</h1>
+          {rename}
+        </div>
+        <PodStateLine data={liveData ?? data} />
+      </div>
+      {actions}
+    </header>
+  );
+}
+
+/** The hint's words name the real cause: a search model outage is not an unreadable file. */
+function partlyReadWords(
+  failed: number,
+  cause: FailureCause,
+  t: I18nTranslate,
+): { readonly title: string; readonly description: string } {
+  if (cause === "search-model") {
+    return {
+      title:
+        failed === 1
+          ? t("localKnowledge.detail.partial.searchModel.title.one")
+          : t("localKnowledge.detail.partial.searchModel.title.many", { count: failed }),
+      description: t("localKnowledge.detail.partial.searchModel.description"),
+    };
+  }
+  return {
+    title:
+      failed === 1
+        ? t("localKnowledge.detail.partial.title.one")
+        : t("localKnowledge.detail.partial.title.many", { count: failed }),
+    description: t("localKnowledge.detail.partial.description"),
+  };
+}
+
+/**
+ * Some documents could not be read while the rest answers: an amber hint with one action, never a
+ * red block (red is for a run that failed as a whole).
+ */
+function PartlyReadHint({
+  data,
+  onRetry,
+  disabled,
+}: {
+  readonly data: CapsuleDetailData;
+  readonly onRetry: () => void;
+  readonly disabled: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  const failed = data.health.failedDocuments;
+  if (failed <= 0 || data.capsule.lifecycleState === "error") return null;
+  const { title, description } = partlyReadWords(
+    failed,
+    failureCause(data.indexingJobs[0]?.lastError?.code),
+    t,
+  );
+  return (
+    <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
+      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
+        <AlertGlyph size={16} />
+      </span>
+      <div className={podRowStyles.cmpMsgBody}>
+        <p className={podRowStyles.cmpMsgTitle}>{title}</p>
+        <p className={podRowStyles.cmpMsgText}>{description}</p>
+        <div className={podRowStyles.cmpMsgActions}>
+          <button
+            type="button"
+            className="lk-btn lk-btn-ghost"
+            disabled={disabled}
+            onClick={onRetry}
+          >
+            {t("localKnowledge.pod.action.retry")}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function DocumentsSection({
+  capsuleId,
+  data,
+  liveData,
+  parts,
+  reload,
+}: {
+  readonly capsuleId: KnowledgeCapsuleId;
+  readonly data: CapsuleDetailData;
+  /** What a watched run's poll last read: the rows say "Processing" with the header, not after. */
+  readonly liveData: CapsuleDetailData | null;
+  readonly parts: CapsuleActionsParts;
+  readonly reload: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const hasDocuments = data.sources.length > 0;
+  return (
+    <section
+      aria-labelledby="lkd-documents-heading"
+      className={hasDocuments ? podRowStyles.cmpDocsSection : podRowStyles.cmpPodSection}
+    >
+      <div className={hasDocuments ? podRowStyles.cmpDocsHead : "visually-hidden"}>
+        <h2 id="lkd-documents-heading" className={detailStyles.sourceSetupTitle}>
+          {t("localKnowledge.detail.documents.title")}
+        </h2>
+        {hasDocuments ? (
+          <p className={detailStyles.sourceSetupDescription}>
+            {t("localKnowledge.detail.documents.description")}
+          </p>
+        ) : null}
+      </div>
+      {/* With documents, Add documents sits beside the heading (knowledge-pods.html#pod). */}
+      <div className={hasDocuments ? podRowStyles.cmpDocsAdd : podRowStyles.cmpPodSection}>
+        {parts.documents}
+      </div>
+      {renderHtmlManualRefresh(capsuleId, data, reload)}
+      <SourcesSection
+        capsuleId={capsuleId}
+        sources={(liveData ?? data).sources}
+        // The same word as the page's state line: an interrupted or paused run is not "processing".
+        running={podPageState(liveData ?? data).kind === "processing"}
+        onActionComplete={reload}
+      />
+    </section>
+  );
+}
+
+interface TechnicalDetailsProps {
+  readonly capsuleId: KnowledgeCapsuleId;
+  readonly data: CapsuleDetailData;
+  /** What a watched run's poll last read; the summary cards follow it while a run is under way. */
+  readonly liveData: CapsuleDetailData | null;
+  readonly maintenance: ReactNode;
+  readonly reload: () => void;
+  readonly replaceData: (next: CapsuleDetailData) => void;
+  readonly resumeImpl: typeof resumeCapsuleLargeDocuments | undefined;
+  readonly updateContextualRetrievalImpl: typeof updateCapsuleContextualRetrieval | undefined;
+}
+
+function largeDocumentJobActive(data: CapsuleDetailData): boolean {
+  const status = latestJob(data)?.status;
+  return data.capsule.lifecycleState === "indexing" || status === "running" || status === "queued";
+}
+
+function countLabel(
+  count: number,
+  keys: { readonly one: LocalKnowledgeMessageKey; readonly many: LocalKnowledgeMessageKey },
+  t: I18nTranslate,
+): string {
+  return count === 1 ? t(keys.one) : t(keys.many, { count });
+}
+
+const LARGE_COUNT_KEYS = {
+  one: "localKnowledge.detail.tech.large.count.one",
+  many: "localKnowledge.detail.tech.large.count",
+} as const;
+const JOB_COUNT_KEYS = {
+  one: "localKnowledge.detail.tech.jobs.count.one",
+  many: "localKnowledge.detail.tech.jobs.count",
+} as const;
+const NOTE_COUNT_KEYS = {
+  one: "localKnowledge.detail.tech.diagnostics.count.one",
+  many: "localKnowledge.detail.tech.diagnostics.count",
+} as const;
+
+/** The search model card: which model made the vectors, and whether it still matches Settings. */
+function searchModelMeta(data: CapsuleDetailData, t: I18nTranslate): string {
+  const status = compatibilityStatus(data);
+  if (status === "compatible") return t("localKnowledge.detail.tech.model.same");
+  if (status === "unknown") return t("localKnowledge.detail.compatibility.unknown");
+  return t("localKnowledge.detail.tech.model.differs");
+}
+
+function vectorsMeta(data: CapsuleDetailData, t: I18nTranslate): string {
+  const { chunkCount, vectorCount } = data.health;
+  if (chunkCount === 0) return t("localKnowledge.detail.index.noIndexedChunks");
+  const missing = Math.max(0, chunkCount - vectorCount);
+  if (missing > 0) return missingVectorsMetaLabel(missing, t);
+  return t("localKnowledge.detail.tech.vectors.match");
+}
+
+/** When the last run ended ("processed today, 17:12"), or what is left while it runs. */
+function lastRunMeta(data: CapsuleDetailData, locale: string, t: I18nTranslate): string {
+  const job = latestJob(data);
+  if (job?.finishedAt !== undefined && !Number.isNaN(new Date(job.finishedAt).getTime())) {
+    return processedAtText(job.finishedAt, Date.now(), locale, t);
+  }
+  const total = job?.totalDocuments ?? data.health.documentCount;
+  return indexRemainingLabel(job, total, completedDocuments(job), t);
+}
+
+/** Summary cards are neutral when all is well; only a warning or a failure tints one (calm hints). */
+function calmTone(tone: ContextualTone): "neutral" | "warn" | "danger" {
+  return tone === "ok" ? "neutral" : tone;
+}
+
+/** The three answers an expert looks for first: model, index, last run (knowledge-pods.html#pod). */
+function TechSummaryCards({ data }: { readonly data: CapsuleDetailData }): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const job = latestJob(data);
+  const missing = Math.max(0, data.health.chunkCount - data.health.vectorCount);
+  return (
+    <div className="lkd-metric-grid" data-testid="pod-tech-summary">
+      <MetricCard
+        label={t("localKnowledge.detail.tech.model.label")}
+        help={t("localKnowledge.detail.help.pinnedModel")}
+        value={data.capsule.embeddingModelIdentity.modelId}
+        meta={searchModelMeta(data, t)}
+        tone={calmTone(compatibilityTone(compatibilityStatus(data)))}
+      />
+      <MetricCard
+        label={t("localKnowledge.detail.tech.vectors.label")}
+        help={t("localKnowledge.detail.help.vectors")}
+        value={`${data.health.vectorCount.toLocaleString(locale)} / ${data.health.chunkCount.toLocaleString(locale)}`}
+        meta={vectorsMeta(data, t)}
+        tone={calmTone(data.health.chunkCount > 0 ? missingVectorsTone(missing) : "neutral")}
+      />
+      <MetricCard
+        label={t("localKnowledge.detail.tech.last.label")}
+        help={t("localKnowledge.detail.help.latestJob")}
+        value={latestJobValueLabel(job, t)}
+        meta={lastRunMeta(data, locale, t)}
+        tone={calmTone(latestJobTone(job))}
+      />
+    </div>
+  );
+}
+
+/** One closed row of Technical details: its name left, what it holds right, the controls inside. */
+function TechRow({
+  id,
+  label,
+  summary,
+  children,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly summary: string;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <details className={detailStyles.cmpTechRow} data-testid={`pod-tech-${id}`}>
+      <summary className={detailStyles.cmpTechRowSummary}>
+        <span className={detailStyles.cmpDisclosureChevron} aria-hidden="true">
+          <ChevronRIcon size={12} />
+        </span>
+        <span className={detailStyles.cmpTechRowLabel}>{label}</span>
+        <span className={detailStyles.cmpTechRowValue}>{summary}</span>
+      </summary>
+      <div className={detailStyles.cmpTechRowBody}>{children}</div>
+    </details>
+  );
+}
+
+function contextSummary(data: CapsuleDetailData, t: I18nTranslate): string {
+  const settings = data.capsule.contextualRetrieval;
+  if (settings?.enabled !== true) return t("localKnowledge.detail.tech.context.off");
+  const model = settings.modelId ?? t("localKnowledge.detail.tech.context.defaultModel");
+  return t("localKnowledge.detail.tech.context.on", { model });
+}
+
+function LimitsBody(): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  return (
+    <p className="lkd-limit-note" data-testid="pod-tech-limits-body">
+      {t("localKnowledge.detail.tech.limits.body", {
+        size: formatBytes(LOCAL_KNOWLEDGE_MAX_FILE_BYTES, locale),
+        minutes: Math.round(LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS / 60_000),
+      })}
+    </p>
+  );
+}
+
+function IndexRowBody({ data }: { readonly data: CapsuleDetailData }): ReactNode {
+  return (
+    <>
+      <EmbeddingCompatibilitySection data={data} />
+      <IndexingStatusSection data={data} />
+      <OverviewSection data={data} />
+    </>
+  );
+}
+
+function LargeDocumentsTechRow(props: TechnicalDetailsProps): ReactNode {
+  const t = useTranslate();
+  const large = props.data.largeDocumentHealth;
+  // Only a pod that holds a large document shows the row; an empty "0 large documents" says nothing.
+  if (large === undefined || large.progress.length === 0) return null;
+  return (
+    <TechRow
+      id="large"
+      label={t("localKnowledge.detail.tech.row.large")}
+      summary={countLabel(large.progress.length, LARGE_COUNT_KEYS, t)}
+    >
+      <LargeDocumentSection
+        capsuleId={props.capsuleId}
+        health={large}
+        onActionComplete={props.reload}
+        jobActive={largeDocumentJobActive(props.data)}
+        {...optionalResumeImplementation(props.resumeImpl)}
+      />
+    </TechRow>
+  );
+}
+
+/** Settings and maintenance: search model and index, context, large documents, maintenance. */
+function TechSettingsRows(props: TechnicalDetailsProps): ReactNode {
+  const t = useTranslate();
+  const { data } = props;
+  return (
+    <>
+      <TechRow
+        id="index"
+        label={t("localKnowledge.detail.tech.row.index")}
+        summary={compatibilityLabel(compatibilityStatus(data), t)}
+      >
+        <IndexRowBody data={data} />
+      </TechRow>
+      <TechRow
+        id="context"
+        label={t("localKnowledge.detail.tech.row.context")}
+        summary={contextSummary(data, t)}
+      >
+        <ContextualRetrievalSection
+          data={data}
+          onSaved={props.replaceData}
+          {...(props.updateContextualRetrievalImpl !== undefined
+            ? { updateImpl: props.updateContextualRetrievalImpl }
+            : {})}
+        />
+      </TechRow>
+      <LargeDocumentsTechRow {...props} />
+      <TechRow
+        id="maintenance"
+        label={t("localKnowledge.detail.tech.row.maintenance")}
+        summary={t("localKnowledge.detail.tech.maintenance.summary")}
+      >
+        {props.maintenance}
+      </TechRow>
+    </>
+  );
+}
+
+/** What happened and what holds: history, file notes, limits, privacy. */
+function TechRecordRows({ data }: { readonly data: CapsuleDetailData }): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  return (
+    <>
+      <TechRow
+        id="jobs"
+        label={t("localKnowledge.detail.tech.row.jobs")}
+        summary={
+          data.indexingJobs.length === 0
+            ? t("localKnowledge.detail.tech.jobs.none")
+            : countLabel(data.indexingJobs.length, JOB_COUNT_KEYS, t)
+        }
+      >
+        <IndexingJobsSection jobs={data.indexingJobs} />
+      </TechRow>
+      <TechRow
+        id="diagnostics"
+        label={t("localKnowledge.detail.tech.row.diagnostics")}
+        summary={
+          data.parserDiagnostics.length === 0
+            ? t("localKnowledge.detail.tech.diagnostics.none")
+            : countLabel(data.parserDiagnostics.length, NOTE_COUNT_KEYS, t)
+        }
+      >
+        <HealthDiagnosticsSection diagnostics={data.parserDiagnostics} />
+      </TechRow>
+      <TechRow
+        id="limits"
+        label={t("localKnowledge.detail.tech.row.limits")}
+        summary={t("localKnowledge.detail.tech.limits.summary", {
+          size: formatBytes(LOCAL_KNOWLEDGE_MAX_FILE_BYTES, locale),
+        })}
+      >
+        <LimitsBody />
+      </TechRow>
+      <TechRow
+        id="privacy"
+        label={t("localKnowledge.detail.tech.row.privacy")}
+        summary={t("localKnowledge.detail.tech.privacy.summary")}
+      >
+        <PrivacySection />
+      </TechRow>
+    </>
+  );
+}
+
+/** Every expert function of the page, closed by default (knowledge-pods.html#pod): three summary
+ * cards, then one closed row per topic with the controls inside. */
+function TechnicalDetails(props: TechnicalDetailsProps): ReactNode {
+  const t = useTranslate();
+  return (
+    <details className={detailStyles.advancedDisclosure} data-testid="pod-technical-details">
+      <summary className={detailStyles.disclosureSummary}>
+        <span className={detailStyles.cmpDisclosureChevron} aria-hidden="true">
+          <ChevronRIcon size={14} />
+        </span>
+        <span>
+          <Explainable description={t("localKnowledge.detail.help.advanced")}>
+            {t("localKnowledge.detail.tech.title")}
+          </Explainable>
+        </span>
+        <span className={detailStyles.cmpDisclosureHint}>
+          {t("localKnowledge.detail.tech.hint")}
+        </span>
+      </summary>
+      <div className={detailStyles.advancedStack}>
+        <TechSummaryCards data={props.liveData ?? props.data} />
+        <div className={detailStyles.cmpTechRows}>
+          <TechSettingsRows {...props} />
+          <TechRecordRows data={props.data} />
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function CapsuleDetailLoadFailure({
+  capsuleId,
+  loadError,
+  reload,
+}: {
+  readonly capsuleId: KnowledgeCapsuleId;
+  readonly loadError: string | null;
+  readonly reload: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  // Missing capsuleId is not a transient failure — retrying with the same
+  // empty id can never succeed. Offer the way back to the overview instead
+  // (uiux-fix F033, C229).
+  if (capsuleId === "") {
+    return (
+      <div role="alert" aria-live="assertive" className="lk-alert">
+        {t("localKnowledge.detail.noSelection")}
+        <Link href="/local-knowledge" className="lk-alert-retry">
+          {t("localKnowledge.detail.backToLocalKnowledge")}
+        </Link>
+      </div>
+    );
+  }
+  const isMissingCapsule =
+    loadError?.includes("NOT_FOUND") === true ||
+    loadError?.toLowerCase().includes("not found") === true;
+  if (isMissingCapsule) {
+    return (
+      <div role="alert" aria-live="assertive" className="lk-alert">
+        {t("localKnowledge.detail.notFound")}
+        <Link href="/local-knowledge" className="lk-alert-retry">
+          {t("localKnowledge.overview.backToPods")}
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <div role="alert" aria-live="assertive" className="lk-alert">
+      {loadError ?? t("localKnowledge.detail.loadFailed")}
+      <button
+        type="button"
+        onClick={reload}
+        aria-label={t("localKnowledge.detail.retryLoad")}
+        className="lk-alert-retry"
+      >
+        {t("common.retry")}
+      </button>
+    </div>
+  );
+}
+
+function RefreshErrorAlert({
+  refreshError,
+  refresh,
+}: {
+  readonly refreshError: string | null;
+  readonly refresh: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  if (refreshError === null) return null;
+  return (
+    <div role="alert" aria-live="assertive" className="lk-alert">
+      {refreshError}
+      <button
+        type="button"
+        onClick={refresh}
+        aria-label={t("localKnowledge.detail.retryLoad")}
+        className="lk-alert-retry"
+      >
+        {t("common.retry")}
+      </button>
+    </div>
+  );
+}
+
+interface PodPageProps extends Omit<CapsuleDetailProps, "capsuleId" | "fetchDetailImpl"> {
+  readonly capsuleId: KnowledgeCapsuleId;
+  readonly state: ReturnType<typeof useCapsuleDetail> & { readonly data: CapsuleDetailData };
+  readonly onDeletedPod: (response: CapsuleActionResponse) => void;
+}
+
+/** The delete dialog names the one place the files live; several places stay "your files". */
+function deleteDetailsOf(
+  data: CapsuleDetailData,
+  t: I18nTranslate,
+): { readonly location?: string } {
+  const [only, ...others] = data.sources;
+  if (only === undefined || others.length > 0) return {};
+  return { location: scopeLocation(only.scope, t).short };
+}
+
+/** The pod page from top to bottom: header, run, hints, documents, Technical details. */
+function PodPageLayout({
+  props,
+  parts,
+  rename,
+}: {
+  readonly props: PodPageProps;
+  readonly parts: CapsuleActionsParts;
+  readonly rename: ReactNode;
+}): ReactNode {
+  const { capsuleId, state } = props;
+  const { data, reload, refresh } = state;
+  return (
+    <div className={`lkd-content ${detailStyles.detailContent}`}>
+      <PodPageHeader
+        data={data}
+        liveData={parts.liveDetail}
+        actions={parts.headerActions}
+        rename={rename}
+      />
+      {parts.run}
+      <RefreshErrorAlert refreshError={state.refreshError} refresh={refresh} />
+      <PartlyReadHint
+        data={data}
+        disabled={parts.actionDisabled}
+        onRetry={() => parts.requestAction("repair")}
+      />
+      {data.health.indexingRecovery !== undefined ? (
+        <IndexingRecoverySection
+          capsuleId={capsuleId}
+          recovery={data.health.indexingRecovery}
+          onActionComplete={reload}
+          {...optionalResumeImplementation(props.resumeImpl)}
+        />
+      ) : null}
+      <DocumentsSection {...{ capsuleId, data, parts, reload }} liveData={parts.liveDetail} />
+      <TechnicalDetails
+        capsuleId={capsuleId}
+        data={data}
+        liveData={parts.liveDetail}
+        maintenance={parts.maintenance}
+        reload={reload}
+        replaceData={state.replaceData}
+        resumeImpl={props.resumeImpl}
+        updateContextualRetrievalImpl={props.updateContextualRetrievalImpl}
+      />
+      {parts.dialogs}
+    </div>
+  );
+}
+
+function PodPage(props: PodPageProps): ReactNode {
+  const { capsuleId, state } = props;
+  const { data, reload, refresh } = state;
+  const t = useTranslate();
+  const rename = (
+    <CapsuleRename
+      capsuleId={capsuleId}
+      displayName={data.capsule.displayName}
+      {...(data.capsule.description !== undefined ? { description: data.capsule.description } : {})}
+      onRenamed={reload}
+    />
+  );
+  const layout = (parts: CapsuleActionsParts): ReactNode => (
+    <PodPageLayout props={props} parts={parts} rename={rename} />
+  );
+  return (
+    <CapsuleActions
+      key={capsuleId}
+      capsuleId={capsuleId}
+      capsuleDisplayName={data.capsule.displayName}
+      sourceCount={data.sources.length}
+      lifecycleState={data.capsule.lifecycleState}
+      podStateKind={podPageState(data).kind}
+      vectorCompatible={data.health.vectorCompatible}
+      contextualRebuildRequired={data.health.contextualRetrieval?.rebuildRequired ?? false}
+      searchModelAvailable={!searchModelMissing(data)}
+      interrupted={data.health.indexingRecovery?.state === "resumable"}
+      onActionComplete={refresh}
+      onDeleted={props.onDeletedPod}
+      deleteDetails={deleteDetailsOf(data, t)}
+      layout={layout}
+      {...(props.onOpenModelSettings !== undefined
+        ? { onOpenModelSettings: props.onOpenModelSettings }
+        : {})}
+      {...(data.indexingJobs[0]?.id !== undefined ? { latestJobId: data.indexingJobs[0].id } : {})}
+      {...props.actionImpls}
+    />
+  );
+}
+
+export function CapsuleDetail(props: CapsuleDetailProps = {}): ReactNode {
   const t = useTranslate();
   const searchParams = useSearchParams();
   const router = useRouter();
   const capsuleId =
-    providedCapsuleId ?? ((searchParams.get("capsuleId") ?? "") as KnowledgeCapsuleId);
-
-  const { data, loadStatus, loadError, refreshError, reload, refresh, replaceData } =
-    useCapsuleDetail(capsuleId, fetchDetailImpl);
-  const resumeImplementation = optionalResumeImplementation(resumeImpl);
+    props.capsuleId ?? ((searchParams.get("capsuleId") ?? "") as KnowledgeCapsuleId);
+  const state = useCapsuleDetail(capsuleId, props.fetchDetailImpl);
 
   function handleDeleted(response: CapsuleActionResponse): void {
-    if (onDeleted !== undefined) {
-      onDeleted(response);
+    if (props.onDeleted !== undefined) {
+      props.onDeleted(response);
       return;
     }
     router.push("/local-knowledge");
   }
 
-  if (loadStatus === "loading") {
+  if (state.loadStatus === "loading") {
     return (
       <p role="status" aria-live="polite" className="lk-loading">
         {t("localKnowledge.detail.loading")}
       </p>
     );
   }
-
-  if (loadStatus === "error" || data === null) {
-    // Missing capsuleId is not a transient failure — retrying with the same
-    // empty id can never succeed. Offer the way back to the overview instead
-    // (uiux-fix F033, C229).
-    if (capsuleId === "") {
-      return (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {t("localKnowledge.detail.noSelection")}
-          <Link href="/local-knowledge" className="lk-alert-retry">
-            {t("localKnowledge.detail.backToLocalKnowledge")}
-          </Link>
-        </div>
-      );
-    }
-    const isMissingCapsule =
-      loadError?.includes("NOT_FOUND") === true ||
-      loadError?.toLowerCase().includes("not found") === true;
-    if (isMissingCapsule) {
-      return (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {t("localKnowledge.detail.notFound")}
-          <Link href="/local-knowledge" className="lk-alert-retry">
-            {t("localKnowledge.overview.backToPods")}
-          </Link>
-        </div>
-      );
-    }
+  const { data } = state;
+  if (state.loadStatus === "error" || data === null) {
     return (
-      <div role="alert" aria-live="assertive" className="lk-alert">
-        {loadError ?? t("localKnowledge.detail.loadFailed")}
-        <button
-          type="button"
-          onClick={reload}
-          aria-label={t("localKnowledge.detail.retryLoad")}
-          className="lk-alert-retry"
-        >
-          {t("common.retry")}
-        </button>
-      </div>
+      <CapsuleDetailLoadFailure
+        capsuleId={capsuleId}
+        loadError={state.loadError}
+        reload={state.reload}
+      />
     );
   }
-
   return (
-    <div className={`lkd-content ${detailStyles.detailContent}`}>
-      <header className={`lk-header ${detailStyles.podHeader}`}>
-        <h1 className={`lk-title ${detailStyles.podTitle}`}>{data.capsule.displayName}</h1>
-        <CapsuleRename
-          capsuleId={capsuleId}
-          displayName={data.capsule.displayName}
-          {...(data.capsule.description !== undefined
-            ? { description: data.capsule.description }
-            : {})}
-          onRenamed={reload}
-        />
-      </header>
-
-      {/* Own block below the header: the multi-line connect form, Index-now row
-          and action buttons no longer compete with the H1 inside the
-          .lk-header flex row (uiux-fix F033, C104). */}
-      {refreshError === null ? null : (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {refreshError}
-          <button
-            type="button"
-            onClick={refresh}
-            aria-label={t("localKnowledge.detail.retryLoad")}
-            className="lk-alert-retry"
-          >
-            {t("common.retry")}
-          </button>
-        </div>
-      )}
-      <CapsuleActions
-        key={capsuleId}
-        capsuleId={capsuleId}
-        capsuleDisplayName={data.capsule.displayName}
-        sourceCount={data.sources.length}
-        lifecycleState={data.capsule.lifecycleState}
-        vectorCompatible={data.health.vectorCompatible}
-        contextualRebuildRequired={data.health.contextualRetrieval?.rebuildRequired ?? false}
-        onActionComplete={refresh}
-        onDeleted={handleDeleted}
-        {...(data.indexingJobs[0]?.id !== undefined
-          ? { latestJobId: data.indexingJobs[0].id }
-          : {})}
-      />
-
-      {renderHtmlManualRefresh(capsuleId, data, reload)}
-
-      <IndexingStatusSection data={data} />
-      {data.health.indexingRecovery !== undefined ? (
-        <IndexingRecoverySection
-          capsuleId={capsuleId}
-          recovery={data.health.indexingRecovery}
-          onActionComplete={reload}
-          {...resumeImplementation}
-        />
-      ) : null}
-      <details className={detailStyles.advancedDisclosure}>
-        <summary className={detailStyles.disclosureSummary}>
-          <span>
-            <Explainable description={t("localKnowledge.detail.help.advanced")}>
-              {t("localKnowledge.detail.advanced.summary")}
-            </Explainable>
-          </span>
-          <span>{t("localKnowledge.detail.advanced.hint")}</span>
-          <span className={detailStyles.disclosureIcon} aria-hidden="true" />
-        </summary>
-        <div className={detailStyles.advancedStack}>
-          <EmbeddingCompatibilitySection data={data} />
-          <ContextualRetrievalSection
-            data={data}
-            onSaved={replaceData}
-            {...(updateContextualRetrievalImpl !== undefined
-              ? { updateImpl: updateContextualRetrievalImpl }
-              : {})}
-          />
-          {data.largeDocumentHealth !== undefined ? (
-            <LargeDocumentSection
-              capsuleId={capsuleId}
-              health={data.largeDocumentHealth}
-              onActionComplete={reload}
-              jobActive={
-                data.capsule.lifecycleState === "indexing" ||
-                latestJob(data)?.status === "running" ||
-                latestJob(data)?.status === "queued"
-              }
-              {...resumeImplementation}
-            />
-          ) : null}
-          <SourcesSection capsuleId={capsuleId} sources={data.sources} onActionComplete={reload} />
-          <OverviewSection data={data} />
-          <PrivacySection />
-          <HealthDiagnosticsSection diagnostics={data.parserDiagnostics} />
-          <IndexingJobsSection jobs={data.indexingJobs} />
-        </div>
-      </details>
-    </div>
+    <PodPage
+      {...props}
+      capsuleId={capsuleId}
+      state={{ ...state, data }}
+      onDeletedPod={handleDeleted}
+    />
   );
 }

@@ -261,6 +261,7 @@ function activityDiagnostics(mode: ActivityDiagnostics["mode"]): ActivityDiagnos
     queryVariantCount: 1,
     lexicalOrFallbackUsed: false,
     lexicalPartialCoverageCount: 0,
+    denseLeaderLiftCount: 0,
     denseIndex: "available",
     lexicalIndex: "available",
     vectorIndex: { provider: "brute-force", status: "available" },
@@ -4523,6 +4524,8 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         // The coverage-weighted keyword ranking behind the answer, as counts (#4798).
         lexicalCandidateCount: expect.any(Number) as number,
         lexicalPartialCoverageCount: expect.any(Number) as number,
+        // How many dense-lane leaders fusion lifted to their floor (#4882), as a count.
+        denseLeaderLiftCount: expect.any(Number) as number,
       });
       expect(reconciled?.correlationId).toBe("corr-follow-up-search");
       expect(sink.lines().join("\n")).not.toContain("termination period");
