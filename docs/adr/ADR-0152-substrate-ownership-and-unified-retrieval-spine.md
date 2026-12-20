@@ -354,8 +354,12 @@ Keiko accepted at startup or at the last update. It checks both the configured a
 connections, including environment overrides, model order, other roles and operator settings.
 If the accepted file changed or disappeared, restart Keiko to load the new state. A gateway
 configured only in memory can still save its first file. A choice changes only its own role.
-Temporary reranker overrides stay out of the file. Roles verifies and publishes the same prepared
-active configuration.
+Roles verifies and publishes the same prepared active configuration. When a person switches back
+to Automatic, the same catalog must select the previewed model after a restart. Saving a discovered
+search model preserves the preference order of equally ranked models that precede it. A model
+that depends on a temporary connection needs a saved connection before Keiko can save it as a
+search model or reranker. The person can edit the connection or choose another model. Temporary
+overrides stay out of the file.
 
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
