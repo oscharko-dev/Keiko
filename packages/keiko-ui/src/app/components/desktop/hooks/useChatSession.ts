@@ -4,6 +4,8 @@ import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-change
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
+  loadChatModule,
+  raceUiAbort,
   watchBufferedModelStatusLazily,
   watchBufferedRequest,
 } from "@/lib/chat-buffered-model-status-lazy";
@@ -95,10 +97,7 @@ import {
   reportModelCatalogStage,
   reportFilesScopeDecision,
 } from "@/lib/client-diagnostics";
-import type {
-  ClientModelCatalogEvidence,
-  ClientModuleLoadFailure,
-} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type { ClientModelCatalogEvidence } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { sha256Hex } from "./canonical-voice-hasher-runtime";
 import { bffRequestErrorKind } from "@/lib/http";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -263,6 +262,14 @@ function validatePendingAttachment(
   return { ok: true, kind };
 }
 
+function loadAttachmentUpload(): Promise<typeof import("./chat-attachment-upload") | undefined> {
+  return loadChatModule(
+    "chat-attachment-upload",
+    "Chat attachment tools unavailable.",
+    import("./chat-attachment-upload"),
+  );
+}
+
 /**
  * Stages an image for its chat without putting the upload code into the first-load shell: it loads
  * with the first attachment (Issue #1207 initial-page budget). A module that cannot load refuses the
@@ -274,18 +281,17 @@ async function preparePendingAttachment(
   activeChat: Chat | undefined,
 ): Promise<PendingAttachmentPreparation> {
   if (kind === "document") return { ok: true };
-  try {
-    const upload = await import("./chat-attachment-upload");
-    return await upload.preparePendingImage(file, activeChat);
-  } catch {
-    return { ok: false, reason: "delivery-refused" };
-  }
+  const upload = await loadAttachmentUpload();
+  return upload === undefined
+    ? { ok: false, reason: "delivery-refused" }
+    : upload.preparePendingImage(file, activeChat);
 }
 
 /** Deletes a staged image on the server; its code loads with the first deletion (see above). */
 async function deletePendingImage(attachment: PendingAttachment): Promise<void> {
   if (attachment.kind !== "image" || attachment.attachmentRef === undefined) return;
-  const upload = await import("./chat-attachment-upload");
+  const upload = await loadAttachmentUpload();
+  if (upload === undefined) throw new Error(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
   await upload.deletePendingImage(attachment);
 }
 
@@ -334,37 +340,6 @@ function desktopChatInputSizeCheck(content: string): {
   const withinLimits =
     content.length <= MAX_DESKTOP_CHAT_INPUT_CHARS && byteLength <= MAX_DESKTOP_CHAT_INPUT_BYTES;
   return { withinLimits, byteLength };
-}
-
-function raceUiAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const finish = (action: () => void): void => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", abort);
-      action();
-    };
-    const abort = (): void => {
-      finish(() => {
-        reject(new DOMException("Reconciliation cancelled.", "AbortError"));
-      });
-    };
-    void work.then(
-      (value) => {
-        finish(() => {
-          resolve(value);
-        });
-      },
-      (error: unknown) => {
-        finish(() => {
-          reject(error);
-        });
-      },
-    );
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
-  });
 }
 
 // Issue #152 — conversation request lifecycle states (memory keiko-issue66).
@@ -1330,7 +1305,21 @@ function reportVoiceAttachmentsOmitted(correlationId = newClientCorrelationId())
   return correlationId;
 }
 
-function undispatchedStreamFailure(correlationId: string): FailedSendOutcome {
+// Stop may have run after the observer was installed and before the awaiting sender resumed.
+function canDispatchBuffered(
+  signal: AbortSignal,
+  observer: (() => void) | undefined,
+): observer is () => void {
+  return observer !== undefined && !signal.aborted;
+}
+
+// An earlier attempt with this identity may already have an answer. Its receipt says
+// nothing about the files staged for a retry that never reached the server.
+function localAttempt(terminal: SendAttemptOutcome): SendAttemptExecution {
+  return { terminal, disclosures: [], consumedAttachmentIds: [] };
+}
+
+function undispatchedFailure(correlationId = newClientCorrelationId()): FailedSendOutcome {
   return { status: "failed", beforeDispatch: true, correlationId };
 }
 
@@ -1704,35 +1693,6 @@ function selectCanonicalVoiceDeliveryRuntime(
 }
 
 type ChatTurnRecovery = typeof import("./chat-turn-recovery");
-
-// Only the local UI chunk gets a deadline. Neither the BFF read nor a running turn is
-// bounded by this wait. A stale page may fail each import, including a later retry.
-const lastModuleFailure = new Map<ClientModuleLoadFailure, string>();
-async function loadChatModule<T>(
-  moduleLoadFailure: ClientModuleLoadFailure,
-  message: string,
-  chunk: Promise<T>,
-  correlationId = newClientCorrelationId(),
-): Promise<T | undefined> {
-  try {
-    const loaded = await raceUiAbort(chunk, AbortSignal.timeout(5000));
-    lastModuleFailure.delete(moduleLoadFailure);
-    return loaded;
-  } catch (error) {
-    // At most one entry per closed module. Warming and settling one send can see the same failure.
-    if (lastModuleFailure.get(moduleLoadFailure) !== correlationId) {
-      lastModuleFailure.set(moduleLoadFailure, correlationId);
-      reportClientDiagnostic(message, {
-        kind: "other",
-        moduleLoadFailure,
-        correlationId,
-        errorKind: "unavailable",
-        errorEvidence: clientErrorEvidence(error),
-      });
-    }
-    return undefined;
-  }
-}
 
 function loadChatTurnRecovery(correlationId?: string): Promise<ChatTurnRecovery | undefined> {
   return loadChatModule(
@@ -3337,7 +3297,8 @@ function terminalFailureRefusal(
     return nonRetryableFailure(canonicalTarget || persistence === "persisted");
   }
   if (!canonicalTarget) return undefined;
-  if (terminal.chatClosed === true) return { status: "failed", suspend: true };
+  if (terminal.chatClosed === true || terminal.beforeDispatch === true)
+    return { status: "failed", suspend: true };
   return terminal.permanentFailure === true
     ? nonRetryableFailure(persistence === "persisted")
     : undefined;
@@ -4177,44 +4138,38 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     clearPendingAttachments();
   }, [clearPendingAttachments]);
 
-  // Issue #148 — extract bounded text from the staged DOCUMENT attachments for the send body.
-  // Images are excluded here (they stay on the metadata-only attachments path). A document with
-  // no retained File (synthetic fixture) is skipped. Read failures surface a fixed, path-safe
-  // alert and never abort the send. Returns the wire entries to attach plus a disclosure list.
-  // #2843 — the staged set is an argument, not closed-over state: a canonical Voice turn passes the
-  // snapshot captured at handoff, so a turn is never built from a composer the user has since changed.
-  //
-  // 0.3.0 release audit — the metadata-only path is exactly why an image cannot reach the model,
-  // so every staged image is disclosed by name through the same pre-send alert channel the
-  // document skips already use. The notice is emitted whether or not any document is attached,
-  // and it is derived from the SAME staged snapshot as the extraction, so a spoken turn discloses
-  // what that turn actually carries rather than what the composer happens to hold now.
+  // Extract only files from this turn's attachment snapshot. Read failures get the reader's
+  // path-safe notice. A missing reader prevents dispatch so the same files can be retried.
   const buildDocumentContext = useCallback(
     async (
       staged: readonly PendingAttachment[],
-      signal?: AbortSignal,
-    ): Promise<{
-      readonly entries: readonly ConversationDocumentContextWire[];
-      readonly disclosures: readonly SentDocumentDisclosure[];
-    }> => {
-      const documents: PendingDocument[] = staged
-        .filter((a) => a.kind === "document" && a.file !== undefined)
-        .map((a) => ({
-          id: a.id,
-          name: a.name,
-          mimeType: a.mimeType,
-          sizeBytes: a.sizeBytes,
-          file: a.file as File,
-        }));
-      const extracted =
-        documents.length === 0
-          ? { entries: [] as readonly ConversationDocumentContextWire[], failures: [] }
-          : await import("./documentContext").then(({ extractDocumentContext }) =>
-              extractDocumentContext(documents, t, signal),
-            );
+      signal: AbortSignal,
+      correlationId?: string,
+    ): Promise<
+      | undefined
+      | {
+          readonly entries: readonly ConversationDocumentContextWire[];
+          readonly disclosures: readonly SentDocumentDisclosure[];
+        }
+    > => {
+      const documents = staged.filter(
+        (attachment): attachment is PendingAttachment & PendingDocument =>
+          attachment.kind === "document" && attachment.file !== undefined,
+      );
+      if (documents.length === 0) return { entries: [], disclosures: [] };
+      const reader = await loadChatModule(
+        "chat-document-context",
+        "Chat document reader unavailable.",
+        import("./documentContext"),
+        correlationId,
+        signal,
+      );
+      if (reader === undefined || signal.aborted) return undefined;
+      // The deadline belongs to loading the code. Files and the attachment reader can take longer.
+      const extracted = await reader.extractDocumentContext(documents, t, signal);
       const notices = extracted.failures;
       // A cancelled send reads no further file and reports no notice for the one it stopped.
-      if (notices.length > 0 && signal?.aborted !== true) setError(notices.join(" "));
+      if (notices.length > 0 && !signal.aborted) setError(notices.join(" "));
       const disclosures = extracted.entries.map((e) => ({
         id: e.id,
         displayName: e.displayName,
@@ -5208,6 +5163,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           "Chat tool events could not be loaded.",
           import("@/lib/chat-tool-events"),
           context.correlationId,
+          signal,
         )
           .then((tools) => {
             if (isSupersededOrAborted(chat.id, signal)) {
@@ -5218,7 +5174,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             if (tools === undefined) {
               removeTempMessage(tempAssistantId);
               setError(errorMessage(undefined));
-              resolve(undispatchedStreamFailure(context.correlationId));
+              resolve(undispatchedFailure(context.correlationId));
               return;
             }
             const handlers = buildStreamHandlers(
@@ -5257,19 +5213,21 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [buildStreamHandlers, removeTempMessage, uiLanguage],
   );
 
-  // Issue #152 Layer 3 — non-streaming fallback path (canStream=false or
-  // StreamingUnavailableError pre-stream). Kept separate so sendUngrounded
-  // stays within the 50-line function limit.
+  // A missing prerequisite and a deliberate Stop both precede dispatch. Only the former is a failure.
+  const failedPreparation = useCallback(
+    (signal: AbortSignal, correlationId?: string, stop?: () => void): SendAttemptOutcome => {
+      stop?.();
+      if (signal.aborted) return cancelledBeforeDispatch(correlationId);
+      if (latestSendSignalRef.current === signal) setError(t("chat.error.group.retry.message"));
+      return undispatchedFailure(correlationId);
+    },
+    [t],
+  );
+
   const watchBufferedConsent = useCallback(
-    (
-      request: Pick<SendAttemptRequest, "chat" | "clientTurnId" | "signal" | "optimisticId">,
-    ): (() => void) => {
+    (request: GroundedSendRequest | UngroundedSendRequest): Promise<(() => void) | undefined> => {
       const clientTurnId = request.clientTurnId;
-      const stopModelStatusWatch = watchBufferedModelStatusLazily(request.signal, (retrying) => {
-        if (!isSupersededOrAborted(request.chat.id, request.signal))
-          setModelServiceRetrying(retrying);
-      });
-      const stopConsentWatch = watchBufferedRequest(
+      return watchBufferedRequest(
         request.signal,
         import("@/lib/chat-tool-consent"),
         ({ watchChatToolConsent }) =>
@@ -5297,25 +5255,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               );
             },
           ),
-        "Chat tool consent observation failed.",
+        (retrying) => {
+          if (!isSupersededOrAborted(request.chat.id, request.signal))
+            setModelServiceRetrying(retrying);
+        },
+        request.correlationId,
       );
-      return (): void => {
-        stopModelStatusWatch();
-        stopConsentWatch();
-      };
     },
     [updateOwnedSendStatus],
   );
   const sendUngroundedBuffered = useCallback(
     async (request: UngroundedSendRequest): Promise<SendAttemptOutcome> => {
       const { chat, optimisticId, signal } = request;
+      const stopConsentWatch = await watchBufferedConsent(request);
+      if (!canDispatchBuffered(signal, stopConsentWatch))
+        return failedPreparation(signal, request.correlationId, stopConsentWatch);
       sendCanonicalIdentityRef.current = leasedTurnIdentity(
         chat.id,
         request.clientTurnId,
         request.retainPendingApproval,
       );
       const beforeTurn = acknowledgedChatRef.current;
-      const stopConsentWatch = watchBufferedConsent(request);
       try {
         updateOwnedSendStatus(signal, "contacting");
         // Issue #148 — byte-bounded document context on the request body.
@@ -5353,7 +5313,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stopConsentWatch();
       }
     },
-    [uiLanguage, updateOwnedSendStatus, watchBufferedConsent],
+    [uiLanguage, updateOwnedSendStatus, watchBufferedConsent, failedPreparation],
   );
 
   const sendUngrounded = useCallback(
@@ -5387,28 +5347,31 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // The route persists both messages and returns the redacted citation projection; the hook
   // refetches the message log on success so the bubbles reflect the canonical store state.
   const sendGrounded = useCallback(
-    async ({
-      chat,
-      content,
-      optimisticId,
-      modelId,
-      signal,
-      memory,
-      clientTurnId,
-      correlationId,
-      expectedSkillSelectionRevision,
-      retainPendingApproval,
-      githubReviewPublication,
-    }: GroundedSendRequest): Promise<SendAttemptOutcome> => {
+    async (request: GroundedSendRequest): Promise<SendAttemptOutcome> => {
+      const {
+        chat,
+        content,
+        optimisticId,
+        modelId,
+        signal,
+        memory,
+        clientTurnId,
+        correlationId,
+        expectedSkillSelectionRevision,
+        retainPendingApproval,
+        githubReviewPublication,
+      } = request;
       // Copilot PR #258 finding: clear the previous answer at the START of a new send so a
       // stale citation block doesn't briefly flash next to the new question.
       setLatestGrounded(undefined);
+      const stopConsentWatch = await watchBufferedConsent(request);
+      if (!canDispatchBuffered(signal, stopConsentWatch))
+        return failedPreparation(signal, correlationId, stopConsentWatch);
       sendCanonicalIdentityRef.current = leasedTurnIdentity(
         chat.id,
         clientTurnId,
         retainPendingApproval,
       );
-      const stopConsentWatch = watchBufferedConsent({ chat, clientTurnId, signal, optimisticId });
       try {
         updateOwnedSendStatus(signal, "contacting");
         const result = await askGrounded(
@@ -5488,7 +5451,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stopConsentWatch();
       }
     },
-    [canonicalVoiceProjectionRef, uiLanguage, updateOwnedSendStatus, watchBufferedConsent],
+    [
+      canonicalVoiceProjectionRef,
+      uiLanguage,
+      updateOwnedSendStatus,
+      watchBufferedConsent,
+      failedPreparation,
+    ],
   );
 
   const executeSendAttempt = useCallback(
@@ -5502,14 +5471,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const omitAttachments = grounded || voiceAttachmentsOmitted;
       const documentBundle = omitAttachments
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
-        : await buildDocumentContext(staged, signal);
-      if (signal.aborted) {
-        return {
-          terminal: cancelledBeforeDispatch(request.correlationId),
-          disclosures: [],
-          consumedAttachmentIds: [],
-        };
-      }
+        : await buildDocumentContext(staged, signal, request.correlationId);
+      if (signal.aborted || documentBundle === undefined)
+        return localAttempt(failedPreparation(signal, request.correlationId));
       const attachments: readonly ConversationAttachmentDescriptorWire[] = omitAttachments
         ? []
         : buildAttachmentDescriptors(staged);
@@ -5544,6 +5508,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         request.forceBuffered || staged.some((attachment) => attachment.kind === "image")
           ? await sendUngroundedBuffered(ungroundedRequest)
           : await sendUngrounded(ungroundedRequest);
+      if (terminal.status !== "completed" && terminal.beforeDispatch === true)
+        return localAttempt(terminal);
       return {
         terminal,
         disclosures: documentBundle.disclosures,
@@ -5554,6 +5520,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [
       buildAttachmentDescriptors,
       buildDocumentContext,
+      failedPreparation,
       buildMemoryRequest,
       sendGrounded,
       sendUngrounded,

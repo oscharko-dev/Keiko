@@ -7,15 +7,22 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { Chat, ChatMessage, ModelCapability, ProjectWithAvailability } from "@/lib/types";
 import {
+  askGrounded,
+  sendDesktopChat,
+  deleteConversationAttachment,
+  uploadConversationAttachment,
   cancelDesktopChatTurn,
   createDesktopChat,
   fetchChats,
   fetchChatMessages,
   sendDesktopChatStream,
 } from "@/lib/api";
+import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "@/lib/chat-session-error";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { prepareCanonicalVoiceHasher } from "./canonical-voice-hasher";
 import {
+  type SendMessageOutcome,
+  clearCanonicalVoicePageOutboxForTests,
   clearChatSessionBootstrapCacheForTests,
   canonicalTurnReferenceForClient,
   useChatSession,
@@ -39,6 +46,7 @@ const project: ProjectWithAvailability = {
 const chat: Chat = {
   id: "synthetic-chat",
   projectPath: project.path,
+  groundingScopeIdentity: "gsi-v1:" + "a".repeat(64),
   title: "Synthetic chat",
   selectedModel: "synthetic-model",
   branchLabel: undefined,
@@ -57,7 +65,7 @@ const model: ModelCapability = {
   toolCalling: false,
   structuredOutput: false,
   streaming: true,
-  supportsImageInput: false,
+  supportsImageInput: true,
   supportsDocumentInput: false,
   workflowEligible: false,
   costClass: "medium",
@@ -77,6 +85,11 @@ vi.mock("@/lib/api", async (original) => ({
   createDesktopChat: vi.fn(),
   cancelDesktopChatTurn: vi.fn(),
   sendDesktopChat: vi.fn(),
+  askGrounded: vi.fn(),
+  uploadConversationAttachment: vi
+    .fn()
+    .mockResolvedValue({ attachmentRef: "chat-attachment:" + "a".repeat(64), expiresAt: 60000 }),
+  deleteConversationAttachment: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/client-diagnostics", async (original) => ({
   ...(await original<typeof import("@/lib/client-diagnostics")>()),
@@ -112,7 +125,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearChatSessionBootstrapCacheForTests();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearCanonicalVoicePageOutboxForTests();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.doUnmock("./documentContext");
+  vi.doUnmock("./chat-attachment-upload");
+  vi.doUnmock("@/lib/chat-tool-consent");
+  vi.doUnmock("@/lib/chat-buffered-model-status");
+});
 
 it("returns a provably unsent draft to the composer when the recovery chunk cannot load", async () => {
   const hook = renderHook(() => useChatSession({ autoCreate: false }));
@@ -229,29 +251,7 @@ it("settles an uncertain question on reconnect without waiting for the missing m
 });
 
 it("releases Stop and reports an unavailable settled-turn read without reviving the approval", async () => {
-  const approval = {
-    kind: "jira-chat-write" as const,
-    chatId: chat.id,
-    approvalId: "approval-1",
-    state: "pending" as const,
-    podId: "11111111-1111-4111-8111-111111111111",
-    bindingGeneration: 1,
-    authenticationGeneration: 1,
-    invocationId: "invocation-1",
-    operation: "jira.create" as const,
-    actionDigest: "a".repeat(64),
-    requestedAt: 1,
-    expiresAt: 4102444800000,
-  };
-  const pending: ChatMessage = {
-    ...row("question"),
-    canonicalTurnRef: "a".repeat(64),
-    turnState: "pending",
-    toolTranscript: {
-      schemaVersion: 1,
-      exchanges: [{ call: { id: "create-1", name: "jira_create", arguments: {} }, approval }],
-    },
-  };
+  const pending = pendingApproval("a".repeat(64));
   vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [pending] });
   vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
   const { result } = renderHook(() => useChatSession({ autoCreate: false }));
@@ -387,4 +387,335 @@ it("keeps the safe error fallback if the formatter throws after loading", async 
   } finally {
     vi.doUnmock("../format-error");
   }
+});
+
+function pendingApproval(canonicalTurnRef: string): ChatMessage {
+  const approval = {
+    kind: "jira-chat-write" as const,
+    chatId: chat.id,
+    approvalId: "approval-1",
+    state: "pending" as const,
+    podId: "11111111-1111-4111-8111-111111111111",
+    bindingGeneration: 1,
+    authenticationGeneration: 1,
+    invocationId: "invocation-1",
+    operation: "jira.create" as const,
+    actionDigest: "a".repeat(64),
+    requestedAt: 1,
+    expiresAt: 4102444800000,
+  };
+  return {
+    ...row("question"),
+    canonicalTurnRef,
+    turnState: "pending",
+    toolTranscript: {
+      schemaVersion: 1,
+      exchanges: [{ call: { id: "create-1", name: "jira_create", arguments: {} }, approval }],
+    },
+  };
+}
+
+function hold<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}
+
+function unavailableChunk(): never {
+  throw new TypeError("SYNTHETIC_404");
+}
+
+function expectChunkFailure(moduleLoadFailure: string, correlationId?: string): void {
+  expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
+    kind: "other",
+    moduleLoadFailure,
+    correlationId: correlationId ?? expect.any(String),
+    errorKind: "unavailable",
+    errorEvidence: expect.objectContaining({ errorClass: "Error" }),
+  });
+  expect(JSON.stringify(vi.mocked(reportClientDiagnostic).mock.calls)).not.toMatch(
+    /SYNTHETIC_404|entry\.txt|synthetic-image|Review my file|Read my file/u,
+  );
+}
+
+function expectNoSend(): void {
+  expect(sendDesktopChatStream).not.toHaveBeenCalled();
+  expect(sendDesktopChat).not.toHaveBeenCalled();
+  expect(askGrounded).not.toHaveBeenCalled();
+}
+
+async function prepareDocument(): Promise<
+  ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>
+> {
+  const hook = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(hook.result.current.loading).toBe(false));
+  await act(async () => {
+    expect(
+      await hook.result.current.addPendingAttachment(
+        new File(["one"], "entry.txt", { type: "text/plain" }),
+      ),
+    ).toEqual({ ok: true });
+    hook.result.current.setDraft("Review my file");
+  });
+  return hook;
+}
+
+it("returns the exact draft and document to the composer if the document reader cannot load", async () => {
+  const { result } = await prepareDocument();
+  const staged = result.current.pendingAttachments;
+  vi.doMock("./documentContext", unavailableChunk);
+  await act(async () => {
+    await result.current.sendMessage({ correlationId: "synthetic-document" });
+  });
+  expect(result.current.sendStatus).toBe("failed");
+  expect(result.current.error).toBeDefined();
+  expect(result.current.draft).toBe("Review my file");
+  expect(result.current.pendingAttachments).toEqual(staged);
+  expect(result.current.lastSentDocuments).toEqual([]);
+  expect(result.current.messages).toEqual([]);
+  expectNoSend();
+  expectChunkFailure("chat-document-context", "synthetic-document");
+});
+
+it("keeps a spoken final with its exact document queued for retry when the reader cannot load", async () => {
+  const { result } = await prepareDocument();
+  const staged = result.current.pendingAttachments;
+  vi.doMock("./documentContext", unavailableChunk);
+  let delivery: Promise<SendMessageOutcome> | undefined;
+  act(() => {
+    delivery = result.current.enqueueCanonicalVoiceTurn?.({
+      text: "Read my file",
+      clientTurnId: "synthetic-voice",
+      correlationId: "voice-doc",
+      target: { chat, modelId: model.id },
+    });
+  });
+  await waitFor(() => expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(true));
+  expect(result.current.pendingAttachments).toEqual(staged);
+  expect(result.current.draft).toBe("Review my file");
+  expect(result.current.lastSentDocuments).toEqual([]);
+  expectNoSend();
+  expectChunkFailure("chat-document-context", "voice-doc");
+  vi.doUnmock("./documentContext");
+  vi.mocked(sendDesktopChat).mockResolvedValueOnce({
+    chat,
+    messages: [row("question"), row("answer", "assistant")],
+  });
+  await act(async () => {
+    result.current.retryPendingCanonicalVoiceTurn?.();
+    await delivery;
+  });
+  expect(sendDesktopChat).toHaveBeenCalledOnce();
+  expect(vi.mocked(sendDesktopChat).mock.calls[0]?.[0]).toMatchObject({
+    clientTurnId: "synthetic-voice",
+    content: "Read my file",
+    documentContext: [{ displayName: "entry.txt", text: "one" }],
+  });
+  expect(result.current.pendingAttachments).toHaveLength(0);
+});
+
+it.each(["upload", "delete"] as const)(
+  "reports a missing image module during %s without claiming success",
+  async (action) => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:synthetic-image");
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const file = new File(["image"], "synthetic-image.png", { type: "image/png" });
+    if (action === "delete")
+      await act(async () => {
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+      });
+    vi.doMock("./chat-attachment-upload", unavailableChunk);
+    if (action === "upload") {
+      await act(async () => {
+        expect(await result.current.addPendingAttachment(file)).toEqual({
+          ok: false,
+          reason: "delivery-refused",
+        });
+      });
+      expect(uploadConversationAttachment).not.toHaveBeenCalled();
+    } else {
+      act(() => result.current.clearPendingAttachments());
+      await waitFor(() => expect(result.current.error).toBe(ATTACHMENT_CLEANUP_DEFERRED_ERROR));
+      expect(deleteConversationAttachment).not.toHaveBeenCalled();
+    }
+    expect(result.current.pendingAttachments).toHaveLength(0);
+    expectChunkFailure("chat-attachment-upload");
+  },
+);
+
+it.each(["buffered", "grounded"] as const)(
+  "keeps %s work local if approval observation is unavailable",
+  async (route) => {
+    if (route === "grounded") {
+      vi.mocked(fetchChats).mockResolvedValueOnce({
+        chats: [
+          {
+            ...chat,
+            connectedScopes: [{ kind: "files", relativePaths: ["README.md"], connectedAtMs: 1 }],
+          },
+        ],
+      });
+    }
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.doMock("@/lib/chat-tool-consent", unavailableChunk);
+    act(() => result.current.setDraft("Review my file"));
+    await act(async () => {
+      await result.current.sendMessage({ forceBuffered: true, correlationId: "consent-" + route });
+    });
+    expectNoSend();
+    expect(result.current.draft).toBe("Review my file");
+    expect(result.current.sendStatus).toBe("failed");
+    expect(result.current.messages).toEqual([]);
+    expectChunkFailure("chat-tool-consent", "consent-" + route);
+  },
+);
+
+it.each(["document", "consent"] as const)(
+  "stops a send waiting for the %s module before any POST",
+  async (phase) => {
+    const { result } = await prepareDocument();
+    const gate = hold<unknown>();
+    const load = vi.fn(() => gate.promise);
+    if (phase === "document") vi.doMock("./documentContext", load);
+    else vi.doMock("@/lib/chat-tool-consent", load);
+    let sending: Promise<void> | undefined;
+    act(() => {
+      sending = result.current.sendMessage({ forceBuffered: true });
+    });
+    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    await act(async () => {
+      result.current.cancelSend();
+      gate.resolve({});
+      await sending;
+    });
+    expectNoSend();
+    expect(cancelDesktopChatTurn).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("Review my file");
+    expect(result.current.pendingAttachments).toHaveLength(1);
+    expect(result.current.sendStatus).toBe("cancelled");
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.error).toBeUndefined();
+  },
+);
+
+it("keeps live consent reachable during a buffered request if the advisory status chunk fails", async () => {
+  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const clientTurnId = "pending-observation";
+  const accepted = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
+  const response = hold<Awaited<ReturnType<typeof sendDesktopChat>>>();
+  vi.mocked(sendDesktopChat).mockReturnValueOnce(response.promise);
+  vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [accepted] });
+  vi.doMock("@/lib/chat-buffered-model-status", unavailableChunk);
+  vi.useFakeTimers();
+  let sending: Promise<void> | undefined;
+  await act(async () => {
+    sending = result.current.sendMessage({
+      forceBuffered: true,
+      text: "Review my file",
+      clientTurnId,
+      correlationId: "advisory-status",
+    });
+    await vi.waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(600);
+  });
+  expect(sendDesktopChat).toHaveBeenCalledOnce();
+  expect(result.current.sendStatus).toBe("awaiting-decision");
+  expect(result.current.messages).toContainEqual(accepted);
+  await act(async () => {
+    response.resolve({ chat, messages: [row("question"), row("answer", "assistant")] });
+    await sending;
+  });
+  expect(result.current.sendStatus).toBe("completed");
+  expectChunkFailure("chat-buffered-model-status", "advisory-status");
+});
+
+it("finishes document extraction even if the UI chunk deadline passes", async () => {
+  const { result } = await prepareDocument();
+  const deadlines: AbortController[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const deadline = new AbortController();
+    deadlines.push(deadline);
+    return deadline.signal;
+  });
+  const reader = await vi.importActual<typeof import("./documentContext")>("./documentContext");
+  const release = hold<void>();
+  const extract = vi.fn(async (...args: Parameters<typeof reader.extractDocumentContext>) => {
+    await release.promise;
+    return reader.extractDocumentContext(...args);
+  });
+  vi.doMock("./documentContext", () => ({ ...reader, extractDocumentContext: extract }));
+  vi.mocked(sendDesktopChat).mockResolvedValueOnce({
+    chat,
+    messages: [row("question"), row("answer", "assistant")],
+  });
+  let sending: Promise<void> | undefined;
+  act(() => {
+    sending = result.current.sendMessage({ forceBuffered: true });
+  });
+  await waitFor(() => expect(extract).toHaveBeenCalledOnce());
+  await act(async () => {
+    for (const deadline of deadlines) deadline.abort();
+    release.resolve();
+    await sending;
+  });
+  expect(sendDesktopChat).toHaveBeenCalledOnce();
+  expect(vi.mocked(sendDesktopChat).mock.calls[0]?.[0].documentContext).toMatchObject([
+    { displayName: "entry.txt", text: "one" },
+  ]);
+  expect(result.current.sendStatus).toBe("completed");
+});
+
+it("settles a buffered answer before a late advisory module and never starts a stale observer", async () => {
+  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const delayedStatus = hold<{ watchBufferedModelStatus: () => () => void }>();
+  const watch = vi.fn(() => vi.fn());
+  const loading = vi.fn(() => delayedStatus.promise);
+  vi.doMock("@/lib/chat-buffered-model-status", loading);
+  vi.mocked(sendDesktopChat).mockResolvedValueOnce({
+    chat,
+    messages: [row("question"), row("answer", "assistant")],
+  });
+  await act(async () => {
+    await result.current.sendMessage({ text: "Review my file", forceBuffered: true });
+  });
+  expect(result.current.sendStatus).toBe("completed");
+  expect(sendDesktopChat).toHaveBeenCalledOnce();
+  await waitFor(() => expect(loading).toHaveBeenCalledOnce());
+  await act(async () => {
+    delayedStatus.resolve({ watchBufferedModelStatus: watch });
+    await import("@/lib/chat-buffered-model-status");
+  });
+  expect(watch).not.toHaveBeenCalled();
+});
+
+it("never marks the retry's files as sent when an earlier canonical answer is recovered before dispatch", async () => {
+  const { result } = await prepareDocument();
+  const staged = result.current.pendingAttachments;
+  const clientTurnId = "canonical-prior";
+  const canonicalTurnRef = await canonicalTurnReferenceForClient(chat.id, clientTurnId);
+  vi.mocked(fetchChatMessages).mockResolvedValueOnce({
+    messages: [
+      { ...row("question"), content: "Review my file", canonicalTurnRef, turnState: "completed" },
+      { ...row("answer", "assistant"), canonicalTurnRef },
+    ],
+  });
+  vi.doMock("@/lib/chat-tool-consent", unavailableChunk);
+  await act(async () => {
+    await result.current.sendMessage({
+      clientTurnId,
+      forceBuffered: true,
+      correlationId: "synthetic-replay",
+    });
+  });
+  expect(result.current.sendStatus).toBe("completed");
+  expectNoSend();
+  expect(result.current.pendingAttachments).toEqual(staged);
+  expect(result.current.lastSentDocuments).toEqual([]);
+  expectChunkFailure("chat-tool-consent", "synthetic-replay");
 });
