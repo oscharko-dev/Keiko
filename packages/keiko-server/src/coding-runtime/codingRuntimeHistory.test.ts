@@ -131,12 +131,12 @@ describe("long Coding History tasks", () => {
     );
     if (result.kind !== "exported") throw new Error("Export failed.");
     expect(result.response).toMatchObject({ messageCount: 206, truncated: false });
-    expect(JSON.parse(result.response.content)).toMatchObject({
-      omittedMessageCount: 0,
-      messages: expect.arrayContaining([
-        expect.objectContaining({ text: "Inspect a private source file" }),
-      ]),
-    });
+    const document = JSON.parse(result.response.content) as {
+      readonly omittedMessageCount: number;
+      readonly messages: readonly { readonly text: string }[];
+    };
+    expect(document.omittedMessageCount).toBe(0);
+    expect(document.messages.map(({ text }) => text)).toContain("Inspect a private source file");
     const line = sink.events
       .filter(
         ({ op, correlationId }) =>

@@ -464,6 +464,10 @@ function sourceDigestOf(sourceId: string): string {
   return createHash("sha256").update(sourceId).digest("hex");
 }
 
+function sameBindingRun(first: CodingMessageBinding, second: CodingMessageBinding): boolean {
+  return first.runId !== undefined && first.runId === second.runId;
+}
+
 /** Match the adjacent stored chunks using the generated source binding and UTF-16 offsets. */
 function isPrecedingChunk(
   prior: {
@@ -474,13 +478,35 @@ function isPrecedingChunk(
   next: { readonly role: string; readonly binding: CodingMessageBinding },
 ): boolean {
   const continuation = chunkContinuation(next.binding.sourceId);
-  const { runId, sourceId } = prior.binding;
-  if (continuation === undefined || sourceId === undefined || runId === undefined) return false;
-  if (next.binding.runId !== runId || prior.role !== next.role) return false;
+  const { sourceId } = prior.binding;
+  if (continuation === undefined || sourceId === undefined) return false;
+  if (!sameBindingRun(prior.binding, next.binding) || prior.role !== next.role) return false;
   const earlier = chunkContinuation(sourceId);
   const digest = earlier?.sourceDigest ?? sourceDigestOf(sourceId);
   const offset = (earlier?.offset ?? 0) + prior.content.length;
   return continuation.sourceDigest === digest && continuation.offset === offset;
+}
+
+function appendKnownForkChunk(
+  previous: ForkMessage | undefined,
+  next: Pick<ForkMessage, "id" | "role">,
+  bindingOf: CodingHistoryProjection["binding"],
+  contentOf: (id: string) => unknown,
+): boolean {
+  const binding = bindingOf(next.id);
+  if (previous === undefined || chunkContinuation(binding.sourceId) === undefined) return false;
+  const previousId = previous.chunks.at(-1) ?? previous.id;
+  const content = contentOf(previousId);
+  if (
+    typeof content !== "string" ||
+    !isPrecedingChunk(
+      { role: previous.role, content, binding: bindingOf(previousId) },
+      { role: next.role, binding },
+    )
+  )
+    return false;
+  previous.chunks.push(next.id);
+  return true;
 }
 
 /** Project the visible chronology without fetching every message body to plan a fork. */
@@ -495,25 +521,11 @@ function forkMessages(db: DatabaseSync, id: string): readonly ForkMessage[] {
     .iterate(id);
   const messages: ForkMessage[] = [];
   const contentQuery = db.prepare("SELECT content FROM chat_messages WHERE id = ?");
+  const contentOf = (messageId: string): unknown => contentQuery.get(messageId)?.content;
   for (const row of rows) {
     if (typeof row.id !== "string" || echoes.has(row.id)) continue;
     const role = row.role === "user" ? "user" : "assistant";
-    const binding = bindingOf(row.id);
-    const previous = messages.at(-1);
-    if (chunkContinuation(binding.sourceId) !== undefined && previous !== undefined) {
-      const previousId = previous.chunks.at(-1) ?? previous.id;
-      const content = contentQuery.get(previousId)?.content;
-      if (
-        typeof content === "string" &&
-        isPrecedingChunk(
-          { role: previous.role, content, binding: bindingOf(previousId) },
-          { role, binding },
-        )
-      ) {
-        previous.chunks.push(row.id);
-        continue;
-      }
-    }
+    if (appendKnownForkChunk(messages.at(-1), { id: row.id, role }, bindingOf, contentOf)) continue;
     const { taskType } = taskTypeOf(row.id);
     messages.push({
       id: row.id,
@@ -600,9 +612,9 @@ function forkTask(
     const task = createTask(db, store, input);
     const inheritedRun = inheritedRunId(input.runId);
     bindRun(db, store, task.id, inheritedRun, now);
-    selection.inherited.forEach((entry, index) =>
-      appendForkMessage(db, store, now, input.sourceId, task.id, inheritedRun, entry, index),
-    );
+    selection.inherited.forEach((entry, index) => {
+      appendForkMessage(db, store, now, input.sourceId, task.id, inheritedRun, entry, index);
+    });
     bindRun(db, store, task.id, input.runId, now);
     appendMessage(db, store, now, {
       id: task.id,
@@ -1148,6 +1160,15 @@ function taskChatIdsForProject(db: DatabaseSync, projectPath: string): readonly 
     .map((row) => String(row.chat_id));
 }
 
+function taskMessageCount(
+  db: DatabaseSync,
+  store: UiStore,
+  id: string,
+  operator: string,
+): number | undefined {
+  return readTask(db, store, id, operator) === undefined ? undefined : forkMessages(db, id).length;
+}
+
 export function createCodingHistoryStore(
   db: DatabaseSync,
   store: UiStore,
@@ -1168,8 +1189,7 @@ export function createCodingHistoryStore(
         .all(operator)
         .map((row) => requireTask(db, store, String(row.chat_id))),
     messagesBeforeRun: (id, runId) => messagesBeforeRun(db, id, runId),
-    messageCount: (id, operator) =>
-      readTask(db, store, id, operator) === undefined ? undefined : forkMessages(db, id).length,
+    messageCount: (id, operator) => taskMessageCount(db, store, id, operator),
     detail: (id, operator, before) => readDetail(db, store, id, operator, before),
     forRun: (runId): CodingHistoryTask | undefined => {
       const row = db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id = ?").get(runId);
