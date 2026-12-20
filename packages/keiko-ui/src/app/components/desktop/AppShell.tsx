@@ -1753,6 +1753,51 @@ function focusCreatedWindow(id: string): void {
   });
 }
 
+function focusKnowledgeChatComposer(id: string): void {
+  const intent = new AbortController();
+  const initialFocus = document.activeElement;
+  const selector = `[data-window-id="${CSS.escape(id)}"]`;
+  let mounted = false;
+  const cancel = (): void => {
+    intent.abort();
+    observer.disconnect();
+  };
+  const focusWhenReady = (): void => {
+    if (intent.signal.aborted) return;
+    const frame = document.querySelector<HTMLElement>(selector);
+    if (frame === null) {
+      if (mounted) cancel();
+      return;
+    }
+    mounted = true;
+    const focused = document.activeElement;
+    const movedFocus =
+      focused !== initialFocus && focused !== document.body && !frame.contains(focused);
+    if (frame.hidden || frame.dataset.top === "false" || movedFocus) {
+      cancel();
+      return;
+    }
+    const composer = frame.querySelector<HTMLElement>("[data-markdown-composer]");
+    if (composer === null) return;
+    cancel();
+    composer.focus();
+  };
+  // The Chat window can mount before its lazy composer. Keep the focus transfer scoped to the
+  // opening gesture and yield it at the next interaction.
+  const observer = new MutationObserver(focusWhenReady);
+  const capture = { capture: true, signal: intent.signal };
+  document.addEventListener("pointerdown", cancel, capture);
+  document.addEventListener("keydown", cancel, capture);
+  window.addEventListener("blur", cancel, capture);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-top", "hidden"],
+  });
+  requestAnimationFrame(focusWhenReady);
+}
+
 function layoutAndViewCommands(
   api: WorkspaceApi,
   theme: "light" | "dark",
@@ -3193,7 +3238,7 @@ function AppShellInner(): ReactNode {
       session.creationModelChoice,
     );
     const createdId = ws.api.add("chat", cfg);
-    if (createdId !== null) focusCreatedWindow(createdId);
+    if (createdId !== null) focusKnowledgeChatComposer(createdId);
     return createdId;
   }, [session.activeProject?.path, session.creationModelChoice, ws.api]);
   const closeDialog = useCallback((): void => {
