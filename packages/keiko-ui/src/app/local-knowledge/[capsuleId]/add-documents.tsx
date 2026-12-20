@@ -64,6 +64,9 @@ import { Explainable } from "../detail-help";
 import podRowStyles from "../pod-row.module.css";
 import { BroadFolderConfirm, folderNameOf } from "./broad-folder-confirm";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { chevron: ChevronIcon, files: FilesIcon, plus: PlusIcon } = Icons;
+
 // ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
@@ -423,7 +426,7 @@ function AddButtonContent({
 }): ReactNode {
   return (
     <>
-      <Icons.plus size={14} />
+      <PlusIcon size={14} />
       <span>{busy ? t("localKnowledge.add.adding") : t("localKnowledge.add.button")}</span>
     </>
   );
@@ -451,7 +454,7 @@ function SeparateAddMenu({
       trigger={
         <>
           <AddButtonContent busy={state.busy} t={t} />
-          <Icons.chevron size={12} />
+          <ChevronIcon size={12} />
         </>
       }
       items={[
@@ -642,7 +645,7 @@ function AddOptions({
           {t(manual ? "localKnowledge.add.options.hintManual" : "localKnowledge.add.options.hint")}
         </span>
         <span className={detailStyles.cmpOptionsChevron} aria-hidden="true">
-          <Icons.chevron size={13} />
+          <ChevronIcon size={13} />
         </span>
       </summary>
       {manual ? <SpecificFilesField state={state} t={t} /> : null}
@@ -707,7 +710,7 @@ function EmptyIntro({ t }: { readonly t: I18nTranslate }): ReactNode {
   return (
     <>
       <span className={podRowStyles.cmpEmptyIcon} aria-hidden="true">
-        <Icons.files size={20} />
+        <FilesIcon size={20} />
       </span>
       <p className={podRowStyles.cmpEmptyTitle}>{t("localKnowledge.add.empty.title")}</p>
       <p className={podRowStyles.cmpEmptyText}>

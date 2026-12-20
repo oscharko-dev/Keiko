@@ -69,6 +69,9 @@ import { AddDocuments } from "./add-documents";
 import type { PodRowStateKind } from "../pod-row-state";
 import { PodRunCard } from "./pod-run-card";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { settings: SettingsIcon, trash: TrashIcon } = Icons;
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -405,7 +408,12 @@ interface NextStepProps {
 }
 
 /** Pause is always there while a run is under way (knowledge-pods.html#create). */
-function PauseButton({ nextStepRef, pausing, onPause, t }: NextStepProps): ReactNode {
+function PauseButton({
+  nextStepRef,
+  pausing,
+  onPause,
+  t,
+}: Pick<NextStepProps, "nextStepRef" | "pausing" | "onPause" | "t">): ReactNode {
   return (
     <button
       ref={nextStepRef}
@@ -420,7 +428,12 @@ function PauseButton({ nextStepRef, pausing, onPause, t }: NextStepProps): React
   );
 }
 
-function ProcessNowButton({ nextStepRef, continueLabel, onIndex, t }: NextStepProps): ReactNode {
+function ProcessNowButton({
+  nextStepRef,
+  continueLabel,
+  onIndex,
+  t,
+}: Pick<NextStepProps, "nextStepRef" | "continueLabel" | "onIndex" | "t">): ReactNode {
   return (
     <button
       ref={nextStepRef}
@@ -442,7 +455,7 @@ function ProcessNowButton({ nextStepRef, continueLabel, onIndex, t }: NextStepPr
 }
 
 /** The run under the header: its bar and card while it runs, and a run that could not start. */
-function RunPart({ run, progress }: PartProps): ReactNode {
+function RunPart({ run, progress }: Pick<PartProps, "run" | "progress">): ReactNode {
   if (run.indexError !== null) {
     return (
       <div role="alert" aria-live="assertive" className="lk-alert">
@@ -473,7 +486,7 @@ function SearchModelHint({
       aria-label={t("localKnowledge.searchModel.title")}
     >
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <Icons.settings size={16} />
+        <SettingsIcon size={16} />
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{t("localKnowledge.searchModel.title")}</p>
@@ -611,7 +624,12 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
  * paused, failed, a changed search model) it stays in place, quiet and inactive, and its tooltip
  * says why, so the person never opens a chat that cannot use the pod.
  */
-function UseInChatButton(props: HeaderActionsProps): ReactNode {
+function UseInChatButton(
+  props: Pick<
+    HeaderActionsProps,
+    "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer"
+  >,
+): ReactNode {
   const { t, capsuleDisplayName: name } = props;
   const notReadyKey =
     props.lifecycleState === "indexing"
@@ -663,7 +681,7 @@ function HeaderActions(props: HeaderActionsProps): ReactNode {
         disabled={props.deleteDisabled}
         onClick={() => props.onAction("delete")}
       >
-        <Icons.trash size={14} />
+        <TrashIcon size={14} />
         <span>{t("common.delete")}</span>
       </button>
       <ActionsMenu
@@ -1207,7 +1225,12 @@ interface PartProps {
   readonly nextStepRef: RefObject<HTMLButtonElement | null>;
 }
 
-function DocumentsPart({ props, run, actionDisabled, nextStepRef }: PartProps): ReactNode {
+function DocumentsPart({
+  props,
+  run,
+  actionDisabled,
+  nextStepRef,
+}: Pick<PartProps, "props" | "run" | "actionDisabled" | "nextStepRef">): ReactNode {
   const t = useTranslate();
   const added = useAddedDocuments(props, run.start, nextStepRef);
   const hasDocuments = props.sourceCount > 0;
@@ -1236,7 +1259,11 @@ function DocumentsPart({ props, run, actionDisabled, nextStepRef }: PartProps): 
   );
 }
 
-function MaintenancePart({ props, actions, actionDisabled }: PartProps): ReactNode {
+function MaintenancePart({
+  props,
+  actions,
+  actionDisabled,
+}: Pick<PartProps, "props" | "actions" | "actionDisabled">): ReactNode {
   const t = useTranslate();
   const hasDocuments = props.sourceCount > 0;
   return (
@@ -1259,7 +1286,7 @@ function MaintenancePart({ props, actions, actionDisabled }: PartProps): ReactNo
   );
 }
 
-function DialogsPart({ props, actions }: PartProps): ReactNode {
+function DialogsPart({ props, actions }: Pick<PartProps, "props" | "actions">): ReactNode {
   const { confirm, busy, pendingDeleteResponse } = actions;
   return (
     <>

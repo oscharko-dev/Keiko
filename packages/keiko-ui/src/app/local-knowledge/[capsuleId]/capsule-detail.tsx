@@ -80,6 +80,10 @@ import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
 import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { chevronR: ChevronRIcon } = Icons;
+const { alert: AlertGlyph } = PodGlyphs;
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -1590,7 +1594,7 @@ function IndexingRecoverySection({
   return (
     <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <PodGlyphs.alert size={16} />
+        <AlertGlyph size={16} />
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{title}</p>
@@ -1960,7 +1964,7 @@ function PartlyReadHint({
   return (
     <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <PodGlyphs.alert size={16} />
+        <AlertGlyph size={16} />
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{title}</p>
@@ -2145,7 +2149,7 @@ function TechRow({
     <details className={detailStyles.cmpTechRow} data-testid={`pod-tech-${id}`}>
       <summary className={detailStyles.cmpTechRowSummary}>
         <span className={detailStyles.cmpDisclosureChevron} aria-hidden="true">
-          <Icons.chevronR size={12} />
+          <ChevronRIcon size={12} />
         </span>
         <span className={detailStyles.cmpTechRowLabel}>{label}</span>
         <span className={detailStyles.cmpTechRowValue}>{summary}</span>
@@ -2301,7 +2305,7 @@ function TechnicalDetails(props: TechnicalDetailsProps): ReactNode {
     <details className={detailStyles.advancedDisclosure} data-testid="pod-technical-details">
       <summary className={detailStyles.disclosureSummary}>
         <span className={detailStyles.cmpDisclosureChevron} aria-hidden="true">
-          <Icons.chevronR size={14} />
+          <ChevronRIcon size={14} />
         </span>
         <span>
           <Explainable description={t("localKnowledge.detail.help.advanced")}>

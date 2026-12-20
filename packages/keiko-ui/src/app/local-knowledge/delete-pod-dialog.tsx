@@ -18,6 +18,9 @@ import {
 } from "./local-knowledge-i18n";
 import styles from "./pod-row.module.css";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { close: CloseIcon, success: SuccessIcon, trash: TrashIcon } = Icons;
+
 export type DeletePodTarget =
   | {
       readonly kind: "pod";
@@ -95,7 +98,7 @@ function ConsequenceList({ target }: { readonly target: DeletePodTarget }): Reac
     <ul className={styles.cmpConsequences}>
       {deleteConsequences(target, t).map((line) => (
         <li key={line.key} data-kept={line.kept ? "true" : undefined}>
-          {line.kept ? <Icons.success size={14} /> : <Icons.close size={14} />}
+          {line.kept ? <SuccessIcon size={14} /> : <CloseIcon size={14} />}
           <span>{line.text}</span>
         </li>
       ))}
@@ -129,7 +132,7 @@ function DialogTitle({ id, name }: { readonly id: string; readonly name: string 
   return (
     <h2 id={id} className={`mc-dialog-title ${styles.cmpDeleteTitle}`}>
       <span className={styles.cmpDeleteMark} aria-hidden="true" data-testid="delete-mark">
-        <Icons.trash size={15} />
+        <TrashIcon size={15} />
       </span>
       <span>{t("localKnowledge.pod.delete.title", { name })}</span>
     </h2>

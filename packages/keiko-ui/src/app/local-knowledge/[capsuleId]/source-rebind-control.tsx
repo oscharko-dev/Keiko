@@ -54,7 +54,7 @@ export function SourceRebindControl({
   const t = useTranslate();
   const inputId = useId();
   const currentRoot = scopeRoot(source.scope);
-  const [ownEditing, setEditing] = useState(false);
+  const [ownEditing, setOwnEditing] = useState(false);
   const editing = opened ?? ownEditing;
   const inputRef = useRef<HTMLInputElement>(null);
   // Opened from the row's menu: the path field takes focus once, so the keyboard lands in the form.
@@ -94,12 +94,12 @@ export function SourceRebindControl({
   function openEditor(): void {
     setRootPath(currentRoot);
     setError(null);
-    setEditing(true);
+    setOwnEditing(true);
   }
 
   function closeEditor(): void {
     if (busy) return;
-    setEditing(false);
+    setOwnEditing(false);
     setError(null);
     setBroad(null);
     onClose?.();
@@ -121,7 +121,7 @@ export function SourceRebindControl({
         setBroad(confirmation);
         return;
       }
-      setEditing(false);
+      setOwnEditing(false);
       onClose?.();
       onRebound();
     } catch (cause) {

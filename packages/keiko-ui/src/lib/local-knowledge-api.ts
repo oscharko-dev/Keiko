@@ -267,7 +267,7 @@ function memberIdsProperty(summary: KnowledgePodSummary): {
   readonly memberIds?: readonly string[];
 } {
   if (summary.kind !== "pod-set") return {};
-  return { memberIds: summary.compatibility.capsuleIds.map((id) => String(id)) };
+  return { memberIds: summary.compatibility.capsuleIds.map(String) };
 }
 
 function metadataForSummary(

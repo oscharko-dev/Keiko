@@ -286,16 +286,13 @@ details[open] > summary .cmpOptionsChevron {
 }
 
 .capsulePodGlyph {
+  position: relative;
   display: block;
   box-sizing: border-box;
   flex: none;
-  color: currentColor;
-}
-
-.capsulePodGlyph {
-  position: relative;
   width: 15px;
   height: 15px;
+  color: currentColor;
 }
 
 .capsulePodGlyph::before,

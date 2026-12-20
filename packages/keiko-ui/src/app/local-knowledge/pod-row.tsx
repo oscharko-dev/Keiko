@@ -23,6 +23,9 @@ import { PodGlyphs } from "./pod-glyphs";
 import type { PodRowGlyph, PodRowTone } from "./pod-row-state";
 import styles from "./pod-row.module.css";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { trash: TrashIcon } = Icons;
+
 const GLYPHS: Readonly<Record<PodRowGlyph, (props: { size: number }) => ReactNode>> = {
   success: Icons.success,
   clock: Icons.clock,
@@ -99,7 +102,7 @@ export function PodTrashButton({
       disabled={disabled}
       onClick={onClick}
     >
-      <Icons.trash size={15} />
+      <TrashIcon size={15} />
     </button>
   );
 }

@@ -91,6 +91,9 @@ import setCountsStyles from "./set-counts.module.css";
 import detailStyles from "./capsule-detail.module.css";
 import { NATIVE_BLOCK_STYLE } from "../components/desktop/native-element-styles";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { back: BackIcon, chevron: ChevronIcon, plus: PlusIcon } = Icons;
+
 // ---------------------------------------------------------------------------
 // AlertBanner
 // ---------------------------------------------------------------------------
@@ -553,8 +556,9 @@ interface CapsuleRowHandlers {
   readonly onDelete: (capsule: CapsuleListEntry) => void;
 }
 
-interface RowActionProps extends CapsuleRowHandlers {
+interface RowActionProps {
   readonly capsule: CapsuleListEntry;
+  readonly handlers: CapsuleRowHandlers;
   readonly busy: boolean;
   // Which action is in flight on THIS row (null while idle) — the triggered button swaps its
   // label and announces aria-busy (uiux-fix F048, C233).
@@ -600,11 +604,11 @@ const NEXT_STEP_LABELS: Readonly<
 
 function runNextStep(step: PodNextStep, props: RowActionProps): void {
   const { id } = props.capsule;
-  if (step === "add-documents" || step === "show") props.onOpen(id);
-  else if (step === "continue") props.onContinue(id, props.capsule.latestRun?.resumeJobId);
-  else if (step === "pause") props.onCancel(id);
+  if (step === "add-documents" || step === "show") props.handlers.onOpen(id);
+  else if (step === "continue") props.handlers.onContinue(id, props.capsule.latestRun?.resumeJobId);
+  else if (step === "pause") props.handlers.onCancel(id);
   else if (step === "use-in-chat") openInChat(capsulePayload(props.capsule));
-  else props.onStart(id);
+  else props.handlers.onStart(id);
 }
 
 function capsuleNextAction(
@@ -635,7 +639,7 @@ function useCapsuleMenuItems(props: RowActionProps): readonly ActionsMenuItem[] 
     {
       key: "details",
       label: t("localKnowledge.pod.menu.open"),
-      onSelect: () => props.onOpen(capsule.id),
+      onSelect: () => props.handlers.onOpen(capsule.id),
     },
     {
       key: "place",
@@ -645,7 +649,7 @@ function useCapsuleMenuItems(props: RowActionProps): readonly ActionsMenuItem[] 
     {
       key: "disconnect",
       label: t("localKnowledge.pod.menu.removeDocuments"),
-      onSelect: () => props.onDisconnect(capsule.id),
+      onSelect: () => props.handlers.onDisconnect(capsule.id),
     },
   ];
 }
@@ -675,7 +679,7 @@ function CapsuleRow(props: RowActionProps): ReactNode {
               label={t("localKnowledge.row.openPod", { name })}
               title={t("localKnowledge.row.openPodTitle")}
               disabled={busy}
-              onOpen={() => props.onOpen(capsule.id)}
+              onOpen={() => props.handlers.onOpen(capsule.id)}
             />
           }
           state={<PodStateLabel tone={state.tone} glyph={state.glyph} label={t(state.labelKey)} />}
@@ -685,7 +689,7 @@ function CapsuleRow(props: RowActionProps): ReactNode {
               label={t("localKnowledge.pod.action.delete", { name })}
               title={t("common.delete")}
               disabled={busy || state.kind === "deleting"}
-              onClick={() => props.onDelete(capsule)}
+              onClick={() => props.handlers.onDelete(capsule)}
             />
           }
           menuLabel={t("localKnowledge.pod.action.more", { name })}
@@ -738,8 +742,9 @@ function EmptyState({
 // CapsuleSection — the Documents group
 // ---------------------------------------------------------------------------
 
-interface CapsuleSectionProps extends CapsuleRowHandlers {
+interface CapsuleSectionProps {
   readonly capsules: readonly CapsuleListEntry[];
+  readonly handlers: CapsuleRowHandlers;
   readonly isLoading: boolean;
   readonly actionBusy: KnowledgeCapsuleId | null;
   readonly actionKind: RowActionKind | null;
@@ -761,37 +766,35 @@ function CapsuleSection(props: CapsuleSectionProps): ReactNode {
   return (
     <>
       <PodGroupHeading id={headingId}>{t("localKnowledge.hub.group.documents")}</PodGroupHeading>
-      <CapsuleList {...props} />
+      <CapsuleList
+        capsules={capsules}
+        actionBusy={props.actionBusy}
+        actionKind={props.actionKind}
+        handlers={props.handlers}
+      />
     </>
   );
 }
 
 /** The rows; the estimate per pod follows the overview's own 2 s refresh. */
-function CapsuleList(props: CapsuleSectionProps): ReactNode {
+function CapsuleList(props: Omit<CapsuleSectionProps, "isLoading">): ReactNode {
   const { capsules, actionBusy, actionKind } = props;
   const t = useTranslate();
   const estimates = useRunEstimates(measuredPodSteps(capsules), capsules);
   return (
-    <>
-      <ul aria-label={t("localKnowledge.overview.podList")} className={podRowStyles.cmpPodList}>
-        {capsules.map((capsule) => (
-          <li key={capsule.id}>
-            <CapsuleRow
-              capsule={capsule}
-              busy={actionBusy === capsule.id}
-              busyKind={actionBusy === capsule.id ? actionKind : null}
-              remainingMs={estimates.get(String(capsule.id))}
-              onStart={props.onStart}
-              onContinue={props.onContinue}
-              onCancel={props.onCancel}
-              onDisconnect={props.onDisconnect}
-              onOpen={props.onOpen}
-              onDelete={props.onDelete}
-            />
-          </li>
-        ))}
-      </ul>
-    </>
+    <ul aria-label={t("localKnowledge.overview.podList")} className={podRowStyles.cmpPodList}>
+      {capsules.map((capsule) => (
+        <li key={capsule.id}>
+          <CapsuleRow
+            capsule={capsule}
+            busy={actionBusy === capsule.id}
+            busyKind={actionBusy === capsule.id ? actionKind : null}
+            remainingMs={estimates.get(String(capsule.id))}
+            handlers={props.handlers}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1051,11 +1054,11 @@ function CreatePodMenu({
       triggerClassName={`lk-btn lk-btn-primary ${podRowStyles.cmpCreateTrigger}`}
       trigger={
         <>
-          <Icons.plus size={14} />
+          <PlusIcon size={14} />
           <span>
             {creating ? t("localKnowledge.create.creating") : t("localKnowledge.hub.create")}
           </span>
-          <Icons.chevron size={12} />
+          <ChevronIcon size={12} />
         </>
       }
     />
@@ -1273,14 +1276,15 @@ function OwnPodsGroup({
       isLoading={graph.loadStatus === "loading"}
       actionBusy={graph.actionBusy}
       actionKind={graph.actionKind}
-      onStart={graph.handleStartIndexing}
-      onContinue={graph.handleContinue}
-      onCancel={graph.handleCancelIndexing}
-      onDisconnect={(id) =>
-        dialogs.setDisconnectTarget(capsules.find((capsule) => capsule.id === id) ?? null)
-      }
-      onOpen={graph.handleOpenHealth}
-      onDelete={(capsule) => dialogs.setDeleteRequest({ kind: "pod", capsule })}
+      handlers={{
+        onStart: graph.handleStartIndexing,
+        onContinue: graph.handleContinue,
+        onCancel: graph.handleCancelIndexing,
+        onDisconnect: (id) =>
+          dialogs.setDisconnectTarget(capsules.find((capsule) => capsule.id === id) ?? null),
+        onOpen: graph.handleOpenHealth,
+        onDelete: (capsule) => dialogs.setDeleteRequest({ kind: "pod", capsule }),
+      }}
     />
   );
 }
@@ -1383,7 +1387,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
             graph.reload();
           }}
         >
-          <Icons.back size={14} />
+          <BackIcon size={14} />
           <span>{t("localKnowledge.overview.backToPods")}</span>
         </button>
         <CapsuleDetail

@@ -33,6 +33,9 @@ import { spanText } from "../run-span-text";
 import { useRunEstimates, type MeasuredStep } from "../use-run-estimate";
 import styles from "../pod-row.module.css";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { check: CheckIcon, clock: ClockIcon, files: FilesIcon } = Icons;
+
 export interface PodRunCardProps {
   readonly detail: CapsuleDetail | null;
   readonly now: number;
@@ -92,8 +95,8 @@ function StepRow({
   const searchShare = share(doc.embeddedChunkCount, doc.chunkCount);
   return (
     <li data-status={step.status}>
-      {step.status === "done" ? <Icons.check size={13} /> : null}
-      {step.status === "now" ? <Icons.clock size={13} /> : null}
+      {step.status === "done" ? <CheckIcon size={13} /> : null}
+      {step.status === "now" ? <ClockIcon size={13} /> : null}
       {step.status === "later" ? <span className={styles.cmpDot} /> : null}
       <span>{t(STEP_LABEL[step.key])}</span>
       <span className={styles.cmpNum}>
@@ -117,7 +120,7 @@ function LargeDocumentCard({
   return (
     <div className={styles.cmpRunCard} data-testid="pod-run-document">
       <div className={styles.cmpRunDoc}>
-        <Icons.files size={15} />
+        <FilesIcon size={15} />
         <span className={styles.cmpName}>{doc.safeDisplayName}</span>
         <span>{doc.sizeBytes === undefined ? "" : formatBytes(doc.sizeBytes, locale)}</span>
       </div>
@@ -148,7 +151,7 @@ function LargeDocumentList({ health }: { readonly health: CapsuleLargeDocumentHe
         const now = isActiveLargeDocument(doc);
         return (
           <li key={String(doc.documentId)} data-status={now ? "now" : "done"}>
-            {now ? <Icons.clock size={13} /> : <Icons.check size={13} />}
+            {now ? <ClockIcon size={13} /> : <CheckIcon size={13} />}
             <span>{doc.safeDisplayName}</span>
             <span>{t(now ? "localKnowledge.run.now" : "localKnowledge.run.done")}</span>
           </li>

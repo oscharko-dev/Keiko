@@ -14,6 +14,9 @@ import { useLocalKnowledgeTranslate as useTranslate } from "../local-knowledge-i
 import { formatError } from "../format-error";
 import podRowStyles from "../pod-row.module.css";
 
+// PascalCase names for the shared glyphs used as JSX components here.
+const { edit: EditIcon } = Icons;
+
 // Minimal patch: only fields that actually changed. Returns null when nothing changed so
 // the caller can close the editor without a no-op request (the BFF rejects empty patches).
 function buildPatch(
@@ -208,7 +211,7 @@ export function CapsuleRename({
         ref={renameButtonRef}
         onClick={open}
       >
-        <Icons.edit size={14} />
+        <EditIcon size={14} />
       </button>
     );
   }
