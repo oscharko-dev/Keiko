@@ -27,6 +27,19 @@ export const HERMETIC_OUTBOUND_ENV: Readonly<Record<string, string>> = Object.fr
   KEIKO_NO_PROXY: "127.0.0.1,localhost,::1",
 });
 
+/**
+ * A journey whose governed check installs the project's declared packages (the editor run
+ * verification of #2215) needs the public npm registry: the verifier's dependency install reads the
+ * registry through Keiko's own proxy (#4877), and the hermetic proxy above refuses it. Only that
+ * registry's host goes direct. Keiko's own scope, the one the startup update check reads, is
+ * pointed at the same closed loopback port, so the update check stays as hermetic as above and no
+ * update notice can cover a control.
+ */
+export const PUBLIC_NPM_INSTALL_ENV: Readonly<Record<string, string>> = Object.freeze({
+  KEIKO_NO_PROXY: `${HERMETIC_OUTBOUND_ENV.KEIKO_NO_PROXY ?? ""},registry.npmjs.org`,
+  "npm_config_@oscharko-dev:registry": `${HERMETIC_DEAD_PROXY}/`,
+});
+
 /** The environment every Playwright suite gives the dev runner it starts on a prebuilt graph. */
 export function devServerEnv(options: DevServerEnvOptions): Record<string, string> {
   return {
