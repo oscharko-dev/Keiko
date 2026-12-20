@@ -850,6 +850,10 @@ describe("POST /api/diagnostics/client", () => {
 
   it.each([
     "git-sync",
+    "chat-document-context",
+    "chat-attachment-upload",
+    "chat-tool-consent",
+    "chat-buffered-model-status",
     "chat-error-format",
     "chat-turn-recovery",
     "chat-tool-events",

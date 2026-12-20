@@ -573,6 +573,10 @@ const HEALTH_DIAGNOSTICS_INVALID_REASON_SET: ReadonlySet<unknown> = new Set(
 );
 
 export const CLIENT_MODULE_LOAD_FAILURES = [
+  "chat-document-context",
+  "chat-attachment-upload",
+  "chat-tool-consent",
+  "chat-buffered-model-status",
   "chat-error-format",
   "chat-turn-recovery",
   "chat-tool-events",
