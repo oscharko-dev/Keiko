@@ -108,7 +108,7 @@ interface MigrationState {
   readonly replace: (status: EmbeddingMigrationStatusResponse) => void;
 }
 
-function useMigrationStatus(onSettled: () => void): MigrationState {
+function useMigrationStatus(onSettled: () => void, overviewRevision: number): MigrationState {
   const [status, setStatus] = useState<EmbeddingMigrationStatusResponse | undefined>(undefined);
   const [tick, setTick] = useState(0);
   // Counts every settled request, success or failure, so a failed poll still arms the next one.
@@ -128,7 +128,7 @@ function useMigrationStatus(onSettled: () => void): MigrationState {
     const startedAt = version.current;
     fetchEmbeddingMigration({ signal: controller.signal })
       .then((next) => {
-        if (version.current === startedAt) setStatus(next);
+        if (!controller.signal.aborted && version.current === startedAt) setStatus(next);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -140,7 +140,7 @@ function useMigrationStatus(onSettled: () => void): MigrationState {
     return (): void => {
       controller.abort();
     };
-  }, [tick]);
+  }, [tick, overviewRevision]);
 
   const running = status?.running === true;
   useEffect(() => {
@@ -968,10 +968,12 @@ function dialogSteps(
 
 export function EmbeddingMigrationPanel({
   onPodsChanged,
+  overviewRevision = 0,
 }: {
   readonly onPodsChanged: () => void;
+  readonly overviewRevision?: number;
 }): ReactNode {
-  const { status, reload, replace } = useMigrationStatus(onPodsChanged);
+  const { status, reload, replace } = useMigrationStatus(onPodsChanged, overviewRevision);
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const mode = status === undefined ? undefined : modeOf(status);
   const steps = dialogSteps(status, mode);

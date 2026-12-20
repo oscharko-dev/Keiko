@@ -1349,8 +1349,10 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   );
   const graph = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
   const dialogs = useOverviewDialogs();
+  const [overviewRevision, setOverviewRevision] = useState(0);
 
   function returnToOverview(): void {
+    setOverviewRevision((revision) => revision + 1);
     setActiveCapsuleId(null);
     graph.reload();
   }
@@ -1429,7 +1431,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
           onDismiss={graph.clearCapsuleSetActionError}
         />
       ) : null}
-      <EmbeddingMigrationPanel onPodsChanged={graph.reload} />
+      <EmbeddingMigrationPanel onPodsChanged={graph.reload} overviewRevision={overviewRevision} />
       <OverviewList graph={graph} dialogs={dialogs} />
       <OverviewDialogsHost dialogs={dialogs} graph={graph} onCreateCapsule={submitCreateCapsule} />
     </div>

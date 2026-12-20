@@ -2278,6 +2278,7 @@ async function openRetrievalSettings(
   page: Page,
   locale: "en" | "de",
   theme: "light" | "dark",
+  start: "home" | "overview",
 ): Promise<void> {
   await page.addInitScript(
     (preferences) => {
@@ -2286,7 +2287,20 @@ async function openRetrievalSettings(
     },
     { locale, theme },
   );
-  await page.goto("/");
+  if (start === "overview") {
+    const read = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === MIGRATION_PATH,
+    );
+    await openLocalKnowledge(page);
+    expect(await (await read).json()).toMatchObject({ needed: false, running: false });
+    await expect(
+      page.getByRole("article", { name: "Knowledge Pod: " + SEARCH_MODEL_POD }),
+    ).toBeVisible();
+  } else {
+    await page.goto("/");
+  }
   await page.getByRole("button", { name: locale === "de" ? "Einstellungen" : "Settings" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
@@ -2416,7 +2430,7 @@ async function captureGermanConfirmation(page: Page, request: APIRequestContext)
   const german = await page.context().newPage();
   try {
     await resetWorkspaceState(german);
-    await openRetrievalSettings(german, "de", "dark");
+    await openRetrievalSettings(german, "de", "dark", "home");
     await german.getByRole("combobox", { name: "Suchmodell" }).selectOption(ORIGINAL);
     const dialog = german.getByRole("dialog", { name: "Suchmodell wechseln?" });
     await captureDialog(dialog, "search-model-confirmation-dark-de");
@@ -2473,7 +2487,7 @@ test("Models confirms the search choice and opens the real Pods migration @retri
     const previous = await migration(request);
     expect(previous.active?.modelId).toBe(ORIGINAL);
     await resetWorkspaceState(page);
-    await openRetrievalSettings(page, "en", "light");
+    await openRetrievalSettings(page, "en", "light", "overview");
     const settings = page.getByRole("region", { name: /^Settings/u });
     await cancelGatewaySetupSearchChange(page, settings);
     await chooseReranker(page, settings, request);

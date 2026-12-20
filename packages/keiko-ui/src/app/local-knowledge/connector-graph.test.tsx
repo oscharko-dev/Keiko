@@ -18,6 +18,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as knowledgeApi from "@/lib/local-knowledge-api";
 import { ConnectorGraph } from "./connector-graph";
 import { ApiError } from "@/lib/api";
 import {
@@ -155,6 +156,26 @@ function okSetAction(capsuleSetId: CapsuleSetId): Promise<CapsuleSetActionRespon
 }
 
 // Default injectable stubs
+function requestOverview(): void {
+  act(() => {
+    window.dispatchEvent(new Event(LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT));
+  });
+}
+
+function holdRead<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: Error) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 function emptyFetch(): Promise<CapsulesResponse> {
   return Promise.resolve({ capsules: [] });
 }
@@ -399,6 +420,93 @@ describe("ConnectorGraph — with capsules", () => {
       expect(screen.getByText("Alpha Docs")).toBeInTheDocument();
     });
     expect(screen.getByText("Beta Notes")).toBeInTheDocument();
+  });
+
+  it("reloads processing choices when Settings returns to the mounted overview", async () => {
+    const held = holdRead<Awaited<ReturnType<typeof knowledgeApi.fetchEmbeddingMigration>>>();
+    const current = {
+      active: { modelId: "previous" },
+      activeConfigured: true,
+      running: false,
+      needed: false,
+      pods: [],
+    };
+    const read = vi
+      .spyOn(knowledgeApi, "fetchEmbeddingMigration")
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue({
+        ...current,
+        needed: true,
+        target: { modelId: "next" },
+        pods: [{ capsuleId: "cap-1", displayName: "My Capsule", documentCount: 1, chunkCount: 2 }],
+      });
+    try {
+      render(<ConnectorGraph fetchCapsulesImpl={fetchWith([makeCapsule()])} />);
+      await screen.findByText("My Capsule");
+      expect(read).toHaveBeenCalledTimes(1);
+      const action = { name: "Choose what happens to each pod" };
+      expect(screen.queryByRole("button", action)).toBeNull();
+      requestOverview();
+      expect(await screen.findByRole("button", action)).toBeVisible();
+      expect(read.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+      await act(async () => {
+        held.resolve(current);
+        await held.promise;
+      });
+      expect(screen.getByRole("button", action)).toBeVisible();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it.each(["ready", "error"])(
+    "keeps the refreshed Pod list after an earlier %s response",
+    async (outcome) => {
+      const held = holdRead<CapsulesResponse>();
+      const list = vi
+        .fn(fetchWith([makeCapsule({ displayName: "Updated Pod" })]))
+        .mockReturnValueOnce(held.promise);
+      render(<ConnectorGraph fetchCapsulesImpl={list} />);
+      requestOverview();
+      const row = { name: "Knowledge Pod: Updated Pod" };
+      expect(await screen.findByRole("article", row)).toBeVisible();
+      await act(async () => {
+        if (outcome === "ready") held.resolve({ capsules: [makeCapsule()] });
+        else held.reject(new Error("Previous request failed"));
+      });
+      expect(screen.getByRole("article", row)).toBeVisible();
+      expect(screen.queryByText("Previous request failed")).toBeNull();
+    },
+  );
+
+  it("keeps indexing polls behind a pending interactive overview refresh", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const held = holdRead<CapsulesResponse>();
+    const list = vi
+      .fn(fetchWith([makeCapsule({ lifecycleState: "indexing" })]))
+      .mockResolvedValueOnce({ capsules: [makeCapsule({ lifecycleState: "indexing" })] })
+      .mockReturnValueOnce(held.promise);
+    const view = render(<ConnectorGraph fetchCapsulesImpl={list} />);
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      requestOverview();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        held.resolve({ capsules: [makeCapsule({ displayName: "Reloaded Pod" })] });
+        await held.promise;
+      });
+      expect(screen.getByText("Reloaded Pod")).toBeVisible();
+    } finally {
+      view.unmount();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("returns an already open Pod page to the refreshed overview when Chat requests it", async () => {
