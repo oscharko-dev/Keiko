@@ -87,8 +87,8 @@ async function seedIssueWindows(page: Page, root: string): Promise<void> {
             max: false,
           },
           {
-            id: "issue-2526-commands",
-            type: "commands",
+            id: "issue-2526-git",
+            type: "governedGit",
             x: 1100,
             y: 510,
             w: 480,
@@ -119,7 +119,7 @@ async function expectRestrictedWithoutPrompt(page: Page, harness: IssueHarness):
 
 function requestTargetsRoot(requestUrl: string, route: string, root: string): boolean {
   const url = new URL(requestUrl);
-  return url.pathname === route && url.searchParams.get("projectId") === root;
+  return url.pathname === route && url.searchParams.get("root") === root;
 }
 
 type EditorWorkspaceFixture = ReturnType<typeof createEditorWorkspace>;
@@ -230,19 +230,15 @@ async function verifySequentialReplace(
   expect(readFileSync(join(harness.rootB.root, "src/shared.ts"), "utf8")).toContain("thread");
 }
 
-async function verifyExplicitCommandRoot(
-  page: Page,
-  editor: Locator,
-  rootB: string,
-): Promise<void> {
-  const commandRequest = page.waitForRequest((request) =>
-    requestTargetsRoot(request.url(), "/api/commands/catalog", rootB),
+async function verifyExplicitGitRoot(page: Page, editor: Locator, rootB: string): Promise<void> {
+  const gitRequest = page.waitForRequest((request) =>
+    requestTargetsRoot(request.url(), "/api/git/status", rootB),
   );
   await page
-    .locator('[data-window-id="issue-2526-commands"]')
-    .getByRole("combobox", { name: "Commands root" })
+    .locator('[data-window-id="issue-2526-git"]')
+    .getByRole("combobox", { name: "Repository", exact: true })
     .selectOption(rootB);
-  await commandRequest;
+  await gitRequest;
   await expect(editor.getByRole("tab", { name: /Root A/u })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -250,11 +246,17 @@ async function verifyExplicitCommandRoot(
   await expect
     .poll(async () =>
       page.evaluate(
-        ({ argument: key }) => window.localStorage.getItem(key) ?? "",
+        ({ argument: key }) => {
+          const windows = JSON.parse(window.localStorage.getItem(key) ?? "[]") as {
+            id: string;
+            cfg?: { projectPath?: string };
+          }[];
+          return windows.find(({ id }) => id === "issue-2526-git")?.cfg?.projectPath;
+        },
         await workspaceStorageArgs(page, WORKSPACE_KEY),
       ),
     )
-    .toContain(rootB);
+    .toBe(rootB);
 }
 
 test.afterEach(() => {
@@ -268,5 +270,5 @@ test("search, replace, and bound windows retain explicit root identity and Quick
   await setupIssue(page, harness);
   const { search, editor } = await verifyDiscovery(page, testInfo);
   await verifySequentialReplace(page, search, harness);
-  await verifyExplicitCommandRoot(page, editor, harness.rootB.root);
+  await verifyExplicitGitRoot(page, editor, harness.rootB.root);
 });
