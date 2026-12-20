@@ -51,7 +51,7 @@ function enableFinder(): void {
   const panel = document.querySelector<HTMLElement>(".finder");
   const field = panel?.querySelector("input");
   const clear = panel?.querySelector("button");
-  const summary = panel?.querySelector("[role=status]");
+  const summary = panel?.querySelector("output");
   if (!panel || !field || !clear || !summary) return;
   const entries = Array.from(
     document.querySelectorAll<HTMLAnchorElement>(".chapters a, .stories article > a"),

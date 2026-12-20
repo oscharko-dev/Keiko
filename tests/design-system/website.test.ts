@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
+import { renderPage } from "../../site/export.js";
 
 // Use the shipping page structure. Chromium exercises layout and timing in site/*.test.ts.
 function loadPage(page: string): void {
   const html = readFileSync(new URL("../../site/" + page + ".html", import.meta.url), "utf8");
-  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const parsed = new DOMParser().parseFromString(renderPage(page, html), "text/html");
   document.documentElement.replaceChildren(parsed.head, parsed.body);
 }
 
@@ -75,11 +76,11 @@ it("follows the OS until a choice, preserves keyboard navigation and copies the 
   copy.click();
   await Promise.resolve();
   expect(writeText).toHaveBeenCalledWith(element(".install-box code").textContent.trim());
-  expect(element(".copy-command [role=status]").textContent).toBe("Commands copied.");
+  expect(element(".copy-command output").textContent).toBe("Commands copied.");
   writeText.mockRejectedValueOnce(new Error("No clipboard permission"));
   copy.click();
   await Promise.resolve();
-  expect(element(".copy-command [role=status]").textContent).toContain("manually");
+  expect(element(".copy-command output").textContent).toContain("manually");
   expect(window.getSelection()?.toString()).toContain("keiko start");
   restrictedStorage(button);
 });
@@ -94,6 +95,17 @@ function restrictedStorage(button: HTMLElement): void {
   button.click();
   expect(button.title).toBe("Theme applies to this page only");
   expect(button.getAttribute("aria-pressed")).toBe("false");
+  const save = vi.fn();
+  vi.stubGlobal("localStorage", { getItem: deny, setItem: save });
+  button.click();
+  expect(save).toHaveBeenCalledWith("keiko-site-theme", "dark");
+  expect(button.hasAttribute("title")).toBe(false);
+  vi.stubGlobal("localStorage", { getItem: () => "dark", setItem: deny });
+  button.click();
+  expect(button.title).toBe("Theme applies to this page only");
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(button.hasAttribute("title")).toBe(false);
+  expect(button.getAttribute("aria-pressed")).toBe("true");
 }
 
 it.each(["docs", "blog"])("filters the %s contents without losing a way back", async (page) => {
@@ -106,12 +118,12 @@ it.each(["docs", "blog"])("filters the %s contents without losing a way back", a
     field.dispatchEvent(new Event("input"));
   };
   filter("missing-topic");
-  expect(element(".finder [role=status]").textContent).toMatch(/No matching/u);
+  expect(element(".finder output").textContent).toMatch(/No matching/u);
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(field.value).toBe("");
   expect(document.activeElement).toBe(field);
   filter(page === "docs" ? "proxy" : "workbench test");
-  expect(element(".finder [role=status]").textContent).toMatch(/^1 /u);
+  expect(element(".finder output").textContent).toMatch(/^1 /u);
   const link = element(
     page === "docs" ? ".chapters a:not([hidden])" : ".stories article:not([hidden]) a",
   );
@@ -121,11 +133,20 @@ it.each(["docs", "blog"])("filters the %s contents without losing a way back", a
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
   expect(follow).toHaveBeenCalledOnce();
   filter("a");
-  expect(element(".finder [role=status]").textContent).toMatch(/(articles|guides)$/u);
+  expect(element(".finder output").textContent).toMatch(/(articles|guides)$/u);
   element(".finder button").click();
-  expect(element(".finder [role=status]").textContent).toBe("");
+  expect(element(".finder output").textContent).toBe("");
   if (page === "docs") {
     document.dispatchEvent(new Event("scrollend"));
     expect(element(".chapters a[aria-current]").getAttribute("href")).toBe("#privacy");
+  }
+});
+
+it("uses the app type system for the product site and reading pages", () => {
+  for (const name of ["site", "library"]) {
+    const css = readFileSync(new URL("../../site/" + name + ".css", import.meta.url), "utf8");
+    for (const declaration of css.matchAll(/\bfont(?:-family)?:\s*([^;}]+)/gu)) {
+      expect(declaration[1]).toMatch(/(?:inherit|var\(--font-(?:ui|mono)\))$/u);
+    }
   }
 });

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // The public export contains neither tooling nor captures.
+import { rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,11 +31,23 @@ function encode(directory: string, name: string, input: Uint8Array): void {
   const encoder = process.env.KEIKO_SITE_WEBP;
   if (!encoder || !isAbsolute(encoder))
     throw new Error("Specify an absolute cwebp executable path in KEIKO_SITE_WEBP.");
-  execFileSync(
-    encoder,
-    ["-quiet", "-lossless", "-m", "2", "-o", join(directory, name + ".webp"), "--", "-"],
-    { input },
-  );
+  // Use a file so the synchronous encoder never waits for EOF on a full pipe.
+  const source = join(directory, name + ".png");
+  writeFileSync(source, input, { flag: "wx" });
+  try {
+    execFileSync(encoder, [
+      "-quiet",
+      "-lossless",
+      "-m",
+      "2",
+      "-o",
+      join(directory, name + ".webp"),
+      "--",
+      source,
+    ]);
+  } finally {
+    rmSync(source);
+  }
 }
 
 async function settle(page: Page): Promise<void> {
@@ -104,6 +117,9 @@ async function captureSteps(page: Page, profile: Profile): Promise<void> {
   });
   await settle(page);
   encode(profile.directory, "handoff", await page.screenshot());
+  await page.getByRole("radio", { name: "Release owner" }).check();
+  await settle(page);
+  encode(profile.directory, "owner", await page.screenshot());
 }
 
 async function stills(browser: Browser, profile: Profile): Promise<void> {

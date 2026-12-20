@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { execPath } from "node:process";
 import { promisify } from "node:util";
 import { Script } from "node:vm";
@@ -15,10 +15,10 @@ await test("a failed export removes only the directory it created", async (t) =>
   const output = join(root, "public");
   const fixture = join(root, "site");
   await mkdir(fixture);
-  const cli = join(fixture, "export.ts");
-  await copyFile(join(import.meta.dirname, "export.ts"), cli);
+  const cli = join(import.meta.dirname, "export.ts");
   // The incomplete checkout is missing its design assets.
-  await assert.rejects(promisify(execFile)(execPath, [cli, output]), /ENOENT/u);
+  await assert.rejects(exportSite(output, fixture), { code: "ENOENT" });
+  await assert.rejects(promisify(execFile)(execPath, [cli, output]), /without arguments/u);
   assert.deepEqual(await readdir(root), ["site"]);
   await mkdir(output);
   const existing = join(output, "previous.html");

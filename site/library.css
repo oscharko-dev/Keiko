@@ -89,11 +89,12 @@
 .finder input::placeholder {
   color: var(--fg-muted);
 }
-.finder p {
+.finder output {
+  display: block;
   color: var(--fg-muted);
   font-size: 0.94rem;
 }
-.finder p:not(:empty) {
+.finder output:not(:empty) {
   margin-top: 0.5rem;
 }
 .chapters a {
@@ -115,7 +116,7 @@
   color: var(--fg-muted);
 }
 .chapters a[aria-current] [data-licon] {
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .prose {
   font-size: clamp(1.05rem, 1.35vw, 1.16rem);
@@ -195,7 +196,7 @@
   margin-bottom: 0.6rem;
 }
 .prose li::marker {
-  color: var(--accent-text);
+  color: var(--reading-accent);
   font-family: var(--font-mono);
   font-weight: var(--weight-medium);
 }
@@ -233,7 +234,7 @@
   text-decoration: underline;
 }
 .route [data-licon] {
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .route + section {
   border: 0;
@@ -349,7 +350,7 @@
   position: absolute;
   inset: 0;
   width: 100%;
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .art > div {
   position: absolute;
@@ -384,7 +385,7 @@
 .art b,
 .rule code:last-child {
   background: var(--accent-dim);
-  color: var(--accent-on-tint);
+  color: var(--reading-tint);
   font-weight: var(--weight-semibold);
 }
 .citation .leaf {
@@ -477,7 +478,7 @@
   text-align: center;
 }
 .node [data-licon] {
-  color: var(--accent-text);
+  color: var(--reading-accent);
   font-size: 6cqi;
 }
 .models > svg {
@@ -497,7 +498,7 @@
     transition: translate var(--dur-base) var(--ease-standard);
   }
   .stories a:is(:hover, :focus-visible) .art > div {
-    translate: 0 -0.7cqi;
+    translate: 0 max(-5px, -0.6cqi);
   }
   @supports (animation-timeline: scroll()) {
     .post::before {
@@ -514,7 +515,7 @@
     }
     .art > svg path {
       stroke-dasharray: 110;
-      animation: trace-source linear both;
+      animation: trace-source var(--ease-out) both;
       animation-timeline: view();
       animation-range: entry 0% entry 90%;
     }
@@ -634,12 +635,41 @@
 }
 .lesson summary {
   padding-block: 0.75rem;
-  color: var(--accent-text);
+  color: var(--reading-accent);
   border-top: 1px solid var(--line-strong);
 }
 @media (forced-colors: active) {
   .chapters a[aria-current] {
     text-decoration: underline;
     text-decoration-thickness: 2px;
+  }
+}
+
+/* The reading position belongs to the page. Headings remain legible on
+   first paint and when reached directly from a link or the keyboard. */
+@keyframes chapter-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .manual .prose section > h2::after,
+    .post .prose > h2::after {
+      content: "";
+      display: block;
+      position: absolute;
+      width: 2.4em;
+      height: 2px;
+      margin-top: 0.13em;
+      background: var(--accent-solid);
+      transform-origin: left;
+      animation: chapter-progress var(--ease-out) both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 24%;
+    }
   }
 }

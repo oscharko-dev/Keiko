@@ -8,43 +8,10 @@
       name="description"
       content="Ask questions across local documents, check the sources and work on code in Keiko. Choose your model and decide what it can do."
     />
-    <link rel="icon" href="../design-system/assets/keiko-logo.svg" />
-    <script src="theme.js"></script>
-    <link rel="stylesheet" href="../design-system/keiko-fonts.css" />
-    <link rel="stylesheet" href="../design-system/keiko-tokens.css" />
-    <link rel="stylesheet" href="../design-system/keiko-semantic-tokens.css" />
-    <link rel="stylesheet" href="../design-system/surface-tokens.css" />
-    <link rel="stylesheet" href="../design-system/components.css" />
-    <link rel="stylesheet" href="site.css" />
-    <script defer src="../design-system/lift-glyphs.js"></script>
-    <script defer src="demos.js"></script>
+    <!-- site:head -->
   </head>
   <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <header class="wrap mast">
-      <a href="#top" class="brand"
-        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
-      >
-      <details class="sections">
-        <summary>
-          Product <span data-licon="chevron" aria-hidden="true" data-size="15"></span>
-        </summary>
-        <nav aria-label="Product">
-          <a href="#pods">Knowledge Pods</a><a href="#chat">Chat</a><a href="#coding">Coding</a
-          ><a href="#enterprise">Enterprise</a>
-        </nav>
-      </details>
-      <div class="tools">
-        <a href="docs.html">Docs</a><a href="blog.html">Blog</a>
-        <button id="theme" hidden aria-label="Dark mode" type="button">
-          <span aria-hidden="true" data-licon="sun" data-size="20"></span
-          ><span aria-hidden="true" data-licon="moon" data-size="20"></span>
-        </button>
-        <a class="repository" href="https://github.com/oscharko-dev/Keiko"
-          >GitHub <span aria-hidden="true" data-licon="external" data-size="15"></span
-        ></a>
-      </div>
-    </header>
+    <!-- site:mast -->
 
     <main id="main">
       <div class="opening">
@@ -98,7 +65,7 @@ keiko start</code></pre>
                 <div class="copy-command">
                   <button type="button" class="c-btn" hidden>
                     <span data-licon="copy" data-size="16" aria-hidden="true"></span>Copy commands</button
-                  ><span role="status"></span>
+                  ><output></output>
                 </div>
                 <a href="docs.html#install"
                   >Read the installation guide
@@ -207,7 +174,7 @@ keiko start</code></pre>
               </svg>
             </div>
             <figcaption tabindex="-1">
-              <div class="steps" role="group" aria-label="View a step" hidden>
+              <fieldset class="steps" aria-label="View a step" hidden>
                 <button
                   type="button"
                   data-time="3.55"
@@ -227,7 +194,7 @@ keiko start</code></pre>
                 >
                   Source
                 </button>
-              </div>
+              </fieldset>
               <span class="outcome"
                 >Two approvals are required. One must come from the release owner, according to page
                 8.</span
@@ -240,7 +207,7 @@ keiko start</code></pre>
                 <span aria-hidden="true" data-licon="pause" data-size="15"></span
                 ><span aria-hidden="true" data-licon="play" data-size="15"></span><span>Pause</span>
               </button>
-              <span role="status" class="step-description"></span>
+              <output class="step-description"></output>
             </figcaption>
           </figure>
         </section>
@@ -334,7 +301,7 @@ keiko start</code></pre>
                 </svg>
               </div>
               <figcaption tabindex="-1">
-                <div class="steps" role="group" aria-label="View a step" hidden>
+                <fieldset class="steps" aria-label="View a step" hidden>
                   <button
                     type="button"
                     data-time="2.68"
@@ -354,7 +321,7 @@ keiko start</code></pre>
                   >
                     Answer
                   </button>
-                </div>
+                </fieldset>
                 <span class="outcome"
                   >The Pod processes two files. Chat cites page 8 of the release guide.</span
                 ><button
@@ -367,7 +334,7 @@ keiko start</code></pre>
                   ><span aria-hidden="true" data-licon="play" data-size="15"></span
                   ><span>Pause</span>
                 </button>
-                <span role="status" class="step-description"></span>
+                <output class="step-description"></output>
               </figcaption>
             </figure>
           </section>
@@ -430,7 +397,7 @@ keiko start</code></pre>
                 </svg>
               </div>
               <figcaption tabindex="-1">
-                <div class="steps" role="group" aria-label="View a step" hidden>
+                <fieldset class="steps" aria-label="View a step" hidden>
                   <button
                     type="button"
                     data-time="3.88"
@@ -450,7 +417,7 @@ keiko start</code></pre>
                   >
                     Page 8
                   </button>
-                </div>
+                </fieldset>
                 <span class="outcome"
                   >Page 8 confirms that one reviewer must be the release owner.</span
                 ><button
@@ -463,7 +430,7 @@ keiko start</code></pre>
                   ><span aria-hidden="true" data-licon="play" data-size="15"></span
                   ><span>Pause</span>
                 </button>
-                <span role="status" class="step-description"></span>
+                <output class="step-description"></output>
               </figcaption>
             </figure>
           </section>
@@ -471,43 +438,74 @@ keiko start</code></pre>
         <section class="handoff" aria-labelledby="turn">
           <div class="handoff-frame">
             <p class="label">From Chat to Coding Workbench</p>
-            <h2 id="turn">Turn the evidence into a task.</h2>
-            <p>
-              Choose the part of the rule you want to test, then describe that change in Coding
-              Workbench.
+            <h2 id="turn">One sentence. Two tests.</h2>
+            <p class="rule-prompt">
+              Pick a condition in the release guide to see what to ask Coding Workbench.
             </p>
+            <fieldset class="rule-choice">
+              <legend>Choose a condition</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="condition"
+                  value="count"
+                  checked
+                  aria-controls="test-suggestion"
+                />
+                Number of approvals
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="condition"
+                  value="owner"
+                  aria-controls="test-suggestion"
+                />
+                Release owner
+              </label>
+            </fieldset>
             <div class="trail">
               <div class="excerpt">
                 <span><span data-licon="files" data-size="19"></span> Release guide.pdf · 8</span>
                 <p>
-                  Collect <mark>two approvals</mark>, including the release owner’s, before
-                  publishing.
+                  Collect <mark class="by-count">two approvals</mark>, including
+                  <mark class="by-owner">the release owner’s</mark>, before publishing.
                 </p>
               </div>
               <svg viewBox="0 0 220 130" width="220" height="130" fill="none" aria-hidden="true">
                 <path d="M7 65H57C117 65 96 14 150 14H211 M57 65C117 65 96 116 150 116H211" />
-                <path class="trace" d="M7 65H57C117 65 96 14 150 14H211" pathLength="1" />
+                <path class="trace by-count" d="M7 65H57C117 65 96 14 150 14H211" pathLength="1" />
                 <path
-                  class="tip"
+                  class="tip by-count"
                   stroke="none"
                   d="M7 65H57C117 65 96 14 150 14H211"
                   pathLength="1"
                 />
-                <path class="trace" d="M7 65H57C117 65 96 116 150 116H211" pathLength="1" />
                 <path
-                  class="tip"
+                  class="trace by-owner"
+                  d="M7 65H57C117 65 96 116 150 116H211"
+                  pathLength="1"
+                />
+                <path
+                  class="tip by-owner"
                   stroke="none"
                   d="M7 65H57C117 65 96 116 150 116H211"
                   pathLength="1"
                 />
                 <circle cx="7" cy="65" r="5" />
-                <circle cx="211" cy="14" r="5" />
-                <circle cx="211" cy="116" r="5" />
+                <circle class="by-count" cx="211" cy="14" r="5" />
+                <circle class="by-owner" cx="211" cy="116" r="5" />
               </svg>
-              <div class="instruction">
-                <span><span data-licon="terminal" data-size="19"></span> Your instruction</span>
-                <p>Require <mark>two approvals</mark>.</p>
-                <p>Run the test.</p>
+              <div class="instruction" id="test-suggestion" aria-live="polite" aria-atomic="true">
+                <span><span data-licon="terminal" data-size="19"></span> Example instruction</span>
+                <div class="test-cases">
+                  <p class="by-count">
+                    Test that a release with <mark>only one approval</mark> is blocked.
+                  </p>
+                  <p class="by-owner">
+                    Test that two approvals <mark>without the release owner</mark> are insufficient.
+                  </p>
+                </div>
               </div>
             </div>
           </div>
@@ -608,7 +606,7 @@ keiko start</code></pre>
               </svg>
             </div>
             <figcaption tabindex="-1">
-              <div class="steps" role="group" aria-label="View a step" hidden>
+              <fieldset class="steps" aria-label="View a step" hidden>
                 <button
                   type="button"
                   data-time="5.28"
@@ -628,7 +626,7 @@ keiko start</code></pre>
                 >
                   Test
                 </button>
-              </div>
+              </fieldset>
               <span class="outcome">The count test passes with a minimum of two approvals.</span
               ><button
                 hidden
@@ -639,7 +637,7 @@ keiko start</code></pre>
                 <span aria-hidden="true" data-licon="pause" data-size="15"></span
                 ><span aria-hidden="true" data-licon="play" data-size="15"></span><span>Pause</span>
               </button>
-              <span role="status" class="step-description"></span>
+              <output class="step-description"></output>
             </figcaption>
           </figure>
         </section>
@@ -694,7 +692,7 @@ keiko start</code></pre>
                   </div>
                 </div>
                 <figcaption tabindex="-1">
-                  <div class="steps" role="group" aria-label="View a step" hidden>
+                  <fieldset class="steps" aria-label="View a step" hidden>
                     <button
                       type="button"
                       data-time="4.65"
@@ -714,7 +712,7 @@ keiko start</code></pre>
                     >
                       Start
                     </button>
-                  </div>
+                  </fieldset>
                   <span class="outcome">Install and update Keiko through your npm registry.</span
                   ><button
                     hidden
@@ -726,7 +724,7 @@ keiko start</code></pre>
                     ><span aria-hidden="true" data-licon="play" data-size="15"></span
                     ><span>Pause</span>
                   </button>
-                  <span role="status" class="step-description"></span>
+                  <output class="step-description"></output>
                 </figcaption>
               </figure>
             </section>
@@ -811,7 +809,7 @@ keiko start</code></pre>
                   </svg>
                 </div>
                 <figcaption tabindex="-1">
-                  <div class="steps" role="group" aria-label="View a step" hidden>
+                  <fieldset class="steps" aria-label="View a step" hidden>
                     <button
                       type="button"
                       data-time="2.98"
@@ -831,7 +829,7 @@ keiko start</code></pre>
                     >
                       Result
                     </button>
-                  </div>
+                  </fieldset>
                   <span class="outcome"
                     >A one-time approval lets the reviewed push proceed. The task resumes.</span
                   ><button
@@ -844,7 +842,7 @@ keiko start</code></pre>
                     ><span aria-hidden="true" data-licon="play" data-size="15"></span
                     ><span>Pause</span>
                   </button>
-                  <span role="status" class="step-description"></span>
+                  <output class="step-description"></output>
                 </figcaption>
               </figure>
             </section>
@@ -871,15 +869,6 @@ keiko start</code></pre>
         </div>
       </section>
     </main>
-    <footer class="wrap">
-      <a href="#top" class="brand"
-        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
-      ><span>maintainer-curated open source</span>
-      <nav aria-label="Resources">
-        <a href="https://github.com/oscharko-dev/Keiko">GitHub</a><a href="docs.html">Docs</a
-        ><a href="blog.html">Blog</a
-        ><a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE">Apache 2.0 licence</a>
-      </nav>
-    </footer>
+    <!-- site:footer -->
   </body>
 </html>

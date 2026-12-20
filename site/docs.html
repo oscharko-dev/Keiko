@@ -8,44 +8,10 @@
       name="description"
       content="Install Keiko and use a local workspace with your own models, Knowledge Pods and repository."
     />
-    <link rel="icon" href="../design-system/assets/keiko-logo.svg" />
-    <script src="theme.js"></script>
-    <link rel="stylesheet" href="../design-system/keiko-fonts.css" />
-    <link rel="stylesheet" href="../design-system/keiko-tokens.css" />
-    <link rel="stylesheet" href="../design-system/keiko-semantic-tokens.css" />
-    <link rel="stylesheet" href="../design-system/surface-tokens.css" />
-    <link rel="stylesheet" href="../design-system/components.css" />
-    <link rel="stylesheet" href="site.css" />
-    <script defer src="../design-system/lift-glyphs.js"></script>
-    <link rel="stylesheet" href="library.css" />
-    <script defer src="guide.js"></script>
+    <!-- site:head -->
   </head>
   <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <header class="wrap mast">
-      <a href="index.html#top" class="brand"
-        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
-      >
-      <details class="sections">
-        <summary>
-          Product <span data-licon="chevron" aria-hidden="true" data-size="15"></span>
-        </summary>
-        <nav aria-label="Product">
-          <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
-          ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
-        </nav>
-      </details>
-      <div class="tools">
-        <a href="docs.html" aria-current="page">Docs</a><a href="blog.html">Blog</a>
-        <button id="theme" hidden aria-label="Dark mode" type="button">
-          <span aria-hidden="true" data-licon="sun" data-size="20"></span
-          ><span aria-hidden="true" data-licon="moon" data-size="20"></span>
-        </button>
-        <a class="repository" href="https://github.com/oscharko-dev/Keiko"
-          >GitHub <span aria-hidden="true" data-licon="external" data-size="15"></span
-        ></a>
-      </div>
-    </header>
+    <!-- site:mast -->
 
     <main class="wrap manual" id="main">
       <header class="manual-intro prose">
@@ -66,7 +32,7 @@
               <span aria-hidden="true" data-licon="close" data-size="18"></span>
             </button>
           </div>
-          <p role="status"></p>
+          <output></output>
         </div>
         <div class="chapters">
           <a href="#install"
@@ -199,9 +165,10 @@ keiko start</code></pre>
           </p>
           <blockquote>How many approvals are required, and who must give one of them?</blockquote>
           <p>
-            Open the citation under <strong>Knowledge evidence</strong>. Compare the answer with the
-            cited passage, including any exceptions. If the answer has no citation, check which Pod
-            is selected and whether the document is indexed.
+            Expand <strong>Knowledge evidence</strong>. Open the cited passage if available. If
+            there is no preview, check the filename and read the original document. Compare the
+            answer with the text, including any exceptions. If the answer has no citation, check
+            which Pod is selected and whether the document is indexed.
           </p>
           <a
             href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0034-hybrid-multi-source-grounding.md"
@@ -308,15 +275,6 @@ keiko start</code></pre>
         <a class="more" href="#main">Back to the guide</a>
       </article>
     </main>
-    <footer class="wrap">
-      <a href="#top" class="brand"
-        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
-      ><span>maintainer-curated open source</span>
-      <nav aria-label="Resources">
-        <a href="https://github.com/oscharko-dev/Keiko">GitHub</a><a href="docs.html">Docs</a
-        ><a href="blog.html">Blog</a
-        ><a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE">Apache 2.0 licence</a>
-      </nav>
-    </footer>
+    <!-- site:footer -->
   </body>
 </html>

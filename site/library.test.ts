@@ -118,3 +118,12 @@ await test("the directory follows the reading position without rewriting links",
   assert.equal(page.url(), url("docs") + "#knowledge");
   assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
 });
+
+await test("files-only text citations can be checked without an in-app preview", async () => {
+  const article = await readFile(join(import.meta.dirname, "check-a-citation.html"), "utf8");
+  const docs = await readFile(join(import.meta.dirname, "docs.html"), "utf8");
+  assert.match(article, /<strong>Files…<\/strong>/u);
+  assert.match(article, /<code>Release guide\.txt<\/code>\s+in your text editor/u);
+  assert.doesNotMatch(article, /open the citation/iu);
+  assert.match(docs, /no preview[\s\S]*original document/iu);
+});

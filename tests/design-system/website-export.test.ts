@@ -27,6 +27,10 @@ it("publishes the declared content with browser assets and leaves existing expor
   const assets = join(output, "design-system");
   expect(await readdir(assets)).toContain("surface-tokens-ink.css");
   expect(await readdir(assets)).not.toContain("evidence");
+  const palette = await readFile(join(assets, "keiko-tokens.css"), "utf8");
+  expect(palette).toContain("forced-colors: active");
+  expect(palette).toContain('[data-theme="light"]');
+  expect(palette).not.toMatch(/--hc-|data-hc|prefers-contrast/u);
   expect(await readFile(join(output, "index.html"), "utf8")).not.toContain("../design-system/");
 });
 

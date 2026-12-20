@@ -2,23 +2,27 @@
 
 Start with the [website design guide](../design-system/WEBSITE.md). Preview the exported index.html so the browser receives JavaScript and all design assets. The page consumes the design system’s primitive, semantic and surface tokens, local type, Lift icons, logo, buttons, pills and composer. The page stylesheet owns editorial layout and the scaled-down product scenes.
 
+## Reading and themes
+
+Use the app’s system font for headings, explanations, inputs and article text. Keep code, terminal output and source chips in the bundled JetBrains Mono. Use the same light and dark surfaces as the product. The browser test compares these with the generated app tokens. The export excludes the app’s optional contrast palette and retains native forced colours. Test new text on the actual background, including tinted selections, with the shared contrast calculator. The publication requires a ratio of at least 7 to 1 for text and 3 to 1 for control boundaries and focus indicators.
+
 ## Static deployment
 
-Use the Node.js 26 toolchain from the repository root and choose a new output directory.
+Use Node.js 26 and the repository dependencies from the repository root. The command prints a fresh temporary directory containing the public files.
 
 ```sh
-node site/export.ts /path/to/keiko-public
+node site/export.ts
 ```
 
 The exporter strips types from the three local browser scripts using Node’s built-in TypeScript support. The command can print an experimental API warning. Open the exported index.html locally or serve the output from a local HTTP server.
 
-Upload **only the contents of that directory** to an HTTPS static host. Serve index.html as the directory default. Keep the relative design-system directory, including the font licence. Paths work under a subdirectory. Enable compression, serve JS, SVG and WOFF2 with their correct MIME types and revalidate the unversioned assets on deployment. The export refuses an existing directory. Publish it atomically, retaining the previous output for rollback. No application server, analytics, package installation, external assets or runtime configuration are required. This change does not enable hosting.
+Upload **only the contents of that directory** to an HTTPS static host. Serve index.html as the directory default. Keep the relative design-system directory, including the font licence. Paths work under a subdirectory. Enable compression, serve JS, SVG and WOFF2 with their correct MIME types and revalidate the unversioned assets on deployment. Copy the output to the host before temporary files are cleared. Publish it atomically, retaining the previous output for rollback. No application server, analytics, package installation, external assets or runtime configuration are required. This change does not enable hosting.
 
 ## Publish a post or video lesson
 
 The blog is maintained in Git. Its index is [blog.html](blog.html). The [publication list](publication.json) names the posts and local media that ship. Drafts and templates stay outside the export. Every article works as a standalone URL.
 
-1. Copy [check-a-citation.html](check-a-citation.html) to a lowercase, hyphenated name in this directory. Update the title, description, heading, content and next link. Use plain text for every instruction. Keep decorative artwork separate from the text. Check the workflow on a clean practice project before publishing.
+1. Keep the three layout comments `site:head`, `site:mast` and `site:footer` in order. The exporter inserts the shared navigation and assets before publication. Copy [check-a-citation.html](check-a-citation.html) to a lowercase, hyphenated name in this directory. Update the title, description, heading, content and next link. Use plain text for every instruction. Keep decorative artwork separate from the text. Check the workflow on a clean practice project before publishing.
 2. Copy the entire article element in the blog index, including its link and the .story-copy wrapper used for search. The first article is featured. Set the destination, topic, title and summary. For a lesson, label the link “Watch tutorial” and include its actual duration. Add the file name without `.html` to `posts` in the publication list.
 3. For a recording, replace the article illustration with the [native video fragment](templates/video.html). Put the matching video, poster and timed English captions under `site/media/`. Change every example reference, title, dimension and the full transcript. Describe essential visual changes in the narration or provide a described version. Use practice data, remove private metadata and check the recording for sensitive details. Publish only media cleared for redistribution.
 4. List each media file by name in `media`. For example, the fragment uses `["citation.mp4", "citation.webp", "citation-en.vtt"]`. Lowercase names may include digits and hyphens. The export accepts MP4, WebM, WebVTT, WebP and AVIF. Keep a broadly supported MP4 source when offering WebM. Optimise the poster from the original capture. Preserve readable UI at 2× and avoid upscaling. The player never autoplays. Reserve its aspect ratio and use native controls.
@@ -30,7 +34,7 @@ The home page, blog covers and documentation use the Keiko SVG logo, Lift glyphs
 
 ## Motion and access
 
-Each scene uses HTML and SVG with one 17-second loop of transform and opacity effects. Timings in seconds live with the elements in index.html. The first pair in data-stream sets the writing interval. A draft or shell command appears by character and a response by word. Use data-show and data-until for a panel or a temporary message and data-point for a pointer destination. Keep the reading pause at the end. Reserve layout space for each final frame.
+Each scene uses HTML and SVG with one 17-second timeline for text, focus cues and movement. Timings in seconds live with the elements in index.html. The first pair in data-stream sets the writing interval. Drafts, commands and responses use word groups, with time weighted by their length. Use data-show and data-until for a panel or a temporary message and data-point for a pointer destination. Keep the reading pause at the end. Reserve layout space for each final frame.
 
 Each of the three named stops in a scene has a data-time position in seconds and a data-description for the polite status announcement. Selecting a stop freezes every effect in the scene. The caption and nearby explanation stay available to screen readers without announcing every letter. Animated replicas are outside the tab order. Each scene pauses outside the viewport, in a hidden tab, on hover and on focus. Pause keeps the scene stopped until Resume. The HTML is the final still when scripts are unavailable or the person requests reduced motion. Check transitions with the OS preference both before and during playback.
 

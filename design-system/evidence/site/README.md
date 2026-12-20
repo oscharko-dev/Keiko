@@ -18,6 +18,7 @@ Page views use reduced motion. The demo close-ups show the three selectable stop
 | Partial results article | [View](desktop-light/partly-read.webp)      | [View](desktop-dark/partly-read.webp)      | [View](mobile-light/partly-read.webp)      | [View](mobile-dark/partly-read.webp)      |
 | Models article          | [View](desktop-light/local-models.webp)     | [View](desktop-dark/local-models.webp)     | [View](mobile-light/local-models.webp)     | [View](mobile-dark/local-models.webp)     |
 | Rule to task            | [View](desktop-light/handoff.webp)          | [View](desktop-dark/handoff.webp)          | [View](mobile-light/handoff.webp)          | [View](mobile-dark/handoff.webp)          |
+| Release owner           | [View](desktop-light/owner.webp)            | [View](desktop-dark/owner.webp)            | [View](mobile-light/owner.webp)            | [View](mobile-dark/owner.webp)            |
 | Chat · Ask              | [View](desktop-light/workspace-1.webp)      | [View](desktop-dark/workspace-1.webp)      | [View](mobile-light/workspace-1.webp)      | [View](mobile-dark/workspace-1.webp)      |
 | Chat · Answer           | [View](desktop-light/workspace-2.webp)      | [View](desktop-dark/workspace-2.webp)      | [View](mobile-light/workspace-2.webp)      | [View](mobile-dark/workspace-2.webp)      |
 | Chat · Source           | [View](desktop-light/workspace-3.webp)      | [View](desktop-dark/workspace-3.webp)      | [View](mobile-light/workspace-3.webp)      | [View](mobile-dark/workspace-3.webp)      |

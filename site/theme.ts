@@ -26,6 +26,7 @@
       apply();
       try {
         window.localStorage.setItem(key, choice);
+        button.removeAttribute("title");
       } catch {
         button.setAttribute("title", "Theme applies to this page only");
       }
@@ -65,7 +66,7 @@
   }
   function installCopy(): void {
     const copy = document.querySelector(".copy-command button");
-    const output = document.querySelector(".copy-command [role=status]");
+    const output = document.querySelector(".copy-command output");
     const code = document.querySelector(".install-box code");
     if (!copy || !output || !code || !window.isSecureContext || !("clipboard" in navigator)) return;
     copy.removeAttribute("hidden");
@@ -85,7 +86,10 @@
   apply();
   scheme.addEventListener("change", apply);
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) choice = readTheme();
+    if (event.persisted) {
+      choice = readTheme();
+      document.querySelector("#theme")?.removeAttribute("title");
+    }
     apply();
   });
   document.addEventListener("DOMContentLoaded", () => {

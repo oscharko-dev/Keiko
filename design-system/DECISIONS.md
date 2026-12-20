@@ -37,3 +37,11 @@ Keep public examples aligned with [authority](../docs/adr/ADR-0129-product-wide-
 The [website guide](WEBSITE.md) maps public surfaces to Keiko components. Keep the website independent of the installed product and the public export independent of review artifacts. The owner selects the hosting environment, cache policy and publication date. No hosting or analytics is enabled by this change.
 
 Under reduced motion, show the result and explanatory text. For motion-enabled examples, offer a direct route to each step with an announcement, plus explicit pause and resume. The temporary review recordings only document playback. Tutorial recordings require editorial review, captions and a transcript before publication.
+
+### Selecting a condition
+
+In the release example the reader can choose between counting approvals and checking the release owner. This changes only the example instruction. The subsequent Workbench demonstration checks the number of approvals. Always state that coverage boundary.
+
+### Website colour and type
+
+Offer the two standard product themes on the public site. Keep the operating system’s forced colours available. The app’s optional high contrast palette stays in the app. Use the product font stacks and common colours in both themes. Mix the existing accent and ink for small editorial text so it remains legible over a tint. Require 7 to 1 text contrast on these pages, including demo stops and secondary labels. Visible control boundaries and focus indicators need 3 to 1 against their neighbours.

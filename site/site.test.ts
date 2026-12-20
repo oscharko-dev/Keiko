@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { chromium, type Page } from "@playwright/test";
-import { exportSite, readPublication } from "./export.ts";
+import { exportSite, productTokens, readPublication } from "./export.ts";
 
 async function open(page: Page, directory: string): Promise<void> {
   await page.route("**/*", (route) => {
@@ -52,6 +52,27 @@ async function checkLayout(page: Page): Promise<void> {
   }
 }
 
+async function checkRuleChoice(page: Page): Promise<void> {
+  const count = page.getByRole("radio", { name: "Number of approvals" });
+  const owner = page.getByRole("radio", { name: "Release owner" });
+  assert.equal(await page.getByRole("radio").count(), 2);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await count.focus();
+    assert.ok(await count.isChecked());
+    const height = await page.locator(".trail").evaluate((node) => node.clientHeight);
+    await count.press("ArrowRight");
+    assert.ok(await owner.isChecked());
+    assert.match(await page.locator(".instruction").innerText(), /without the release owner/u);
+    assert.equal(await page.locator(".trail").evaluate((node) => node.clientHeight), height);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await owner.press("ArrowLeft");
+    assert.ok(await count.isChecked());
+    assert.match(await page.locator(".instruction").innerText(), /one approval/u);
+    assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  }
+}
+
 async function checkNavigation(page: Page): Promise<void> {
   const nav = page.getByRole("navigation", { name: "Product" });
   const summary = page.locator("details.sections > summary");
@@ -94,8 +115,66 @@ async function checkTextSpacing(page: Page): Promise<void> {
   assert.equal(width, 320, page.url());
 }
 
+async function checkProductStyles(page: Page): Promise<void> {
+  const product = productTokens();
+  const offBrand = await page.evaluate((css: string) => {
+    const reference = document.createElement("iframe");
+    reference.hidden = true;
+    document.body.append(reference);
+    const doc = reference.contentDocument;
+    if (!doc) throw new Error("Missing font comparison document");
+    const style = doc.createElement("style");
+    style.textContent = css;
+    doc.head.append(style);
+    doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
+    const productStyle = doc.defaultView?.getComputedStyle(doc.documentElement);
+    const websiteStyle = getComputedStyle(document.documentElement);
+    const palette = [
+      "--surface",
+      "--bg",
+      "--card",
+      "--card-2",
+      "--inset",
+      "--fg",
+      "--fg-muted",
+      "--accent",
+      "--accent-bright",
+      "--shadow-pop",
+      "--ok",
+    ];
+    const drift = palette.filter(
+      (token) =>
+        websiteStyle.getPropertyValue(token).trim() !==
+        productStyle?.getPropertyValue(token).trim(),
+    );
+    const resolveFont = (name: string): string => {
+      doc.body.style.fontFamily = "var(" + name + ")";
+      return doc.defaultView?.getComputedStyle(doc.body).fontFamily ?? "";
+    };
+    const ui = resolveFont("--font-ui");
+    const mono = resolveFont("--font-mono");
+    reference.remove();
+    const wrong = (selector: string, font: string): string[] =>
+      Array.from(document.querySelectorAll(selector))
+        .filter((el) => getComputedStyle(el).fontFamily !== font)
+        .map((el) => el.tagName + "." + el.className);
+    return [
+      ...drift,
+      ...wrong(
+        "body,h1,h2,.label,.paper,.excerpt,.chat-title,.finder input,.prose,.stories h3,.instruction",
+        ui,
+      ),
+      ...wrong("pre,code,.terminal,.source,.source-file", mono),
+    ];
+  }, product);
+  assert.deepEqual(offBrand, [], page.url());
+}
+
 async function checkPage(page: Page): Promise<void> {
-  if (page.viewportSize()?.width === 320) await checkTextSpacing(page);
+  if (page.viewportSize()?.width === 320) {
+    await checkTextSpacing(page);
+    await checkProductStyles(page);
+  }
   assert.deepEqual(
     await page
       .locator("[data-licon]")
@@ -293,6 +372,7 @@ await test("Static export works at a subpath and loads only local files", async 
       await page.locator("pre:visible").innerText(),
       /npm install -g @oscharko-dev\/keiko/u,
     );
+    await checkRuleChoice(page);
     await checkLayout(page);
     await page.locator("#theme").press("Enter");
     assert.notEqual(await page.locator("html").getAttribute("data-theme"), colorScheme);

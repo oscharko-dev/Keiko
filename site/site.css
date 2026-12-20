@@ -3,9 +3,15 @@
 }
 html {
   color-scheme: dark;
+  --reading-accent: var(--accent-bright);
+  --reading-tint: color-mix(in oklch, var(--accent-bright) 72%, var(--fg));
+  --reading-ok: color-mix(in oklch, var(--feedback-success) 89%, var(--fg));
   background: var(--surface);
   color: var(--fg);
   font: 100%/1.5 var(--font-ui);
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  text-rendering: auto;
   scroll-padding: 2rem;
 }
 /* Text, fill and borders change together, including during OS switches.
@@ -15,6 +21,9 @@ body .c-btn {
 }
 html[data-theme="light"] {
   color-scheme: light;
+  --reading-accent: color-mix(in oklch, var(--accent-on-tint) 72%, var(--fg));
+  --reading-tint: color-mix(in oklch, var(--accent-on-tint) 62%, var(--fg));
+  --reading-ok: color-mix(in oklch, var(--feedback-success) 60%, var(--fg));
 }
 body,
 h1,
@@ -131,12 +140,12 @@ footer {
 .sections a:hover,
 .tools a:hover,
 .mast .repository {
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .mast .repository {
   padding-inline: 1rem;
   border-radius: var(--radius-control);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-edge);
   color: var(--fg);
   min-height: 2.75rem;
 }
@@ -151,7 +160,7 @@ nav,
   gap: clamp(0.7rem, 1.7vw, 1.4rem);
 }
 .tools [aria-current] {
-  color: var(--accent-text);
+  color: var(--reading-accent);
   text-decoration: underline;
   text-underline-offset: 0.4em;
 }
@@ -209,7 +218,7 @@ h1 {
 }
 em {
   font-style: normal;
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .claim > p:not(.label),
 .copy > p:not(.label),
@@ -246,6 +255,13 @@ em {
 .install {
   width: fit-content;
   max-width: 100%;
+}
+/* Preserve the primary button silhouette on both surfaces. */
+html[data-theme="light"] .c-btn--primary {
+  border-color: var(--reading-accent);
+}
+html[data-theme="light"] .c-btn--primary:hover {
+  background: var(--reading-accent);
 }
 .install summary {
   width: fit-content;
@@ -293,13 +309,17 @@ code,
   gap: 0.6rem;
   font-size: 0.875rem;
 }
+.copy-command button,
+.copy-command button:hover {
+  border-color: var(--control-edge);
+}
 .copy-command button {
   min-block-size: var(--target-touch);
 }
 .install-box a {
   text-decoration: underline;
   text-underline-offset: 0.2em;
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .story,
 .enterprise,
@@ -335,9 +355,9 @@ code,
   grid-column: 1/-1;
 }
 .label {
-  color: var(--accent-text);
-  font: var(--weight-medium) 0.79rem/1.6 var(--font-mono);
-  letter-spacing: 0.08em;
+  color: var(--reading-accent);
+  font: var(--weight-semibold) 0.8rem/1.55 var(--font-ui);
+  letter-spacing: 0.065em;
   text-transform: uppercase;
 }
 h2 {
@@ -380,7 +400,7 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: var(--space-4);
-  color: var(--accent-text);
+  color: var(--reading-accent);
   font-weight: var(--weight-medium);
   min-height: 44px;
   margin-top: auto;
@@ -470,6 +490,10 @@ footer > span {
   border: 1px solid var(--border-default);
 }
 .steps {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 0.25rem;
@@ -486,7 +510,7 @@ footer > span {
   color: var(--fg);
 }
 .steps [aria-pressed="true"] {
-  color: var(--accent-on-tint);
+  color: var(--reading-tint);
   background: var(--accent-dim);
   text-decoration: underline;
   text-underline-offset: 0.25em;
@@ -562,7 +586,7 @@ figcaption {
 .rail span:first-child {
   background: var(--accent-dim);
   border-radius: var(--radius-control);
-  color: var(--accent-on-tint);
+  color: var(--reading-tint);
 }
 .rail span:last-child {
   margin-top: auto;
@@ -608,10 +632,10 @@ figcaption {
   color: var(--fg);
 }
 .chrome > :first-child {
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .ok {
-  color: var(--feedback-success);
+  color: var(--reading-ok);
 }
 .decision .file {
   display: grid;
@@ -732,11 +756,11 @@ small {
   align-content: center;
 }
 .paper {
-  font-family: Georgia, serif;
+  font-family: var(--font-ui);
   font-size: 1rem;
 }
 mark {
-  color: var(--accent-on-tint);
+  color: var(--reading-tint);
   background: var(--accent-dim);
 }
 .diff {
@@ -753,7 +777,7 @@ mark {
 }
 .diff code:last-of-type {
   background: var(--accent-dim);
-  color: var(--accent-on-tint);
+  color: var(--reading-tint);
 }
 .command,
 .result,
@@ -1102,18 +1126,18 @@ mark {
   padding: 0.7rem 1rem 0;
 }
 .sources strong {
-  color: var(--accent-text);
+  color: var(--reading-accent);
 }
 .sources .c-pill {
   white-space: normal;
   font-size: 0.8rem;
 }
-.chat-title,
-.workspace .source,
-.workspace .source-file {
+.source,
+.source-file {
   font: var(--weight-medium) 0.81rem/1.5 var(--font-mono);
 }
 .chat-title {
+  font: var(--weight-medium) 0.81rem/1.5 var(--font-ui);
   padding: 0.1rem 0.42rem;
   background: var(--surface);
   border-radius: 0.3rem;
@@ -1188,7 +1212,7 @@ code {
   border-top: 1px solid var(--line);
 }
 .handoff-frame {
-  padding: clamp(3rem, 6vw, 5rem) 0;
+  padding: clamp(2.5rem, 6vh, 5rem) 0;
   display: grid;
   justify-items: center;
   text-align: center;
@@ -1201,7 +1225,7 @@ code {
   text-wrap: balance;
 }
 .trail {
-  margin-top: 2rem;
+  margin-top: var(--space-5);
   width: min(100%, 66rem);
   display: grid;
   grid-template-columns: 1fr 22% 1fr;
@@ -1220,12 +1244,12 @@ code {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  font: var(--weight-medium) 0.88rem/1.5 var(--font-mono);
+  font: var(--weight-medium) 0.88rem/1.5 var(--font-ui);
   color: var(--fg-muted);
   margin-bottom: 1.5rem;
 }
 .trail .excerpt {
-  font-family: Georgia, serif;
+  font-family: var(--font-ui);
 }
 .trail > svg {
   color: var(--accent-solid);
@@ -1272,7 +1296,7 @@ code {
 }
 @keyframes settle {
   from {
-    transform: translateY(1.75rem);
+    transform: translateY(clamp(10px, 1.6vw, 22px));
   }
   to {
     transform: none;
@@ -1283,7 +1307,7 @@ code {
     transform: translateY(0);
   }
   to {
-    transform: translateY(-30%);
+    transform: translateY(-18%);
   }
 }
 @keyframes underline {
@@ -1305,15 +1329,15 @@ code {
       animation-range: exit 0% exit 100%;
     }
     .feature .demo {
-      animation: settle linear both;
+      animation: settle var(--ease-out) both;
       animation-timeline: view();
-      animation-range: entry 0% entry 55%;
+      animation-range: entry 0% entry 64%;
     }
     .handoff {
       view-timeline-name: --passage;
     }
     .trace {
-      animation: connect linear both;
+      animation: connect ease-in-out both;
       animation-timeline: --passage;
       animation-range: entry 20% entry 80%;
     }
@@ -1341,7 +1365,7 @@ code {
       animation-range: contain 65% contain 90%;
     }
     .instruction {
-      animation: settle linear both;
+      animation: settle var(--ease-out) both;
       animation-timeline: --passage;
       animation-range: contain 40% contain 85%;
     }
@@ -1416,12 +1440,12 @@ html[data-theme] #theme[hidden] {
       stroke-width: 7;
       stroke-linecap: round;
       stroke-dasharray: 0.01 0.99;
-      animation: follow-branch linear both;
+      animation: follow-branch ease-in-out both;
       animation-timeline: --passage;
       animation-range: entry 20% entry 80%;
     }
     .trail circle:not(:first-of-type) {
-      animation: arrive linear both;
+      animation: arrive var(--ease-out) both;
       animation-timeline: --passage;
       animation-range: entry 76% entry 84%;
     }
@@ -1442,5 +1466,129 @@ html[data-theme] #theme[hidden] {
     .trail circle:not(:first-of-type) {
       animation-range: contain 66% contain 74%;
     }
+  }
+}
+
+/* A source or a command receives a short underline, never a flashing halo. */
+.terminal small[data-show] {
+  position: relative;
+}
+.cue {
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 2px;
+  opacity: 0;
+  background: var(--accent-solid);
+  transform-origin: left;
+  pointer-events: none;
+}
+.choices .cue {
+  inset-inline: var(--space-4);
+  bottom: var(--space-2);
+  background: currentColor;
+}
+.typing span {
+  box-decoration-break: clone;
+}
+
+/* Each path follows one clause of the source. Keep both prompts in the same
+   grid cell so switching a condition never shifts the rest of the article. */
+.rule-prompt,
+.rule-choice {
+  display: none;
+}
+.rule-choice {
+  align-items: stretch;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2);
+  min-inline-size: 0;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-surface);
+  background: var(--card);
+}
+.rule-choice legend {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rule-choice label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-radius: var(--radius-control);
+  min-height: 44px;
+  text-align: left;
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+}
+.rule-choice input {
+  margin: 0;
+  accent-color: var(--reading-accent);
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+  cursor: pointer;
+}
+.rule-choice label:hover {
+  background: var(--card-2);
+}
+.rule-choice label:has(:checked) {
+  background: var(--accent-dim);
+  color: var(--reading-tint);
+}
+.rule-choice label:has(:focus-visible) {
+  outline: var(--focus-w) solid var(--fg);
+  outline-offset: 1px;
+}
+.test-cases {
+  display: grid;
+  gap: var(--space-4);
+}
+@supports selector(:has(*)) {
+  .rule-prompt {
+    display: block;
+  }
+  .rule-choice {
+    display: flex;
+  }
+  @media (max-width: 32rem) {
+    .rule-choice {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      justify-self: stretch;
+    }
+  }
+  .test-cases > p {
+    grid-area: 1/1;
+  }
+}
+.handoff-frame:has([value="count"]:checked) .excerpt .by-owner,
+.handoff-frame:has([value="owner"]:checked) .excerpt .by-count {
+  color: inherit;
+  background: none;
+  animation: none;
+}
+.handoff-frame:has([value="count"]:checked) :is(.test-cases, svg) .by-owner,
+.handoff-frame:has([value="owner"]:checked) :is(.test-cases, svg) .by-count {
+  visibility: hidden;
+}
+@media (forced-colors: active) {
+  .rule-choice label:has(:checked) {
+    border-inline-start: 3px solid Highlight;
+  }
+  .trail mark {
+    text-decoration: underline;
+  }
+  .handoff-frame:has([value="count"]:checked) .excerpt .by-owner,
+  .handoff-frame:has([value="owner"]:checked) .excerpt .by-count {
+    text-decoration: none;
   }
 }

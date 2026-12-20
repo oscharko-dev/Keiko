@@ -12,18 +12,42 @@
     end = seconds,
     slide = false,
   ): void {
-    const hidden = { opacity: 0, transform: slide ? "translateY(5px)" : "none" };
+    const hidden = { opacity: 0, transform: slide ? "translateY(7px)" : "none" };
     const shown = { opacity: 1, transform: "none" };
-    const fade = Math.min(slide ? 0.48 : 0.16, (end - start) / 2);
+    const fade = Math.min(slide ? 0.38 : 0.115, (end - start) / 2);
     items.push(
       element.animate(
         [
           { ...hidden, offset: 0 },
           { ...hidden, offset: start / seconds, easing: "cubic-bezier(.2,.65,.3,1)" },
           { ...shown, offset: (start + fade) / seconds },
-          { ...shown, offset: (end - (end === seconds ? 0.5 : Math.min(fade, 0.15))) / seconds },
+          { ...shown, offset: (end - (end === seconds ? 0.65 : Math.min(fade, 0.15))) / seconds },
           { ...hidden, offset: end / seconds },
           { ...hidden, offset: 1 },
+        ],
+        { duration: seconds * 1000, iterations: Infinity },
+      ),
+    );
+  }
+
+  // Preserve the text and the line breaks of the final still. Group glyphs into
+  // words, then weight the clock by length and by natural reading pauses.
+  function readingTime(word: string, typing: boolean): number {
+    const length = Array.from(word).length;
+    if (typing) return length + 1;
+    return 3 + Math.min(length, 9) + (/[.!?,]$/u.test(word) ? 5 : 0);
+  }
+
+  function keystrokes(items: Animation[], element: HTMLElement, start: number, end: number): void {
+    const caret = "inset -2px 0 var(--accent-solid)";
+    const rest = "none";
+    items.push(
+      element.animate(
+        [
+          { boxShadow: rest, offset: 0 },
+          { boxShadow: rest, offset: start / seconds, easing: "steps(1, start)" },
+          { boxShadow: caret, offset: end / seconds, easing: "steps(1, start)" },
+          { boxShadow: rest, offset: 1 },
         ],
         { duration: seconds * 1000, iterations: Infinity },
       ),
@@ -34,22 +58,49 @@
     const [start, end] = (element.dataset.stream ?? "").split(",").map(Number);
     if (start === undefined || end === undefined || end <= start || !Number.isFinite(end - start))
       return;
-    const typing = element.closest(".draft, .terminal");
-    const text = element.textContent.trim().replaceAll(/\s+/gu, " ");
-    const words = typing ? Array.from(text) : text.split(" ");
+    const typing = Boolean(element.closest(".draft, .terminal"));
+    if (typing) element.classList.add("typing");
+    const words = element.textContent.trim().split(/\s+/u);
+    const total = words.reduce((sum, word) => sum + readingTime(word, typing), 0);
+    const interval = (end - start) / total;
     element.replaceChildren();
+    let time = start;
     words.forEach((word, index) => {
       const span = document.createElement("span");
       span.textContent = word;
       element.append(span);
-      if (!typing && index + 1 < words.length) element.append(" ");
-      reveal(
-        items,
-        span,
-        start + ((end - start) * index) / words.length,
-        Number(element.dataset.until ?? seconds),
-      );
+      if (index + 1 < words.length) element.append(" ");
+      const next = time + readingTime(word, typing) * interval;
+      reveal(items, span, time, Number(element.dataset.until ?? seconds));
+      if (typing) keystrokes(items, span, time, next);
+      time = next;
     });
+  }
+
+  // Draw attention to the evidence or decision precisely when it takes effect.
+  // The decoration lives outside layout. Cancelling its clock restores the still.
+  function actionCue(items: Animation[], scene: HTMLElement): void {
+    const anchor = scene.querySelector("[data-point], .terminal small[data-show]");
+    if (!(anchor instanceof HTMLElement)) return;
+    const tick = Number(anchor.dataset.point ?? anchor.dataset.show);
+    const cue = document.createElement("span");
+    cue.className = "cue";
+    cue.setAttribute("aria-hidden", "true");
+    anchor.append(cue);
+    const hidden = { transform: "scaleX(0)", opacity: 0 };
+    items.push(
+      cue.animate(
+        [
+          { ...hidden, offset: 0 },
+          { ...hidden, offset: tick / seconds, easing: "cubic-bezier(.16,.76,.35,1)" },
+          { transform: "scaleX(1)", opacity: 1, offset: (tick + 0.54) / seconds },
+          { transform: "scaleX(1)", opacity: 1, offset: (tick + 1.12) / seconds },
+          { transform: "scaleX(1)", opacity: 0, offset: (tick + 1.55) / seconds },
+          { ...hidden, offset: 1 },
+        ],
+        { duration: seconds * 1000, iterations: Infinity },
+      ),
+    );
   }
 
   function cursor(items: Animation[], scene: HTMLElement): void {
@@ -62,16 +113,23 @@
     items.push(
       pointer.animate(
         [
-          { opacity: 0, transform: "translate(38px,28px)", offset: 0 },
+          { opacity: 0, transform: "translate(56px,22px)", offset: 0 },
           {
             opacity: 0,
-            transform: "translate(38px,28px)",
-            offset: (time - 1.55) / seconds,
+            transform: "translate(56px,22px)",
+            offset: (time - 1.25) / seconds,
             easing: "cubic-bezier(.22,.62,.3,1)",
           },
-          { opacity: 1, transform: "translate(0,0)", offset: (time - 0.16) / seconds },
-          { opacity: 1, transform: "scale(.91)", offset: time / seconds },
-          { opacity: 0, transform: "translate(0,0)", offset: (time + 0.6) / seconds },
+          {
+            opacity: 1,
+            transform: "translate(12px,1px)",
+            offset: (time - 0.65) / seconds,
+            easing: "ease-out",
+          },
+          { opacity: 1, transform: "translate(0,0)", offset: (time - 0.22) / seconds },
+          { opacity: 1, transform: "scale(.86)", offset: time / seconds },
+          { opacity: 1, transform: "scale(1)", offset: (time + 0.14) / seconds },
+          { opacity: 0, transform: "translate(3px,5px)", offset: (time + 0.52) / seconds },
           { opacity: 0, offset: 1 },
         ],
         { duration: seconds * 1000, iterations: Infinity },
@@ -97,8 +155,9 @@
         bar.animate(
           [
             { transform: "scaleX(0)", offset: 0 },
-            { transform: "scaleX(0)", offset: 2.8 / seconds },
-            { transform: "scaleX(.52)", offset: 4.2 / seconds },
+            { transform: "scaleX(0)", offset: 2.8 / seconds, easing: "ease-out" },
+            { transform: "scaleX(.48)", offset: 4.04 / seconds },
+            { transform: "scaleX(.52)", offset: 4.38 / seconds, easing: "ease-in-out" },
             { transform: "scaleX(1)", offset: 6 / seconds },
             { transform: "scaleX(1)", offset: 1 },
           ],
@@ -115,6 +174,7 @@
       }),
     );
     cursor(items, scene);
+    actionCue(items, scene);
     return items;
   }
 
