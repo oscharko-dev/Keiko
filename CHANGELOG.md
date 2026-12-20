@@ -5,6 +5,18 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.7.1
+
+### Fixed
+
+- A Coding Workbench run no longer waits without end for free memory on a computer that has
+  enough of it. Keiko asked for about a third of the computer's memory before every start, also
+  the first; a run now needs about 3 GB free. On macOS, a run waits while the system reports memory
+  pressure. The waiting notice says how much memory is needed and that you can close other apps or
+  stop the run. #4905
+- Governed checks reach a package registry listed in `NO_PROXY` directly also when the entry is an
+  IPv6 address or range, and a `host:port` entry applies only to that port. #4924 #4885
+
 ## 1.7.0
 
 ### Before you update
