@@ -38,6 +38,8 @@ import {
   CLIENT_DIAGNOSTIC_READY_STATES,
   CLIENT_STAGE_DURATION_MS_MAX,
   CLIENT_STAGE_IDS,
+  CLIENT_PANE_RESIZE_WIDTH_BUCKETS,
+  clientPaneResizeWidthBucket,
   CLIENT_STAGE_ORDINAL_MAX,
   CLIENT_VOICE_DIALOGUE_STAGES,
   CLIENT_VOICE_CAPTURE_REASONS,
@@ -794,6 +796,9 @@ describe("isClientStageIngestRequest", () => {
             ? { deletion: { requestedCount: 1, deletedCount: 0, failedCount: 0 } }
             : {}),
           ...(stage === "browser approval" ? { browserApproval: { operation: "key-load" } } : {}),
+          ...(stage === "workbench pane resize"
+            ? { paneResize: { pane: "workbench-changed-files", input: "pointer" } }
+            : {}),
         }),
       ).toBe(true);
     }
@@ -2727,6 +2732,51 @@ it("keeps browser approval lifecycle evidence closed and free of key or approval
   ]) {
     expect(isClientStageIngestRequest({ ...settled, browserApproval })).toBe(false);
   }
+});
+
+it("keeps a pane resize to its divider, its input and a closed width bucket (#4869)", () => {
+  const started = {
+    kind: "stage",
+    stage: "workbench pane resize",
+    phase: "started",
+    ordinal: 1,
+    paneResize: { pane: "workbench-changed-files", input: "keyboard" },
+  };
+  const settled = {
+    ...started,
+    phase: "settled",
+    durationMs: 640,
+    paneResize: { pane: "workbench-changed-files", input: "keyboard", widthBucket: "40-49" },
+  };
+  expect(isClientStageIngestRequest(started)).toBe(true);
+  expect(isClientStageIngestRequest(settled)).toBe(true);
+  expect(isClientStageIngestRequest({ ...started, paneResize: undefined })).toBe(false);
+  expect(isClientStageIngestRequest({ ...settled, paneResize: started.paneResize })).toBe(false);
+  expect(isClientStageIngestRequest({ ...settled, phase: "started" })).toBe(false);
+  expect(isClientStageIngestRequest({ ...settled, stage: "window chunk" })).toBe(false);
+  for (const paneResize of [
+    { pane: "editor-split", input: "pointer", widthBucket: "40-49" },
+    { pane: "workbench-changed-files", input: "touch", widthBucket: "40-49" },
+    { pane: "workbench-changed-files", input: "pointer", widthBucket: "42" },
+    { pane: "workbench-changed-files", input: "pointer", widthBucket: "40-49", widthPx: 512 },
+    { pane: "workbench-changed-files", input: "pointer", widthBucket: "40-49", path: "src/a.ts" },
+  ]) {
+    expect(isClientStageIngestRequest({ ...settled, paneResize })).toBe(false);
+  }
+});
+
+it("buckets a first-pane share into tens of percent and clamps what lies outside", () => {
+  expect(CLIENT_PANE_RESIZE_WIDTH_BUCKETS.map((_, index) => index * 10)).toHaveLength(10);
+  expect(clientPaneResizeWidthBucket(0)).toBe("0-9");
+  expect(clientPaneResizeWidthBucket(9.99)).toBe("0-9");
+  expect(clientPaneResizeWidthBucket(20)).toBe("20-29");
+  expect(clientPaneResizeWidthBucket(32)).toBe("30-39");
+  expect(clientPaneResizeWidthBucket(75)).toBe("70-79");
+  expect(clientPaneResizeWidthBucket(99.5)).toBe("90-100");
+  expect(clientPaneResizeWidthBucket(100)).toBe("90-100");
+  expect(clientPaneResizeWidthBucket(140)).toBe("90-100");
+  expect(clientPaneResizeWidthBucket(-5)).toBe("0-9");
+  expect(clientPaneResizeWidthBucket(Number.NaN)).toBe("0-9");
 });
 
 describe("coding request timeout evidence (#4109)", () => {

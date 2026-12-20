@@ -1178,6 +1178,7 @@ export const CLIENT_STAGE_IDS = [
   "chat connector refresh",
   "chat window limit",
   "workbench window limit",
+  "workbench pane resize",
 ] as const;
 export type ClientStageId = (typeof CLIENT_STAGE_IDS)[number];
 
@@ -1206,6 +1207,38 @@ export const CLIENT_BROWSER_APPROVAL_OUTCOMES = [
 export interface ClientBrowserApprovalEvidence {
   readonly operation: (typeof CLIENT_BROWSER_APPROVAL_OPERATIONS)[number];
   readonly outcome?: (typeof CLIENT_BROWSER_APPROVAL_OUTCOMES)[number] | undefined;
+}
+
+// A finished resize of a pane divider (#4869): which divider, how it moved, and the share the first
+// pane ended at, in tens of percent. Closed values only — never a file name or a pixel width.
+export const CLIENT_PANE_RESIZE_PANES = ["workbench-changed-files"] as const;
+export const CLIENT_PANE_RESIZE_INPUTS = ["pointer", "keyboard"] as const;
+export const CLIENT_PANE_RESIZE_WIDTH_BUCKETS = [
+  "0-9",
+  "10-19",
+  "20-29",
+  "30-39",
+  "40-49",
+  "50-59",
+  "60-69",
+  "70-79",
+  "80-89",
+  "90-100",
+] as const;
+export type ClientPaneResizeWidthBucket = (typeof CLIENT_PANE_RESIZE_WIDTH_BUCKETS)[number];
+
+/** `started` names the divider and the input; `settled` adds the width bucket it ended at. */
+export interface ClientPaneResizeEvidence {
+  readonly pane: (typeof CLIENT_PANE_RESIZE_PANES)[number];
+  readonly input: (typeof CLIENT_PANE_RESIZE_INPUTS)[number];
+  readonly widthBucket?: ClientPaneResizeWidthBucket | undefined;
+}
+
+/** The bucket of a first-pane share in percent; a value outside 0..100 is clamped first. */
+export function clientPaneResizeWidthBucket(percent: number): ClientPaneResizeWidthBucket {
+  const bounded = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const index = Math.min(CLIENT_PANE_RESIZE_WIDTH_BUCKETS.length - 1, Math.floor(bounded / 10));
+  return CLIENT_PANE_RESIZE_WIDTH_BUCKETS[index] ?? "0-9";
 }
 
 export const CLIENT_STAGE_PHASES = ["started", "settled"] as const;
@@ -1246,6 +1279,7 @@ export interface ClientStageStartedIngestRequest {
   readonly parentCorrelationId?: string | undefined;
   readonly deletion?: ClientChatHistoryDeletionCounts | undefined;
   readonly browserApproval?: ClientBrowserApprovalEvidence | undefined;
+  readonly paneResize?: ClientPaneResizeEvidence | undefined;
 }
 
 export interface ClientSourcePreviewCounts {
@@ -1286,6 +1320,7 @@ export interface ClientStageSettledIngestRequest {
   readonly modelCatalog?: ClientModelCatalogEvidence | undefined;
   readonly gatewayProfile?: ClientGatewayProfileRefreshEvidence | undefined;
   readonly browserApproval?: ClientBrowserApprovalEvidence | undefined;
+  readonly paneResize?: ClientPaneResizeEvidence | undefined;
 }
 
 /** The wire shape `useWindowStageEvidence` sends instead of a free-text diagnostic message. */
@@ -1307,6 +1342,7 @@ const CLIENT_STAGE_INGEST_REQUEST_KEYS: ReadonlySet<string> = new Set([
   "preview",
   "modelCatalog",
   "gatewayProfile",
+  "paneResize",
 ]);
 
 export const CLIENT_NAVIGATION_OUTCOMES = [
@@ -1500,6 +1536,20 @@ function hasValidBrowserApprovalStage(value: Record<string, unknown>): boolean {
     : typeof evidence.outcome === "string" && BROWSER_APPROVAL_OUTCOMES.has(evidence.outcome);
 }
 
+const PANE_RESIZE_EVIDENCE_KEYS = new Set(["pane", "input", "widthBucket"]);
+
+function hasValidPaneResizeStage(value: Record<string, unknown>): boolean {
+  const evidence = value.paneResize;
+  if (value.stage !== "workbench pane resize") return evidence === undefined;
+  if (!isRecord(evidence)) return false;
+  if (Object.keys(evidence).some((key) => !PANE_RESIZE_EVIDENCE_KEYS.has(key))) return false;
+  if (!isOneOf(evidence.pane, CLIENT_PANE_RESIZE_PANES)) return false;
+  if (!isOneOf(evidence.input, CLIENT_PANE_RESIZE_INPUTS)) return false;
+  return value.phase === "started"
+    ? evidence.widthBucket === undefined
+    : isOneOf(evidence.widthBucket, CLIENT_PANE_RESIZE_WIDTH_BUCKETS);
+}
+
 function hasValidStageContext(value: Record<string, unknown>): boolean {
   return (
     hasValidStageDeletion(value) &&
@@ -1508,6 +1558,7 @@ function hasValidStageContext(value: Record<string, unknown>): boolean {
     hasValidModelCatalogStage(value) &&
     hasValidGatewayProfileStage(value) &&
     hasValidBrowserApprovalStage(value) &&
+    hasValidPaneResizeStage(value) &&
     isOptional(value.parentCorrelationId, isActivityLogCorrelationId)
   );
 }

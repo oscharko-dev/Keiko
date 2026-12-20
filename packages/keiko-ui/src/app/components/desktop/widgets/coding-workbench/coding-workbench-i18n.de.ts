@@ -904,6 +904,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.fileState.stagedAndUnstaged": "Vorgemerkt und nicht vorgemerkt",
   "codingWorkbench.changes.fileState.staged": "Vorgemerkt",
   "codingWorkbench.changes.fileState.unstaged": "Nicht vorgemerkt",
+  "codingWorkbench.changes.resize": "Breite der Dateiliste anpassen",
   "codingWorkbench.changes.diff.title": "Diff der ausgewählten Datei",
   "codingWorkbench.changes.diff.region": "Laufbezogenes Datei-Diff",
   "codingWorkbench.changes.diff.loading": "Diff der ausgewählten Datei wird geladen…",

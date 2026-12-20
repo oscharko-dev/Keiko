@@ -10,6 +10,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { ApiError } from "@/lib/api-shared-primitives";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticMeta,
+} from "@/lib/client-diagnostics";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import type { CodingWorkbenchPairingState } from "@/lib/coding-workbench-live-state";
 import {
   useCodingWorkbenchChanges,
@@ -17,6 +23,7 @@ import {
   type UseCodingWorkbenchChangesInput,
 } from "@/lib/useCodingWorkbenchChanges";
 import { CodingWorkbenchChangesView } from "./CodingWorkbenchChanges";
+import { resetRememberedChangesSplits } from "./useChangesSplit";
 
 // The window reads the run's changes once and hands the result to the view; this panel is that
 // pairing, so the suite exercises the real hook through the real list.
@@ -154,6 +161,9 @@ async function expandChanges(): Promise<void> {
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
+  resetClientDiagnosticWriter();
+  resetRememberedChangesSplits();
 });
 
 describe("CodingWorkbenchChanges", () => {
@@ -425,5 +435,193 @@ describe("CodingWorkbenchChanges", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1));
     await act(async () => Promise.resolve());
     expect(changesClient.getStatus).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("CodingWorkbenchChanges divider (#4869)", () => {
+  const diagnostics: { readonly message: string; readonly meta?: ClientDiagnosticMeta }[] = [];
+
+  function captureDiagnostics(): void {
+    diagnostics.length = 0;
+    setClientDiagnosticWriter((message, meta) => {
+      diagnostics.push(meta === undefined ? { message } : { message, meta });
+    });
+  }
+
+  function resizeReports(): readonly (ClientDiagnosticMeta & {
+    readonly stageReport: NonNullable<ClientDiagnosticMeta["stageReport"]>;
+  })[] {
+    return diagnostics.flatMap((entry) =>
+      entry.meta?.stageReport?.stage === "workbench pane resize"
+        ? [{ ...entry.meta, stageReport: entry.meta.stageReport }]
+        : [],
+    );
+  }
+
+  async function openDivider(): Promise<HTMLElement> {
+    await expandChanges();
+    return screen.findByRole("separator", { name: "Resize the changed files list" });
+  }
+
+  function layoutOf(divider: HTMLElement): HTMLElement {
+    const layout = divider.parentElement;
+    if (layout === null) throw new Error("the divider has no layout");
+    return layout;
+  }
+
+  function dragTo(divider: HTMLElement, clientX: number): void {
+    vi.spyOn(layoutOf(divider), "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 0,
+      width: 1000,
+      height: 400,
+    } as DOMRect);
+    fireEvent.pointerDown(divider, { pointerId: 7 });
+    fireEvent.pointerMove(divider, { buttons: 1, clientX });
+    fireEvent.pointerUp(divider, { pointerId: 7 });
+  }
+
+  it("divides the changed files and the diff with a named, keyboard-operable separator", async () => {
+    const view = renderChanges(client());
+    const divider = await openDivider();
+
+    expect(divider).toHaveAttribute("aria-orientation", "vertical");
+    expect(divider).toHaveAttribute("aria-valuemin", "20");
+    expect(divider).toHaveAttribute("aria-valuemax", "75");
+    expect(divider).toHaveAttribute("aria-valuenow", "32");
+    expect(divider.tabIndex).toBe(0);
+    const files = document.getElementById(divider.getAttribute("aria-controls") ?? "");
+    expect(files).toContainElement(screen.getByRole("button", { name: /src\/file-000\.ts/u }));
+    expect(layoutOf(divider)).toContainElement(screen.getByLabelText("Run-scoped file diff"));
+    await waitFor(() => {
+      expect(view.container.querySelector(".rv-add .rv-src")).not.toBeNull();
+    });
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("widens and narrows the list with the keyboard and stops at both bounds", async () => {
+    renderChanges(client());
+    const divider = await openDivider();
+    const share = (): string => layoutOf(divider).style.getPropertyValue("--changes-files-share");
+
+    fireEvent.keyDown(divider, { key: "ArrowRight" });
+    expect(divider).toHaveAttribute("aria-valuenow", "34");
+    fireEvent.keyDown(divider, { key: "ArrowRight", shiftKey: true });
+    expect(divider).toHaveAttribute("aria-valuenow", "44");
+    expect(share()).toBe("44%");
+    fireEvent.keyDown(divider, { key: "End" });
+    fireEvent.keyDown(divider, { key: "ArrowRight" });
+    expect(divider).toHaveAttribute("aria-valuenow", "75");
+    fireEvent.keyDown(divider, { key: "Home" });
+    fireEvent.keyDown(divider, { key: "ArrowLeft", shiftKey: true });
+    expect(divider).toHaveAttribute("aria-valuenow", "20");
+    expect(share()).toBe("20%");
+  });
+
+  it("drags the divider within the bounds and commits the width once released", async () => {
+    renderChanges(client());
+    const divider = await openDivider();
+
+    dragTo(divider, 600);
+    expect(divider).toHaveAttribute("aria-valuenow", "50");
+    expect(layoutOf(divider).style.getPropertyValue("--changes-files-share")).toBe("50%");
+    dragTo(divider, 1080);
+    expect(divider).toHaveAttribute("aria-valuenow", "75");
+    dragTo(divider, 110);
+    expect(divider).toHaveAttribute("aria-valuenow", "20");
+  });
+
+  it("keeps the chosen width for its Workbench window and not for another one", async () => {
+    const first = renderChanges(client());
+    dragTo(await openDivider(), 650);
+    first.unmount();
+
+    const again = renderChanges(client());
+    expect(await openDivider()).toHaveAttribute("aria-valuenow", "55");
+    again.unmount();
+
+    render(
+      <WorkbenchSlotProvider slot={2}>
+        <ChangesPanel
+          root={ROOT}
+          runRoot={ROOT}
+          runId="run-2482"
+          changeSignal={null}
+          bindingPending={false}
+          pairing="paired"
+          client={client()}
+        />
+      </WorkbenchSlotProvider>,
+    );
+    expect(await openDivider()).toHaveAttribute("aria-valuenow", "32");
+  });
+
+  it("logs a finished drag as one body-free stage under one correlation id", async () => {
+    captureDiagnostics();
+    renderChanges(client());
+    const divider = await openDivider();
+    fireEvent.pointerDown(divider, { pointerId: 3 });
+    fireEvent.pointerUp(divider, { pointerId: 3 });
+    expect(resizeReports()).toEqual([]);
+
+    dragTo(divider, 560);
+
+    const reports = resizeReports();
+    expect(reports.map((report) => report.stageReport)).toEqual([
+      {
+        stage: "workbench pane resize",
+        phase: "started",
+        ordinal: 1,
+        paneResize: { pane: "workbench-changed-files", input: "pointer" },
+      },
+      expect.objectContaining({
+        stage: "workbench pane resize",
+        phase: "settled",
+        paneResize: { pane: "workbench-changed-files", input: "pointer", widthBucket: "40-49" },
+      }),
+    ]);
+    expect(reports[0]?.correlationId).toBeDefined();
+    expect(reports[1]?.correlationId).toBe(reports[0]?.correlationId);
+    expect(JSON.stringify(diagnostics)).not.toContain("src/file-000.ts");
+  });
+
+  it("logs a burst of arrow keys as one keyboard resize, settled when the keys rest", async () => {
+    captureDiagnostics();
+    renderChanges(client());
+    const divider = await openDivider();
+    vi.useFakeTimers();
+
+    fireEvent.keyDown(divider, { key: "ArrowRight" });
+    fireEvent.keyDown(divider, { key: "ArrowRight", shiftKey: true });
+    expect(resizeReports().map((report) => report.stageReport.phase)).toEqual(["started"]);
+    act(() => {
+      vi.advanceTimersByTime(800);
+    });
+    fireEvent.keyDown(divider, { key: "ArrowLeft" });
+
+    const phases = resizeReports().map((report) => [
+      report.stageReport.phase,
+      report.stageReport.paneResize,
+    ]);
+    expect(phases).toEqual([
+      ["started", { pane: "workbench-changed-files", input: "keyboard" }],
+      ["settled", { pane: "workbench-changed-files", input: "keyboard", widthBucket: "40-49" }],
+      ["started", { pane: "workbench-changed-files", input: "keyboard" }],
+    ]);
+  });
+
+  it("finishes a keyboard resize still resting when the changes unmount", async () => {
+    captureDiagnostics();
+    const view = renderChanges(client());
+    fireEvent.keyDown(await openDivider(), { key: "Home" });
+    view.unmount();
+
+    expect(resizeReports().map((report) => report.stageReport)).toEqual([
+      expect.objectContaining({ phase: "started" }),
+      expect.objectContaining({
+        phase: "settled",
+        paneResize: { pane: "workbench-changed-files", input: "keyboard", widthBucket: "20-29" },
+      }),
+    ]);
   });
 });
