@@ -18,8 +18,11 @@
   color: var(--feedback-danger);
 }
 
-.scope :global(.grounded-evidence-summary-badge)[data-activity-state="skipped"],
-.scope :global(.grounded-evidence-summary-badge)[data-activity-state="reindex-required"] {
+.scope
+  :global(.grounded-evidence-summary-badge):is(
+    [data-activity-state="skipped"],
+    [data-activity-state="reindex-required"]
+  ) {
   border-color: var(--border-subtle);
   color: var(--text-secondary);
 }

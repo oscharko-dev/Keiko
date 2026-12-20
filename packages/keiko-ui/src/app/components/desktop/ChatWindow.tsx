@@ -3392,6 +3392,21 @@ function ComposerStatusRow({
   );
 }
 
+function ChatAttachmentStrip({
+  attachments,
+  onRemove,
+}: {
+  readonly attachments: readonly PendingAttachment[];
+  readonly onRemove: (id: string) => void;
+}): ReactNode {
+  if (attachments.length === 0) return null;
+  return (
+    <div className={styles.cmpAttachmentStrip}>
+      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
+    </div>
+  );
+}
+
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the voice-dialogue overlay: the announced
 // headline live region (only while the aura is active) and the Voice Dialogue control layer
 // (only while available), each independently gated.
@@ -3417,7 +3432,7 @@ function VoiceDialogAttachments({
           ? voiceAttachmentNotice(locale, "staged")
           : t("attachment.voiceStaged")}
       </p>
-      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
+      <ChatAttachmentStrip attachments={attachments} onRemove={onRemove} />
     </div>
   );
 }
@@ -4412,7 +4427,7 @@ function ComposerCoreImpl({
                 onRemove={removeRepositoryReference}
               />
               {/* Chip strip below the textarea, above the composer bar (AC #3) */}
-              <AttachmentStrip
+              <ChatAttachmentStrip
                 attachments={pendingAttachments}
                 onRemove={removePendingAttachment}
               />

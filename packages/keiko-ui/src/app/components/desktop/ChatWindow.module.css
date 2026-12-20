@@ -163,7 +163,8 @@
 
 /* The normal layer still sizes the composer during dialogue. Bound both chip lists so
    wrapped rows cannot bury the controls or the delivery notice below the window. */
-.normalLayer :global(.attach-strip) {
+.cmpAttachmentStrip {
+  min-width: 0;
   max-block-size: 7.5rem;
   overflow-y: auto;
 }
@@ -172,10 +173,8 @@
   min-block-size: 17rem;
 }
 
-.cmp-voice-attachments :global(.attach-strip) {
-  min-width: 0;
+.cmp-voice-attachments .cmpAttachmentStrip {
   max-block-size: 4rem;
-  overflow-y: auto;
 }
 
 /* #2843 — staged attachments stay visible and removable while dialogue holds the composer. Absolutely

@@ -198,7 +198,7 @@
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  background: var(--surface-raised);
+  background: var(--surface-primary);
   color: var(--text-primary);
   font: inherit;
 }
