@@ -272,6 +272,11 @@ function bindButton(): HTMLElement {
 
 async function bindable(): Promise<HTMLElement> {
   const button = bindButton();
+  // The guide points at the setup card and its button by these ids (#4710).
+  expect(button).toHaveAttribute("data-help-target", "codingWorkbench.setup.submit");
+  expect(button.closest('[data-help-target="codingWorkbench.setup.title"]')).toHaveAccessibleName(
+    "Code setup",
+  );
   await waitFor(() => expect(button).toBeEnabled());
   return button;
 }

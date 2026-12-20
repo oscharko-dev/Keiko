@@ -118,6 +118,27 @@
   outline-offset: 2px;
 }
 
+.cmpChip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--text-accent);
+}
+
+/* The "show in the window" button of a step and what became of pointing at its controls. */
+.cmpPoint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 8px;
+}
+
+.cmpPointStatus {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
 .cmpSteps {
   display: grid;
   gap: 20px;

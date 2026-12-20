@@ -300,6 +300,14 @@ describe("LeftRail — aria-pressed on toggle buttons (WCAG 4.1.2)", () => {
     renderRail(new Set());
     const settingsBtn = screen.getByRole("button", { name: "Settings" });
     expect(settingsBtn).toHaveAttribute("aria-pressed", "false");
+    // The guide points at this control by this id (#4710).
+    expect(settingsBtn).toHaveAttribute("data-help-target", "rail.settings");
+    expect(screen.getByRole("button", { name: "Coding History" })).toHaveAttribute(
+      "data-help-target",
+      "rail.codingHistory",
+    );
+    // No other rail button is a target, so a guide never marks the wrong one.
+    expect(document.querySelectorAll("[data-help-target]")).toHaveLength(2);
   });
 
   it("sets aria-pressed=true on the Settings button when settings panel is open", () => {

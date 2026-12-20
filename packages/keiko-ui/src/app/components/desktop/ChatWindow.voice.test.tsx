@@ -220,6 +220,8 @@ function deferred<T>(): {
 function getComposerBox(): HTMLElement {
   const box = document.querySelector(".cmp-box");
   expect(box).toBeInstanceOf(HTMLElement);
+  // The guide points at this control by this id (#4710).
+  expect(box).toHaveAttribute("data-help-target", "chat.composer.placeholder");
   return box as HTMLElement;
 }
 

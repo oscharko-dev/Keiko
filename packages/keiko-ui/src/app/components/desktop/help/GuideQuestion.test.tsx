@@ -86,6 +86,7 @@ async function openOrb(): Promise<HTMLElement> {
       <section data-window-id="help-files" aria-label="files">
         <HelpWindow
           topic="files"
+          sourceWindowId={null}
           onTopicChange={vi.fn()}
           onAskChat={vi.fn()}
           onOpenModelSettings={openModelSettings}

@@ -46,6 +46,7 @@ function Workspace({ topics }: { readonly topics: readonly HelpTopic[] }): React
         <section key={topic} data-window-id={`help-${topic}`} aria-label={topic}>
           <HelpWindow
             topic={topic}
+            sourceWindowId={null}
             onTopicChange={vi.fn()}
             onAskChat={vi.fn()}
             onOpenModelSettings={vi.fn()}
@@ -110,11 +111,25 @@ interface ReadLine {
   readonly stage: NonNullable<Parameters<typeof reportClientDiagnostic>[1]>["stageReport"];
 }
 
-function readLines(): readonly ReadLine[] {
+function helpLines(): readonly ReadLine[] {
   return report.mock.calls.map(([, meta]) => ({
     correlationId: meta?.correlationId,
     stage: meta?.stageReport,
   }));
+}
+
+/** The lines of the read sessions. Pointing at a step's controls logs its own pair (#4710). */
+function readLines(): readonly ReadLine[] {
+  return helpLines().filter((line) => line.stage?.windowHelp?.action === "read");
+}
+
+/** The steps a reading pointed at, in order, from the settled pointing lines. */
+function pointedSteps(): readonly (number | undefined)[] {
+  return helpLines()
+    .filter((line) => line.stage?.phase === "settled")
+    .map((line) => line.stage?.windowHelp)
+    .filter((help) => help?.action === "point" && help.pointing?.mode === "reading")
+    .map((help) => help?.pointing?.step);
 }
 
 describe("the Keiko orb", () => {
@@ -319,10 +334,12 @@ describe("read session evidence", () => {
           await press("help.orb.next");
       },
       helpContent("files").steps.length,
+      // Every step that names a control was pointed at as Keiko read it; steps 2 and 3 name none.
+      [1, 4, 5],
     ],
-    ["closing the orb", (): Promise<void> => press("help.orb.close"), 0],
-    ["another guide taking the orb", (): Promise<void> => openOrb("chat"), 0],
-  ] as const)("ends the session on %s", async (_case, end, reached) => {
+    ["closing the orb", (): Promise<void> => press("help.orb.close"), 0, []],
+    ["another guide taking the orb", (): Promise<void> => openOrb("chat"), 0, []],
+  ] as const)("ends the session on %s", async (_case, end, reached, pointed) => {
     render(<Workspace topics={["files", "chat"]} />);
     await openOrb("files");
     await end();
@@ -333,6 +350,9 @@ describe("read session evidence", () => {
       reading: { stepsReached: reached },
     });
     expect(settled[0]?.correlationId).toBe(readLines()[0]?.correlationId);
+    expect(pointedSteps()).toEqual(pointed);
+    // The read session and pointing are the only things a reading logs.
+    expect(helpLines().every((line) => line.stage?.windowHelp !== undefined)).toBe(true);
   });
 
   it("gives every reading its own correlation id", async () => {

@@ -161,6 +161,10 @@ describe("CodingWorkbenchChanges", () => {
     const cut = { ...status([changedFile(0), changedFile(1)]), truncated: true };
     renderChanges(client({ getStatus: vi.fn().mockResolvedValue(cut) }));
     await expandChanges();
+    // The guide points at this control by this id (#4710).
+    expect(
+      document.querySelector('summary[data-help-target="codingWorkbench.changes.title"]'),
+    ).not.toBeNull();
 
     expect(screen.getAllByText("2 changed files").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/Showing \d+ of/u)).toBeNull();

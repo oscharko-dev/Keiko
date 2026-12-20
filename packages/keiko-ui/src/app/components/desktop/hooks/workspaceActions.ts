@@ -29,6 +29,7 @@ import type {
   OpenEditorFileResult,
   ToolToggleOutcome,
   ViewportWorld,
+  WindowPlacement,
   WorkspaceApi,
   WorkspaceLinkedGitChangeComparison,
 } from "./useWorkspace.types";
@@ -390,6 +391,8 @@ interface NewWindowAllocationArgs extends Pick<
   readonly defaultMinW: number;
   readonly defaultW: number;
   readonly list: readonly AppWindow[];
+  /** Where the opener wants the window, when it places the window itself. */
+  readonly place: WindowPlacement | undefined;
   readonly type: WindowType;
   readonly vp: ViewportWorld;
   readonly zc: RefObject<number>;
@@ -472,7 +475,9 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     },
     args.vp,
   );
-  const { x, y } = addPosition(args.vp, w, h, args.list.length, 40);
+  const { x, y } =
+    args.place?.({ list: args.list, vp: args.vp, w, h }) ??
+    addPosition(args.vp, w, h, args.list.length, 40);
   const identity = allocatedIdentity(args);
   if (identity === null) return { id: null, windows: args.list, refusal: "type-limit" };
   const { id, cfg } = identity;
@@ -633,7 +638,7 @@ function reportRefusal(
 
 function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
   const { setWins, zc, worldVP } = args;
-  return (type, cfg) => {
+  return (type, cfg, place) => {
     const t = WIN_TYPES[type];
     const currentWins = args.winsRef?.current;
     if (currentWins !== undefined && refusesNewWindow(args, currentWins, type, cfg)) return null;
@@ -667,6 +672,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
         defaultMinW,
         defaultW,
         list,
+        place,
         type,
         vp,
         zc,

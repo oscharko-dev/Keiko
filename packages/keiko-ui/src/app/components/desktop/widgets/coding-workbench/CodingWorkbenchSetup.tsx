@@ -65,6 +65,7 @@ import {
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { cx, runtimeUnavailableMessageKey } from "./codingWorkbenchLabels";
+import { helpTarget } from "../../help/helpTarget";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { PRIMARY_WORKBENCH_SLOT, useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
 // The opaque single-operator actor identity, mirroring useActiveWorkspaceState. The server treats
@@ -694,6 +695,7 @@ function SetupActionRow({
         type="submit"
         disabled={submitDisabled}
         aria-describedby={wid("coding-workbench-setup-help")}
+        {...helpTarget("codingWorkbench.setup.submit")}
       >
         {submitLabel(status, t)}
       </button>
@@ -783,7 +785,11 @@ function SetupCard(props: SetupCardProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const wid = useWorkbenchDomId();
   return (
-    <section className={styles.card} aria-label={t("codingWorkbench.setup.title")}>
+    <section
+      className={styles.card}
+      aria-label={t("codingWorkbench.setup.title")}
+      {...helpTarget("codingWorkbench.setup.title")}
+    >
       <PanelTitle eyebrow={t("codingWorkbench.setup.eyebrow")} id="coding-workbench-setup-title">
         {t("codingWorkbench.setup.title")}
       </PanelTitle>

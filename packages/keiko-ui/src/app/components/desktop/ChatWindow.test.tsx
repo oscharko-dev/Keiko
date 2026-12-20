@@ -600,6 +600,11 @@ describe("ChatWindow cancel button", () => {
       }),
     );
 
+    // The guide points at this control by this id (#4710).
+    expect(screen.getByRole("button", { name: /regenerate response/i })).toHaveAttribute(
+      "data-help-target",
+      "chat.regenerate.action",
+    );
     await user.click(screen.getByRole("button", { name: /regenerate response/i }));
     expect(regenerateMessage).toHaveBeenCalledWith("a1");
   });
@@ -907,6 +912,11 @@ describe("ChatWindow cancel button", () => {
       "Live Files context",
     );
     expect(container.querySelector(".scope-grounding")).toHaveAttribute("data-connected", "true");
+    // The guide points at this control by this id (#4710).
+    expect(container.querySelector(".scope-grounding")).toHaveAttribute(
+      "data-help-target",
+      "chat.grounding.label",
+    );
     expect(document.querySelector(".chat-scope-header")).toContainElement(
       container.querySelector(".scope-pill"),
     );
@@ -1330,6 +1340,11 @@ describe("ChatWindow cancel button", () => {
     const reports: { message: string; meta: ClientDiagnosticMeta | undefined }[] = [];
     setClientDiagnosticWriter((message, meta) => reports.push({ message, meta }));
     try {
+      // The guide points at this control by this id (#4710).
+      expect(screen.getByRole("button", { name: "Cancel response" })).toHaveAttribute(
+        "data-help-target",
+        "chat.send.cancel",
+      );
       await user.click(screen.getByRole("button", { name: "Cancel response" }));
 
       expect(cancelSend).toHaveBeenCalledOnce();
@@ -3576,6 +3591,8 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     const modelControl = container.querySelector(".cmp-model");
     expect(modelControl).toHaveClass("cmp-model-compact");
     expect(modelControl).toHaveAttribute("data-tip", "Change model");
+    // The guide points at this control by this id (#4710).
+    expect(modelControl).toHaveAttribute("data-help-target", "chat.model.change");
     expect(screen.getByRole("button", { name: "Send message" })).toHaveAttribute(
       "data-tip",
       "Send message",

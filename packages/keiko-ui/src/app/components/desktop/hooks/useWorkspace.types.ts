@@ -93,9 +93,27 @@ export interface WorkspaceClipboardPasteResult {
 /** What a launcher click did to a tool window: open a new one, restore, raise, or minimize it, or nothing (blocked by the window limit or an unmeasured workspace). */
 export type ToolToggleOutcome = "open" | "restore" | "raise" | "minimize" | "blocked";
 
+/** The frame a new window is about to get, for an opener that places the window itself. */
+interface NewWindowFrame {
+  readonly list: readonly AppWindow[];
+  readonly vp: ViewportWorld;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Where an opener wants its new window. Null leaves it to the workspace's own placement. */
+export type WindowPlacement = (
+  frame: NewWindowFrame,
+) => { readonly x: number; readonly y: number } | null;
+
 export interface WorkspaceApi {
   readonly toggleLayoutLock: () => void;
-  readonly add: (type: WindowType, cfg?: AppWindow["cfg"]) => string | null;
+  /** `place` applies to a window that is newly opened, never to one that is focused instead. */
+  readonly add: (
+    type: WindowType,
+    cfg?: AppWindow["cfg"],
+    place?: WindowPlacement,
+  ) => string | null;
   readonly openEditorFile: (request: OpenEditorFileRequest) => OpenEditorFileResult;
   readonly toggleTool: (type: WindowType) => ToolToggleOutcome;
   /** Explicit target state for undo/redo: open restores and raises, closed minimizes. */

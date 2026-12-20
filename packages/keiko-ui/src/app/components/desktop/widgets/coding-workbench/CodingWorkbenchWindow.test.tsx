@@ -3319,6 +3319,15 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("heading", { name: "Push" })).toBeInTheDocument();
     expect(screen.getByText("Details").closest("details")).not.toHaveAttribute("open");
     expect(screen.queryByText(/diff --git|Bearer|\/Users\//u)).not.toBeInTheDocument();
+    // The guide points at the decision buttons by these ids (#4710).
+    expect(screen.getByRole("button", { name: "Approve once" })).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.approval.approve",
+    );
+    expect(screen.getByRole("button", { name: "Deny" })).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.approval.deny",
+    );
     await user.click(screen.getByRole("button", { name: "Approve once" }));
     await user.click(screen.getByRole("button", { name: "Deny" }));
     expect(liveActions.decideApproval).toHaveBeenNthCalledWith(1, "approved");

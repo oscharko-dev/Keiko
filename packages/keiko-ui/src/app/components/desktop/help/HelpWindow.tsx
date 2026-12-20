@@ -14,12 +14,15 @@ import { helpContent, type HelpStep, type HelpTopicContent } from "./helpContent
 import { HELP_TOPICS, isHelpTopic, type HelpTopic } from "./helpTopics";
 import { MiniOrb } from "./KeikoOrb";
 import { useGuideOrb, type GuideOrbControl } from "./useGuideOrb";
+import { useGuidePointing, type GuidePointing } from "./useHelpPointing";
 import styles from "./HelpWindow.module.css";
 
 const InfoIcon = Icons.info;
 
 interface HelpWindowProps {
   readonly topic: unknown;
+  /** The window the guide was opened from, when it was opened from one. */
+  readonly sourceWindowId: string | null;
   readonly onTopicChange: (topic: HelpTopic) => void;
   readonly onAskChat: () => void;
   readonly onOpenModelSettings: () => void;
@@ -28,6 +31,7 @@ interface HelpWindowProps {
 /** The Help window: the shipped guide for one window, as text (#4709). */
 export function HelpWindow({
   topic,
+  sourceWindowId,
   onTopicChange,
   onAskChat,
   onOpenModelSettings,
@@ -46,6 +50,7 @@ export function HelpWindow({
       key={topic}
       t={t}
       topic={topic}
+      sourceWindowId={sourceWindowId}
       onTopicChange={onTopicChange}
       onAskChat={onAskChat}
       onOpenModelSettings={onOpenModelSettings}
@@ -63,6 +68,7 @@ interface HelpGuideProps extends Omit<HelpWindowProps, "topic"> {
 function HelpGuide({
   t,
   topic,
+  sourceWindowId,
   onTopicChange,
   onAskChat,
   onOpenModelSettings,
@@ -71,9 +77,9 @@ function HelpGuide({
   const orb = useGuideOrb();
   const { mark } = orb;
   const { refSegment, showSegment } = useGuideSegments(mark);
-  const note = content.steps.length + 1;
+  const pointing = useGuidePointing(topic, mark, content.steps.length, sourceWindowId);
   return (
-    <article className={styles.cmpGuide} aria-label={t(content.titleKey)}>
+    <article ref={pointing.guideRef} className={styles.cmpGuide} aria-label={t(content.titleKey)}>
       <GuideIntroduction
         t={t}
         topic={topic}
@@ -88,17 +94,16 @@ function HelpGuide({
           showSegment(index + 1);
         }}
       />
-      <GuideSteps t={t} steps={content.steps} mark={mark} refSegment={refSegment} />
-      <aside ref={refSegment(note)} className={styles.cmpNote} data-reading={isMarked(mark, note)}>
-        <InfoIcon size={16} />
-        <GuideNote t={t} content={content} />
-      </aside>
-      <footer className={styles.cmpFooter}>
-        <TopicSwitcher t={t} current={topic} onTopicChange={onTopicChange} />
-        <button type="button" className="lk-btn lk-btn-primary" onClick={onAskChat}>
-          {t("help.guide.askChat")}
-        </button>
-      </footer>
+      <GuideSteps
+        t={t}
+        topic={topic}
+        steps={content.steps}
+        mark={mark}
+        pointing={pointing}
+        refSegment={refSegment}
+      />
+      <GuideNoteBox t={t} content={content} mark={mark} refSegment={refSegment} />
+      <GuideFooter t={t} topic={topic} onTopicChange={onTopicChange} onAskChat={onAskChat} />
       <ReadingOrb
         t={t}
         topic={topic}
@@ -110,14 +115,47 @@ function HelpGuide({
   );
 }
 
-interface GuideStepsProps {
+interface GuideNoteBoxProps {
   readonly t: OptionalWidgetTranslate;
-  readonly steps: readonly HelpStep[];
+  readonly content: HelpTopicContent;
   readonly mark: GuideMark;
   readonly refSegment: (segment: number) => SegmentRef;
 }
 
-function GuideSteps({ t, steps, mark, refSegment }: GuideStepsProps): ReactNode {
+/** The note below the steps: the guide's last segment, after its steps. */
+function GuideNoteBox({ t, content, mark, refSegment }: GuideNoteBoxProps): ReactNode {
+  const note = content.steps.length + 1;
+  return (
+    <aside ref={refSegment(note)} className={styles.cmpNote} data-reading={isMarked(mark, note)}>
+      <InfoIcon size={16} />
+      <GuideNote t={t} content={content} />
+    </aside>
+  );
+}
+
+type GuideFooterProps = Pick<HelpGuideProps, "t" | "topic" | "onTopicChange" | "onAskChat">;
+
+function GuideFooter({ t, topic, onTopicChange, onAskChat }: GuideFooterProps): ReactNode {
+  return (
+    <footer className={styles.cmpFooter}>
+      <TopicSwitcher t={t} current={topic} onTopicChange={onTopicChange} />
+      <button type="button" className="lk-btn lk-btn-primary" onClick={onAskChat}>
+        {t("help.guide.askChat")}
+      </button>
+    </footer>
+  );
+}
+
+interface GuideStepsProps {
+  readonly t: OptionalWidgetTranslate;
+  readonly topic: HelpTopic;
+  readonly steps: readonly HelpStep[];
+  readonly mark: GuideMark;
+  readonly pointing: GuidePointing;
+  readonly refSegment: (segment: number) => SegmentRef;
+}
+
+function GuideSteps({ t, topic, steps, mark, pointing, refSegment }: GuideStepsProps): ReactNode {
   return (
     <ol className={styles.cmpSteps}>
       {steps.map((step, index) => (
@@ -129,9 +167,70 @@ function GuideSteps({ t, steps, mark, refSegment }: GuideStepsProps): ReactNode 
           marked={isMarked(mark, index + 1)}
           current={mark === index + 1}
           stepRef={refSegment(index + 1)}
-        />
+        >
+          {pointing.canPoint(index + 1) ? (
+            <StepPointing
+              t={t}
+              topic={topic}
+              step={index + 1}
+              titleId={stepTitleId(step)}
+              pointing={pointing}
+            />
+          ) : null}
+        </GuideStep>
       ))}
     </ol>
+  );
+}
+
+const POINT_STATUS_KEYS = {
+  shown: "help.point.shown",
+  covered: "help.point.covered",
+  "not-visible": "help.point.notVisible",
+  "no-window": "help.point.noWindow",
+} as const satisfies Readonly<Record<NonNullable<GuidePointing["outcome"]>, string>>;
+
+interface StepPointingProps {
+  readonly t: OptionalWidgetTranslate;
+  readonly topic: HelpTopic;
+  readonly step: number;
+  /** The step's heading: it tells a screen reader which step the button shows. */
+  readonly titleId: string;
+  readonly pointing: GuidePointing;
+}
+
+/** A heading id no other step of any open guide has: message keys are unique. */
+function stepTitleId(step: HelpStep): string {
+  return `help-step-${step.titleKey}`;
+}
+
+/**
+ * The button that shows a step's controls in the real window, and what became of it. The status is
+ * also there while Keiko reads the step, so a control that is not on screen never stays unexplained.
+ */
+function StepPointing({ t, topic, step, titleId, pointing }: StepPointingProps): ReactNode {
+  const outcome = pointing.pointedStep === step ? pointing.outcome : null;
+  return (
+    <div className={styles.cmpPoint}>
+      <button
+        type="button"
+        className={styles.cmpChip}
+        aria-pressed={pointing.selected === step}
+        aria-describedby={titleId}
+        onClick={() => {
+          pointing.toggle(step);
+        }}
+      >
+        {t("help.point.show")}
+      </button>
+      <output className={styles.cmpPointStatus}>
+        {outcome === null
+          ? null
+          : t(POINT_STATUS_KEYS[outcome], {
+              label: localizedWindowTitle(t, pointing.missingWindow ?? topic),
+            })}
+      </output>
+    </div>
   );
 }
 
@@ -290,9 +389,18 @@ interface GuideStepProps {
   /** The one step Keiko is at, as opposed to a step marked with the whole guide. */
   readonly current: boolean;
   readonly stepRef: SegmentRef;
+  readonly children?: ReactNode;
 }
 
-function GuideStep({ t, step, index, marked, current, stepRef }: GuideStepProps): ReactNode {
+function GuideStep({
+  t,
+  step,
+  index,
+  marked,
+  current,
+  stepRef,
+  children,
+}: GuideStepProps): ReactNode {
   return (
     <li
       ref={stepRef}
@@ -304,8 +412,11 @@ function GuideStep({ t, step, index, marked, current, stepRef }: GuideStepProps)
         {index + 1}
       </span>
       <div>
-        <h2 className={styles.cmpStepTitle}>{t(step.titleKey)}</h2>
+        <h2 id={stepTitleId(step)} className={styles.cmpStepTitle}>
+          {t(step.titleKey)}
+        </h2>
         <p className={styles.cmpStepBody}>{t(step.bodyKey)}</p>
+        {children}
       </div>
     </li>
   );

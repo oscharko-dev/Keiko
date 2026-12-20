@@ -1231,8 +1231,11 @@ export const CLIENT_WINDOW_HELP_TOPICS = [
   "settings",
 ] as const;
 export type ClientWindowHelpTopic = (typeof CLIENT_WINDOW_HELP_TOPICS)[number];
-/** `read` is one session in which Keiko reads a guide step by step (#4653). */
-export const CLIENT_WINDOW_HELP_ACTIONS = ["open", "close", "read"] as const;
+/**
+ * `read` is one session in which Keiko reads a guide step by step (#4653). `point` marks the real
+ * controls a guide step names in the window the guide explains (#4710).
+ */
+export const CLIENT_WINDOW_HELP_ACTIONS = ["open", "close", "read", "point"] as const;
 /** `guide` is a link from one open guide to another. */
 export const CLIENT_WINDOW_HELP_TRIGGERS = ["click", "f1", "guide"] as const;
 
@@ -1249,14 +1252,44 @@ export interface ClientWindowHelpReadingEvidence {
   readonly stepsReached?: number | undefined;
 }
 
-/** A guide opened, closed or read: closed values and counts only, never a text the person saw. */
+/** `reading`: Keiko is at the step; `selected`: the person asked to be shown the step's controls. */
+export const CLIENT_WINDOW_HELP_POINT_MODES = ["reading", "selected"] as const;
+/**
+ * What became of pointing at a step's controls. `shown`: at least one is marked and in view.
+ * `covered`: the controls are on screen but another window lies over them. `not-visible`: the window
+ * is open but shows none of them now (a closed menu, another tab). `no-window`: no window that
+ * carries them is open.
+ */
+export const CLIENT_WINDOW_HELP_POINT_OUTCOMES = [
+  "shown",
+  "covered",
+  "not-visible",
+  "no-window",
+] as const;
+export type ClientWindowHelpPointOutcome = (typeof CLIENT_WINDOW_HELP_POINT_OUTCOMES)[number];
+
+/** Which step's controls were pointed at and with what result: never a control's name or text. */
+export interface ClientWindowHelpPointingEvidence {
+  readonly mode: (typeof CLIENT_WINDOW_HELP_POINT_MODES)[number];
+  /** The guide step, counted from 1 as the guide numbers it. */
+  readonly step: number;
+  /** Known once the controls were looked for: absent on the started phase. */
+  readonly outcome?: ClientWindowHelpPointOutcome | undefined;
+}
+
+/**
+ * A guide opened, closed, read or pointing at its window: closed values and counts only, never a
+ * text the person saw.
+ */
 export interface ClientWindowHelpEvidence {
   readonly action: (typeof CLIENT_WINDOW_HELP_ACTIONS)[number];
   readonly topic: ClientWindowHelpTopic;
-  /** How an `open` was asked for; a `close` and a `read` carry none. */
+  /** How an `open` was asked for; no other action carries one. */
   readonly trigger?: (typeof CLIENT_WINDOW_HELP_TRIGGERS)[number] | undefined;
-  /** What a `read` covers; an `open` and a `close` carry none. */
+  /** What a `read` covers; no other action carries one. */
   readonly reading?: ClientWindowHelpReadingEvidence | undefined;
+  /** What a `point` marks; no other action carries one. */
+  readonly pointing?: ClientWindowHelpPointingEvidence | undefined;
 }
 
 export const CLIENT_STAGE_PHASES = ["started", "settled"] as const;
@@ -1560,7 +1593,9 @@ const WINDOW_HELP_EVIDENCE_KEYS: ReadonlySet<string> = new Set([
   "topic",
   "trigger",
   "reading",
+  "pointing",
 ]);
+const WINDOW_HELP_POINTING_KEYS: ReadonlySet<string> = new Set(["mode", "step", "outcome"]);
 const WINDOW_HELP_READING_KEYS: ReadonlySet<string> = new Set([
   "mode",
   "stepCount",
@@ -1578,18 +1613,60 @@ function isWindowHelpReading(value: unknown, phase: unknown): boolean {
     : isBoundedNonNegativeInteger(value.stepsReached, value.stepCount);
 }
 
-// An `open` names its trigger and a `read` its session; a `close` carries neither.
+// The started phase names the step; only the settled one knows what became of pointing at it.
+function isWindowHelpPointing(value: unknown, phase: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).some((key) => !WINDOW_HELP_POINTING_KEYS.has(key))) return false;
+  if (!isOneOf(value.mode, CLIENT_WINDOW_HELP_POINT_MODES)) return false;
+  if (!isBoundedPositiveInteger(value.step, CLIENT_WINDOW_HELP_STEPS_MAX)) return false;
+  return phase === "started"
+    ? value.outcome === undefined
+    : isOneOf(value.outcome, CLIENT_WINDOW_HELP_POINT_OUTCOMES);
+}
+
+const WINDOW_HELP_DETAIL_KEYS = ["trigger", "reading", "pointing"] as const;
+
+/** No detail is present except `own`, the one the action carries (`null`: it carries none). */
+function carriesOnlyWindowHelpDetail(
+  evidence: Record<string, unknown>,
+  own: (typeof WINDOW_HELP_DETAIL_KEYS)[number] | null,
+): boolean {
+  return WINDOW_HELP_DETAIL_KEYS.every((key) => key === own || evidence[key] === undefined);
+}
+
+// Each action carries its own detail and no other's: an `open` its trigger, a `read` its session, a
+// `point` its step; a `close` carries none.
+function hasValidWindowHelpDetail(evidence: Record<string, unknown>, phase: unknown): boolean {
+  switch (evidence.action) {
+    case "open":
+      return (
+        carriesOnlyWindowHelpDetail(evidence, "trigger") &&
+        isOneOf(evidence.trigger, CLIENT_WINDOW_HELP_TRIGGERS)
+      );
+    case "read":
+      return (
+        carriesOnlyWindowHelpDetail(evidence, "reading") &&
+        isWindowHelpReading(evidence.reading, phase)
+      );
+    case "point":
+      return (
+        carriesOnlyWindowHelpDetail(evidence, "pointing") &&
+        isWindowHelpPointing(evidence.pointing, phase)
+      );
+    case "close":
+      return carriesOnlyWindowHelpDetail(evidence, null);
+    default:
+      return false;
+  }
+}
+
 function hasValidWindowHelpStage(value: Record<string, unknown>): boolean {
   const evidence = value.windowHelp;
   if (value.stage !== "window help") return evidence === undefined;
   if (!isRecord(evidence)) return false;
   if (Object.keys(evidence).some((key) => !WINDOW_HELP_EVIDENCE_KEYS.has(key))) return false;
   if (!isOneOf(evidence.topic, CLIENT_WINDOW_HELP_TOPICS)) return false;
-  if (evidence.action === "open")
-    return evidence.reading === undefined && isOneOf(evidence.trigger, CLIENT_WINDOW_HELP_TRIGGERS);
-  if (evidence.trigger !== undefined) return false;
-  if (evidence.action === "read") return isWindowHelpReading(evidence.reading, value.phase);
-  return evidence.action === "close" && evidence.reading === undefined;
+  return hasValidWindowHelpDetail(evidence, value.phase);
 }
 
 function hasValidStageContext(value: Record<string, unknown>): boolean {

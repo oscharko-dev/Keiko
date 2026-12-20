@@ -131,6 +131,7 @@ const help = (): React.ReactNode => (
     <section data-window-id="help" aria-label="guide">
       <HelpWindow
         topic="localKnowledge"
+        sourceWindowId={null}
         onTopicChange={vi.fn()}
         onAskChat={vi.fn()}
         onOpenModelSettings={vi.fn()}

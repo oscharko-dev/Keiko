@@ -263,6 +263,12 @@ describe("SettingsPanel conversation eligibility badge (Issue #144 AC #3)", () =
     const view = render(<SettingsPanel initialTab="mcp" onInitialTabHandled={consumed} />);
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
     view.rerender(<SettingsPanel onInitialTabHandled={consumed} />);
+    // The guide points at this control by this id (#4710).
+    expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute(
+      "data-help-target",
+      "settings.tabs.models",
+    );
+    expect(document.querySelectorAll("[data-help-target]")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     view.rerender(<SettingsPanel initialTab="mcp" onInitialTabHandled={consumed} />);
     await waitFor(() =>

@@ -15,6 +15,7 @@ import {
 } from "./coding-workbench-i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { helpTarget } from "../../help/helpTarget";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -56,7 +57,10 @@ export function CodingWorkbenchChangesView({
       className={styles.cmpChangesDisclosure}
       onToggle={() => reportClientDiagnostic("[keiko] coding workbench changes disclosure toggled")}
     >
-      <summary className={styles.cmpActivitySummary}>
+      <summary
+        className={styles.cmpActivitySummary}
+        {...helpTarget("codingWorkbench.changes.title")}
+      >
         {changes.status === "ready"
           ? changedFilesText(changes.files.length, t, changes.totalFiles)
           : t("codingWorkbench.changes.title")}

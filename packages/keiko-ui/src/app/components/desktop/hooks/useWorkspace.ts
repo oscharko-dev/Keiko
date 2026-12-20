@@ -3065,13 +3065,13 @@ export function useWorkspace(
     [isLayoutLocked, mutations, setSelection, worldVP],
   );
   const addWithActivation = useCallback<WorkspaceApi["add"]>(
-    (type, cfg) => {
+    (type, cfg, place) => {
       if (worldVP() === null) return null;
       const predictedId = predictableAddWindowId(winsRef.current, type, cfg, {
         parallelSessionLimit: readParallelSessionLimit(),
         windowCapacity: readWindowCapacity(),
       });
-      const createdId = mutations.add(type, cfg);
+      const createdId = mutations.add(type, cfg, place);
       const activatedId = createdId ?? predictedId;
       activateLayoutOwner(activatedId);
       return activatedId;

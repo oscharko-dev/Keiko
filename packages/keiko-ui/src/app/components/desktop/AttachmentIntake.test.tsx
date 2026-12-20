@@ -189,6 +189,11 @@ describe("AC #1 — text-only model blocks image upload", () => {
     renderWindow(session);
 
     expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    // The guide points at this control by this id (#4710).
+    expect(screen.getByRole("button", { name: "Attach file" })).toHaveAttribute(
+      "data-help-target",
+      "attachment.attachFile",
+    );
     const input = document.querySelector('input[type="file"]');
     expect(input).toBeInTheDocument();
     expect(input).not.toHaveAttribute("accept");

@@ -4447,7 +4447,61 @@ it.each([
 );
 
 it.each([
+  ["started", { mode: "selected", step: 2 }],
+  ["settled", { mode: "selected", step: 2, outcome: "shown" }],
+  ["settled", { mode: "reading", step: 6, outcome: "covered" }],
+  ["settled", { mode: "reading", step: 1, outcome: "not-visible" }],
+  ["settled", { mode: "selected", step: 4, outcome: "no-window" }],
+] as const)(
+  "persists a window help pointing %s line with its mode, step and outcome (#4710)",
+  async (phase, pointing) => {
+    const sink = captureServerLog();
+    const body = {
+      kind: "stage",
+      stage: "window help",
+      phase,
+      ordinal: 1,
+      correlationId: "window-help-point-123",
+      windowHelp: { action: "point", topic: "coding", pointing },
+      ...(phase === "settled" ? { durationMs: 0 } : {}),
+    };
+    expect((await handleClientDiagnosticIngest(context(JSON.stringify(body)))).status).toBe(204);
+    const events = clientStageEvents(sink, `client.stage.${phase}`);
+    expect(events).toHaveLength(1);
+    const line = formatActivityLogProofLine(events[0] ?? {});
+    if (phase === "started") expectActivityLogProof("client.stage.started.line", line);
+    else expectActivityLogProof("client.stage.settled.line", line);
+    const parsed: Record<string, unknown> = JSON.parse(line) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      level: "info",
+      correlationId: body.correlationId,
+      stage: "window-help",
+      helpAction: "point",
+      helpTopic: "coding",
+      helpPointMode: pointing.mode,
+      helpStep: pointing.step,
+      completeness: "complete",
+      loss: "none",
+    });
+    expect(parsed.helpPointOutcome).toBe("outcome" in pointing ? pointing.outcome : undefined);
+    expect(parsed).not.toHaveProperty("helpTrigger");
+    expect(parsed).not.toHaveProperty("helpReadMode");
+  },
+);
+
+it.each([
   ["no evidence", { stage: "window help" }],
+  [
+    "a pointed control's name",
+    {
+      stage: "window help",
+      windowHelp: {
+        action: "point",
+        topic: "chat",
+        pointing: { mode: "selected", step: 1, control: "PRIVATE" },
+      },
+    },
+  ],
   [
     "a read session's question",
     {

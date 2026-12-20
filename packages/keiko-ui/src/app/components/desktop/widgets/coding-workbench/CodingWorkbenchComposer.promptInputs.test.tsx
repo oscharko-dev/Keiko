@@ -630,6 +630,11 @@ describe("the @ file picker for a new task", () => {
     expect(idle.onStart).not.toHaveBeenCalled();
 
     await user.type(textbox(), "please");
+    // The guide points at this control by this id (#4710).
+    expect(screen.getByRole("button", { name: "Start coding run" })).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.task.start",
+    );
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
 
     expect(idle.onStart).toHaveBeenCalledExactlyOnceWith("look at @src/app.ts please", {

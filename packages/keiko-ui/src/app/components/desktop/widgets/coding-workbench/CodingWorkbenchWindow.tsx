@@ -296,6 +296,7 @@ import {
   type AddLineReference,
 } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
+import { helpTarget } from "../../help/helpTarget";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
 const EMPTY_WORKSPACE = {
@@ -3916,6 +3917,7 @@ function ApprovalDecisionControls({
           disabled={busy || !evidenceBound}
           aria-busy={busy}
           {...(evidenceBound ? {} : { "aria-describedby": noteId })}
+          {...helpTarget("codingWorkbench.approval.approve")}
           onClick={() => onDecision("approved")}
         >
           {approve}
@@ -3925,6 +3927,7 @@ function ApprovalDecisionControls({
           type="button"
           disabled={busy}
           aria-busy={busy}
+          {...helpTarget("codingWorkbench.approval.deny")}
           onClick={() => onDecision("denied")}
         >
           {deny}

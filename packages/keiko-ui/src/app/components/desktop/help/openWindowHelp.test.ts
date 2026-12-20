@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isClientStageIngestRequest } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import type { WorkspaceApi } from "../hooks/useWorkspace.types";
 import type { AppWindow } from "../windows/types";
 import { helpTopicsByWindowId } from "./helpTopics";
 import { openWindowHelp, reportHelpWindowsClosed } from "./openWindowHelp";
@@ -50,6 +51,26 @@ describe("openWindowHelp", () => {
       expect(isClientStageIngestRequest(wireBody(settled))).toBe(true);
     },
   );
+
+  it("hands the guide the window it was asked from, and logs nothing about it", () => {
+    const add = vi.fn<WorkspaceApi["add"]>(() => "help-1");
+    openWindowHelp({ add }, "chat", "f1", "chat-7");
+    expect(add).toHaveBeenCalledWith(
+      "help",
+      { topic: "chat", sourceWindowId: "chat-7" },
+      expect.any(Function),
+    );
+    // The place it asks for is beside that window: right of it, with a gap.
+    const source = { id: "chat-7", x: 100, y: 80, w: 600, h: 500, max: false } as AppWindow;
+    const frame = { list: [source], vp: { x: 0, y: 0, w: 1600, h: 1000 }, w: 640, h: 720 };
+    expect(add.mock.calls[0]?.[2]?.(frame)).toEqual({ x: 716, y: 80 });
+    expect(JSON.stringify(report.mock.calls)).not.toContain("chat-7");
+    expect(report.mock.calls[1]?.[1]?.stageReport?.windowHelp).toEqual({
+      action: "open",
+      topic: "chat",
+      trigger: "f1",
+    });
+  });
 
   it("settles as unavailable when the workspace cannot open a window", () => {
     const add = vi.fn(() => null);
