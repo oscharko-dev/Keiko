@@ -951,37 +951,49 @@ function noProxyRangeMatches(rule: string, host: string): boolean {
   return range.check(host, type);
 }
 
-function noProxyRuleMatches(rule: string, host: string, hostPort: string): boolean {
-  if (rule.length === 0) return false;
-  if (rule === "*") return true;
-  if (noProxyRangeMatches(rule, host)) return true;
-  if (rule.includes(":") && normalizeHost(rule) === hostPort) return true;
-  const domain = rule.replace(/^\*?\./u, "");
-  if (domain.length === 0) return false;
-  if (host === domain) return true;
-  return host.endsWith(`.${domain}`);
+interface NoProxyRule {
+  readonly host: string;
+  readonly port: string | undefined;
 }
 
-// `[::1]` and `[::1]:8443` name an IPv6 literal the way a URL does; the matcher compares the bare
-// address, so the brackets go and an optional port stays as `::1:8443`, as `hostPort` is built.
-function unbracketIpv6Rule(rule: string): string {
+// A `NO_PROXY` rule is a host part and an optional port. An IPv6 literal is bracketed when it
+// carries a port (`[::1]:8443`) and may be bracketed or bare without one; the address is validated,
+// so a malformed `[*]` stays a literal that matches nothing. Any other `name:port` splits at its
+// one colon.
+function parseNoProxyRule(rule: string): NoProxyRule {
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/u.exec(rule);
-  const address = bracketed?.[1];
-  if (address === undefined) return rule;
-  const port = bracketed?.[2];
-  return port === undefined ? address : `${address}:${port}`;
+  if (bracketed !== null) {
+    const address = bracketed[1] ?? "";
+    return isIP(address) === 6
+      ? { host: address, port: bracketed[2] }
+      : { host: rule, port: undefined };
+  }
+  if (isIP(rule) === 6) return { host: rule, port: undefined };
+  const named = /^([^:]+):(\d+)$/u.exec(rule);
+  return named === null
+    ? { host: rule, port: undefined }
+    : { host: named[1] ?? rule, port: named[2] };
+}
+
+function noProxyRuleMatches(rawRule: string, host: string, port: string): boolean {
+  const rule = parseNoProxyRule(rawRule);
+  if (rule.host.length === 0) return false;
+  if (rule.port !== undefined && rule.port !== port) return false;
+  if (rule.host === "*") return true;
+  if (noProxyRangeMatches(rule.host, host)) return true;
+  const domain = rule.host.replace(/^\*?\./u, "");
+  if (domain.length === 0) return false;
+  // A plain `name:port` rule names that host only; a leading dot or `*.` asks for its subdomains.
+  const subdomains = rule.port === undefined || domain !== rule.host;
+  return host === domain || (subdomains && host.endsWith(`.${domain}`));
 }
 
 /** Whether `NO_PROXY` rules exempt the target: names, domains, `host:port` and address ranges. */
 export function noProxyMatches(url: URL, rules: readonly string[] | undefined): boolean {
   if (rules === undefined || rules.length === 0) return false;
   const host = normalizeHost(url.hostname);
-  const hostPort = `${host}:${targetPort(url)}`;
-  for (const rawRule of rules) {
-    const rule = unbracketIpv6Rule(rawRule.trim().toLowerCase());
-    if (noProxyRuleMatches(rule, host, hostPort)) return true;
-  }
-  return false;
+  const port = targetPort(url);
+  return rules.some((rawRule) => noProxyRuleMatches(rawRule.trim().toLowerCase(), host, port));
 }
 
 function parseProxyUrl(raw: string): URL {

@@ -166,23 +166,6 @@ describe("verifierDependencyRegistry (#4877)", () => {
     });
   });
 
-  it("selects the proxy by the registry's scheme, as the gateway does", () => {
-    const egress = {
-      httpsProxy: "http://secure-proxy.example.test:3128",
-      httpProxy: "http://plain-proxy.example.test:3128",
-    };
-    expect(
-      verifierDependencyRegistry({}, egress, options(`registry=http://nexus.example.test/`)),
-    ).toEqual({
-      url: "http://nexus.example.test/",
-      upstreamProxy: egress.httpProxy,
-    });
-    expect(verifierDependencyRegistry({}, egress, options(`registry=${NEXUS}`))).toEqual({
-      url: NEXUS,
-      upstreamProxy: egress.httpsProxy,
-    });
-  });
-
   it("calls a refused registry unusable rather than using the public one", () => {
     expect(verifierDependencyRegistry({}, undefined, options("registry=https://${X}/npm/"))).toBe(
       "unusable",

@@ -2809,6 +2809,16 @@ describe("noProxyMatches rule forms (FU-1219-05.3)", () => {
     expect(matches(["[::1]:443"], "https://[::1]/")).toBe(true);
     expect(matches(["[::1]:8443"], "https://[::1]/")).toBe(false);
     expect(matches(["::1"], "https://[::1]/")).toBe(true);
+    expect(matches(["[2001:db8::1]:443"], "https://[2001:db8::1:443]:8443/")).toBe(false);
+    expect(matches(["[2001:db8::1]:443"], "https://[2001:db8::1]/")).toBe(true);
+    expect(matches(["[*]"], "https://nexus.example.test/")).toBe(false);
+  });
+
+  it("keeps a port constraint apart from the domain it qualifies", () => {
+    expect(matches([".example.test:443"], "https://nexus.example.test/")).toBe(true);
+    expect(matches(["*.example.test:443"], "https://nexus.example.test/")).toBe(true);
+    expect(matches([".example.test:443"], "https://nexus.example.test:8443/")).toBe(false);
+    expect(matches(["example.test:443"], "https://nexus.example.test/")).toBe(false);
   });
 });
 
