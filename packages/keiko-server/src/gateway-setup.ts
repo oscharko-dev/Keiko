@@ -9710,7 +9710,7 @@ const GATEWAY_METADATA_SOURCE_CHANGED =
   "The saved gateway configuration changed. Reload it before saving changes.";
 
 export class GatewayMetadataSourceChangedError extends ConfigInvalidError {
-  constructor(reason: "source-changed" | "temporary-provider" = "source-changed") {
+  constructor(readonly reason: "source-changed" | "temporary-provider" = "source-changed") {
     super(
       reason === "source-changed"
         ? GATEWAY_METADATA_SOURCE_CHANGED
@@ -9958,6 +9958,28 @@ function aliasInheritsTemporaryConnection(
       active === providerEnvironmentValue(env, sourceId, suffix) &&
       active !== providerEnvironmentValue(env, modelId, suffix)
     );
+  });
+}
+
+export function canSaveDiscoveredGatewayAlias(
+  provider: ModelProviderConfig,
+  source: ModelProviderConfig,
+  saved: GatewayMetadataDeclarations | undefined,
+  env: EnvSource,
+): boolean {
+  if (provider.baseUrl !== source.baseUrl || !catalogConnectionMatches(provider, source))
+    return false;
+  const sources = new Map([[source.modelId, { ...source }]]);
+  if (aliasInheritsTemporaryConnection(provider.modelId, { ...provider }, sources, saved, env))
+    return false;
+  return PROVIDER_CONNECTION_ENV.every(([field, suffix]) => {
+    const override = env[providerEnvironmentName(provider.modelId, suffix)];
+    if (override === undefined || override.length === 0) return true;
+    const value =
+      field === "apiKeyHeaderName"
+        ? override.trim().toLowerCase() || DEFAULT_API_KEY_HEADER_NAME
+        : override;
+    return value === provider[field];
   });
 }
 

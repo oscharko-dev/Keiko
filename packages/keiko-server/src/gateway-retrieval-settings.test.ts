@@ -55,6 +55,7 @@ import {
 import {
   activeCentralEmbeddingProvider,
   centralEmbeddingModel,
+  configuredEmbeddingModelIds,
 } from "./local-knowledge-handlers.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -147,35 +148,36 @@ function retrievalSettingsFixture(
   env: Readonly<Record<string, string>> = {},
   embeddingChoice?: string,
   saved: FixtureGatewayConfig | null = fixtureGatewayConfig(undefined, embeddingChoice),
-): { deps: UiHandlerDeps; configPath: string } {
+): { deps: UiHandlerDeps; configPath: string; reopen: () => UiHandlerDeps } {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-retrieval-settings-"));
   tempDirectories.push(dir);
   const configPath = join(dir, "keiko.config.json");
   if (saved !== null) writeFileSync(configPath, JSON.stringify(saved));
-  const deps = buildUiHandlerDeps({
-    configPath,
-    evidenceDir: join(dir, "evidence"),
-    env: {
-      KEIKO_PROVIDER_CREDENTIALS_KEY: Buffer.alloc(32, 0x41).toString("base64"),
-      KEIKO_OS_KEYCHAIN: "off",
-      ...env,
-    },
-    uiDbPath: join(dir, "ui.db"),
-    gatewaySetupTester: (_config, ids) => Promise.resolve(ids),
-    gatewayEmbeddingProbe: (_config, ids) => Promise.resolve(ids),
-    gatewayModelDiscovery: () =>
-      Promise.resolve(
-        normalizeDiscoveryPayloadForSetup({
-          data: [
-            { model_name: "work-chat", model_info: { mode: "chat" } },
-            { model_name: BEFORE, model_info: { mode: "embedding" } },
-            { model_name: AFTER, model_info: { mode: "embedding" } },
-            { model_name: RERANKER, model_info: { mode: "rerank" } },
-          ],
-        }),
-      ),
-  });
-  return { deps, configPath };
+  const reopen = (): UiHandlerDeps =>
+    buildUiHandlerDeps({
+      configPath,
+      evidenceDir: join(dir, "evidence"),
+      env: {
+        KEIKO_PROVIDER_CREDENTIALS_KEY: Buffer.alloc(32, 0x41).toString("base64"),
+        KEIKO_OS_KEYCHAIN: "off",
+        ...env,
+      },
+      uiDbPath: join(dir, "ui.db"),
+      gatewaySetupTester: (_config, ids) => Promise.resolve(ids),
+      gatewayEmbeddingProbe: (_config, ids) => Promise.resolve(ids),
+      gatewayModelDiscovery: () =>
+        Promise.resolve(
+          normalizeDiscoveryPayloadForSetup({
+            data: [
+              { model_name: "work-chat", model_info: { mode: "chat" } },
+              { model_name: BEFORE, model_info: { mode: "embedding" } },
+              { model_name: AFTER, model_info: { mode: "embedding" } },
+              { model_name: RERANKER, model_info: { mode: "rerank" } },
+            ],
+          }),
+        ),
+    });
+  return { deps: reopen(), configPath, reopen };
 }
 
 async function changeRoles(
@@ -964,6 +966,131 @@ async function refreshWithNewEmbedding(
 }
 
 describe("Roles supports refreshed catalogs", () => {
+  function automaticCatalogSource(
+    overrides: { readonly baseUrl?: string | undefined; readonly apiKey?: string | undefined } = {},
+  ): FixtureGatewayConfig {
+    return {
+      ...fixtureGatewayConfig([]),
+      providers: [
+        {
+          ...provider("work-chat"),
+          ...overrides,
+          tokenCounter: "litellm",
+          catalogOrigin: "discovered",
+        },
+      ],
+    };
+  }
+
+  async function confirmSearchChoice(
+    deps: UiHandlerDeps,
+    modelId: string | null,
+    expected: string,
+  ): Promise<void> {
+    const preview = await changeRoles(deps, { action: "preview-embedding", modelId });
+    expect(preview).toMatchObject({ status: 200, body: { toModelId: expected } });
+    const { revision } = preview.body as GatewayEmbeddingChangePreview;
+    expect(
+      (await changeRoles(deps, { action: "confirm-embedding", modelId, revision })).status,
+    ).toBe(200);
+  }
+
+  it.each([false, true])(
+    "keeps Automatic order across restart (environment credential: %s)",
+    async (environmentCredential) => {
+      const settings: Readonly<Record<string, string>> = environmentCredential
+        ? { KEIKO_MODEL_WORK_CHAT_API_KEY: "synthetic-catalog-key" }
+        : {};
+      const source = automaticCatalogSource(environmentCredential ? { apiKey: undefined } : {});
+      const fixture = retrievalSettingsFixture(settings, undefined, source);
+      let deps = fixture.deps;
+      try {
+        await deps.waitForStartupGatewayCatalog?.();
+        expect(configuredEmbeddingModelIds(currentGatewayConfig(deps))).toEqual([BEFORE, AFTER]);
+        await confirmSearchChoice(deps, AFTER, AFTER);
+        await confirmSearchChoice(deps, null, BEFORE);
+        const saved = JSON.parse(readFileSync(fixture.configPath, "utf8")) as FixtureGatewayConfig;
+        expect(saved.retrieval).toBeUndefined();
+        await deps.dispose?.();
+        deps = fixture.reopen();
+        await deps.waitForStartupGatewayCatalog?.();
+        expect(configuredEmbeddingModelIds(currentGatewayConfig(deps))).toEqual([BEFORE, AFTER]);
+        expect(centralEmbeddingModel(currentGatewayConfig(deps))?.modelId).toBe(BEFORE);
+        expect(saved.providers.map(({ modelId }) => modelId)).toEqual(["work-chat", BEFORE, AFTER]);
+      } finally {
+        await deps.dispose?.();
+      }
+    },
+  );
+
+  it("keeps an unneeded later alias in the discovered catalog", async () => {
+    const fixture = retrievalSettingsFixture({}, undefined, automaticCatalogSource());
+    const { deps, configPath } = fixture;
+    try {
+      await deps.waitForStartupGatewayCatalog?.();
+      await confirmSearchChoice(deps, BEFORE, BEFORE);
+      const saved = JSON.parse(readFileSync(configPath, "utf8")) as FixtureGatewayConfig;
+      expect(saved.providers.map(({ modelId }) => modelId)).toEqual(["work-chat", BEFORE]);
+      expect(configuredEmbeddingModelIds(currentGatewayConfig(deps))).toEqual([BEFORE, AFTER]);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it.each([
+    {
+      source: "endpoint override",
+      env: { KEIKO_MODEL_WORK_CHAT_BASE_URL: "https://temporary.example.invalid/v1" },
+      declaration: {},
+    },
+    {
+      source: "header override",
+      env: { KEIKO_MODEL_WORK_CHAT_API_KEY_HEADER_NAME: "x-api-key" },
+      declaration: {},
+    },
+    {
+      source: "environment-only endpoint",
+      env: { KEIKO_MODEL_WORK_CHAT_BASE_URL: "https://temporary.example.invalid/v1" },
+      declaration: { baseUrl: undefined },
+    },
+  ])(
+    "rejects saved role changes on an alias with a temporary $source",
+    async ({ env, declaration }) => {
+      const { deps, configPath } = retrievalSettingsFixture(
+        env,
+        undefined,
+        automaticCatalogSource(declaration),
+      );
+      try {
+        await deps.waitForStartupGatewayCatalog?.();
+        const current = currentGatewayConfig(deps);
+        const bytes = readFileSync(configPath, "utf8");
+        expect(configuredEmbeddingModelIds(current)).toContain(AFTER);
+        const probe = vi.fn<NonNullable<UiHandlerDeps["gatewayEmbeddingProbe"]>>((_config, ids) =>
+          Promise.resolve(ids),
+        );
+        Object.assign(deps, { gatewayEmbeddingProbe: probe });
+        expect(
+          await changeRoles(deps, { action: "preview-embedding", modelId: AFTER }),
+        ).toMatchObject({
+          status: 409,
+          body: { error: { code: "EMBEDDING_CONNECTION_UNAVAILABLE" } },
+        });
+        expect(
+          await changeRoles(deps, { action: "set-reranker", modelId: RERANKER }),
+        ).toMatchObject({
+          status: 409,
+          body: { error: { code: "RERANKER_CONNECTION_UNAVAILABLE" } },
+        });
+        expect(probe).not.toHaveBeenCalled();
+        expect(currentGatewayConfig(deps)).toBe(current);
+        expect(readFileSync(configPath, "utf8")).toBe(bytes);
+      } finally {
+        await deps.dispose?.();
+      }
+    },
+  );
+
   it("accepts the default Chat capability materialized at startup", async () => {
     const saved = fixtureGatewayConfig();
     const { deps, configPath } = retrievalSettingsFixture({}, undefined, {

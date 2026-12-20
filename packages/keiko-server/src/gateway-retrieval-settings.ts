@@ -7,6 +7,7 @@ import type {
   GatewayRetrievalSettingsRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
+  ConfigInvalidError,
   findConfiguredCapability,
   type GatewayConfig,
   type ModelProviderConfig,
@@ -25,6 +26,7 @@ import {
 } from "./gateway-configuration-stamp.js";
 import { logEmbeddingSelection } from "./gateway-retrieval-model-evidence.js";
 import {
+  canSaveDiscoveredGatewayAlias,
   canSaveRerankerGatewayConnection,
   catalogConnectionMatches,
   discoverGatewayRerankers,
@@ -247,10 +249,12 @@ function projectRoleUpdate(
   draft: GatewayRoleDraft,
   persisted: PreparedGatewayUpdate,
   role: EditedRole,
+  modelId?: string,
 ): PreparedGatewayUpdate {
   return {
     raw: withMetadataGatewayDeclarations(persisted.raw, draft.declarations, context.deps.env, {
       rerankerEdited: role === "reranker",
+      ...(modelId === undefined ? {} : { modelIds: [modelId] }),
     }),
     config: applyRuntimeRole(context.configured, persisted.config, role),
     active: applyRuntimeRole(context.current, persisted.config, role),
@@ -281,45 +285,89 @@ function noEmbeddingModel(context: SelectionContext): RouteResult {
   return refused(context, "NO_EMBEDDING_MODEL", "Choose an available search model.");
 }
 
-function durableEmbeddingChoice(
-  durable: GatewayConfig,
-  active: GatewayConfig,
-  modelId: string,
-): GatewayConfig | undefined {
-  if (!configuredEmbeddingModelIds(active).includes(modelId)) return undefined;
-  if (durable.providers.some((provider) => provider.modelId === modelId)) return durable;
-  const discovered = active.providers.find((provider) => provider.modelId === modelId);
-  const capability = findConfiguredCapability(active, modelId);
-  if (discovered?.catalogOrigin !== "discovered" || capability?.kind !== "embedding")
-    return undefined;
-  const source = durable.providers.find(
-    (provider) => provider.modelId === discovered.apiKeySourceModelId,
+function embeddingConnectionUnavailable(context: SelectionContext): RouteResult {
+  return refused(
+    context,
+    "EMBEDDING_CONNECTION_UNAVAILABLE",
+    "This search model needs a saved gateway connection. Configure it in Gateway Setup first.",
   );
-  if (source === undefined) return undefined;
-  // A selected discovered alias needs a durable entry. Use its saved connection rather than
-  // recording any temporary endpoint or credential the discovery request inherited.
-  const { baseUrl, apiKey, apiKeyHeaderName } = source;
-  return {
-    ...durable,
-    providers: [...durable.providers, { ...discovered, baseUrl, apiKey, apiKeyHeaderName }],
-    capabilities: [...(durable.capabilities ?? []), capability],
-  };
 }
 
-function savedEmbeddingConnectionMatches(
-  modelId: string | null,
-  saved: GatewayConfig,
-  active: GatewayConfig,
+function canPromoteEmbeddingAlias(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+  provider: ModelProviderConfig,
 ): boolean {
-  if (modelId === null) return true;
-  const provider = saved.providers.find((candidate) => candidate.modelId === modelId);
-  return (
-    provider !== undefined &&
-    exactProviderConnection(
-      provider,
-      active.providers.find((candidate) => candidate.modelId === modelId),
-    )
+  if (provider.catalogOrigin !== "discovered") return false;
+  const source = draft.source.providers.find(
+    (entry) => entry.modelId === provider.apiKeySourceModelId,
   );
+  return (
+    source !== undefined &&
+    canSaveDiscoveredGatewayAlias(provider, source, draft.declarations, context.deps.env)
+  );
+}
+
+function durableEmbeddingCatalog(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+  targetId: string,
+): GatewayConfig | undefined {
+  const activeEmbeddingIds = new Set(configuredEmbeddingModelIds(context.current));
+  const live = context.current.providers.filter(({ modelId }) => activeEmbeddingIds.has(modelId));
+  const stored = new Map(draft.source.providers.map((provider) => [provider.modelId, provider]));
+  const capabilities = [...(draft.source.capabilities ?? [])];
+  // On reopen, discovery appends missing aliases. Save the eligible prefix before the last
+  // retained alias so promoting a model cannot move it ahead of an equal-cost automatic peer.
+  const prefixLength = live.reduce(
+    (length, { modelId }, index) =>
+      modelId === targetId || stored.has(modelId) ? index + 1 : length,
+    0,
+  );
+  for (const provider of live.slice(0, prefixLength)) {
+    if (stored.has(provider.modelId) || !canPromoteEmbeddingAlias(context, draft, provider))
+      continue;
+    const capability = findConfiguredCapability(context.current, provider.modelId);
+    if (capability?.kind !== "embedding") continue;
+    stored.set(provider.modelId, provider);
+    capabilities.push(capability);
+  }
+  if (!stored.has(targetId)) return undefined;
+  const ordered = live
+    .flatMap(({ modelId }) => {
+      const provider = stored.get(modelId);
+      return provider === undefined ? [] : [provider];
+    })
+    .values();
+  const providers = [...stored.values()].map((provider) =>
+    activeEmbeddingIds.has(provider.modelId) ? (ordered.next().value ?? provider) : provider,
+  );
+  return { ...draft.source, providers, capabilities };
+}
+
+function rehydrateEmbeddingChoice(
+  context: SelectionContext,
+  draft: GatewayRoleDraft,
+  raw: Record<string, unknown>,
+  targetId: string,
+): PreparedGatewayUpdate | RouteResult {
+  try {
+    const persisted = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
+    const provider = persisted.config.providers.find((candidate) => candidate.modelId === targetId);
+    const live = context.current.providers.find((candidate) => candidate.modelId === targetId);
+    if (provider === undefined || !exactProviderConnection(provider, live))
+      return embeddingConnectionUnavailable(context);
+    return projectRoleUpdate(context, draft, persisted, "embedding", targetId);
+  } catch (error) {
+    if (error instanceof GatewayMetadataSourceChangedError && error.reason === "temporary-provider")
+      return embeddingConnectionUnavailable(context);
+    if (
+      error instanceof ConfigInvalidError &&
+      !draft.source.providers.some(({ modelId }) => modelId === targetId)
+    )
+      return embeddingConnectionUnavailable(context);
+    throw error;
+  }
 }
 
 function prepareEmbeddingChoice(
@@ -327,22 +375,17 @@ function prepareEmbeddingChoice(
   draft: GatewayRoleDraft,
   modelId: string | null,
 ): PreparedEmbeddingChoice | RouteResult {
-  const durable =
-    modelId === null
-      ? draft.source
-      : durableEmbeddingChoice(draft.source, context.current, modelId);
-  if (durable === undefined) return noEmbeddingModel(context);
+  const retrieval = modelId === null ? undefined : { embeddingModelId: modelId };
+  const target = centralEmbeddingModel({ ...context.current, retrieval });
+  if (target === undefined || (modelId !== null && target.modelId !== modelId))
+    return noEmbeddingModel(context);
+  const durable = durableEmbeddingCatalog(context, draft, target.modelId);
+  if (durable === undefined) return embeddingConnectionUnavailable(context);
   const raw = rawConfigFromCurrent(durable, durable.figma?.accessToken);
-  if (modelId === null) delete raw.retrieval;
-  else raw.retrieval = { embeddingModelId: modelId };
-  const persisted = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
-  if (!savedEmbeddingConnectionMatches(modelId, persisted.config, context.current))
-    return savedGatewayChanged(context);
-  const update = projectRoleUpdate(context, draft, persisted, "embedding");
-  const target = centralEmbeddingModel(update.active);
-  return target === undefined || (modelId !== null && target.modelId !== modelId)
-    ? noEmbeddingModel(context)
-    : { update, target };
+  if (retrieval === undefined) delete raw.retrieval;
+  else raw.retrieval = retrieval;
+  const update = rehydrateEmbeddingChoice(context, draft, raw, target.modelId);
+  return "status" in update ? update : { update, target };
 }
 
 function previewEmbedding(
@@ -541,7 +584,7 @@ async function setReranker(
     return refused(
       context,
       "RERANKER_CONNECTION_UNAVAILABLE",
-      "The gateway cannot offer reranker choices on this connection.",
+      "Configure a saved gateway connection in Gateway Setup before choosing a reranker.",
     );
   const { deps, correlationId, signal } = context;
   const candidates = await discoverGatewayRerankers(deps, connection, correlationId, signal);
