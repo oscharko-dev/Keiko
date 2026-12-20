@@ -102,11 +102,15 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
 
   const launcher = page.getByRole("button", { name: /^(Coding Workbench|Coding-Workbench)$/u });
   await launcher.press("Enter");
-  const window = page.locator('[data-window-id="coding"]');
+  // The keyboard launcher brings its new Workbench to the front even if another slot was restored.
+  const window = page
+    .locator('.window[data-top="true"]')
+    .filter({ has: page.getByRole("heading", { name: "Coding Workbench", exact: true }) });
   await expect(window.getByRole("button", { name: "Verlauf (Coding History)" })).toHaveText(
     "Verlauf",
   );
   const repository = window.getByRole("combobox", { name: "Coding-Repository auswählen" });
+  await expect(repository).toHaveText("Keyboard checkout");
   await expect(repository).toBeEnabled();
   await repository.press("Enter");
   const menu = page.getByRole("listbox", { name: "Coding-Repository auswählen" });
