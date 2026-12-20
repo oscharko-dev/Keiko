@@ -60,6 +60,21 @@ describe("paired history client", () => {
     });
   });
 
+  it("requests an earlier page with an encoded cursor and cancels a retired read", async () => {
+    const retired = new AbortController();
+    fetchMock.mockResolvedValue(
+      response({ task: { id: "task-one" }, messages: [], truncated: false }),
+    );
+    await fetchCodingTask("task-one", undefined, "row/1?next=no", retired.signal);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/coding-workbench/history/task-one?before=row%2F1%3Fnext%3Dno",
+    );
+    const signal = fetchMock.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    retired.abort();
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("encodes a task id as a single path segment when reading or renaming", async () => {
     fetchMock.mockResolvedValueOnce(
       response({ task: { id: "task/one" }, messages: [], truncated: false }),

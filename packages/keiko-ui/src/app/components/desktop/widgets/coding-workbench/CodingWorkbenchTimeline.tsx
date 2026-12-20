@@ -68,6 +68,7 @@ import {
   modelGatewayRetrying,
   runStartingMcpServers,
   settledRunState,
+  verificationCounts,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
@@ -1980,6 +1981,25 @@ function shownAnswer(
   );
 }
 
+function useAnswerFold(
+  source: string,
+  live: boolean,
+): {
+  readonly source: string;
+  readonly lineCount: number;
+  readonly expanded: boolean;
+  readonly setExpanded: (expanded: boolean) => void;
+} {
+  const [expanded, setExpanded] = useState(false);
+  const lines = useMemo(() => (live ? [] : source.split(/\r?\n/u)), [live, source]);
+  return {
+    source: lines.length > 40 && !expanded ? lines.slice(0, 24).join("\n") : source,
+    lineCount: lines.length,
+    expanded,
+    setExpanded,
+  };
+}
+
 function AssistantAnswer({
   message,
   runId,
@@ -1998,7 +2018,7 @@ function AssistantAnswer({
   // 100 KB), but a long answer's deltas can arrive faster than it renders: the deferred source lets
   // React skip the stale ones and keep the window responsive, and always settles on the newest.
   const deferredSource = useDeferredValue(shown.source);
-  const source = live ? deferredSource : shown.source;
+  const fold = useAnswerFold(live ? deferredSource : shown.source, live);
   if (shown.state === "cut" && shown.source.trim() === "") return <MessageShedNote t={t} />;
   // While the answer still streams, SafeMarkdown renders its code without highlighting or list
   // evidence on every update; the finished answer renders in full as soon as it is finished — also
@@ -2006,7 +2026,7 @@ function AssistantAnswer({
   return (
     <>
       <SafeMarkdownBoundary
-        source={source}
+        source={fold.source}
         streaming={live}
         diagnosticCorrelationId={runId}
         diagnosticMessageId={message.messageId}
@@ -2021,6 +2041,7 @@ function AssistantAnswer({
         }
         richContent={CODING_WORKBENCH_RICH_CONTENT}
       />
+      {fold.lineCount > 40 ? <AnswerFoldControl fold={fold} runId={runId} t={t} /> : null}
       <OutputLimitNote message={message} t={t} />
       {live || shown.source.trim().length === 0 ? null : (
         <div className={styles.cmpMessageActions}>
@@ -2033,6 +2054,34 @@ function AssistantAnswer({
         </div>
       )}
     </>
+  );
+}
+
+function AnswerFoldControl({
+  fold,
+  runId,
+  t,
+}: {
+  readonly fold: ReturnType<typeof useAnswerFold>;
+  readonly runId: string;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      className={styles.button}
+      aria-expanded={fold.expanded}
+      onClick={() => {
+        fold.setExpanded(!fold.expanded);
+        reportClientDiagnostic("Coding Workbench answer disclosure changed.", {
+          correlationId: runId,
+        });
+      }}
+    >
+      {fold.expanded
+        ? t("codingWorkbench.activity.foldAnswer")
+        : t("codingWorkbench.activity.expandAnswer", { count: fold.lineCount })}
+    </button>
   );
 }
 
@@ -3210,16 +3259,15 @@ type VerificationSummary = NonNullable<
   Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
 >;
 
-// The canonical failed count includes denials. Only an explicit denied subset can distinguish
-// those blocked steps from executed failures; historical summaries retain their original facts.
+// The canonical non-passing count includes steps that never ran to a verdict.
 function shownVerificationStatus(
   summary: VerificationSummary,
 ): VerificationSummary["status"] | "notRun" {
   if (summary.status === "passed") return "passed";
-  const deniedCount = summary.deniedCount ?? 0;
-  if (summary.failedCount === deniedCount) {
+  const { failed, unrun } = verificationCounts(summary);
+  if (failed === 0) {
     if (summary.passedCount === 0) return "notRun";
-    if (deniedCount > 0) return "partial";
+    if (unrun > 0) return "partial";
   }
   return summary.status;
 }
@@ -3229,17 +3277,18 @@ function verificationCheckCounts(
   number: Intl.NumberFormat,
   t: CodingWorkbenchTranslate,
 ): string {
-  if (summary.deniedCount === undefined) {
+  const { failed, unrun } = verificationCounts(summary);
+  if (summary.notRunCount === undefined && summary.deniedCount === undefined) {
     return t("codingWorkbench.verification.checks", {
       passed: number.format(summary.passedCount),
-      failed: number.format(summary.failedCount),
+      failed: number.format(failed),
       skipped: number.format(summary.skippedCount),
     });
   }
   return t("codingWorkbench.verification.checksWithBlocked", {
     passed: number.format(summary.passedCount),
-    failed: number.format(summary.failedCount - summary.deniedCount),
-    blocked: number.format(summary.deniedCount),
+    failed: number.format(failed),
+    blocked: number.format(unrun),
     skipped: number.format(summary.skippedCount),
   });
 }

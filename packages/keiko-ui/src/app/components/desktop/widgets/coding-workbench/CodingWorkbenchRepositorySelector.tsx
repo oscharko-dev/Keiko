@@ -195,7 +195,7 @@ function chipTrigger(
   return placement === "setup"
     ? { triggerClassName: styles.cmpSetupSelectorTrigger, triggerStyle: undefined }
     : {
-        triggerClassName: styles.cmpRepositorySelectorTrigger,
+        triggerClassName: "cmp-model-select",
         triggerStyle: { maxWidth: `${String(maximum)}ch` },
       };
 }
@@ -562,7 +562,9 @@ function SelectorField({
   return (
     <div
       className={
-        placement === "setup" ? styles.cmpSetupSelectorField : styles.cmpRepositorySelectorChip
+        placement === "setup"
+          ? styles.cmpSetupSelectorField
+          : `cmp-model ${styles.cmpRepositorySelectorChip}`
       }
     >
       {placement === "setup" ? <span>{label}</span> : null}

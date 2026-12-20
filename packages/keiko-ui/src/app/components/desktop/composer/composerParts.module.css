@@ -8,6 +8,24 @@
   max-inline-size: 100%;
 }
 
+/* Both composers start from one visible line and grow with their content. */
+:global(.cmp-box:not(.cmp-box-voice-dialog)):has(> .cmpComposerInputStack) {
+  gap: var(--space-1);
+  padding-block: 6px;
+}
+
+.cmpComposerFooter {
+  padding-block-start: 2px;
+}
+
+.cmpComposerInputStack {
+  --composer-input-min-height: calc(1lh + var(--space-2));
+}
+
+.cmpComposerInputStack :global(.cmp-input) {
+  min-block-size: var(--composer-input-min-height, calc(1lh + var(--space-2)));
+}
+
 /* One quiet line under the input for anything the composer has to say: a model check, a refused
    send, a skill that needs a connection. It stays separate from the control bar. */
 .cmpComposerNotice {

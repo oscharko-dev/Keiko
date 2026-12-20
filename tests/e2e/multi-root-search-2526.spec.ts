@@ -1,5 +1,6 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { WorkspaceManifest } from "@oscharko-dev/keiko-contracts";
@@ -130,7 +131,7 @@ interface IssueHarness {
 }
 
 function createIssueHarness(): IssueHarness {
-  return {
+  const harness = {
     rootA: createEditorWorkspace([
       { path: "src/shared.ts", content: "export const needle = 'root A';\n" },
       { path: "package.json", content: '{"name":"root-a","private":true}\n' },
@@ -140,6 +141,10 @@ function createIssueHarness(): IssueHarness {
       { path: "package.json", content: '{"name":"root-b","private":true}\n' },
     ]),
   };
+  for (const { root } of [harness.rootA, harness.rootB]) {
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: root });
+  }
+  return harness;
 }
 
 async function setupIssue(page: Page, harness: IssueHarness): Promise<void> {
@@ -237,7 +242,8 @@ async function verifyExplicitGitRoot(page: Page, editor: Locator, rootB: string)
   await page
     .locator('[data-window-id="issue-2526-git"]')
     .getByRole("combobox", { name: "Repository", exact: true })
-    .selectOption(rootB);
+    .click();
+  await page.getByRole("option", { name: `Root B, ${rootB}`, exact: true }).click();
   await gitRequest;
   await expect(editor.getByRole("tab", { name: /Root A/u })).toHaveAttribute(
     "aria-selected",

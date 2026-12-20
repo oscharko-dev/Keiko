@@ -29,10 +29,11 @@ describe("LocationBindingNotices", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("says the checkout is being prepared while it binds", () => {
-    render(<LocationBindingNotices locationState={state({ pending: true })} />);
-    expect(screen.getByText(PREPARING)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  it("keeps the dock quiet during the first checkout read", () => {
+    const { container } = render(
+      <LocationBindingNotices locationState={state({ pending: true })} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("shows the error and Retry alone while a reload runs (#4349 Firefox reflow)", () => {
@@ -50,7 +51,6 @@ describe("LocationBindingNotices", () => {
     render(
       <LocationBindingNotices
         locationState={state({ error: true, reason: "run-active", retry, retrySelection })}
-        runHold="retained-undo"
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(/A Coding run is still active/u);

@@ -1083,10 +1083,6 @@
     "en": "Review updates",
     "de": "Updates prüfen"
   },
-  "settings.security.placeholder": {
-    "en": "SSO · audit log · data residency - coming soon.",
-    "de": "SSO · Audit-Log · Datenresidenz - bald verfügbar."
-  },
   "settings.autonomy.title": {
     "en": "Autonomy and governance",
     "de": "Autonomie und Governance"

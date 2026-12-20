@@ -261,6 +261,7 @@
 }
 .cmpSessionActions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
 }
 .cmpSessionAction {
@@ -279,6 +280,16 @@
 .cmpSessionAction:hover:not(:disabled) {
   background: var(--surface-secondary);
   color: var(--text-primary);
+}
+.cmpSessionAction[data-caption="true"] {
+  width: auto;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+  white-space: nowrap;
+}
+.cmpSessionAction[data-caption="true"] svg {
+  width: 1rem;
+  height: 1rem;
 }
 .cmpSessionAction:focus-visible {
   outline: 2px solid var(--focus-ring);

@@ -49,12 +49,34 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.schedules.error": "The schedules could not be read or changed. Try again.",
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
+  "codingWorkbench.history.action": "History",
+  "codingWorkbench.turnSummary.title": "Turn summary",
+  "codingWorkbench.turnSummary.review": "Review changes",
+  "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
+  "codingWorkbench.turnSummary.prepareCommitPrompt":
+    "Prepare a commit proposal for these changes. Stop for my review before committing.",
+  "codingWorkbench.turnSummary.temporaryDraft":
+    "This request belongs to this checkout. Clear it to return to your saved draft.",
+  "codingWorkbench.turnSummary.checks":
+    "{passed} passed · {failed} failed · {unchecked} not checked",
+  "codingWorkbench.verification.incomplete": "Done, not fully verified",
+  "codingWorkbench.verification.notChecked":
+    "Not checked: {verifier} – this change is not verified",
+  "codingWorkbench.verification.recheckPrompt": "Run the {verifier} check again for these changes.",
+  "codingWorkbench.verification.recheckDraft": "Add the check request to the composer",
+  "codingWorkbench.verification.recheck": "Check again",
+  "codingWorkbench.verification.details": "Details",
+  "codingWorkbench.activity.technicalDetails": "Technical details",
+  "codingWorkbench.activity.expandAnswer": "Show all ({count} lines)",
+  "codingWorkbench.activity.foldAnswer": "Show fewer lines",
   "codingWorkbench.history.new": "New task",
   "codingWorkbench.newWorkbench": "Open another Workbench",
   "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} is not available",
   "codingWorkbench.slotUnavailable.body":
     "Keiko currently allows fewer Coding Workbenches at once than this layout holds. Close this window and continue in another Workbench.",
   "codingWorkbench.history.retry": "Try again",
+  "codingWorkbench.history.draftHeld":
+    "Open the original task from History to continue its saved draft, or choose New task.",
   "codingWorkbench.history.noBranch": "Folder",
   "codingWorkbench.history.search": "Search coding tasks",
   "codingWorkbench.history.filter": "Task status",
@@ -133,6 +155,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.finish": "Complete task",
   "codingWorkbench.history.fork": "Fork task",
   "codingWorkbench.history.showEarlier": "Show earlier messages ({count} hidden)",
+  "codingWorkbench.history.loadEarlier": "Load earlier messages",
+  "codingWorkbench.history.earlierFailed": "Earlier messages could not be loaded. Try again.",
   "codingWorkbench.history.forkFrom": "Fork from here",
   "codingWorkbench.history.forkNotice":
     "Your next message starts a new task forked from “{title}”. The new task keeps this conversation up to the fork point and does not change “{title}”.",

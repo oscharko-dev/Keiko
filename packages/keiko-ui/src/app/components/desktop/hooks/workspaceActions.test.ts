@@ -225,8 +225,8 @@ describe("filesChatBindRoot", () => {
     expect(
       filesChatBindRoot(win("files", { resolvedRoot: "/x" }), win("files", {}, "files-2")),
     ).toBeNull();
-    expect(filesChatBindRoot(win("chat"), win("terminal"))).toBeNull();
-    expect(filesChatBindRoot(win("terminal"), win("agents"))).toBeNull();
+    expect(filesChatBindRoot(win("chat"), win("debug"))).toBeNull();
+    expect(filesChatBindRoot(win("debug"), win("agents"))).toBeNull();
   });
 
   it("returns null when the files window has no resolvable absolute root", () => {
@@ -465,7 +465,7 @@ describe("connectorChatBind", () => {
 
   it("returns null when no connector window is involved", () => {
     expect(connectorChatBind(win("files", { resolvedRoot: "/x" }), win("chat"))).toBeNull();
-    expect(connectorChatBind(win("chat"), win("terminal"))).toBeNull();
+    expect(connectorChatBind(win("chat"), win("debug"))).toBeNull();
   });
 
   it("returns null when the connector has no selectedId", () => {
@@ -708,17 +708,17 @@ describe("workspace window selection helpers (Issue #2057)", () => {
       win("files", {}, "files-1"),
       { ...win("chat", {}, "chat-1"), minimized: true },
       { ...win("quality", {}, "quality-1"), max: true },
-      win("terminal", {}, "terminal-1"),
+      win("debug", {}, "debug-1"),
     ];
 
     expect(
       normalizeWorkspaceSelection(wins, {
         focusedWindowId: "quality-1",
-        selectedWindowIds: ["files-1", "missing", "files-1", "chat-1", "quality-1", "terminal-1"],
+        selectedWindowIds: ["files-1", "missing", "files-1", "chat-1", "quality-1", "debug-1"],
       }),
     ).toEqual({
       focusedWindowId: "quality-1",
-      selectedWindowIds: ["files-1", "quality-1", "terminal-1"],
+      selectedWindowIds: ["files-1", "quality-1", "debug-1"],
     });
   });
 
@@ -749,7 +749,7 @@ describe("workspace window selection helpers (Issue #2057)", () => {
 
   it("moves only eligible selected windows while preserving offsets and content config", () => {
     const filesCfg = { resolvedRoot: "/repo" };
-    const maximized = { ...win("terminal", {}, "terminal-1"), max: true, x: 640, y: 100 };
+    const maximized = { ...win("debug", {}, "debug-1"), max: true, x: 640, y: 100 };
     const wins = [
       { ...win("files", filesCfg, "files-1"), x: 40, y: 50, w: 200, h: 120 },
       { ...win("chat", {}, "chat-1"), x: 280, y: 90, w: 240, h: 160 },
@@ -758,7 +758,7 @@ describe("workspace window selection helpers (Issue #2057)", () => {
 
     const moved = moveSelectedWorkspaceWindows(
       wins,
-      ["files-1", "chat-1", "terminal-1"],
+      ["files-1", "chat-1", "debug-1"],
       { dx: 25, dy: 30 },
       layoutViewport,
     );
@@ -847,7 +847,7 @@ describe("layout and snap actions", () => {
   });
 
   it("splits the two frontmost visible windows and leaves minimized windows untouched", () => {
-    const minimized = { ...win("terminal", {}, "terminal-1"), minimized: true, z: 20 };
+    const minimized = { ...win("debug", {}, "debug-1"), minimized: true, z: 20 };
     const store = {
       value: [
         { ...win("files", {}, "files-1"), z: 5 },
@@ -875,7 +875,7 @@ describe("layout and snap actions", () => {
       w: layoutViewport.w / 2,
       h: layoutViewport.h,
     });
-    expect(store.value.find((w) => w.id === "terminal-1")).toBe(minimized);
+    expect(store.value.find((w) => w.id === "debug-1")).toBe(minimized);
   });
 
   it("leaves a single visible window alone when split front has no second window", () => {
@@ -1846,7 +1846,7 @@ describe("makeMutations.add — visible initial geometry", () => {
       expect(created.y + created.h).toBeLessThanOrEqual(viewport.y + viewport.h);
       expect(created.w).toBeGreaterThanOrEqual(WIN_TYPES[type].min.w);
       expect(created.h).toBeGreaterThanOrEqual(WIN_TYPES[type].min.h);
-      expect(created.max).toBe(false);
+      expect(created.max).toBe(type === "coding");
     },
   );
 
@@ -1855,9 +1855,12 @@ describe("makeMutations.add — visible initial geometry", () => {
     expect(isCodingWorkbenchDraftWindowId(created.id)).toBe(true);
   });
 
-  it("retains registry defaults when the workspace has room", () => {
+  it("retains registry defaults for restoring the maximized Workbench", () => {
     const created = allocate("coding", { x: 0, y: 0, w: 1400, h: 1000 });
-    expect(created).toMatchObject({ w: WIN_TYPES.coding.w, h: WIN_TYPES.coding.h, max: false });
+    expect(created).toMatchObject({
+      max: true,
+      prev: { w: WIN_TYPES.coding.w, h: WIN_TYPES.coding.h },
+    });
   });
 
   it.each(["toggle", "editor"] as const)(
@@ -1965,6 +1968,29 @@ describe("makeMutations.add — QI run-card dedup (#270)", () => {
 // mints is the producer here, so the test asks it rather than restating its shape; the draft route
 // had refused every real Workbench window because the two disagreed.
 describe("makeMutations.add — the Coding Workbench window id keys its private draft", () => {
+  it("opens the first Workbench at full size and retains its restore geometry", () => {
+    const setWins = vi.fn<Dispatch<SetStateAction<AppWindow[] | null>>>();
+    const viewport = { x: 20, y: 30, w: 1400, h: 880 };
+    const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+      setWins,
+      zc: { current: 0 },
+      worldVP: () => viewport,
+    });
+
+    add("coding");
+
+    const update = setWins.mock.calls[0]?.[0];
+    if (typeof update !== "function") throw new Error("Expected an allocation.");
+    const [opened] = update([]) ?? [];
+    expect(opened).toMatchObject({
+      type: "coding",
+      max: true,
+      ...viewport,
+      prev: expect.any(Object),
+    });
+  });
+
   it("mints an id the draft route admits", () => {
     let wins: AppWindow[] | null = [];
     const setWins: Dispatch<SetStateAction<AppWindow[] | null>> = (fn) => {

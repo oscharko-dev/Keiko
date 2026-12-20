@@ -16,7 +16,7 @@ import { modelSetupStep, type ModelSetupStep, type SetupCondition } from "@/lib/
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
-import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
+import { verificationDidNotStart, type CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
 import type {
   CodingWorkbenchResourceStatus,
   CodingWorkbenchClientError,
@@ -116,6 +116,7 @@ export function runStateFact(
   t: CodingWorkbenchTranslate,
 ): string {
   if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
+  if (verificationDidNotStart(state.run.value)) return t("codingWorkbench.verification.incomplete");
   const name = state.run.value?.state ?? "idle";
   if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
   return runStateLabel(name, t);
@@ -160,6 +161,7 @@ function runAnnouncement(
   const pending = pendingStateLabel(state, awaits, t);
   if (pending !== undefined) return pending;
   if (snapshot === null) return t("codingWorkbench.announcement.noActiveRun");
+  if (verificationDidNotStart(snapshot)) return t("codingWorkbench.verification.incomplete");
   if (snapshot.state === "idle" && !state.canStart) {
     return t("codingWorkbench.header.notReady");
   }
@@ -487,6 +489,7 @@ export function eventTitle(
   t: CodingWorkbenchTranslate,
 ): string {
   if (event.kind !== "status") return t(`codingWorkbench.event.${event.eventKind}`);
+  if (verificationDidNotStart(event)) return t("codingWorkbench.verification.incomplete");
   return event.state === "failed"
     ? t("codingWorkbench.event.runFailed")
     : runStateLabel(event.state, t);

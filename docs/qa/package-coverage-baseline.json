@@ -682,11 +682,6 @@
       "tolerance": 0.5,
       "lines": 0
     },
-    "packages/keiko-ui/src/lib/container-api.ts": {
-      "governance": "ratcheted",
-      "tolerance": 0.5,
-      "lines": 0
-    },
     "packages/keiko-ui/src/lib/jira-human-input-api.ts": {
       "governance": "ratcheted",
       "tolerance": 0.5,

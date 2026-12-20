@@ -1,5 +1,6 @@
 :global(.window):has(.shell) {
   background: var(--surface-primary);
+  container-type: size;
 }
 
 /* The Workbench scrolls inside its session stream; the window body only frames it. `clip`, unlike
@@ -417,12 +418,12 @@
 
 .session {
   /* The reading column the stream and the composer dock share (#4586). */
-  --workbench-column: 64rem;
+  --workbench-column: 70rem;
   display: grid;
   min-width: 0;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(6rem, 1fr) minmax(0, auto);
+  grid-template-rows: minmax(0, 1fr) fit-content(max(3.75rem, calc(100% - 75cqh)));
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   overflow: hidden;
@@ -478,7 +479,8 @@
   width: min(100%, 24rem);
   min-width: 0;
   min-height: 0;
-  align-self: stretch;
+  flex: 1 1 0;
+  align-self: center;
   justify-self: center;
   place-items: center;
   padding: var(--space-5);
@@ -657,6 +659,8 @@ output.summary {
 .composerDock {
   position: relative;
   z-index: 2;
+  display: flex;
+  flex-direction: column-reverse;
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   /* The stream's reading column, inside the stream's gutter (#4586). */
@@ -666,20 +670,78 @@ output.summary {
   max-height: 100%;
   overflow-y: auto;
   justify-self: center;
-  padding: var(--space-2) 0 var(--space-4);
   background: transparent;
+}
+
+.cmpDockContent {
+  flex: none;
+  min-width: 0;
+  padding-block-end: var(--space-1);
+}
+
+.cmpTurnSummary {
+  display: grid;
+  gap: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  padding: var(--space-3);
+}
+
+.cmpTurnSummaryHeader,
+.cmpTurnSummaryActions,
+.cmpTurnChecks > li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.cmpTurnSummaryHeader h3,
+.cmpTurnChecks {
+  margin: 0;
+  font-size: var(--text-label);
+}
+
+.cmpTurnSummaryHeader {
+  justify-content: space-between;
+}
+
+.cmpTurnChecks {
+  padding: 0;
+  list-style: none;
+}
+
+.cmpTurnChecks > li[data-tone="warning"] {
+  color: var(--feedback-warning);
+}
+
+.cmpTurnChecks > li[data-tone="failure"] {
+  color: var(--feedback-danger);
+}
+
+.cmpTurnChecks > li[data-tone="success"] {
+  color: var(--feedback-success);
+}
+
+.cmpToolDetails {
+  margin-block: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.cmpToolDetails > summary {
+  width: fit-content;
+  cursor: pointer;
 }
 
 .cmpRepositorySelector {
   display: flex;
   width: fit-content;
-  max-width: calc(100% - 2 * var(--space-5));
+  max-width: 100%;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-inline-start: var(--space-5);
-  margin-bottom: var(--space-3);
   justify-content: flex-start;
 }
 
@@ -734,31 +796,6 @@ output.summary {
   position: absolute;
 }
 
-/* The trigger hugs its label: the shared select trigger stretches to its container and pushes the
-   caret to the far edge, which left a wide gap after a short name such as "main" (#3897 UI
-   review). */
-.cmpRepositorySelectorTrigger {
-  flex: 0 1 auto;
-  width: auto;
-  gap: var(--space-1);
-  max-width: min(100%, 19rem);
-  min-width: 0;
-  min-height: 1.75rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  padding: 0 var(--space-1);
-  color: var(--text-secondary);
-  background: transparent;
-  font: var(--weight-medium) var(--text-label) var(--font-ui);
-  cursor: pointer;
-}
-
-.cmpRepositorySelectorTrigger:hover,
-.cmpRepositorySelectorTrigger:focus-visible {
-  border-color: var(--border-subtle);
-  background: var(--button-secondary-surface);
-}
-
 .cmpRepositorySelectorGit {
   border: 0;
   padding: var(--space-1);
@@ -766,10 +803,6 @@ output.summary {
   background: transparent;
   font: var(--text-caption) var(--font-ui);
   cursor: pointer;
-}
-
-.cmpRepositorySelectorTrigger:disabled {
-  cursor: default;
 }
 
 .cmpRepositorySelectorGit:hover {
@@ -797,15 +830,6 @@ output.summary {
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-}
-
-.composerConfiguration {
-  min-width: 0;
-  gap: var(--space-2);
-}
-
-.composerConfiguration > div {
-  min-width: 0;
 }
 
 /* The reasoning chip, like the model chip (composer/composerParts.module.css), shows its whole
@@ -1300,6 +1324,10 @@ output.summary {
   width: 100%;
   min-width: 0;
   padding-block: var(--space-2);
+}
+
+.timelineBody[data-message-role="assistant"] :global(.sm-p) {
+  max-inline-size: 72ch;
 }
 
 .timelineBody[data-message-role="user"] {
@@ -2410,6 +2438,17 @@ details[open] > .cmpCmdSummary {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-1);
+}
+
+@media (hover: hover) {
+  .cmpMessageActions {
+    opacity: 0;
+  }
+
+  .timelineBody:hover .cmpMessageActions,
+  .cmpMessageActions:focus-within {
+    opacity: 1;
+  }
 }
 
 /* #4586: a cut text ends in a quiet, attached mark — a fact about that text, not an alarm. */

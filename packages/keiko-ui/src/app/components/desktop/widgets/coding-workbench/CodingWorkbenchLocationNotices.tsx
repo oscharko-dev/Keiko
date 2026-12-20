@@ -21,9 +21,6 @@ const LOCATION_FAILURE_KEYS = {
   "run-active": "codingWorkbench.repository.locationRunActive",
 } as const satisfies Record<LocationFailureReason, Parameters<CodingWorkbenchTranslate>[0]>;
 
-// The checkout notice beside the repository selector. A failed binding shows its error and Retry
-// alone, as the start blocker does: a reload that runs meanwhile adds no second "Preparing" line,
-// which would contradict the error and move the selector when the reload ends.
 /**
  * The one sentence that says why the checkout cannot start. A refused folder is named as that (the
  * server's closed reason) with its one way out; only an unspecified failure keeps the generic
@@ -41,32 +38,23 @@ export function locationBlockerKey(
 
 export function LocationBindingNotices({
   locationState,
-  runHold,
 }: {
   readonly locationState: WorkbenchExecutionLocationState;
-  readonly runHold?: RestoredWorkspaceRunHold | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  // A refused folder is explained once, with its way out, by the repository selector's own help.
-  if (locationState.denied) return null;
-  if (locationState.error) {
-    return (
-      <RetryMessage
-        text={t(locationBlockerKey(locationState))}
-        className={styles.cmpRepositorySelectorNotice}
-        role="alert"
-        retry={{
-          label: t("codingWorkbench.repository.retryLoad"),
-          onRetry: locationState.retrySelection,
-        }}
-      />
-    );
-  }
-  if (runHold !== undefined || !locationState.pending) return null;
+  // The selector explains a refused folder. While the checkout is being read the start control
+  // keeps its readiness explanation, and the dock stays steady.
+  if (locationState.denied || !locationState.error) return null;
   return (
-    <output className={styles.cmpRepositorySelectorNotice}>
-      {t("codingWorkbench.repository.locationBinding")}
-    </output>
+    <RetryMessage
+      text={t(locationBlockerKey(locationState))}
+      className={styles.cmpRepositorySelectorNotice}
+      role="alert"
+      retry={{
+        label: t("codingWorkbench.repository.retryLoad"),
+        onRetry: locationState.retrySelection,
+      }}
+    />
   );
 }
 

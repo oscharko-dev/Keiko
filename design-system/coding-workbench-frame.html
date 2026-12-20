@@ -598,6 +598,136 @@
           animation: none !important;
         }
       }
+      .wf-approval {
+        margin-block-start: 20px;
+        color: var(--fg);
+      }
+      .wf-approval :is(h3, h4, p, dl, dd) {
+        margin: 0;
+      }
+      .wf-approval :is(.wf-spec-stack, .wf-spec-popup, .wf-spec-menu, .wf-spec-filelist) {
+        display: grid;
+        gap: 8px;
+        align-content: start;
+      }
+      .wf-spec-columns {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+        gap: 16px;
+        align-items: start;
+      }
+      .wf-spec-card {
+        padding: 16px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-md);
+      }
+      .wf-spec-meta {
+        color: var(--fg-muted);
+      }
+      .wf-spec-actions,
+      .wf-spec-title,
+      .wf-spec-item {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .wf-spec-actions > kbd,
+      .wf-spec-key {
+        padding-inline: 5px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+      }
+      .wf-spec-btn {
+        font: inherit;
+        color: inherit;
+        padding: 5px 10px;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+      }
+      .wf-spec-btn[aria-pressed="true"],
+      .wf-spec-primary {
+        background: var(--bg);
+        border-color: var(--line-strong);
+        font-weight: 600;
+      }
+      .wf-spec-btn:focus-visible,
+      .wf-spec-comment textarea:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: 2px;
+      }
+      .wf-spec-menu .wf-spec-btn,
+      .wf-spec-filelist .wf-spec-btn {
+        text-align: start;
+      }
+      .wf-spec-menu .wf-spec-btn {
+        border-color: transparent;
+      }
+      .wf-spec-menu .wf-spec-btn[aria-expanded="true"] {
+        background: var(--bg);
+        border-color: var(--line-strong);
+      }
+      .wf-spec-facts {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 6px 12px;
+        font-size: 13px;
+      }
+      .wf-spec-facts dt {
+        color: var(--fg-muted);
+      }
+      .wf-spec-facts dd {
+        overflow-wrap: anywhere;
+      }
+      .wf-spec-decision {
+        border-inline-start: 2px solid var(--accent-text);
+      }
+      .wf-spec-review {
+        display: grid;
+        grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr);
+        gap: 16px;
+        padding-block: 12px;
+        border-block: 1px solid var(--line);
+      }
+      .wf-spec-diff {
+        display: grid;
+        padding: 8px;
+        gap: 4px;
+        background: var(--bg);
+        border-radius: var(--radius-sm);
+        overflow: auto;
+      }
+      .wf-spec-diff code {
+        white-space: pre;
+      }
+      .wf-spec-comment textarea {
+        resize: vertical;
+        width: 100%;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg);
+        color: inherit;
+        font: inherit;
+        padding: 8px;
+      }
+      .wf-spec-warning {
+        border-inline-start: 2px solid var(--feedback-warning);
+      }
+      .wf-spec-warning .ico {
+        color: var(--feedback-warning);
+      }
+      .wf-spec-failure .ico {
+        color: var(--feedback-danger);
+      }
+      @media (max-width: 720px) {
+        .wf-spec-review {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
     </style>
   </head>
   <body class="ds">
@@ -989,6 +1119,12 @@
             the status line, Readiness details and a three-line composer. The target gives the
             transcript at least 75 % and keeps every function one click away.
           </p>
+          <p
+            data-de="Der bisherige Verlauf lädt frühere gespeicherte Nachrichten auf Wunsch nach. Neue Nachrichten behalten die geöffneten Seiten und den Tastaturfokus bei. Bei menschlichen Beiträgen ist Ab hier verzweigen verfügbar."
+          >
+            Previous conversation loads earlier saved messages on request. New messages preserve
+            opened pages and keyboard focus. Human messages offer Fork from here.
+          </p>
         </div>
         <div class="wf-budget">
           <div>
@@ -1086,6 +1222,57 @@
             accessible name in both languages.
           </p>
         </div>
+        <div class="wf-approval wf-spec-columns" id="wf-approval-menu">
+          <div class="wf-spec-stack">
+            <h3 data-de="Aufgabenmenü">Task menu</h3>
+            <div class="wf-spec-card wf-spec-menu">
+              <button type="button" class="wf-spec-btn" aria-expanded="true">
+                <span class="ico" data-licon="info" aria-hidden="true"></span>
+                <span data-de="Informationen">Information</span>
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Aufgabe abzweigen">
+                Fork task
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Aufgabe abschließen">
+                Finish task
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Fortsetzen in …">
+                Continue in…
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Zeitpläne">Schedules</button>
+              <button type="button" class="wf-spec-btn" data-de="Eingang · 1 offen">
+                Inbox · 1 waiting
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Technische Ereignisse">
+                Technical events
+              </button>
+            </div>
+          </div>
+          <div class="wf-spec-stack">
+            <h3 data-de="Informationen zur Aufgabe">Task information</h3>
+            <div class="wf-spec-card wf-spec-popup">
+              <h4 data-de="Leere Einstellungen korrekt laden">Load empty settings correctly</h4>
+              <dl class="wf-spec-facts">
+                <dt data-de="Aufgabe">Task</dt>
+                <dd><code>47af209b</code></dd>
+                <dt data-de="Repository">Repository</dt>
+                <dd><code>ledger</code></dd>
+                <dt data-de="Branch">Branch</dt>
+                <dd><code>fix/settings-load</code></dd>
+                <dt data-de="Modell">Model</dt>
+                <dd>Keiko Code</dd>
+                <dt data-de="Zugriff">Access</dt>
+                <dd data-de="Nach Freigabe fragen">Ask for approval</dd>
+                <dt data-de="Laufzeit">Runtime</dt>
+                <dd data-de="Bereit für diese Aufgabe">Ready for this task</dd>
+                <dt data-de="Verbindungen">Connections</dt>
+                <dd data-de="2 verbunden">2 connected</dd>
+                <dt data-de="Freigegebene Skills">Approved skills</dt>
+                <dd><code>testing</code>, <code>release-notes</code></dd>
+              </dl>
+            </div>
+          </div>
+        </div>
         <table class="wf-tbl">
           <thead>
             <tr>
@@ -1104,6 +1291,17 @@
               <td>Coding History (CodingHistoryPanel)</td>
               <td>Header</td>
               <td>History / Verlauf</td>
+            </tr>
+            <tr>
+              <td data-de="Gespeicherter Entwurf nach fehlgeschlagenem Aufgabenwechsel">
+                Saved draft after a failed task switch
+              </td>
+              <td
+                data-de="Der Entwurf bleibt in der ursprünglichen Aufgabe. Öffne sie im Verlauf oder wähle Neue Aufgabe."
+              >
+                The draft stays with its original task. Reopen it from History or choose New task.
+              </td>
+              <td data-de="Verlauf · Neue Aufgabe">History · New task</td>
             </tr>
             <tr>
               <td>New task</td>
@@ -1358,6 +1556,74 @@
             warning.
           </p>
         </div>
+        <div class="wf-approval wf-spec-stack" id="wf-approval-decisions">
+          <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+            <h3 data-de="Wo soll ich die neuen Einstellungen speichern?">
+              Where should I store the new settings?
+            </h3>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <kbd class="wf-spec-key">1</kbd>
+                <span data-de="In der Projektdatei">In the project file</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">2</kbd>
+                <span data-de="Im Benutzerprofil">In the user profile</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">3</kbd>
+                <span data-de="Eigene Antwort schreiben">Write my answer</span>
+              </button>
+            </div>
+          </article>
+          <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+            <h3 data-de="Darf Keiko diesen Befehl ausführen?">May Keiko run this command?</h3>
+            <code>npm run typecheck</code>
+            <p class="wf-spec-meta" data-de="Der Befehl prüft die Typen im aktiven Checkout.">
+              The command checks types in the active checkout.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <kbd class="wf-spec-key">1</kbd>
+                <span data-de="Einmal erlauben">Allow once</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">2</kbd>
+                <span data-de="Für diese Aufgabe erlauben">Allow for this task</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">3</kbd>
+                <span data-de="Ablehnen">Deny</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">4</kbd>
+                <span data-de="Ablehnen und erklären …">Deny and tell Keiko…</span>
+              </button>
+            </div>
+          </article>
+          <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+            <h3 data-de="Darf Keiko diese Dokumentation lesen?">
+              May Keiko read this documentation?
+            </h3>
+            <code>typescriptlang.org · /tsconfig</code>
+            <p
+              class="wf-spec-meta"
+              data-de="Keiko möchte die dokumentierte Voreinstellung für strict prüfen."
+            >
+              Keiko wants to confirm the documented default for strict.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn wf-spec-primary">
+                <kbd class="wf-spec-key">1</kbd>
+                <span data-de="Diese Seite erlauben">Allow this page</span>
+              </button>
+              <button type="button" class="wf-spec-btn">
+                <kbd class="wf-spec-key">2</kbd>
+                <span data-de="Ablehnen">Deny</span>
+              </button>
+            </div>
+          </article>
+        </div>
         <div class="wf-rules">
           <div class="card">
             <h3>Do</h3>
@@ -1437,6 +1703,66 @@
             after one confirmation. Commit and pull request stay in the existing delivery flow.
           </p>
         </div>
+        <div class="wf-approval wf-spec-card wf-spec-stack" id="wf-approval-review">
+          <div class="wf-spec-title">
+            <span class="ico" data-licon="code" aria-hidden="true"></span>
+            <h3 data-de="Änderungen prüfen">Review changes</h3>
+          </div>
+          <div class="wf-spec-actions">
+            <button type="button" class="wf-spec-btn" aria-pressed="true" data-de="Dieser Schritt">
+              This turn
+            </button>
+            <button type="button" class="wf-spec-btn" aria-pressed="false" data-de="Ganze Aufgabe">
+              Whole task
+            </button>
+          </div>
+          <div class="wf-spec-review">
+            <div class="wf-spec-filelist">
+              <h4 data-de="Geänderte Dateien">Changed files</h4>
+              <button type="button" class="wf-spec-btn" aria-pressed="true">
+                <code>settings.ts</code> · +4 −2 <span aria-hidden="true">✓</span>
+              </button>
+              <button type="button" class="wf-spec-btn" aria-pressed="false">
+                <code>settings.test.ts</code> · +2 −0
+              </button>
+            </div>
+            <div class="wf-spec-stack">
+              <div class="wf-spec-title">
+                <h4><code>settings.ts</code></h4>
+                <button type="button" class="wf-spec-btn" data-de="Datei zurücksetzen">
+                  Revert file
+                </button>
+              </div>
+              <div class="wf-spec-diff">
+                <code>− 21 return raw;</code>
+                <code>+ 21 return raw ?? defaults;</code>
+              </div>
+              <div class="wf-spec-card wf-spec-stack wf-spec-comment">
+                <label for="wf-spec-comment-21" data-de="Kommentar zu neuer Zeile 21">
+                  Comment on new line 21
+                </label>
+                <textarea id="wf-spec-comment-21" rows="2" data-de="Bitte prüfe auch leere Werte.">
+Please also check empty values.</textarea>
+                <div class="wf-spec-actions">
+                  <button type="button" class="wf-spec-btn" data-de="Kommentar übernehmen">
+                    Add comment
+                  </button>
+                  <button type="button" class="wf-spec-btn" data-de="Abbrechen">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="wf-spec-actions">
+            <button
+              type="button"
+              class="wf-spec-btn wf-spec-primary"
+              data-de="2 Kommentare an Keiko senden"
+            >
+              Send 2 comments to Keiko
+            </button>
+            <button type="button" class="wf-spec-btn" data-de="Schließen">Close</button>
+          </div>
+        </div>
         <div class="wf-rules">
           <div class="card">
             <h3>Review shows</h3>
@@ -1482,6 +1808,42 @@
             <a href="messages.html">Messages &amp; Feedback</a>. In every test lab a check that did
             not run fails the run.
           </p>
+        </div>
+        <div class="wf-approval wf-spec-columns" id="wf-approval-errors">
+          <div class="wf-spec-card wf-spec-stack wf-spec-warning">
+            <h3 data-de="Fertig, nicht vollständig geprüft">Done, not fully verified</h3>
+            <p class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Nicht geprüft: Typprüfung – diese Änderung ist nicht verifiziert.">
+                Not checked: type check – this change is not verified.
+              </span>
+            </p>
+            <p
+              class="wf-spec-meta"
+              data-de="Die Änderungen sind gespeichert. Der geschützte Prüfbereich ist nicht gestartet."
+            >
+              Your changes are saved. The protected check area did not start.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Erneut prüfen">Check again</button>
+              <button type="button" class="wf-spec-btn" data-de="Details">Details</button>
+            </div>
+          </div>
+          <div class="wf-spec-card wf-spec-stack wf-spec-failure">
+            <h3 class="wf-spec-item">
+              <span class="ico" data-licon="alert" aria-hidden="true"></span>
+              <span data-de="Lauf fehlgeschlagen">Run failed</span>
+            </h3>
+            <p data-de="Die Verbindung zum Modell wurde während der Antwort unterbrochen.">
+              The model connection closed during the answer.
+            </p>
+            <div class="wf-spec-actions">
+              <button type="button" class="wf-spec-btn" data-de="Erneut versuchen">Retry</button>
+              <button type="button" class="wf-spec-btn" data-de="Änderungen prüfen">
+                Review changes
+              </button>
+            </div>
+          </div>
         </div>
         <table class="wf-tbl">
           <thead>
@@ -1936,11 +2298,14 @@
         var de = new URLSearchParams(location.search).get("lang") === "de";
         if (de) {
           document
-            .querySelectorAll("#wf-mock [data-de], .wf-switch [data-de]")
+            .querySelectorAll("#wf-mock [data-de], .wf-switch [data-de], .wf-approval [data-de]")
             .forEach(function (n) {
               n.textContent = n.getAttribute("data-de");
             });
           document.getElementById("wf-mock").setAttribute("lang", "de");
+          document.querySelectorAll(".wf-approval").forEach(function (specimen) {
+            specimen.setAttribute("lang", "de");
+          });
         }
         var mock = document.getElementById("wf-mock");
         function show(state) {

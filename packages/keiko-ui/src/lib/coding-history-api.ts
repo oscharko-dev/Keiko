@@ -9,7 +9,7 @@ import {
   type CodingTaskExportResponse,
   type CodingTaskImportResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { ApiError } from "./api";
+import { ApiError, combineAbortSignals } from "./api";
 import { bffFetchJson } from "./http";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { saveTextDownload } from "./browser-download";
@@ -28,11 +28,15 @@ export async function fetchCodingHistory(): Promise<readonly CodingHistoryTask[]
 export async function fetchCodingTask(
   id: string,
   correlationId?: string,
+  before?: string,
+  callerSignal?: AbortSignal,
 ): Promise<CodingHistoryDetail> {
   await codingAppSessionPairingSettled();
+  const page = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
+  const deadline = AbortSignal.timeout(15_000);
   return bffFetchJson(
-    `${ROOT}/${encodeURIComponent(id)}`,
-    { signal: AbortSignal.timeout(15_000) },
+    `${ROOT}/${encodeURIComponent(id)}${page}`,
+    { signal: callerSignal === undefined ? deadline : combineAbortSignals(callerSignal, deadline) },
     correlationId === undefined ? undefined : { correlationId },
   );
 }

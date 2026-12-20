@@ -9,6 +9,7 @@ import {
   type SetStateAction,
 } from "react";
 import type {
+  ChatMessage,
   CodingHistoryDetail,
   CodingHistoryTask,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -56,6 +57,8 @@ export interface CodingTaskSession {
   readonly visibleRun: boolean;
   readonly pending: boolean;
   readonly error: boolean;
+  /** The draft belongs to the task being left. A failed switch must not send it to another task. */
+  readonly draftHeld?: boolean;
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
@@ -69,7 +72,7 @@ export interface CodingTaskSession {
    */
   readonly fork: CodingTaskForkSource | null;
   /** Forks the loaded task as it ended, or just before one of its user messages. */
-  readonly beginFork: (beforeMessageId?: string) => void;
+  readonly beginFork: (before?: ChatMessage) => void;
   readonly cancelFork: () => void;
   /** The workspaces provisioned from the loaded task's own, where it may continue as a fork. */
   readonly forkTargets: readonly CodingTaskForkTarget[];
@@ -93,6 +96,9 @@ interface SessionInput {
   readonly root: string | undefined;
   readonly location?: WorkbenchExecutionLocation;
   readonly selection: string | undefined;
+  readonly heldDraftTaskId?: string | undefined;
+  readonly waitingForDraft?: boolean | undefined;
+  readonly onDraftHeld?: ((taskId: string) => void) | undefined;
   readonly onSelectionHandled?: (() => void) | undefined;
   readonly onDraftReset?: (() => void) | undefined;
   /** The workspace a pending fork continues in, while it is the active one. */
@@ -125,7 +131,12 @@ function reportFailure(error: unknown): void {
  * run. Both announce a changed history only after the read succeeded. A repository's remembered
  * task is shown again with a "refresh" read too, so a task completed or removed meanwhile is not.
  */
-type LoadTask = (id: string, activate: boolean, followed?: "initial" | "refresh") => Promise<void>;
+type LoadTask = (
+  id: string,
+  activate: boolean,
+  followed?: "initial" | "refresh",
+  onAccepted?: () => void,
+) => Promise<void>;
 
 /** A background read of the followed run's task. */
 interface QueuedRefresh {
@@ -169,8 +180,15 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
-  const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
-  const { switchTo, syncScope } = useTaskSwitch(latest, controller);
+  const { switchTo, syncScope, forgetDraftOwner, draftHeld } = useTaskSwitch(latest, controller);
+  const newTask = useNewTask(
+    latest,
+    ignoredRun,
+    awaitingRun,
+    controller,
+    scopeTasks,
+    forgetDraftOwner,
+  );
   const steps = { load, switchTo, newTask };
   const resolvedRun = useSessionSelection(input, steps, ignoredRun, awaitingRun, scopeTasks);
   useScopeRestore(latest, scopeTasks, switchTo, syncScope);
@@ -184,6 +202,9 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const fork = useTaskFork(input, scoped, setForkTarget);
   return {
     ...sessionView(input, scoped, controller, ignoredRun.current, resolvedRun),
+    pending: sessionPending(input, controller),
+    draftHeld,
+    ...(draftHeld ? { handoff: "task" as const } : {}),
     newTask,
     ...(recoveryBlocksNewTask(options.snapshot) ? { newTaskBlockedByRecovery: true } : {}),
     finish,
@@ -192,6 +213,10 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
     ...fork,
     ...startPoint(scoped, input.active, fork.fork),
   };
+}
+
+function sessionPending(input: SessionInput, controller: TaskLoader): boolean {
+  return controller.pending || input.waitingForDraft === true;
 }
 
 /** What the window shows of its session: the scoped task, its read, its run and its handoff. */
@@ -400,18 +425,22 @@ function useTaskFork(
     }
   }, [pending, input.active, taskId, runId, setForkTarget]);
   const beginFork = useCallback(
-    (beforeMessageId?: string): void => {
+    (before?: ChatMessage): void => {
       if (input.active || detail === null) return;
-      const userMessage = detail.messages.some(
-        (message) => message.id === beforeMessageId && message.role === "user",
-      );
-      if (beforeMessageId !== undefined && !userMessage) return;
+      // Earlier pages carry the same chat identity. The store verifies the selected boundary.
+      if (
+        before !== undefined &&
+        (before.chatId !== detail.task.id ||
+          before.role !== "user" ||
+          before.taskType !== undefined)
+      )
+        return;
       setPending({
         runId,
         source: {
           taskId: detail.task.id,
           title: detail.task.title,
-          ...(beforeMessageId === undefined ? {} : { beforeMessageId }),
+          ...(before === undefined ? {} : { beforeMessageId: before.id }),
         },
       });
     },
@@ -527,8 +556,8 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
   const shown = useRef(detail);
   shown.current = detail;
   const scopeRevision = useHistoryScope(latest, detail, setDetail, sequence);
-  const load = useCallback(
-    async (id: string, activate: boolean, followed?: "initial" | "refresh"): Promise<void> => {
+  const load = useCallback<LoadTask>(
+    async (id, activate, followed, onAccepted) => {
       const seq = ++sequence.current;
       const operation = historyLoad(id, scopeRevision.current.scope);
       reading.current = { taskId: id, root: operation.scope.root };
@@ -537,7 +566,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
       // attached to the composer. A refresh of the same task may retain its visible history.
       setDetail((current) => (current?.task.id === id ? current : null));
       if (!background) {
-        retryOperation.current = (): void => void load(id, activate, followed);
+        retryOperation.current = (): void => void load(id, activate, followed, onAccepted);
         setPending(true);
         setError(false);
       }
@@ -547,6 +576,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
           scopeRevision,
           setDetail,
           isCurrent: () => seq === sequence.current,
+          onAccepted,
           followed,
           openedCompleted: isCompletedTask(shown.current, id),
         });
@@ -570,6 +600,7 @@ interface TaskReadContext {
   readonly scopeRevision: { current: HistoryScopeState };
   readonly setDetail: TaskLoader["setDetail"];
   readonly isCurrent: () => boolean;
+  readonly onAccepted: (() => void) | undefined;
   readonly followed: "initial" | "refresh" | undefined;
   /** The read task is a completed one already on display, opened from Coding History. */
   readonly openedCompleted: boolean;
@@ -625,6 +656,7 @@ async function acceptTaskRead(
     return false;
   }
   scopeRevision.current.accepted = operation;
+  context.onAccepted?.();
   setDetail(result);
   return true;
 }
@@ -979,42 +1011,63 @@ interface TaskSwitch {
    * scope shows again may be left again.
    */
   readonly syncScope: () => void;
+  readonly forgetDraftOwner: () => void;
+  readonly draftHeld: boolean;
 }
 
-/**
- * Opens a task the person chose, from Coding History or by returning to a repository: a task other
- * than the shown one leaves the shown task's draft behind, its text and files, as New task does
- * (#4491 review). The load takes the shown task off the screen at once, so the draft goes with it.
- * A repository or workspace switch that hides the shown task with no task to return to leaves its
- * draft the same way. Reading the shown task again, or opening a task while none is shown (a draft
- * that belongs to no task yet), leaves the draft alone; a run the window follows is read through
- * `load`, never here. One shown task is left once, however many switches race the next render.
- */
+/** Clear a carried draft only after a different task was read and its workspace accepted. */
 function useTaskSwitch(latest: { current: SessionInput }, controller: TaskLoader): TaskSwitch {
   const shown = useRef<CodingHistoryDetail | null>(null);
   const left = useRef<CodingHistoryDetail | null>(null);
+  // The pending read hides the old transcript immediately. Its draft still belongs to the old
+  // task until acceptance, including when a failed or superseded read is retried.
+  const draftOwner = useRef<string | undefined>(latest.current.heldDraftTaskId);
   shown.current = controller.detail;
   // Once another task, or none, is on screen, a later display of the left task is a new one.
   if (left.current !== shown.current) left.current = null;
-  const leave = useCallback((): void => {
-    if (shown.current === null || shown.current === left.current) return;
-    left.current = shown.current;
-    reportTaskLeft(latest.current);
-  }, [latest]);
+  const forgetDraftOwner = useCallback((): void => {
+    draftOwner.current = undefined;
+  }, []);
+  const leave = useCallback(
+    (task: CodingHistoryDetail): void => {
+      if (task === left.current) return;
+      left.current = task;
+      forgetDraftOwner();
+      reportTaskLeft(latest.current);
+    },
+    [forgetDraftOwner, latest],
+  );
   const { load } = controller;
   const switchTo = useCallback<LoadTask>(
     (id, activate, followed) => {
-      if (shown.current !== null && id !== shown.current.task.id) leave();
-      return load(id, activate, followed);
+      const current = latest.current;
+      const owner =
+        current.heldDraftTaskId ?? shown.current?.task.id ?? current.snapshot?.conversationId;
+      if (draftOwner.current === undefined && owner !== undefined && owner !== id) {
+        draftOwner.current = owner;
+        current.onDraftHeld?.(owner);
+      }
+      return load(id, activate, followed, () => {
+        const owner = draftOwner.current;
+        if (owner !== undefined && id !== owner) reportTaskLeft(latest.current);
+        forgetDraftOwner();
+      });
     },
-    [leave, load],
+    [forgetDraftOwner, latest, load],
   );
   const syncScope = useCallback((): void => {
+    if (draftOwner.current !== undefined || latest.current.waitingForDraft === true) return;
     if (shown.current === null) return;
-    if (!taskScopeMatches(shown.current, latest.current, false)) leave();
+    if (!taskScopeMatches(shown.current, latest.current, false)) leave(shown.current);
     else if (shown.current === left.current) left.current = null;
   }, [latest, leave]);
-  return { switchTo, syncScope };
+  const detail = controller.detail;
+  const ownerOnScreen =
+    detail !== null &&
+    detail.task.id === draftOwner.current &&
+    taskScopeMatches(detail, latest.current, false);
+  const draftHeld = draftOwner.current !== undefined && !ownerOnScreen;
+  return { switchTo, syncScope, forgetDraftOwner, draftHeld };
 }
 
 // What leaving the displayed task records: a discarded draft and a recovery left behind.
@@ -1031,17 +1084,23 @@ function reportTaskLeft(current: SessionInput): void {
   }
 }
 
+function newTaskLocked(input: SessionInput): boolean {
+  return input.active || input.waitingForDraft === true || recoveryBlocksNewTask(input.snapshot);
+}
+
 function useNewTask(
   latest: { current: SessionInput },
   ignoredRun: { current: string | undefined },
   awaitingRun: { current: AwaitedRun },
   controller: TaskLoader,
   scopeTasks: ScopeTasks,
+  forgetDraftOwner: () => void,
 ): () => Promise<void> {
   const { sequence, setDetail, setError, setPending, retryOperation } = controller;
   const newTask = useCallback(async (): Promise<void> => {
     const current = latest.current;
-    if (current.active || recoveryBlocksNewTask(current.snapshot)) return;
+    if (newTaskLocked(current)) return;
+    forgetDraftOwner();
     reportTaskLeft(current);
     ignoredRun.current = current.snapshot?.runId;
     current.onLeftRun?.(ignoredRun.current);
@@ -1064,6 +1123,7 @@ function useNewTask(
     }
   }, [
     latest,
+    forgetDraftOwner,
     ignoredRun,
     awaitingRun,
     sequence,
@@ -1106,7 +1166,7 @@ function useSessionSelection(
   scopeTasks: ScopeTasks,
 ): string | undefined {
   const [resolvedRun, setResolvedRun] = useState<string | undefined>(undefined);
-  const { selection, snapshot, active } = input;
+  const { selection, snapshot, active, waitingForDraft } = input;
   const statusRead = snapshot !== null;
   const selectionHandled = useRef(input.onSelectionHandled);
   selectionHandled.current = input.onSelectionHandled;
@@ -1118,7 +1178,7 @@ function useSessionSelection(
       lastSelection.current = undefined;
       return;
     }
-    if (lastSelection.current === selection || active) return;
+    if (lastSelection.current === selection || active || waitingForDraft === true) return;
     lastSelection.current = selection;
     selectionHandled.current?.();
     if (selection.startsWith("new:")) void newTask();
@@ -1130,6 +1190,7 @@ function useSessionSelection(
   }, [
     selection,
     active,
+    waitingForDraft,
     statusRead,
     snapshot?.runId,
     switchTo,

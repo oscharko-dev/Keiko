@@ -25,6 +25,8 @@ import styles from "./CodingWorkbenchRevert.module.css";
 export interface CodingWorkbenchRevertBarProps {
   /** Counts of the newest turn or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
+  /** The observed run revision and worktree refresh this confirmation describes. */
+  readonly scope?: string | undefined;
   /** A runtime mutation is in flight: the control waits instead of racing it. */
   readonly busy: boolean;
   /**
@@ -132,25 +134,33 @@ interface RevertConfirmationState {
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
 }
 
-// A confirmation belongs to the action it was opened for: when the server flips between undo and
-// restore, it is dropped rather than confirming something else. Closing returns focus to the
-// control once nothing is in flight, so a keyboard user is never left on a removed element.
+// The confirmation describes one observed undo target, even when a new turn offers the same verb.
 function useRevertConfirmation(
   action: CodingWorkbenchRuntimeRevertAction,
+  scope: string | undefined,
+  targetReady: boolean,
   busy: boolean,
 ): RevertConfirmationState {
-  const [confirming, setConfirming] = useState<CodingWorkbenchRuntimeRevertAction | null>(null);
+  const [confirming, setConfirming] = useState<{
+    readonly action: CodingWorkbenchRuntimeRevertAction;
+    readonly scope: string | undefined;
+  } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
-  const open = confirming === action ? confirming : null;
+  const open =
+    targetReady && confirming?.action === action && confirming.scope === scope ? action : null;
   useEffect(() => {
-    if (!returnFocus.current || open !== null || busy) return;
+    if (confirming !== null && open === null) {
+      returnFocus.current = true;
+      setConfirming(null);
+    }
+    if (!returnFocus.current || open !== null || busy || !targetReady) return;
     returnFocus.current = false;
     triggerRef.current?.focus();
-  }, [open, busy]);
+  }, [confirming, open, busy, targetReady]);
   return {
     open,
-    ask: (): void => setConfirming(action),
+    ask: (): void => setConfirming({ action, scope }),
     close: (): void => {
       returnFocus.current = true;
       setConfirming(null);
@@ -192,13 +202,14 @@ export function CodingWorkbenchRevertBar({
 
 function RevertRow({
   revert,
+  scope,
   busy,
   applying = busy,
   onRevert,
 }: Omit<CodingWorkbenchRevertBarProps, "sendRefused">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
-  const confirmation = useRevertConfirmation(action, busy);
+  const confirmation = useRevertConfirmation(action, scope, revert !== null, busy);
   const { open } = confirmation;
   if (revert === null || !isRevertRowShown(revert, applying || open !== null)) return null;
   return (

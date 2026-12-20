@@ -156,6 +156,23 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
+  it("retires the confirmation when a newer revision still offers undo", async () => {
+    const onRevert = vi.fn();
+    const { rerender } = render(
+      <CodingWorkbenchRevertBar revert={NEWEST} scope="run:5" busy={false} onRevert={onRevert} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    expect(screen.getByRole("button", { name: "Confirm undo" })).toBeVisible();
+    rerender(<CodingWorkbenchRevertBar revert={null} busy={false} onRevert={onRevert} />);
+    expect(screen.queryByRole("button", { name: "Confirm undo" })).toBeNull();
+    rerender(
+      <CodingWorkbenchRevertBar revert={NEWEST} scope="run:6" busy={false} onRevert={onRevert} />,
+    );
+    expect(screen.queryByRole("button", { name: "Confirm undo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toHaveFocus();
+    expect(onRevert).not.toHaveBeenCalled();
+  });
+
   it("offers Restore, not Undo, while an undo is staged, and warns about the blocked new task", async () => {
     const onRevert = renderBar(STAGED);
 
