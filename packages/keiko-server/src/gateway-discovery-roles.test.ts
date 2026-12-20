@@ -12,20 +12,32 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewaySetupEmbeddingChangeResponse } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
+import type { GatewayReadinessReport } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   ERROR_CODES,
   createDefaultChatCapability,
   createDefaultEmbeddingCapability,
   parseGatewayConfig,
+  toolCallingConfigurationFingerprint,
   type LiteLLMRerankRequest,
   type RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
-import { buildUiHandlerDeps, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import {
+  buildUiHandlerDeps,
+  currentGatewayConfig,
+  type RuntimeGatewayConfig,
+  type UiHandlerDeps,
+} from "./deps.js";
 import {
   MAX_DISCOVERED_MODELS,
+  handleApplyGatewayVerifiedCapabilities,
   handleGatewaySetup,
   normalizeDiscoveryPayloadForSetup,
   parseModelDiscovery,
+  persistAdoptedContextWindow,
+  persistObservedCitationBehaviour,
+  reconcileGatewayContextWindowReadiness,
+  reconcileGatewayToolCallingReadiness,
 } from "./gateway-setup.js";
 import { configuredEmbeddingModelIds } from "./local-knowledge-handlers.js";
 import { createServerLogger, getServerLogger, setServerLogger } from "./observability/index.js";
@@ -394,12 +406,16 @@ async function setupFixture(
   payload: readonly Record<string, unknown>[],
   port: RerankPort,
   env: Readonly<Record<string, string>> = {},
+  saved?: Record<string, unknown>,
 ): Promise<SetupFixture> {
+  const uiDir = await tempDir("keiko-rerank-ui-");
+  const configPath = saved === undefined ? undefined : join(uiDir, "keiko.config.json");
+  if (configPath !== undefined) writeFileSync(configPath, JSON.stringify(saved));
   const deps = buildUiHandlerDeps({
-    configPath: undefined,
+    configPath,
     evidenceDir: await tempDir("keiko-rerank-ev-"),
     env: { ...VAULT_ENV, ...env },
-    uiDbPath: join(await tempDir("keiko-rerank-ui-"), "keiko-ui.db"),
+    uiDbPath: join(uiDir, "ui.db"),
     // The REAL classifier drives the roles: stubbing the discovery result would assert the fixture.
     gatewayModelDiscovery: () =>
       Promise.resolve(normalizeDiscoveryPayloadForSetup({ data: payload })),
@@ -520,6 +536,208 @@ describe("Setup verifies the effective reranker before wiring it", () => {
     expect(JSON.parse(saved) as unknown).toMatchObject({
       reranker: { modelId: "house-reranker", baseUrl: savedEndpoint, timeoutMs: 120000 },
     });
+  });
+});
+
+describe("Gateway metadata saves keep temporary reranker settings in memory", () => {
+  const modelId = "qwen-chat";
+  const savedReranker = {
+    modelId: "house-reranker",
+    api: "cohere",
+    baseUrl: "https://llm-gateway.example.invalid/v1",
+    apiKeyHeaderName: "authorization",
+    timeoutMs: 1_000,
+  };
+  const savedGateway = {
+    providers: [
+      {
+        modelId,
+        baseUrl: savedReranker.baseUrl,
+        apiKey: "synthetic-metadata-gateway-key",
+        capability: createDefaultChatCapability(modelId),
+      },
+    ],
+    reranker: { ...savedReranker, apiKey: "synthetic-metadata-reranker-key" },
+  };
+  const liveReranker = {
+    modelId: "temporary-reranker",
+    api: "tei",
+    baseUrl: "https://temporary-reranker.example.invalid/v1",
+    apiKeyHeaderName: "x-api-key",
+    timeoutMs: 7_788,
+  };
+  const env = {
+    KEIKO_RERANKER_MODEL_ID: liveReranker.modelId,
+    KEIKO_RERANKER_API: liveReranker.api,
+    KEIKO_RERANKER_BASE_URL: liveReranker.baseUrl,
+    KEIKO_RERANKER_API_KEY_HEADER_NAME: liveReranker.apiKeyHeaderName,
+    KEIKO_RERANKER_TIMEOUT_MS: String(liveReranker.timeoutMs),
+    KEIKO_RERANKER_API_KEY: "synthetic-metadata-temporary-key",
+  };
+  const checkedAt = "2026-08-02T08:00:00.000Z";
+  const report: GatewayReadinessReport = {
+    modelId,
+    checkedAt,
+    overallStatus: "ready",
+    probes: [{ name: "tool_calling", status: "passed", latencyMs: 0, evidence: "" }],
+    verifiedCapabilities: { testedContextTokens: 8192 },
+  };
+
+  function liveGateway(deps: UiHandlerDeps): RuntimeGatewayConfig {
+    const holder = deps.gatewayConfig;
+    if (holder === undefined) throw new Error("Expected a gateway configuration holder.");
+    return holder;
+  }
+
+  function saveSettings(deps: UiHandlerDeps): Promise<RouteResult> {
+    return handleGatewaySetup(ctx({ preserveExisting: true, timeoutMs: 40_000 }), deps);
+  }
+
+  async function disableStreaming(deps: UiHandlerDeps): Promise<RouteResult> {
+    liveGateway(deps).recordVerifiedCapability(modelId, { streaming: false }, checkedAt);
+    return handleApplyGatewayVerifiedCapabilities(
+      {
+        ...ctx({ fields: { streaming: false } }),
+        params: { modelId },
+      },
+      deps,
+    );
+  }
+
+  async function sourceFixture(): Promise<UiHandlerDeps> {
+    const { deps } = await setupFixture(
+      CHAT_AND_RERANKER,
+      answeringRerankPort(),
+      env,
+      savedGateway,
+    );
+    return deps;
+  }
+
+  function recordCitation(deps: UiHandlerDeps): void {
+    const holder = liveGateway(deps);
+    const provider = holder.current()?.providers[0];
+    if (provider === undefined) throw new Error("Expected the fixture Chat model.");
+    expect(
+      persistObservedCitationBehaviour(
+        deps,
+        modelId,
+        "never",
+        holder.generation(),
+        toolCallingConfigurationFingerprint(provider),
+      ),
+    ).toBe(true);
+  }
+
+  it.each([
+    {
+      source: "Setup metadata",
+      update: async (deps: UiHandlerDeps): Promise<void> => {
+        expect((await saveSettings(deps)).status).toBe(200);
+      },
+      savedChange: { providers: [{ modelId, timeoutMs: 40_000 }] },
+    },
+    {
+      source: "verified capability patch",
+      update: async (deps: UiHandlerDeps): Promise<void> => {
+        expect((await disableStreaming(deps)).status).toBe(200);
+      },
+      savedChange: { capabilities: [{ id: modelId, streaming: false }] },
+    },
+    {
+      source: "an adopted context window",
+      update: (deps: UiHandlerDeps): void => {
+        expect(persistAdoptedContextWindow(deps, modelId, 8192, "metadata-window").state).toBe(
+          "adopted",
+        );
+      },
+      savedChange: { capabilities: [{ id: modelId, contextWindow: 8192 }] },
+    },
+    {
+      source: "a verified context window",
+      update: (deps: UiHandlerDeps): void => {
+        reconcileGatewayContextWindowReadiness(deps, report, liveGateway(deps).generation());
+      },
+      savedChange: { capabilities: [{ id: modelId, contextWindow: 8192 }] },
+    },
+    {
+      source: "tool-calling readiness",
+      update: (deps: UiHandlerDeps): void => {
+        reconcileGatewayToolCallingReadiness(deps, report, liveGateway(deps).generation());
+      },
+      savedChange: { capabilities: [{ id: modelId, toolCalling: true }] },
+    },
+    {
+      source: "a citation observation",
+      update: recordCitation,
+      savedChange: {
+        capabilities: [{ id: modelId, citationBehaviour: "never" }],
+      },
+    },
+  ])("retains the declared reranker when saving $source", async ({ update, savedChange }) => {
+    const deps = await sourceFixture();
+    await update(deps);
+    const bytes = readFileSync(liveGateway(deps).storagePath, "utf8");
+    const config = JSON.parse(bytes) as unknown;
+    expect(config).toMatchObject(savedChange);
+    expect(config).toMatchObject({ reranker: savedReranker });
+    expect(bytes).not.toContain(env.KEIKO_RERANKER_API_KEY);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject(liveReranker);
+  });
+
+  const drift = [
+    {
+      reason: "edited",
+      bytes: JSON.stringify({ ...savedGateway, grounding: { maxRerankCandidates: 24 } }),
+    },
+    { reason: "deleted", bytes: undefined },
+    { reason: "invalid", bytes: "{" },
+  ];
+  it.each(drift)("keeps a $reason durable source intact", async ({ bytes }) => {
+    const deps = await sourceFixture();
+    const holder = liveGateway(deps);
+    const current = holder.current();
+    if (bytes === undefined) rmSync(holder.storagePath);
+    else writeFileSync(holder.storagePath, bytes);
+    expect((await saveSettings(deps)).status).toBe(409);
+    expect((await disableStreaming(deps)).status).toBe(409);
+    expect(holder.current()).toBe(current);
+    expect(holder.verifiedCapability(modelId)?.fields.streaming).toBe(false);
+    expect(persistAdoptedContextWindow(deps, modelId, 8192, "metadata-window").state).toBe(
+      "adopted",
+    );
+    expect(holder.current()?.capabilities?.[0]?.contextWindow).toBe(8192);
+    expect(
+      existsSync(holder.storagePath) ? readFileSync(holder.storagePath, "utf8") : undefined,
+    ).toBe(bytes);
+  });
+
+  it("keeps metadata writable for a first in-memory configuration without a reranker", async () => {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), env);
+    const holder = liveGateway(deps);
+    holder.set(parseGatewayConfig({ providers: savedGateway.providers }), true);
+    expect(existsSync(holder.storagePath)).toBe(false);
+    expect((await saveSettings(deps)).status).toBe(200);
+    expect((await disableStreaming(deps)).status).toBe(200);
+    const saved = JSON.parse(readFileSync(holder.storagePath, "utf8")) as unknown;
+    expect(saved).toMatchObject({
+      providers: [{ modelId, timeoutMs: 40_000 }],
+      capabilities: [{ id: modelId, streaming: false }],
+    });
+    expect(saved).not.toHaveProperty("reranker");
+  });
+
+  it("retains the declared reranker when its credential is supplied by the environment", async () => {
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, answeringRerankPort(), env, {
+      ...savedGateway,
+      reranker: savedReranker,
+    });
+    expect((await saveSettings(deps)).status).toBe(200);
+    const saved = JSON.parse(readFileSync(liveGateway(deps).storagePath, "utf8")) as {
+      reranker?: unknown;
+    };
+    expect(saved.reranker).toEqual(savedReranker);
+    expect(currentGatewayConfig(deps)?.reranker).toMatchObject(liveReranker);
   });
 });
 

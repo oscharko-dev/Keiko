@@ -10,13 +10,20 @@ export interface GatewayConfigurationStamp {
   readonly storageDigest: string | undefined;
 }
 
-export function gatewayConfigurationStorageDigest(storagePath: string): string | undefined {
+export function readGatewayConfigurationStorage(
+  storagePath: string,
+): { readonly bytes: Buffer; readonly digest: string } | undefined {
   try {
-    return createHash("sha256").update(readFileSync(storagePath)).digest("hex");
+    const bytes = readFileSync(storagePath);
+    return { bytes, digest: createHash("sha256").update(bytes).digest("hex") };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+export function gatewayConfigurationStorageDigest(storagePath: string): string | undefined {
+  return readGatewayConfigurationStorage(storagePath)?.digest;
 }
 
 export function captureGatewayConfiguration(

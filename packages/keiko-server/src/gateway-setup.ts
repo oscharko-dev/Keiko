@@ -141,6 +141,7 @@ import { requestRerankerProbe, rerankerProbePassed } from "./gateway-reranker-pr
 import {
   captureGatewayConfiguration,
   projectConfiguredGateway,
+  readGatewayConfigurationStorage,
 } from "./gateway-configuration-stamp.js";
 import {
   cancelGatewaySetupEmbeddingSelection,
@@ -9020,6 +9021,7 @@ function saveExistingConfigUpdate(
     request,
     withWorkflowEligibilityPatch(request, current),
   );
+  const savedReranker = readMetadataRerankerSelection(updatedCurrent, gatewayConfig, deps.env);
   const rawConfig = applyVoiceProviders(
     rawConfigFromCurrent(updatedCurrent, request.figmaAccessToken, request.timeoutMs),
     request.voiceProviders,
@@ -9027,7 +9029,8 @@ function saveExistingConfigUpdate(
   );
   const prepared = prepareExistingGatewayUpdate(rawConfig, gatewayConfig, deps);
   return publishGatewaySetupWhenApproved(request.embeddingSelection, prepared.active, deps, () => {
-    publishExistingGatewayUpdate(prepared, gatewayConfig, deps, request.correlationId);
+    const update = { ...prepared, raw: withSavedRerankerSelection(prepared.raw, savedReranker) };
+    publishExistingGatewayUpdate(update, gatewayConfig, deps, request.correlationId);
     const { config } = prepared;
     logVoiceSetupResolution(config, request.correlationId);
     recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
@@ -9085,7 +9088,12 @@ async function verifyAndSaveExistingConfigUpdate(
     return figmaFailure;
   }
   request.signal?.throwIfAborted();
-  return saveExistingConfigUpdate(request, current, deps, gatewayConfig);
+  try {
+    return saveExistingConfigUpdate(request, current, deps, gatewayConfig);
+  } catch (error) {
+    if (!(error instanceof GatewayMetadataSourceChangedError)) throw error;
+    return gatewayMetadataSourceChanged(deps, request.correlationId, error);
+  }
 }
 
 function shouldRequireDeploymentNames(
@@ -9514,14 +9522,89 @@ function withPersistedGatewayEgress(
   return withEgress;
 }
 
+const GATEWAY_METADATA_SOURCE_CHANGED =
+  "The saved gateway configuration changed. Reload it before saving changes.";
+
+class GatewayMetadataSourceChangedError extends ConfigInvalidError {
+  constructor() {
+    super(GATEWAY_METADATA_SOURCE_CHANGED);
+  }
+}
+
+function gatewayMetadataSourceChanged(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  error: GatewayMetadataSourceChangedError,
+): RouteResult {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "gateway.config.save",
+      source: "gateway-setup.metadata",
+      error,
+      redact: () => GATEWAY_METADATA_SOURCE_CHANGED,
+    }),
+  );
+  return {
+    status: 409,
+    body: errorBody("GATEWAY_CONFIG_STALE", GATEWAY_METADATA_SOURCE_CHANGED, correlationId),
+  };
+}
+
+interface SavedRerankerSelection {
+  readonly reranker: unknown;
+  readonly rerankerDisabled: unknown;
+}
+
+function readMetadataRerankerSelection(
+  config: GatewayConfig,
+  gatewayConfig: RuntimeGatewayConfig,
+  env: EnvSource,
+): SavedRerankerSelection | undefined {
+  const acceptedDigest = gatewayConfig.storedConfigurationDigest?.();
+  const hasOverrides = [...RERANKER_CONNECTION_OVERRIDES].some(
+    (name) => (env[name]?.length ?? 0) > 0,
+  );
+  if (acceptedDigest === undefined && !hasOverrides) return undefined;
+  const stored = readGatewayConfigurationStorage(gatewayConfig.storagePath);
+  if (stored?.digest !== acceptedDigest) throw new GatewayMetadataSourceChangedError();
+  if (stored === undefined) {
+    if (config.reranker !== undefined) throw new GatewayMetadataSourceChangedError();
+    return undefined;
+  }
+  // The accepted file records operator choices and sealed references before environment overlays.
+  // Keeping the original declaration also supports a credential supplied only by the environment.
+  const source: unknown = JSON.parse(stored.bytes.toString("utf8"));
+  if (!isRecord(source)) throw new GatewayMetadataSourceChangedError();
+  return { reranker: source.reranker, rerankerDisabled: source.rerankerDisabled };
+}
+
+function withSavedRerankerSelection(
+  raw: Record<string, unknown>,
+  saved: SavedRerankerSelection | undefined,
+): Record<string, unknown> {
+  if (saved === undefined) return raw;
+  const { reranker: _effective, rerankerDisabled: _disabled, ...metadata } = raw;
+  return {
+    ...metadata,
+    ...(saved.reranker === undefined ? {} : { reranker: saved.reranker }),
+    ...(saved.rerankerDisabled === undefined ? {} : { rerankerDisabled: saved.rerankerDisabled }),
+  };
+}
+
 function rawConfigForVerifiedCapabilityUpdate(
   updated: GatewayConfig,
-  storagePath: string,
+  gatewayConfig: RuntimeGatewayConfig,
   deps: UiHandlerDeps,
 ): Record<string, unknown> {
-  const configured = deps.gatewayConfig?.forPersistence?.(updated) ?? updated;
+  const configured = gatewayConfig.forPersistence?.(updated) ?? updated;
+  const savedReranker = readMetadataRerankerSelection(configured, gatewayConfig, deps.env);
   const raw = rawConfigFromCurrent(configured, configured.figma?.accessToken);
-  return withPersistedGatewayEgress(raw, storagePath, deps);
+  return withSavedRerankerSelection(
+    withPersistedGatewayEgress(raw, gatewayConfig.storagePath, deps),
+    savedReranker,
+  );
 }
 
 function persistVerifiedCapabilityUpdate(
@@ -9533,8 +9616,8 @@ function persistVerifiedCapabilityUpdate(
   consumeObservation = true,
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): RouteResult {
-  const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig.storagePath, deps);
   try {
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
   } catch (error) {
     // A live negative tool verdict must take effect even if its durable evidence cannot be saved.
@@ -9550,6 +9633,8 @@ function persistVerifiedCapabilityUpdate(
         correlationId,
       );
     }
+    if (consumeObservation && error instanceof GatewayMetadataSourceChangedError)
+      return gatewayMetadataSourceChanged(deps, correlationId, error);
     throw error;
   }
   return applyVerifiedCapabilityUpdate(
@@ -9817,7 +9902,7 @@ export function persistObservedCitationBehaviour(
   if (stored.citationBehaviour === citationBehaviour) return true;
   const updated = withObservedCitationBehaviour(current, stored, citationBehaviour);
   try {
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig.storagePath, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
     refine.call(gatewayConfig, updated, correlationId);
     return true;
@@ -9881,7 +9966,7 @@ function applyContextWindowRefinement(
       return;
     }
     gatewayConfig.refine(updated, correlationId);
-    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig.storagePath, deps);
+    const raw = rawConfigForVerifiedCapabilityUpdate(updated, gatewayConfig, deps);
     persistGatewayConfig(raw, gatewayConfig.storagePath, deps, correlationId);
   } catch (error) {
     emitServerDiagnostic(
