@@ -1780,7 +1780,7 @@ function focusKnowledgeChatComposer(id: string): () => void {
     const focused = document.activeElement;
     const expectedFocus = focusedComposer ?? initialFocus;
     const movedFocus = focused !== expectedFocus && focused !== document.body;
-    if (frame.hidden || movedFocus) {
+    if (movedFocus) {
       cancel();
       return;
     }
@@ -3240,10 +3240,15 @@ function AppShellInner(): ReactNode {
   const pendingKnowledgeFocus = useRef<{ readonly id: string; readonly cancel: () => void } | null>(
     null,
   );
-  useEffect(() => () => pendingKnowledgeFocus.current?.cancel(), []);
+  useEffect(() => {
+    return (): void => pendingKnowledgeFocus.current?.cancel();
+  }, []);
   useEffect(() => {
     const pending = pendingKnowledgeFocus.current;
-    if (pending !== null && ws.wins?.some((win) => win.id === pending.id) !== true) {
+    if (
+      pending !== null &&
+      ws.wins?.some((win) => win.id === pending.id && win.minimized !== true) !== true
+    ) {
       pending.cancel();
       pendingKnowledgeFocus.current = null;
     }
