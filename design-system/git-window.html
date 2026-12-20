@@ -38,6 +38,8 @@
         display: flex;
         flex-direction: column;
         min-height: 0;
+        /* Let the frame follow the reference column, including beside the navigation rail. */
+        min-block-size: min(660px, 80dvh);
       }
       .gw-body {
         flex: 1;
@@ -763,6 +765,7 @@
         font-size: 12.5px;
         line-height: 1.55;
         padding-bottom: 10px;
+        max-block-size: min(34rem, 100dvh - 2 * var(--space-6));
       }
       .gw-drow {
         display: flex;
@@ -1015,13 +1018,6 @@
         }
       }
 
-      /* Let the frame follow the reference column, including beside the navigation rail. */
-      .gw-win {
-        min-block-size: min(660px, 80dvh);
-      }
-      .gw-diff {
-        max-block-size: min(34rem, 100dvh - 2 * var(--space-6));
-      }
       @container (max-width: 56rem) {
         .gw-win,
         .gw-body,
@@ -1561,7 +1557,7 @@
                   tabindex="0"
                   hidden
                 >
-                  <h3 class="ttl" aria-live="polite"></h3>
+                  <h3 class="ttl" aria-live="polite">Commit details</h3>
                   <div class="row">
                     <span class="nm"></span><span>committed</span> <span class="gw-hashchip"></span
                     ><span>·</span><span class="gw-date"></span>
@@ -1606,14 +1602,13 @@
                     </button>
                   </div>
                 </div>
-                <div
+                <section
                   class="gw-diff"
                   data-when="changes"
-                  role="region"
                   aria-label="Selected file changes"
                   aria-describedby="gw-comparison"
                   tabindex="0"
-                ></div>
+                ></section>
                 <template id="patch-switcher">
                   <div class="gw-drow"><span class="gw-hunk">@@ -19,6 +19,7 @@ import {</span></div>
                   <div class="gw-drow">

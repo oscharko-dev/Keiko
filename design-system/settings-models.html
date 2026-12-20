@@ -35,6 +35,9 @@
         overflow: hidden;
         font: 13px/1.45 var(--font-ui);
         color: var(--fg);
+        /* The available pane can be narrow even on a desktop with the rail open. */
+        container-type: inline-size;
+        overflow-wrap: anywhere;
       }
       .sm-tabs {
         display: flex;
@@ -192,6 +195,7 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        flex-wrap: wrap;
       }
       .sm-pick small {
         color: var(--fg-muted);
@@ -221,6 +225,7 @@
       .sm-checks {
         display: grid;
         gap: 6px 18px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
       }
       .sm-detail-f {
         display: flex;
@@ -325,11 +330,6 @@
         text-transform: uppercase;
         letter-spacing: 0.05em;
       }
-      /* The available pane can be narrow even on a desktop with the rail open. */
-      .sm {
-        container-type: inline-size;
-        overflow-wrap: anywhere;
-      }
       .sm-tabs,
       .sm-act,
       .sm-detail-f,
@@ -351,16 +351,10 @@
         min-block-size: var(--control-height);
         padding-block: var(--space-2);
       }
-      .sm-pick {
-        flex-wrap: wrap;
-      }
       .sm-body,
       .sm-sec,
       .sm-detail {
         grid-template-columns: minmax(0, 1fr);
-      }
-      .sm-checks {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
       }
       .sm .sm-menu {
         position: static;

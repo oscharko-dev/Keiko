@@ -29,7 +29,7 @@
 .book .main a:hover {
   text-decoration-thickness: var(--focus-width);
 }
-.book .main section {
+.book .main > section {
   margin-block: var(--space-10);
 }
 .book :is(code, pre, kbd, .mono) {
@@ -106,6 +106,8 @@
 }
 .book summary {
   cursor: pointer;
+  padding-block: var(--space-3);
+  font-weight: var(--weight-medium);
 }
 .book input[type="checkbox"] {
   margin: 0;
@@ -134,10 +136,6 @@
 .book .jump a {
   display: inline-flex;
   align-items: center;
-}
-.book summary {
-  padding-block: var(--space-3);
-  font-weight: var(--weight-medium);
 }
 .book details[open] > summary {
   margin-block-end: var(--space-3);

@@ -982,6 +982,7 @@
   display: inline-flex;
   align-items: center;
   font: 500 11.5px var(--font-ui);
+  flex-shrink: 0;
 }
 
 .ev-panel {
@@ -1642,7 +1643,4 @@
       "output output"
       "tabs tabs";
   }
-}
-.ev-stripe.bottom .ev-sbtn {
-  flex-shrink: 0;
 }

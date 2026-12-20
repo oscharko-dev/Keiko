@@ -2,15 +2,15 @@
   "use strict";
   const { get } = window.reference;
   const root = document.documentElement;
-  const groups = Array.from(document.querySelectorAll("section")).filter((section) =>
-    section.hasAttribute("data-group"),
+  const groups = Array.from(document.querySelectorAll("section")).filter(
+    (section) => section instanceof window.HTMLElement && section.dataset.group !== undefined,
   );
   const search = get("#search-tokens", window.HTMLInputElement);
   const availability = get("#availability", window.HTMLSelectElement);
-  /** @param {Element} token */
+  /** @param {HTMLElement} token */
   function availabilityOf(token) {
-    if (token.hasAttribute("data-reference-only")) return "reference";
-    if (token.hasAttribute("data-component-only")) return "component";
+    if (token.dataset.referenceOnly !== undefined) return "reference";
+    if (token.dataset.componentOnly !== undefined) return "component";
     return "product";
   }
   function filter() {

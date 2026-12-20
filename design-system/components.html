@@ -1438,7 +1438,7 @@
           var gauge = face.closest(".c-speed");
           const tip = gauge.querySelector(".c-speed-tip");
           function position() {
-            if (!gauge.hasAttribute("data-open")) return;
+            if (gauge.dataset.open === undefined) return;
             const rect = face.getBoundingClientRect();
             const gap = 8;
             const above = rect.top - gap;
@@ -1452,10 +1452,10 @@
           window.addEventListener("scroll", position, { passive: true });
           window.addEventListener("resize", position);
           function close() {
-            gauge.removeAttribute("data-open");
+            delete gauge.dataset.open;
           }
           function open() {
-            gauge.setAttribute("data-open", "");
+            gauge.dataset.open = "";
             position();
           }
           face.addEventListener("pointerenter", function (event) {
@@ -1469,7 +1469,7 @@
           });
           face.addEventListener("blur", close);
           face.addEventListener("click", function () {
-            if (gauge.hasAttribute("data-open")) close();
+            if (gauge.dataset.open !== undefined) close();
             else open();
           });
           document.addEventListener("pointerdown", function (event) {

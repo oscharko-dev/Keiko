@@ -7,7 +7,7 @@
   function mount(figure) {
     const heading = get("figcaption", window.HTMLElement, figure);
     const title = heading.textContent.trim();
-    const result = get("[data-result]", window.HTMLDivElement, figure);
+    const result = get("[data-result]", window.HTMLElement, figure);
     const parts = document.importNode(template.content, true);
     const label = get("label", window.HTMLLabelElement, parts);
     const picker = get("select", window.HTMLSelectElement, parts);
@@ -24,7 +24,10 @@
       for (const fragment of result.querySelectorAll("[data-states]")) {
         fragment.toggleAttribute(
           "hidden",
-          !fragment.getAttribute("data-states")?.split(" ").includes(state),
+          !(
+            fragment instanceof window.HTMLElement &&
+            fragment.dataset.states?.split(" ").includes(state)
+          ),
         );
       }
       result.setAttribute("aria-busy", String(state === "loading"));

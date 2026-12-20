@@ -85,6 +85,7 @@ a {
   padding: 4px 8px 22px;
   margin-bottom: 8px;
   border-bottom: 1px solid var(--line-soft);
+  text-decoration: none;
 }
 .nav-brand img {
   width: 30px;
@@ -972,9 +973,6 @@ a {
   font-size: var(--text-body-sm);
   padding: var(--space-4);
 }
-.nav-brand {
-  text-decoration: none;
-}
 #ds-pages {
   min-inline-size: 0;
 }
@@ -1294,4 +1292,16 @@ a {
   .ds :is(.ed-minimap, .ev-minimap) {
     display: none;
   }
+}
+/* Text for assistive technology beside a purely visual mark. */
+.ds-vh {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ds-block {
+  display: block;
 }

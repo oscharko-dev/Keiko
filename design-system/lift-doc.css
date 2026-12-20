@@ -163,6 +163,7 @@ section {
   display: grid;
   place-items: center;
   padding: 24px;
+  grid-template-columns: minmax(0, 1fr);
 }
 .keyline {
   display: block;
@@ -441,9 +442,6 @@ section {
   .ctl-table > div {
     border-bottom: 1px solid var(--line-soft);
   }
-}
-.diagram {
-  grid-template-columns: minmax(0, 1fr);
 }
 .diagram > svg {
   max-inline-size: 100%;

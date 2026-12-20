@@ -55,7 +55,9 @@
   function mountPager() {
     const items = buttons("#pager button");
     const previous = items[0];
-    const next = items[items.length - 1];
+    const last = items.at(-1);
+    if (!last) throw new Error("Pager needs a next button");
+    const next = last;
     const pages = items.slice(1, -1);
     const results = Array.from(get("#page-results", window.HTMLDivElement).children);
     const status = get("#page-result", window.HTMLOutputElement);

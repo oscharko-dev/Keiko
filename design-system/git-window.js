@@ -2,7 +2,7 @@
   "use strict";
   const { get } = window.reference;
   const win = get("#gwWin", window.HTMLDivElement);
-  const diff = get(".gw-diff", window.HTMLDivElement, win);
+  const diff = get(".gw-diff", window.HTMLElement, win);
   const details = get(".gw-cdetail", window.HTMLElement, win);
   const card = get("#gw-explanation", window.HTMLDivElement, win);
   const explain = get(".gw-explain", window.HTMLButtonElement, win);
@@ -24,7 +24,7 @@
 
   /** @param {Element} el */
   function viewOf(el) {
-    return el.getAttribute("data-go") ?? value(el, "tab");
+    return (el instanceof window.HTMLElement ? el.dataset.go : undefined) ?? value(el, "tab");
   }
 
   /** @param {string} tab */

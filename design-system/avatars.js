@@ -44,14 +44,14 @@ const illustrations = [
     const button = document.querySelector(
       'button[data-art]:has(+ code[data-original="' + source + '"])',
     );
-    if (!button) continue;
+    if (!(button instanceof window.HTMLElement)) continue;
     const heading = button.closest("article")?.querySelector("h3");
     if (!heading) continue;
     button.removeAttribute("hidden");
     button.addEventListener("click", () => {
       title.textContent = heading.textContent;
       status.textContent = "Loading artwork…";
-      art.alt = button.getAttribute("data-art") ?? "";
+      art.alt = button.dataset.art ?? "";
       // Set density candidates first so the browser never speculatively fetches a PNG master.
       if (source.endsWith(".png")) {
         const name = source.slice(source.lastIndexOf("/") + 1, -4);
