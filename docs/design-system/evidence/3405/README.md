@@ -1498,3 +1498,10 @@ captures were kept.
 The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. The nine
 Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
 from a clean clone of commit `de28bd6f0`. The committed captures were kept.
+
+## Keiko's mascot merged with the lazy help loader — 2026-12-19 (#4655)
+
+The mascot branch was merged with the window help branch after the merge with `dev` at `32ed385aa`.
+The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were
+renewed from a clean clone of `c0cffcb3e`; the Editor bundle record now counts 482 files in the static
+export. A pixel comparison showed no visible change in 13 of the 14 captures. `10-responsive-manual-path.png` now comes out 262 instead of 232 pixels wide; the mascot does not touch the update window, and the epic branch kept the committed captures after the same `dev` merge, so they were kept here too.
