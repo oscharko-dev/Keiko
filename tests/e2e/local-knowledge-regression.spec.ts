@@ -2413,8 +2413,14 @@ async function chooseReranker(
   settings: Locator,
   request: APIRequestContext,
 ): Promise<void> {
-  await settings.getByRole("button", { name: "Choose reranker" }).click();
+  const opener = settings.getByRole("button", { name: "Choose reranker" });
   const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+  await opener.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+  await opener.click();
   const ranker = dialog.getByRole("combobox", { name: "Reranker" });
   await ranker.selectOption(FLAT_RANKER);
   await dialog.getByRole("button", { name: "Save reranker" }).click();
@@ -2434,6 +2440,15 @@ async function confirmSearchModel(
 ): Promise<void> {
   const search = settings.getByRole("combobox", { name: "Search model" });
   const dialog = page.getByRole("dialog", { name: "Change the search model?" });
+  const originalSelection = await search.inputValue();
+  await search.focus();
+  await search.selectOption(REPLACEMENT);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue(originalSelection);
+  expect((await roles(request)).effectiveEmbeddingModelId).toBe(ORIGINAL);
   await search.selectOption(REPLACEMENT);
   const podCount = previous.pods.length;
   const documentCount = previous.pods.reduce((sum, pod) => sum + pod.documentCount, 0);
