@@ -8,6 +8,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { I18nProvider, loadLocaleMessages, translate } from "@/lib/i18n";
 import type { GatewayReadinessReport, ModelCapability, SafeGatewayConfig } from "@/lib/types";
 import { SettingsPanel, formatGatewayReadinessReport } from "./SettingsPanel";
@@ -173,7 +174,8 @@ vi.mock("@/lib/gateway-retrieval-settings-api", () => ({
   selectGatewayReranker: (id: string | null): Promise<unknown> => saveReranker(id),
 }));
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ApiError: (await import("@/lib/api-shared-primitives")).ApiError,
   fetchConfig: (): Promise<unknown> => fetchConfigMock(),
   fetchModels: (): Promise<unknown> => fetchModelsMock(),
   resetModelRequestCache: (): void => resetModelRequestCacheMock(),
@@ -1919,6 +1921,55 @@ describe("SettingsPanel model roles and calm states", () => {
     });
     return screen.findByRole("dialog", { name: "Change the search model?" });
   }
+
+  it("explains how to apply a saved gateway change before previewing", async () => {
+    primeFetches([chatCapability("test-chat-1")]);
+    readRoles.mockResolvedValue(SET_ROLES);
+    previewEmbedding.mockRejectedValue(new ApiError("GATEWAY_CONFIG_STALE", "fixture", 409));
+    render(<SettingsPanel />);
+    const select = await screen.findByRole("combobox", { name: "Search model" });
+    fireEvent.change(select, { target: { value: "test-embed-2" } });
+    expect(await screen.findByText(/Restart Keiko/)).toBeVisible();
+    expect(select).toHaveValue("test-embed-1");
+    expect(confirmEmbedding).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["GATEWAY_CONFIG_STALE", /Restart Keiko/],
+    ["RETRIEVAL_SELECTION_STALE", /Review your choice again/],
+  ] as const)("distinguishes %s at confirmation", async (code, prompt) => {
+    const dialog = await changeSearchModel();
+    confirmEmbedding.mockRejectedValue(new ApiError(code, "fixture", 409));
+    const confirm = within(dialog).getByRole("button", { name: "Change and choose Pods" });
+    fireEvent.click(confirm);
+    expect(await within(dialog).findByText(prompt)).toBeVisible();
+    expect(confirm).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
+  it.each(["load", "save"] as const)(
+    "explains a saved gateway change in German on reranker %s",
+    async (step) => {
+      await loadLocaleMessages("de");
+      window.localStorage.setItem("keiko.locale", "de");
+      primeFetches([chatCapability("test-chat-1")]);
+      readRoles.mockResolvedValue(SET_ROLES);
+      (step === "load" ? listRerankers : saveReranker).mockRejectedValue(
+        new ApiError("GATEWAY_CONFIG_STALE", "fixture", 409),
+      );
+      render(
+        <I18nProvider>
+          <SettingsPanel />
+        </I18nProvider>,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Reranker auswählen" }));
+      const save = await screen.findByRole("button", { name: "Reranker speichern" });
+      if (step === "save") fireEvent.click(save);
+      expect(await screen.findByText(/Starte Keiko neu/)).toBeVisible();
+      expect(save).toBeDisabled();
+      expect(saveReranker).toHaveBeenCalledTimes(step === "load" ? 0 : 1);
+    },
+  );
 
   it("shows the effects and leaves the search model unchanged when cancelled", async () => {
     const dialog = await changeSearchModel();

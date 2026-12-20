@@ -148,6 +148,12 @@ function refused(context: SelectionContext, code: string, message: string): Rout
 }
 
 function staleSelection(context: SelectionContext): RouteResult {
+  // Recheck the accepted file after a delayed probe. A new preview only helps for live changes.
+  if (
+    context.holder.storedConfigurationDigest?.() !==
+    captureGatewayConfiguration(context.holder).storageDigest
+  )
+    return savedGatewayChanged(context);
   return refused(
     context,
     "RETRIEVAL_SELECTION_STALE",
@@ -163,12 +169,12 @@ function savedGatewayChanged(context: SelectionContext): RouteResult {
     source: "gateway-retrieval-settings",
     errorClass: "GatewayConfigurationChanged",
     message: DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-    code: "RETRIEVAL_SELECTION_STALE",
+    code: "GATEWAY_CONFIG_STALE",
     httpStatus: 409,
   });
   return refused(
     context,
-    "RETRIEVAL_SELECTION_STALE",
+    "GATEWAY_CONFIG_STALE",
     "Restart Keiko to apply the saved gateway configuration, then review the model roles again.",
   );
 }

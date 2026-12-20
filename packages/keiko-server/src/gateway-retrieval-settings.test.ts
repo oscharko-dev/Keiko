@@ -491,6 +491,28 @@ describe("central retrieval settings", () => {
     }
   });
 
+  it("requests a restart when the saved gateway changes during an embedding probe", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    const edited = readFileSync(configPath, "utf8") + "\n";
+    Object.assign(deps, {
+      gatewayEmbeddingProbe: (): Promise<readonly string[]> => {
+        writeFileSync(configPath, edited);
+        return Promise.resolve([AFTER]);
+      },
+    });
+    try {
+      const current = currentGatewayConfig(deps);
+      const { revision } = await previewEmbedding(deps);
+      expect(
+        await changeRoles(deps, { action: "confirm-embedding", modelId: AFTER, revision }),
+      ).toMatchObject(SAVED_GATEWAY_CHANGED);
+      expect(currentGatewayConfig(deps)).toBe(current);
+      expect(readFileSync(configPath, "utf8")).toBe(edited);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it("does not overwrite a gateway file edited after the preview", async () => {
     const { deps, configPath } = retrievalSettingsFixture();
     try {
@@ -498,14 +520,12 @@ describe("central retrieval settings", () => {
       const edited = `${readFileSync(configPath, "utf8")}\n`;
       writeFileSync(configPath, edited);
       expect(
-        (
-          await changeRoles(deps, {
-            action: "confirm-embedding",
-            revision: preview.revision,
-            modelId: AFTER,
-          })
-        ).status,
-      ).toBe(409);
+        await changeRoles(deps, {
+          action: "confirm-embedding",
+          revision: preview.revision,
+          modelId: AFTER,
+        }),
+      ).toMatchObject(SAVED_GATEWAY_CHANGED);
       expect(readFileSync(configPath, "utf8")).toBe(edited);
     } finally {
       await deps.dispose?.();
@@ -532,12 +552,12 @@ describe("central retrieval settings", () => {
         await changeRoles(deps, { action: "preview-embedding", modelId: AFTER }),
       ).toMatchObject({
         status: 409,
-        body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
+        body: { error: { code: "GATEWAY_CONFIG_STALE" } },
       });
       expect(currentGatewayConfig(deps)).toBe(original);
       expect(readFileSync(configPath, "utf8")).toBe(edited);
       const diagnostic = record.mock.calls.find(
-        ([event]) => event.code === "RETRIEVAL_SELECTION_STALE",
+        ([event]) => event.code === "GATEWAY_CONFIG_STALE",
       )?.[0];
       expect(diagnostic).toMatchObject({
         correlationId: "retrieval-settings-test",
@@ -566,7 +586,7 @@ describe("central retrieval settings", () => {
         writeFileSync(configPath, edited);
         expect(await changeRoles(deps, { action: "set-reranker", modelId: null })).toMatchObject({
           status: 409,
-          body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
+          body: { error: { code: "GATEWAY_CONFIG_STALE" } },
         });
         expect(currentGatewayConfig(deps)).toBe(original);
         expect(readFileSync(configPath, "utf8")).toBe(edited);
@@ -818,6 +838,11 @@ const FILE_RERANKER = {
   timeoutMs: 1_000,
 } as const satisfies RerankerConfig;
 
+const SAVED_GATEWAY_CHANGED = {
+  status: 409,
+  body: { error: { code: "GATEWAY_CONFIG_STALE", correlationId: "retrieval-settings-test" } },
+};
+
 const STALE_GATEWAY_RESULT = {
   status: 409,
   body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
@@ -1003,7 +1028,9 @@ describe("Roles rejects unaccepted saved configuration", () => {
       writeFileSync(configPath, edited);
       const preview = await changeRoles(deps, { action: "preview-embedding", modelId: AFTER });
       const off = await changeRoles(deps, { action: "set-reranker", modelId: null });
-      for (const result of [preview, off]) expect(result).toMatchObject(STALE_GATEWAY_RESULT);
+      const list = await changeRoles(deps, { action: "list-rerankers" });
+      for (const result of [preview, off, list])
+        expect(result).toMatchObject(SAVED_GATEWAY_CHANGED);
       expect(currentGatewayConfig(deps)).toBe(current);
       expect(readFileSync(configPath, "utf8")).toBe(edited);
     } finally {
@@ -1018,7 +1045,7 @@ describe("Roles rejects unaccepted saved configuration", () => {
       rmSync(configPath);
       const preview = await changeRoles(deps, { action: "preview-embedding", modelId: AFTER });
       const off = await changeRoles(deps, { action: "set-reranker", modelId: null });
-      for (const result of [preview, off]) expect(result).toMatchObject(STALE_GATEWAY_RESULT);
+      for (const result of [preview, off]) expect(result).toMatchObject(SAVED_GATEWAY_CHANGED);
       expect(currentGatewayConfig(deps)).toBe(current);
       expect(existsSync(configPath)).toBe(false);
     } finally {
@@ -1038,7 +1065,7 @@ describe("Roles rejects unaccepted saved configuration", () => {
       expect(existsSync(configPath)).toBe(true);
       rmSync(configPath);
       const preview = await changeRoles(deps, { action: "preview-embedding", modelId: BEFORE });
-      expect(preview).toMatchObject(STALE_GATEWAY_RESULT);
+      expect(preview).toMatchObject(SAVED_GATEWAY_CHANGED);
     } finally {
       await deps.dispose?.();
     }

@@ -1911,6 +1911,10 @@
     "en": "The model choice could not be saved. Try again.",
     "de": "Die Modellauswahl konnte nicht gespeichert werden. Versuche es erneut."
   },
+  "settings.models.roleRestartRequired": {
+    "en": "The saved gateway settings changed. Restart Keiko, then review the model roles.",
+    "de": "Die gespeicherten Gateway-Einstellungen haben sich geändert. Starte Keiko neu und prüfe dann die Modellrollen."
+  },
   "settings.models.roleChangeStale": {
     "en": "The model or the Knowledge Pods changed. Review your choice again.",
     "de": "Das Modell oder die Knowledge Pods wurden geändert. Prüfe deine Auswahl erneut."

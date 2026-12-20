@@ -2477,6 +2477,31 @@ async function chooseReranker(
   expect((await roles(request)).rerankerModelId).toBe(HEALTHY_RANKER);
 }
 
+async function verifyChangedModelFile(page: Page, settings: Locator): Promise<void> {
+  const path = join(STATE_DIR, "keiko.local-knowledge.e2e.config.json");
+  const original = readFileSync(path);
+  const edited = Buffer.concat([original, Buffer.from("\n")]);
+  const search = settings.getByRole("combobox", { name: "Search model" });
+  const selected = await search.inputValue();
+  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+  writeFileSync(path, edited);
+  try {
+    await search.selectOption(REPLACEMENT);
+    await expect(settings.getByText(/Restart Keiko/)).toBeVisible();
+    await expect(search).toHaveValue(selected);
+    await opener.click();
+    await expect(dialog.getByText(/Restart Keiko/)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Save reranker" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+  } finally {
+    // Restore only the test's own edit to the per-run copy. Never replace a concurrent write.
+    expect(readFileSync(path).equals(edited)).toBe(true);
+    writeFileSync(path, original);
+  }
+}
+
 async function confirmSearchModel(
   page: Page,
   settings: Locator,
@@ -2592,6 +2617,7 @@ test("Models confirms the search choice and opens the real Pods migration @retri
     await openRetrievalSettings(page, "en", "light", "overview");
     const settings = page.getByRole("region", { name: /^Settings/u });
     await cancelGatewaySetupSearchChange(page, settings);
+    await verifyChangedModelFile(page, settings);
     await chooseReranker(page, settings, request);
     await confirmSearchModel(page, settings, request, previous);
     await processPodAgain(page, request);

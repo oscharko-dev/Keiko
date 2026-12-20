@@ -66,14 +66,18 @@ export function useRoleSettings(generation: number): RoleSettingsReader {
   };
 }
 
-function roleError(error: unknown): SettingsMessageKey {
+function roleError(
+  error: unknown,
+  fallback: SettingsMessageKey = "settings.models.roleSaveFailed",
+): SettingsMessageKey {
   if (error instanceof ApiError) {
+    if (error.code === "GATEWAY_CONFIG_STALE") return "settings.models.roleRestartRequired";
     if (error.code === "RETRIEVAL_SELECTION_STALE") return "settings.models.roleChangeStale";
     if (error.code === "MIGRATION_RUNNING") return "settings.models.roleMigrationRunning";
     if (error.code === "EMBEDDING_PROBE_FAILED" || error.code === "RERANKER_PROBE_FAILED")
       return "settings.models.roleProbeFailed";
   }
-  return "settings.models.roleSaveFailed";
+  return fallback;
 }
 
 interface RoleDialogProps {
@@ -125,6 +129,8 @@ function RoleDialog({
   const titleId = useId();
   const bodyId = useId();
   const ref = useRoleDialogFocus(pending, onCancel, openerRef);
+  const stale =
+    error === "settings.models.roleRestartRequired" || error === "settings.models.roleChangeStale";
   return (
     <div className={dialogStyles.confirmBackdrop}>
       <div
@@ -147,7 +153,7 @@ function RoleDialog({
           <Button disabled={pending} onClick={onCancel}>
             {t("settings.models.roleCancel")}
           </Button>
-          <Button variant="primary" disabled={pending} onClick={onConfirm}>
+          <Button variant="primary" disabled={pending || stale} onClick={onConfirm}>
             {pending ? t("settings.models.roleCheckPending") : action}
           </Button>
         </div>
@@ -315,9 +321,9 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
     setError(null);
     setChosen(settings.rerankerModelId ?? "");
     void getGatewayRerankerChoices()
-      .then(setOptions, () => {
+      .then(setOptions, (cause) => {
         setOptions([]);
-        setError("settings.models.roleLoadFailed");
+        setError(roleError(cause, "settings.models.roleLoadFailed"));
       })
       .finally(() => setPending(false));
   }
