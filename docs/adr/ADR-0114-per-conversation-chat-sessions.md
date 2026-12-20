@@ -183,6 +183,10 @@ windows.
    read for the same turn. Only that revision may be cleared or restored. A completed response
    refreshes the transcript from storage, including intervening turns and regenerated messages
    committed in another tab. Newer sends and navigation invalidate a pending refresh.
+   Both send routes reject the whole request before admission when the combined list exceeds
+   16 attachments or when more than 16 document contexts arrive. The draft and staged items
+   stay available for editing. The correlated rejection records only the attachment-limit reason
+   and standard request status fields.
    The default Chat list stays ordered by recency. Chat History walks bounded pages in descending
    insertion order, seeking below the last returned row in the project index. Edits to unread
    chats and deletion of that row cannot skip earlier conversations. The client orders the

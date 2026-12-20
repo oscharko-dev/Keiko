@@ -2929,6 +2929,85 @@ describe("desktop chat SSE streaming handler", () => {
     expect(JSON.stringify(sink.events)).not.toContain("private user turn");
   });
 
+  it.each(["buffered", "streamed"] as const)(
+    "rejects a mixed attachment overflow before %s admission without consuming the image",
+    async (transport) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const chatId = seedChat();
+      const gateway = streamingModel("Must not dispatch");
+      const buffered = vi.spyOn(gateway.model, "call");
+      const handlers = { buffered: handleSendDesktopChat, streamed: handleSendDesktopChatStream };
+      const documents = Array.from({ length: 16 }, (_, index) => ({
+        kind: "document",
+        mimeType: "text/plain",
+        sizeBytes: 2,
+        id: `document-${String(index)}`,
+      }));
+      const image = { kind: "image", mimeType: "image/png", sizeBytes: 10, id: "private-image" };
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "private question",
+        clientTurnId: "mixed-overflow",
+        attachments: [...documents, image],
+        attachmentIntent: "deliver-images-to-selected-model",
+      });
+      const result = await handlers[transport](
+        { ...routeContext(req, captureResWithEvents().res), correlationId: "corr-mixed-limit" },
+        deps(gateway.model),
+      );
+      expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_REQUEST" } } });
+      expect(store.listMessages(chatId)).toHaveLength(0);
+      expect(buffered).not.toHaveBeenCalled();
+      expect(gateway.calls.count).toBe(0);
+      expect(sink.events).toContainEqual(
+        expect.objectContaining({
+          op: "chat.send.rejected",
+          correlationId: "corr-mixed-limit",
+          errorKind: "invalid-request",
+          extra: expect.objectContaining({ reason: "attachment-limit" }) as unknown,
+        }),
+      );
+      expect(JSON.stringify(sink.events)).not.toMatch(/private question|private-image/u);
+    },
+  );
+
+  it.each(["buffered", "streamed"] as const)(
+    "applies the attachment count at the %s request boundary, including context-only requests",
+    async (transport) => {
+      const chatId = seedChat();
+      const gateway = streamingModel("Accepted at the limit");
+      const handlers = { buffered: handleSendDesktopChat, streamed: handleSendDesktopChatStream };
+      const documents = Array.from({ length: 16 }, (_, index) => ({
+        kind: "document",
+        mimeType: "text/plain",
+        sizeBytes: 2,
+        extractedBytes: 2,
+        id: `document-${String(index)}`,
+        displayName: "note.txt",
+        text: "ok",
+        truncated: false,
+      }));
+      const body = { chatId, projectPath: projectDir, content: "Question" };
+      const send = (
+        payload: Record<string, unknown>,
+      ): ReturnType<typeof handleSendDesktopChatStream> =>
+        handlers[transport](
+          routeContext(makeReq({ ...body, ...payload }), captureResWithEvents().res),
+          deps(gateway.model),
+        );
+      expect(await send({ documentContext: [...documents, documents[0]] })).toMatchObject({
+        status: 400,
+        body: { error: { code: "BAD_REQUEST" } },
+      });
+      expect(store.listMessages(chatId)).toHaveLength(0);
+      await send({ attachments: documents, documentContext: documents });
+      expect(store.listMessages(chatId)).toHaveLength(2);
+      expect(store.listMessages(chatId)[0]?.documentContext).toHaveLength(16);
+    },
+  );
+
   it("logs regeneration rejected by the admission-time readiness observation", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
