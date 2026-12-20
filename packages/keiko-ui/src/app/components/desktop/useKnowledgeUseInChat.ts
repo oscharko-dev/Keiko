@@ -22,12 +22,12 @@ interface PendingConnection {
   readonly nodeId: string;
   readonly chatWindowId: string;
   readonly correlationId: string;
-  /** Both windows were seen in the workspace; a later absence means one was closed. */
-  seen: boolean;
 }
 
 export interface KnowledgeUseInChatPorts {
   readonly wins: readonly AppWindow[] | null;
+  /** The window actions commit here before React publishes the next window list. */
+  readonly currentWindowStack: WorkspaceApi["currentWindowStack"];
   readonly connect: WorkspaceApi["connect"];
   /** Opens a new chat window and returns its id, or null when it was refused. */
   readonly openChat: (() => string | null) | undefined;
@@ -44,22 +44,29 @@ function chatConversationReady(chat: AppWindow): boolean {
 function settle(
   pending: PendingConnection,
   wins: readonly AppWindow[],
+  liveWindowIds: ReadonlySet<string>,
   connect: KnowledgeUseInChatPorts["connect"],
   shouldFocus: () => boolean,
 ): boolean {
-  const chat = wins.find((win) => win.id === pending.chatWindowId);
-  const node = wins.find((win) => win.id === pending.nodeId);
-  if (chat === undefined || node === undefined) {
-    if (!pending.seen) return false;
+  if (!liveWindowIds.has(pending.chatWindowId) || !liveWindowIds.has(pending.nodeId)) {
     reportClientDiagnostic("Knowledge Pod use in chat ended: a window was closed first.", {
       correlationId: pending.correlationId,
     });
     return true;
   }
-  pending.seen = true;
-  if (!chatConversationReady(chat)) return false;
+  const chat = wins.find((win) => win.id === pending.chatWindowId);
+  if (chat === undefined || !chatConversationReady(chat)) return false;
   connect(pending.nodeId, pending.chatWindowId, shouldFocus);
   return true;
+}
+
+function discardResetHandoffs(pending: Map<string, PendingConnection>): void {
+  for (const { correlationId } of pending.values()) {
+    reportClientDiagnostic("Knowledge Pod use in chat ended: the workspace was reset.", {
+      correlationId,
+    });
+  }
+  pending.clear();
 }
 
 function useKnowledgeFocusOwner(): RefObject<string | null> {
@@ -83,6 +90,7 @@ function useKnowledgeFocusOwner(): RefObject<string | null> {
 
 export function useKnowledgeUseInChat({
   wins,
+  currentWindowStack,
   connect,
   openChat,
   placeNode,
@@ -106,7 +114,7 @@ export function useKnowledgeUseInChat({
         });
         return;
       }
-      pending.current.set(chatWindowId, { nodeId, chatWindowId, correlationId, seen: false });
+      pending.current.set(chatWindowId, { nodeId, chatWindowId, correlationId });
     };
     window.addEventListener(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, handle);
     return (): void => {
@@ -115,14 +123,22 @@ export function useKnowledgeUseInChat({
   }, [focusOwner, openChat, placeNode]);
 
   useEffect(() => {
-    if (wins === null) return;
+    if (wins === null) {
+      focusOwner.current = null;
+      discardResetHandoffs(pending.current);
+      return;
+    }
+    if (pending.current.size === 0) return;
+    const liveWindowIds = new Set(currentWindowStack?.() ?? wins.map((win) => win.id));
     for (const [chatWindowId, current] of pending.current) {
       // The acknowledgement can come back after another activation, even if this bind starts first.
-      if (settle(current, wins, connect, () => focusOwner.current === chatWindowId)) {
+      if (
+        settle(current, wins, liveWindowIds, connect, () => focusOwner.current === chatWindowId)
+      ) {
         pending.current.delete(chatWindowId);
       }
     }
-  }, [focusOwner, wins, connect]);
+  }, [focusOwner, wins, currentWindowStack, connect]);
 }
 
 /** Mounts the "Use in chat" bridge; the workspace loads it lazily, outside the first-load bundle. */

@@ -38,12 +38,20 @@ function setup(ports: Partial<KnowledgeUseInChatPorts> = {}): {
   readonly connect: Mock<KnowledgeUseInChatPorts["connect"]>;
   readonly openChat: ReturnType<typeof vi.fn>;
   readonly placeNode: ReturnType<typeof vi.fn>;
-  readonly rerender: (wins: readonly AppWindow[]) => void;
+  readonly rerender: (wins: readonly AppWindow[] | null, live?: readonly AppWindow[]) => void;
 } {
   const connect = vi.fn<KnowledgeUseInChatPorts["connect"]>();
   const openChat = vi.fn(() => "chat-1");
   const placeNode = vi.fn(() => "node-1");
-  const initial: KnowledgeUseInChatPorts = { wins: [], connect, openChat, placeNode, ...ports };
+  let liveWindowIds: readonly string[] = [];
+  const initial: KnowledgeUseInChatPorts = {
+    wins: [],
+    currentWindowStack: () => liveWindowIds,
+    connect,
+    openChat,
+    placeNode,
+    ...ports,
+  };
   const hook = renderHook((props: KnowledgeUseInChatPorts) => useKnowledgeUseInChat(props), {
     initialProps: initial,
   });
@@ -51,7 +59,10 @@ function setup(ports: Partial<KnowledgeUseInChatPorts> = {}): {
     connect,
     openChat,
     placeNode,
-    rerender: (wins) => hook.rerender({ ...initial, wins }),
+    rerender: (wins, live = wins ?? []): void => {
+      liveWindowIds = live.map((win) => win.id);
+      hook.rerender({ ...initial, wins });
+    },
   };
 }
 
@@ -211,6 +222,61 @@ describe("useKnowledgeUseInChat", () => {
       cleanup();
     }
   });
+
+  it("retires the admitted pair if it disappears before its first render", () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const cleanup = withWorkspace();
+    try {
+      const { connect, rerender } = setup();
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([]);
+      expect(diagnostic).toHaveBeenCalledWith(
+        "Knowledge Pod use in chat ended: a window was closed first.",
+        expect.objectContaining({ correlationId: expect.any(String) }),
+      );
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("waits for the Chat render when both admitted windows are live already", () => {
+    const cleanup = withWorkspace();
+    try {
+      const { connect, rerender } = setup();
+      const chat = win("chat-1", "chat", { chatId: "c-1" });
+      const node = win("node-1", "connector");
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([], [chat, node]);
+      expect(connect).not.toHaveBeenCalled();
+      rerender([chat, node]);
+      expect(connect).toHaveBeenCalledExactlyOnceWith("node-1", "chat-1", expect.any(Function));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("discards pending handoffs when the workspace resets", () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const cleanup = withWorkspace();
+    try {
+      const { connect, rerender } = setup();
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([win("chat-1", "chat"), win("node-1", "connector")]);
+      rerender(null);
+      expect(diagnostic).toHaveBeenCalledWith(
+        "Knowledge Pod use in chat ended: the workspace was reset.",
+        expect.objectContaining({ correlationId: expect.any(String) }),
+      );
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe("KnowledgeUseInChatBridge", () => {
@@ -219,7 +285,13 @@ describe("KnowledgeUseInChatBridge", () => {
     const connect = vi.fn();
     const openChat = vi.fn(() => "chat-1");
     const placeNode = vi.fn(() => "node-1");
-    const ports: KnowledgeUseInChatPorts = { wins: [], connect, openChat, placeNode };
+    const ports: KnowledgeUseInChatPorts = {
+      wins: [],
+      currentWindowStack: undefined,
+      connect,
+      openChat,
+      placeNode,
+    };
     const view = render(<KnowledgeUseInChatBridge {...ports} />);
     expect(view.container.childElementCount).toBe(0);
     act(() => {
