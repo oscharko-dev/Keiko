@@ -42,9 +42,10 @@
     function layout(): void {
       if (!(menu instanceof HTMLDetailsElement && trigger)) return;
       const active = document.activeElement;
+      if (compact.matches && active === trigger) return;
       const focusedLink = menu.querySelector("nav")?.contains(active);
       menu.open = !compact.matches || Boolean(focusedLink);
-      if (active === trigger && !compact.matches) menu.querySelector("a")?.focus();
+      if (active === trigger) menu.querySelector("a")?.focus();
     }
     compact.addEventListener("change", layout);
     layout();

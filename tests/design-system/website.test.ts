@@ -60,7 +60,11 @@ it("follows the OS until a choice, preserves keyboard navigation and copies the 
   const trigger = element(".sections summary");
   expect(element(".sections").hasAttribute("open")).toBe(true);
   compact.set(true);
+  trigger.focus();
   trigger.click();
+  // A queued breakpoint notification must preserve the reader’s manual choice.
+  compact.dispatchEvent(new Event("change"));
+  expect(element(".sections").hasAttribute("open")).toBe(true);
   element(".sections a").focus();
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(document.activeElement).toBe(trigger);

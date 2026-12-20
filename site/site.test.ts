@@ -56,6 +56,9 @@ async function checkNavigation(page: Page): Promise<void> {
   const nav = page.getByRole("navigation", { name: "Product" });
   const summary = page.locator("details.sections > summary");
   if (page.viewportSize()?.width === 320) {
+    // Wait for the responsive disclosure to finish changing modes before pressing Enter.
+    await page.locator("details.sections:not([open]) > summary").waitFor({ state: "visible" });
+    assert.equal(await nav.isVisible(), false);
     await page.locator(".mast .brand").focus();
     await page.keyboard.press("Tab");
     assert.equal((await summary.innerText()).trim(), "Product");
