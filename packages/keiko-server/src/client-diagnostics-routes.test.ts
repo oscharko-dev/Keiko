@@ -848,25 +848,35 @@ describe("POST /api/diagnostics/client", () => {
     expect(sink.lines().join("\n")).not.toContain("private source quote");
   });
 
-  it("persists a closed module load failure without leaking the failing URL", async () => {
-    const sink = captureServerLog();
-    await handleClientDiagnosticIngest(
-      context(
-        JSON.stringify({
-          message: "private chunk URL",
-          clientTs: CLIENT_TS,
-          kind: "other",
-          correlationId: "git-sync-load-1",
-          moduleLoadFailure: "git-sync",
-        }),
-      ),
-    );
-    expect(clientDiagnosticLine(sink)).toMatchObject({
-      correlationId: "git-sync-load-1",
-      moduleLoadFailure: "git-sync",
-    });
-    expect(sink.lines().join("")).not.toContain("private chunk URL");
-  });
+  it.each([
+    "git-sync",
+    "chat-error-format",
+    "chat-turn-recovery",
+    "chat-tool-events",
+    "canonical-voice-queue-delivery",
+    "run-summary-poll",
+  ])(
+    "persists a closed module load failure (%s) without leaking the failing URL",
+    async (moduleLoadFailure) => {
+      const sink = captureServerLog();
+      await handleClientDiagnosticIngest(
+        context(
+          JSON.stringify({
+            message: "private chunk URL",
+            clientTs: CLIENT_TS,
+            kind: "other",
+            correlationId: "git-sync-load-1",
+            moduleLoadFailure,
+          }),
+        ),
+      );
+      expect(clientDiagnosticLine(sink)).toMatchObject({
+        correlationId: "git-sync-load-1",
+        moduleLoadFailure,
+      });
+      expect(sink.lines().join("")).not.toContain("private chunk URL");
+    },
+  );
 
   it.each(["ChunkLoadError", "TypeError"])(
     "persists module failure class %s and safe causes/frames",
