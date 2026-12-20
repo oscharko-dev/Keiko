@@ -347,6 +347,10 @@ describe("CandidatesPane — terminal-state controls (Issue #282)", () => {
       const c = makeCandidate({ reviewState: state });
       render(<CandidatesPane candidates={[c]} onReview={vi.fn()} />);
       expect(screen.getByRole("button", { name: /^reopen$/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Reopen" })).toHaveAttribute(
+        "data-help-target",
+        "qi.review.reopen",
+      );
     },
   );
 

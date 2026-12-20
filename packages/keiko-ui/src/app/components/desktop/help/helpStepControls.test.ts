@@ -6,7 +6,6 @@ import { EN_CODING_WORKBENCH_MESSAGES } from "../widgets/coding-workbench/coding
 import { helpContent } from "./helpContent";
 import {
   HELP_NAMED_CONTROLS,
-  HELP_POINTING_TOPICS,
   HELP_UNANCHORED_CONTROLS,
   helpStepTargets,
   type HelpStepTarget,
@@ -15,11 +14,12 @@ import { HELP_TOPICS } from "./helpTopics";
 
 const NAMED: Readonly<Record<string, readonly string[]>> = HELP_NAMED_CONTROLS;
 const UNANCHORED: Readonly<Record<string, string>> = HELP_UNANCHORED_CONTROLS;
-// This file sits in `desktop/help`; the path must not depend on where the tests were started.
-const DESKTOP = join(import.meta.dirname, "..");
+// This file sits in `app/components/desktop/help`; the path must not depend on where the tests
+// were started. Two guided windows live beside the desktop, below `app`.
+const APP = join(import.meta.dirname, "..", "..", "..");
 
-/** Every product source below the desktop components, without tests. */
-function productSources(directory: string = DESKTOP): readonly string[] {
+/** Every product source below the app, without tests. */
+function productSources(directory: string = APP): readonly string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return productSources(path);
@@ -36,9 +36,9 @@ function attachedTargets(): ReadonlyMap<string, number> {
   return counts;
 }
 
-/** Every target the steps of the pointing guides can point at, with the step that names it. */
+/** Every target the steps of the guides can point at, with the step that names it. */
 function pointedTargets(): readonly (readonly [target: string, step: string])[] {
-  return HELP_POINTING_TOPICS.flatMap((topic) =>
+  return HELP_TOPICS.flatMap((topic) =>
     helpContent(topic).steps.flatMap((_step, index) =>
       helpStepTargets(topic, index + 1).map(
         ({ target }) => [target, `${topic} step ${String(index + 1)}`] as const,
@@ -80,6 +80,32 @@ describe("help step targets (#4710)", () => {
     );
   });
 
+  it("points at the one control a step names by a second label", () => {
+    // Pin and Unpin are one button that reads differently by state.
+    expect(helpStepTargets("memoria", 4).map(({ target }) => target)).toEqual([
+      "memoria.actions.pin",
+      "memoria.profileTitle",
+    ]);
+    // "Merge" and "Preview" are the wording of other message keys than the buttons carry.
+    expect(helpStepTargets("governedGit", 6)).toEqual<HelpStepTarget[]>([
+      { target: "commitComposer.action.merge", home: "governedGit" },
+      { target: "governedDelivery.ui.preview", home: "governedGit" },
+    ]);
+    // Format is an entry of the More menu, Reload a button of its own.
+    expect(helpStepTargets("editor", 3).map(({ target }) => target)).toEqual([
+      "editor.ui.save",
+      "editor.actions.more",
+      "editor.actions.reload",
+    ]);
+  });
+
+  it("leaves out a control inside a modal dialog, which blocks the guide while it is open", () => {
+    expect(UNANCHORED["memoria.dialog.metadata"]).toBe("modalDialog");
+    expect(helpStepTargets("memoria", 3).map(({ target }) => target)).toEqual([
+      "memoria.actions.correct",
+    ]);
+  });
+
   it("leaves out a control that has nothing to point at, and says why", () => {
     expect(UNANCHORED["filesWidget.menu.duplicate"]).toBe("contextMenuEntry");
     expect(helpStepTargets("files", 4).map(({ target }) => target)).toEqual([
@@ -96,15 +122,16 @@ describe("help step targets (#4710)", () => {
     expect(helpStepTargets("chat", 7)).toEqual([]);
   });
 
-  it.each(HELP_TOPICS.filter((topic) => !HELP_POINTING_TOPICS.some((other) => other === topic)))(
-    "does not point for the %s guide, whose controls carry no target yet",
-    (topic) => {
-      for (const [index] of helpContent(topic).steps.entries())
-        expect(helpStepTargets(topic, index + 1)).toEqual([]);
-    },
-  );
+  it("points for every guide: each one names at least one control Keiko can mark", () => {
+    for (const topic of HELP_TOPICS) {
+      const targets = helpContent(topic).steps.flatMap((_step, index) =>
+        helpStepTargets(topic, index + 1),
+      );
+      expect(targets.length, topic).toBeGreaterThan(0);
+    }
+  });
 
-  it.each(HELP_POINTING_TOPICS)(
+  it.each(HELP_TOPICS)(
     "accounts for every control the steps of the %s guide name: a target or a reason",
     (topic) => {
       for (const [index] of helpContent(topic).steps.entries()) {
@@ -124,7 +151,7 @@ describe("help step targets (#4710)", () => {
     expect(attachedTargets().get(target) ?? 0).toBeGreaterThan(0);
   });
 
-  it("attaches no target that no pointing guide step names", () => {
+  it("attaches no target that no guide step names", () => {
     const pointed = new Set(pointedTargets().map(([target]) => target));
     expect([...attachedTargets().keys()].filter((target) => !pointed.has(target))).toEqual([]);
   });

@@ -89,6 +89,10 @@ describe("AutonomySettings", () => {
     const user = userEvent.setup();
     render(<AutonomySettings />);
 
+    expect(screen.getByRole("heading", { name: "Autonomy and governance" })).toHaveAttribute(
+      "data-help-target",
+      "settings.autonomy.title",
+    );
     expect(screen.getByRole("radio", { name: "Supervised workspace" })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: "Full access" }));
 

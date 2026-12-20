@@ -97,6 +97,10 @@ describe("GovernedMergeCard", () => {
   it("populates the strategy selector from the preview and defaults to the selected default (AC2)", async () => {
     render(<GovernedMergeCard projectId={PROJECT} client={makeClient()} />);
     fillTarget();
+    expect(screen.getByRole("button", { name: "Preview" })).toHaveAttribute(
+      "data-help-target",
+      "governedDelivery.ui.preview",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
     const select = screen.getByTestId("gm-strategy") as HTMLSelectElement;

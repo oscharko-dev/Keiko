@@ -56,6 +56,8 @@ describe("coding task export action", () => {
     const json = await screen.findByRole("button", { name: "Export JSON" });
     const markdown = screen.getByRole("button", { name: "Export Markdown" });
     expect(json).toBeEnabled();
+    expect(json).toHaveAttribute("data-help-target", "codingWorkbench.history.exportJson");
+    expect(markdown).toHaveAttribute("data-help-target", "codingWorkbench.history.exportMarkdown");
     expect(markdown).toHaveAttribute("title", expect.stringContaining("Nothing is uploaded"));
     expect(exportCodingTask).not.toHaveBeenCalled();
     expect(saveCodingTaskExport).not.toHaveBeenCalled();

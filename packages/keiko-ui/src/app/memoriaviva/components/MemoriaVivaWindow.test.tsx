@@ -76,6 +76,14 @@ describe("MemoriaVivaWindow", () => {
       expect(toggle.closest("header")).toContainElement(
         screen.getByRole("button", { name: "Journal" }),
       );
+      // #4710: a guide step finds the setting, its label and switch together, and the Journal.
+      const setting = toggle.closest("[data-help-target]");
+      expect(setting).toHaveAttribute("data-help-target", "memoria.enablement.label");
+      expect(setting).toContainElement(screen.getByText("Allow memory"));
+      expect(screen.getByRole("button", { name: "Journal" })).toHaveAttribute(
+        "data-help-target",
+        "memoria.journal.open",
+      );
       expect(toggle).toBeChecked();
       // #4698 review: the switch says what it changes and what a running coding task keeps.
       expect(toggle).toHaveAccessibleDescription(

@@ -290,6 +290,8 @@ describe("CapsuleDetail — overview section", () => {
       const badge = screen.getByRole("status", { name: /Status: Indexed/i });
       expect(badge).toBeInTheDocument();
       expect(badge.textContent).toBe("Indexed");
+      // #4710: the guide step that names the pod's state points at this badge in every state.
+      expect(badge).toHaveAttribute("data-help-target", "localKnowledge.state.ready");
     });
   });
 

@@ -2211,6 +2211,14 @@ describe("GitClientWindow — repository list", () => {
     render(<GitClientWindow client={makeClient()} />);
     expect(screen.getByRole("button", { name: "Connect repository" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clone from URL" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect repository" })).toHaveAttribute(
+      "data-help-target",
+      "gitClientWindow.ui.connectRepo",
+    );
+    expect(screen.getByRole("button", { name: "Clone from URL" })).toHaveAttribute(
+      "data-help-target",
+      "gitClientWindow.ui.cloneFromUrl",
+    );
   });
 
   it("renders recent repositories as focusable buttons", async () => {
@@ -3409,10 +3417,13 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(await screen.findByText("Summary fetch failed")).toBeInTheDocument();
     const syncButton = screen.getByRole("button", { name: /Run sync/ });
     expect(syncButton).toBeDisabled();
+    // The one sync button carries the help anchor whatever it currently offers (#4710).
+    expect(syncButton).toHaveAttribute("data-help-target", "gitClientWindow.sync.push");
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => expect(syncButton).toBeEnabled());
+    expect(syncButton).toHaveAttribute("data-help-target", "gitClientWindow.sync.push");
     expect(screen.queryByText("Summary fetch failed")).not.toBeInTheDocument();
   });
 
@@ -4197,6 +4208,8 @@ describe("GitClientWindow — Changes/History tabs", () => {
     const changesTab = within(tablist).getByRole("tab", { name: "Changes" });
     const historyTab = within(tablist).getByRole("tab", { name: "History" });
 
+    expect(changesTab).toHaveAttribute("data-help-target", "gitClientWindow.ui.tabChanges");
+    expect(historyTab).not.toHaveAttribute("data-help-target");
     expect(changesTab).toHaveAttribute("aria-selected", "true");
     expect(historyTab).toHaveAttribute("aria-selected", "false");
   });
@@ -5307,6 +5320,10 @@ describe("GitClientWindow — staging controls (Issue #1575)", () => {
     const client = makeClient({ getStatus: vi.fn(async () => makeStatusRich()) });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByText("README.md")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stage all" })).toHaveAttribute(
+      "data-help-target",
+      "gitClientWindow.ui.stageAll",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Stage all" }));
 

@@ -50,6 +50,7 @@ import {
   LOCAL_KNOWLEDGE_MAX_OBJECTS_PER_DOCUMENT,
   LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS,
 } from "@/lib/local-knowledge-limits";
+import { helpTarget } from "@/app/components/desktop/help/helpTarget";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
 import { useNativeFileDialogCapability } from "@/app/components/desktop/hooks/useNativeFileDialogCapability";
 import {
@@ -722,6 +723,7 @@ function ConnectSourcePathRow({
           className="lk-btn lk-btn-primary"
           disabled={state.busy || submission.scope === null}
           aria-busy={state.busy}
+          {...helpTarget("localKnowledge.detail.connect.connect")}
           onClick={(): void => {
             void submission.connect();
           }}
@@ -1118,6 +1120,7 @@ function IndexActionRow({
         aria-busy={indexBusy}
         disabled={indexBusy}
         title={t("localKnowledge.detail.help.indexNow")}
+        {...helpTarget("localKnowledge.detail.actions.index.button")}
         onClick={onIndex}
       >
         {indexBusy
@@ -1691,7 +1694,11 @@ export function CapsuleActions({
     >
       <div className={detailStyles.sourceSetupHeader}>
         <div>
-          <h2 id="lkd-source-setup-heading" className={detailStyles.sourceSetupTitle}>
+          <h2
+            id="lkd-source-setup-heading"
+            className={detailStyles.sourceSetupTitle}
+            {...helpTarget("localKnowledge.detail.connect.title")}
+          >
             <Explainable description={t("localKnowledge.detail.help.sourceSetup")}>
               {t("localKnowledge.detail.connect.title")}
             </Explainable>

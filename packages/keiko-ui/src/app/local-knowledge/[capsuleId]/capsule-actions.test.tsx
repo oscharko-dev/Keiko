@@ -197,6 +197,15 @@ describe("CapsuleActions — connect source", () => {
     const onActionComplete = vi.fn();
     render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl, onActionComplete })} />);
 
+    // #4710: a guide step finds the section's title and its Connect control by their message keys.
+    expect(screen.getByRole("heading", { name: "Connect source" })).toHaveAttribute(
+      "data-help-target",
+      "localKnowledge.detail.connect.title",
+    );
+    expect(screen.getByRole("button", { name: /^connect$/i })).toHaveAttribute(
+      "data-help-target",
+      "localKnowledge.detail.connect.connect",
+    );
     await user.type(screen.getByLabelText(/source path/i), "/docs/manuals");
     await user.click(screen.getByRole("button", { name: /^connect$/i }));
 
@@ -1059,6 +1068,11 @@ describe("CapsuleActions — ready Pod reindex access", () => {
     const user = userEvent.setup();
     const startIndexingImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
     render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", startIndexingImpl })} />);
+    // #4710: a guide step finds the control by the message key of its label.
+    expect(screen.getByRole("button", { name: "Index this Knowledge Pod now" })).toHaveAttribute(
+      "data-help-target",
+      "localKnowledge.detail.actions.index.button",
+    );
     await user.click(screen.getByRole("button", { name: "Index this Knowledge Pod now" }));
     await waitFor(() => expect(startIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
   });

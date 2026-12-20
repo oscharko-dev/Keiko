@@ -6,6 +6,7 @@ import { useTranslate } from "../../../../../lib/i18n";
 import { useOptionalWidgetTranslate } from "../../../../../lib/optional-widget-i18n";
 import { pickWithNativeDialog } from "../../../../../lib/native-file-dialog";
 import { useNativeFileDialogCapability } from "../../hooks/useNativeFileDialogCapability";
+import { helpTarget } from "../../help/helpTarget";
 import { Icons } from "../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import styles from "./EditorEmptyState.module.css";
@@ -104,6 +105,7 @@ export function EditorEmptyState({
         onClick={() => void browse()}
         disabled={!nativeSupported || connecting}
         data-testid="editor-empty-browse"
+        {...helpTarget("editor.empty.selectFolder")}
       >
         <FolderIcon size={16} />
         {connecting ? commonT("editor.empty.opening") : t("editor.empty.selectFolder")}
@@ -124,6 +126,7 @@ export function EditorEmptyState({
           className={styles.open}
           onClick={openManual}
           disabled={path.trim().length === 0 || connecting}
+          {...helpTarget("editor.empty.open")}
         >
           {connecting ? commonT("editor.empty.opening") : t("editor.empty.open")}
         </button>

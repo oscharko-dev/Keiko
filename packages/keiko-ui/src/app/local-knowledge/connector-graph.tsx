@@ -28,6 +28,7 @@ import type {
   ManualRefreshChangeSummary,
   ManualRefreshReasonCode,
 } from "@oscharko-dev/keiko-contracts";
+import { helpTarget } from "@/app/components/desktop/help/helpTarget";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
 import {
@@ -709,6 +710,7 @@ function CapsuleRowActions({
           type="button"
           disabled={busy}
           aria-label={t("localKnowledge.row.addToWorkspaceLabel", { name: displayName })}
+          {...helpTarget("localKnowledge.row.addToWorkspace")}
           onClick={() => {
             onAddToWorkspace(id);
           }}
@@ -1002,6 +1004,7 @@ function CapsuleSetRow({
           onClick={onAddToWorkspace}
           aria-label={t("localKnowledge.set.addToWorkspace", { name: capsuleSet.displayName })}
           aria-describedby={describedBy}
+          {...helpTarget("localKnowledge.row.addToWorkspace")}
         >
           {t("localKnowledge.row.addToWorkspace")}
         </button>
@@ -1137,6 +1140,7 @@ function GraphPageHeader({
             aria-haspopup="dialog"
             aria-expanded={combineDialogOpen}
             title={combineDisabled ? combineDisabledHint : undefined}
+            {...helpTarget("localKnowledge.set.submit")}
             onClick={() => {
               if (!combineDisabled) onCombineCapsules();
             }}
@@ -1154,6 +1158,7 @@ function GraphPageHeader({
             disabled={creating}
             aria-haspopup="dialog"
             aria-expanded={createDialogOpen}
+            {...helpTarget("localKnowledge.create.submit")}
             onClick={onCreateCapsule}
             className={`lk-btn lk-btn-primary lk-btn-lg ${podStyles.cmpCreatePodButton}`}
           >

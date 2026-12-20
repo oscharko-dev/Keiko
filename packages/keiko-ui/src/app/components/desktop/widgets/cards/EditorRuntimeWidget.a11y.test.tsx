@@ -201,6 +201,7 @@ describe("EditorRuntimeWidget reload-confirm dialog — focus restoration (GEN-U
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     const reload = await screen.findByRole("button", { name: "Reload" });
+    expect(reload).toHaveAttribute("data-help-target", "editor.actions.reload");
     // Clicking Reload focuses the button (userEvent) and opens the reload-confirm dialog (dirty buffer).
     await user.click(reload);
     const dialog = await screen.findByRole("dialog");
@@ -304,6 +305,14 @@ describe("EditorRuntimeWidget toolbar — no-op announcement (GEN-UI-INTERACTION
     expect(screen.queryByRole("button", { name: "Tests" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open file history" })).not.toBeVisible();
     expect(screen.getByRole("button", { name: "Save" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
+      "data-help-target",
+      "editor.ui.save",
+    );
+    expect(screen.getByLabelText("More file actions")).toHaveAttribute(
+      "data-help-target",
+      "editor.actions.more",
+    );
     await user.click(screen.getByLabelText("More file actions"));
     expect(screen.getByRole("button", { name: "Open file history" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Show this file's diff in Git" }));

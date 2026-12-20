@@ -25,6 +25,7 @@ import type {
   PromptEnhancementWireResponse,
 } from "@/lib/types";
 import { Icons } from "../../Icons";
+import { helpTarget } from "../../help/helpTarget";
 import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { humanizeToken } from "../../GroundedAnswer";
@@ -849,12 +850,13 @@ export function PromptEnhancerPanel({
             rows={8}
             placeholder={t("promptEnhancer.field.draftPlaceholder")}
             aria-describedby={error === null ? draftHintId : `${draftHintId} ${errorId}`}
+            {...helpTarget("promptEnhancer.field.rawPrompt")}
           />
         </div>
 
         <aside className="pe-controls-card" aria-label={t("promptEnhancer.controls.ariaLabel")}>
           <div className="pe-controls">
-            <div className="pe-control">
+            <div className="pe-control" {...helpTarget("promptEnhancer.analysis.profile")}>
               <span className="pe-label" aria-hidden="true">
                 {t("promptEnhancer.analysis.profile")}
               </span>
@@ -894,7 +896,7 @@ export function PromptEnhancerPanel({
                 menuClassName="pe-select-menu"
               />
             </div>
-            <div className="pe-control">
+            <div className="pe-control" {...helpTarget("promptEnhancer.controls.model")}>
               <span className="pe-label" aria-hidden="true">
                 {t("promptEnhancer.controls.model")}
               </span>
@@ -933,6 +935,7 @@ export function PromptEnhancerPanel({
               type="submit"
               className="pe-button pe-button-primary pe-enhance"
               disabled={loading || draftLength === 0}
+              {...helpTarget("promptEnhancer.action.enhance")}
             >
               <SparkIcon size={15} />
               <span>
@@ -947,6 +950,7 @@ export function PromptEnhancerPanel({
               onClick={handleClear}
               disabled={!hasWorkspaceContent}
               aria-label={t("promptEnhancer.action.clearAriaLabel")}
+              {...helpTarget("promptEnhancer.action.clear")}
             >
               <ResetIcon size={15} />
               <span>{t("promptEnhancer.action.clear")}</span>
@@ -1003,6 +1007,7 @@ export function PromptEnhancerPanel({
                 type="button"
                 className="pe-button pe-button-secondary pe-copy"
                 disabled={copyState === "copying"}
+                {...helpTarget("promptEnhancer.action.copy")}
                 onClick={() => {
                   void handleCopy();
                 }}
