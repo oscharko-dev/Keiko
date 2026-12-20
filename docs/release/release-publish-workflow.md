@@ -299,7 +299,9 @@ root and every workspace `package.json`, every dependency pin one workspace pack
 another, the exported `KEIKO_*_VERSION` constants, the lockfile through
 `npm install --package-lock-only --ignore-scripts`, and the support registry history: every stable release tag from
 1.1.9 up to the new version is captured, so `keiko support analyze` keeps validating reports and
-incidents from each older supported release (it needs the release tags locally). It ends by running `check:version-consistency`, which also
+incidents from each older supported release (it needs the release tags locally). It also
+regenerates the support code inventory of the same releases, so a report from the previous release
+keeps its server frames after the update (it needs a built `keiko-contracts`). It ends by running `check:version-consistency`, which also
 refuses a lockfile entry or pin left behind: the 1.0.0 cut was written by hand and left
 `package-lock.json`'s 26 workspace entries at 0.3.17 while every manifest said 1.0.0. The
 release-impact catalog entries, README, `docs/PUBLIC_API_SURFACE.md` and regenerated evidence
