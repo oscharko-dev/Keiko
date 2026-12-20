@@ -1148,18 +1148,21 @@ export function createUserMessage(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
 ): ChatMessage {
-  return deps.store.createMessage({
-    chatId: request.chatId,
-    role: "user",
-    content: request.content,
-    documentContext: request.documentContext,
-    timestamp: Date.now(),
-    runId: undefined,
-    workflowId: undefined,
-    workflowStatus: undefined,
-    shortResult: undefined,
-    taskType: undefined,
-  });
+  return deps.store.createMessage(
+    {
+      chatId: request.chatId,
+      role: "user",
+      content: request.content,
+      documentContext: request.documentContext,
+      timestamp: Date.now(),
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    },
+    "live-turn",
+  );
 }
 
 export type DesktopChatTurnAdmission =
@@ -4988,6 +4991,7 @@ function validateRegenerateCommit(
   );
   if (isRouteResult(current)) return current;
   if (
+    current.assistant.responseVersion !== prepared.turn.assistant.responseVersion ||
     current.assistant.content !== prepared.turn.assistant.content ||
     current.assistant.timestamp !== prepared.turn.assistant.timestamp
   ) {

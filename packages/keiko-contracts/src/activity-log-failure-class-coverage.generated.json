@@ -4934,6 +4934,12 @@
               "required": true
             },
             {
+              "name": "timestampTies",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "unitsVisited",
               "type": "integer",
               "dataClass": "count",

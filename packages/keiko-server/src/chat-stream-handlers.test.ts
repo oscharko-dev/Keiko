@@ -4628,45 +4628,51 @@ describe("desktop chat SSE streaming handler", () => {
     ]);
   });
 
-  it("rejects regeneration when the target assistant changes during the provider call", async () => {
-    const chatId = seedChat();
-    seedMessage(chatId, "user", "original question");
-    seedMessage(chatId, "assistant", "original answer");
-    const assistant = store.listMessages(chatId).at(-1);
-    if (assistant === undefined) throw new Error("missing assistant fixture");
-    const response = deferred<NormalizedResponse>();
-    const started = deferred<undefined>();
-    const model: ModelPort = {
-      call(): Promise<NormalizedResponse> {
-        started.resolve(undefined);
-        return response.promise;
-      },
-    };
-    const outcome = handleRegenerateDesktopChat(
-      routeContext(
-        makeReq({
-          chatId,
-          projectPath: projectDir,
-          assistantMessageId: assistant.id,
-        }),
-        captureRes().res,
-      ),
-      deps(model),
-    );
-    await started.promise;
+  it.each([
+    ["parallel edit", 1],
+    ["original answer", 0],
+  ] as const)(
+    "rejects regeneration when the target assistant changes during the provider call (%s)",
+    async (replacement, delta) => {
+      const chatId = seedChat();
+      seedMessage(chatId, "user", "original question");
+      seedMessage(chatId, "assistant", "original answer");
+      const assistant = store.listMessages(chatId).at(-1);
+      if (assistant === undefined) throw new Error("missing assistant fixture");
+      const response = deferred<NormalizedResponse>();
+      const started = deferred<undefined>();
+      const model: ModelPort = {
+        call(): Promise<NormalizedResponse> {
+          started.resolve(undefined);
+          return response.promise;
+        },
+      };
+      const outcome = handleRegenerateDesktopChat(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            assistantMessageId: assistant.id,
+          }),
+          captureRes().res,
+        ),
+        deps(model),
+      );
+      await started.promise;
 
-    store.createAssistantResponseVersion(assistant.id, "parallel edit", assistant.timestamp + 1);
-    response.resolve(normalizedResponse("stale regenerated answer"));
+      store.createAssistantResponseVersion(assistant.id, replacement, assistant.timestamp + delta);
+      response.resolve(normalizedResponse("stale regenerated answer"));
 
-    await expect(outcome).resolves.toMatchObject({
-      status: 409,
-      body: { error: { code: "NOT_APPLIABLE" } },
-    });
-    expect(store.listMessages(chatId).map((message) => message.content)).toEqual([
-      "original question",
-      "parallel edit",
-    ]);
-  });
+      await expect(outcome).resolves.toMatchObject({
+        status: 409,
+        body: { error: { code: "NOT_APPLIABLE" } },
+      });
+      expect(store.listMessages(chatId).map((message) => message.content)).toEqual([
+        "original question",
+        replacement,
+      ]);
+    },
+  );
 
   it("rejects regeneration of grounded metadata after the chat scope is detached", async () => {
     const chatId = seedChat();

@@ -36,9 +36,9 @@ export function isolateCodingHistory(store: UiStore, history: CodingHistoryStore
     },
     updateChatToolTranscript: ordinaryTranscriptUpdater(store, requireOrdinary),
     chatToolTranscriptSize: ordinaryTranscriptSize(store, requireOrdinary),
-    createMessage: (message): ChatMessage => {
+    createMessage: (message, source): ChatMessage => {
       requireOrdinary(message.chatId);
-      return store.createMessage(message);
+      return store.createMessage(message, source);
     },
     createMessages: (messages): readonly ChatMessage[] => {
       messages.forEach((message) => {

@@ -2812,6 +2812,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      timestampTies: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       foldedItems: {
         type: "integer",
         dataClass: "count",
@@ -7375,6 +7380,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "send-failure-skipped-draft",
           "send-failure-skipped-unproven",
           "send-cancel-requested",
+          "send-cancel-before-dispatch",
           "send-refused-while-running",
           "skill-connection-unavailable",
           "chat-navigation-superseded",

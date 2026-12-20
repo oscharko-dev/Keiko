@@ -179,6 +179,10 @@ windows.
    existing UiStore; it does not admit a turn or alter the model request. Clearing a sent draft
    keeps its revision tombstone so stale clients cannot resurrect the previous text. Submission
    hides the current composer revision while the private draft waits for admission evidence.
+   Stopping a fresh typed question before dispatch, including during document extraction or
+   while waiting for a browser connection, removes its temporary row and restores its draft
+   unless the person has edited it since. A transport abort after dispatch or a retried turn
+   still needs confirmation against the stored transcript.
    If a response and its immediate lookup are both unavailable, reconnect or focus retries the
    read for the same turn. Only that revision may be cleared or restored. A completed response
    refreshes the transcript from storage, including intervening turns and regenerated messages
@@ -187,6 +191,10 @@ windows.
    16 attachments or when more than 16 document contexts arrive. The draft and staged items
    stay available for editing. The correlated rejection records only the attachment-limit reason
    and standard request status fields.
+   New live messages take the later of wall time and the most recent stored time in their Chat
+   inside the write transaction. The existing row order breaks ties after a clock rollback.
+   A response version cannot move its answer earlier. Explicit historical inserts keep their
+   recorded times. History capture reports only the count of equal-time turn anchors.
    The default Chat list stays ordered by recency. Chat History walks bounded pages in descending
    insertion order, seeking below the last returned row in the project index. Edits to unread
    chats and deletion of that row cannot skip earlier conversations. The client orders the
