@@ -189,7 +189,12 @@ async function dispatch(
 }
 
 function scoreFrom(item: Record<string, unknown>): number | undefined {
-  const raw = item.relevance_score ?? item.relevanceScore ?? item.score;
+  // An explicitly malformed preferred field fails validation, even when a lower-priority alias
+  // also appears. The aliases are fallbacks for providers that omit the preferred field.
+  const field = ["relevance_score", "relevanceScore", "score"].find((key) =>
+    Object.hasOwn(item, key),
+  );
+  const raw = field === undefined ? undefined : item[field];
   return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 

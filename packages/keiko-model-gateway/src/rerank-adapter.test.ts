@@ -178,6 +178,7 @@ describe("requestLiteLLMRerank", () => {
     ["a non-finite score", '{"index":0,"relevance_score":1e309}'],
     ["an absent score", '{"index":0}'],
     ["a null score", '{"index":0,"relevance_score":null}'],
+    ["a null score before a valid alias", '{"index":0,"relevance_score":null,"score":0.72}'],
     ["a bare index", "0"],
   ])("rejects %s anywhere in a Cohere-compatible result", async (_name, row) => {
     const outcome = await requestLiteLLMRerank(
@@ -190,6 +191,24 @@ describe("requestLiteLLMRerank", () => {
 
     expect(outcome).toEqual({ ok: false, kind: "invalid-response" });
   });
+
+  it.each(["relevanceScore", "score"])(
+    "accepts %s when preferred score fields are absent",
+    async (field) => {
+      const outcome = await requestLiteLLMRerank(
+        baseRequest({
+          api: "cohere",
+          fetchImpl: () =>
+            Promise.resolve(jsonResponse({ results: [{ index: 1, [field]: 0.72 }] })),
+        }),
+      );
+
+      expect(outcome).toEqual({
+        ok: true,
+        value: { modelId: "qwen3-reranker", results: [{ index: 1, relevanceScore: 0.72 }] },
+      });
+    },
+  );
 
   it.each([
     {
