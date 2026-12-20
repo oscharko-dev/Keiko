@@ -20,6 +20,7 @@ import {
   type KnowledgeReviewObservation,
 } from "./knowledge-document-activity.js";
 import type { RequirementsToolContext } from "./requirementsTool.js";
+import { KnowledgeEmbeddingEpochChanged } from "./knowledge-embedding-epoch.js";
 
 export const KNOWLEDGE_TOOL_RESULT_BYTES_MAX = 32_000;
 export const KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX = KNOWLEDGE_TOOL_RESULT_BYTES_MAX - 2048;
@@ -44,6 +45,8 @@ export interface KnowledgeToolRead {
   /** Runs only after the final source/result guards: a parsed model result becomes orchestration,
    * a follow-up search counts against its turn (#4799). */
   readonly confirmModelOperation?: () => void;
+  /** Final admission for a result derived from a pinned embedding epoch. */
+  readonly assertEvidenceCurrent?: () => void;
 }
 
 const STALE_SOURCE_NEXT_STEP =
@@ -117,6 +120,7 @@ async function admittedRead(
     return knowledgeToolFailure("source-changed");
   if (Buffer.byteLength(JSON.stringify(result.data)) > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX)
     return knowledgeToolFailure("result-bound");
+  result.assertEvidenceCurrent?.();
   result.confirmModelOperation?.();
   return result;
 }
@@ -132,6 +136,16 @@ function knowledgeToolDiagnostic(
     error,
     redact: () => "server-operation-failed",
   });
+}
+
+function retrievalEpochFailure(): KnowledgeToolRead {
+  return {
+    data: {
+      ...knowledgeToolFailure("retrieval-unavailable").data,
+      nextStep:
+        "The Knowledge Pods search model changed during this turn. Start a new turn to search the current indexes.",
+    },
+  };
 }
 
 /** One authenticated managed call, one scope snapshot, one body-free terminal observation. */
@@ -164,7 +178,10 @@ export async function executeKnowledgeTool(
     }
   } catch (error) {
     emitServerDiagnostic(deps.diagnostics, knowledgeToolDiagnostic(context, error));
-    result = knowledgeToolFailure("unavailable");
+    result =
+      error instanceof KnowledgeEmbeddingEpochChanged
+        ? retrievalEpochFailure()
+        : knowledgeToolFailure("unavailable");
   } finally {
     session?.close();
   }

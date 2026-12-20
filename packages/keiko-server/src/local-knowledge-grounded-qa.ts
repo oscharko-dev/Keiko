@@ -1,3 +1,4 @@
+import { correlationIdOrUnknown } from "./correlation.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
   type GatewayCallRequest,
@@ -43,12 +44,12 @@ import {
   getCapsuleSet,
   listCapsuleSources,
   readHtmlManualSourceMetadata,
+  readActiveCentralEmbeddingEpoch,
   readCitationExcerpt,
   resolveHtmlManualCitationTarget,
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
   type AnswerGenerator,
-  type CentralEmbeddingModel,
   type RetrievalDependencies,
   type AnswerGeneratorInput,
   type KnowledgeStore,
@@ -120,6 +121,12 @@ import {
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
 import { activeCentralEmbeddingModel } from "./local-knowledge-handlers.js";
+import {
+  bindKnowledgeEvidenceEpoch,
+  KnowledgeEmbeddingEpochChanged,
+  type KnowledgeEmbeddingEpoch,
+  withKnowledgeEvidenceEpoch,
+} from "./knowledge-embedding-epoch.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
@@ -342,16 +349,55 @@ function embeddingRequestForProvider(
   };
 }
 
-// Every Knowledge Pod retrieval path binds the ONE central embedding model (#4821); a pod indexed
-// with another model is refused instead of being queried in its own vector space.
 export function centralEmbeddingModelOption(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
-): {
-  readonly centralEmbeddingModel?: CentralEmbeddingModel;
-} {
-  const central = activeCentralEmbeddingModel(currentGatewayConfig(deps), store);
-  return central === undefined ? {} : { centralEmbeddingModel: central };
+): KnowledgeEmbeddingEpoch["searchOptions"] {
+  const model = activeCentralEmbeddingModel(currentGatewayConfig(deps), store);
+  return model === undefined ? {} : { centralEmbeddingModel: model };
+}
+
+export function captureScopedKnowledgeEmbeddingEpoch(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+): KnowledgeEmbeddingEpoch {
+  // Capture the epoch before resolving the model so a cutover during resolution is detectable.
+  return {
+    indexEpoch: readActiveCentralEmbeddingEpoch(store),
+    gatewayGeneration: deps.gatewayConfig?.generation(),
+    searchOptions: centralEmbeddingModelOption(deps, store),
+  };
+}
+
+export function recordKnowledgeEmbeddingEpochChange(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  error: KnowledgeEmbeddingEpochChanged,
+  retrying: boolean,
+): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    ...serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "POST /api/chats/messages/grounded",
+      source: retrying
+        ? "grounded.qa.embedding-epoch-retried"
+        : "grounded.qa.embedding-epoch-changed",
+      error,
+      redact: (): string => "server-operation-failed",
+    }),
+    errorClass: "invalid-request",
+    diagnosticOutcome: retrying ? "routine" : "request-refused",
+    ...(retrying ? {} : { httpStatus: 409 }),
+  });
+}
+
+export function knowledgeEmbeddingEpochChangedResult(
+  error: KnowledgeEmbeddingEpochChanged,
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): RouteResult {
+  recordKnowledgeEmbeddingEpochChange(deps, correlationId, error, false);
+  return { status: 409, body: errorBody(error.code, error.message, correlationId) };
 }
 
 export function createEmbeddingAdapter(deps: UiHandlerDeps): OpenAIEmbeddingAdapter | RouteResult {
@@ -1931,12 +1977,19 @@ function rerankerDocumentText(
   );
 }
 
-function createReferenceReranker(
+function referenceRerankerForScope(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
+  selected: SelectedLocalKnowledgeScope,
   limits: ReturnType<typeof currentGroundingLimits>,
-  policy: RerankSelectionPolicy,
+  admission: Pick<ScopedGroundedPorts, "assertCurrent"> &
+    Pick<ScopedGroundedAnswerContext, "correlationId">,
 ): ReferenceReranker {
+  const { operations } = resolveScopeModelUsePolicy(selected.capsules);
+  const policy: RerankSelectionPolicy = {
+    externalReranking: operations.externalReranking,
+    localReranking: operations.localReranking,
+  };
   return {
     rerank: async (input): Promise<ReferenceRerankerResult> => {
       // The reranker judges a wider pool than the answer keeps, so it can lift a passage fusion
@@ -1954,24 +2007,13 @@ function createReferenceReranker(
         topN: limits.maxPromptReferences,
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
         policy,
+        assertEvidenceCurrent: admission.assertCurrent,
+        correlationId: admission.correlationId,
         fallbackMode: "slice-topN",
       });
       return { references: result.selected, diagnostics: result.diagnostics };
     },
   };
-}
-
-function referenceRerankerForScope(
-  deps: UiHandlerDeps,
-  store: KnowledgeStore,
-  selected: SelectedLocalKnowledgeScope,
-  limits: ReturnType<typeof currentGroundingLimits>,
-): ReferenceReranker {
-  const policy = resolveScopeModelUsePolicy(selected.capsules);
-  return createReferenceReranker(deps, store, limits, {
-    externalReranking: policy.operations.externalReranking,
-    localReranking: policy.operations.localReranking,
-  });
 }
 
 type ScopedGroundedResult = Awaited<ReturnType<typeof runGroundedAnswer>>;
@@ -2864,103 +2906,61 @@ function persistRedactedGroundedExchange(
   );
 }
 
-async function appendLocalKnowledgeNumericEntailment(
-  answer: GroundedAnswer,
+// Judge against the sent references and delivered tool excerpts before persisting the answer.
+async function settleScopedCitationSupport(
   result: ScopedGroundedResult,
   numericEvidence: readonly NumericEntailmentEvidence[],
   selected: SelectedLocalKnowledgeScope,
-  context: ScopedGroundedAnswerContext & { readonly modelId: string },
+  context: ScopedEvidenceAnswerContext,
   deps: UiHandlerDeps,
-): Promise<SettledCitationSupport | undefined> {
+): Promise<readonly GroundedUncertainty[]> {
   if (
     result.noEvidence ||
     result.answerOnlyContextUsed === true ||
     result.references.length === 0
   ) {
-    return undefined;
+    return [];
   }
+  context.assertEvidenceCurrent();
   const stage = createEntailmentStage(
     deps,
     selected.capsules,
     context.modelId,
     {
       diagnostics: deps.diagnostics,
-      ...(context.correlationId === undefined ? {} : { correlationId: context.correlationId }),
+      correlationId: context.correlationId,
+      assertEvidenceCurrent: context.assertEvidenceCurrent,
     },
     context.signal,
   );
-  if (stage === undefined) return settleWithoutJudge(answer, result);
-  const markers = await stage.evaluateNumeric(result.answer, numericEvidence, Date.now());
+  const markers =
+    stage === undefined
+      ? []
+      : await stage.evaluateNumeric(result.answer, numericEvidence, Date.now());
   if (context.signal.aborted) {
     throw new CancelledError("grounded request cancelled");
   }
-  const judged =
-    markers.length === 0
-      ? answer
-      : {
-          ...answer,
-          uncertainty: [
-            ...answer.uncertainty,
-            ...markers.map((marker) => ({
-              kind: marker.kind,
-              claim: redactText(deps, marker.claim),
-            })),
-          ],
-        };
-  return settleAfterJudge(judged, result, markers);
+  context.assertEvidenceCurrent();
+  const caveat = citationSupportCaveat(result, stage !== undefined, markers);
+  logScopedCitationSupport(result, caveat, context.correlationId);
+  const uncertainty = markers.map((marker) => ({
+    kind: marker.kind,
+    claim: redactText(deps, marker.claim),
+  }));
+  if (caveat === "none" || caveat === "judge-undecided") return uncertainty;
+  const marker = entailmentUnavailableMarker(Date.now());
+  return [...uncertainty, { kind: marker.kind, claim: marker.claim }];
 }
 
-// The answer with its settled support caveat and the reason for it, recorded on
-// search.citations.support-settled once the caveat is decided (PR #3678 review).
-interface SettledCitationSupport {
-  readonly answer: GroundedAnswer;
-  readonly caveat: CitationSupportCaveat;
-}
-
-function settleWithoutJudge(
-  answer: GroundedAnswer,
+function citationSupportCaveat(
   result: ScopedGroundedResult,
-): SettledCitationSupport {
-  const caveated = withWeakCitationCaveat(answer, result);
-  return { answer: caveated, caveat: caveated === answer ? "none" : "no-judge" };
-}
-
-// A stage that ran is no verdict on a weak citation whose claim it could not read: the claim
-// stripper leaves no text for `[The repository enforces MFA] [1]`, so no judge call covers [1]
-// (PR #3678 review, P1). Such a citation keeps the fail-closed caveat.
-function settleAfterJudge(
-  judged: GroundedAnswer,
-  result: ScopedGroundedResult,
+  hasJudge: boolean,
   markers: readonly UncertaintyMarker[],
-): SettledCitationSupport {
-  if (markers.some((marker) => marker.kind === "entailment-unavailable")) {
-    return { answer: judged, caveat: "judge-undecided" };
-  }
-  if (weakCitationsJudged(result)) return { answer: judged, caveat: "none" };
-  const caveated = withWeakCitationCaveat(judged, result);
-  return { answer: caveated, caveat: caveated === judged ? "none" : "unjudged-citation" };
-}
-
-// Judges the answer's numeric citations and records the settled caveat once it is decided.
-async function settleScopedCitationSupport(
-  answer: GroundedAnswer,
-  result: ScopedGroundedResult,
-  numericEvidence: readonly NumericEntailmentEvidence[],
-  selected: SelectedLocalKnowledgeScope,
-  context: ScopedGroundedAnswerContext & { readonly modelId: string },
-  deps: UiHandlerDeps,
-): Promise<GroundedAnswer> {
-  const settled = await appendLocalKnowledgeNumericEntailment(
-    answer,
-    result,
-    numericEvidence,
-    selected,
-    context,
-    deps,
-  );
-  if (settled === undefined) return answer;
-  logScopedCitationSupport(result, settled.caveat, context.correlationId);
-  return settled.answer;
+): CitationSupportCaveat {
+  if (markers.some((marker) => marker.kind === "entailment-unavailable")) return "judge-undecided";
+  if (hasJudge && weakCitationsJudged(result)) return "none";
+  if ((result.weakCitationCount ?? 0) === 0 && !hidesCitedProse(result)) return "none";
+  return hasJudge ? "unjudged-citation" : "no-judge";
 }
 
 // The settled caveat of a Knowledge Pod answer, logged after the entailment decision.
@@ -3013,26 +3013,6 @@ function weakCitationsJudged(result: ScopedGroundedResult): boolean {
   );
   const used = countByIndex(citationMarkerIndices(result.answer));
   return [...weak].every((index) => (judged.get(index) ?? 0) >= (used.get(index) ?? 0));
-}
-
-// Weak lexical overlap is not a verdict. An in-range marker stays attached so the reader can open
-// its source. When no entailment judge read the claim, nothing confirmed that the source supports
-// it, so the answer carries the fail-closed "support could not be verified" caveat instead of
-// presenting the citation as confirmed support (PR #3678 review; the unrelated-evidence pins in
-// citation-attacher.test.ts). When the judge read every weak citation's claim, its verdict (or its
-// own unavailable marker) replaces the caveat. A cited claim whose bracketed prose the claim
-// stripper hides is unverified whatever its overlap, judge or not (PR #3678 review, P1).
-function withWeakCitationCaveat(
-  answer: GroundedAnswer,
-  result: ScopedGroundedResult,
-): GroundedAnswer {
-  if ((result.weakCitationCount ?? 0) === 0 && !hidesCitedProse(result)) return answer;
-  if (answer.uncertainty.some((marker) => marker.kind === "entailment-unavailable")) return answer;
-  const caveat = entailmentUnavailableMarker(Date.now());
-  return {
-    ...answer,
-    uncertainty: [...answer.uncertainty, { kind: caveat.kind, claim: caveat.claim }],
-  };
 }
 
 function buildPersistedScopedAnswer(input: {
@@ -3143,7 +3123,7 @@ interface PersistScopedGroundedAnswerInput {
   readonly selected: SelectedLocalKnowledgeScope;
   readonly result: ScopedGroundedResult;
   readonly startedAt: number;
-  readonly context: ScopedGroundedAnswerContext & { readonly modelId: string };
+  readonly context: ScopedEvidenceAnswerContext;
   readonly numericEvidence: readonly NumericEntailmentEvidence[];
   readonly promptContext?: GroundedPromptContextWire | undefined;
 }
@@ -3156,11 +3136,28 @@ function withScopedPromptContext(
 }
 
 async function persistScopedGroundedAnswer(
-  persistedInput: PersistScopedGroundedAnswerInput,
+  input: PersistScopedGroundedAnswerInput,
 ): Promise<GroundedAnswer> {
-  const { chat, input, deps, env, selected, result, startedAt, context, numericEvidence } =
-    persistedInput;
+  const { result, numericEvidence, selected, context, deps, startedAt } = input;
   const elapsedMs = Date.now() - startedAt;
+  const citationUncertainty = await settleScopedCitationSupport(
+    result,
+    numericEvidence,
+    selected,
+    context,
+    deps,
+  );
+  if (context.signal.aborted) throw new CancelledError("grounded request cancelled");
+  context.assertEvidenceCurrent();
+  return publishScopedGroundedAnswer(input, citationUncertainty, elapsedMs);
+}
+
+function publishScopedGroundedAnswer(
+  persistedInput: PersistScopedGroundedAnswerInput,
+  citationUncertainty: readonly GroundedUncertainty[],
+  elapsedMs: number,
+): GroundedAnswer {
+  const { chat, input, deps, env, selected, result, context } = persistedInput;
   const auditSink = createSqliteAuditSink(env.store);
   const occurredAt = Date.now();
   emitRetrievalAudit(auditSink, selected, result, occurredAt);
@@ -3183,16 +3180,12 @@ async function persistScopedGroundedAnswer(
     deps,
     correlationId: context.correlationId,
   });
-  const entailed = await settleScopedCitationSupport(
-    answer,
-    result,
-    numericEvidence,
-    selected,
-    context,
-    deps,
-  );
+  const cited =
+    citationUncertainty.length === 0
+      ? answer
+      : { ...answer, uncertainty: [...answer.uncertainty, ...citationUncertainty] };
   const finalAnswer = withToolResultsAsSource(
-    withScopedPromptContext(entailed, persistedInput.promptContext),
+    withScopedPromptContext(cited, persistedInput.promptContext),
     deps.chatToolTurn,
   );
   attachGroundedAnswerWithPreviewCitations(
@@ -3242,6 +3235,11 @@ interface ScopedGroundedAnswerContext {
   readonly correlationId: string | undefined;
 }
 
+interface ScopedEvidenceAnswerContext extends ScopedGroundedAnswerContext {
+  readonly modelId: string;
+  readonly assertEvidenceCurrent: () => void;
+}
+
 function scopedCitationFaithfulness(
   store: KnowledgeStore,
   limits: ReturnType<typeof currentGroundingLimits>,
@@ -3269,24 +3267,29 @@ function generatorContext(
   return { deps, correlationId, chatId: chat.id, userMessageId: input.userMessage?.id };
 }
 
-function scopedRetrievalDependencies(
+function scopedQuestionSources(
   deps: UiHandlerDeps,
   env: Pick<ReturnType<typeof openStoreForDeps>, "store" | "vectorIndex">,
-  embeddingAdapter: OpenAIEmbeddingAdapter,
-  transform: {
-    readonly model: ModelPort;
-    readonly modelId: string;
-    readonly correlationId: string | undefined;
-  },
-): RetrievalDependencies {
-  const { model, modelId, correlationId } = transform;
-  return {
+  selected: SelectedLocalKnowledgeScope,
+  limits: ReturnType<typeof currentGroundingLimits>,
+  ports: ScopedGroundedPorts & Pick<ScopedEvidenceAnswerContext, "modelId" | "correlationId">,
+): Pick<
+  Parameters<typeof runGroundedAnswer>[0],
+  "retrieval" | "referenceReranker" | "citationFaithfulness"
+> {
+  const { model, modelId, correlationId, epoch, embeddingAdapter } = ports;
+  const retrieval: RetrievalDependencies = {
     store: env.store,
     embeddingAdapter,
     ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
     queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
     vectorIndex: env.vectorIndex,
-    ...centralEmbeddingModelOption(deps, env.store),
+    ...epoch.searchOptions,
+  };
+  return {
+    retrieval,
+    referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits, ports),
+    citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
   };
 }
 
@@ -3311,6 +3314,35 @@ function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
     : {};
 }
 
+interface ScopedGroundedPorts {
+  readonly embeddingAdapter: OpenAIEmbeddingAdapter;
+  readonly model: ModelPort;
+  readonly epoch: KnowledgeEmbeddingEpoch;
+  readonly assertCurrent: () => void;
+}
+
+function scopedGroundedPorts(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  modelId: string,
+  readinessAdmission: ConversationReadinessAdmission,
+): ScopedGroundedPorts | RouteResult {
+  const embeddingAdapter = createEmbeddingAdapter(deps);
+  if ("status" in embeddingAdapter) return embeddingAdapter;
+  const resolved = resolveModel(deps, modelId, readinessAdmission);
+  if ("status" in resolved) return resolved;
+  const binding = bindKnowledgeEvidenceEpoch(
+    deps,
+    store,
+    captureScopedKnowledgeEmbeddingEpoch(deps, store),
+  );
+  return {
+    embeddingAdapter,
+    ...binding,
+    model: withKnowledgeEvidenceEpoch(resolved, binding.assertCurrent),
+  };
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3319,26 +3351,19 @@ async function runScopedGroundedAnswer(
   selected: SelectedLocalKnowledgeScope,
   context: ScopedGroundedAnswerContext,
 ): Promise<GroundedAnswer | RouteResult> {
-  const { signal, readinessAdmission, correlationId } = context;
-  const embeddingAdapter = createEmbeddingAdapter(deps);
-  if ("status" in embeddingAdapter) return embeddingAdapter;
+  const { signal, correlationId } = context;
   const modelId = input.modelId ?? chat.selectedModel;
-  const model = resolveModel(deps, modelId, readinessAdmission);
-  if ("status" in model) return model;
+  const ports = scopedGroundedPorts(deps, env.store, modelId, context.readinessAdmission);
+  if ("status" in ports) return ports;
+  const { model, assertCurrent } = ports;
   const limits = currentGroundingLimits(deps);
   const generation = generatorContext(chat, input, deps, correlationId);
   const generator = createScopedAnswerGenerator(model, modelId, env, limits, generation);
   const startedAt = Date.now();
   const result = await runGroundedAnswer(
     {
-      retrieval: scopedRetrievalDependencies(deps, env, embeddingAdapter, {
-        model,
-        modelId,
-        correlationId,
-      }),
+      ...scopedQuestionSources(deps, env, selected, limits, { ...ports, modelId, correlationId }),
       answerGenerator: generator,
-      referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits),
-      citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
       ...promptOnlyFollowUpSearch(deps),
       signal,
     },
@@ -3347,6 +3372,7 @@ async function runScopedGroundedAnswer(
   if (signal.aborted) {
     throw new CancelledError("grounded request cancelled");
   }
+  assertCurrent();
   return await persistScopedGroundedAnswer({
     chat,
     input,
@@ -3355,7 +3381,7 @@ async function runScopedGroundedAnswer(
     selected,
     result,
     startedAt,
-    context: { ...context, modelId },
+    context: { ...context, modelId, assertEvidenceCurrent: assertCurrent },
     numericEvidence: generator.numericEntailmentEvidence(),
     promptContext: generator.promptContext(),
   });
@@ -3409,6 +3435,9 @@ export function mapGroundedAskError(
       status: 499,
       body: errorBody(error.code, "Grounded request was cancelled.", correlationId),
     };
+  }
+  if (error instanceof KnowledgeEmbeddingEpochChanged) {
+    return knowledgeEmbeddingEpochChangedResult(error, deps, correlationId);
   }
   emitGatewayErrorDiagnostic(
     deps,

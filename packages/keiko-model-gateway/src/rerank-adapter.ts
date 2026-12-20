@@ -30,6 +30,8 @@ export interface LiteLLMRerankRequest extends RerankRequest {
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly egress?: OutboundHttpEgressConfig | undefined;
+  /** Local admission checked immediately before every physical rerank send, including batches. */
+  readonly assertEvidenceCurrent?: (() => void) | undefined;
   // Activity-log port (ADR-0019) for the transport's failure and TLS-trust lines. Required, as on
   // the transport itself, so no caller can lose them unnoticed.
   readonly log: GatewayFetchOptions["log"];
@@ -167,6 +169,20 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
+function rerankWireBody(
+  built: BuiltRequest,
+  assertEvidenceCurrent: (() => void) | undefined,
+): Pick<GatewayFetchOptions, "headers" | "body" | "prepareHeaders" | "prepareAttemptBody"> {
+  if (assertEvidenceCurrent === undefined) return { headers: built.headers, body: built.body };
+  return {
+    prepareHeaders: (): Headers => new Headers(built.headers),
+    prepareAttemptBody: (): string => {
+      assertEvidenceCurrent();
+      return built.body;
+    },
+  };
+}
+
 async function dispatch(
   built: BuiltRequest,
   request: LiteLLMRerankRequest,
@@ -175,8 +191,7 @@ async function dispatch(
   try {
     return await gatewayFetch(built.url, {
       method: "POST",
-      headers: built.headers,
-      body: built.body,
+      ...rerankWireBody(built, request.assertEvidenceCurrent),
       signal: built.signal,
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),

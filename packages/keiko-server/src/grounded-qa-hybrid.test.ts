@@ -30,6 +30,7 @@ import type {
   LocalKnowledgeGroundedAnswer,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
+  CapsuleSetId,
   ChunkId,
   DocumentId,
   EmbeddingModelIdentity,
@@ -47,6 +48,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 
 import {
+  createCapsuleSet,
   cutOverEmbeddingMigration,
   openKnowledgeStore,
   persistHtmlManualSourceMetadata,
@@ -56,6 +58,7 @@ import {
   updateCapsuleState,
   type KnowledgeStore,
   type RetrievalResult,
+  type SearchOutcome,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
   scriptedAdapter,
@@ -80,6 +83,7 @@ import { ClarificationNeededError } from "./grounded-orchestrator.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
   parseGatewayConfig,
+  requestLiteLLMRerank,
   type GatewayCallRequest,
   type OpenAIEmbeddingOutcome,
   type ModelCapability,
@@ -102,6 +106,11 @@ import { normalizeGroundedAnswerPayload } from "./grounded-answer.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
+import { createKnowledgeRequirementsProvider } from "./requirementsTool.js";
+import {
+  createKnowledgeRetrievalTurn,
+  knowledgeCitationReadout,
+} from "./knowledge-retrieval-turn.js";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { loadChatContinuityCheckpoint } from "./chat-compaction-resurfacing.js";
 import { attachContextBudgetDiagnostics } from "./grounded-context-diagnostics.js";
@@ -129,6 +138,10 @@ const dataOnlyDifferential = vi.hoisted(() => ({
   serial: 0,
   packs: [] as unknown[],
 }));
+const toolGroupGate = vi.hoisted(() => ({
+  afterRead: undefined as
+    ((result: SearchOutcome, modelId: string | undefined) => Promise<void>) | undefined,
+}));
 const connectorReadGate = vi.hoisted(() => ({
   afterRead: undefined as
     ((result: RetrievalResult, modelId: string | undefined) => Promise<void>) | undefined,
@@ -149,6 +162,13 @@ vi.mock("@oscharko-dev/keiko-local-knowledge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@oscharko-dev/keiko-local-knowledge")>();
   return {
     ...actual,
+    searchVectorsForScope: async (
+      ...args: Parameters<typeof actual.searchVectorsForScope>
+    ): ReturnType<typeof actual.searchVectorsForScope> => {
+      const result = await actual.searchVectorsForScope(...args);
+      await toolGroupGate.afterRead?.(result, args[4].centralEmbeddingModel?.modelId);
+      return result;
+    },
     runLocalKnowledgeRetrieval: async (
       ...args: Parameters<typeof actual.runLocalKnowledgeRetrieval>
     ): ReturnType<typeof actual.runLocalKnowledgeRetrieval> => {
@@ -234,6 +254,7 @@ beforeEach(() => {
 afterEach(() => {
   dataOnlyDifferential.enabled = false;
   connectorReadGate.afterRead = undefined;
+  toolGroupGate.afterRead = undefined;
   vi.useRealTimers();
   resetServerLogger();
   store.close();
@@ -4243,6 +4264,267 @@ describe("hybrid central embedding cutover (#4821)", () => {
           pod.reasonCodes.includes("reindex-required"),
         ),
       ).toHaveLength(4);
+    } finally {
+      knowledgeStore.close();
+    }
+  });
+
+  it.each(["between scope groups", "before publication"] as const)(
+    "refuses a Knowledge tool result after a cutover %s",
+    async (when) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      const resume = deferred<undefined>();
+      try {
+        const pods = await seedCutoverPods(knowledgeStore, 2);
+        const [old, next] = pods;
+        if (old === undefined || next === undefined)
+          throw new TypeError("Expected two fixture Pods");
+        const set = createCapsuleSet(knowledgeStore, {
+          id: "tool-filtered-pod-set" as CapsuleSetId,
+          displayName: "Filtered Pod",
+          tags: [],
+          capsuleIds: [next],
+        });
+        const chatId = makeHybridChat(
+          [],
+          [
+            { kind: "capsule", capsuleId: old, connectedAtMs: NOW },
+            { kind: "capsule-set", capsuleSetId: set.id, connectedAtMs: NOW },
+          ],
+        );
+        await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+        const firstGroup = deferred<boolean>();
+        const seenModels: (string | undefined)[] = [];
+        toolGroupGate.afterRead = async (result, modelId): Promise<void> => {
+          seenModels.push(modelId);
+          if (seenModels.length !== 1) return;
+          expect(result.references.map((reference) => reference.capsuleId)).toEqual([old]);
+          firstGroup.resolve(true);
+          if (when === "between scope groups") await resume.promise;
+        };
+        const turn = createKnowledgeRetrievalTurn();
+        const readout = knowledgeCitationReadout(turn);
+        readout.open(1);
+        const tool = createKnowledgeRequirementsProvider(cutoverDeps())
+          .tools()
+          .find(({ name }) => name === "knowledge.documents");
+        if (tool === undefined) throw new TypeError("Expected the Knowledge tool");
+        let published = false;
+        const cutover = (): void => {
+          expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+          published = true;
+        };
+        const pending = tool.execute(
+          { view: "retrieve", query: CUTOVER_QUESTION },
+          {
+            chatId,
+            userMessageId: "cutover-group-turn",
+            invocationId: "cutover-group-call",
+            correlationId: "hybrid-tool-group-cutover",
+            signal: new AbortController().signal,
+            beforeEffect: (): boolean => {
+              if (when === "before publication" && seenModels.length === 2 && !published) cutover();
+              return true;
+            },
+            knowledgeRetrievalTurn: turn,
+          },
+        );
+        if (when === "between scope groups") {
+          try {
+            expect(await Promise.race([firstGroup.promise, pending.then(() => false)])).toBe(true);
+            cutover();
+          } finally {
+            resume.resolve(undefined);
+          }
+        }
+        const result = await pending;
+        expect(published).toBe(true);
+        expect(seenModels).toEqual(
+          when === "before publication"
+            ? [CUTOVER_OLD.modelId, CUTOVER_OLD.modelId]
+            : [CUTOVER_OLD.modelId],
+        );
+        expect(result).toMatchObject({ isError: true, data: { outcome: "failed" } });
+        expect(result.data).not.toHaveProperty("items");
+        expect(readout.passages().every((passage) => passage === undefined)).toBe(true);
+        expect(turn.searches).toBe(0);
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
+
+  it("does not send the next physical TEI batch after the first batch spans a cutover", async () => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 2);
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const chatting = makeHybridChat(
+        [],
+        pods.map((capsuleId) => ({
+          kind: "capsule",
+          capsuleId,
+          connectedAtMs: NOW,
+        })),
+      );
+      const chat = store.findChatById(chatting);
+      if (chat === undefined) throw new TypeError("Expected synthetic Chat");
+      const firstBatch = deferred<boolean>();
+      const dispatches: number[] = [];
+      const rerankRequest: NonNullable<UiHandlerDeps["rerankRequest"]> = (request) =>
+        requestLiteLLMRerank({
+          ...request,
+          api: "tei",
+          fetchImpl: async (_url, init): Promise<Response> => {
+            if (typeof init?.body !== "string") throw new TypeError("Expected TEI request body");
+            const body = JSON.parse(init.body) as { readonly texts: readonly string[] };
+            expect(
+              body.texts.some((text) => text.includes("The handover policy is documented")),
+            ).toBe(true);
+            dispatches.push(body.texts.length);
+            if (dispatches.length === 1) {
+              firstBatch.resolve(true);
+              await resume.promise;
+            }
+            return Response.json(
+              body.texts.map((_text, index) => ({ index, score: 1 - index / 32 })),
+            );
+          },
+        });
+      const pending = runHybridGroundedAsk({
+        chat,
+        content: CUTOVER_QUESTION,
+        modelId: CHAT_MODEL,
+        contextProfile: undefined,
+        deps: cutoverDeps(rerankRequest),
+        signal: new AbortController().signal,
+        answer: throwingHybridAnswerer(),
+        connectorRetrieve: (_store, scope): Promise<RetrievalResult> => {
+          if (scope.kind !== "capsule") throw new TypeError("Expected capsule scope");
+          const offset = scope.capsuleId === pods[0] ? 0 : 20;
+          return Promise.resolve({
+            noEvidence: false,
+            references: Array.from({ length: 20 }, (_, index) => {
+              const reference = connectorReference(
+                scope.capsuleId,
+                offset + index + 1,
+                `Passage ${String(offset + index)}`,
+              );
+              return {
+                ...reference,
+                citation: {
+                  ...reference.citation,
+                  documentId: (offset === 0 ? "doc-handover-0" : "doc-handover-1") as DocumentId,
+                  characterStart: 0,
+                  characterEnd: 40,
+                },
+              };
+            }),
+          });
+        },
+      });
+      try {
+        expect(await Promise.race([firstBatch.promise, pending.then(() => false)])).toBe(true);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({ status: 409 });
+      expect(dispatches).toEqual([32]);
+    } finally {
+      knowledgeStore.close();
+    }
+  });
+
+  it("does not send another citation judgment after a cutover during the first judgment", async () => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      const pods = await seedCutoverPods(knowledgeStore, 2);
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const folder = tempRoot("citation-epoch-folder");
+      const path = "src/handover-policy.ts";
+      const chatting = makeHybridChat(
+        [{ kind: "directory", root: folder, relativePaths: [path], connectedAtMs: NOW }],
+        pods.map((capsuleId) => ({
+          kind: "capsule",
+          capsuleId,
+          connectedAtMs: NOW,
+        })),
+      );
+      const chat = store.findChatById(chatting);
+      if (chat === undefined) throw new TypeError("Expected synthetic Chat");
+      const deps = cutoverDeps();
+      const config = deps.config;
+      if (config === undefined) throw new TypeError("Expected configured embeddings");
+      const judge = entailmentGatewayConfig();
+      const entered = deferred<boolean>();
+      const judgments: GatewayCallRequest[] = [];
+      const pending = runHybridGroundedAsk({
+        chat,
+        content: CUTOVER_QUESTION,
+        modelId: ENTAILMENT_MODEL,
+        contextProfile: undefined,
+        deps: {
+          ...deps,
+          config: {
+            ...config,
+            providers: [...config.providers, ...judge.providers],
+            capabilities: [...(config.capabilities ?? []), ...(judge.capabilities ?? [])],
+          },
+          modelPortFactory: () => ({
+            call: async (request): Promise<NormalizedResponse> => {
+              judgments.push(request);
+              if (judgments.length === 1) {
+                entered.resolve(true);
+                await resume.promise;
+              }
+              return {
+                modelId: ENTAILMENT_MODEL,
+                content: '{"verdict":"supported"}',
+                toolCalls: [],
+                finishReason: "stop",
+                structuredOutput: null,
+                usage: {
+                  requestId: "cutover-judgment",
+                  promptTokens: 1,
+                  completionTokens: 1,
+                  latencyMs: 1,
+                  costClass: "low",
+                },
+              };
+            },
+          }),
+        },
+        signal: new AbortController().signal,
+        folderRetriever: folderRetrieverFor(
+          new Map([[path, folderPack(path, 0.9, "cutover-file", folder)]]),
+        ),
+        answer: (_system, user) => {
+          const marker = /^\[(\d+)\] ### Connector source:/mu.exec(user)?.[1];
+          if (marker === undefined) throw new TypeError("Expected numbered Pod evidence");
+          return Promise.resolve(
+            `The folder records the policy [${path}:1]. The Pod documents it [${marker}].`,
+          );
+        },
+      });
+      try {
+        expect(await Promise.race([entered.promise, pending.then(() => false)])).toBe(true);
+        expect(judgments[0]?.messages.at(-1)?.content).toContain("<ge-excerpt>");
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({ status: 409 });
+      expect(judgments).toHaveLength(1);
+      expect(store.listMessages(chatting)).toHaveLength(0);
     } finally {
       knowledgeStore.close();
     }

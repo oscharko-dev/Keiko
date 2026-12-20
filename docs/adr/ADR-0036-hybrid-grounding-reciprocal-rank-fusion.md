@@ -285,11 +285,14 @@ per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one centr
 model (#4821)").
 
 Each cutover advances an epoch in the same store transaction as the active model and indexes.
-A hybrid question pins one epoch and active identity across its connector queries. If a cutover
-interrupts acquisition, it can repeat the connector reads under the new epoch while keeping
-independent folder results. A change after acquisition invalidates the selected evidence before a
-provider send or answer publication, including a return to the same model through two cutovers.
-The answer does not replay a model or tool turn after an epoch change.
+A grounded Chat pins the epoch and active identity across its initial Pod retrieval and
+`knowledge.documents` follow-ups. The retrieve tool checks the same epoch for every scope group
+and again before it publishes passages. If a cutover interrupts hybrid acquisition, Keiko can
+repeat the connector reads under the new epoch while keeping independent folder results. After
+acquisition, each answer, citation judgment and reranker batch checks the epoch at physical
+dispatch, including retries. A change invalidates pending evidence and prevents answer publication,
+even if a second cutover has returned to the original model. Any new question starts with the
+current indexes.
 
 The central model is the store's **active** model, recorded when the store is first asked (its
 pods' most common model, or the configured one while it holds no pods). A changed configuration
