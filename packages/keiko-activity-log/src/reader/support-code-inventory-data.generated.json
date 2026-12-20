@@ -3187,6 +3187,7 @@
     "keiko-ui/app/components/desktop/hooks/chat-draft-controller",
     "keiko-ui/app/components/desktop/hooks/chat-draft-runtime",
     "keiko-ui/app/components/desktop/hooks/chat-draft-state",
+    "keiko-ui/app/components/desktop/hooks/chat-turn-recovery",
     "keiko-ui/app/components/desktop/hooks/chatCreationModelChoice",
     "keiko-ui/app/components/desktop/hooks/codingWorkbenchSlots",
     "keiko-ui/app/components/desktop/hooks/dictation-audio",
