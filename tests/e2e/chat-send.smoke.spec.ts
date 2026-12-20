@@ -1,3 +1,4 @@
+import { PERSISTENT_STREAM_CONNECTION_CEILING } from "../../packages/keiko-ui/src/lib/browser-stream-capacity.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -272,6 +273,76 @@ test("sends a chat message and streams a persisted assistant reply @smoke", asyn
   await page.goto("/");
   const reopened = page.getByRole("region", { name: "Chat — E2E chat send" });
   await expect(reopened.getByText(new RegExp(REPLY_MARKER))).toBeVisible({ timeout: 30_000 });
+});
+
+// Hold all real origin slots from another tab, so the Chat never reaches the provider until
+// the tab closes. No sleep or provider delay decides which side of admission Stop reaches.
+async function occupyStreamSlots(page: Page): Promise<Page> {
+  const holder = await page.context().newPage();
+  await holder.goto("/api/health");
+  await holder.evaluate(async (slots) => {
+    const hold = (name: string): Promise<void> =>
+      new Promise<void>((ready, reject) => {
+        void navigator.locks
+          .request(name, () => {
+            ready();
+            return new Promise<void>(() => undefined);
+          })
+          .catch(reject);
+      });
+    await Promise.all(
+      Array.from({ length: slots }, (_, index) => hold("keiko:persistent-stream:" + String(index))),
+    );
+  }, PERSISTENT_STREAM_CONNECTION_CEILING);
+  await page.bringToFront();
+  return holder;
+}
+
+test("Stop returns a queued Chat question to the saved draft and leaves no transcript row @smoke", async ({
+  page,
+  request,
+}) => {
+  const holder = await occupyStreamSlots(page);
+  const fixture = await openFixtureComposer(page, request);
+  const composer = page.getByRole("textbox", { name: "Chat message" });
+  const send = page.getByRole("button", { name: "Send message" });
+  const first = "First question waiting for a connection";
+  const draftUrl = "/api/chats/" + fixture.chat.id + "/draft";
+  let sent = 0;
+  page.on("request", (outgoing) => {
+    if (outgoing.url().endsWith("/api/desktop/chat/stream")) sent += 1;
+  });
+  await composer.fill(first);
+  await expect
+    .poll(async () => ((await (await request.get(draftUrl)).json()) as { text: string }).text)
+    .toBe(first);
+  await send.click();
+  await expect(page.getByRole("log").getByText(first, { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(async (slots) => {
+        const { pending } = await navigator.locks.query();
+        return Array.from(
+          { length: slots },
+          (_, i) => "keiko:persistent-stream:" + String(i),
+        ).every((name) => pending?.some((lock) => lock.name === name));
+      }, PERSISTENT_STREAM_CONNECTION_CEILING),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "Cancel response", exact: true }).click();
+  await expect(page.getByRole("log").getByText(first, { exact: true })).toHaveCount(0);
+  await expect(composer).toHaveText(first);
+  await holder.close();
+  expect(sent).toBe(0);
+  await page.reload();
+  await expect(composer).toHaveText(first);
+  const next = "Now send a different question";
+  await composer.fill(next);
+  await send.click();
+  await expectStoredPrompt(request, fixture, next);
+  await expect(page.getByText(new RegExp(REPLY_MARKER))).toBeVisible();
+  await expect(page.getByRole("log").getByText(first, { exact: true })).toHaveCount(0);
+  expect(sent).toBe(1);
 });
 
 test("preserves typed SQL, globs, arithmetic and inline code in the persisted prompt @smoke", async ({

@@ -41,6 +41,7 @@ import {
 } from "../windows/chatWindowActivity";
 import {
   ATTACHMENT_CLEANUP_DEFERRED_ERROR,
+  ChatStreamAdmissionCancelled,
   DRAFT_ATTACHMENTS_UNSAVED_ERROR,
   SKILL_SELECTION_UNAVAILABLE_ERROR,
 } from "@/lib/chat-session-error";
@@ -1241,7 +1242,17 @@ interface FailedSendOutcome {
 }
 
 type SendAttemptOutcome =
-  CompletedSendOutcome | FailedSendOutcome | { readonly status: "cancelled" };
+  | CompletedSendOutcome
+  | FailedSendOutcome
+  | { readonly status: "cancelled"; readonly beforeDispatch?: true };
+
+function cancelledBeforeDispatch(correlationId = newClientCorrelationId()): SendAttemptOutcome {
+  reportClientDiagnostic("Chat send stopped before dispatch.", {
+    composerActivity: "send-cancel-before-dispatch",
+    correlationId,
+  });
+  return { status: "cancelled", beforeDispatch: true };
+}
 
 export type SendMessageOutcome =
   | CompletedSendOutcome
@@ -3356,6 +3367,10 @@ interface CanonicalTurnReconciliation {
   readonly failedCanonicalTurn?: boolean | undefined;
 }
 
+function committedAssistantId(result: CanonicalTurnReconciliation): string | undefined {
+  return result.persistence === "persisted" ? result.completedAssistantMessageId : undefined;
+}
+
 interface SendAttemptSettlementRequest {
   readonly terminal: SendAttemptOutcome;
   readonly chat: Chat;
@@ -3364,6 +3379,18 @@ interface SendAttemptSettlementRequest {
   readonly clientTurnId: string;
   readonly signal: AbortSignal;
   readonly preserveUserOnMissing: boolean;
+  readonly draftRevision: number | undefined;
+}
+
+// Only a fresh typed send proves that no earlier attempt could own the same turn.
+// Retries with a caller-provided identity still require canonical reconciliation.
+function stoppedUnsentDraft(request: SendAttemptSettlementRequest): boolean {
+  return (
+    request.draftRevision !== undefined &&
+    !request.preserveUserOnMissing &&
+    request.terminal.status === "cancelled" &&
+    request.terminal.beforeDispatch === true
+  );
 }
 
 interface SettledSendAttempt {
@@ -5054,7 +5081,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           .then((tools) => {
             if (isSupersededOrAborted(chat.id, signal)) {
               removeTempMessage(tempAssistantId);
-              resolve({ status: "cancelled" });
+              resolve(cancelledBeforeDispatch(context.correlationId));
               return;
             }
             const handlers = buildStreamHandlers(
@@ -5074,6 +5101,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               // Only an explicit unsupported-stream capability permits buffered replay.
               // Preserve other server refusals for canonical classification below.
               reject(error_);
+            } else if (error_ instanceof ChatStreamAdmissionCancelled) {
+              resolve(cancelledBeforeDispatch(context.correlationId));
             } else if (error_ instanceof DOMException && error_.name === "AbortError") {
               resolve({ status: "cancelled" });
             } else if (isSupersededOrAborted(chat.id, signal)) {
@@ -5336,6 +5365,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const documentBundle = grounded
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
         : await buildDocumentContext(staged, signal);
+      if (signal.aborted) {
+        return {
+          terminal: cancelledBeforeDispatch(request.correlationId),
+          disclosures: [],
+          consumedAttachmentIds: [],
+        };
+      }
       const attachments: readonly ConversationAttachmentDescriptorWire[] = grounded
         ? []
         : buildAttachmentDescriptors(staged);
@@ -5530,6 +5566,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const settleSendAttempt = useCallback(
     async (request: SendAttemptSettlementRequest): Promise<SettledSendAttempt> => {
+      if (stoppedUnsentDraft(request)) {
+        // Release only this projection and its hidden composer revision. Neither a newer
+        // edit nor a replacement send belongs to this cancellation.
+        removeTempMessage(request.optimistic.id);
+        setSubmittedDraft((current) =>
+          current?.chatId === request.chat.id && current.revision === request.draftRevision
+            ? undefined
+            : current,
+        );
+        return { settled: request.terminal, persistence: "missing" };
+      }
       let settled: SendAttemptOutcome = request.signal.aborted
         ? { status: "cancelled" }
         : request.terminal;
@@ -5545,10 +5592,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         request.signal,
       );
       const persistence = exactTurnInProgress ? "persisted" : reconciliation.persistence;
-      if (
-        reconciliation.persistence !== "persisted" ||
-        reconciliation.completedAssistantMessageId === undefined
-      ) {
+      const assistantMessageId = committedAssistantId(reconciliation);
+      if (assistantMessageId === undefined) {
         return {
           settled,
           persistence,
@@ -5556,10 +5601,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           failedCanonicalTurn: reconciliation.failedCanonicalTurn,
         };
       }
-      settled = {
-        status: "completed",
-        assistantMessageId: reconciliation.completedAssistantMessageId,
-      };
+      settled = { status: "completed", assistantMessageId };
       if (
         mountedRef.current &&
         activeChatIdRef.current === request.chat.id &&
@@ -5569,7 +5611,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return { settled, persistence };
     },
-    [reconcileCanonicalUserPersistence],
+    [reconcileCanonicalUserPersistence, removeTempMessage],
   );
 
   // Issue #152 — unified cancel that aborts any in-flight send (grounded OR
@@ -6013,6 +6055,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           clientTurnId,
           signal: controller.signal,
           preserveUserOnMissing: options?.clientTurnId !== undefined,
+          draftRevision: clearedDraftRevision,
         });
         const recovery: TypedDraftRecovery = {
           consumedAttachmentIds,

@@ -4,6 +4,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { ChatDraft, ChatDraftUpdate } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { MAX_DESKTOP_CHAT_INPUT_CHARS } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CanonicalToolId } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import {
+  admitDirectBrowserStream,
+  PERSISTENT_STREAM_CONNECTION_CEILING,
+  resetBrowserStreamCapacityForTests,
+} from "@/lib/browser-stream-capacity";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { MemoryDetail } from "@/app/memoriaviva/components/MemoryDetail";
 import { forgetMemory } from "@/lib/memory-session-api";
@@ -37,6 +42,7 @@ import {
   fetchModels,
   fetchProjects,
   patchChatMessage,
+  readAttachmentText,
   regenerateDesktopChat,
   resetModelRequestCache,
   sendDesktopChat,
@@ -150,6 +156,7 @@ vi.mock("@/lib/api", async (original) => {
     fetchModels: vi.fn(),
     fetchProjects: vi.fn(),
     patchChatMessage: vi.fn(),
+    readAttachmentText: vi.fn(),
     regenerateDesktopChat: vi.fn(),
     resetModelRequestCache: vi.fn(),
     sendDesktopChat: vi.fn(),
@@ -5438,6 +5445,72 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(result.current.pendingAttachments).toHaveLength(0);
   });
 
+  it("keeps the saved draft through a held PDF read and a pre-dispatch Stop", async () => {
+    const saved = { text: "Which label?", revision: 3 };
+    vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+    const { result } = await setupUngroundedAttachmentSession();
+    await waitFor(() => expect(result.current.draft).toBe(saved.text));
+    const reading = deferred<Awaited<ReturnType<typeof readAttachmentText>>>();
+    vi.mocked(readAttachmentText).mockReturnValueOnce(reading.promise);
+    await act(async () => {
+      expect(
+        await result.current.addPendingAttachment(
+          new File(["pdf"], "labels.pdf", { type: "application/pdf" }),
+        ),
+      ).toEqual({ ok: true });
+    });
+    let sent!: Promise<void>;
+    act(() => {
+      sent = result.current.sendMessage({ text: saved.text, clearDraftOnAdmission: true });
+    });
+    await waitFor(() => expect(readAttachmentText).toHaveBeenCalledOnce());
+    expect(result.current.draft).toBe("");
+    await act(async () => {
+      await result.current.draftPersistence?.prepareClose();
+    });
+    expect(writeChatDraft).not.toHaveBeenCalled();
+    expect(sendDesktopChat).not.toHaveBeenCalled();
+    await act(async () => {
+      result.current.cancelSend();
+      reading.resolve({ outcome: "extracted", text: "blue", format: "pdf" });
+      await sent;
+    });
+    expect(sendDesktopChat).not.toHaveBeenCalled();
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.draft).toBe(saved.text);
+    expect(result.current.pendingAttachments).toHaveLength(1);
+    expect(writeChatDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps all staged files and text when a combined attachment list is refused", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    const files = Array.from(
+      { length: 16 },
+      (_, index) => new File(["ok"], "entry-" + String(index) + ".txt", { type: "text/plain" }),
+    );
+    files.push(new File(["image"], "last.png", { type: "image/png" }));
+    await act(async () => {
+      for (const file of files)
+        expect(await result.current.addPendingAttachment(file)).toEqual({ ok: true });
+    });
+    const staged = result.current.pendingAttachments;
+    expect(staged).toHaveLength(files.length);
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(
+      new ApiError("BAD_REQUEST", "Too many attachments.", 400),
+    );
+    act(() => result.current.setDraft("Check this image"));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    expect(vi.mocked(sendDesktopChat).mock.calls[0]?.[0].attachments?.map((row) => row.id)).toEqual(
+      staged.map((row) => row.id),
+    );
+    expect(result.current.sendStatus).toBe("failed");
+    expect(result.current.pendingAttachments).toEqual(staged);
+    expect(result.current.draft).toBe("Check this image");
+    expect(result.current.messages).toEqual([]);
+  });
+
   it("sends image and document attachment descriptors on the ungrounded path", async () => {
     const { result } = await setupUngroundedAttachmentSession();
     const memorySettings = renderHook(() => useConversationMemorySettings());
@@ -6315,6 +6388,66 @@ describe("Chat transcript recovery across browser tabs", () => {
     expect(result.current.draft).toBe("");
     expect(result.current.messages).toEqual([...latest, ...retry]);
   });
+
+  it.each([false, true])(
+    "returns a stopped queued stream to its draft without a phantom question (edited %s)",
+    async (edited) => {
+      const saved = { text: "Keep my first question", revision: 5 };
+      vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+      const { result } = await mountChat(true);
+      await waitFor(() => expect(result.current.draft).toBe(saved.text));
+      const api = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+      vi.mocked(sendDesktopChatStream).mockImplementationOnce(api.sendDesktopChatStream);
+      const locks = createOriginLocksFixture();
+      const fetch = vi.fn();
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      vi.stubGlobal("navigator", { locks });
+      vi.stubGlobal("fetch", fetch);
+      const held = Array.from({ length: PERSISTENT_STREAM_CONNECTION_CEILING }, () =>
+        admitDirectBrowserStream(() => undefined),
+      );
+      try {
+        let sending!: Promise<SendMessageOutcome>;
+        act(() => {
+          sending = result.current.sendMessage({
+            text: saved.text,
+            clearDraftOnAdmission: true,
+            reportOutcome: true,
+            correlationId: "before-dispatch",
+          });
+        });
+        await waitFor(async () => expect((await locks.query()).pending?.length).toBeGreaterThan(0));
+        expect(result.current.draft).toBe("");
+        if (edited) act(() => result.current.setDraft("Newer draft"));
+        await act(async () => {
+          result.current.cancelSend();
+          expect(await sending).toEqual({ status: "cancelled", userPersisted: false });
+        });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(result.current.messages).toEqual([]);
+        expect(result.current.draft).toBe(edited ? "Newer draft" : saved.text);
+        expect(diagnostic).toHaveBeenCalledWith("Chat send stopped before dispatch.", {
+          composerActivity: "send-cancel-before-dispatch",
+          correlationId: "before-dispatch",
+        });
+        expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(saved.text);
+      } finally {
+        for (const admission of held) admission.release();
+        resetBrowserStreamCapacityForTests();
+        vi.unstubAllGlobals();
+        resetClientDiagnosticWriter();
+      }
+      const next = await pair("next", "Another question", "An answer");
+      complete(true, next);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: next });
+      act(() => result.current.setDraft("Another question"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "next" });
+      });
+      expect(result.current.messages).toEqual(next);
+    },
+  );
 
   it("clears the original saved revision when Stop races a committed answer", async () => {
     const saved = { text: "Committed", revision: 5 };

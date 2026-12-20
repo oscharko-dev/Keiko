@@ -23,6 +23,7 @@ import {
   type StreamHandlers,
 } from "./api";
 import { buildBffHeaders, CORRELATION_HEADER } from "./bff-correlation";
+import { ChatStreamAdmissionCancelled } from "./chat-session-error";
 import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
 function parseSseEventName(value: string): DesktopChatStreamEventType | undefined {
   return DESKTOP_CHAT_STREAM_EVENT_TYPES.includes(value as DesktopChatStreamEventType)
@@ -323,10 +324,10 @@ export async function streamDesktopChat(
       handlers.onConnectionWaiting?.(waiting);
     },
   });
-  if (release === null) throw new DOMException("The chat turn was cancelled.", "AbortError");
+  if (release === null) throw new ChatStreamAdmissionCancelled();
   try {
     // Checked inside the try: a turn cancelled right after it got its slot gives the slot back.
-    signal.throwIfAborted();
+    if (signal.aborted) throw new ChatStreamAdmissionCancelled();
     await streamDesktopChatTurn(input, signal, handlers, correlationId, isStreamEvent);
   } finally {
     release();
