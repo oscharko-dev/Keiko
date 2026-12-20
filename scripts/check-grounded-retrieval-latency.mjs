@@ -164,15 +164,17 @@ export function assertMeasurableBudget(budget) {
   return budget;
 }
 
+async function* latencySamples(iterations, options) {
+  // The iterator settles each sample before requesting the next one.
+  for (let index = 0; index < iterations; index += 1) {
+    yield runGroundedRetrievalLatencyEval(options);
+  }
+}
+
 async function collectSamples(budget, options = {}) {
-  for (let i = 0; i < budget.warmupIterations; i += 1) {
-    await runGroundedRetrievalLatencyEval(options);
-  }
-  const samples = [];
-  for (let i = 0; i < budget.iterations; i += 1) {
-    samples.push(await runGroundedRetrievalLatencyEval(options));
-  }
-  return samples;
+  const { warmupIterations, iterations } = budget;
+  const samples = await Array.fromAsync(latencySamples(warmupIterations + iterations, options));
+  return samples.slice(warmupIterations);
 }
 
 async function runFollowUpLatencyScenario(budget, onLog) {
