@@ -122,6 +122,9 @@ vi.mock("@/lib/run-summary", async (original) => {
 
 beforeAll(async () => {
   await prepareCanonicalVoiceHasher();
+  // Production warms the lazy recovery chunk when a send starts. Warm it once here so a
+  // module transform never lands between a send and its settlement.
+  await import("./chat-turn-recovery");
 });
 
 vi.mock("@/lib/api", async (original) => {

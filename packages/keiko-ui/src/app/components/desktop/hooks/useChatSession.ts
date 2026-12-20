@@ -8,11 +8,7 @@ import {
   watchBufferedRequest,
 } from "@/lib/chat-buffered-model-status-lazy";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
-import {
-  restoredPendingToolTurn,
-  restoredTurnSnapshot,
-  useRestoredToolTurn,
-} from "./useRestoredToolTurn";
+import { restoredPendingToolTurn, useRestoredToolTurn } from "./useRestoredToolTurn";
 import { useChatDraft, useChatDraftUnloadGuard, type ChatDraftPersistence } from "./useChatDraft";
 import type { ChatCreationModelChoice } from "./chatCreationModelChoice";
 import {
@@ -120,6 +116,7 @@ import type { PendingDocument } from "./documentContext";
 import { sleepUnlessAborted } from "./abortable-sleep";
 export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
 import type { PendingAttachmentPreparation } from "./chat-attachment-upload";
+import type { SettledStopTurn } from "./chat-turn-recovery";
 import type {
   CanonicalVoiceDeliveryRuntime,
   CanonicalVoiceQueueDelivery,
@@ -1607,6 +1604,35 @@ function selectCanonicalVoiceDeliveryRuntime(
   return fallback === undefined ? undefined : { owner: fallbackOwner, registration: fallback };
 }
 
+type ChatTurnRecovery = typeof import("./chat-turn-recovery");
+
+// Stop and refused-send recovery load with that work, not with the first-load shell. A chunk that
+// cannot load is reported and the recovery read is skipped, as when the read itself fails.
+let chatTurnRecoveryModule: Promise<ChatTurnRecovery> | undefined;
+
+function importChatTurnRecovery(): Promise<ChatTurnRecovery> {
+  chatTurnRecoveryModule ??= import("./chat-turn-recovery").catch((error: unknown) => {
+    // A failed chunk fetch is retried by the next recovery instead of staying cached.
+    chatTurnRecoveryModule = undefined;
+    throw error;
+  });
+  return chatTurnRecoveryModule;
+}
+
+async function loadChatTurnRecovery(correlationId?: string): Promise<ChatTurnRecovery | undefined> {
+  try {
+    return await importChatTurnRecovery();
+  } catch (error) {
+    reportClientDiagnostic("Chat turn recovery could not be loaded.", {
+      kind: "other",
+      correlationId: correlationId ?? newClientCorrelationId(),
+      errorKind: "unavailable",
+      errorEvidence: clientErrorEvidence(error),
+    });
+    return undefined;
+  }
+}
+
 // The queued Voice delivery loop loads on the first spoken turn; a chunk that cannot load delays
 // the turn (the same visible state as an exhausted delivery window) instead of losing it.
 async function deliverCanonicalVoiceQueueItemLazily(
@@ -1832,6 +1858,20 @@ function chatBelongsToSessionCatalog(previous: SessionState, chat: Chat): boolea
   );
 }
 
+/**
+ * Applies the chat mutations tracked while a creation's history loaded. Shared by the lazy
+ * completion and its chunk-load fallback so neither drops a delete or rename seen meanwhile.
+ */
+function reconcileCreatedHistory(
+  created: Awaited<ReturnType<typeof createDesktopChat>>,
+  catalog: { readonly reconcile: (snapshot: readonly Chat[]) => Chat[] },
+  snapshot: readonly Chat[],
+): Awaited<ReturnType<typeof createDesktopChat>> & { removed: boolean } {
+  const chats = catalog.reconcile(snapshot);
+  const chat = chats.find((row) => row.id === created.chat.id);
+  return { ...created, chat: chat ?? created.chat, chats, removed: chat === undefined };
+}
+
 // A project switch can still be loading when New is clicked. Join that load or start a fresh
 // one for the project actually chosen by the server before installing a truncated creation page.
 async function completeCreatedHistory(
@@ -1843,39 +1883,27 @@ async function completeCreatedHistory(
   const pending = sharedChatListInflight.get(path);
   const load = pending ?? startSharedChatListLoad(path);
   const catalog = trackProjectChatCatalog(path, load);
-  const complete = (snapshot: readonly Chat[]): typeof created & { removed: boolean } => {
-    const chats = catalog.reconcile(snapshot);
-    const chat = chats.find((row) => row.id === created.chat.id);
-    return { ...created, chat: chat ?? created.chat, chats, removed: chat === undefined };
-  };
-  let fresh: readonly Chat[] | undefined;
-  try {
-    const history = await load.promise;
-    if (history.chats.some((chat) => chat.id === created.chat.id)) return complete(history.chats);
-    // Only a load already running at creation can predate the new chat. A fresh walk
-    // may race a deletion in another tab, so let an exact lookup decide membership.
-    if (pending !== undefined) return complete([...history.chats, created.chat]);
-    fresh = history.chats;
-    const lookup = await fetchChats(path, load.correlationId, created.chat.id);
-    const found = lookup.chats.find((row) => row.id === created.chat.id);
-    if (found !== undefined) return complete([...fresh, found]);
-    notifyChatDeleted(created.chat.id);
-    return complete(fresh);
-  } catch (error) {
-    // A disconnected refresh must not turn a committed creation into a failed create request.
-    reportClientDiagnostic("Chat history refresh after creation failed.", {
-      kind: "other",
-      correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
-    if (fresh === undefined) return complete(historyAfterCreation(known, created));
-    // The full read succeeded. An unavailable ID lookup cannot override its absence.
-    const chats = catalog.reconcile(fresh).filter((row) => row.id !== created.chat.id);
-    return { ...created, chats, removed: true };
-  } finally {
-    catalog.close();
+  // The history read settles while its recovery code loads; its failure is handled there.
+  const [recovery] = await Promise.all([
+    loadChatTurnRecovery(load.correlationId),
+    load.promise.catch(() => undefined),
+  ]);
+  if (recovery === undefined) {
+    try {
+      return reconcileCreatedHistory(created, catalog, historyAfterCreation(known, created));
+    } finally {
+      catalog.close();
+    }
   }
+  return recovery.completeCreatedHistory(created, {
+    promise: load.promise,
+    correlationId: load.correlationId,
+    joined: pending !== undefined,
+    catalog,
+    complete: (snapshot) => reconcileCreatedHistory(created, catalog, snapshot),
+    fallback: () => historyAfterCreation(known, created),
+    notifyDeleted: notifyChatDeleted,
+  });
 }
 
 function historyAfterCreation(
@@ -3492,44 +3520,6 @@ function stillLocal(
   );
 }
 
-function excludedTranscriptRows(turn: TranscriptRead["turn"], revision: number): string[] {
-  if (turn.kind === "uncertain" && turn.draftRevision !== revision) return [];
-  return turn.optimisticId === undefined ? [] : [turn.optimisticId];
-}
-
-function transcriptDecision(
-  turn: TranscriptRead["turn"],
-  messages: readonly ChatMessage[],
-): "wait" | "confirmed" | "unanswered" {
-  if (turn.kind === "completed") {
-    return messages.some((row) => row.role === "assistant" && row.id === turn.assistantId)
-      ? "confirmed"
-      : "wait";
-  }
-  const user = messages.find((row) => isExactCanonicalUserMessage(row, turn.reference));
-  if (user?.turnState === "pending") return "wait";
-  return user?.turnState === "completed" ||
-    exactCanonicalAssistant(messages, turn.reference) !== undefined
-    ? "confirmed"
-    : "unanswered";
-}
-
-function transcriptPayload(
-  read: TranscriptRead,
-  current: () => boolean,
-): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
-  if (read.turn.kind === "completed")
-    return fetchChatMessages(read.chatId, read.projectPath, read.controller.signal);
-  return canonicalReconciliationPayload({
-    chatId: read.chatId,
-    projectPath: read.projectPath,
-    current,
-    canonicalTurnRef: read.turn.reference,
-    waitForTerminal: true,
-    signal: read.controller.signal,
-  });
-}
-
 function isScopeChangeRefusal(terminal: SendAttemptOutcome): terminal is FailedSendOutcome {
   return (
     terminal.status === "failed" &&
@@ -3544,43 +3534,6 @@ function isRecoverableFailedSend(input: TypedDraftRecovery): boolean {
     input.terminal.canonicalTurnInProgress !== true &&
     (input.persistence === "missing" || input.failedCanonicalTurn === true)
   );
-}
-
-type DraftRecoveryActivity = "restored" | "skipped-owner" | "skipped-draft" | "skipped-unproven";
-
-function draftRecoveryReporter(terminal: FailedSendOutcome): {
-  readonly correlationId: string;
-  readonly report: (activity: DraftRecoveryActivity) => void;
-} {
-  const scopeRefusal = isScopeChangeRefusal(terminal);
-  const prefix = scopeRefusal ? "scope-refusal" : "send-failure";
-  const correlationId = terminal.correlationId ?? newClientCorrelationId();
-  return {
-    correlationId,
-    report: (activity): void =>
-      reportClientDiagnostic(
-        scopeRefusal ? "Keiko scope-refused composer recovery." : "Keiko failed composer recovery.",
-        { correlationId, composerActivity: `${prefix}-${activity}` },
-      ),
-  };
-}
-
-async function refreshScopeRefusedChat(
-  input: TypedDraftRecovery,
-  correlationId: string,
-): Promise<Chat | undefined> {
-  try {
-    const payload = await fetchChats(input.projectPath, correlationId, input.chatId);
-    return payload.chats.find((chat) => chat.id === input.chatId);
-  } catch (error) {
-    reportClientDiagnostic("Scope-refused chat refresh failed.", {
-      correlationId,
-      kind: "other",
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
-    return undefined;
-  }
 }
 
 /** Card actions carry only their typed choice and leave the composer's files staged. */
@@ -3734,32 +3687,14 @@ function pendingStopTarget(
     return { chatId: saved.chatId, reference: Promise.resolve(saved.canonicalTurnRef) };
   return undefined;
 }
-interface SettledStopTurn {
-  readonly message: ChatMessage;
-  readonly persisted: readonly ChatMessage[];
-}
 /** After a Stop that found no running worker, the saved turn may already be decided elsewhere. */
 async function readSettledStopTurn(
   chat: Chat | undefined,
   chatId: string,
   canonicalTurnRef: string,
 ): Promise<SettledStopTurn | undefined> {
-  if (chat?.id !== chatId) return undefined;
-  try {
-    const snapshot = await restoredTurnSnapshot(chat, canonicalTurnRef, AbortSignal.timeout(5000));
-    const { message, persisted } = snapshot ?? {};
-    return message === undefined || persisted === undefined || message.turnState === "cancelled"
-      ? undefined
-      : { message, persisted };
-  } catch (error) {
-    reportClientDiagnostic("Chat settled turn read after Stop failed.", {
-      kind: "other",
-      correlationId: correlationIdOf(error),
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
-    return undefined;
-  }
+  const recovery = await loadChatTurnRecovery();
+  return recovery?.readSettledStopTurn(chat, chatId, canonicalTurnRef);
 }
 /** Tells the server to stop a leased turn the browser has already detached from. */
 async function noticeServerOfStop(chatId: string, clientTurnId: string): Promise<void> {
@@ -5485,29 +5420,49 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [releasePendingAttachments],
   );
 
-  // The same server evidence settles a direct completion and a reply recovered after reconnect.
-  // Keep the earlier unadmitted questions in the private draft even when this answer arrived late.
-  const acceptTranscript = useCallback(
-    (read: TranscriptRead, messages: readonly ChatMessage[]): boolean => {
+  const settleTranscript = useCallback(
+    (read: TranscriptRead, messages: readonly ChatMessage[], recovery: ChatTurnRecovery): void => {
       const { turn } = read;
-      const decision = transcriptDecision(turn, messages);
-      if (decision === "wait") return false;
-      if (turn.draftRevision === draftRevisionRef.current) {
-        if (decision === "confirmed") {
+      // The same server evidence settles a direct completion and a reply recovered after
+      // reconnect. Earlier unadmitted questions stay in the private draft even when it is late.
+      recovery.settleTranscript(turn, messages, {
+        draftRevision: () => draftRevisionRef.current,
+        canonicalTurn: (reference) => ({
+          user: messages.find((row) => isExactCanonicalUserMessage(row, reference)),
+          answered: exactCanonicalAssistant(messages, reference) !== undefined,
+        }),
+        confirmDraft: () =>
           setDraft(
             previousUnconfirmedDraft(sessionStateRef.current.messages, read.chatId, messages).text,
-          );
-        } else setSubmittedDraft(undefined);
-      }
-      if (decision === "confirmed" && turn.kind === "uncertain") {
-        setError(undefined);
-        // refreshTranscript verified this read still owns the active chat and navigation.
-        presentCompletedSend(turn.attachments, true);
-        updateSendStatus("completed");
-      }
-      return true;
+          ),
+        clearSubmittedDraft: () => setSubmittedDraft(undefined),
+        completeUncertain: () => {
+          if (turn.kind !== "uncertain") return;
+          setError(undefined);
+          // refreshTranscript verified this read still owns the active chat and navigation.
+          presentCompletedSend(turn.attachments, true);
+          updateSendStatus("completed");
+        },
+        commit: (excluded, restored) => {
+          transcriptRead.current = undefined;
+          setState((previous) => {
+            if (previous.activeChat?.id !== read.chatId) return previous;
+            const transcript = mergeCanonicalVoiceProjections(
+              messages,
+              read.chatId,
+              canonicalVoiceProjectionRef.current,
+              excluded,
+              previous.messages,
+            );
+            return {
+              ...previous,
+              messages: restored ? transcript.map(markDraftRestored) : transcript,
+            };
+          });
+        },
+      });
     },
-    [presentCompletedSend, setDraft, updateSendStatus],
+    [canonicalVoiceProjectionRef, presentCompletedSend, setDraft, updateSendStatus],
   );
 
   // The response contains just this turn. Only a fresh read taken after its commit can show
@@ -5522,7 +5477,19 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         activeProjectPathRef.current === read.projectPath;
       if (!current() || read.reading) return;
       read.reading = true;
-      const payload = await transcriptPayload(read, current)
+      const loaded = await loadChatTurnRecovery()
+        .then(async (recovery) =>
+          recovery === undefined
+            ? undefined
+            : {
+                recovery,
+                payload: await recovery.transcriptPayload(
+                  read,
+                  current,
+                  canonicalReconciliationPayload,
+                ),
+              },
+        )
         .catch((error: unknown) => {
           if (current()) throw error;
           return undefined;
@@ -5530,27 +5497,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         .finally((): void => {
           read.reading = false;
         });
-      if (!current() || payload === undefined) return;
-      const { messages } = payload;
-      const { turn } = read;
-      const revision = draftRevisionRef.current;
-      if (!acceptTranscript(read, messages)) return;
-      const restored = turn.draftRevision === revision && draftRevisionRef.current !== revision;
-      transcriptRead.current = undefined;
-      const excluded = excludedTranscriptRows(turn, revision);
-      setState((previous) => {
-        if (previous.activeChat?.id !== read.chatId) return previous;
-        const transcript = mergeCanonicalVoiceProjections(
-          messages,
-          read.chatId,
-          canonicalVoiceProjectionRef.current,
-          excluded,
-          previous.messages,
-        );
-        return { ...previous, messages: restored ? transcript.map(markDraftRestored) : transcript };
-      });
+      if (!current() || loaded === undefined) return;
+      const { recovery } = loaded;
+      const { messages } = loaded.payload;
+      settleTranscript(read, messages, recovery);
     },
-    [acceptTranscript, canonicalVoiceProjectionRef],
+    [settleTranscript],
   );
 
   const observeTranscript = useCallback(
@@ -5856,55 +5808,39 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [],
   );
 
-  // A refused turn may have a newer draft in another window. While its scope refresh runs,
-  // release only the provisional edit over an empty saved base so that revision can arrive.
-  const releaseProvisionalDraft = useCallback(
-    (input: TypedDraftRecovery): void => {
-      if (!isScopeChangeRefusal(input.terminal)) return;
-      const entry = chatDraft.controller.entry(input.chatId);
-      if (
-        draftRevisionRef.current === input.draftRevision &&
-        !entry.pending &&
-        entry.base?.text === ""
-      )
-        setDraftState("");
-    },
-    [chatDraft.controller, setDraftState],
-  );
-
   const recoverUnsentTypedDraft = useCallback(
     async (input: TypedDraftRecovery): Promise<void> => {
-      if (input.draftRevision === undefined || input.terminal.status !== "failed") return;
-      const scopeRefusal = isScopeChangeRefusal(input.terminal);
-      const { correlationId, report } = draftRecoveryReporter(input.terminal);
-      if (!ownsSubmittedTurn(input)) {
-        report("skipped-owner");
+      const { terminal } = input;
+      if (input.draftRevision === undefined || terminal.status !== "failed") return;
+      const recoverable = isRecoverableFailedSend(input);
+      const correlationId = terminal.correlationId ?? newClientCorrelationId();
+      const recovery = await loadChatTurnRecovery(correlationId);
+      if (recovery === undefined) {
+        // Without the recovery code, still hand a provably unsent text back to its composer.
+        if (
+          recoverable &&
+          ownsSubmittedTurn(input) &&
+          draftRevisionRef.current === input.draftRevision
+        )
+          setDraft(input.text);
         return;
       }
-      if (!isRecoverableFailedSend(input)) {
-        report("skipped-unproven");
-        return;
-      }
-      releaseProvisionalDraft(input);
-      const refreshingChat = sessionStateRef.current.activeChat;
-      const refreshed = scopeRefusal
-        ? await refreshScopeRefusedChat(input, correlationId)
-        : undefined;
-      if (!ownsSubmittedTurn(input)) {
-        report("skipped-owner");
-        return;
-      }
-      if (refreshed !== undefined && sessionStateRef.current.activeChat === refreshingChat) {
-        notifyChatUpsert(refreshed);
-      }
-      if (draftRevisionRef.current !== input.draftRevision) {
-        report("skipped-draft");
-        return;
-      }
-      setDraft(input.text);
-      report("restored");
+      await recovery.recoverUnsentDraft(
+        { ...input, scopeRefusal: isScopeChangeRefusal(terminal), recoverable, correlationId },
+        {
+          owns: () => ownsSubmittedTurn(input),
+          draftEntry: () => chatDraft.controller.entry(input.chatId),
+          clearDraftState: () => setDraftState(""),
+          activeChat: () => sessionStateRef.current.activeChat,
+          draftIsCurrent: () => draftRevisionRef.current === input.draftRevision,
+          restore: (text) => {
+            setDraft(text);
+          },
+          upsert: notifyChatUpsert,
+        },
+      );
     },
-    [releaseProvisionalDraft, setDraft, ownsSubmittedTurn],
+    [chatDraft.controller, setDraft, setDraftState, ownsSubmittedTurn],
   );
 
   // Keep the older question in private draft storage until a post-commit read establishes
@@ -6054,6 +5990,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
+      // Warm the recovery code while the send runs so its settlement never waits for the chunk.
+      // A failure here is reported by the recovery that loads it again.
+      importChatTurnRecovery().catch((): undefined => undefined);
       setLatestMemory(undefined);
       try {
         const { terminal, disclosures, consumedAttachmentIds } = await executeSendAttempt({
