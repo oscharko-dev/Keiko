@@ -498,6 +498,17 @@ export function listenProxy(proxy) {
   });
 }
 
+/** Activates the chat model as a person does in Settings: Chat refuses a model nobody has checked. */
+async function activateModel(bff) {
+  const result = await bff.request(
+    "POST",
+    "/api/gateway/readiness",
+    { modelId: MODEL },
+    { timeoutMs: 600000 },
+  );
+  if (result.status !== 200) throw new Error(`model-activation-failed-${String(result.status)}`);
+}
+
 export async function startRuntime(
   dir,
   {
@@ -524,6 +535,12 @@ export async function startRuntime(
     provider,
     contextWindow,
   );
+  try {
+    await activateModel(bff);
+  } catch (error) {
+    await close();
+    throw error;
+  }
   return {
     model: MODEL,
     physical,
