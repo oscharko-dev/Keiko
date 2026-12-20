@@ -447,7 +447,7 @@ describe("reranker wiring from discovery", () => {
       endpoint: "https://llm-gateway.example.com/v1",
       // The matching document is NOT first, so an engine answering in input order cannot pass.
       documents: ["unrelated beta", "alpha readiness match"],
-      topN: 1,
+      topN: 2,
     });
     // The reranker is not a chat or embedding provider, and it is no longer "unsupported".
     expect(config?.providers.map((provider) => provider.modelId)).toEqual(["qwen-chat"]);
@@ -455,6 +455,178 @@ describe("reranker wiring from discovery", () => {
     expect(result.body).toMatchObject({
       config: { reranker: { modelId: "house-reranker" } },
     });
+  });
+
+  it.each([
+    { model: "house-quality", info: { mode: "rerank" } },
+    { model: "bge-reranker-house", info: {} },
+  ])(
+    "wires the named reranker $model without offering it as chat or embedding",
+    async ({ model, info }) => {
+      const port = answeringRerankPort();
+      const { deps } = await setupFixture(
+        [
+          { model_name: "qwen-chat", model_info: { mode: "chat" } },
+          { model_name: "bge-m3", model_info: { mode: "embedding" } },
+          { model_name: model, model_info: info },
+        ],
+        port,
+      );
+
+      const result = await handleGatewaySetup(
+        ctx({
+          baseUrl: "https://llm-gateway.example.com/v1",
+          apiKey: "example-secret-token",
+          deploymentNames: ["qwen-chat", "bge-m3", model],
+        }),
+        deps,
+      );
+
+      expect(result.status).toBe(200);
+      const config = currentGatewayConfig(deps);
+      expect(config?.reranker?.modelId).toBe(model);
+      expect(config?.providers.map((provider) => provider.modelId)).toEqual([
+        "qwen-chat",
+        "bge-m3",
+      ]);
+      expect(configuredEmbeddingModelIds(config)).toEqual(["bge-m3"]);
+      expect(port.requests.map((request) => request.modelId)).toEqual([model]);
+    },
+  );
+
+  it("probes declared named rerankers before inferred ones and stays within the submitted list", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(
+      [
+        { model_name: "qwen-chat", model_info: { mode: "chat" } },
+        { model_name: "a-inferred-reranker" },
+        { model_name: "z-house-quality", model_info: { mode: "rerank" } },
+        { model_name: "a-unselected-reranker", model_info: { mode: "rerank" } },
+      ],
+      port,
+    );
+
+    const result = await handleGatewaySetup(
+      ctx({
+        baseUrl: "https://llm-gateway.example.com/v1",
+        apiKey: "example-secret-token",
+        deploymentNames: ["qwen-chat", "a-inferred-reranker", "z-house-quality"],
+      }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(port.requests.map((request) => request.modelId)).toEqual(["z-house-quality"]);
+    expect(result.body).toMatchObject({
+      unsupportedModels: [{ id: "a-inferred-reranker", reason: "rerank" }],
+    });
+  });
+
+  it.each([
+    { info: { mode: "chat" }, assertedEmbedding: false, role: "chat" },
+    { info: { mode: "embedding" }, assertedEmbedding: false, role: "embedding" },
+    { info: {}, assertedEmbedding: true, role: "embedding" },
+    { info: { mode: "rerank" }, assertedEmbedding: true, role: "rerank" },
+  ])(
+    "uses the declared $role role before a name inference",
+    async ({ info, assertedEmbedding, role }) => {
+      const model = "house-reranker";
+      const { deps } = await setupFixture(
+        [
+          { model_name: "qwen-chat", model_info: { mode: "chat" } },
+          { model_name: model, model_info: info },
+        ],
+        answeringRerankPort(),
+      );
+
+      const result = await handleGatewaySetup(
+        ctx({
+          baseUrl: "https://llm-gateway.example.com/v1",
+          apiKey: "example-secret-token",
+          deploymentNames: ["qwen-chat", model],
+          ...(assertedEmbedding ? { embeddingModelIds: [model] } : {}),
+        }),
+        deps,
+      );
+
+      expect(result.status).toBe(200);
+      const config = currentGatewayConfig(deps);
+      const configuredRole =
+        config?.reranker?.modelId === model
+          ? "rerank"
+          : config?.capabilities?.find(({ id }) => id === model)?.kind;
+      expect(configuredRole).toBe(role);
+    },
+  );
+
+  it("keeps a named alias with mixed reranker and chat replicas out of both roles", async () => {
+    const port = answeringRerankPort();
+    const { deps } = await setupFixture(
+      [...CHAT_AND_RERANKER, { model_name: "house-reranker", model_info: { mode: "chat" } }],
+      port,
+    );
+
+    const result = await handleGatewaySetup(
+      ctx({
+        baseUrl: "https://llm-gateway.example.com/v1",
+        apiKey: "example-secret-token",
+        deploymentNames: ["qwen-chat", "house-reranker"],
+      }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(port.requests).toHaveLength(0);
+    expect(currentGatewayConfig(deps)?.providers.map(({ modelId }) => modelId)).toEqual([
+      "qwen-chat",
+    ]);
+    expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+    expect(result.body).toMatchObject({
+      unsupportedModels: [{ id: "house-reranker", reason: "not-chat-capable" }],
+    });
+  });
+
+  it("keeps a named reranker out of chat after a correctly ordered probe with tied scores", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const port = scriptedRerankPort((request) => {
+      const ranked = rankedByQuery(request);
+      if (!ranked.ok) return ranked;
+      return {
+        ok: true,
+        value: {
+          ...ranked.value,
+          results: ranked.value.results.map(({ index }) => ({ index, relevanceScore: 0.6 })),
+        },
+      };
+    });
+    const { deps } = await setupFixture(CHAT_AND_RERANKER, port);
+    const result = await handleGatewaySetup(
+      ctx({
+        baseUrl: "https://llm-gateway.example.com/v1",
+        apiKey: "example-secret-token",
+        deploymentNames: ["qwen-chat", "house-reranker"],
+      }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(port.requests.map((request) => request.modelId)).toEqual(["house-reranker"]);
+    expect(currentGatewayConfig(deps)?.reranker).toBeUndefined();
+    expect(currentGatewayConfig(deps)?.providers.map((provider) => provider.modelId)).toEqual([
+      "qwen-chat",
+    ]);
+    expect(result.body).toMatchObject({
+      unsupportedModels: [{ id: "house-reranker", reason: "rerank" }],
+    });
+    const events = sink.events.filter((event) => event.op === "gateway.reranker.setup.resolved");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      correlationId: "corr-discovery-roles",
+      extra: { outcome: "probe-failed", candidateCount: 1, probedCount: 1 },
+    });
+    expect(JSON.stringify(events)).not.toContain("house-reranker");
+    expect(JSON.stringify(events)).not.toContain("alpha readiness match");
   });
 
   it("seals the wired reranker credential like every provider key", async () => {

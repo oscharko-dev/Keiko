@@ -211,9 +211,7 @@ function uniqueDocumentIndex(text: string, documents: readonly string[]): number
   return match;
 }
 
-function indexFrom(item: unknown, documents: readonly string[]): number {
-  if (typeof item === "number" && Number.isInteger(item)) return item;
-  if (!isRecord(item)) return -1;
+function indexFrom(item: Record<string, unknown>, documents: readonly string[]): number {
   const rawIndex = item.index ?? item.document_index;
   if (typeof rawIndex === "number" && Number.isInteger(rawIndex)) return rawIndex;
   const text = documentTextFrom(item);
@@ -221,11 +219,11 @@ function indexFrom(item: unknown, documents: readonly string[]): number {
 }
 
 function resultFrom(item: unknown, documents: readonly string[]): RerankResult | null {
+  if (!isRecord(item)) return null;
   const index = indexFrom(item, documents);
   if (index < 0 || index >= documents.length) return null;
-  if (!isRecord(item)) return { index };
   const relevanceScore = scoreFrom(item);
-  return relevanceScore === undefined ? { index } : { index, relevanceScore };
+  return relevanceScore === undefined ? null : { index, relevanceScore };
 }
 
 function parseResultArray(payload: Record<string, unknown>): readonly unknown[] | null {

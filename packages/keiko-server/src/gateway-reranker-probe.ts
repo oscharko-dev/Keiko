@@ -9,11 +9,22 @@ import { rerankSelection, type RerankSelection } from "./grounded-rerank-facade.
 
 /** The document the probe query matches verbatim: a working reranker returns it first. */
 const RERANKER_PROBE_TOP_DOCUMENT = "alpha readiness match";
-// The matching document is deliberately NOT first. With it at index 0, an engine that ignores the
-// query — input order, all-zero scores, "first document only" — and the `slice-topN` fallback both
-// "ranked" it first, so a broken engine passed. In this order only an engine that actually reads
-// the query, and moves the second document to the top, reproduces the expected selection.
-const RERANKER_PROBE_DOCUMENTS: readonly string[] = ["unrelated beta", RERANKER_PROBE_TOP_DOCUMENT];
+
+interface RerankerProbeDocument {
+  readonly text: string;
+  readonly score?: number | undefined;
+}
+
+// The match sits second so pass-through and input-order fallback cannot pass.
+const RERANKER_PROBE_DOCUMENTS: readonly RerankerProbeDocument[] = [
+  { text: "unrelated beta" },
+  { text: RERANKER_PROBE_TOP_DOCUMENT },
+];
+// Broken engines can return tiny values with a coincidentally correct order. The tolerance only
+// applies to this exact-match probe. Provider scores on retrieval requests keep their own scale.
+const PROBE_NEAR_ZERO_TOLERANCE = 1e-6;
+
+export type RerankerProbeSelection = RerankSelection<RerankerProbeDocument>;
 
 interface RerankerProbeInput {
   readonly deps: UiHandlerDeps;
@@ -24,14 +35,15 @@ interface RerankerProbeInput {
   readonly signal?: AbortSignal | undefined;
 }
 
-export function requestRerankerProbe(input: RerankerProbeInput): Promise<RerankSelection<string>> {
+export function requestRerankerProbe(input: RerankerProbeInput): Promise<RerankerProbeSelection> {
   return rerankSelection({
     deps: input.deps,
     gatewayConfig: input.config,
     query: RERANKER_PROBE_TOP_DOCUMENT,
     candidates: RERANKER_PROBE_DOCUMENTS,
-    documentFor: (document) => document,
-    topN: 1,
+    documentFor: (document) => document.text,
+    applyScore: (document, result) => ({ ...document, score: result.relevanceScore }),
+    topN: RERANKER_PROBE_DOCUMENTS.length,
     ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     correlationId: input.correlationId,
@@ -39,10 +51,20 @@ export function requestRerankerProbe(input: RerankerProbeInput): Promise<RerankS
   });
 }
 
-/** True only when the provider answered AND ranked the matching document first. */
-export function rerankerProbePassed(selection: RerankSelection<string>): boolean {
+/** Require two scored documents with the match first and strictly higher. */
+export function rerankerProbePassed(selection: RerankerProbeSelection): boolean {
+  const [match, other] = selection.selected;
+  if (selection.diagnostics.status !== "applied" || match?.text !== RERANKER_PROBE_TOP_DOCUMENT) {
+    return false;
+  }
+  const matchScore = match.score;
+  const otherScore = other?.score;
   return (
-    selection.diagnostics.status === "applied" &&
-    selection.selected[0] === RERANKER_PROBE_TOP_DOCUMENT
+    matchScore !== undefined &&
+    otherScore !== undefined &&
+    Number.isFinite(matchScore) &&
+    Number.isFinite(otherScore) &&
+    matchScore > otherScore &&
+    Math.max(Math.abs(matchScore), Math.abs(otherScore)) > PROBE_NEAR_ZERO_TOLERANCE
   );
 }

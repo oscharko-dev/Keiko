@@ -303,13 +303,24 @@ their existing provider-free ports. The facade absorbs `grounded-model-reranker.
 server orchestrations; behavior does not move into contracts.
 
 The model-gateway transport validator
-([`rerank-adapter.ts:198-227`](../../packages/keiko-model-gateway/src/rerank-adapter.ts#L198-L227))
+([`rerank-adapter.ts`](../../packages/keiko-model-gateway/src/rerank-adapter.ts))
 and the facade result validator are deliberate defense in depth. Neither may be removed as
 "duplicate" validation. The facade signature carries the resolved `localReranking` decision now,
 even though the operation is reserved and currently has no consumer
 ([`local-knowledge-model-use-policy.ts:16-24`](../../packages/keiko-contracts/src/local-knowledge-model-use-policy.ts#L16-L24),
 [`local-knowledge-grounded-qa.ts:1387-1397`](../../packages/keiko-server/src/local-knowledge-grounded-qa.ts#L1387-L1397)).
 A future local reranker must gate there rather than add another policy path.
+
+Both supported wire formats require a finite number for every returned score. An absent, string
+or non-finite score makes the entire HTTP response invalid. The transport preserves the provider's
+score scale, including negative values.
+
+Gateway Setup uses the same discovered rerank roles for an explicit list of deployment names.
+It filters the inventory to the submitted aliases and preserves the declared-first probe order.
+Setup and readiness share the same probe and require scores for both synthetic documents. The
+matching document must rank first with a strictly higher score, and the magnitude of at least one
+score must exceed `1e-6`. An unsuccessful probe leaves a named reranker out of the chat and
+embedding lists. The probe's threshold has no effect on a retrieval request.
 
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate

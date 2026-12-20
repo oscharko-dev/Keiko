@@ -52,8 +52,10 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type {
   GatewayConfig,
+  LiteLLMRerankRequest,
   ModelCapability,
   ModelProviderConfig,
+  RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
   admitChatSmokeCandidates,
@@ -13188,6 +13190,50 @@ function expectSelectedDeploymentMetadata(deps: UiHandlerDeps): void {
 }
 
 describe("selected deployment discovery metadata", () => {
+  it("keeps a named rerank declaration from a metadata inventory with no listed chat model", async () => {
+    const deps = await metadataResponsivenessDeps();
+    const modelId = "house-quality";
+    const fetchImpl = vi.fn<typeof fetch>((url) => {
+      expect(fetchInputUrl(url)).toMatch(/\/model\/info$/u);
+      return Promise.resolve(
+        Response.json({ data: [{ model_name: modelId, model_info: { mode: "rerank" } }] }),
+      );
+    });
+    Object.assign(deps, {
+      gatewayModelDiscovery: undefined,
+      rerankRequest: (request: LiteLLMRerankRequest): Promise<RerankOutcome> =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            modelId: request.modelId,
+            results: request.documents
+              .map((text, index) => ({ index, relevanceScore: text === request.query ? 0.9 : 0.1 }))
+              .sort((left, right) => right.relevanceScore - left.relevanceScore),
+          },
+        }),
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchImpl;
+    try {
+      const result = await handleGatewaySetup(
+        ctx({
+          baseUrl: "https://selected.example.invalid/v1",
+          apiKey: "synthetic-selected-key",
+          deploymentNames: ["selected-small", modelId],
+        }),
+        deps,
+      );
+
+      expect(result.status).toBe(200);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      const config = requiredGatewayConfig(deps);
+      expect(config.reranker?.modelId).toBe(modelId);
+      expect(config.providers.map((provider) => provider.modelId)).toEqual(["selected-small"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it.each(["missing", "different-role"] as const)(
     "records a body-free explicit selection when metadata is %s",
     async (state) => {

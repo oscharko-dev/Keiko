@@ -105,6 +105,7 @@ import type {
   GatewayDiscoveredModelMetadata,
   GatewayDiscoveredModels,
   GatewayModelDiscoveryOutput,
+  GatewaySetupRoleHint,
   GatewaySetupTestResult,
   GatewaySetupToolCallingObservation,
   RuntimeGatewayConfig,
@@ -1895,14 +1896,19 @@ export function modelIdFromDiscoveryItem(item: unknown): string | undefined {
 export function parseModelDiscovery(
   payload: unknown,
   correlationId?: string,
-  options?: { readonly allowEmpty: boolean; readonly recordMerges?: boolean },
+  options?: {
+    readonly allowEmpty: boolean;
+    readonly recordMerges?: boolean;
+    readonly selectedDeploymentNames?: readonly string[] | undefined;
+  },
 ): GatewayDiscoveredModels {
+  const { allowEmpty = false, recordMerges, selectedDeploymentNames } = options ?? {};
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     throw new Error("model discovery response must contain a data array");
   }
   // An alias may route to any deployment. Its usable geometry is their intersection; list order
   // must never grant the largest deployment's capabilities to its smaller peers.
-  const entries = discoveryEntries(payload.data, options?.allowEmpty === true);
+  const entries = discoveryEntries(payload.data, allowEmpty);
   // LiteLLM declares audio roles in /model/info. Preserve the existing chat/embedding discovery
   // contract while routing these declarations to Voice setup; a Whisper alias is never a chat model.
   const voiceEntries = entries.filter((entry) => entry.kind === "voice");
@@ -1924,16 +1930,23 @@ export function parseModelDiscovery(
   const boundedVoice = voiceEntries.slice(0, MAX_DISCOVERED_MODELS);
   // A read that is only an input to a later, merged read records nothing: the alias lines describe
   // the discovery RESULT, and a LiteLLM gateway is read twice (/model/info, then the listing).
-  if (options?.recordMerges !== false)
+  if (recordMerges !== false)
     for (const entry of [
       ...usable,
       ...boundedVoice,
       ...unsupported.slice(0, MAX_DISCOVERED_MODELS),
     ])
       logDiscoveryMerge(entry, correlationId);
-  if (options?.allowEmpty !== true)
-    assertDiscoveryYieldedUsableModels([...usable, ...boundedVoice], unsupported);
-  return discoveredModelLists(usable, boundedVoice, unsupported, wasTruncated);
+  if (!allowEmpty)
+    assertDiscoveryYieldedUsableModels(
+      [...usable, ...boundedVoice],
+      unsupported,
+      selectedDeploymentNames,
+    );
+  return {
+    ...discoveredModelLists(usable, boundedVoice, unsupported, wasTruncated),
+    ...discoverySetupRoleHints(entries),
+  };
 }
 
 function discoveryEntries(data: readonly unknown[], runtime: boolean): ClassifiedDiscoveryModel[] {
@@ -2171,11 +2184,32 @@ function rerankCandidateList(
   return rerankModelIds.length === 0 ? {} : { rerankModelIds };
 }
 
+function discoverySetupRole(
+  entry: ClassifiedDiscoveryModel,
+): GatewaySetupRoleHint["role"] | undefined {
+  if (entry.deploymentConflict === true) return "conflict";
+  if (entry.reason === "rerank")
+    return entry.declaredNonChat === true ? "declared-rerank" : undefined;
+  if (!isLikelyRerankModelId(entry.id)) return undefined;
+  return entry.kind === "chat" || entry.kind === "embedding" ? entry.kind : "unsupported";
+}
+
+function discoverySetupRoleHints(
+  entries: readonly ClassifiedDiscoveryModel[],
+): Pick<GatewayDiscoveredModels, "setupRoleHints"> {
+  const setupRoleHints = entries.flatMap((entry) => {
+    const role = discoverySetupRole(entry);
+    return role === undefined ? [] : [{ id: entry.id, role }];
+  });
+  return setupRoleHints.length === 0 ? {} : { setupRoleHints };
+}
+
 function assertDiscoveryYieldedUsableModels(
   usable: readonly ClassifiedDiscoveryModel[],
   unsupported: readonly UnsupportedDiscoveryModel[],
+  selectedDeploymentNames?: readonly string[],
 ): void {
-  if (usable.length > 0) return;
+  if (usable.length > 0 || hasNamedRoleEvidence(unsupported, selectedDeploymentNames)) return;
   const terminal =
     unsupported.length > 0
       ? discoveryTerminal(
@@ -2184,6 +2218,18 @@ function assertDiscoveryYieldedUsableModels(
         )
       : discoveryTerminal("model discovery returned no model ids", "DISCOVERY_EMPTY");
   throw terminal;
+}
+
+function hasNamedRoleEvidence(
+  unsupported: readonly UnsupportedDiscoveryModel[],
+  selectedDeploymentNames: readonly string[] = [],
+): boolean {
+  const selected = new Set(selectedDeploymentNames);
+  return unsupported.some(
+    (entry) =>
+      selected.has(entry.id) &&
+      (entry.reason === "rerank" || discoverySetupRole(entry) !== undefined),
+  );
 }
 
 // Tags a discovery terminal so the caller can tell "this gateway has no /model/info" (fall back to
@@ -2297,23 +2343,21 @@ interface LiteLlmModelInformation {
   readonly payload: unknown;
 }
 
+interface LiteLlmModelInfoOptions {
+  readonly signal: AbortSignal;
+  readonly deadlineAt: number;
+  readonly trace: SetupDiscoveryTrace;
+  readonly recordMerges: boolean;
+  readonly selectedDeploymentNames?: readonly string[] | undefined;
+}
+
 async function discoverLiteLlmModelInfo(
   baseUrl: string,
   apiKey: string,
   apiKeyHeaderName: string,
   egress: GatewayEgressConfig | undefined,
   correlationId: string | undefined,
-  {
-    signal,
-    deadlineAt,
-    trace,
-    recordMerges,
-  }: {
-    readonly signal: AbortSignal;
-    readonly deadlineAt: number;
-    readonly trace: SetupDiscoveryTrace;
-    readonly recordMerges: boolean;
-  },
+  { signal, deadlineAt, trace, recordMerges, selectedDeploymentNames }: LiteLlmModelInfoOptions,
 ): Promise<LiteLlmModelInformation | undefined> {
   const endpoints = modelInfoEndpointCandidates(baseUrl);
   for (const [index, endpoint] of endpoints.entries()) {
@@ -2331,6 +2375,7 @@ async function discoverLiteLlmModelInfo(
       const discovered = parseModelDiscovery(payload, correlationId, {
         allowEmpty: false,
         recordMerges,
+        selectedDeploymentNames,
       });
       trace[outcomeKey] = "available";
       return {
@@ -2365,6 +2410,7 @@ interface DefaultGatewayDiscoveryOptions {
   readonly callerSignal?: AbortSignal | undefined;
   readonly metadataOnly: boolean;
   readonly allowEmpty: boolean;
+  readonly selectedDeploymentNames?: readonly string[] | undefined;
 }
 
 async function defaultGatewayModelDiscovery(
@@ -2376,7 +2422,7 @@ async function defaultGatewayModelDiscovery(
   trace: SetupDiscoveryTrace,
   options: DefaultGatewayDiscoveryOptions,
 ): Promise<GatewayDiscoveredModels> {
-  const { callerSignal, metadataOnly, allowEmpty } = options;
+  const { callerSignal, metadataOnly, selectedDeploymentNames } = options;
   const apiKeyHeaderName = requestedApiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME;
   // One existing discovery budget covers the management fallbacks and model list together.
   const deadlineAt = Date.now() + DISCOVERY_TIMEOUT_MS;
@@ -2384,6 +2430,13 @@ async function defaultGatewayModelDiscovery(
     AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     ...(callerSignal === undefined ? [] : [callerSignal]),
   ]);
+  const metadataOptions = {
+    signal,
+    deadlineAt,
+    trace,
+    recordMerges: metadataOnly,
+    selectedDeploymentNames,
+  };
   const litellmModels = await discoverLiteLlmModelInfo(
     baseUrl,
     apiKey,
@@ -2392,7 +2445,7 @@ async function defaultGatewayModelDiscovery(
     correlationId,
     // Only the metadata-only path returns this read as the result; otherwise the merged listing
     // below is parsed (and recorded) instead.
-    { signal, deadlineAt, trace, recordMerges: metadataOnly },
+    metadataOptions,
   );
   // Explicit human deployment names remain authoritative on gateways without a models route.
   if (litellmModels !== undefined && metadataOnly) return litellmModels.models;
@@ -2406,7 +2459,7 @@ async function defaultGatewayModelDiscovery(
       correlationId,
       signal,
     );
-    const discovered = listedDiscoveryResult(payload, litellmModels, correlationId, allowEmpty);
+    const discovered = listedDiscoveryResult(payload, litellmModels, correlationId, options);
     trace.modelListOutcome = "available";
     return litellmModels === undefined ? discovered : withLiteLlmTokenCounter(discovered);
   } catch (cause) {
@@ -2431,13 +2484,13 @@ function listedDiscoveryResult(
   payload: unknown,
   metadata: Awaited<ReturnType<typeof discoverLiteLlmModelInfo>>,
   correlationId: string | undefined,
-  allowEmpty: boolean,
+  options: Pick<DefaultGatewayDiscoveryOptions, "allowEmpty" | "selectedDeploymentNames">,
 ): GatewayDiscoveredModels {
-  if (allowEmpty) assertRuntimeListingComplete(payload);
+  if (options.allowEmpty) assertRuntimeListingComplete(payload);
   return parseModelDiscovery(
     metadata === undefined ? payload : listedCatalogWithMetadata(payload, metadata.payload),
     correlationId,
-    { allowEmpty },
+    options,
   );
 }
 
@@ -6262,6 +6315,7 @@ interface SetupCandidateModels {
   readonly voiceSpeechOutputModelIds?: readonly string[];
   readonly voiceRealtimeModelIds?: readonly string[];
   readonly unsupportedModels?: readonly GatewayUnsupportedDiscoveredModel[];
+  readonly setupRoleHints?: readonly GatewaySetupRoleHint[] | undefined;
   // Rerank engines discovery recognised, in probe order (declared before name-inferred, then by id).
   // The admitted view drops the list and carries the decision instead: `reranker`.
   readonly rerankModelIds?: readonly string[];
@@ -6382,6 +6436,7 @@ function normalizeDiscoveryResult(result: GatewayModelDiscoveryOutput): SetupCan
         ? { unsupportedModels: result.unsupportedModels }
         : {}),
       ...(result.rerankModelIds !== undefined ? { rerankModelIds: result.rerankModelIds } : {}),
+      setupRoleHints: result.setupRoleHints,
     };
   }
   return normalizeLegacyDiscoveryResult(result);
@@ -6394,9 +6449,51 @@ interface DeploymentNameRoles {
   readonly restoredVerbatimModelIds: readonly string[];
 }
 
+function rerankModelIdsForDeploymentNames(
+  candidateNames: readonly string[],
+  submittedEmbeddingSet: ReadonlySet<string>,
+  roleHints: ReadonlyMap<string, GatewaySetupRoleHint["role"]>,
+  discovered?: SetupCandidateModels,
+): readonly string[] {
+  const selected = new Set(candidateNames);
+  const reportedRerankers = new Set(discovered?.rerankModelIds);
+  // The gateway's declared-first order applies to the submitted subset. A name alone cannot
+  // overrule a submitted embedding role or a gateway declaration of another role.
+  const listed = [...reportedRerankers].filter(
+    (id) =>
+      selected.has(id) &&
+      (!submittedEmbeddingSet.has(id) || roleHints.get(id) === "declared-rerank"),
+  );
+  const inferred = candidateNames.filter(
+    (id) =>
+      !roleHints.has(id) &&
+      !reportedRerankers.has(id) &&
+      !submittedEmbeddingSet.has(id) &&
+      isLikelyRerankModelId(id),
+  );
+  return [...listed, ...inferred.sort((left, right) => left.localeCompare(right, "en"))];
+}
+
+function unsupportedNamedModels(
+  candidateNames: readonly string[],
+  roleHints: ReadonlyMap<string, GatewaySetupRoleHint["role"]>,
+  discovered?: SetupCandidateModels,
+): readonly GatewayUnsupportedDiscoveredModel[] {
+  const reasons = new Map(
+    (discovered?.unsupportedModels ?? []).map(({ id, reason }) => [id, reason]),
+  );
+  return candidateNames.flatMap((id) => {
+    const role = roleHints.get(id);
+    return role === "conflict" || role === "unsupported"
+      ? [{ id, reason: reasons.get(id) ?? "not-chat-capable" }]
+      : [];
+  });
+}
+
 function candidateModelsFromDeploymentNames(
   deploymentNames: readonly string[],
   roles: DeploymentNameRoles,
+  discovered?: SetupCandidateModels,
 ): SetupCandidateModels {
   // Stored kinds win over the name heuristic: a preserve-mode rebuild must not chat-probe a
   // verified embedding or OCR deployment out of the config (review findings on #3031). Stored
@@ -6406,24 +6503,25 @@ function candidateModelsFromDeploymentNames(
   const candidateNames = deploymentNames.filter((modelId) => !restoredSet.has(modelId));
   const storedEmbeddingSet = new Set(roles.storedEmbeddingModelIds);
   const submittedEmbeddingSet = new Set(roles.submittedEmbeddingModelIds);
-  // A STORED embedding id that names a rerank engine is not an asserted role: field incident
-  // (LiteLLM customer, 2026-08) — a declared `rerank` endpoint was filed as the gateway's embedding
-  // model, and treating every stored id as asserted kept it there through every later save. It is
-  // re-classified as a rerank candidate (probed, and wired only when nobody owns a reranker). A
-  // client-submitted embedding id stays an explicit assertion.
-  const rerankModelIds = candidateNames.filter(
-    (modelId) =>
-      storedEmbeddingSet.has(modelId) &&
-      !submittedEmbeddingSet.has(modelId) &&
-      isLikelyRerankModelId(modelId),
+  const roleHints = new Map(discovered?.setupRoleHints?.map(({ id, role }) => [id, role]));
+  const rerankModelIds = rerankModelIdsForDeploymentNames(
+    candidateNames,
+    submittedEmbeddingSet,
+    roleHints,
+    discovered,
   );
-  const rerankSet = new Set(rerankModelIds);
-  const modelIds = candidateNames.filter((modelId) => !rerankSet.has(modelId));
+  const unsupportedModels: readonly GatewayUnsupportedDiscoveredModel[] = [
+    ...unsupportedNamedModels(candidateNames, roleHints, discovered),
+    ...rerankModelIds.map((id) => ({ id, reason: "rerank" as const })),
+  ];
+  const unsupportedSet = new Set(unsupportedModels.map(({ id }) => id));
+  const modelIds = candidateNames.filter((modelId) => !unsupportedSet.has(modelId));
   const embeddingModelIds = modelIds.filter(
     (modelId) =>
-      storedEmbeddingSet.has(modelId) ||
       submittedEmbeddingSet.has(modelId) ||
-      isLikelyEmbeddingModelId(modelId),
+      roleHints.get(modelId) === "embedding" ||
+      (roleHints.get(modelId) !== "chat" &&
+        (storedEmbeddingSet.has(modelId) || isLikelyEmbeddingModelId(modelId))),
   );
   const embeddingSet = new Set(embeddingModelIds);
   return {
@@ -6432,12 +6530,8 @@ function candidateModelsFromDeploymentNames(
     embeddingModelIds,
     imageInputModelIds: [],
     modelMetadata: {},
-    ...(rerankModelIds.length === 0
-      ? {}
-      : {
-          rerankModelIds,
-          unsupportedModels: rerankModelIds.map((id) => ({ id, reason: "rerank" as const })),
-        }),
+    ...(rerankModelIds.length === 0 ? {} : { rerankModelIds }),
+    ...(unsupportedModels.length === 0 ? {} : { unsupportedModels }),
   };
 }
 
@@ -6467,7 +6561,7 @@ async function candidateModelIdsForSetup(
   validationConfig: GatewayConfig,
 ): Promise<SetupCandidateModels> {
   if (input.deploymentNames.length > 0) {
-    const selected = candidateModelsFromDeploymentNames(input.deploymentNames, {
+    const roles: DeploymentNameRoles = {
       storedEmbeddingModelIds: input.storedEmbeddingModelIds,
       submittedEmbeddingModelIds: input.submittedEmbeddingModelIds,
       restoredVerbatimModelIds: [
@@ -6477,8 +6571,8 @@ async function candidateModelIdsForSetup(
         // must not join the verbatim-restore list below.
         ...input.storedVoiceModelIds,
       ],
-    });
-    return enrichSelectedDeploymentMetadata(input, validationConfig, selected);
+    };
+    return discoverSelectedDeployments(input, validationConfig, roles);
   }
   return withStoredEmbeddingOrder(await discoverSetupModels(input, validationConfig), input.stored);
 }
@@ -6645,24 +6739,34 @@ function selectedModelCountOf(selected: SetupCandidateModels | undefined): numbe
 function selectedModelCountOf(selected: SetupCandidateModels | undefined): number | undefined {
   return selected === undefined
     ? undefined
-    : selected.chatModelIds.length + selected.embeddingModelIds.length;
+    : selected.modelIds.length + (selected.rerankModelIds?.length ?? 0);
 }
 
 function selectedMetadataCounts(
   selected: SetupCandidateModels,
   discovered: SetupCandidateModels,
 ): SetupMetadataSelectionCounts {
-  const allDiscovered = new Set(discovered.modelIds);
+  const allDiscovered = new Set(
+    [
+      discovered.modelIds,
+      discovered.rerankModelIds,
+      discovered.unsupportedModels?.map(({ id }) => id),
+      discovered.voiceSpeechInputModelIds,
+      discovered.voiceSpeechOutputModelIds,
+      discovered.voiceRealtimeModelIds,
+    ].flatMap((ids) => ids ?? []),
+  );
   let metadataEnrichedModelCount = 0;
   let roleMismatchModelCount = 0;
   let notDiscoveredModelCount = 0;
   const groups = [
     [selected.chatModelIds, discovered.chatModelIds],
     [selected.embeddingModelIds, discovered.embeddingModelIds],
+    [selected.rerankModelIds, discovered.rerankModelIds],
   ] as const;
   for (const [selectedIds, discoveredIds] of groups) {
     const compatible = new Set(discoveredIds);
-    for (const id of selectedIds) {
+    for (const id of selectedIds ?? []) {
       if (!allDiscovered.has(id)) notDiscoveredModelCount++;
       else if (!compatible.has(id)) roleMismatchModelCount++;
       else if (Object.keys(discovered.modelMetadata[id] ?? {}).length > 0)
@@ -6677,15 +6781,17 @@ function selectedMetadataCounts(
   };
 }
 
-async function enrichSelectedDeploymentMetadata(
+async function discoverSelectedDeployments(
   input: SetupVerificationInput,
   validationConfig: GatewayConfig,
-  selected: SetupCandidateModels,
+  roles: DeploymentNameRoles,
 ): Promise<SetupCandidateModels> {
+  const selected = candidateModelsFromDeploymentNames(input.deploymentNames, roles);
   try {
     const discovered = await discoverSetupModels(input, validationConfig, selected);
     reportDiscoveryTruncation(input.diagnostics, input.correlationId, discovered);
-    return { ...selected, modelMetadata: selectedDeploymentMetadata(selected, discovered) };
+    const reconciled = candidateModelsFromDeploymentNames(input.deploymentNames, roles, discovered);
+    return { ...reconciled, modelMetadata: selectedDeploymentMetadata(reconciled, discovered) };
   } catch (cause) {
     input.signal?.throwIfAborted();
     if (discoveryProgrammingFailure(cause)) throw cause;
@@ -8786,6 +8892,7 @@ async function verifyAndSaveGatewaySetup(
           callerSignal: request.signal,
           metadataOnly: request.deploymentNames.length > 0,
           allowEmpty: false,
+          selectedDeploymentNames: request.deploymentNames,
         })),
   };
   const figmaFailure = await verifySubmittedFigmaCredential(request, deps);

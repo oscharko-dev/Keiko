@@ -924,6 +924,13 @@ export interface GatewayDiscoveredModels {
   // gateway declared no mode. They are ALSO listed in `unsupportedModels` until setup admits one as
   // the retrieval reranker after a live probe; never present when the gateway offers none.
   readonly rerankModelIds?: readonly string[];
+  /** Role evidence for named deployment setup, including aliases beyond the usable-list cap. */
+  readonly setupRoleHints?: readonly GatewaySetupRoleHint[];
+}
+
+export interface GatewaySetupRoleHint {
+  readonly id: string;
+  readonly role: "declared-rerank" | "chat" | "embedding" | "conflict" | "unsupported";
 }
 
 export interface GatewayDiscoveredModelMetadata {
