@@ -1461,11 +1461,6 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 
 ## Changing the central embedding model
 
-`gateway.retrieval.model-changed` emits one line for each `embedding` or `reranker` role that
-changes when the runtime publishes the gateway configuration. The lines share the request
-correlation and carry `previousModelIdDigest` and `nextModelIdDigest` for whichever model IDs
-are present. The configured embedding model is the migration target.
-
 One change of the central Knowledge Pod embedding model (#4821) shares the correlation of the
 request that started it. `embedding-migration.started` counts the person's choices
 (`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-settled` records
@@ -1477,11 +1472,6 @@ closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `
 `already-running`). `embedding-migration.cancelled` counts the dropped shadow vectors, and
 `embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
 chain; the old model stays active. No line carries a model endpoint, a pod name or id, or any text.
-
-A search emits `search.central-embedding-refused` for each otherwise reachable pod whose
-index was built with a different model. Each warning shares the search correlation and records
-the `capsuleIdDigest`, the closed `index-model-mismatch` reason, and the total `refusedPodCount`.
-This captures the refused pods in a mixed search alongside the evidence from compatible pods.
 
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
