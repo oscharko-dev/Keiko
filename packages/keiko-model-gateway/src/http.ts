@@ -957,8 +957,19 @@ function noProxyRuleMatches(rule: string, host: string, hostPort: string): boole
   if (noProxyRangeMatches(rule, host)) return true;
   if (rule.includes(":") && normalizeHost(rule) === hostPort) return true;
   const domain = rule.replace(/^\*?\./u, "");
+  if (domain.length === 0) return false;
   if (host === domain) return true;
   return host.endsWith(`.${domain}`);
+}
+
+// `[::1]` and `[::1]:8443` name an IPv6 literal the way a URL does; the matcher compares the bare
+// address, so the brackets go and an optional port stays as `::1:8443`, as `hostPort` is built.
+function unbracketIpv6Rule(rule: string): string {
+  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/u.exec(rule);
+  const address = bracketed?.[1];
+  if (address === undefined) return rule;
+  const port = bracketed?.[2];
+  return port === undefined ? address : `${address}:${port}`;
 }
 
 /** Whether `NO_PROXY` rules exempt the target: names, domains, `host:port` and address ranges. */
@@ -967,7 +978,7 @@ export function noProxyMatches(url: URL, rules: readonly string[] | undefined): 
   const host = normalizeHost(url.hostname);
   const hostPort = `${host}:${targetPort(url)}`;
   for (const rawRule of rules) {
-    const rule = rawRule.trim().toLowerCase();
+    const rule = unbracketIpv6Rule(rawRule.trim().toLowerCase());
     if (noProxyRuleMatches(rule, host, hostPort)) return true;
   }
   return false;

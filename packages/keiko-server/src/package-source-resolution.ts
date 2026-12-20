@@ -134,7 +134,8 @@ function registryUpstreamProxy(
   registry: URL,
   egress: OutboundHttpEgressConfig | undefined,
 ): string | undefined {
-  const proxy = egress?.httpsProxy ?? egress?.httpProxy;
+  const proxy =
+    registry.protocol === "https:" ? (egress?.httpsProxy ?? egress?.httpProxy) : egress?.httpProxy;
   if (proxy === undefined || new URL(proxy).protocol !== "http:") return undefined;
   return noProxyMatches(registry, egress?.noProxy) ? undefined : proxy;
 }

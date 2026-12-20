@@ -142,6 +142,18 @@ describe("verifierDependencyRegistry (#4877)", () => {
     expect(through(["*.example.test"], "https://nexus.example.test/npm/")).toEqual({
       url: "https://nexus.example.test/npm/",
     });
+    expect(through(["[::1]"], "https://[::1]/npm/")).toEqual({ url: "https://[::1]/npm/" });
+    expect(through(["[::1]:443"], "https://[::1]/npm/")).toEqual({ url: "https://[::1]/npm/" });
+    expect(through(["[::1]:8443"], "https://[::1]/npm/")).toEqual({
+      url: "https://[::1]/npm/",
+      upstreamProxy: proxy.httpsProxy,
+    });
+    for (const empty of [".", "*."]) {
+      expect(through([empty], "https://nexus.example.test./npm/")).toEqual({
+        url: "https://nexus.example.test./npm/",
+        upstreamProxy: proxy.httpsProxy,
+      });
+    }
     expect(through(["10.0.0.0/8"], "https://10.1.2.3/npm/")).toEqual({
       url: "https://10.1.2.3/npm/",
     });
@@ -151,6 +163,23 @@ describe("verifierDependencyRegistry (#4877)", () => {
     expect(through(["nexus.example.test:9999"], "https://nexus.example.test:8443/npm/")).toEqual({
       url: "https://nexus.example.test:8443/npm/",
       upstreamProxy: proxy.httpsProxy,
+    });
+  });
+
+  it("selects the proxy by the registry's scheme, as the gateway does", () => {
+    const egress = {
+      httpsProxy: "http://secure-proxy.example.test:3128",
+      httpProxy: "http://plain-proxy.example.test:3128",
+    };
+    expect(
+      verifierDependencyRegistry({}, egress, options(`registry=http://nexus.example.test/`)),
+    ).toEqual({
+      url: "http://nexus.example.test/",
+      upstreamProxy: egress.httpProxy,
+    });
+    expect(verifierDependencyRegistry({}, egress, options(`registry=${NEXUS}`))).toEqual({
+      url: NEXUS,
+      upstreamProxy: egress.httpsProxy,
     });
   });
 
