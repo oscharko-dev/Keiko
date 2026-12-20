@@ -56,7 +56,8 @@ const next15HooksRules = {
 
 const config = [
   {
-    ignores: [".next/**", "out/**", "node_modules/**"],
+    // The avatar is a prebuilt module with three.js inside, not source of this package.
+    ignores: [".next/**", "out/**", "node_modules/**", "public/keiko-avatar/**"],
   },
   {
     linterOptions: {

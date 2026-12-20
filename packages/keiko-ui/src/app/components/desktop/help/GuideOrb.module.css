@@ -1,15 +1,16 @@
-/* The dock holds the orb and its panel above the windows. Its horizontal place is measured when it
-   opens (orbMotion.ts); the orb keeps its height while the panel grows downwards. */
+/* The dock holds Keiko and his panel above the windows. Its horizontal place is measured when it
+   opens (orbMotion.ts); he keeps his height while the panel he stands on grows downwards. */
 
 .cmpDock {
+  --keiko-size: clamp(150px, 32vh, 290px);
+
   position: absolute;
-  top: max(8px, calc(50% - 230px));
+  top: max(8px, calc(50% - 130px - var(--keiko-size, 150px) * 0.7));
   left: 50%;
   z-index: 73;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
   width: min(380px, calc(100% - 24px));
   max-height: calc(100% - 16px);
   transform: translateX(-50%);
@@ -84,6 +85,14 @@
   margin: 0;
   font-size: 13.5px;
   line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.cmpNotice {
+  display: block;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 
@@ -171,6 +180,11 @@
 .cmpControl[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
+}
+
+.cmpControl[aria-pressed="true"] {
+  background: var(--accent-glow);
+  color: var(--text-accent);
 }
 
 .cmpMirrored {

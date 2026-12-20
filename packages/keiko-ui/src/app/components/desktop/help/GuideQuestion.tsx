@@ -4,14 +4,22 @@ import {
   type HelpAnswerSourceWire,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { ApiError } from "@/lib/api";
+import type { OptionalWidgetMessageKey } from "@/lib/i18n-messages.optional.en";
 import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { formatUserError } from "../format-error";
 import { Icons } from "../Icons";
 import type { GuideSegment } from "./guideReading";
+import type { GuideDialogue, GuideMicrophoneProblem } from "./useGuideDialogue";
 import type { GuideExchange } from "./useGuideQuestion";
 import styles from "./GuideOrb.module.css";
 
+const MicIcon = Icons.mic;
 const SendIcon = Icons.arrowUp;
+
+const PROBLEM_KEYS = {
+  denied: "help.orb.mic.denied",
+  failed: "help.orb.mic.failed",
+} as const satisfies Record<GuideMicrophoneProblem, OptionalWidgetMessageKey>;
 
 /** The server's word for a chat model nobody activated, or that stopped being active. */
 function needsModel(exchange: GuideExchange | null): boolean {
@@ -94,6 +102,7 @@ interface QuestionAreaProps {
   readonly exchange: GuideExchange | null;
   /** Keiko knows that no chat model is active, so a question could not be answered. */
   readonly noModel: boolean;
+  readonly dialogue: GuideDialogue;
   readonly onAsk: (question: string) => void;
   readonly onOpenModelSettings: () => void;
 }
@@ -103,6 +112,7 @@ export function QuestionArea({
   t,
   exchange,
   noModel,
+  dialogue,
   onAsk,
   onOpenModelSettings,
 }: QuestionAreaProps): ReactNode {
@@ -118,12 +128,37 @@ export function QuestionArea({
           </button>
         </div>
       ) : null}
-      {noModel ? null : <QuestionForm t={t} onAsk={onAsk} />}
+      {noModel ? null : <QuestionForm t={t} dialogue={dialogue} onAsk={onAsk} />}
+      {dialogue.problem === null ? null : (
+        <p className={styles.cmpNotice} role="alert">
+          {t(PROBLEM_KEYS[dialogue.problem])}
+        </p>
+      )}
     </>
   );
 }
 
-function QuestionForm({ t, onAsk }: Pick<QuestionAreaProps, "t" | "onAsk">): ReactNode {
+function MicrophoneButton({ t, dialogue }: Pick<QuestionAreaProps, "t" | "dialogue">): ReactNode {
+  const label = t(dialogue.on ? "help.orb.mic.stop" : "help.orb.mic.start");
+  return (
+    <button
+      type="button"
+      className={`cmp-icon ui-tip ${styles.cmpControl}`}
+      data-tip={label}
+      aria-label={label}
+      aria-pressed={dialogue.on}
+      onClick={dialogue.toggle}
+    >
+      <MicIcon size={16} />
+    </button>
+  );
+}
+
+function QuestionForm({
+  t,
+  dialogue,
+  onAsk,
+}: Pick<QuestionAreaProps, "t" | "dialogue" | "onAsk">): ReactNode {
   const inputId = useId();
   const [draft, setDraft] = useState("");
   const onSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
@@ -150,6 +185,7 @@ function QuestionForm({ t, onAsk }: Pick<QuestionAreaProps, "t" | "onAsk">): Rea
           setDraft(event.target.value);
         }}
       />
+      {dialogue.offered ? <MicrophoneButton t={t} dialogue={dialogue} /> : null}
       <button
         type="submit"
         className={`cmp-icon ${styles.cmpControl}`}

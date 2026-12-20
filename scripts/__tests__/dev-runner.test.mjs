@@ -1748,6 +1748,8 @@ describe("forwardedUpstreamHeaders", () => {
     expect(csp).toMatch(/connect-src [^;]*wss:/);
     // Production directives that must NOT be relaxed:
     expect(csp).toMatch(/object-src 'none'/);
+    // Spoken text plays from an object URL, in development as in production.
+    expect(csp).toContain("media-src 'self' blob:;");
     expect(csp).toMatch(/frame-ancestors 'none'/);
     expect(csp).toMatch(/base-uri 'self'/);
     expect(csp).toMatch(/form-action 'self'/);

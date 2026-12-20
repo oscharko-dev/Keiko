@@ -383,6 +383,7 @@ function orbButton(guide: Locator): Locator {
 // step and goes home again. There is one orb, so a second guide takes it over.
 test("window help @smoke — the Keiko orb reads a guide and moves to another one", async ({
   page,
+  browserName,
 }) => {
   await seedHelpWindows(page);
   await page.goto("/");
@@ -398,7 +399,15 @@ test("window help @smoke — the Keiko orb reads a guide and moves to another on
   await expect(panel.getByRole("button", { name: "Pause reading" })).toBeFocused();
   // The orb lands at its full size and begins to read on its own.
   await expect(orb).toHaveAttribute("data-orb-state", "reading");
-  await expect.poll(async () => Math.round((await orb.boundingBox())?.width ?? 0)).toBe(150);
+  await expect
+    .poll(() =>
+      orb.evaluate((node: HTMLElement) => node.getBoundingClientRect().width - node.offsetWidth),
+    )
+    .toBeCloseTo(0, 0);
+  // The mascot's module loads under the served CSP. Only this engine draws WebGL without a GPU.
+  if (browserName === "chromium") {
+    await expect(orb.locator("[data-live] canvas")).toBeVisible();
+  }
 
   const currentStep = filesGuide.locator("[aria-current='step']");
   const steps = filesGuide.locator("ol > li");

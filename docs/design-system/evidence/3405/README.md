@@ -1444,6 +1444,14 @@ were renewed from a clean clone of `0d0410a8c`, which also holds the wrapping Se
 comparison of the 14 captures with the committed ones showed no visible change, so the committed
 ones were kept.
 
+## Keiko's voice and mascot in the help guides — 2026-12-13 (#4655)
+
+The optional widget catalogs gained the texts for Keiko's greeting, the microphone and a voice that
+failed. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records
+were renewed from a clean clone of `1f62b94aa`; the Editor bundle record now counts the six files the
+static export gained. A pixel comparison of the 14 captures with the committed ones showed no
+visible change, so the committed ones were kept.
+
 ## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
 
 The window help branch was merged with `dev` after #4681; the suite now uses the paired browser
@@ -1465,6 +1473,13 @@ in words what their picture showed. The nine Chromium cases passed in the Linux 
 26.13.1. The three records were renewed from a clean clone of `88758bd84`, which also contains the
 merge with #4698. The committed captures were kept.
 
+## Keiko's mascot merged with the text-only guides — 2026-12-16 (#4655)
+
+The mascot branch was merged with the window help branch after #4709. The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The three records were renewed from a clean clone of
+`7411a48fc`; the Editor bundle record now counts 476 files in the static export. A pixel comparison
+of the 14 captures with the committed ones showed no visible change, so the committed ones were kept.
+
 ## Window help merged with connected PDFs — 2026-12-16 (#4656)
 
 The epic branch took over #4760 from `dev`. The nine Chromium cases passed in the Linux gates image
@@ -1483,3 +1498,10 @@ captures were kept.
 The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. The nine
 Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
 from a clean clone of commit `de28bd6f0`. The committed captures were kept.
+
+## Keiko's mascot merged with the lazy help loader — 2026-12-19 (#4655)
+
+The mascot branch was merged with the window help branch after the merge with `dev` at `32ed385aa`.
+The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were
+renewed from a clean clone of `c0cffcb3e`; the Editor bundle record now counts 482 files in the static
+export. A pixel comparison showed no visible change in 13 of the 14 captures. `10-responsive-manual-path.png` now comes out 262 instead of 232 pixels wide; the mascot does not touch the update window, and the epic branch kept the committed captures after the same `dev` merge, so they were kept here too.

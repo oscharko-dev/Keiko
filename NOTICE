@@ -5,3 +5,7 @@ This product includes software authored by oscharko-dev.
 
 This NOTICE file is provided for attribution purposes only. Its contents do not
 modify the Apache License 2.0 that applies to this repository.
+
+packages/keiko-ui/public/keiko-avatar/keiko-avatar.min.js contains three.js,
+Copyright 2010-2025 three.js authors, used under the MIT License. Its license
+text is kept next to that file in three.LICENSE.txt.

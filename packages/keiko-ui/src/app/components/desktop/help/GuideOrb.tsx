@@ -3,28 +3,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { HelpGuideWire } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { useLocale } from "@/lib/i18n";
-import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
-import { useOptionalChatSessionCatalog } from "../context/ChatSessionContext";
 import { GuideOrbPanel } from "./GuideOrbPanel";
-import {
-  markOfSource,
-  type GuideMark,
-  type GuideReadingAction,
-  type GuideReadingState,
-  type GuideSegment,
-} from "./guideReading";
-import type { HelpTopic } from "./helpTopics";
-import { KeikoOrb, type KeikoOrbState } from "./KeikoOrb";
+import { KeikoOrb } from "./KeikoOrb";
 import { flyOrb, placeDock } from "./orbMotion";
-import { useGuideQuestion, type GuideExchange, type GuideQuestion } from "./useGuideQuestion";
-import { useGuideReading } from "./useGuideReading";
+import { useGuideSession, type GuideSessionOptions } from "./useGuideSession";
 import styles from "./GuideOrb.module.css";
 
 /** The elements the orb moves between: its button's mini orb, the guide's window, the workspace. */
@@ -34,47 +20,24 @@ export interface OrbStage {
   readonly origin: Element;
 }
 
-interface GuideOrbProps {
-  readonly t: OptionalWidgetTranslate;
-  readonly topic: HelpTopic;
-  readonly guide: HelpGuideWire;
-  readonly segments: readonly GuideSegment[];
+interface GuideOrbProps extends GuideSessionOptions {
   readonly stage: OrbStage;
-  /** The orb came from another guide: it is already in place and only changes what it reads. */
-  readonly takenOver: boolean;
   /** Set while the guide's button asks the orb to come back. */
   readonly leaving: boolean;
   readonly onClose: () => void;
   readonly onClosed: () => void;
-  readonly onMarkChange: (mark: GuideMark) => void;
   readonly onOpenModelSettings: () => void;
 }
 
-/** An answer marks its source; until there is one, the guide marks what the reading came to. */
-function markOf(
-  exchange: GuideExchange | null,
-  readingMark: GuideMark,
-  stepCount: number,
-): GuideMark {
-  return exchange?.status === "answered"
-    ? markOfSource(exchange.response.source, stepCount)
-    : readingMark;
-}
-
-function orbStateOf(exchange: GuideExchange | null, reading: boolean): KeikoOrbState {
-  if (exchange?.status === "thinking") return "thinking";
-  return reading ? "reading" : "idle";
-}
-
-/** The Keiko orb in the middle of the workspace, reading one guide, with its panel underneath. */
+/** Keiko in the middle of the workspace, standing on his panel and reading one guide. */
 export function GuideOrb(props: GuideOrbProps): ReactNode {
   const { stage, segments, takenOver, leaving, onClose, onClosed } = props;
   const dockRef = useRef<HTMLDivElement>(null);
   const orbRef = useRef<HTMLDivElement>(null);
   const playRef = useRef<HTMLButtonElement>(null);
-  const { reading, dispatch, questions, noModel } = useGuideSession(props);
-  const { dismiss } = questions;
-  const segment = segments[reading.segment];
+  const session = useGuideSession(props);
+  const { dispatch, end } = session;
+  const segment = segments[session.reading.segment];
 
   useDockPlacement(dockRef, stage);
   const landed = useOrbFlight(orbRef, stage, { takenOver, leaving, onClosed });
@@ -85,67 +48,30 @@ export function GuideOrb(props: GuideOrbProps): ReactNode {
     dispatch("start");
   }, [landed, dispatch]);
   useEffect(() => {
-    if (!leaving) return;
-    dismiss();
-    dispatch("stop");
-  }, [leaving, dismiss, dispatch]);
+    if (leaving) end();
+  }, [leaving, end]);
 
   if (segment === undefined) return null;
-  const orbState = orbStateOf(questions.exchange, reading.status === "reading");
   return createPortal(
     <div
       ref={dockRef}
       className={styles.cmpDock}
       data-panel={landed && !leaving ? "open" : "closed"}
     >
-      <KeikoOrb state={orbState} orbRef={orbRef} />
+      <KeikoOrb presence={session.presence} orbRef={orbRef} />
       <GuideOrbPanel
         t={props.t}
         guideTitle={props.guide.title}
-        orbState={orbState}
-        reading={reading}
+        session={session}
         segment={segment}
         segments={segments}
-        questions={questions}
-        noModel={noModel}
         onOpenModelSettings={props.onOpenModelSettings}
-        dispatch={dispatch}
         onClose={onClose}
         playRef={playRef}
       />
     </div>,
     stage.workspace,
   );
-}
-
-interface GuideSession {
-  readonly reading: GuideReadingState;
-  readonly dispatch: Dispatch<GuideReadingAction>;
-  readonly questions: GuideQuestion;
-  /** Keiko knows that no chat model is active, so a question could not be answered. */
-  readonly noModel: boolean;
-}
-
-/** What the orb reads and answers about its guide; the guide marks the part it is at. */
-function useGuideSession({ topic, guide, segments, onMarkChange }: GuideOrbProps): GuideSession {
-  const stepCount = guide.steps.length;
-  const [reading, dispatch] = useGuideReading(topic, stepCount, segments.length);
-  const catalog = useOptionalChatSessionCatalog();
-  const questions = useGuideQuestion({
-    topic,
-    uiLanguage: useLocale(),
-    guide,
-    modelId: catalog?.selectedModel,
-  });
-  const mark = markOf(
-    questions.exchange,
-    reading.status === "idle" ? null : reading.segment,
-    stepCount,
-  );
-  useEffect(() => {
-    onMarkChange(mark);
-  }, [mark, onMarkChange]);
-  return { reading, dispatch, questions, noModel: catalog?.noEligibleModels === true };
 }
 
 function useDockPlacement(

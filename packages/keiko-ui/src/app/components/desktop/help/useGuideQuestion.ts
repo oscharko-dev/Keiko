@@ -7,18 +7,22 @@ import {
 import { askHelpQuestion } from "./helpAnswerApi";
 
 /** The one question the panel shows, from being asked to its answer. */
-export type GuideExchange =
-  | { readonly status: "thinking"; readonly question: string }
-  | {
-      readonly status: "answered";
-      readonly question: string;
-      readonly response: HelpAnswerResponseWire;
-    }
-  | { readonly status: "failed"; readonly question: string; readonly error: unknown };
+export type GuideExchange = {
+  /** Counts the questions of this orb. */
+  readonly id: number;
+  readonly question: string;
+} & (
+  | { readonly status: "thinking" }
+  | { readonly status: "answered"; readonly response: HelpAnswerResponseWire }
+  | { readonly status: "failed"; readonly error: unknown }
+);
 
 export interface GuideQuestion {
   readonly exchange: GuideExchange | null;
-  readonly ask: (question: string) => void;
+  /** How many questions were asked so far. */
+  readonly asked: number;
+  /** Settles with the question's exchange once it is answered or failed, or null if it was dropped. */
+  readonly ask: (question: string) => Promise<GuideExchange | null>;
   /** Puts the question away, and stops an answer still being worked on. */
   readonly dismiss: () => void;
 }
@@ -31,6 +35,7 @@ type QuestionContext = Omit<HelpAnswerRequestWire, "question" | "history">;
  */
 export function useGuideQuestion(context: QuestionContext): GuideQuestion {
   const [exchange, setExchange] = useState<GuideExchange | null>(null);
+  const [asked, setAsked] = useState(0);
   const history = useRef<HelpAnswerRequestWire["history"]>([]);
   const running = useRef<AbortController | null>(null);
   const cancel = useCallback((): void => {
@@ -42,23 +47,33 @@ export function useGuideQuestion(context: QuestionContext): GuideQuestion {
     cancel();
     setExchange(null);
   }, [cancel]);
-  const ask = (question: string): void => {
+  const ask = async (question: string): Promise<GuideExchange | null> => {
     cancel();
-    const asked = new AbortController();
-    running.current = asked;
-    setExchange({ status: "thinking", question });
-    askHelpQuestion({ ...context, question, history: history.current }, asked.signal).then(
+    const request = new AbortController();
+    running.current = request;
+    const asking = { id: asked + 1, question };
+    setAsked(asking.id);
+    setExchange({ ...asking, status: "thinking" });
+    const settled = await answerOf(asking, request.signal);
+    if (request.signal.aborted) return null;
+    setExchange(settled);
+    return settled;
+  };
+  const answerOf = (
+    asking: Pick<GuideExchange, "id" | "question">,
+    signal: AbortSignal,
+  ): Promise<GuideExchange> => {
+    const { question } = asking;
+    return askHelpQuestion({ ...context, question, history: history.current }, signal).then(
       (response) => {
-        if (asked.signal.aborted) return;
-        history.current = [...history.current, { question, ...response }].slice(
-          -HELP_ANSWER_HISTORY_TURNS,
-        );
-        setExchange({ status: "answered", question, response });
+        if (!signal.aborted)
+          history.current = [...history.current, { question, ...response }].slice(
+            -HELP_ANSWER_HISTORY_TURNS,
+          );
+        return { ...asking, status: "answered", response };
       },
-      (error: unknown) => {
-        if (!asked.signal.aborted) setExchange({ status: "failed", question, error });
-      },
+      (error: unknown) => ({ ...asking, status: "failed", error }),
     );
   };
-  return { exchange, ask, dismiss };
+  return { exchange, asked, ask, dismiss };
 }

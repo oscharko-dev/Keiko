@@ -22,6 +22,8 @@ const PARSE_ECMASCRIPT_VERSION = 2020;
 const COMPATIBILITY_BASELINE = "ES2019-compatible syntax plus dynamic import";
 const STATIC_MEDIA_MODULE_WORKER_RE =
   /\/_next\/static\/media\/(?:[^/\r\n]+\.worker\.[A-Za-z0-9_-]+|editorWebWorkerMain\.[A-Za-z0-9_-]+)\.js$/u;
+// Keiko's 3D model is a prebuilt module the help orb imports by this one address.
+const KEIKO_AVATAR_MODULE = "keiko-avatar/keiko-avatar.min.js";
 const SYNTAX_VIOLATION_CHECKS = [
   {
     matches: (node) => node.type === "ChainExpression",
@@ -51,7 +53,7 @@ async function collectJavaScriptFiles(dir) {
     rejectUiStaticSymlink(entry);
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await collectJavaScriptFiles(full)));
+      files.push(...(await collectJavaScriptFiles(full))); // NOSONAR javascript:S9382 -- the order of the reported files stays the directory's
       continue;
     }
     if (entry.name.endsWith(".js")) {
@@ -101,8 +103,11 @@ function normalizedPath(value) {
   return value.split(sep).join("/");
 }
 
-function sourceTypeForStaticFile(file) {
-  return STATIC_MEDIA_MODULE_WORKER_RE.test(normalizedPath(file)) ? "module" : "script";
+function sourceTypeForStaticFile(file, staticRoot) {
+  const isModule =
+    STATIC_MEDIA_MODULE_WORKER_RE.test(normalizedPath(file)) ||
+    normalizedPath(relative(staticRoot, file)) === KEIKO_AVATAR_MODULE;
+  return isModule ? "module" : "script";
 }
 
 function parseJavaScript(source, sourceType) {
@@ -124,9 +129,9 @@ export async function checkUiStaticJavaScriptCompatibility(staticRoot = DEFAULT_
   const files = await collectJavaScriptFiles(trustedStaticRoot);
   const failures = [];
   for (const file of files) {
-    const source = await readFile(file, "utf8");
+    const source = await readFile(file, "utf8"); // NOSONAR javascript:S9382 -- one source and its syntax tree in memory at a time
     try {
-      parseJavaScript(source, sourceTypeForStaticFile(file));
+      parseJavaScript(source, sourceTypeForStaticFile(file, trustedStaticRoot));
     } catch (error) {
       const location =
         error && typeof error === "object" && "loc" in error && error.loc
