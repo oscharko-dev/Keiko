@@ -7532,6 +7532,10 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
         values: [
+          "chat-document-context",
+          "chat-attachment-upload",
+          "chat-tool-consent",
+          "chat-buffered-model-status",
           "chat-error-format",
           "chat-turn-recovery",
           "chat-tool-events",
