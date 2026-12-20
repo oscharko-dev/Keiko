@@ -2717,6 +2717,28 @@ describe("CodingWorkbenchWindow", () => {
     expect(within(alert).getByRole("button", { name: "Create error report" })).toBeInTheDocument();
   });
 
+  it.each([
+    ["CODING_RUNTIME_INVALID_INTENT", "warning"],
+    ["CODING_RUNTIME_EDITS_BLOCKED", "info"],
+  ] as const)(
+    "keeps the support report reachable for %s without asserting an error",
+    (code, tone) => {
+      renderWorkbench(
+        liveState({
+          mutation: {
+            status: "error",
+            kind: "follow-up",
+            requestId: "refused-request",
+            error: { code, message: "refused", retryable: false },
+          },
+        }),
+      );
+      const report = screen.getByRole("button", { name: "Create error report" });
+      expect(report.closest("output")).toHaveAttribute("data-tone", tone);
+      expect(report.closest('[role="alert"]')).toBeNull();
+    },
+  );
+
   it("keeps the unpaired browser state out of the standing workbench banner", (): void => {
     renderWorkbench(liveState({ canStart: false, pairing: "unpaired" }));
 

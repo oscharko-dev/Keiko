@@ -2199,18 +2199,29 @@ function WorkbenchAlert({
   readonly failure: CodingWorkbenchClientError | null;
 }): ReactNode {
   if (message === null) return null;
+  const report = workbenchFailureReport(failure);
   if (failure?.code === "CODING_RUNTIME_INVALID_INTENT") {
-    return <WorkbenchNotice tone="warning">{message}</WorkbenchNotice>;
+    return (
+      <WorkbenchNotice tone="warning">
+        {message}
+        {report}
+      </WorkbenchNotice>
+    );
   }
   if (failure?.code === "CODING_RUNTIME_EDITS_BLOCKED") {
-    return <WorkbenchNotice tone="info">{message}</WorkbenchNotice>;
+    return (
+      <WorkbenchNotice tone="info">
+        {message}
+        {report}
+      </WorkbenchNotice>
+    );
   }
   const Mark = Icons.error;
   return (
     <p className={styles.alert} role="alert">
       <Mark size={16} aria-hidden="true" />
       {message}
-      {workbenchFailureReport(failure)}
+      {report}
     </p>
   );
 }
