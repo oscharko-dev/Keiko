@@ -1,6 +1,8 @@
 // All effects in a scene share one 17-second clock. The HTML alone is the final frame.
 ((): void => {
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let reduced = motion.matches;
+  const refreshScenes: (() => void)[] = [];
   const seconds = 17;
 
   function reveal(
@@ -130,14 +132,11 @@
   }
 
   function controls(figure: HTMLElement, button: HTMLElement, steps: HTMLElement): void {
-    if (
-      reduced.matches &&
-      (steps.contains(document.activeElement) || document.activeElement === button)
-    ) {
+    if (reduced && (steps.contains(document.activeElement) || document.activeElement === button)) {
       figure.querySelector("figcaption")?.focus({ preventScroll: true });
     }
-    steps.hidden = reduced.matches;
-    button.hidden = reduced.matches;
+    steps.hidden = reduced;
+    button.hidden = reduced;
   }
 
   interface State {
@@ -150,7 +149,7 @@
     return (
       state.visible &&
       !document.hidden &&
-      !reduced.matches &&
+      !reduced &&
       !state.paused &&
       !state.hovered &&
       !state.focused
@@ -183,12 +182,12 @@
       refresh();
     });
     document.addEventListener("visibilitychange", refresh);
-    reduced.addEventListener("change", refresh);
+    refreshScenes.push(refresh);
   }
 
   function setPlayback(items: Animation[], active: boolean): void {
     for (const effect of items) {
-      if (reduced.matches) effect.cancel();
+      if (reduced) effect.cancel();
       else if (active) effect.play();
       else if (effect.playState !== "idle") effect.pause();
     }
@@ -208,7 +207,7 @@
     }
     let items: Animation[] | undefined;
     const refresh = (): void => {
-      if (reduced.matches) clearStep();
+      if (reduced) clearStep();
       controls(figure, button, steps);
       const active = runs(state);
       if (!items && active) items = timeline(scene);
@@ -219,7 +218,7 @@
     bindVisibility(figure, scene, state, refresh);
     for (const marker of markers) {
       marker.addEventListener("click", () => {
-        if (reduced.matches) return;
+        if (reduced) return;
         state.paused = true;
         items ??= timeline(scene);
         for (const effect of items) {
@@ -246,5 +245,11 @@
   }
   if ("IntersectionObserver" in window && typeof Element.prototype.animate === "function") {
     elements(document, ".demo").forEach(setup);
+    // Focus and intersection events may arrive before the media change. Keep
+    // every scene on the same preference until the browser delivers it.
+    motion.addEventListener("change", (event) => {
+      reduced = event.matches;
+      for (const refresh of refreshScenes) refresh();
+    });
   }
 })();

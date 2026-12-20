@@ -91,7 +91,11 @@ it("keeps all effects on one clock through pause, seeking and reduced motion", a
   expect(clocks.every((clock) => clock.playState === "running")).toBe(true);
   const play = exerciseControls(clocks);
   motion.matches = true;
-  motion.dispatchEvent(new Event("change"));
+  // A visibility notification can precede delivery of the media change.
+  listeners.at(-1)?.([{ isIntersecting: false }]);
+  expect(document.querySelectorAll(".playback[hidden]")).toHaveLength(0);
+  motion.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+  expect(document.querySelectorAll(".playback[hidden]")).toHaveLength(6);
   expect(document.activeElement).toBe(document.querySelector(".workspace figcaption"));
   expect(clocks.every((clock) => clock.playState === "idle")).toBe(true);
   expect(play.hidden).toBe(true);
