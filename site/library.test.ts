@@ -55,7 +55,8 @@ await test("search supports keyboard navigation, narrow layouts and recovery", a
   });
   page.setDefaultTimeout(2500);
   await page.goto(url("blog"));
-  const search = page.getByRole("searchbox");
+  const searchRegion = page.getByRole("search");
+  const search = searchRegion.getByRole("searchbox");
   const cards = page.locator(".stories article:visible");
   const count = await cards.count();
   await search.fill("citation");
@@ -65,8 +66,8 @@ await test("search supports keyboard navigation, narrow layouts and recovery", a
   assert.equal(await cards.count(), 1);
   assert.equal(await cards.locator("a").getAttribute("href"), "test-a-rule.html");
   await search.fill("nonexistent");
-  assert.match(await page.getByRole("status").innerText(), /No matching/u);
-  await page.getByRole("button", { name: "Clear search" }).click();
+  assert.match(await searchRegion.getByRole("status").innerText(), /No matching articles/u);
+  await searchRegion.getByRole("button", { name: "Clear search" }).click();
   assert.equal(await cards.count(), count);
   assert.ok(await search.evaluate((el) => el.matches(":focus")));
   await search.fill("partly");

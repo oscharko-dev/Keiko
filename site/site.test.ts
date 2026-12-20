@@ -230,9 +230,10 @@ async function checkLibrary(page: Page): Promise<void> {
       await checkPage(page);
     }
     if (name === "docs") {
-      const search = page.getByRole("searchbox");
+      const searchRegion = page.getByRole("search");
+      const search = searchRegion.getByRole("searchbox");
       await search.fill("missingzzz");
-      assert.match(await page.getByRole("status").innerText(), /No matching/u);
+      assert.match(await searchRegion.getByRole("status").innerText(), /No matching guides/u);
       await search.press("Escape");
       assert.equal(await page.locator(".chapters a:visible").count(), 8);
       await search.fill("proxy");
