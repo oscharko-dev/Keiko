@@ -142,6 +142,7 @@ import {
   captureGatewayConfiguration,
   projectConfiguredGateway,
   readGatewayConfigurationStorage,
+  sameGatewayStorageRevision,
 } from "./gateway-configuration-stamp.js";
 import {
   cancelGatewaySetupEmbeddingSelection,
@@ -3965,7 +3966,7 @@ function persistGatewayConfig(
   deps: UiHandlerDeps,
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): void {
-  const digest = persistSealedGatewayConfig(
+  const revision = persistSealedGatewayConfig(
     { ...raw, schemaVersion: GATEWAY_CONFIG_SCHEMA_VERSION },
     {
       env: deps.env,
@@ -3976,7 +3977,7 @@ function persistGatewayConfig(
     },
   );
   const holder = deps.gatewayConfig;
-  if (holder?.storagePath === storagePath) holder.recordStoredConfiguration?.(digest);
+  if (holder?.storagePath === storagePath) holder.recordStoredConfiguration?.(revision);
 }
 
 interface SetupRequest {
@@ -8939,7 +8940,7 @@ export function rehydratedGatewayConfigForUpdate(
   const { storagePath } = gatewayConfig;
   if (existsSync(storagePath))
     return loadStoredGatewayConfig(storagePath, deps, correlationId, deps.env);
-  return gatewayConfig.storedConfigurationDigest?.() === undefined ? current : undefined;
+  return gatewayConfig.storedConfigurationRevision?.() === undefined ? current : undefined;
 }
 
 // The persisted file, parsed; undefined when nothing is stored or the file cannot be parsed.
@@ -9856,18 +9857,19 @@ export function readMetadataGatewayDeclarations(
   gatewayConfig: RuntimeGatewayConfig,
   env: EnvSource,
 ): GatewayMetadataDeclarations | undefined {
-  const acceptedDigest = gatewayConfig.storedConfigurationDigest?.();
+  const acceptedRevision = gatewayConfig.storedConfigurationRevision?.();
   const hasRerankerOverrides = [...RERANKER_CONNECTION_OVERRIDES].some(
     (name) => (env[name]?.length ?? 0) > 0,
   );
   if (
-    acceptedDigest === undefined &&
+    acceptedRevision === undefined &&
     !hasRerankerOverrides &&
     !hasGatewayProviderOverrides(config, env)
   )
     return undefined;
   const stored = readGatewayConfigurationStorage(gatewayConfig.storagePath);
-  if (stored?.digest !== acceptedDigest) throw new GatewayMetadataSourceChangedError();
+  if (!sameGatewayStorageRevision(stored?.revision, acceptedRevision))
+    throw new GatewayMetadataSourceChangedError();
   if (stored === undefined) {
     if (hasRerankerOverrides && config.reranker !== undefined)
       throw new GatewayMetadataSourceChangedError();

@@ -243,8 +243,10 @@ import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { correlationIdOrUnknown, newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { logRetrievalModelChanges } from "./gateway-retrieval-model-evidence.js";
 import {
-  gatewayConfigurationStorageDigest,
   projectConfiguredGateway,
+  readGatewayStorageRevision,
+  sameGatewayStorageRevision,
+  type GatewayStorageRevision,
 } from "./gateway-configuration-stamp.js";
 import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
@@ -783,9 +785,10 @@ export interface RuntimeGatewayConfig {
     ((reporter: (report: ContextWindowReport) => void) => void) | undefined;
   readonly initializationCorrelationId?: string | undefined;
   readonly storagePath: string;
-  /** Accepted file bytes, independent of catalog refresh. Null means the load could not be stamped. */
-  readonly storedConfigurationDigest?: (() => string | null | undefined) | undefined;
-  readonly recordStoredConfiguration?: ((digest: string) => void) | undefined;
+  /** Accepted storage snapshot. Null means the load could not establish a stable revision. */
+  readonly storedConfigurationRevision?:
+    (() => GatewayStorageRevision | null | undefined) | undefined;
+  readonly recordStoredConfiguration?: ((revision: GatewayStorageRevision) => void) | undefined;
   current(): GatewayConfig | undefined;
   /** Accepted connection/source snapshot, retained when its active catalog becomes empty. */
   readonly configured?: (() => GatewayConfig | undefined) | undefined;
@@ -1905,16 +1908,16 @@ function recordConfigLoadFailure(
 interface ResolvedGatewayConfiguration {
   readonly config: GatewayConfig | undefined;
   readonly configPresent: boolean;
-  readonly storageDigest?: string | null | undefined;
+  readonly storageRevision?: GatewayStorageRevision | null | undefined;
 }
 
 interface LoadedGatewayConfiguration extends ResolvedGatewayConfiguration {
   readonly storagePath: string;
 }
 
-function tryGatewayStorageDigest(path: string): string | undefined {
+function tryGatewayStorageRevision(path: string): GatewayStorageRevision | undefined {
   try {
-    return gatewayConfigurationStorageDigest(path);
+    return readGatewayStorageRevision(path);
   } catch {
     throw new ConfigInvalidError("The gateway configuration could not be read.");
   }
@@ -1935,13 +1938,14 @@ function resolveConfig(
 ): ResolvedGatewayConfiguration {
   const path = configPath ?? localConfigPath;
   try {
-    const before = tryGatewayStorageDigest(path);
+    const before = tryGatewayStorageRevision(path);
     const config = loadConfigFromFile(path, env, { secretResolver });
-    const after = tryGatewayStorageDigest(path);
+    const after = tryGatewayStorageRevision(path);
     return {
       config,
       configPresent: true,
-      storageDigest: before !== undefined && before === after ? before : null,
+      storageRevision:
+        before !== undefined && sameGatewayStorageRevision(before, after) ? before : null,
     };
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
@@ -2327,13 +2331,14 @@ function createRuntimeGatewayConfig(
     observations: new Map(),
     listeners: gatewayConfigListeners(),
   };
-  let storedConfigurationDigest = loaded.storageDigest;
+  let storedConfigurationRevision = loaded.storageRevision;
   const spend = acquireGatewaySpendBudgetForEnv(env);
   return {
     storagePath: loaded.storagePath,
-    storedConfigurationDigest: (): string | null | undefined => storedConfigurationDigest,
-    recordStoredConfiguration(digest): void {
-      storedConfigurationDigest = digest;
+    storedConfigurationRevision: (): GatewayStorageRevision | null | undefined =>
+      storedConfigurationRevision,
+    recordStoredConfiguration(revision): void {
+      storedConfigurationRevision = revision;
     },
     initializationCorrelationId: bootstrapCorrelationId,
     spendBudget: spend.budget,

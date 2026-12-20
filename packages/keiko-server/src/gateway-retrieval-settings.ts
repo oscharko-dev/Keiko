@@ -23,6 +23,8 @@ import {
 import {
   captureGatewayConfiguration,
   isCurrentGatewayConfiguration,
+  sameGatewayStorageRevision,
+  type GatewayStorageRevision,
 } from "./gateway-configuration-stamp.js";
 import { logEmbeddingSelection } from "./gateway-retrieval-model-evidence.js";
 import {
@@ -59,7 +61,7 @@ interface SelectionContext {
   readonly current: GatewayConfig;
   readonly configured: GatewayConfig;
   readonly generation: number;
-  readonly storageDigest: string | undefined;
+  readonly storageRevision: GatewayStorageRevision | undefined;
   readonly correlationId: string;
   readonly signal: AbortSignal;
 }
@@ -69,7 +71,7 @@ interface PendingEmbeddingSelection {
   readonly modelId: string | null;
   readonly impactRevision: string;
   readonly generation: number;
-  readonly storageDigest: string | undefined;
+  readonly storageRevision: GatewayStorageRevision | undefined;
   readonly targetProvider: string;
 }
 
@@ -162,8 +164,10 @@ function refused(
 function staleSelection(context: SelectionContext): RouteResult {
   // Recheck the accepted file after a delayed probe. A new preview only helps for live changes.
   if (
-    context.holder.storedConfigurationDigest?.() !==
-    captureGatewayConfiguration(context.holder).storageDigest
+    !sameGatewayStorageRevision(
+      context.holder.storedConfigurationRevision?.(),
+      captureGatewayConfiguration(context.holder).storageRevision,
+    )
   )
     return savedGatewayChanged(context);
   return refused(
@@ -267,7 +271,7 @@ function projectRoleUpdate(
 
 function readGatewayRoleDraft(context: SelectionContext): GatewayRoleDraft | RouteResult {
   const { configured, holder, deps, correlationId } = context;
-  if (holder.storedConfigurationDigest?.() !== context.storageDigest)
+  if (!sameGatewayStorageRevision(holder.storedConfigurationRevision?.(), context.storageRevision))
     return savedGatewayChanged(context);
   try {
     const declarations = readMetadataGatewayDeclarations(configured, holder, deps.env);
@@ -417,7 +421,7 @@ function previewEmbedding(
     modelId,
     impactRevision: impact.revision,
     generation: context.generation,
-    storageDigest: context.storageDigest,
+    storageRevision: context.storageRevision,
     targetProvider: target.provider,
   });
   return { status: 200, body: preview };
@@ -450,7 +454,7 @@ function matchingEmbeddingPreview(
     pending?.preview.revision !== request.revision ||
     pending.modelId !== request.modelId ||
     pending.generation !== context.generation ||
-    pending.storageDigest !== context.storageDigest
+    !sameGatewayStorageRevision(pending.storageRevision, context.storageRevision)
   )
     return undefined;
   return pending;

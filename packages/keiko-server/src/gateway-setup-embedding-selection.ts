@@ -10,7 +10,9 @@ import { correlationIdOrUnknown } from "./correlation.js";
 import type { RuntimeGatewayConfig, UiHandlerDeps } from "./deps.js";
 import {
   isCurrentGatewayConfiguration,
+  sameGatewayStorageRevision,
   type GatewayConfigurationStamp,
+  type GatewayStorageRevision,
 } from "./gateway-configuration-stamp.js";
 import { logEmbeddingSelection } from "./gateway-retrieval-model-evidence.js";
 import {
@@ -36,7 +38,7 @@ interface PendingSelection {
   readonly preview: GatewaySetupEmbeddingChangePreview;
   readonly workbenchSlot: number | undefined;
   readonly generation: number;
-  readonly storageDigest: string | undefined;
+  readonly storageRevision: GatewayStorageRevision | undefined;
   readonly target: EmbeddingBinding;
   readonly impactRevision: string;
 }
@@ -117,7 +119,7 @@ function previewEmbeddingChange(
     preview,
     workbenchSlot: selection.workbenchSlot,
     generation: selection.stamp.generation,
-    storageDigest: selection.stamp.storageDigest,
+    storageRevision: selection.stamp.storageRevision,
     target,
     impactRevision: impact.revision,
   });
@@ -146,7 +148,7 @@ function completeApprovedSelection(
   const pending = currentPending(holder, workbenchSlot, revision);
   if (
     pending?.generation !== stamp.generation ||
-    pending.storageDigest !== stamp.storageDigest ||
+    !sameGatewayStorageRevision(pending.storageRevision, stamp.storageRevision) ||
     pending.impactRevision !== impact.revision ||
     !sameBinding(pending.target, target)
   )

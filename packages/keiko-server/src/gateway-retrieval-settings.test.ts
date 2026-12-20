@@ -48,6 +48,12 @@ import { deferred } from "./_support.js";
 import { buildUiHandlerDeps, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import {
+  captureGatewayConfiguration,
+  GatewayStorageRevision,
+  readGatewayStorageRevision,
+  sameGatewayStorageRevision,
+} from "./gateway-configuration-stamp.js";
+import {
   liteLlmDiscoveryConnections,
   normalizeDiscoveryPayloadForSetup,
   refreshLiteLlmGatewayCatalog,
@@ -262,6 +268,41 @@ function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsul
 }
 
 describe("Gateway Setup central embedding confirmation", () => {
+  it("uses a private Gateway revision and detects edits after saving a role", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    try {
+      const { revision } = await previewEmbedding(deps);
+      expect(
+        (await changeRoles(deps, { action: "confirm-embedding", revision, modelId: AFTER })).status,
+      ).toBe(200);
+
+      const saved = readFileSync(configPath, "utf8");
+      const holder = deps.gatewayConfig;
+      if (holder === undefined) throw new Error("Expected the configured Gateway.");
+      const accepted = holder.storedConfigurationRevision?.();
+      expect(accepted).toBeInstanceOf(GatewayStorageRevision);
+      expect(captureGatewayConfiguration(holder).storageRevision).toBe(accepted);
+      expect(JSON.stringify(accepted)).toBe("{}");
+      expect(sameGatewayStorageRevision(accepted, readGatewayStorageRevision(configPath))).toBe(
+        true,
+      );
+
+      const edited = saved.replace(/\n$/u, " ");
+      expect(edited).not.toBe(saved);
+      expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(saved));
+      writeFileSync(configPath, edited, "utf8");
+      expect(sameGatewayStorageRevision(accepted, readGatewayStorageRevision(configPath))).toBe(
+        false,
+      );
+      expect(await changeRoles(deps, { action: "list-rerankers" })).toMatchObject({
+        status: 409,
+        body: { error: { code: "GATEWAY_CONFIG_STALE" } },
+      });
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it.each([
     { replacement: AFTER, deployments: ["work-chat", AFTER] },
     { replacement: BEFORE, deployments: ["work-chat", BEFORE] },
