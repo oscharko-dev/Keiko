@@ -3770,6 +3770,7 @@
     "keiko-ui/app/local-knowledge/detail-help",
     "keiko-ui/app/local-knowledge/disconnect-dialog",
     "keiko-ui/app/local-knowledge/embedding-migration-panel",
+    "keiko-ui/app/local-knowledge/failure-cause",
     "keiko-ui/app/local-knowledge/format-error",
     "keiko-ui/app/local-knowledge/html-manual-pod-refresh",
     "keiko-ui/app/local-knowledge/local-knowledge-i18n",
