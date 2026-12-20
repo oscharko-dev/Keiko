@@ -1,5 +1,8 @@
 import { homedir } from "node:os";
-import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway/internal/http";
+import {
+  noProxyMatches,
+  type OutboundHttpEgressConfig,
+} from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   mergedNpmConfig,
   PUBLIC_NPM_REGISTRY,
@@ -88,15 +91,6 @@ export function defaultNpmPackageSource(
   return text === undefined ? REFUSED_CONFIG : resolveNpmPackageSource(text, env, { scope: null });
 }
 
-function hostMatchesNoProxy(host: string, noProxy: readonly string[] | undefined): boolean {
-  return (noProxy ?? []).some((raw) => {
-    const rule = raw.trim().toLowerCase().replace(/:\d+$/u, "");
-    if (rule === "*") return true;
-    const suffix = rule.replace(/^\*?\./u, "");
-    return suffix !== "" && (host === suffix || host.endsWith(`.${suffix}`));
-  });
-}
-
 /**
  * The registry the verifier's dependency install reads from (#4877): the default registry of the
  * person's npm configuration with its host-side credential, reached through Keiko's forward proxy
@@ -142,7 +136,7 @@ function registryUpstreamProxy(
 ): string | undefined {
   const proxy = egress?.httpsProxy ?? egress?.httpProxy;
   if (proxy === undefined || new URL(proxy).protocol !== "http:") return undefined;
-  return hostMatchesNoProxy(registry.hostname.toLowerCase(), egress?.noProxy) ? undefined : proxy;
+  return noProxyMatches(registry, egress?.noProxy) ? undefined : proxy;
 }
 
 /**

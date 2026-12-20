@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b15e0e0c2351e205664fda462a8f36a4bc19480020ab2f430da2791c1c86aa05",
+    "catalogDigest": "be1c5245328d2d8fd46f05babf6c88f7cbe028e13d20f66eb914305ba0a7728b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -28910,7 +28910,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.closed.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:371",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1810"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1828"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28954,7 +28954,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.half-open.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:332",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1697"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1715"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29009,7 +29009,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.opened.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:348",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1783"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1801"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29133,7 +29133,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.wait.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:1356",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1615"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1618"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44305,7 +44305,7 @@
         "proofIds": ["http.gateway.egress.planned.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2026"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2050"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44348,7 +44348,7 @@
         "proofIds": ["http.gateway.fetch.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:161",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2246"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2270"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44397,7 +44397,7 @@
         "proofIds": ["http.gateway.fetch.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2303"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2327"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44456,7 +44456,7 @@
         "proofIds": ["http.gateway.fetch.started.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:140",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2205"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2229"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44499,7 +44499,7 @@
         "proofIds": ["http.gateway.tls.ca-bundle-fallback.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:92",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1781"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1805"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44547,7 +44547,7 @@
         "proofIds": ["http.gateway.tls.trust-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:69",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1762"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1786"]
       },
       {
         "contractKind": "activity-log-operation",
