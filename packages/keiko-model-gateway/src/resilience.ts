@@ -1457,14 +1457,14 @@ export class CircuitBreaker {
   // half-open as a side effect when cooldown has passed).
   // In half-open, at most config.halfOpenProbes concurrent probes are admitted; excess
   // callers receive CircuitOpenError until a probe slot is freed by recordSuccess/Failure.
-  assertAllowed(correlationId?: string): CircuitBreakerAdmission {
+  assertAllowed(correlationId?: string, callerSignal?: AbortSignal): CircuitBreakerAdmission {
     if (this.state === "open") {
       this.enterHalfOpenOrReject(correlationId);
     }
     if (this.state === "half-open") {
       this.admitProbeOrReject(correlationId);
     }
-    return this.createAdmission(correlationId);
+    return this.createAdmission(correlationId, callerSignal);
   }
 
   waitForAdmission(options: CircuitAdmissionWait): Promise<{
@@ -1491,7 +1491,10 @@ export class CircuitBreaker {
         const blocked = this.blockedWait(recovering, options.jitterMs);
         if (remainingMs <= 0) throw this.waitBudgetError(options, blocked, remainingMs);
         if (blocked === undefined) {
-          resolve({ admission: this.assertAllowed(options.correlationId), remainingMs });
+          resolve({
+            admission: this.assertAllowed(options.correlationId, options.signal),
+            remainingMs,
+          });
           return;
         }
         if (blocked.delayMs >= remainingMs && blocked.reason !== "probe-saturated")
@@ -1629,7 +1632,20 @@ export class CircuitBreaker {
 
   // Each admission settles once. Circuit state and probe ownership stay generation-bound;
   // parallel recovery minima may extend only the open outage caused by that generation.
-  private createAdmission(correlationId: string | undefined): CircuitBreakerAdmission {
+  //
+  // An attempt whose CALLER's own signal has fired ended by the caller's decision, whatever error it
+  // surfaced, so it is never a provider failure. A caller deadline such as `AbortSignal.timeout`
+  // around an auxiliary call aborts with a `TimeoutError` DOMException, which the adapter reports as
+  // a provider-class `TimeoutError`, yet the provider was never given the time to answer. Counting it
+  // let five parallel grounded chats on a slower gateway open the breaker through their own 750 ms
+  // query-rewrite deadline and lock the model for every caller for 30 s (1.6.0 smoke test with five
+  // sessions). The gateway's own silence and budget deadlines never fire the caller's signal, so a
+  // provider that really stays silent still counts. Deciding it here, where every admission settles,
+  // covers every gateway path that holds one.
+  private createAdmission(
+    correlationId: string | undefined,
+    callerSignal: AbortSignal | undefined,
+  ): CircuitBreakerAdmission {
     const origin = { generation: this.generation, halfOpen: this.state === "half-open" };
     let settled = false;
     return {
@@ -1637,7 +1653,9 @@ export class CircuitBreaker {
       settle: (outcome, error): void => {
         if (settled) return;
         settled = true;
-        this.settleAdmission(origin, outcome, error, correlationId);
+        const counted =
+          outcome === "failure" && callerSignal?.aborted === true ? "non-provider-fault" : outcome;
+        this.settleAdmission(origin, counted, error, correlationId);
       },
     };
   }
