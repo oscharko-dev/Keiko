@@ -1753,7 +1753,7 @@ function focusCreatedWindow(id: string): void {
   });
 }
 
-function focusKnowledgeChatComposer(id: string): void {
+function focusKnowledgeChatComposer(id: string): () => void {
   const intent = new AbortController();
   const initialFocus = document.activeElement;
   const selector = `[data-window-id="${CSS.escape(id)}"]`;
@@ -1796,6 +1796,7 @@ function focusKnowledgeChatComposer(id: string): void {
     attributeFilter: ["data-top", "hidden"],
   });
   requestAnimationFrame(focusWhenReady);
+  return cancel;
 }
 
 function layoutAndViewCommands(
@@ -3229,6 +3230,17 @@ function AppShellInner(): ReactNode {
   // "Use in chat" from the Knowledge Pods overview opens a new chat directly, as the New chat
   // dialog does with its default title; the workspace then connects the pod to it. At the
   // parallel-session limit `add` refuses the window and the limit notice explains.
+  const pendingKnowledgeFocus = useRef<{ readonly id: string; readonly cancel: () => void } | null>(
+    null,
+  );
+  useEffect(() => () => pendingKnowledgeFocus.current?.cancel(), []);
+  useEffect(() => {
+    const pending = pendingKnowledgeFocus.current;
+    if (pending !== null && !ws.wins.some((win) => win.id === pending.id)) {
+      pending.cancel();
+      pendingKnowledgeFocus.current = null;
+    }
+  }, [ws.wins]);
   const openChatForKnowledge = useCallback((): string | null => {
     const cfg = prepareNewWindowCfg(
       "chat",
@@ -3238,7 +3250,9 @@ function AppShellInner(): ReactNode {
       session.creationModelChoice,
     );
     const createdId = ws.api.add("chat", cfg);
-    if (createdId !== null) focusKnowledgeChatComposer(createdId);
+    pendingKnowledgeFocus.current?.cancel();
+    pendingKnowledgeFocus.current =
+      createdId === null ? null : { id: createdId, cancel: focusKnowledgeChatComposer(createdId) };
     return createdId;
   }, [session.activeProject?.path, session.creationModelChoice, ws.api]);
   const closeDialog = useCallback((): void => {
