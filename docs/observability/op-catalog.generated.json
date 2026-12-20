@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b15e0e0c2351e205664fda462a8f36a4bc19480020ab2f430da2791c1c86aa05",
+    "catalogDigest": "d1b02e55a1c77400cbf7cb105fbc342deb7de3c3a8f82210be0899c67904f191",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -28910,7 +28910,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.closed.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:371",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1810"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1828"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28954,7 +28954,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.half-open.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:332",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1697"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1715"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29009,7 +29009,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.opened.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:348",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1783"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1801"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29133,7 +29133,7 @@
         "failureClasses": ["gateway-circuit-breaker"],
         "proofIds": ["gateway.circuit.wait.emitted-line"],
         "registrationSite": "packages/keiko-model-gateway/src/resilience.ts:1356",
-        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1615"]
+        "emitterSites": ["packages/keiko-model-gateway/src/resilience.ts:1618"]
       },
       {
         "contractKind": "activity-log-operation",
