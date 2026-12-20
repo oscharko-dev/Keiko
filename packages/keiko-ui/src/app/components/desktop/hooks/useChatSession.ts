@@ -2000,12 +2000,7 @@ async function completeCreatedHistory(
       return complete(fresh);
     }
   } catch (error) {
-    reportClientDiagnostic("Chat history refresh after creation failed.", {
-      kind: "other",
-      correlationId: correlationIdOf(error) ?? load.correlationId,
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
+    reportChatWorkFailure("Chat history refresh after creation failed.", error, load.correlationId);
     if (fresh === undefined) return complete(historyAfterCreation(known, created));
   } finally {
     catalog.close();
@@ -3395,6 +3390,7 @@ function exactCanonicalAssistant(
 
 /** Cancellation may finish locally before the server settles its accepted canonical turn. */
 async function canonicalReconciliationPayload(input: {
+  readonly correlationId?: string;
   readonly chatId: string;
   readonly projectPath: string;
   readonly canonicalTurnRef: string;
@@ -3420,12 +3416,7 @@ async function canonicalReconciliationPayload(input: {
       payload = await read();
     } catch (error) {
       if (!input.signal.aborted && input.current())
-        reportClientDiagnostic("Canonical chat reconciliation failed.", {
-          correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
-          kind: "other",
-          errorKind: bffRequestErrorKind(error),
-          errorEvidence: clientErrorEvidence(error),
-        });
+        reportChatWorkFailure("Canonical chat reconciliation failed.", error, input.correlationId);
       // The last server observation remains authoritative when a bounded retry cannot settle.
       return payload;
     }
@@ -3519,12 +3510,14 @@ interface TranscriptRead {
   readonly turn:
     | {
         readonly kind: "completed";
+        readonly correlationId?: string;
         readonly assistantId: string;
         readonly optimisticId?: string;
         readonly draftRevision?: number | undefined;
       }
     | {
         readonly kind: "uncertain";
+        readonly correlationId: string;
         readonly attachments: SentAttachmentContext;
         readonly optimisticId: string;
         readonly reference: string;
@@ -3794,14 +3787,28 @@ function matchesPendingToolStop(
   );
 }
 
-function launchChatWork(work: Promise<void>): void {
+// A failed BFF read owns its request id. A local error inherits the send that started the work.
+function reportChatWorkFailure(
+  message:
+    | "Chat stop notice failed."
+    | "Chat pending turn cancellation failed."
+    | "Chat history refresh after creation failed."
+    | "Canonical chat reconciliation failed."
+    | "Chat background work failed.",
+  error: unknown,
+  correlationId: string | undefined,
+): void {
+  reportClientDiagnostic(message, {
+    kind: "other",
+    correlationId: correlationIdOf(error) ?? correlationId ?? newClientCorrelationId(),
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+  });
+}
+
+function launchChatWork(work: Promise<void>, correlationId?: string): void {
   work.catch((error: unknown) => {
-    reportClientDiagnostic("Chat background work failed.", {
-      kind: "other",
-      correlationId: correlationIdOf(error),
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    });
+    reportChatWorkFailure("Chat background work failed.", error, correlationId);
   });
 }
 interface PendingStopInput {
@@ -3831,18 +3838,6 @@ function pendingStopTarget(
     return { chatId: saved.chatId, reference: Promise.resolve(saved.canonicalTurnRef) };
   return undefined;
 }
-function reportStopFailure(
-  message: "Chat stop notice failed." | "Chat pending turn cancellation failed.",
-  error: unknown,
-  correlationId: string | undefined,
-): void {
-  reportClientDiagnostic(message, {
-    kind: "other",
-    correlationId: correlationIdOf(error) ?? correlationId,
-    errorKind: bffRequestErrorKind(error),
-    errorEvidence: clientErrorEvidence(error),
-  });
-}
 /** Tells the server to stop a leased turn the browser has already detached from. */
 async function noticeServerOfStop(
   chatId: string,
@@ -3853,7 +3848,7 @@ async function noticeServerOfStop(
     const canonicalTurnRef = await canonicalTurnReferenceForClient(chatId, clientTurnId);
     await cancelDesktopChatTurn({ chatId, canonicalTurnRef });
   } catch (error) {
-    reportStopFailure("Chat stop notice failed.", error, correlationId);
+    reportChatWorkFailure("Chat stop notice failed.", error, correlationId);
   }
 }
 function restoredToolTurnStatus(message: ChatMessage): SendStatus {
@@ -5679,6 +5674,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               projectPath: read.projectPath,
               current,
               canonicalTurnRef: read.turn.reference,
+              correlationId: read.turn.correlationId,
               waitForTerminal: true,
               signal: read.controller.signal,
             }));
@@ -5705,7 +5701,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         turn,
       };
       transcriptRead.current = read;
-      if (turn.kind === "completed" || pending) launchChatWork(refreshTranscript(read));
+      if (turn.kind === "completed" || pending)
+        launchChatWork(refreshTranscript(read), read.turn.correlationId);
     },
     [refreshTranscript],
   );
@@ -5714,7 +5711,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const resume = (): void => {
       const read = transcriptRead.current;
       if (read !== undefined && !isInFlight(sendStatusRef.current))
-        launchChatWork(refreshTranscript(read));
+        launchChatWork(refreshTranscript(read), read.turn.correlationId);
     };
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);
@@ -5895,7 +5892,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         attempt ??= claimStoppedTurn(owner, predecessor, { chatId, controller });
         if (attempt !== undefined && ownsStoppedTurn(owner, attempt))
           setError(t("chat.pendingCancellation.unconfirmed"));
-        reportStopFailure("Chat pending turn cancellation failed.", error_, correlationId);
+        reportChatWorkFailure("Chat pending turn cancellation failed.", error_, correlationId);
       } finally {
         if (attempt !== undefined) settleStoppedToolTurn(owner, attempt, failed);
         if (settled !== undefined) presentSettledStop(owner, settled);
@@ -6076,6 +6073,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         )
           observeTranscript(chat, {
             kind: "completed",
+            correlationId: input.correlationId,
             draftRevision,
             assistantId: input.confirmedAssistantId,
             optimisticId,
@@ -6090,6 +6088,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           chat,
           {
             kind: "uncertain",
+            correlationId: input.correlationId,
             attachments: {
               consumedAttachmentIds: input.consumedAttachmentIds,
               disclosures: input.disclosures,

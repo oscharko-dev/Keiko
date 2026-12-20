@@ -5,6 +5,7 @@ import {
   type ChatDraft,
   type ChatDraftUpdate,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { Chat, ChatMessage, ModelCapability, ProjectWithAvailability } from "@/lib/types";
 import {
   askGrounded,
@@ -230,6 +231,33 @@ it("reads the complete post-commit transcript even when the recovery module fail
     window.dispatchEvent(new Event("online"));
   });
   expect(fetchChatMessages).not.toHaveBeenCalled();
+});
+
+it("retains the send id for a transcript read that fails without a request id", async () => {
+  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const pair = [row("question"), row("answer", "assistant")];
+  vi.mocked(sendDesktopChatStream).mockImplementationOnce(async (_input, _signal, handlers) => {
+    handlers.onDone({ chat, messages: pair });
+  });
+  vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("SYNTHETIC_HISTORY_DETAIL"));
+  await act(async () => {
+    await result.current.sendMessage({
+      text: "Synthetic question",
+      correlationId: "transcript-send",
+    });
+  });
+  expect(result.current.sendStatus).toBe("completed");
+  expectUnavailable("transcript-send");
+  expect(reportClientDiagnostic).toHaveBeenCalledWith(
+    "Chat background work failed.",
+    expect.objectContaining({
+      kind: "other",
+      correlationId: "transcript-send",
+      errorKind: expect.any(String),
+      errorEvidence: expect.objectContaining({ errorClass: "TypeError" }),
+    }),
+  );
 });
 
 it("settles an uncertain question on reconnect without waiting for the missing module", async () => {
@@ -590,19 +618,21 @@ it.each(["upload", "delete"] as const)(
   },
 );
 
+function stageGroundedChat(): void {
+  vi.mocked(fetchChats).mockResolvedValueOnce({
+    chats: [
+      {
+        ...chat,
+        connectedScopes: [{ kind: "files", relativePaths: ["README.md"], connectedAtMs: 1 }],
+      },
+    ],
+  });
+}
+
 it.each(["buffered", "grounded"] as const)(
   "keeps %s work local if approval observation is unavailable",
   async (route) => {
-    if (route === "grounded") {
-      vi.mocked(fetchChats).mockResolvedValueOnce({
-        chats: [
-          {
-            ...chat,
-            connectedScopes: [{ kind: "files", relativePaths: ["README.md"], connectedAtMs: 1 }],
-          },
-        ],
-      });
-    }
+    if (route === "grounded") stageGroundedChat();
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
     await waitFor(() => expect(result.current.loading).toBe(false));
     vi.doMock("@/lib/chat-tool-consent", unavailableChunk);
@@ -814,39 +844,45 @@ it.each([
   }
 });
 
-it("shares the generated send correlation across warm-up, transport and a live Stop", async () => {
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
-  const clientTurnId = "stop-live";
-  const pending = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
-  vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
-  vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [pending] });
-  const reply = hold<Awaited<ReturnType<typeof sendDesktopChat>>>();
-  vi.mocked(sendDesktopChat).mockReturnValueOnce(reply.promise);
-  vi.useFakeTimers();
-  let sending: Promise<void> | undefined;
-  await act(async () => {
-    sending = result.current.sendMessage({
-      text: "Review my file",
-      clientTurnId,
-      forceBuffered: true,
+it.each(["grounded", "buffered"] as const)(
+  "shares the %s send correlation across warm-up, transport and a live Stop",
+  async (route) => {
+    if (route === "grounded") stageGroundedChat();
+    const send = route === "grounded" ? askGrounded : sendDesktopChat;
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const clientTurnId = "stop-live";
+    const pending = pendingApproval(await canonicalTurnReferenceForClient(chat.id, clientTurnId));
+    vi.mocked(cancelDesktopChatTurn).mockResolvedValueOnce({ cancelled: false });
+    vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [pending] });
+    const reply = hold<never>();
+    vi.mocked(send).mockReturnValueOnce(reply.promise);
+    vi.useFakeTimers();
+    let sending: Promise<void> | undefined;
+    await act(async () => {
+      sending = result.current.sendMessage({
+        text: "Review my file",
+        clientTurnId,
+        forceBuffered: true,
+      });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(600);
     });
-    await vi.waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
-    await vi.advanceTimersByTimeAsync(600);
-  });
-  expect(result.current.sendStatus).toBe("awaiting-decision");
-  await act(async () => {
-    result.current.cancelSend();
-    await vi.waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
-    reply.reject(new DOMException("Stopped", "AbortError"));
-    await sending;
-  });
-  const correlationId = vi.mocked(sendDesktopChat).mock.calls[0]?.[2];
-  expect(correlationId).toBeTruthy();
-  expectUnavailable(correlationId);
-  const failures = vi
-    .mocked(reportClientDiagnostic)
-    .mock.calls.filter(([message]) => message === "Chat turn recovery could not be loaded.");
-  expect(failures).toHaveLength(1);
-  expect(result.current.sendStatus).toBe("cancelled");
-});
+    expect(result.current.sendStatus).toBe("awaiting-decision");
+    await act(async () => {
+      result.current.cancelSend();
+      await vi.waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
+      reply.reject(new DOMException("Stopped", "AbortError"));
+      await sending;
+    });
+    const correlationId = vi.mocked(send).mock.calls[0]?.[2];
+    expect(isActivityLogCorrelationId(correlationId)).toBe(true);
+    expect(correlationId).not.toBe(clientTurnId);
+    expectUnavailable(correlationId);
+    const failures = vi
+      .mocked(reportClientDiagnostic)
+      .mock.calls.filter(([message]) => message === "Chat turn recovery could not be loaded.");
+    expect(failures).toHaveLength(1);
+    expect(result.current.sendStatus).toBe("cancelled");
+  },
+);

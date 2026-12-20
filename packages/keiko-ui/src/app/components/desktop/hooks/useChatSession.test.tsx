@@ -4774,7 +4774,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
           expectedGroundingScopeIdentity: refreshed.groundingScopeIdentity,
         }),
         expect.any(AbortSignal),
-        expect.stringMatching(/^[a-zA-Z0-9-]{1,128}$/u),
+        expect.stringMatching(/^[0-9a-f-]{36}$/u),
       );
     },
   );
@@ -4968,7 +4968,7 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
         expectedGroundingScopeIdentity: persisted.groundingScopeIdentity,
       }),
       expect.any(AbortSignal),
-      expect.stringMatching(/^[a-zA-Z0-9-]{1,128}$/u),
+      expect.stringMatching(/^[0-9a-f-]{36}$/u),
     );
     expect(result.current.activeChat?.connectedScopes).toEqual(persisted.connectedScopes);
   });
