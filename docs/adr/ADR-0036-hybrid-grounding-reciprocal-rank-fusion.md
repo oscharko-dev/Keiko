@@ -277,9 +277,10 @@ models: when the caller names the central model (`centralEmbeddingModel`, which 
 Knowledge Pod retrieval path passes), a pod of any other model is refused as a whole, keyword lane
 included, and reported `identity-incompatible`. The retrieval activity names refused pods via
 evidence-safe labels and provides the route to re-indexing in the Knowledge Pods overview. The guard
-records `search.central-embedding-refused` once per refused pod in reach of the query, with its digest,
-a closed reason and the total refusal count. Lane-local fusion remains for the one admitted
-embedding space. Callers that name no central model (offline evaluation) keep the earlier
+records one `search.central-embedding-refused` warning under the search correlation for each otherwise
+reachable pod whose index model differs. It carries a `capsuleIdDigest`, the closed refusal reason
+`index-model-mismatch` and the query's total `refusedPodCount`. Lane-local fusion remains for the
+one admitted embedding space. Callers that name no central model (offline evaluation) keep the earlier
 per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
 model (#4821)").
 

@@ -1829,21 +1829,29 @@ function citationWarnings(markers: readonly GroundedUncertainty[], t: I18nTransl
 // answers, a truncated answer, and silent reranker degradation. Returns [] when the answer is
 // fully grounded. Every line is localised by marker KIND, never taken from the server's English
 // claim text.
-function hasNamedReindexRefusal(answer: GroundedAnswer): boolean {
-  return (
+function needsGenericNoEvidenceWarning(
+  answer: GroundedAnswer,
+  markerHasNoEvidence: boolean,
+): boolean {
+  const hasNamedRefusal =
     answer.groundingKind === "local-knowledge" &&
     answer.noEvidenceReason === "incompatible-embedding-identity" &&
-    reindexPodNames(answer).length > 0
+    reindexPodNames(answer).length > 0;
+  return (
+    !hasNamedRefusal &&
+    (markerHasNoEvidence || (answer.groundingKind === "local-knowledge" && answer.noEvidence))
   );
 }
 
 function groundedSummaryWarnings(answer: GroundedAnswer, t: I18nTranslate): readonly string[] {
   const warnings: string[] = [];
   const markers = answer.uncertainty;
-  const noEvidence =
-    markers.some((m) => m.kind === "no-evidence") ||
-    (answer.groundingKind === "local-knowledge" && answer.noEvidence);
-  if (noEvidence && !hasNamedReindexRefusal(answer)) {
+  if (
+    needsGenericNoEvidenceWarning(
+      answer,
+      markers.some((m) => m.kind === "no-evidence"),
+    )
+  ) {
     warnings.push(t("grounded.warning.noEvidence"));
   }
   warnings.push(...citationWarnings(markers, t));
