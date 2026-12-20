@@ -3242,7 +3242,7 @@ function AppShellInner(): ReactNode {
   useEffect(() => () => pendingKnowledgeFocus.current?.cancel(), []);
   useEffect(() => {
     const pending = pendingKnowledgeFocus.current;
-    if (pending !== null && !ws.wins.some((win) => win.id === pending.id)) {
+    if (pending !== null && ws.wins?.some((win) => win.id === pending.id) !== true) {
       pending.cancel();
       pendingKnowledgeFocus.current = null;
     }
