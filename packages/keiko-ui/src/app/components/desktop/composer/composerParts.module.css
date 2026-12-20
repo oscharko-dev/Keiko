@@ -31,6 +31,12 @@ div:has(> .cmpComposerInputStack) {
   min-block-size: var(--composer-input-min-height, calc(1lh + var(--space-2)));
 }
 
+.cmpComposerTextarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* One quiet line under the input for anything the composer has to say: a model check, a refused
    send, a skill that needs a connection. It stays separate from the control bar. */
 .cmpComposerNotice {

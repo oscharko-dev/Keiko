@@ -54,6 +54,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.action": "Verlauf",
+  "codingWorkbench.history.actionLabel": "Verlauf (Coding History)",
   "codingWorkbench.turnSummary.title": "Zusammenfassung",
   "codingWorkbench.turnSummary.review": "Änderungen prüfen",
   "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",

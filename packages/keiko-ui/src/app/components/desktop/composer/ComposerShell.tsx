@@ -72,6 +72,9 @@ export function useComposerAutoGrow(
     const textarea = textareaRef.current;
     if (textarea === null) return;
     textarea.style.height = "auto";
+    // Let rows and the shared input styles size an empty draft. Scroll height includes the
+    // placeholder when it wraps, but only draft text should grow the composer.
+    if (value.length === 0) return;
     textarea.style.height = `${String(Math.min(textarea.scrollHeight, COMPOSER_MAX_HEIGHT_PX))}px`;
   }, [textareaRef, value]);
 }

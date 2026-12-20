@@ -436,9 +436,8 @@
   display: grid;
   min-width: 0;
   min-height: 0;
-  /* The stream alone: the run status line sits in the composer dock (#4586). */
+  /* The stream owns its scrollport, and the outer session clips the frame. */
   grid-template-rows: minmax(3rem, 1fr);
-  overflow: clip;
 }
 
 .sessionStream {
@@ -2470,6 +2469,12 @@ details[open] > .cmpCmdSummary {
 }
 
 @container (max-width: 720px) {
+  .session {
+    /* A wrapped composer needs more room at narrow widths. Leave a readable stream and keep the
+       controls bottom-aligned while the status above them changes. */
+    grid-template-rows: minmax(3rem, 1fr) fit-content(max(50%, calc(100% - var(--space-16))));
+  }
+
   .runtimeControls > span {
     display: none;
   }

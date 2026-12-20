@@ -5,11 +5,11 @@ import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/edi
 
 test.afterEach(cleanupEditorWorkspaces);
 
-async function registerCheckout(page: Page): Promise<void> {
+async function registerCheckout(page: Page, name = "Workbench frame fixture"): Promise<void> {
   const { root } = createGitEditorWorkspace();
   const project = await page.request.post("/api/projects", {
     headers: { "X-Keiko-CSRF": "1" },
-    data: { path: root, name: "Workbench frame fixture" },
+    data: { path: root, name },
   });
   expect(project.ok(), await project.text()).toBe(true);
 }
@@ -87,4 +87,54 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   expect(await composerSpacing(page.getByRole("textbox", { name: "Chat message" }))).toEqual(
     workbenchSpacing,
   );
+});
+
+test("keeps the empty Workbench input to one visible line on a narrow window @smoke", async ({
+  page,
+}) => {
+  await registerCheckout(page, "Keyboard checkout");
+  await page.addInitScript(() => {
+    localStorage.setItem("keiko.locale", "de");
+  });
+  await page.setViewportSize({ width: 390, height: 860 });
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/");
+
+  const launcher = page.getByRole("button", { name: /^(Coding Workbench|Coding-Workbench)$/u });
+  await launcher.press("Enter");
+  const window = page.locator('[data-window-id="coding"]');
+  await expect(window.getByRole("button", { name: "Verlauf (Coding History)" })).toHaveText(
+    "Verlauf",
+  );
+  const repository = window.getByRole("combobox", { name: "Coding-Repository auswählen" });
+  await expect(repository).toBeEnabled();
+  await repository.press("Enter");
+  const menu = page.getByRole("listbox", { name: "Coding-Repository auswählen" });
+  await expect(menu.getByRole("option", { name: /Keyboard checkout/u })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(repository).toBeFocused();
+
+  const input = window.getByRole("textbox", { name: "Aufgabenanweisungen" });
+  await expect(input).toHaveValue("");
+  await input.focus();
+  const singleLineHeight = await input.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return Math.ceil(
+      parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+    );
+  });
+  await expect
+    .poll(async () => (await input.boundingBox())?.height)
+    .toBeLessThanOrEqual(singleLineHeight);
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await input.fill("First line\nSecond line\nThird line");
+  await expect
+    .poll(async () => (await input.boundingBox())?.height)
+    .toBeGreaterThan(singleLineHeight);
+  await input.clear();
+  await expect
+    .poll(async () => (await input.boundingBox())?.height)
+    .toBeLessThanOrEqual(singleLineHeight);
+  await expect(input).toBeFocused();
+  await expect(input).toBeInViewport({ ratio: 1 });
 });

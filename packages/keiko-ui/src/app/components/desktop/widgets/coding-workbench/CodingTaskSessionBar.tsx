@@ -139,7 +139,7 @@ function sessionActions(
     disabled: onChanges === undefined,
   };
   const history = {
-    label: t("codingWorkbench.history.title"),
+    label: t("codingWorkbench.history.actionLabel"),
     caption: t("codingWorkbench.history.action"),
     icon: Icons.codingHistory,
     run: onHistory,

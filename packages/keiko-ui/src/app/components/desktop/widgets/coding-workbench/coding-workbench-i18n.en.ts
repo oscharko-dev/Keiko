@@ -50,6 +50,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.action": "History",
+  "codingWorkbench.history.actionLabel": "Coding History",
   "codingWorkbench.turnSummary.title": "Turn summary",
   "codingWorkbench.turnSummary.review": "Review changes",
   "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
