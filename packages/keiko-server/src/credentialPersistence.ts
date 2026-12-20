@@ -12,7 +12,7 @@
 // plaintext config remains on disk and the next migration re-runs idempotently (the vault writes
 // overwrite), while `keiko repair` flags the lingering plaintext as an incomplete migration.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
@@ -21,7 +21,7 @@ import type { LocalVaultKeychainAccess } from "@oscharko-dev/keiko-security/secr
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { emitServerDiagnostic, type ServerDiagnosticSink } from "./diagnostics-log.js";
 import { contentFreeErrorClass } from "@oscharko-dev/keiko-activity-log";
-import { savePrivateJson } from "./private-json.js";
+import { savePrivateJson, serializePrivateJson } from "./private-json.js";
 import {
   hasPlaintextGatewayCredentials,
   prepareSealedProviderApiKeys,
@@ -130,7 +130,7 @@ function prunableSecretRefs(ctx: SealGatewayConfigContext): readonly string[] {
 export function persistSealedGatewayConfig(
   raw: Record<string, unknown>,
   ctx: SealGatewayConfigContext,
-): void {
+): string {
   const sealedProviders = prepareSealedProviderApiKeys({
     raw,
     env: ctx.env,
@@ -157,6 +157,7 @@ export function persistSealedGatewayConfig(
     sealedProviders.activeSecretRefs,
     previousRefs,
   );
+  return createHash("sha256").update(serializePrivateJson(sealed)).digest("hex");
 }
 
 export interface MigrateCredentialsOptions {

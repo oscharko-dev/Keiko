@@ -19,9 +19,13 @@ import {
   type GatewaySetupEmbeddingChangeResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
+  createDefaultChatCapability,
   createDefaultEmbeddingCapability,
+  findConfiguredCapability,
   parseGatewayConfig,
+  type GatewayConfig,
   type LiteLLMRerankRequest,
+  type ModelCapability,
   type RerankerConfig,
   type RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
@@ -43,7 +47,11 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 import { deferred } from "./_support.js";
 import { buildUiHandlerDeps, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
-import { normalizeDiscoveryPayloadForSetup } from "./gateway-setup.js";
+import {
+  liteLlmDiscoveryConnections,
+  normalizeDiscoveryPayloadForSetup,
+  refreshLiteLlmGatewayCatalog,
+} from "./gateway-setup.js";
 import {
   activeCentralEmbeddingProvider,
   centralEmbeddingModel,
@@ -104,8 +112,11 @@ function provider(modelId: string): { modelId: string; baseUrl: string; apiKey: 
 
 interface FixtureGatewayConfig {
   readonly providers: readonly (ReturnType<typeof provider> & {
-    readonly capability?: ReturnType<typeof createDefaultEmbeddingCapability>;
+    readonly capability?: ModelCapability;
+    readonly tokenCounter?: "litellm";
+    readonly catalogOrigin?: "explicit" | "discovered";
   })[];
+  readonly capabilities?: readonly ModelCapability[];
   readonly retrieval?: { readonly embeddingModelId: string };
   readonly grounding: { readonly maxRerankCandidates: number };
   readonly reranker?: RerankerConfig;
@@ -811,6 +822,141 @@ const STALE_GATEWAY_RESULT = {
   status: 409,
   body: { error: { code: "RETRIEVAL_SELECTION_STALE" } },
 };
+
+async function refreshWithNewEmbedding(
+  deps: UiHandlerDeps,
+  modelId: string,
+): Promise<GatewayConfig> {
+  const config = currentGatewayConfig(deps);
+  const connection = config === undefined ? undefined : liteLlmDiscoveryConnections(config)[0];
+  if (connection === undefined) throw new Error("Expected a discoverable Gateway connection.");
+  const discovery = deferred<ReturnType<typeof normalizeDiscoveryPayloadForSetup>>();
+  Object.assign(deps, { gatewayModelDiscovery: () => discovery.promise });
+  const refresh = refreshLiteLlmGatewayCatalog(
+    deps,
+    connection,
+    new AbortController().signal,
+    "retrieval-catalog-refresh-test",
+  );
+  discovery.resolve(
+    normalizeDiscoveryPayloadForSetup({
+      data: [
+        { model_name: "work-chat", model_info: { mode: "chat", max_input_tokens: 1024 } },
+        { model_name: BEFORE, model_info: { mode: "embedding" } },
+        { model_name: AFTER, model_info: { mode: "embedding" } },
+        { model_name: modelId, model_info: { mode: "embedding" } },
+        { model_name: RERANKER, model_info: { mode: "rerank" } },
+      ],
+    }),
+  );
+  expect(await refresh).toMatchObject({ succeeded: true });
+  const observed = currentGatewayConfig(deps);
+  if (observed === undefined) throw new Error("Expected the refreshed Gateway catalog.");
+  return observed;
+}
+
+describe("Roles supports refreshed catalogs", () => {
+  it("accepts the default Chat capability materialized at startup", async () => {
+    const saved = fixtureGatewayConfig();
+    const { deps, configPath } = retrievalSettingsFixture({}, undefined, {
+      ...saved,
+      providers: saved.providers.map((candidate) =>
+        candidate.modelId === "work-chat" ? { ...candidate, tokenCounter: "litellm" } : candidate,
+      ),
+    });
+    try {
+      const bytes = readFileSync(configPath, "utf8");
+      await deps.waitForStartupGatewayCatalog?.();
+      expect(currentGatewayConfig(deps)?.capabilities?.some(({ id }) => id === "work-chat")).toBe(
+        true,
+      );
+      await previewEmbedding(deps);
+      expect(readFileSync(configPath, "utf8")).toBe(bytes);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("accepts a source whose capabilities use a different order than its providers", async () => {
+    const { deps } = retrievalSettingsFixture({}, undefined, {
+      ...fixtureGatewayConfig(),
+      providers: [provider("work-chat"), provider(BEFORE), provider(AFTER)],
+      capabilities: [
+        createDefaultEmbeddingCapability(AFTER),
+        createDefaultChatCapability("work-chat"),
+        createDefaultEmbeddingCapability(BEFORE),
+      ],
+    });
+    try {
+      await previewEmbedding(deps);
+      expect((await changeRoles(deps, { action: "list-rerankers" })).status).toBe(200);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps observed capabilities and new aliases when publishing either role after a delayed refresh", async () => {
+    const saved = fixtureGatewayConfig();
+    const { deps, configPath } = retrievalSettingsFixture({}, undefined, {
+      ...saved,
+      reranker: FILE_RERANKER,
+      providers: saved.providers.map((candidate) => ({
+        ...candidate,
+        capability: candidate.capability ?? createDefaultChatCapability(candidate.modelId),
+        tokenCounter: "litellm",
+        catalogOrigin: "discovered",
+      })),
+    });
+    try {
+      const bytes = readFileSync(configPath, "utf8");
+      await deps.waitForStartupGatewayCatalog?.();
+      const stale = await previewEmbedding(deps);
+      const newlyDiscovered = "vectors-discovered";
+      const observed = await refreshWithNewEmbedding(deps, newlyDiscovered);
+      expect(findConfiguredCapability(observed, "work-chat")?.contextWindow).toBe(1024);
+      expect(observed.providers.map(({ modelId }) => modelId)).toContain(newlyDiscovered);
+      expect(readFileSync(configPath, "utf8")).toBe(bytes);
+      expect(
+        await changeRoles(deps, {
+          action: "confirm-embedding",
+          modelId: AFTER,
+          revision: stale.revision,
+        }),
+      ).toMatchObject(STALE_GATEWAY_RESULT);
+      const choices = await changeRoles(deps, { action: "list-rerankers" });
+      expect(choices).toMatchObject({ status: 200, body: { modelIds: [RERANKER] } });
+      const preview = await changeRoles(deps, {
+        action: "preview-embedding",
+        modelId: newlyDiscovered,
+      });
+      expect(preview).toMatchObject({ status: 200, body: { toModelId: newlyDiscovered } });
+      const { revision } = preview.body as GatewayEmbeddingChangePreview;
+      expect(
+        (
+          await changeRoles(deps, {
+            action: "confirm-embedding",
+            modelId: newlyDiscovered,
+            revision,
+          })
+        ).status,
+      ).toBe(200);
+      expect((await changeRoles(deps, { action: "set-reranker", modelId: null })).status).toBe(200);
+      const next = currentGatewayConfig(deps);
+      expect(next?.capabilities).toEqual(observed.capabilities);
+      expect(next?.providers).toEqual(observed.providers);
+      expect(centralEmbeddingModel(next)?.modelId).toBe(newlyDiscovered);
+      expect(next?.rerankerDisabled).toBe(true);
+      expect(next?.reranker).toBeUndefined();
+      const stored = JSON.parse(readFileSync(configPath, "utf8")) as FixtureGatewayConfig;
+      expect(stored.retrieval).toEqual({ embeddingModelId: newlyDiscovered });
+      expect(stored.providers.find(({ modelId }) => modelId === newlyDiscovered)).toMatchObject({
+        apiKeySourceModelId: "work-chat",
+      });
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+});
 
 describe("Roles rejects unaccepted saved configuration", () => {
   const baseline = fixtureGatewayConfig();

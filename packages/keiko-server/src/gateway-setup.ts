@@ -3964,7 +3964,7 @@ function persistGatewayConfig(
   deps: UiHandlerDeps,
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): void {
-  persistSealedGatewayConfig(
+  const digest = persistSealedGatewayConfig(
     { ...raw, schemaVersion: GATEWAY_CONFIG_SCHEMA_VERSION },
     {
       env: deps.env,
@@ -3975,7 +3975,7 @@ function persistGatewayConfig(
     },
   );
   const holder = deps.gatewayConfig;
-  if (holder?.storagePath === storagePath) holder.recordStoredConfiguration?.();
+  if (holder?.storagePath === storagePath) holder.recordStoredConfiguration?.(digest);
 }
 
 interface SetupRequest {
@@ -8745,7 +8745,7 @@ export function durableGatewayConfigForUpdate(
 ): GatewayConfig | undefined {
   const { storagePath } = gatewayConfig;
   if (existsSync(storagePath)) return durableStoredGatewayConfig(storagePath, deps, correlationId);
-  return gatewayConfig.hasStoredConfiguration?.() === true ? undefined : current;
+  return gatewayConfig.storedConfigurationDigest?.() === undefined ? current : undefined;
 }
 
 // The persisted file, parsed; undefined when nothing is stored or the file cannot be parsed.
@@ -9004,7 +9004,7 @@ export function publishExistingGatewayUpdate(
 ): void {
   persistGatewayConfig(prepared.raw, holder.storagePath, deps, correlationId);
   if (holder.replaceConfigured === undefined) holder.set(prepared.config, true, correlationId);
-  else holder.replaceConfigured(prepared.config, correlationId);
+  else holder.replaceConfigured(prepared.config, correlationId, prepared.active);
 }
 
 async function verifyAndSaveExistingConfigUpdate(

@@ -6,7 +6,11 @@ import type {
   GatewayRetrievalSettings,
   GatewayRetrievalSettingsRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
-import type { GatewayConfig, ModelProviderConfig } from "@oscharko-dev/keiko-model-gateway";
+import {
+  findConfiguredCapability,
+  type GatewayConfig,
+  type ModelProviderConfig,
+} from "@oscharko-dev/keiko-model-gateway";
 
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { RuntimeGatewayConfig, UiHandlerDeps } from "./deps.js";
@@ -180,51 +184,74 @@ function unchangedGateway(context: SelectionContext): boolean {
 
 type EditedRole = "embedding" | "reranker";
 
-function comparableGatewayConfiguration(
-  config: GatewayConfig,
-  editedRole?: EditedRole,
-): GatewayConfig {
-  // Credential sealing can add a reference to the same resolved connection. Compare the effective
-  // credentials in memory, together with the provider order, capabilities and operator policies.
-  const comparable = {
-    ...config,
-    providers: config.providers.map(
-      ({ apiKeySecretRef: _storedReference, ...provider }) => provider,
-    ),
-  };
-  if (editedRole === "embedding") delete comparable.retrieval;
-  if (editedRole === "reranker") {
-    delete comparable.reranker;
-    delete comparable.rerankerDisabled;
-  }
-  return comparable;
+function exactProviderConnection(
+  candidate: ModelProviderConfig,
+  active: ModelProviderConfig | undefined,
+): boolean {
+  return candidate.baseUrl === active?.baseUrl && catalogConnectionMatches(candidate, active);
 }
 
-function matchesGatewayConfiguration(
-  context: SelectionContext,
-  update: PreparedGatewayUpdate,
-  editedRole?: EditedRole,
-): boolean {
+function matchesRehydratedConnections(configured: GatewayConfig, source: GatewayConfig): boolean {
+  const {
+    providers: accepted,
+    capabilities: _acceptedCapabilities,
+    ...acceptedSettings
+  } = configured;
+  const {
+    providers: rehydrated,
+    capabilities: _rehydratedCapabilities,
+    ...sourceSettings
+  } = source;
+  const byModelId = new Map(accepted.map((provider) => [provider.modelId, provider]));
+  // The byte stamp checks the entire file. Check resolved settings too because a vault entry or
+  // environment connection can change without rewriting that file. Discovery owns catalog metadata.
   return (
-    isDeepStrictEqual(
-      comparableGatewayConfiguration(context.configured, editedRole),
-      comparableGatewayConfiguration(update.config, editedRole),
-    ) &&
-    isDeepStrictEqual(
-      comparableGatewayConfiguration(context.current, editedRole),
-      comparableGatewayConfiguration(update.active, editedRole),
+    isDeepStrictEqual(acceptedSettings, sourceSettings) &&
+    rehydrated.every((provider) =>
+      exactProviderConnection(provider, byModelId.get(provider.modelId)),
     )
   );
 }
 
+function applyRuntimeRole(
+  config: GatewayConfig,
+  source: GatewayConfig,
+  role: EditedRole,
+): GatewayConfig {
+  if (role === "embedding") {
+    const { retrieval: _previous, ...rest } = config;
+    return source.retrieval === undefined ? rest : { ...rest, retrieval: source.retrieval };
+  }
+  const { reranker: _previous, rerankerDisabled: _disabled, ...rest } = config;
+  return {
+    ...rest,
+    ...(source.reranker === undefined ? {} : { reranker: source.reranker }),
+    ...(source.rerankerDisabled === true ? { rerankerDisabled: true } : {}),
+  };
+}
+
+function projectRoleUpdate(
+  context: SelectionContext,
+  persisted: PreparedGatewayUpdate,
+  role: EditedRole,
+): PreparedGatewayUpdate {
+  return {
+    raw: persisted.raw,
+    config: applyRuntimeRole(context.configured, persisted.config, role),
+    active: applyRuntimeRole(context.current, persisted.config, role),
+  };
+}
+
 function readGatewayRoleDraft(context: SelectionContext): GatewayRoleDraft | RouteResult {
   const { configured, holder, deps, correlationId } = context;
+  if (holder.storedConfigurationDigest?.() !== context.storageDigest)
+    return savedGatewayChanged(context);
   const durable = durableGatewayConfigForUpdate(configured, holder, deps, correlationId);
   if (durable === undefined) return savedGatewayChanged(context);
   const raw = rawConfigFromCurrent(durable, durable.figma?.accessToken);
   // Compare after the durable source is rehydrated with the runtime's transient overrides.
   const baseline = prepareExistingGatewayUpdate(raw, holder, deps);
-  if (!unchangedGateway(context) || !matchesGatewayConfiguration(context, baseline))
+  if (!unchangedGateway(context) || !matchesRehydratedConnections(configured, baseline.config))
     return savedGatewayChanged(context);
   return { durable, raw };
 }
@@ -233,19 +260,64 @@ function noEmbeddingModel(context: SelectionContext): RouteResult {
   return refused(context, "NO_EMBEDDING_MODEL", "Choose an available search model.");
 }
 
+function durableEmbeddingChoice(
+  durable: GatewayConfig,
+  active: GatewayConfig,
+  modelId: string,
+): GatewayConfig | undefined {
+  if (!configuredEmbeddingModelIds(active).includes(modelId)) return undefined;
+  if (durable.providers.some((provider) => provider.modelId === modelId)) return durable;
+  const discovered = active.providers.find((provider) => provider.modelId === modelId);
+  const capability = findConfiguredCapability(active, modelId);
+  if (discovered?.catalogOrigin !== "discovered" || capability?.kind !== "embedding")
+    return undefined;
+  const source = durable.providers.find(
+    (provider) => provider.modelId === discovered.apiKeySourceModelId,
+  );
+  if (source === undefined) return undefined;
+  // A selected discovered alias needs a durable entry. Use its saved connection rather than
+  // recording any temporary endpoint or credential the discovery request inherited.
+  const { baseUrl, apiKey, apiKeyHeaderName } = source;
+  return {
+    ...durable,
+    providers: [...durable.providers, { ...discovered, baseUrl, apiKey, apiKeyHeaderName }],
+    capabilities: [...(durable.capabilities ?? []), capability],
+  };
+}
+
+function savedEmbeddingConnectionMatches(
+  modelId: string | null,
+  saved: GatewayConfig,
+  active: GatewayConfig,
+): boolean {
+  if (modelId === null) return true;
+  const provider = saved.providers.find((candidate) => candidate.modelId === modelId);
+  return (
+    provider !== undefined &&
+    exactProviderConnection(
+      provider,
+      active.providers.find((candidate) => candidate.modelId === modelId),
+    )
+  );
+}
+
 function prepareEmbeddingChoice(
   context: SelectionContext,
   draft: GatewayRoleDraft,
   modelId: string | null,
 ): PreparedEmbeddingChoice | RouteResult {
-  if (modelId !== null && !configuredEmbeddingModelIds(context.current).includes(modelId))
-    return noEmbeddingModel(context);
-  const raw = { ...draft.raw };
+  const durable =
+    modelId === null
+      ? draft.durable
+      : durableEmbeddingChoice(draft.durable, context.current, modelId);
+  if (durable === undefined) return noEmbeddingModel(context);
+  const raw = rawConfigFromCurrent(durable, durable.figma?.accessToken);
   if (modelId === null) delete raw.retrieval;
   else raw.retrieval = { embeddingModelId: modelId };
-  const update = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
-  if (!matchesGatewayConfiguration(context, update, "embedding"))
+  const persisted = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
+  if (!savedEmbeddingConnectionMatches(modelId, persisted.config, context.current))
     return savedGatewayChanged(context);
+  const update = projectRoleUpdate(context, persisted, "embedding");
   const target = centralEmbeddingModel(update.active);
   return target === undefined || (modelId !== null && target.modelId !== modelId)
     ? noEmbeddingModel(context)
@@ -431,10 +503,8 @@ async function setReranker(
   if (modelId === null) {
     const raw: Record<string, unknown> = { ...draft.raw, rerankerDisabled: true };
     delete raw.reranker;
-    return publishRerankerUpdate(
-      context,
-      prepareExistingGatewayUpdate(raw, context.holder, context.deps),
-    );
+    const persisted = prepareExistingGatewayUpdate(raw, context.holder, context.deps);
+    return publishRerankerUpdate(context, projectRoleUpdate(context, persisted, "reranker"));
   }
   const connection = rerankerConnection(context, draft);
   if (connection === undefined)
@@ -452,9 +522,8 @@ async function setReranker(
       "RERANKER_MODEL_UNAVAILABLE",
       "Choose a reranker the gateway currently offers.",
     );
-  const updated = prepareNamedRerankerUpdate(context, draft, connection, modelId);
-  if (!matchesGatewayConfiguration(context, updated, "reranker"))
-    return savedGatewayChanged(context);
+  const persisted = prepareNamedRerankerUpdate(context, draft, connection, modelId);
+  const updated = projectRoleUpdate(context, persisted, "reranker");
   const passed = await gatewayRerankerProbe(deps, correlationId, signal)(updated.active);
   if (!unchangedGateway(context)) return staleSelection(context);
   if (!passed)
@@ -466,8 +535,7 @@ function publishRerankerUpdate(
   context: SelectionContext,
   updated: PreparedGatewayUpdate,
 ): RouteResult {
-  if (!unchangedGateway(context) || !matchesGatewayConfiguration(context, updated, "reranker"))
-    return staleSelection(context);
+  if (!unchangedGateway(context)) return staleSelection(context);
   return publishRoleUpdate(context, updated);
 }
 

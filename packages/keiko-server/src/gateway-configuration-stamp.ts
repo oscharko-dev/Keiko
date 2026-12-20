@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 
 import type { RuntimeGatewayConfig } from "./deps.js";
@@ -10,16 +10,22 @@ export interface GatewayConfigurationStamp {
   readonly storageDigest: string | undefined;
 }
 
+export function gatewayConfigurationStorageDigest(storagePath: string): string | undefined {
+  try {
+    return createHash("sha256").update(readFileSync(storagePath)).digest("hex");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 export function captureGatewayConfiguration(
   holder: RuntimeGatewayConfig,
 ): GatewayConfigurationStamp {
-  const { storagePath } = holder;
   return {
     current: holder.current(),
     generation: holder.generation(),
-    storageDigest: existsSync(storagePath)
-      ? createHash("sha256").update(readFileSync(storagePath)).digest("hex")
-      : undefined,
+    storageDigest: gatewayConfigurationStorageDigest(holder.storagePath),
   };
 }
 
