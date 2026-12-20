@@ -7539,6 +7539,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "chat-error-format",
           "chat-turn-recovery",
           "chat-tool-events",
+          "desktop-chat-stream",
+          "desktop-chat-stream-wire",
           "canonical-voice-queue-delivery",
           "run-summary-poll",
           "git-sync",
