@@ -62,6 +62,7 @@ import {
   runHandler,
   verifiedNewCapsuleEmbeddingIdentity,
 } from "./local-knowledge-handlers.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { errorKindOf, getServerLogger } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
@@ -281,6 +282,41 @@ const RUNS = new Map<string, MigrationRun>();
 // cancel that arrives while the start is still verifying the model marks its reservation, and the
 // start then stops before it records anything.
 const STARTING = new Map<string, { cancelled: boolean }>();
+
+function embeddingMigrationRunning(dbPath: string): boolean {
+  return RUNS.has(dbPath) || STARTING.has(dbPath);
+}
+
+export interface EmbeddingSelectionImpact {
+  readonly active: ReturnType<typeof readActiveCentralEmbedding>;
+  readonly running: boolean;
+  readonly podCount: number;
+  readonly documentCount: number;
+  readonly revision: string;
+}
+
+export function readEmbeddingSelectionImpact(deps: UiHandlerDeps): EmbeddingSelectionImpact {
+  const opened = openKnowledgeStoreForDeps(deps, { recover: false });
+  const { store, dbPath } = opened;
+  try {
+    const active = readActiveCentralEmbedding(store);
+    const pods = listCapsules(store).map(({ id }) => ({
+      id,
+      count: countFor(store, "documents", id),
+    }));
+    return {
+      active,
+      running: embeddingMigrationRunning(dbPath),
+      podCount: pods.length,
+      documentCount: pods.reduce((total, { count }) => total + count, 0),
+      revision: createHash("sha256")
+        .update(JSON.stringify([active, pods]))
+        .digest("hex"),
+    };
+  } finally {
+    opened.close();
+  }
+}
 
 export async function awaitEmbeddingMigrationRun(dbPath: string): Promise<void> {
   await RUNS.get(dbPath)?.done;
@@ -516,7 +552,7 @@ export function embeddingMigrationStatus(
   dbPath: string,
   correlationId: string = UNKNOWN_CORRELATION_ID,
 ): EmbeddingMigrationStatusResponse {
-  const running = RUNS.has(dbPath) || STARTING.has(dbPath);
+  const running = embeddingMigrationRunning(dbPath);
   if (!running) settleRunlessMigration(store, correlationId);
   const config = currentGatewayConfig(deps);
   const target = centralEmbeddingModel(config);

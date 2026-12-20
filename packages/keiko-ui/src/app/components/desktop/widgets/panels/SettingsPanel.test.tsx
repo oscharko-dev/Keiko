@@ -12,6 +12,8 @@ import { I18nProvider, loadLocaleMessages, translate } from "@/lib/i18n";
 import type { GatewayReadinessReport, ModelCapability, SafeGatewayConfig } from "@/lib/types";
 import { SettingsPanel, formatGatewayReadinessReport } from "./SettingsPanel";
 import settingsMessages from "./settings-i18n.messages.json";
+import { OPEN_MODEL_MIGRATION_EVENT } from "./model-retrieval-navigation";
+import type { GatewayRetrievalSettings } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   GATEWAY_TOOL_CALLING_OUTCOMES,
   PROBE_TIMED_OUT_WARNING,
@@ -134,6 +136,39 @@ const resetModelRequestCacheMock = vi.fn();
 const applyGatewayVerifiedCapabilitiesMock = vi.fn();
 const fetchManagedLspSettingsMock = vi.fn();
 const mutateManagedLspSettingsMock = vi.fn();
+const readRoles = vi.fn();
+const previewEmbedding = vi.fn();
+const confirmEmbedding = vi.fn();
+const cancelEmbedding = vi.fn();
+const listRerankers = vi.fn();
+const saveReranker = vi.fn();
+
+const EMPTY_ROLES: GatewayRetrievalSettings = {
+  embeddingModelIds: [],
+  effectiveEmbeddingModelId: null,
+  automaticEmbeddingModelId: null,
+  selectedEmbeddingModelId: null,
+  rerankerModelId: null,
+};
+
+beforeEach(() => {
+  readRoles.mockReset().mockResolvedValue(EMPTY_ROLES);
+  previewEmbedding.mockReset();
+  confirmEmbedding.mockReset();
+  cancelEmbedding.mockReset().mockResolvedValue(undefined);
+  listRerankers.mockReset().mockResolvedValue([]);
+  saveReranker.mockReset();
+});
+
+vi.mock("@/lib/gateway-retrieval-settings-api", () => ({
+  getGatewayRetrievalSettings: (): Promise<unknown> => readRoles(),
+  previewGatewayEmbeddingModel: (id: string | null): Promise<unknown> => previewEmbedding(id),
+  confirmGatewayEmbeddingModel: (id: string | null, revision: string): Promise<unknown> =>
+    confirmEmbedding(id, revision),
+  cancelGatewayEmbeddingModel: (revision: string): Promise<void> => cancelEmbedding(revision),
+  getGatewayRerankerChoices: (): Promise<unknown> => listRerankers(),
+  selectGatewayReranker: (id: string | null): Promise<unknown> => saveReranker(id),
+}));
 
 vi.mock("@/lib/api", () => ({
   fetchConfig: (): Promise<unknown> => fetchConfigMock(),
@@ -1832,9 +1867,16 @@ describe("SettingsPanel manual model activation", () => {
   });
 });
 
-// design-system/settings-models.html: one central model per role, shown read-only, and the calm
-// severity mapping — red only for a failed check, never for a check that did not finish.
+// design-system/settings-models.html: one central search model and reranker for all Knowledge Pods.
 describe("SettingsPanel model roles and calm states", () => {
+  const SET_ROLES: GatewayRetrievalSettings = {
+    embeddingModelIds: ["test-embed-1", "test-embed-2"],
+    automaticEmbeddingModelId: "test-embed-1",
+    effectiveEmbeddingModelId: "test-embed-1",
+    selectedEmbeddingModelId: "test-embed-1",
+    rerankerModelId: "test-rerank-1",
+  };
+
   it("shows the one embedding model and the one reranker the server uses", async () => {
     fetchConfigMock.mockResolvedValue({
       config: { ...safeConfig("test-chat-1"), reranker: { modelId: "test-rerank-1" } },
@@ -1844,17 +1886,88 @@ describe("SettingsPanel model roles and calm states", () => {
       models: [chatCapability("test-chat-1"), embeddingCapability("test-embed-1")],
       embeddingModelId: "test-embed-1",
     });
+    readRoles.mockResolvedValue(SET_ROLES);
     render(<SettingsPanel />);
-    await waitFor(() => {
-      expect(screen.getByTestId("model-role-embedding")).toHaveTextContent(/^test-embed-1$/);
-    });
+    expect(await screen.findByRole("combobox", { name: "Search model" })).toHaveValue(
+      "test-embed-1",
+    );
     expect(screen.getByTestId("model-role-reranker")).toHaveTextContent(/^test-rerank-1$/);
     expect(screen.getByTestId("model-role-chat")).toHaveTextContent(/^Last used chat model$/);
-    // Read-only in this release: a role offers no control that could change it.
+    expect(screen.getByRole("button", { name: "Choose reranker" })).toBeEnabled();
+  });
+
+  async function changeSearchModel(): Promise<HTMLElement> {
+    primeFetches([
+      chatCapability("test-chat-1"),
+      embeddingCapability("test-embed-1"),
+      embeddingCapability("test-embed-2"),
+    ]);
+    readRoles.mockResolvedValue(SET_ROLES);
+    previewEmbedding.mockResolvedValue({
+      revision: "test-preview",
+      fromModelId: "test-embed-1",
+      toModelId: "test-embed-2",
+      podCount: 2,
+      documentCount: 7,
+    });
+    render(<SettingsPanel />);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Search model" }), {
+      target: { value: "test-embed-2" },
+    });
+    return screen.findByRole("dialog", { name: "Change the search model?" });
+  }
+
+  it("shows the effects and leaves the search model unchanged when cancelled", async () => {
+    const dialog = await changeSearchModel();
     expect(
-      within(modelRow("test-chat-1").closest("section") ?? document.body).queryByRole("combobox"),
-    ).toBeNull();
-    expect(screen.queryByRole("combobox", { name: /embedding model|reranker/i })).toBeNull();
+      within(dialog).getByText("This affects 2 Knowledge Pods and 7 documents."),
+    ).toBeVisible();
+    expect(previewEmbedding).toHaveBeenCalledWith("test-embed-2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(confirmEmbedding).not.toHaveBeenCalled();
+    expect(cancelEmbedding).toHaveBeenCalledWith("test-preview");
+    expect(screen.getByRole("combobox", { name: "Search model" })).toHaveValue("test-embed-1");
+  });
+
+  it("confirms the exact preview and hands off to the existing Knowledge Pods migration", async () => {
+    const handoff = vi.fn();
+    window.addEventListener(OPEN_MODEL_MIGRATION_EVENT, handoff);
+    try {
+      const dialog = await changeSearchModel();
+      const saved = {
+        ...SET_ROLES,
+        selectedEmbeddingModelId: "test-embed-2",
+        effectiveEmbeddingModelId: "test-embed-2",
+      };
+      confirmEmbedding.mockResolvedValue(saved);
+      readRoles.mockResolvedValue(saved);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Change and choose Pods" }));
+      await waitFor(() => expect(handoff).toHaveBeenCalledOnce());
+      expect(confirmEmbedding).toHaveBeenCalledWith("test-embed-2", "test-preview");
+      expect(screen.getByRole("combobox", { name: "Search model" })).toHaveValue("test-embed-2");
+    } finally {
+      window.removeEventListener(OPEN_MODEL_MIGRATION_EVENT, handoff);
+    }
+  });
+
+  it("lists actual reranker choices and saves the selected model", async () => {
+    primeFetches([chatCapability("test-chat-1")]);
+    readRoles.mockResolvedValue(SET_ROLES);
+    listRerankers.mockResolvedValue(["test-rerank-2"]);
+    render(<SettingsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Choose reranker" }));
+    const dialog = await screen.findByRole("dialog", { name: "Choose reranker" });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Reranker" }), {
+      target: { value: "test-rerank-2" },
+    });
+    const saved = { ...SET_ROLES, rerankerModelId: "test-rerank-2" };
+    saveReranker.mockResolvedValue(saved);
+    readRoles.mockResolvedValue(saved);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save reranker" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("model-role-reranker")).toHaveTextContent(/^test-rerank-2$/),
+    );
+    expect(saveReranker).toHaveBeenCalledWith("test-rerank-2");
   });
 
   it("says so calmly when no embedding model or reranker is configured", async () => {

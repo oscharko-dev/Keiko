@@ -179,7 +179,6 @@
   color: var(--text-secondary);
 }
 
-/* Read-only in this release: plain text, never a field shape a person would try to edit. */
 .cmpRoleValue {
   overflow: hidden;
   color: var(--text-secondary);
@@ -187,6 +186,21 @@
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cmpRoleControl {
+  min-width: 0;
+  justify-self: end;
+}
+
+.cmpRoleSelect {
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
 }
 
 .cmpModelEmpty {

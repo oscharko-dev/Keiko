@@ -1307,7 +1307,7 @@ function currentOcrModelIds(config: GatewayConfig | undefined): readonly string[
 // treating position zero as the primary would break the connection-identity comparison: an
 // embedding that shared the CHAT gateway would classify as dedicated and be restored with its
 // obsolete credential after a rotation (review finding on #3037).
-function storedPrimaryGatewayProvider(
+export function storedPrimaryGatewayProvider(
   config: GatewayConfig | undefined,
 ): ModelProviderConfig | undefined {
   const kindOf = (provider: ModelProviderConfig): string | undefined =>
@@ -1499,12 +1499,19 @@ export function rawConfigFromCurrent(
     ...(config.capabilities === undefined
       ? {}
       : { capabilities: config.capabilities.map(stripDerivedVoicePersonas) }),
-    ...(config.grounding === undefined ? {} : { grounding: config.grounding }),
     ...(config.reranker === undefined ? {} : { reranker: config.reranker }),
-    ...(config.retrieval === undefined ? {} : { retrieval: config.retrieval }),
+    ...retrievalRoleConfigFields(config),
     ...(figmaAccessToken === undefined ? {} : { figma: { accessToken: figmaAccessToken } }),
     ...operatorPolicyBlocks(config),
     ...codingOperatorSwitches(config),
+  };
+}
+
+function retrievalRoleConfigFields(config: GatewayConfig | undefined): Record<string, unknown> {
+  return {
+    ...(config?.grounding === undefined ? {} : { grounding: config.grounding }),
+    ...(config?.rerankerDisabled === true ? { rerankerDisabled: true } : {}),
+    ...(config?.retrieval === undefined ? {} : { retrieval: config.retrieval }),
   };
 }
 
@@ -1900,9 +1907,10 @@ export function parseModelDiscovery(
     readonly allowEmpty: boolean;
     readonly recordMerges?: boolean;
     readonly selectedDeploymentNames?: readonly string[] | undefined;
+    readonly allowRerankInventory?: boolean | undefined;
   },
 ): GatewayDiscoveredModels {
-  const { allowEmpty = false, recordMerges, selectedDeploymentNames } = options ?? {};
+  const { allowEmpty = false, recordMerges } = options ?? {};
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     throw new Error("model discovery response must contain a data array");
   }
@@ -1938,11 +1946,7 @@ export function parseModelDiscovery(
     ])
       logDiscoveryMerge(entry, correlationId);
   if (!allowEmpty)
-    assertDiscoveryYieldedUsableModels(
-      [...usable, ...boundedVoice],
-      unsupported,
-      selectedDeploymentNames,
-    );
+    assertDiscoveryYieldedUsableModels([...usable, ...boundedVoice], unsupported, options);
   return {
     ...discoveredModelLists(usable, boundedVoice, unsupported, wasTruncated),
     ...discoverySetupRoleHints(entries),
@@ -2207,9 +2211,12 @@ function discoverySetupRoleHints(
 function assertDiscoveryYieldedUsableModels(
   usable: readonly ClassifiedDiscoveryModel[],
   unsupported: readonly UnsupportedDiscoveryModel[],
-  selectedDeploymentNames?: readonly string[],
+  options?: {
+    readonly selectedDeploymentNames?: readonly string[] | undefined;
+    readonly allowRerankInventory?: boolean | undefined;
+  },
 ): void {
-  if (usable.length > 0 || hasNamedRoleEvidence(unsupported, selectedDeploymentNames)) return;
+  if (usable.length > 0 || hasNamedRoleEvidence(unsupported, options)) return;
   const terminal =
     unsupported.length > 0
       ? discoveryTerminal(
@@ -2222,13 +2229,17 @@ function assertDiscoveryYieldedUsableModels(
 
 function hasNamedRoleEvidence(
   unsupported: readonly UnsupportedDiscoveryModel[],
-  selectedDeploymentNames: readonly string[] = [],
+  options?: {
+    readonly selectedDeploymentNames?: readonly string[] | undefined;
+    readonly allowRerankInventory?: boolean | undefined;
+  },
 ): boolean {
-  const selected = new Set(selectedDeploymentNames);
+  const selected = new Set(options?.selectedDeploymentNames);
   return unsupported.some(
     (entry) =>
-      selected.has(entry.id) &&
-      (entry.reason === "rerank" || discoverySetupRole(entry) !== undefined),
+      (options?.allowRerankInventory === true && entry.reason === "rerank") ||
+      (selected.has(entry.id) &&
+        (entry.reason === "rerank" || discoverySetupRole(entry) !== undefined)),
   );
 }
 
@@ -2349,6 +2360,7 @@ interface LiteLlmModelInfoOptions {
   readonly trace: SetupDiscoveryTrace;
   readonly recordMerges: boolean;
   readonly selectedDeploymentNames?: readonly string[] | undefined;
+  readonly allowRerankInventory?: boolean | undefined;
 }
 
 async function discoverLiteLlmModelInfo(
@@ -2357,8 +2369,9 @@ async function discoverLiteLlmModelInfo(
   apiKeyHeaderName: string,
   egress: GatewayEgressConfig | undefined,
   correlationId: string | undefined,
-  { signal, deadlineAt, trace, recordMerges, selectedDeploymentNames }: LiteLlmModelInfoOptions,
+  info: LiteLlmModelInfoOptions,
 ): Promise<LiteLlmModelInformation | undefined> {
+  const { signal, deadlineAt, trace } = info;
   const endpoints = modelInfoEndpointCandidates(baseUrl);
   for (const [index, endpoint] of endpoints.entries()) {
     trace.discoverySource = index === 0 ? "model-info" : "model-group-info";
@@ -2373,9 +2386,8 @@ async function discoverLiteLlmModelInfo(
         discoveryManagementSignal(signal, deadlineAt, endpoints.length - index),
       );
       const discovered = parseModelDiscovery(payload, correlationId, {
+        ...info,
         allowEmpty: false,
-        recordMerges,
-        selectedDeploymentNames,
       });
       trace[outcomeKey] = "available";
       return {
@@ -2411,6 +2423,7 @@ interface DefaultGatewayDiscoveryOptions {
   readonly metadataOnly: boolean;
   readonly allowEmpty: boolean;
   readonly selectedDeploymentNames?: readonly string[] | undefined;
+  readonly allowRerankInventory?: boolean | undefined;
 }
 
 async function defaultGatewayModelDiscovery(
@@ -2422,7 +2435,7 @@ async function defaultGatewayModelDiscovery(
   trace: SetupDiscoveryTrace,
   options: DefaultGatewayDiscoveryOptions,
 ): Promise<GatewayDiscoveredModels> {
-  const { callerSignal, metadataOnly, selectedDeploymentNames } = options;
+  const { callerSignal, metadataOnly } = options;
   const apiKeyHeaderName = requestedApiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME;
   // One existing discovery budget covers the management fallbacks and model list together.
   const deadlineAt = Date.now() + DISCOVERY_TIMEOUT_MS;
@@ -2430,13 +2443,7 @@ async function defaultGatewayModelDiscovery(
     AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     ...(callerSignal === undefined ? [] : [callerSignal]),
   ]);
-  const metadataOptions = {
-    signal,
-    deadlineAt,
-    trace,
-    recordMerges: metadataOnly,
-    selectedDeploymentNames,
-  };
+  const metadataOptions = { ...options, signal, deadlineAt, trace, recordMerges: metadataOnly };
   const litellmModels = await discoverLiteLlmModelInfo(
     baseUrl,
     apiKey,
@@ -2480,11 +2487,37 @@ function withLiteLlmTokenCounter(discovered: GatewayDiscoveredModels): GatewayDi
   };
 }
 
+export async function discoverGatewayRerankers(
+  deps: UiHandlerDeps,
+  provider: ModelProviderConfig,
+  correlationId: string,
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  const args = [
+    provider.baseUrl,
+    provider.apiKey,
+    provider.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME,
+    currentGatewayEgressConfig(deps),
+    correlationId,
+  ] as const;
+  const discovered = await awaitSetupOperation(
+    deps.gatewayModelDiscovery?.(...args) ??
+      defaultGatewayModelDiscovery(...args, createSetupDiscoveryTrace(), {
+        callerSignal: signal,
+        metadataOnly: true,
+        allowEmpty: false,
+        allowRerankInventory: true,
+      }),
+    signal,
+  );
+  return normalizeDiscoveryResult(discovered).rerankModelIds ?? [];
+}
+
 function listedDiscoveryResult(
   payload: unknown,
   metadata: Awaited<ReturnType<typeof discoverLiteLlmModelInfo>>,
   correlationId: string | undefined,
-  options: Pick<DefaultGatewayDiscoveryOptions, "allowEmpty" | "selectedDeploymentNames">,
+  options: DefaultGatewayDiscoveryOptions,
 ): GatewayDiscoveredModels {
   if (options.allowEmpty) assertRuntimeListingComplete(payload);
   return parseModelDiscovery(
@@ -3777,7 +3810,7 @@ export async function defaultGatewayEmbeddingProbe(
   );
 }
 
-function gatewayEmbeddingProbe(
+export function gatewayEmbeddingProbe(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
   signal?: AbortSignal,
@@ -3811,7 +3844,7 @@ const DEFAULT_RERANKER_TIMEOUT_MS = 120_000;
 // egress policy, spend guard and activity-log line all apply to a discovered engine exactly as
 // they do to a configured one. Any failure — a refused request, a wrong ranking, a thrown
 // transport error, an exhausted request budget — is "not admitted", never a failed setup.
-function gatewayRerankerProbe(
+export function gatewayRerankerProbe(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
   signal?: AbortSignal,
@@ -6835,7 +6868,7 @@ function finalRawConfigForSetup(
     // Every top-level block the rebuild does not itself produce survives from the current
     // configuration — a reranker or egress topology must not vanish because an unrelated
     // capability was updated (review finding on #3031).
-    ...(input.current?.grounding === undefined ? {} : { grounding: input.current.grounding }),
+    ...retrievalRoleConfigFields(input.current),
     ...rerankerBlockForSetup(admittedModels),
     ...(input.current?.egress === undefined ? {} : { egress: input.current.egress }),
     ...(input.figmaAccessToken === undefined
@@ -7642,6 +7675,7 @@ async function admitRerankerCandidates(
   validationConfig: GatewayConfig,
   candidates: readonly string[],
 ): Promise<RerankerAdmission> {
+  if (input.current?.rerankerDisabled === true) return {};
   const owned = ownedReranker(input);
   if (owned === undefined) return admitDiscoveredRerankers(input, validationConfig, candidates, 0);
   const carried = rebasedReranker(input, owned);
@@ -8338,7 +8372,7 @@ interface ParsedSetupBody {
   readonly parsed: unknown;
 }
 
-async function readJsonSetupBody(ctx: RouteContext): Promise<ParsedSetupBody | RouteResult> {
+export async function readJsonSetupBody(ctx: RouteContext): Promise<ParsedSetupBody | RouteResult> {
   let bodyText: string;
   try {
     bodyText = await readBody(ctx.req);
@@ -8616,6 +8650,15 @@ function durableStoredGatewayView(
     : { config: parsed, reranker: parsed.reranker };
 }
 
+export function durableGatewayConfigForUpdate(
+  current: GatewayConfig,
+  gatewayConfig: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+  correlationId: string,
+): GatewayConfig {
+  return durableStoredGatewayConfig(gatewayConfig.storagePath, deps, correlationId) ?? current;
+}
+
 // The persisted file, parsed; undefined when nothing is stored or the file cannot be parsed.
 function durableStoredGatewayConfig(
   storagePath: string,
@@ -8826,16 +8869,9 @@ function saveExistingConfigUpdate(
     request.voiceProviders,
     storedPrimaryGatewayProvider(updatedCurrent),
   );
-  const persistedRawConfig = withPersistedGatewayEgress(rawConfig, gatewayConfig.storagePath, deps);
-  const config = parseGatewayConfig(
-    withInheritedEgress(persistedRawConfig, currentGatewayEgressConfig(deps)),
-    deps.env,
-    linkLocalGatewayOverrideOptions(deps.env),
-  );
-  persistGatewayConfig(persistedRawConfig, gatewayConfig.storagePath, deps, request.correlationId);
-  if (gatewayConfig.replaceConfigured === undefined)
-    gatewayConfig.set(config, true, request.correlationId);
-  else gatewayConfig.replaceConfigured(config, request.correlationId);
+  const prepared = prepareExistingGatewayUpdate(rawConfig, gatewayConfig, deps);
+  publishExistingGatewayUpdate(prepared, gatewayConfig, deps, request.correlationId);
+  const { config } = prepared;
   logVoiceSetupResolution(config, request.correlationId);
   recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
   return setupSuccessResult(
@@ -8843,6 +8879,36 @@ function saveExistingConfigUpdate(
     config.providers.map((provider) => provider.modelId),
     [],
   );
+}
+
+interface PreparedGatewayUpdate {
+  readonly raw: Record<string, unknown>;
+  readonly config: GatewayConfig;
+}
+
+export function prepareExistingGatewayUpdate(
+  raw: Record<string, unknown>,
+  holder: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+): PreparedGatewayUpdate {
+  const persisted = withPersistedGatewayEgress(raw, holder.storagePath, deps);
+  const config = parseGatewayConfig(
+    withInheritedEgress(persisted, currentGatewayEgressConfig(deps)),
+    deps.env,
+    linkLocalGatewayOverrideOptions(deps.env),
+  );
+  return { raw: persisted, config };
+}
+
+export function publishExistingGatewayUpdate(
+  prepared: PreparedGatewayUpdate,
+  holder: RuntimeGatewayConfig,
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): void {
+  persistGatewayConfig(prepared.raw, holder.storagePath, deps, correlationId);
+  if (holder.replaceConfigured === undefined) holder.set(prepared.config, true, correlationId);
+  else holder.replaceConfigured(prepared.config, correlationId);
 }
 
 async function verifyAndSaveExistingConfigUpdate(

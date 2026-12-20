@@ -136,6 +136,8 @@ import {
   OPEN_EDITOR_SETTINGS_EVENT,
   OPEN_MODEL_SETTINGS_EVENT,
 } from "./widgets/panels/settingsPanelEvents";
+import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
+import { useWorkspaceConnectorWindows } from "./connector-windows-context";
 import { WINDOW_LAUNCHER_TYPES, COMMAND_TOOL_TYPES, type Command } from "./workspaceCommands";
 import "./widgets";
 import { localizedWindowTitle, WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
@@ -3348,11 +3350,17 @@ function AppShellInner(): ReactNode {
     ],
   );
 
+  const managePods = useWorkspaceConnectorWindows(ws.api.add)?.managePods;
   useEffect(() => {
     const openModelSettings = (): void => openModelSettingsPanel(ws.api);
+    const openModelMigration = (): void => managePods?.(true);
     window.addEventListener(OPEN_MODEL_SETTINGS_EVENT, openModelSettings);
-    return (): void => window.removeEventListener(OPEN_MODEL_SETTINGS_EVENT, openModelSettings);
-  }, [ws.api]);
+    window.addEventListener(OPEN_MODEL_MIGRATION_EVENT, openModelMigration);
+    return (): void => {
+      window.removeEventListener(OPEN_MODEL_SETTINGS_EVENT, openModelSettings);
+      window.removeEventListener(OPEN_MODEL_MIGRATION_EVENT, openModelMigration);
+    };
+  }, [managePods, ws.api]);
 
   const openEditorSettings = useCallback((): void => openEditorSettingsPanel(onTool), [onTool]);
   // Lets the editor's own capturing keydown listener (EditorWidget.tsx) invoke the shell action

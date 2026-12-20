@@ -1796,8 +1796,8 @@
     "de": "Modellrollen"
   },
   "settings.models.sectionRolesHint": {
-    "en": "Keiko uses these models automatically for every chat and every Knowledge Pod. You can't change them here yet.",
-    "de": "Keiko nutzt diese Modelle automatisch für jeden Chat und jeden Knowledge Pod. Ändern kannst du sie hier noch nicht."
+    "en": "The search model and reranker you choose apply to every Knowledge Pod.",
+    "de": "Deine Auswahl für Suchmodell und Reranker gilt für alle Knowledge Pods."
   },
   "settings.models.sectionModels": {
     "en": "Models",
@@ -1842,6 +1842,66 @@
   "settings.models.roleOff": {
     "en": "Off",
     "de": "Aus"
+  },
+  "settings.models.roleAutomatic": {
+    "en": "Automatic · {model}",
+    "de": "Automatisch · {model}"
+  },
+  "settings.models.roleChangeSearch": {
+    "en": "Change the search model?",
+    "de": "Suchmodell wechseln?"
+  },
+  "settings.models.roleChangeSearchCounts": {
+    "en": "This affects {pods} Knowledge Pods and {documents} documents.",
+    "de": "Das betrifft {pods} Knowledge Pods und {documents} Dokumente."
+  },
+  "settings.models.roleChangeSearchModel": {
+    "en": "The Knowledge Pods need to be processed again with {model} to keep answering.",
+    "de": "Damit die Knowledge Pods weiter antworten können, müssen sie mit {model} neu eingelesen werden."
+  },
+  "settings.models.roleChangeSearchNext": {
+    "en": "Next you choose which Pods to process again, delete or leave as they are. Pods left as they are need to be processed again before they can answer with the new model.",
+    "de": "Als Nächstes wählst du, welche Pods du neu einliest, löschst oder unverändert lässt. Unveränderte Pods müssen neu eingelesen werden, bevor sie mit dem neuen Modell antworten können."
+  },
+  "settings.models.roleConfirmSearch": {
+    "en": "Change and choose Pods",
+    "de": "Wechseln und Pods auswählen"
+  },
+  "settings.models.roleCancel": {
+    "en": "Cancel",
+    "de": "Abbrechen"
+  },
+  "settings.models.roleChooseReranker": {
+    "en": "Choose reranker",
+    "de": "Reranker auswählen"
+  },
+  "settings.models.roleSaveReranker": {
+    "en": "Save reranker",
+    "de": "Reranker speichern"
+  },
+  "settings.models.roleCheckPending": {
+    "en": "Checking the model…",
+    "de": "Modell wird geprüft…"
+  },
+  "settings.models.roleLoadFailed": {
+    "en": "The retrieval model settings could not be loaded.",
+    "de": "Die Einstellungen für die Suchmodelle konnten nicht geladen werden."
+  },
+  "settings.models.roleSaveFailed": {
+    "en": "The model choice could not be saved. Try again.",
+    "de": "Die Modellauswahl konnte nicht gespeichert werden. Versuche es erneut."
+  },
+  "settings.models.roleChangeStale": {
+    "en": "The model or the Knowledge Pods changed. Review your choice again.",
+    "de": "Das Modell oder die Knowledge Pods wurden geändert. Prüfe deine Auswahl erneut."
+  },
+  "settings.models.roleMigrationRunning": {
+    "en": "A search model change is already running.",
+    "de": "Ein Wechsel des Suchmodells läuft bereits."
+  },
+  "settings.models.roleProbeFailed": {
+    "en": "The model did not pass its check. The current choice is still in use.",
+    "de": "Das Modell hat die Prüfung nicht bestanden. Die aktuelle Auswahl gilt weiter."
   },
   "settings.models.groupChat": {
     "en": "Chat",

@@ -327,6 +327,14 @@ records one line per changed role with the originating correlation and the previ
 ID digests. A missing side has no digest. The embedding event records the configured target that
 the published gateway selects. The knowledge store records the later migration cutover separately.
 
+Settings > Models previews the affected Pod and document counts before accepting an explicit
+search-model choice. The confirmation belongs to one configuration generation and target binding.
+The server checks the current Pod inventory and migration activity before and after the embedding
+probe, then publishes through the existing sealed configuration writer. Cancel consumes the preview
+without publishing. The Knowledge Pods hub owns choices and processing after the change. Reranker
+choices come from the gateway's role inventory and use the shared probe before publication. A
+saved Off choice survives connection edits through `rerankerDisabled`.
+
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
 ([`grounded-context-pack-reranker.ts:67-89`](../../packages/keiko-server/src/grounded-context-pack-reranker.ts#L67-L89)).
