@@ -1,3 +1,4 @@
+import { buildTextPdf } from "../../packages/keiko-local-knowledge/src/parsers/parser-test-fixtures.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { pairedBrowserStorageState } from "./support/paired-browser-config.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
@@ -289,6 +290,25 @@ with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
   execFileSync("python3", ["-c", script], { stdio: "pipe" });
 }
 
+// Use a curated document when provided. A clean runner still indexes a real multipage PDF
+// across progressive extraction windows, without depending on a maintainer's files.
+function largePdfName(directory: string): string {
+  return existsSync(join(directory, "microsoft-foundry.pdf"))
+    ? "microsoft-foundry.pdf"
+    : "progressive-pages.pdf";
+}
+
+function prepareLargePdf(directory: string): void {
+  if (!INCLUDE_LARGE_PDF) return;
+  const path = join(directory, largePdfName(directory));
+  if (existsSync(path)) return;
+  const pages = Array.from(
+    { length: 128 },
+    (_, i) => `Knowledge Pod regression, indexed page ${String(i + 1)}.`,
+  );
+  writeFileSync(path, buildTextPdf(pages), { flag: "wx" });
+}
+
 function ensureCorpus(): CorpusPaths {
   const paths: CorpusPaths = {
     smallFiles: join(CORPUS_DATA_ROOT, "small-files"),
@@ -382,6 +402,7 @@ function ensureCorpus(): CorpusPaths {
     join(paths.pdfLarge, "microsoft-foundry.pdf"),
   );
 
+  prepareLargePdf(paths.pdfLarge);
   const oversizeFile = join(paths.oversizePicker, "too-large.pdf");
   if (!existsSync(oversizeFile) || statSync(oversizeFile).size <= MAX_FILE_BYTES) {
     writeFileSync(oversizeFile, "%PDF-1.7\nsparse picker limit fixture\n", "utf8");
@@ -746,7 +767,8 @@ async function assertLargeDocumentResumeControl(
   await expect(largeDocuments.getByText(/resumable/u)).toBeVisible();
   await expect(
     largeDocuments.getByRole("button", {
-      name: "Resume interrupted large-document indexing",
+      name: "Resume interrupted large-document processing",
+      exact: true,
     }),
   ).toBeVisible();
 }
@@ -1173,8 +1195,12 @@ async function uiDeleteCapsule(page: Page, displayName: string): Promise<void> {
   await uiOpenCapsuleDetails(page, displayName);
   const deleteButton = page.getByRole("button", { name: `Delete Knowledge Pod ${displayName}` });
   await deleteButton.click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog.getByText("Your files stay untouched.")).toBeVisible();
+  const dialog = page.getByRole("alertdialog", { name: `Delete “${displayName}”?`, exact: true });
+  await expect(
+    dialog.getByText("Your files in fixtures › small-files (2 selected files) stay untouched.", {
+      exact: true,
+    }),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("heading", { name: displayName })).toBeVisible();
   await deleteButton.click();
@@ -1327,9 +1353,9 @@ async function runRegressionPass(
   await assertSmallPdfLargeDocumentEvidence(request, page, smallPdfDetail, smallPdfId);
 
   let largePdfId: string | null = null;
-  if (INCLUDE_LARGE_PDF && existsSync(join(corpus.pdfLarge, "microsoft-foundry.pdf"))) {
+  if (INCLUDE_LARGE_PDF) {
     largePdfId = await createCapsule(request, `E2E Pass ${passLabel} Large PDF`);
-    await connectFiles(request, largePdfId, corpus.pdfLarge, ["microsoft-foundry.pdf"]);
+    await connectFiles(request, largePdfId, corpus.pdfLarge, [largePdfName(corpus.pdfLarge)]);
     await indexCapsule(request, largePdfId);
     await expectIndexed(request, largePdfId);
   }
@@ -1407,9 +1433,13 @@ async function runRegressionPass(
   expect(existsSync(join(corpus.smallFiles, "readme.md"))).toBe(true);
 
   await openLocalKnowledge(page);
+  const originals = ["readme.md", "notes.txt"].map((file) => {
+    const path = join(corpus.smallFiles, file);
+    return { path, bytes: readFileSync(path) };
+  });
   await uiDeleteCapsule(page, renamedUiCapsule);
   assertNoRowsForCapsule(pickedCapsule.id);
-  expect(existsSync(join(corpus.smallFiles, "readme.md"))).toBe(true);
+  for (const { path, bytes } of originals) expect(readFileSync(path)).toEqual(bytes);
 
   const tableCounts = Object.fromEntries(
     [
@@ -2172,6 +2202,8 @@ test("creates a Knowledge Pod from its name with the normal model-use policy", a
 });
 
 test.describe.serial("Local Knowledge full regression campaign", () => {
+  // A missing control must fail while there is still time to upload a trace.
+  test.use({ actionTimeout: 15_000 });
   let corpus: CorpusPaths;
 
   test.beforeAll(() => {
@@ -2192,6 +2224,8 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     page,
     request,
   }) => {
+    // Keep failures inside the extended job so Playwright can save its trace.
+    test.setTimeout(120_000);
     resetMutableCorpus(corpus);
     resetLocalKnowledgeDb();
     await ensureProject(request);
@@ -2241,9 +2275,15 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
 
     const chatWindow = page.getByRole("region", { name: "Chat — Local Knowledge catalog refresh" });
     const grounding = chatWindow.getByLabel("Grounding mode");
-    await grounding.click();
-    await expect(page.getByRole("option", { name: `Knowledge Pod: ${initialName}` })).toBeVisible();
-    await page.keyboard.press("Escape");
+    const initialOption = page.getByRole("option", { name: `Knowledge Pod: ${initialName}` });
+    await test.step("Open the mounted Chat picker and close it before indexing", async () => {
+      await expect(chatWindow).toBeVisible();
+      await expect(grounding).toBeEnabled();
+      await grounding.click();
+      await expect(initialOption).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(initialOption).toBeHidden();
+    });
 
     const freshName = "Grounding catalog fresh";
     const freshId = await createCapsule(request, freshName);
@@ -2251,14 +2291,19 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     await indexCapsule(request, freshId);
     await expectIndexed(request, freshId);
 
-    await grounding.click();
-    await expect(page.getByRole("option", { name: `Knowledge Pod: ${freshName}` })).toBeVisible();
-    await expect(page.getByRole("option", { name: `Knowledge Pod: ${initialName}` })).toBeVisible();
-    await captureGroundingCatalogEvidence(page, chatWindow);
+    await test.step("Reopen the same picker and find both indexed Pods", async () => {
+      await grounding.click();
+      await expect(page.getByRole("option", { name: `Knowledge Pod: ${freshName}` })).toBeVisible();
+      await expect(initialOption).toBeVisible();
+    });
+    await test.step("Check the reopened picker across display modes", () =>
+      captureGroundingCatalogEvidence(page, chatWindow));
   });
 
   test("runs the persistent Local Knowledge regression plan", async ({ page, request }) => {
-    test.setTimeout(Math.max(90 * 60_000, PASS_COUNT * 25 * 60_000));
+    // The nightly job has one hour including installation, the preceding journeys and trace upload.
+    // Local operators can also supply a much larger corpus and a custom number of passes.
+    test.setTimeout(process.env.CI ? 40 * 60_000 : Math.max(90 * 60_000, PASS_COUNT * 25 * 60_000));
     const assertNoPageErrors = collectPageErrors(page);
     // #2485: the webServer readiness URL answers before every BFF route has settled; poll the
     // health route with a bounded budget instead of asserting the very first response.
@@ -2270,7 +2315,7 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     await expect(health.json()).resolves.toMatchObject({ status: "ok" });
     expect(existsSync(join(corpus.pdfSmall, "small-text-layer.pdf"))).toBe(true);
     if (INCLUDE_LARGE_PDF) {
-      expect(existsSync(join(corpus.pdfLarge, "microsoft-foundry.pdf"))).toBe(true);
+      expect(existsSync(join(corpus.pdfLarge, largePdfName(corpus.pdfLarge)))).toBe(true);
     }
 
     for (let pass = 1; pass <= PASS_COUNT; pass += 1) {
