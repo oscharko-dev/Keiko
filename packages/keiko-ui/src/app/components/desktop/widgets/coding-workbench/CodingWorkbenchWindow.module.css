@@ -838,6 +838,29 @@ output.summary {
   font-size: var(--text-caption);
 }
 
+.cmpRepositorySelectorNotice[data-tone="hint"] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="hint"] > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="danger"] {
+  color: var(--text-primary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="danger"] > p > svg,
+.changesMessage[data-tone="danger"] > p > svg {
+  margin-inline-end: var(--space-2);
+  color: var(--feedback-danger);
+  vertical-align: text-bottom;
+}
+
 .composerContext {
   display: flex;
   width: 100%;
@@ -2896,7 +2919,7 @@ details[open] > .cmpCmdSummary {
   transform: translateY(-2px) rotate(45deg);
 }
 
-/* A run waiting for the model's first step: one muted line with a calm pulse. */
+/* Keep the specific first-step wait in the stream and the working spinner in the dock. */
 .cmpFirstStepWait {
   display: flex;
   align-items: center;
@@ -2911,27 +2934,6 @@ details[open] > .cmpCmdSummary {
   color: var(--text-tertiary);
 }
 
-.cmpFirstStepPulse {
-  inline-size: 0.5rem;
-  block-size: 0.5rem;
-  border-radius: 50%;
-  background: currentColor;
-  animation: cmpFirstStepPulse 1.6s ease-in-out infinite;
-}
-
-@keyframes cmpFirstStepPulse {
-  0%,
-  100% {
-    opacity: 0.3;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cmpFirstStepPulse {
-    animation: none;
-  }
+.cmpFirstStepWait > svg {
+  flex: none;
 }

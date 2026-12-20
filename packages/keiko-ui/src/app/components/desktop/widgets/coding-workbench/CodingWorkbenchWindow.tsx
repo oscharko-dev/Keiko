@@ -281,6 +281,7 @@ import {
   answeredWithoutTools,
   heldChangesetCallId,
   runCanAwaitDecision,
+  runDockPhase,
   runPhase,
 } from "./codingWorkbenchRunFacts";
 import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
@@ -3308,16 +3309,17 @@ function WorkbenchColumns(
     );
   }
   // #3873: the run status line — state, elapsed time, revision and phase first, readiness collapsed.
+  const phase = runPhase({
+    snapshot: state.run.value,
+    feed: activity.feed,
+    events: state.events,
+    pendingDecision: questionCount > 0 || pendingReview !== null,
+  });
   const runStatus = (
     <CodingWorkbenchRunStatus
       state={state}
       researchGrant={research.grant}
-      phase={runPhase({
-        snapshot: state.run.value,
-        feed: activity.feed,
-        events: state.events,
-        pendingDecision: questionCount > 0 || pendingReview !== null,
-      })}
+      phase={runDockPhase(phase, timeline.activity.feed)}
       failedCommandCount={failedCommandCount(activity.feed)}
       awaitingApproval={pendingReview !== null}
       questionPending={questionCount > 0}
@@ -3468,6 +3470,7 @@ function WorkbenchColumns(
                   active={runIsActive}
                   generating={generatingRunState(state.run.value?.state)}
                   modelHeld={state.run.value?.state === "paused"}
+                  hideFirstStepWait={phase === "decision" || phase === "gateway"}
                   events={timeline.events}
                   activity={timeline.activity}
                   questions={questions}

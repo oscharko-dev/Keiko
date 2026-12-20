@@ -42,6 +42,7 @@ const OVERSCAN_ROWS = 6;
 const ROW_HEIGHT = 54;
 const DiffIcon = Icons.diff;
 const InfoIcon = Icons.info;
+const ErrorIcon = Icons.error;
 type DiffViewerReturnFocus = () => HTMLElement | null;
 
 // #3610 (W11): "1 changed file", never "1 changed files".
@@ -207,9 +208,13 @@ export interface RetryMessageProps {
 
 export function RetryMessage({ text, className, role, tone, retry }: RetryMessageProps): ReactNode {
   if (retry === undefined) return <p className={className}>{text}</p>;
+  const Mark = tone === "danger" ? ErrorIcon : InfoIcon;
   return (
     <div className={className} role={role} data-tone={tone}>
-      <p>{text}</p>
+      <p>
+        {tone === undefined ? null : <Mark size={14} aria-hidden="true" />}
+        {text}
+      </p>
       <button
         className={styles.button}
         type="button"
@@ -534,6 +539,7 @@ function DiffContent({
         text={t("codingWorkbench.changes.diff.error")}
         className={styles.changesMessage}
         role="alert"
+        tone="danger"
         retry={{ label: t("codingWorkbench.changes.diff.retry"), onRetry: changes.retryDiff }}
       />
     );

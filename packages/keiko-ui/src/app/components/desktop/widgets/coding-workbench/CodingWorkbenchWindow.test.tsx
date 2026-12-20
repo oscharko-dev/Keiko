@@ -2985,9 +2985,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(announcement).toHaveTextContent(/^Running\. Model gateway unavailable, retrying\.$/u);
       expect(announcement).toBeVisible();
       expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
-      expect(screen.getByTestId("coding-runtime-status")).not.toHaveTextContent(
-        "Waiting for the model",
-      );
+      expect(screen.queryByText("Waiting for the model's first step…")).toBeNull();
     });
 
     it("waits for the model again once the gateway answered", (): void => {
@@ -2996,7 +2994,8 @@ describe("CodingWorkbenchWindow", () => {
         gatewayFact(2, "model-gateway-recovered"),
       ]);
 
-      expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent("Waiting for the model");
+      expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+      expect(screen.getByText("Waiting for the model's first step…")).toBeVisible();
       expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Running$/u);
     });
 
@@ -3008,10 +3007,9 @@ describe("CodingWorkbenchWindow", () => {
         gatewayFact(2, "model-gateway-retry-stopped"),
       ]);
 
-      expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent("Waiting for the model");
-      expect(screen.getByTestId("coding-runtime-phase")).not.toHaveTextContent(
-        "Model gateway unavailable, retrying",
-      );
+      expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+      expect(screen.getByText("Waiting for the model's first step…")).toBeVisible();
+      expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Running$/u);
     });
 
     it("lists the facts among the run's details, apart from attention-grade failures", async (): Promise<void> => {
@@ -3756,6 +3754,22 @@ describe("CodingWorkbenchWindow", () => {
     });
     view.rerender(seeded());
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the first model wait once while keeping the run status and Stop available", () => {
+    renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "running", runId: "run-1" }),
+        },
+      }),
+    );
+    expect(screen.getByText("Waiting for the model's first step…")).toBeVisible();
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent("Running");
+    expect(screen.queryByTestId("coding-runtime-phase")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop run" })).toBeVisible();
   });
 
   it("docks a newly raised question without moving the reader to the latest activity", () => {

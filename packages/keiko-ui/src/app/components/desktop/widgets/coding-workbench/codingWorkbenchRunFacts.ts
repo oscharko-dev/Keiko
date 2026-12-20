@@ -28,6 +28,28 @@ export interface CodingWorkbenchRunPhaseInput {
   readonly pendingDecision: boolean;
 }
 
+/** The turn stays in its first-step wait until it has an assistant message or a tool call. */
+export function awaitedFirstStep(
+  feed: AvailableCodingSafeActivityFeed | null,
+  generating: boolean,
+): string | undefined {
+  if (!generating) return undefined;
+  const turn = feed?.turns.at(-1);
+  if (turn === undefined) return "run-start";
+  const answered =
+    turn.tools.length > 0 || turn.messages.some((message) => message.role === "assistant");
+  return answered ? undefined : turn.turnId;
+}
+
+/** Before the first step, the transcript owns the more specific model or MCP wait. */
+export function runDockPhase(
+  phase: CodingWorkbenchRunPhase | null,
+  feed: AvailableCodingSafeActivityFeed | null,
+): CodingWorkbenchRunPhase | null {
+  const firstStepPhase = phase === "model" || phase === "mcp";
+  return firstStepPhase && awaitedFirstStep(feed, true) !== undefined ? null : phase;
+}
+
 // The vetted verifier tool (opencodeToolSchemas.ts); any other tool is ordinary tool work.
 const VERIFIER_TOOL = "keiko_verification";
 const UNSETTLED_TOOL_STATES: ReadonlySet<string> = new Set(["pending", "running"]);

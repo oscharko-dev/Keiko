@@ -322,9 +322,11 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     const onOpenGit = vi.fn();
     renderSelector({ root: null, onOpenGit });
 
-    expect(await screen.findByTestId("coding-workbench-no-project")).toHaveTextContent(
-      "No project chosen yet: choose a folder.",
-    );
+    const hint = await screen.findByTestId("coding-workbench-no-project");
+    expect(hint).toHaveTextContent("No project chosen yet: choose a folder.");
+    expect(hint).toHaveAttribute("data-tone", "hint");
+    expect(hint.tagName).toBe("OUTPUT");
+    expect(hint.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Choose folder" }));
     expect(onOpenGit).toHaveBeenCalledTimes(1);
@@ -374,7 +376,9 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     listBranches.mockResolvedValue(branchList(["main"]));
     renderSelector({ placement: "composer" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("could not be loaded");
+    expect(alert).toHaveAttribute("data-tone", "danger");
     const retryButton = screen.getByRole("button", { name: "Retry" });
 
     await user.click(retryButton);

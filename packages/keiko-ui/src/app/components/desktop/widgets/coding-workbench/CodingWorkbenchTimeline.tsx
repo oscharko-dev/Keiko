@@ -64,6 +64,7 @@ import {
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { eventDetail, eventOffersErrorReport, eventTitle } from "./codingWorkbenchLabels";
 import {
+  awaitedFirstStep,
   formatRunDuration,
   modelGatewayRetrying,
   runStartingMcpServers,
@@ -244,6 +245,8 @@ export interface CodingWorkbenchTimelineProps {
    * the run resumes, when their clocks start afresh.
    */
   readonly modelHeld?: boolean;
+  /** A gateway retry or a human decision already explains the wait in the dock. */
+  readonly hideFirstStepWait?: boolean;
   readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
   readonly activity: UseCodingWorkbenchSafeActivityResult;
   readonly questions: UseCodingWorkbenchQuestionsResult;
@@ -451,6 +454,7 @@ export function Timeline({
   awaitingApprovalCallId,
   pausedForTrust = false,
   modelHeld = false,
+  hideFirstStepWait,
 }: CodingWorkbenchTimelineProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const titleRef = useTitleRef(focusRef);
@@ -459,8 +463,6 @@ export function Timeline({
     { events, activity, generating, active },
     showEvents,
   );
-  // A paused run's next model call is held by Keiko: its wait is not measured as the model's.
-  const measuring = generating && !modelHeld;
   if (!active && allItems.length + questions.questions.length === 0 && !attention) return null;
   return (
     <TimelineContexts
@@ -481,7 +483,13 @@ export function Timeline({
         />
         <QuestionSummary questions={questions} />
         {items.length > 0 ? <TimelineList items={items} timeline={timeline} t={t} /> : null}
-        <RunModelProgress activity={activity} events={events} generating={measuring} t={t} />
+        <RunModelProgress
+          activity={activity}
+          events={events}
+          generating={generating && !modelHeld}
+          hideWait={hideFirstStepWait}
+          t={t}
+        />
       </WorkbenchSection>
     </TimelineContexts>
   );
@@ -521,20 +529,7 @@ function TimelineContexts({
 
 /** After this long without the model's first step, the wait says the model is slow. */
 const SLOW_FIRST_STEP_MS = 10_000;
-
-// The turn whose first step the run still waits for: a generating run whose newest turn holds no
-// answer and no tool call yet. Undefined once the model did something, or when nothing generates.
-function awaitedFirstStep(
-  feed: UseCodingWorkbenchSafeActivityResult["feed"],
-  generating: boolean,
-): string | undefined {
-  if (!generating) return undefined;
-  const turn = feed?.turns.at(-1);
-  if (turn === undefined) return "run-start";
-  const answered =
-    turn.tools.length > 0 || turn.messages.some((message) => message.role === "assistant");
-  return answered ? undefined : turn.turnId;
-}
+const WaitIcon = Icons.clock;
 
 // A run between the person's request and the model's first step says it waits, and after ten
 // seconds that the model is slow, so a quiet stream never reads as a stuck Workbench. It follows the
@@ -563,7 +558,7 @@ function FirstStepWait({
   if (waitKey === undefined) return null;
   return (
     <output className={styles.cmpFirstStepWait}>
-      <span className={styles.cmpFirstStepPulse} aria-hidden="true" />
+      <WaitIcon size={14} aria-hidden="true" />
       {slowKey === waitKey
         ? t("codingWorkbench.activity.firstStep.slow")
         : t("codingWorkbench.activity.firstStep.waiting")}
@@ -651,11 +646,13 @@ function RunModelProgress({
   activity,
   events,
   generating,
+  hideWait,
   t,
 }: {
   readonly activity: UseCodingWorkbenchSafeActivityResult;
   readonly events: CodingWorkbenchTimelineProps["events"];
   readonly generating: boolean;
+  readonly hideWait?: boolean | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const texts = useContext(ModelTextsContext);
@@ -667,6 +664,7 @@ function RunModelProgress({
     generating,
     startingMcp > 0,
   );
+  if (hideWait) return null;
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
   return <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />;
@@ -683,7 +681,7 @@ function StartingMcpWait({
 }): ReactNode {
   return (
     <output className={styles.cmpFirstStepWait} data-testid="coding-runtime-mcp-starting">
-      <span className={styles.cmpFirstStepPulse} aria-hidden="true" />
+      <WaitIcon size={14} aria-hidden="true" />
       {count === 1
         ? t("codingWorkbench.runStatus.phase.mcp.one")
         : t("codingWorkbench.runStatus.phase.mcp", { count })}

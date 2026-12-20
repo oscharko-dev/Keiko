@@ -626,6 +626,7 @@ function SelectorNotice({
         text={t("codingWorkbench.repository.loadError")}
         className={styles.cmpRepositorySelectorNotice}
         role="alert"
+        tone="danger"
         retry={{ label: t("codingWorkbench.repository.retryLoad"), onRetry: onRetryCatalog }}
       />
     );
@@ -658,9 +659,9 @@ function FolderNotice({
       {t("codingWorkbench.repository.folderModeUnsupported")}
     </p>
   ) : (
-    <p className={styles.cmpRepositorySelectorNotice} data-testid="coding-workbench-folder-hint">
+    <RepositorySetupHint testId="coding-workbench-folder-hint">
       {t("codingWorkbench.repository.folderModeHint")}
-    </p>
+    </RepositorySetupHint>
   );
 }
 
@@ -684,16 +685,38 @@ function GitEscape({
   );
 }
 
-function NoProjectNotice({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+function RepositorySetupHint({
+  testId,
+  children,
+}: {
+  readonly testId: string;
+  readonly children: ReactNode;
+}): ReactNode {
   return (
-    <p className={styles.cmpRepositorySelectorNotice} data-testid="coding-workbench-no-project">
-      {t("codingWorkbench.repository.noProject")}
-    </p>
+    <output className={styles.cmpRepositorySelectorNotice} data-testid={testId} data-tone="hint">
+      <FolderIcon size={14} aria-hidden="true" />
+      {children}
+    </output>
   );
 }
 
 // The way back when the catalog failed, the repository left Git, or a registered folder never
 // was a Git repository (#B review): open Git from the setup form, and say what happened.
+interface SelectorRecoveryProps {
+  readonly placement: SelectorPlacement;
+  readonly root: string | null;
+  readonly unavailable: boolean;
+  readonly unavailableHelp: UnavailableHelpKey | undefined;
+  readonly branchUnavailable: boolean;
+  readonly branchDenied: boolean;
+  readonly folderMode: boolean;
+  readonly folderUnsupported: boolean;
+  readonly catalogError: boolean;
+  readonly onOpenGit: () => void;
+  readonly onRetryCatalog: () => void;
+  readonly t: CodingWorkbenchTranslate;
+}
+
 function SelectorRecovery({
   placement,
   root,
@@ -707,27 +730,18 @@ function SelectorRecovery({
   onOpenGit,
   onRetryCatalog,
   t,
-}: {
-  readonly placement: SelectorPlacement;
-  readonly root: string | null;
-  readonly unavailable: boolean;
-  readonly unavailableHelp: UnavailableHelpKey | undefined;
-  readonly branchUnavailable: boolean;
-  readonly branchDenied: boolean;
-  readonly folderMode: boolean;
-  readonly folderUnsupported: boolean;
-  readonly catalogError: boolean;
-  readonly onOpenGit: () => void;
-  readonly onRetryCatalog: () => void;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
+}: SelectorRecoveryProps): ReactNode {
   const noProject = placement === "setup" && root === null && !catalogError;
   const showGit =
     placement === "setup" && (root === null || unavailable || branchUnavailable || catalogError);
   return (
     <>
       {showGit ? <GitEscape noProject={noProject} onOpenGit={onOpenGit} t={t} /> : null}
-      {noProject ? <NoProjectNotice t={t} /> : null}
+      {noProject ? (
+        <RepositorySetupHint testId="coding-workbench-no-project">
+          {t("codingWorkbench.repository.noProject")}
+        </RepositorySetupHint>
+      ) : null}
       <SelectorNotice
         unavailableHelp={unavailableHelp}
         branchUnavailable={branchUnavailable}
