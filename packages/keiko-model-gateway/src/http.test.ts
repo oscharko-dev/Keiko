@@ -2819,6 +2819,8 @@ describe("noProxyMatches rule forms (FU-1219-05.3)", () => {
     expect(matches(["*.example.test:443"], "https://nexus.example.test/")).toBe(true);
     expect(matches([".example.test:443"], "https://nexus.example.test:8443/")).toBe(false);
     expect(matches(["example.test:443"], "https://nexus.example.test/")).toBe(false);
+    expect(matches(["*:443"], "https://nexus.example.test/")).toBe(false);
+    expect(matches(["*"], "https://nexus.example.test/")).toBe(true);
   });
 });
 

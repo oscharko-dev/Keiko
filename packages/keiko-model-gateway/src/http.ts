@@ -979,7 +979,7 @@ function noProxyRuleMatches(rawRule: string, host: string, port: string): boolea
   const rule = parseNoProxyRule(rawRule);
   if (rule.host.length === 0) return false;
   if (rule.port !== undefined && rule.port !== port) return false;
-  if (rule.host === "*") return true;
+  if (rule.host === "*") return rule.port === undefined;
   if (noProxyRangeMatches(rule.host, host)) return true;
   const domain = rule.host.replace(/^\*?\./u, "");
   if (domain.length === 0) return false;
