@@ -107,10 +107,11 @@ describe("WindowFrame help button", () => {
     // The guide opens once the lazy help module is in, outside the first page load.
     await vi.waitFor(() => {
       // The guide learns which window asked, so it points at that window's controls (#4710).
-      expect(add).toHaveBeenCalledWith("help", {
-        topic: "localKnowledge",
-        sourceWindowId: "localKnowledge-1",
-      });
+      expect(add).toHaveBeenCalledWith(
+        "help",
+        { topic: "localKnowledge", sourceWindowId: "localKnowledge-1" },
+        expect.any(Function),
+      );
     });
   });
 
@@ -123,7 +124,11 @@ describe("WindowFrame help button", () => {
     fireEvent(inner, f1);
     expect(f1.defaultPrevented).toBe(true);
     await vi.waitFor(() => {
-      expect(add).toHaveBeenCalledWith("help", { topic: "files", sourceWindowId: "files-1" });
+      expect(add).toHaveBeenCalledWith(
+        "help",
+        { topic: "files", sourceWindowId: "files-1" },
+        expect.any(Function),
+      );
     });
   });
 
@@ -159,7 +164,11 @@ describe("WindowFrame help button", () => {
       vi.runAllTimers();
       vi.useRealTimers();
       await vi.waitFor(() => {
-        expect(add).toHaveBeenCalledWith("help", { topic: "files", sourceWindowId: "files-1" });
+        expect(add).toHaveBeenCalledWith(
+          "help",
+          { topic: "files", sourceWindowId: "files-1" },
+          expect.any(Function),
+        );
       });
       expect(activateWindow).not.toHaveBeenCalled();
     } finally {

@@ -3185,6 +3185,7 @@
     "keiko-ui/app/components/desktop/help/helpStepControls",
     "keiko-ui/app/components/desktop/help/helpTarget",
     "keiko-ui/app/components/desktop/help/helpTopics",
+    "keiko-ui/app/components/desktop/help/helpWindowPlacement",
     "keiko-ui/app/components/desktop/help/keikoAvatarModule",
     "keiko-ui/app/components/desktop/help/keikoGestures",
     "keiko-ui/app/components/desktop/help/loadHelpModule",

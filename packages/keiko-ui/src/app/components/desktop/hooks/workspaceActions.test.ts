@@ -53,6 +53,7 @@ import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import type { AppWindow, Connection, ConnectingState, View } from "../windows/types";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatLocalKnowledgeScope } from "@/lib/types";
 import { DEFAULT_GROUNDING_LIMITS } from "@/lib/types";
+import { besideWindow } from "../help/helpWindowPlacement";
 import { WIN_TYPES } from "../windows/WindowsRegistry";
 import type { ChatBindingTarget, ChatUnbindTarget, ConnectionOutcome } from "./useWorkspace.types";
 import {
@@ -1933,7 +1934,8 @@ describe("makeMutations.add — one Help window per topic (#4649)", () => {
     expect(h.guides()[0]?.cfg).toEqual({ topic: "chat", sourceWindowId: "chat-2" });
   });
 
-  // A guide that covers the window it explains hides the controls it points at (#4710).
+  // A guide that covers the window it explains hides the controls it points at (#4710). The guide's
+  // opener supplies the place; the workspace applies it to a new window and keeps its own otherwise.
   describe("opens beside the window it was asked from", () => {
     const HELP = WIN_TYPES.help;
 
@@ -1945,7 +1947,7 @@ describe("makeMutations.add — one Help window per topic (#4649)", () => {
       const files = h.add("files");
       if (files === null) throw new Error("no source window");
       h.update(files, { y: 80, h: 500, ...source });
-      h.add("help", { topic: "files", sourceWindowId: files });
+      h.add("help", { topic: "files", sourceWindowId: files }, besideWindow(files));
       // The place a guide gets when it was not asked from a window: the ordinary cascade.
       const plain = harness();
       plain.add("files");
@@ -1988,7 +1990,7 @@ describe("makeMutations.add — one Help window per topic (#4649)", () => {
     it("takes the ordinary place when the window it names is not open", () => {
       const h = harness();
       h.add("files");
-      h.add("help", { topic: "files", sourceWindowId: "files-gone" });
+      h.add("help", { topic: "files", sourceWindowId: "files-gone" }, besideWindow("files-gone"));
       const plain = harness();
       plain.add("files");
       plain.add("help", { topic: "files" });

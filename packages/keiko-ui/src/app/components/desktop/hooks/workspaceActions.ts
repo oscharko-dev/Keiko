@@ -29,6 +29,7 @@ import type {
   OpenEditorFileResult,
   ToolToggleOutcome,
   ViewportWorld,
+  WindowPlacement,
   WorkspaceApi,
   WorkspaceLinkedGitChangeComparison,
 } from "./useWorkspace.types";
@@ -390,6 +391,8 @@ interface NewWindowAllocationArgs extends Pick<
   readonly defaultMinW: number;
   readonly defaultW: number;
   readonly list: readonly AppWindow[];
+  /** Where the opener wants the window, when it places the window itself. */
+  readonly place: WindowPlacement | undefined;
   readonly type: WindowType;
   readonly vp: ViewportWorld;
   readonly zc: RefObject<number>;
@@ -455,35 +458,6 @@ function allocatedIdentity(args: NewWindowAllocationArgs): {
   return { id, cfg: initialWindowCfg(args.type, args.cfg) };
 }
 
-const BESIDE_SOURCE_GAP = 16;
-
-/**
- * Where a guide opens: beside the window it was asked from, so it does not cover the controls it
- * points at (#4710). Right of that window when the view has room there, else left of it; when
- * neither side holds all of it, at the view's edge on the side with more room, covering as little
- * as it can. Null when the guide was not asked from a window that is shown at its own size.
- */
-function besideSourceWindow(
-  args: NewWindowAllocationArgs,
-  w: number,
-  h: number,
-): { readonly x: number; readonly y: number } | null {
-  if (args.type !== "help") return null;
-  const sourceId = args.cfg?.["sourceWindowId"];
-  const source = args.list.find((win) => win.id === sourceId && win.minimized !== true && !win.max);
-  if (source === undefined) return null;
-  const { vp } = args;
-  const y = Math.max(vp.y + 16, Math.min(source.y, vp.y + vp.h - h - 16));
-  const minX = vp.x + 16;
-  const maxX = Math.max(minX, vp.x + vp.w - w - 16);
-  const right = source.x + source.w + BESIDE_SOURCE_GAP;
-  if (right <= maxX) return { x: right, y };
-  const left = source.x - BESIDE_SOURCE_GAP - w;
-  if (left >= minX) return { x: left, y };
-  const roomRight = vp.x + vp.w - (source.x + source.w);
-  return { x: roomRight >= source.x - vp.x ? maxX : minX, y };
-}
-
 function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   // Keep live UI state inside the same trust boundary enforced by local persistence and the BFF.
   // Existing singleton/per-identity windows are focused before this allocation is attempted.
@@ -502,7 +476,8 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     args.vp,
   );
   const { x, y } =
-    besideSourceWindow(args, w, h) ?? addPosition(args.vp, w, h, args.list.length, 40);
+    args.place?.({ list: args.list, vp: args.vp, w, h }) ??
+    addPosition(args.vp, w, h, args.list.length, 40);
   const identity = allocatedIdentity(args);
   if (identity === null) return { id: null, windows: args.list, refusal: "type-limit" };
   const { id, cfg } = identity;
@@ -663,7 +638,7 @@ function reportRefusal(
 
 function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
   const { setWins, zc, worldVP } = args;
-  return (type, cfg) => {
+  return (type, cfg, place) => {
     const t = WIN_TYPES[type];
     const currentWins = args.winsRef?.current;
     if (currentWins !== undefined && refusesNewWindow(args, currentWins, type, cfg)) return null;
@@ -697,6 +672,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
         defaultMinW,
         defaultW,
         list,
+        place,
         type,
         vp,
         zc,
