@@ -152,7 +152,9 @@ describe("caller deadlines and the circuit breaker", () => {
         );
       });
     };
-    const gateway = gatewayWith(new OpenAiAdapter({ fetchImpl, requestId: "fixed-id" }));
+    const gateway = gatewayWith(
+      new OpenAiAdapter({ fetchImpl, requestId: "fixed-id", costClass: "high" }),
+    );
     const deadlines = Array.from({ length: PARALLEL }, callerDeadline);
     const calls = deadlines.map((deadline) =>
       gateway.chat({ ...REQUEST, cancellationSignal: deadline.signal }).then(
