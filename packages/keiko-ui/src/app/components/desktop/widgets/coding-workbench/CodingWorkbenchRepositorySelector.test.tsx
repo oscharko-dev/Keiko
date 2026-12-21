@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { ApiError } from "@/lib/api";
 import { notifyProjectRemoved } from "../../hooks/useChatSession";
+import { notifyGitRepositoryStateInvalidated } from "../cards/git-repository-state-events";
 
 import {
   branchOptions,
@@ -58,10 +59,10 @@ function branchList(names: readonly string[], current = names[0]): unknown {
   };
 }
 
-function renderSelector(
+function selector(
   overrides: Partial<Parameters<typeof CodingWorkbenchRepositorySelector>[0]> = {},
-): ReturnType<typeof render> {
-  return render(
+): React.ReactElement {
+  return (
     <CodingWorkbenchRepositorySelector
       root="/repos/plain-folder"
       branch={null}
@@ -73,12 +74,96 @@ function renderSelector(
       onOpenGit={vi.fn()}
       placement="setup"
       {...overrides}
-    />,
+    />
   );
+}
+
+function renderSelector(
+  overrides: Partial<Parameters<typeof CodingWorkbenchRepositorySelector>[0]> = {},
+): ReturnType<typeof render> {
+  return render(selector(overrides));
 }
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+it("keeps Escape focus on the repository trigger across a short readiness lock", async () => {
+  const user = userEvent.setup();
+  selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+  listBranches.mockResolvedValue(branchList(["main"]));
+  const view = renderSelector();
+  const trigger = screen.getByRole("combobox", { name: "Choose coding repository" });
+  await user.click(trigger);
+  expect(screen.getByRole("listbox")).toBeVisible();
+  await user.keyboard("{Escape}");
+  view.rerender(selector({ busy: true }));
+  expect(trigger).toHaveAttribute("aria-busy", "true");
+  expect(trigger).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  view.rerender(selector());
+
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+it("keeps the empty repository menu operable during a catalog refresh", async () => {
+  const user = userEvent.setup();
+  const refresh = Promise.withResolvers<ProjectWithAvailability[]>();
+  selectableRepositories.mockResolvedValueOnce([]).mockReturnValueOnce(refresh.promise);
+  renderSelector({ root: null });
+  const trigger = screen.getByRole("combobox", { name: "Choose coding repository" });
+  await waitFor(() => expect(trigger).toHaveTextContent("Select a repository"));
+
+  await user.click(trigger);
+  expect(selectableRepositories).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("listbox")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+
+  await act(async () => refresh.resolve([]));
+});
+
+it.each(["Choose coding branch", "Work in"])(
+  "dismisses the %s menu and preserves focus during a binding change",
+  async (name) => {
+    const user = userEvent.setup();
+    selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
+    listBranches.mockResolvedValue(branchList(["main", "dev"]));
+    const view = renderSelector();
+    const trigger = screen.getByRole("combobox", { name });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    await user.click(trigger);
+    expect(screen.getByRole("listbox")).toBeVisible();
+
+    view.rerender(selector({ busy: true }));
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger).toHaveFocus();
+  },
+);
+
+it("closes a branch menu and retains focus while reloading the same repository", async () => {
+  const user = userEvent.setup();
+  const refresh = Promise.withResolvers<unknown>();
+  const root = "/repos/plain-folder";
+  selectableRepositories.mockResolvedValue([project(root)]);
+  listBranches
+    .mockResolvedValueOnce(branchList(["main", "dev"]))
+    .mockReturnValueOnce(refresh.promise);
+  renderSelector({ root });
+  const trigger = screen.getByRole("combobox", { name: "Choose coding branch" });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  await user.click(trigger);
+  expect(screen.getByRole("listbox")).toBeVisible();
+
+  act(() => notifyGitRepositoryStateInvalidated(root));
+  expect(trigger).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(trigger).toHaveFocus();
+
+  await act(async () => refresh.resolve(branchList(["main", "dev"])));
 });
 
 describe("branchOptions (#I)", () => {

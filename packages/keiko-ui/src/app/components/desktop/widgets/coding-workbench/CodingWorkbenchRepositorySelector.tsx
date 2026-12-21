@@ -240,7 +240,7 @@ function RepositoryMenu({
       onValueChange={onSelect}
       onOpen={catalog.reload}
       busy={busy}
-      disabled={locked || (catalog.loading && options.length === 0)}
+      disabled={locked}
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.choose")}
       leadingVisual={<FolderIcon size={15} aria-hidden="true" />}
@@ -393,6 +393,7 @@ function BranchChip({
   root,
   branch,
   locked,
+  busy,
   branchState,
   onSelect,
   t,
@@ -401,14 +402,15 @@ function BranchChip({
   readonly root: string | null;
   readonly branch: string | null;
   readonly locked: boolean;
+  readonly busy: boolean;
   readonly branchState: RepositoryBranchState;
   readonly onSelect: (branch: string) => void;
   readonly t: CodingWorkbenchTranslate;
   readonly placement: SelectorPlacement;
 }): ReactNode {
   const current = branch ?? branchState.currentBranch ?? "";
-  const unreadable = branchState.loading || branchReadUnavailable(branchState);
-  const loaded = !unreadable;
+  const unreadable = branchReadUnavailable(branchState);
+  const loaded = !unreadable && !branchState.loading;
   const options = branchOptions(
     current,
     branchState.branches,
@@ -421,6 +423,7 @@ function BranchChip({
       value={current}
       sections={[{ options }]}
       onValueChange={onSelect}
+      busy={busy || branchState.loading}
       disabled={locked || root === null || unreadable || options.length === 0}
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.chooseBranch")}
@@ -449,6 +452,7 @@ function LocationChip({
   location,
   offered = ALL_LOCATIONS,
   locked,
+  busy,
   onSelect,
   t,
   placement,
@@ -456,6 +460,7 @@ function LocationChip({
   readonly location: WorkbenchExecutionLocation;
   readonly offered?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
+  readonly busy: boolean;
   readonly onSelect: (location: WorkbenchExecutionLocation) => void;
   readonly t: CodingWorkbenchTranslate;
   readonly placement: SelectorPlacement;
@@ -469,6 +474,7 @@ function LocationChip({
       value={location}
       sections={[{ options }]}
       onValueChange={(value): void => onSelect(value === "worktree" ? "worktree" : "local")}
+      busy={busy}
       disabled={locked || options.length < 2}
       ariaLabel={t("codingWorkbench.repository.locationLabel")}
       leadingVisual={<LocationIcon size={15} aria-hidden="true" />}
@@ -792,9 +798,9 @@ function useRepositorySelectorState(
   {
     offeredLocations: offered,
     catalogRefreshKey,
-  }: Pick<CodingWorkbenchRepositorySelectorProps, "offeredLocations" | "catalogRefreshKey">,
-  onSelect: (root: string) => void,
-  onReconnected: (() => void) | undefined,
+    onSelect,
+    onReconnected,
+  }: CodingWorkbenchRepositorySelectorProps,
   t: CodingWorkbenchTranslate,
 ): RepositorySelectorState {
   const catalog = useGitRepositoryCatalog(catalogRefreshKey);
@@ -837,6 +843,8 @@ interface CodingWorkbenchRepositorySelectorProps {
   readonly root: string | null;
   readonly branch: string | null;
   readonly locked: boolean;
+  /** Temporary binding work leaves the repository control focusable. */
+  readonly busy?: boolean;
   readonly onSelect: (root: string) => void;
   readonly onSelectBranch: (branch: string) => void;
   readonly location: WorkbenchExecutionLocation;
@@ -855,6 +863,7 @@ function LocationSelectorField({
   location,
   offered,
   locked,
+  busy,
   onSelect,
   placement,
   t,
@@ -862,6 +871,7 @@ function LocationSelectorField({
   readonly location: WorkbenchExecutionLocation;
   readonly offered: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
+  readonly busy: boolean;
   readonly onSelect: (location: WorkbenchExecutionLocation) => void;
   readonly placement: SelectorPlacement;
   readonly t: CodingWorkbenchTranslate;
@@ -872,6 +882,7 @@ function LocationSelectorField({
         location={location}
         offered={offered}
         locked={locked}
+        busy={busy}
         onSelect={onSelect}
         t={t}
         placement={placement}
@@ -884,6 +895,7 @@ function BranchSelectorField({
   root,
   branch,
   locked,
+  busy,
   state,
   onSelect,
   placement,
@@ -892,6 +904,7 @@ function BranchSelectorField({
   readonly root: string | null;
   readonly branch: string | null;
   readonly locked: boolean;
+  readonly busy: boolean;
   readonly state: RepositoryBranchState;
   readonly onSelect: (branch: string) => void;
   readonly placement: SelectorPlacement;
@@ -903,6 +916,7 @@ function BranchSelectorField({
         root={root}
         branch={branch}
         locked={locked}
+        busy={busy}
         branchState={state}
         onSelect={onSelect}
         t={t}
@@ -1017,6 +1031,7 @@ function SelectorRecoveryNotice({
 function RepositorySelectorField({
   root,
   locked,
+  busy,
   state,
   onSelect,
   placement,
@@ -1024,6 +1039,7 @@ function RepositorySelectorField({
 }: {
   readonly root: string | null;
   readonly locked: boolean;
+  readonly busy: boolean;
   readonly state: RepositorySelectorState;
   readonly onSelect: (root: string) => void;
   readonly placement: SelectorPlacement;
@@ -1034,7 +1050,7 @@ function RepositorySelectorField({
       <RepositoryChip
         root={root}
         locked={locked}
-        busy={state.reconnecting}
+        busy={busy || state.reconnecting}
         catalog={state.catalog}
         onSelect={onSelect}
         removal={state.removal}
@@ -1113,42 +1129,39 @@ function SelectorRemoveDialog({
   );
 }
 
-export function CodingWorkbenchRepositorySelector({
-  root,
-  branch,
-  locked,
-  onSelect,
-  onSelectBranch,
-  onOpenGit,
-  placement = "composer",
-  ...work
-}: CodingWorkbenchRepositorySelectorProps): ReactNode {
+export function CodingWorkbenchRepositorySelector(
+  props: CodingWorkbenchRepositorySelectorProps,
+): ReactNode {
+  const { root, locked, busy = false, placement = "composer" } = props;
   const t = useCodingWorkbenchTranslate();
-  const state = useRepositorySelectorState(root, locked, work, onSelect, work.onReconnected, t);
+  const state = useRepositorySelectorState(root, locked, props, t);
   return (
     <div className={placement === "setup" ? styles.cmpSetupSelector : styles.cmpRepositorySelector}>
       <RepositorySelectorField
         root={root}
         locked={locked}
+        busy={busy}
         state={state}
         onSelect={state.choose}
         t={t}
         placement={placement}
       />
       <LocationSelectorField
-        location={state.folderMode ? "local" : work.location}
-        offered={work.offeredLocations}
+        location={state.folderMode ? "local" : props.location}
+        offered={props.offeredLocations}
         locked={locationLocked(locked, root, state)}
-        onSelect={work.onSelectLocation}
+        busy={busy}
+        onSelect={props.onSelectLocation}
         t={t}
         placement={placement}
       />
       <BranchSelectorField
         root={root}
-        branch={branch}
+        branch={props.branch}
         locked={state.branchLocked || state.reconnecting}
+        busy={busy}
         state={state.branchState}
-        onSelect={onSelectBranch}
+        onSelect={props.onSelectBranch}
         t={t}
         placement={placement}
       />
@@ -1156,7 +1169,7 @@ export function CodingWorkbenchRepositorySelector({
         placement={placement}
         root={root}
         state={state}
-        onOpenGit={onOpenGit}
+        onOpenGit={props.onOpenGit}
         t={t}
       />
     </div>

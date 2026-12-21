@@ -301,8 +301,9 @@ function boundedContext(
       };
       size += JSON.stringify(next).length + 1;
       if (size > 24_000) {
+        selected.reverse();
         return {
-          text: JSON.stringify(selected.reverse()),
+          text: JSON.stringify(selected),
           truncated: true,
           count: selected.length,
           ...(page.before === undefined ? { sourceCount } : {}),
@@ -311,8 +312,9 @@ function boundedContext(
       selected.push(next);
     }
   }
+  selected.reverse();
   return {
-    text: JSON.stringify(selected.reverse()),
+    text: JSON.stringify(selected),
     truncated: false,
     count: selected.length,
     sourceCount,

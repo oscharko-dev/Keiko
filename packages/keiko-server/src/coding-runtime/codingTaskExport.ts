@@ -482,8 +482,9 @@ function collectExportMessages(
     }
     page = earlier;
   }
+  pages.reverse();
   return {
-    messages: pages.reverse().flat(),
+    messages: pages.flat(),
     redacted,
     truncated: page.truncated,
     unread: page.before !== undefined,

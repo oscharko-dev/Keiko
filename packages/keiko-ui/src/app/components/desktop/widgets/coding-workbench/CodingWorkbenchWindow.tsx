@@ -55,6 +55,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -903,7 +904,8 @@ function WorkbenchContextControls({
     <CodingWorkbenchRepositorySelector
       root={repositoryRoot}
       branch={branch}
-      locked={runIsActive || mutationPending || activeWorkspace.switching}
+      locked={runIsActive}
+      busy={mutationPending || activeWorkspace.switching}
       onSelect={(root) => {
         requestSelection({ kind: "repository", root });
         onSelectRepository(root);
@@ -2978,20 +2980,154 @@ function useAddLineReference(
   return draftOwned ? null : add;
 }
 
-function WorkbenchColumns(
-  props: Omit<WorkbenchContentProps, "alert" | "workbenchLabel"> & {
-    readonly notices: ReactNode;
-    readonly changesRequest: number;
-    readonly onReviewChanges: () => void;
-  },
+// Follow growth for readers at the end and resume on a new run or a different saved task.
+function useWorkbenchSessionStream(
+  stream: RefObject<HTMLDivElement | null>,
+  growthKey: string,
+  runId: string | undefined,
+  shownTaskId: string | undefined,
+): ReturnType<typeof useFollowNewest> {
+  const following = useFollowNewest(stream, growthKey);
+  const { resume } = following;
+  useEffect(() => {
+    if (runId !== undefined || shownTaskId !== undefined) resume();
+  }, [resume, runId, shownTaskId]);
+  return following;
+}
+
+type SummaryActions = Pick<
+  ComponentProps<typeof CodingWorkbenchTurnSummary>,
+  "onPrepareCommit" | "onRequestCheck"
+>;
+
+function SettledTurnSummary({
+  active,
+  ...props
+}: ComponentProps<typeof CodingWorkbenchTurnSummary> & { readonly active: boolean }): ReactNode {
+  const { facts, revert } = props;
+  const hasSummary = facts.durationMs !== null || facts.checks.length > 0 || revert !== null;
+  return !active && hasSummary ? <CodingWorkbenchTurnSummary {...props} /> : props.actions;
+}
+
+function settledTurnSummaryActions({
+  scopedActions,
+  draftOwned,
+  canOfferDraft,
+  changes,
+  runRoot,
+  repositoryRoot,
+  openGit,
+  insert,
+  t,
+}: {
+  readonly scopedActions: boolean;
+  readonly draftOwned: boolean;
+  readonly canOfferDraft: boolean;
+  readonly changes: ReturnType<typeof useCodingWorkbenchChanges>;
+  readonly runRoot: string | null;
+  readonly repositoryRoot: string | null;
+  readonly openGit: WorkbenchContentProps["onOpenGit"];
+  readonly insert: SummaryDraft["insert"];
+  readonly t: CodingWorkbenchTranslate;
+}): SummaryActions {
+  const opensGit = runRoot !== null && runRoot === repositoryRoot;
+  const prepare = (): void => {
+    if (opensGit) openGit({ root: runRoot, binding: "repository" });
+    else insert(t("codingWorkbench.turnSummary.prepareCommitPrompt"));
+  };
+  return {
+    onPrepareCommit:
+      scopedActions &&
+      changes.status === "ready" &&
+      changes.files.length > 0 &&
+      (opensGit || canOfferDraft)
+        ? prepare
+        : undefined,
+    onRequestCheck:
+      draftOwned || !scopedActions || !canOfferDraft
+        ? undefined
+        : (verifier): void =>
+            insert(
+              t("codingWorkbench.verification.recheckPrompt", {
+                verifier: t(`codingWorkbench.verification.verifier.${verifier}`),
+              }),
+            ),
+  };
+}
+
+// Unlike buffer length, the highest sequence grows even after old events are discarded.
+function latestRuntimeEventSequence(events: CodingWorkbenchRuntimeState["events"]): number {
+  return events.reduce(
+    (highest, event) =>
+      event.kind === "runtime-event" && event.sequence > highest ? event.sequence : highest,
+    0,
+  );
+}
+
+type WorkbenchColumnsProps = Omit<WorkbenchContentProps, "alert" | "workbenchLabel"> & {
+  readonly notices: ReactNode;
+  readonly changesRequest: number;
+  readonly onReviewChanges: () => void;
+};
+
+function renderWorkbenchRepositoryControls(
+  props: WorkbenchColumnsProps,
+  runIsActive: boolean,
+  placement: NonNullable<WorkbenchContextControlsProps["placement"]>,
+  bindPending = false,
 ): ReactNode {
+  const { state, history, locationState } = props;
+  return (
+    <WorkbenchContextControls
+      repositoryRoot={props.repositoryRoot}
+      selectedBranch={props.selectedBranch}
+      runIsActive={runIsActive}
+      runWorkspace={props.runWorkspace}
+      activeWorkspace={props.activeWorkspace}
+      mutationPending={
+        history.draftHeld === true || locationMutationPending(state, locationState, bindPending)
+      }
+      onSelectRepository={props.onSelectRepository}
+      onSelectBranch={props.onSelectBranch}
+      location={props.location}
+      offeredLocations={offeredExecutionLocations(state)}
+      onSelectLocation={props.onSelectLocation}
+      onOpenGit={props.onOpenGit}
+      placement={placement}
+      catalogRefresh={catalogRefreshOf(locationState)}
+      requestSelection={locationState.requestSelection}
+    />
+  );
+}
+
+function useWorkbenchResumeSelection(snapshot: CodingWorkbenchRuntimeSnapshot | null | undefined): {
+  readonly mode: CodingWorkbenchMode | null;
+  readonly modes: readonly CodingWorkbenchMode[];
+  readonly pauseReason: CodingWorkbenchRuntimeSnapshot["pauseReason"];
+  readonly choose: (mode: CodingWorkbenchMode) => void;
+} {
+  const [selection, setSelection] = useState<ResumeModeSelection | null>(null);
+  const paused = snapshot?.state === "paused" ? snapshot : undefined;
+  const runId = paused?.runId;
+  const currentMode = paused?.effectiveMode;
+  return {
+    mode: selectedResumeMode(selection, runId, currentMode),
+    modes: currentMode === undefined ? [] : resumableModes(currentMode),
+    pauseReason: paused?.pauseReason,
+    choose: (mode): void => {
+      if (runId === undefined || currentMode === undefined) return;
+      setSelection({ runId, currentMode, value: mode });
+    },
+  };
+}
+
+function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const {
     history,
     state,
     actions,
     activeWorkspace,
     selectedBranch,
-    location,
     locationState,
     taskIntent: savedTaskIntent,
     draftOwner,
@@ -3011,8 +3147,6 @@ function WorkbenchColumns(
     authority,
     onOpenGit,
     onSelectRepository,
-    onSelectBranch,
-    onSelectLocation,
     runWorkspace,
     repositoryRoot,
     taskBranchMove,
@@ -3051,19 +3185,11 @@ function WorkbenchColumns(
     composerHandle,
     draftOwned,
   );
-  const [resumeSelection, setResumeSelection] = useState<ResumeModeSelection | null>(null);
+  const resume = useWorkbenchResumeSelection(state.run.value);
   const showSetup = repositoryRoot === null && !runIsActive;
   const startBlocker = workbenchStartBlocker(props, t, showSetup);
   const runtimePosture = useRuntimeAssurancePosture(state);
-  // Monotonic, not a count: the event buffer is capped (CODING_WORKBENCH_EVENT_RETENTION_LIMIT), so
-  // its length plateaus on a long run and every change-driven resync — questions and the activity
-  // feed's automatic reconnect — would silently stop firing exactly when a run is busiest. The
-  // highest observed runtime-event sequence keeps advancing for as long as the run produces events.
-  const runtimeEventSignal = state.events.reduce(
-    (highest, event) =>
-      event.kind === "runtime-event" && event.sequence > highest ? event.sequence : highest,
-    0,
-  );
+  const runtimeEventSignal = latestRuntimeEventSequence(state.events);
   const questions = useCodingWorkbenchQuestions({
     runId: state.run.value?.runId,
     revision: state.run.value?.revision,
@@ -3104,27 +3230,22 @@ function WorkbenchColumns(
   const dock = useDockScroll(
     runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null,
   );
-  // The session stream is a bounded scroll region below the header; a run's newest activity lands
-  // at its end. Follow that growth while the operator is at the bottom, never yank a reader who
-  // scrolled up into the history, and start following again for every new run (#3257 Wave 0) and
-  // every task shown, so a task opens at its newest message.
   const sessionStreamRef = useRef<HTMLDivElement>(null);
   const freshSessionNoticeId = useId();
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
+  const runId = state.run.value?.runId;
+  const shownTaskId = history.detail?.task.id;
   const {
     onScroll: onStreamScroll,
     regionRef: streamRegionRef,
     resume: followNewest,
     paused: followPaused,
-  } = useFollowNewest(
+  } = useWorkbenchSessionStream(
     sessionStreamRef,
     `${sessionGrowthKey(runtimeEventSignal, activity.feed)}:${transcriptGrowthKey(history.detail)}`,
+    runId,
+    shownTaskId,
   );
-  const runId = state.run.value?.runId;
-  const shownTaskId = history.detail?.task.id;
-  useEffect(() => {
-    if (runId !== undefined || shownTaskId !== undefined) followNewest();
-  }, [followNewest, runId, shownTaskId]);
   const journey = useCodingWorkbenchJourney(
     state.run.value?.draftDelivery?.pullRequest !== undefined ? runId : undefined,
   );
@@ -3155,13 +3276,6 @@ function WorkbenchColumns(
     runRoot: runBoundRoot,
   });
   const facts = turnFacts(state.run.value, state.events, activity.feed);
-  const pausedRun = state.run.value?.state === "paused" ? state.run.value : undefined;
-  const resumeMode = selectedResumeMode(
-    resumeSelection,
-    pausedRun?.runId,
-    pausedRun?.effectiveMode,
-  );
-  const resumeModes = pausedRun?.effectiveMode ? resumableModes(pausedRun.effectiveMode) : [];
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
   // The branch the window shows the root on: a start or retry states it (#4681).
@@ -3184,30 +3298,12 @@ function WorkbenchColumns(
     mcpServers: connectors.mcpServers,
     conversationId: history.conversationId,
     fork: history.fork,
-    resumeMode,
+    resumeMode: resume.mode,
   });
   const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
-  const repositorySelector = (
-    <WorkbenchContextControls
-      repositoryRoot={repositoryRoot}
-      selectedBranch={selectedBranch}
-      runIsActive={runIsActive}
-      runWorkspace={runWorkspace}
-      activeWorkspace={activeWorkspace}
-      mutationPending={history.draftHeld === true || locationMutationPending(state, locationState)}
-      onSelectRepository={onSelectRepository}
-      onSelectBranch={onSelectBranch}
-      location={location}
-      offeredLocations={offeredExecutionLocations(state)}
-      onSelectLocation={onSelectLocation}
-      onOpenGit={onOpenGit}
-      catalogRefresh={catalogRefreshOf(locationState)}
-      requestSelection={locationState.requestSelection}
-    />
-  );
   const taskComposer = (
     <TaskStartSection
-      workspaceControls={repositorySelector}
+      workspaceControls={renderWorkbenchRepositoryControls(props, runIsActive, "composer")}
       temporaryDraft={summaryDraft.active}
       onAttachmentsPresent={setComposerHasAttachments}
       taskIntent={taskIntent}
@@ -3227,7 +3323,7 @@ function WorkbenchColumns(
       composerHandle={composerHandle}
       canStart={canStartAtLocation(state, locationState, taskBranchMove)}
       runState={state.run.value?.state}
-      canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
+      canResume={operatorResumeAvailable(resume.mode, resume.pauseReason)}
       mutationPending={draftOwned}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
@@ -3272,28 +3368,9 @@ function WorkbenchColumns(
           locked={draftOwned}
         />
         <CodingWorkbenchSetup
-          renderRepositoryControls={(bindPending): ReactNode => (
-            <WorkbenchContextControls
-              repositoryRoot={repositoryRoot}
-              selectedBranch={selectedBranch}
-              runIsActive={runIsActive}
-              runWorkspace={runWorkspace}
-              activeWorkspace={activeWorkspace}
-              mutationPending={
-                history.draftHeld === true ||
-                locationMutationPending(state, locationState, bindPending)
-              }
-              onSelectRepository={onSelectRepository}
-              onSelectBranch={onSelectBranch}
-              location={location}
-              offeredLocations={offeredExecutionLocations(state)}
-              onSelectLocation={onSelectLocation}
-              onOpenGit={onOpenGit}
-              placement="setup"
-              catalogRefresh={catalogRefreshOf(locationState)}
-              requestSelection={locationState.requestSelection}
-            />
-          )}
+          renderRepositoryControls={(bindPending): ReactNode =>
+            renderWorkbenchRepositoryControls(props, runIsActive, "setup", bindPending)
+          }
           selectedRoot={repositoryRoot ?? undefined}
           selectedBaseBranch={selectedBaseBranch(activeWorkspace, repositoryRoot, selectedBranch)}
           refreshWorkspace={activeWorkspace.refresh}
@@ -3369,23 +3446,17 @@ function WorkbenchColumns(
     taskBranchMove === null &&
     !workspaceBindingPending &&
     !configurationLocked;
-  const opensGit = runBoundRoot !== null && runBoundRoot === repositoryRoot;
-  const prepareCommit =
-    scopedActions &&
-    journeyChanges.status === "ready" &&
-    journeyChanges.files.length > 0 &&
-    (opensGit || canOfferSummaryDraft)
-      ? (): void => {
-          if (opensGit) {
-            onOpenGit({ root: runBoundRoot, binding: "repository" });
-          } else {
-            summaryDraft.insert(t("codingWorkbench.turnSummary.prepareCommitPrompt"));
-          }
-        }
-      : undefined;
-  const showSummary =
-    !runIsActive &&
-    (facts.durationMs !== null || facts.checks.length > 0 || revert.revert !== null);
+  const summaryActions = settledTurnSummaryActions({
+    scopedActions,
+    draftOwned,
+    canOfferDraft: canOfferSummaryDraft,
+    changes: journeyChanges,
+    runRoot: runBoundRoot,
+    repositoryRoot,
+    openGit: onOpenGit,
+    insert: summaryDraft.insert,
+    t,
+  });
   return (
     <CodingWorkbenchLineCommentProvider value={addLineReference}>
       <div className={styles.session}>
@@ -3488,27 +3559,14 @@ function WorkbenchColumns(
                 {/* #4586: the run's changes are one card: its file list and the undo of the last
                 turn together, never two summaries one above the other. */}
                 <div className={styles.cmpChangeCard}>
-                  {showSummary ? (
-                    <CodingWorkbenchTurnSummary
-                      facts={facts}
-                      revert={revert.revert}
-                      onReview={props.onReviewChanges}
-                      onPrepareCommit={prepareCommit}
-                      onRequestCheck={
-                        draftOwned || !scopedActions || !canOfferSummaryDraft
-                          ? undefined
-                          : (verifier): void =>
-                              summaryDraft.insert(
-                                t("codingWorkbench.verification.recheckPrompt", {
-                                  verifier: t(`codingWorkbench.verification.verifier.${verifier}`),
-                                }),
-                              )
-                      }
-                      actions={undo}
-                    />
-                  ) : (
-                    undo
-                  )}
+                  <SettledTurnSummary
+                    active={runIsActive}
+                    facts={facts}
+                    revert={revert.revert}
+                    onReview={props.onReviewChanges}
+                    {...summaryActions}
+                    actions={undo}
+                  />
                   <CodingWorkbenchChangesView
                     changes={journeyChanges}
                     pairing={state.pairing}
@@ -3610,17 +3668,9 @@ function WorkbenchColumns(
             <div className={styles.cmpRunActions}>
               <RuntimeControls
                 state={state}
-                resumeMode={resumeMode}
-                resumeModes={resumeModes}
-                onResumeModeChange={(mode): void => {
-                  if (pausedRun?.runId === undefined || pausedRun.effectiveMode === undefined)
-                    return;
-                  setResumeSelection({
-                    runId: pausedRun.runId,
-                    currentMode: pausedRun.effectiveMode,
-                    value: mode,
-                  });
-                }}
+                resumeMode={resume.mode}
+                resumeModes={resume.modes}
+                onResumeModeChange={resume.choose}
               />
             </div>
             <CodingWorkbenchInboxPanel

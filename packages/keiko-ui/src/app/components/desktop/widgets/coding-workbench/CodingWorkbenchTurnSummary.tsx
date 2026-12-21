@@ -196,7 +196,8 @@ function TurnCheck({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { passed, failed, unchecked, verifierId } = check;
-  const tone = failed > 0 ? "failure" : unchecked > 0 ? "warning" : "success";
+  let tone = unchecked > 0 ? "warning" : "success";
+  if (failed > 0) tone = "failure";
   if (tone === "warning" && passed === 0) {
     return <UncheckedTurnCheck check={check} onRequestCheck={onRequestCheck} />;
   }

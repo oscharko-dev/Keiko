@@ -437,7 +437,8 @@ export function listRecentMessageRows(
       anchor.rowid,
       limit,
     ) as unknown as MessageRow[];
-  return rows.reverse().map((row) => rowToMessage(db, row));
+  rows.reverse();
+  return rows.map((row) => rowToMessage(db, row));
 }
 
 export function listMessagesPrefixLimited(

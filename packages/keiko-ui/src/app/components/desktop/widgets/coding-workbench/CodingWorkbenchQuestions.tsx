@@ -170,7 +170,8 @@ function QuestionStatus({
 }): ReactNode {
   const alert = failure !== null || status === "offline" || status === "error";
   const tone = statusTone(alert, status, count);
-  const Mark = alert ? Icons.error : tone === "warning" ? Icons.warning : Icons.clock;
+  let Mark = tone === "warning" ? Icons.warning : Icons.clock;
+  if (alert) Mark = Icons.error;
   return (
     <p
       className={styles.questionStatus}

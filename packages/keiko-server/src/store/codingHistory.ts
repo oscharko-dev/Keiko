@@ -360,12 +360,12 @@ function markAutomaticMessage(
   sourceId: string,
   taskType: CodingTaskAutomaticMessageType,
 ): void {
-  const marker =
-    taskType === CODING_HISTORY_KEIKO_TASK_TYPE
-      ? `${KEIKO_NOTE_SOURCE_PREFIX}${sourceId}`
-      : sourceId === INTENT_SOURCE_ID
-        ? SCHEDULED_SOURCE_ID
-        : `${SCHEDULED_NOTE_SOURCE_PREFIX}${sourceId}`;
+  let marker =
+    sourceId === INTENT_SOURCE_ID
+      ? SCHEDULED_SOURCE_ID
+      : `${SCHEDULED_NOTE_SOURCE_PREFIX}${sourceId}`;
+  if (taskType === CODING_HISTORY_KEIKO_TASK_TYPE)
+    marker = `${KEIKO_NOTE_SOURCE_PREFIX}${sourceId}`;
   db.prepare(
     `INSERT OR IGNORE INTO coding_history_message_bindings (run_id, source_id, message_id)
        SELECT run_id, ?, message_id FROM coding_history_message_bindings WHERE run_id = ? AND source_id = ?`,
@@ -890,8 +890,9 @@ function readHistoryPage(
     first = previous;
     previous = listRecentMessageRows(db, id, 1, first.id)?.[0];
   }
+  leading.reverse();
   return {
-    rows: [...leading.reverse(), ...rows.slice(1)],
+    rows: [...leading, ...rows.slice(1)],
     ...(previous === undefined || first === undefined ? {} : { before: first.id }),
   };
 }
