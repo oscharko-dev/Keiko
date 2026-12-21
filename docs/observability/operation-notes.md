@@ -1625,6 +1625,21 @@ do.
 
 ## Confined Windows verification steps and the step Node.js
 
+`editor.verification.windows-step-refused` records a closed refusal code and phase. Code zero
+with `before-launch` records host refusal or loss of the supervisor before START. A missing
+acknowledgement after START does not establish a refusal.
+
+`runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
+`runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
+were tracked and how many cleanup attempts were made. A final list still containing the original
+root or any observed descendant leaves the outcome unproven.
+
+For a changeset write failure, the server diagnostic for `editor.agent.commitChangeset` uses the
+authority run correlation when available. Its cause chain contains error classes only. The
+operator message distinguishes incomplete rollback. The model gateway outcome records output
+volume. Live speed samples contain only the run identifier, step and character count on the paired
+channel and can be dropped when a client is slow.
+
 `editor.verification.windows-step-supervisor` records, once per resolution of a verification run's
 Windows step backend (#4496, #4492; ADR-0043 D21), the supervisor's closed `outcome`, the count of
 read roots, whether a Maven step may read the person's repository (`mavenRepository`) and, new with

@@ -84,6 +84,7 @@ import type {
 
 import {
   probeWindowsHelperLaunch,
+  isCreationRefusal,
   recordProcessGuardUnavailable,
   windowsUnguardedProcessHost,
   WindowsUnguardedRuntimeTree,
@@ -198,12 +199,21 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
               correlationId: request.runId,
             });
       prepared = preparedNativeHelper(copy, request.runId, admission);
-      const unguarded = await this.unguardedFallback(request, copy, admission);
-      if (unguarded !== undefined) {
+      if (copy === undefined) return this.spawnConfined(request, sandbox, prepared);
+      const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
+      admission.signal.throwIfAborted();
+      if (outcome !== "started") {
         prepared.discard();
-        return unguarded;
+        return this.unguardedFallback(request, outcome, admission);
       }
-      return this.spawnConfined(request, sandbox, prepared);
+      try {
+        return this.spawnConfined(request, sandbox, prepared);
+      } catch (error) {
+        if (!(error instanceof HelperNotCreated)) throw error;
+        const failure = await error.creationError;
+        if (!("code" in failure) || !isCreationRefusal(failure.code)) throw failure;
+        return this.unguardedFallback(request, "spawn-refused", admission);
+      }
     } catch (error) {
       prepared?.discard();
       recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
@@ -214,17 +224,13 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
   // run. When the verified copy cannot start, the runtime runs as a plain child process guarded by
   // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
-  private async unguardedFallback(
+  private unguardedFallback(
     request: RuntimeSupervisorLaunchRequest,
-    copy: VerifiedHelperExecutionCopy | undefined,
+    outcome: Exclude<Awaited<ReturnType<HelperLaunchProbe>>, "started">,
     admission: RuntimeSpawnAdmission,
-  ): Promise<WindowsUnguardedRuntimeTree | undefined> {
-    if (copy === undefined) return undefined;
-    const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
+  ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
-    if (outcome === "started") return undefined;
     assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);
-    recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
     const paths = validateLaunchPacketRequest(request, {
       ...this.options,
       safeRealFile,
@@ -234,6 +240,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     });
     admission.signal.throwIfAborted();
     admission.beforeSpawn();
+    recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
     return WindowsUnguardedRuntimeTree.start(
       { runId: request.runId, args: request.args, env: request.env, ...paths },
       this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
@@ -1081,16 +1088,47 @@ export async function prepareVerifiedHelperExecutionCopy(
   }
 }
 
+// Keep OS process creation distinct from admission, packet encoding and later pipe errors.
+// Only a process that never obtained a pid is eligible for a second launch.
+class HelperNotCreated extends Error {
+  public constructor(public readonly creationError: Promise<Error>) {
+    super("native-runtime-helper-not-created");
+  }
+}
+
+function createHelperChild(
+  helperPath: string,
+  args: readonly string[],
+  options: NativeRuntimeHelperSpawnOptions,
+): ReturnType<typeof spawn> {
+  try {
+    const child = spawn(helperPath, args, {
+      ...options,
+      detached: false,
+      stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
+    });
+    if (child.pid === undefined) {
+      // Node reports some refusals asynchronously and can omit stdio altogether.
+      throw new HelperNotCreated(
+        new Promise((resolve) => {
+          child.once("error", resolve);
+        }),
+      );
+    }
+    return child;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && isCreationRefusal(error.code))
+      throw new HelperNotCreated(Promise.resolve(error));
+    throw error;
+  }
+}
+
 function spawnNativeHelper(
   helperPath: string,
   args: readonly string[],
   options: NativeRuntimeHelperSpawnOptions,
 ): NativeRuntimeHelperProcess {
-  const child = spawn(helperPath, args, {
-    ...options,
-    detached: false,
-    stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
-  });
+  const child = createHelperChild(helperPath, args, options);
   const [stdin, stdout, stderr, controlInput, controlOutput] = child.stdio;
   if (
     !(stdin instanceof Writable) ||

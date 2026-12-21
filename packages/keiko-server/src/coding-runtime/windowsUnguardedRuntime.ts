@@ -81,7 +81,9 @@ function probeHelperOnce(
   });
 }
 
-function isCreationRefusal(code: unknown): boolean {
+export function isCreationRefusal(
+  code: unknown,
+): code is "UNKNOWN" | "EPERM" | "EACCES" | "ENOENT" {
   return code === "UNKNOWN" || code === "EPERM" || code === "EACCES" || code === "ENOENT";
 }
 
@@ -178,7 +180,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       this.settleRoot(code);
     });
     this.child.onError(() => {
-      this.settleRoot(null);
+      // Only a failed spawn has no future exit. A spawned child's IPC or kill can fail
+      // while it is still running. Neither condition establishes that the root ended.
+      if (this.child.pid === undefined) this.settleRoot(null);
     });
     // A runtime that dies while Keiko writes to it must not raise an unhandled pipe error. A pipe
     // error proves nothing about the root: only its exit does, and the reap still ends the tree.
@@ -264,7 +268,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     }
     const rootEnded = await this.waitForRootExit();
     const killed = await this.sweepDescendants();
-    const remaining = await this.liveDescendants();
+    const remaining = await this.liveDescendants(true);
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
     const proven = rootEnded && this.rootCreatedAt !== undefined && remaining?.length === 0;
@@ -297,10 +301,13 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   }
 
   private async trackDescendants(): Promise<void> {
+    const table = await this.host.listProcesses().catch(() => undefined);
+    if (table !== undefined) this.observe(table);
+  }
+
+  private observe(table: readonly UnguardedProcessEntry[]): void {
     const root = this.child.pid;
     if (root === undefined) return;
-    const table = await this.host.listProcesses().catch(() => undefined);
-    if (table === undefined) return;
     if (this.rootCreatedAt === undefined && this.rootExit === undefined) {
       this.rootCreatedAt = table.find((entry) => entry.pid === root)?.createdAt;
     }
@@ -312,7 +319,6 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   }
 
   private async sweepDescendants(): Promise<number> {
-    await this.trackDescendants();
     // An unreadable table kills nothing: without the creation time an id may be someone else's.
     const live = (await this.liveDescendants()) ?? [];
     for (const pid of live) {
@@ -324,9 +330,16 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   }
 
   /** The tracked descendants still alive, or undefined when the table cannot be read. */
-  private async liveDescendants(): Promise<readonly number[] | undefined> {
+  private async liveDescendants(requireRootGone = false): Promise<readonly number[] | undefined> {
     const table = await this.host.listProcesses().catch(() => undefined);
     if (table === undefined) return undefined;
+    // Scan the proof snapshot too. A new descendant can outlive a previously tracked parent.
+    this.observe(table);
+    if (
+      requireRootGone &&
+      table.some((entry) => entry.pid === this.child.pid && entry.createdAt === this.rootCreatedAt)
+    )
+      return undefined;
     return table
       .filter((entry) => this.descendants.get(entry.pid) === entry.createdAt)
       .map((entry) => entry.pid);
@@ -460,7 +473,7 @@ function spawnUnguardedChild(
       child.once("exit", listener);
     },
     onError: (listener): void => {
-      child.once("error", listener);
+      child.on("error", listener);
     },
   };
 }

@@ -1353,6 +1353,13 @@ boundary (D9). On Windows the verifier selects it in this order:
 3. without that supervisor, or when its bytes miss the pin, nothing: the step is refused as
    isolation unavailable and nothing runs unconfined on the host.
 
+The OpenCode fallback in D21 concerns the runtime only. Each verification step, dependency
+target probe and install has its own execution boundary. If the Windows host refuses process
+creation or the helper exits before START, the command runner records unavailable isolation.
+Once START is authorized a missing launch acknowledgement leaves an uncertain result. Keiko
+never repeats that command or converts it to a successful verification. An available enforcing
+container takes precedence as above. The next execution resolves available backends again.
+
 - **Evidence stays separate.** A container run qualifies the container-backed path, and a step-mode
   run qualifies the native one. Neither certifies the other. The native proof in
   `windows-verification-loop.real.test.ts` qualifies the Windows shell path below the boundary and
@@ -1405,6 +1412,15 @@ Owner order of 2026-11-19 (#4068): the Coding Workbench runs on Windows as it do
 standard user without administrator rights, in the npm, npm-folder and standalone forms, and the
 confinement stays. The D18/D19 broker could not meet that order: its installation, its repair after
 every helper change and its loopback exemption each need an administrator.
+
+**Runtime selection (#4931).** The following relay guarantees apply to the guarded path.
+An operating-system refusal can arrive at the probe or the actual process creation, by throw
+or asynchronous error. Before a fallback launch the server rechecks admission and the same
+gateway and workspace binding. The plain child uses the host network policy and governed tools.
+Cleanup requires the spawned root's exit, a readable final process table, absence of the root
+identity and absence of known descendants, including descendants first observed in that table.
+Process snapshots cannot establish membership through an intermediate parent that was never
+observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
 
 Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervised`):
 

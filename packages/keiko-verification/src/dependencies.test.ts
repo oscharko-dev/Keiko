@@ -1,3 +1,4 @@
+import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import {
   existsSync,
   mkdirSync,
@@ -2056,6 +2057,27 @@ describe("dependency execution target resolver", () => {
     expect(second.summary.state).toBe("current");
     expect(resolver).toHaveBeenCalledTimes(2);
     expect(rec.calls()).toHaveLength(1);
+  });
+
+  it("keeps denied target probes distinct from failed dependency installs", async () => {
+    const root = installedTargetFixture();
+    const rec = recordingSpawn();
+    const onFailure = vi.fn();
+    const refusal = new CommandDeniedError("isolation unavailable: Windows step", "node");
+    const result = await runDependencyBootstrap(planFor(root), {
+      ...bootstrapDepsFor(root, rec.fn),
+      onFailure,
+      resolveDependencyInstallTarget: () => Promise.reject(refusal),
+    });
+    expect(result.summary).toMatchObject({
+      state: "refused",
+      exitCode: null,
+      refusalReason: "install-target-invalid",
+    });
+    expect(result.summary.detail).toMatch(/^isolation unavailable:/u);
+    expect(isVerificationDependencySummary(result.summary)).toBe(true);
+    expect(rec.calls()).toHaveLength(0);
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({ stage: "target-probe" }));
   });
 
   it.each([new Error("probe unavailable"), undefined])(

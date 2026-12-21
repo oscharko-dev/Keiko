@@ -1720,6 +1720,28 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
+  it("classifies a supervisor killed before START as unavailable isolation", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    await settled();
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+    await expect(run).rejects.toThrow(/^isolation unavailable:/u);
+    expect(h.refusals).toEqual([{ code: 0, launched: false }]);
+    expect(h.released()).toBe(1);
+  });
+
+  it("never infers that the command did not run once START was sent", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    await settled();
+    authorizeFixtureStep(h);
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.not.toBeInstanceOf(CommandDeniedError);
+    await expect(run).rejects.toThrow(/without reporting the step's exit/u);
+    expect(h.refusals).toEqual([]);
+  });
+
   it("fails a supervisor that ended without reporting the step", async () => {
     const h = harness();
     const run = runCommand(input(new AbortController().signal), h.deps);

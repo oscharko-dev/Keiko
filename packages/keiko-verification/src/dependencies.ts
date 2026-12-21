@@ -23,11 +23,13 @@
 // package below the workspace's own manifests names. After npm exits, the tree it installed is
 // still held to the same rule.
 
+import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "./plan.js";
 import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
 import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
+  CommandDeniedError,
   CommandTimeoutError,
   DEFAULT_SANDBOX_POLICY,
   runCommand,
@@ -1132,6 +1134,7 @@ function installState(result: CommandResult, aborted: boolean): VerificationDepe
 // The command boundary REJECTS on its own wall-time ceiling and on an abort; it does not resolve
 // with a timed-out result. Both are named for what they are, never collapsed into a generic failure.
 function rejectedInstallState(error: unknown): VerificationDependencyState {
+  if (error instanceof CommandDeniedError) return "refused";
   if (error instanceof CommandTimeoutError) return "timed-out";
   return error instanceof CommandCancelledError ? "cancelled" : "failed";
 }
@@ -1388,6 +1391,17 @@ function targetResolutionFailure(
   error: unknown,
 ): DependencyBootstrapOutcome {
   completedInstalls.delete(deps.workspace.root);
+  if (
+    error instanceof CommandDeniedError &&
+    error.message.startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX)
+  ) {
+    return settled(
+      "refused",
+      plan.lockfile,
+      ISOLATION_UNAVAILABLE_DENIAL_PREFIX + "the dependency target probe could not start",
+      "install-target-invalid",
+    );
+  }
   return settled(
     error instanceof DependencyTargetError ? "refused" : rejectedInstallState(error),
     plan.lockfile,

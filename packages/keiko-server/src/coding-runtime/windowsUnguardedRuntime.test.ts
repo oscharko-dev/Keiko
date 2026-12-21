@@ -47,15 +47,18 @@ import {
   WindowsUnguardedRuntimeTree,
 } from "./windowsUnguardedRuntime.js";
 
+const createProcess = vi.hoisted(() => vi.fn());
 const execute = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:child_process")>()),
-  execFile: execute,
-}));
+vi.mock("node:child_process", async (importOriginal) => {
+  const childProcess = await importOriginal<typeof import("node:child_process")>();
+  createProcess.mockImplementation(childProcess.spawn);
+  return { ...childProcess, execFile: execute, spawn: createProcess };
+});
 
 const roots: string[] = [];
 afterEach(() => {
   execute.mockReset();
+  createProcess.mockClear();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -211,6 +214,7 @@ function proofOf(setup: WindowsSetup, op: string): { line: string; level: string
 function windowsSetup(
   outcome: HelperLaunchProbeOutcome | typeof probeWindowsHelperLaunch,
   host?: UnguardedProcessHost,
+  productionSpawn = false,
 ): WindowsSetup {
   const paths = fixture();
   const request = launch(paths.runtime, paths.workspace);
@@ -236,7 +240,7 @@ function windowsSetup(
       modelProfileDigest: "d".repeat(64),
     }),
     activityLog,
-    spawnHelper,
+    ...(productionSpawn ? {} : { spawnHelper }),
     probeHelperLaunch,
     unguardedProcessHost: host,
   });
@@ -268,6 +272,55 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(setup.spawnHelper).not.toHaveBeenCalled();
     expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain("spawn-refused");
     if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
+  });
+
+  it.each(["throw", "event"])(
+    "rechecks admission when Windows refuses the actual helper after a successful probe via %s",
+    async (channel) => {
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const setup = windowsSetup("started", os.host, true);
+      const error = Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
+      const child = new EventEmitter();
+      // Observe the event independently so the red test cannot crash the test runner.
+      child.on("error", vi.fn());
+      createProcess.mockImplementationOnce(() => {
+        if (channel === "throw") throw error;
+        queueMicrotask(() => child.emit("error", error));
+        return child;
+      });
+      const beforeSpawn = vi.fn();
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+        ...admission,
+        beforeSpawn,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        sandboxAttestation: { isolation: "process-guard-unavailable" },
+      });
+      expect(beforeSpawn).toHaveBeenCalledTimes(2);
+      expect(createProcess).toHaveBeenCalledTimes(1);
+      expect(os.spawned).toHaveLength(1);
+      if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
+    },
+  );
+
+  it("never treats an admission error or a resource error as a refusal to create the process", async () => {
+    const os = fakeHost([]);
+    const setup = windowsSetup("started", os.host, true);
+    const denied = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+      ...admission,
+      beforeSpawn: vi.fn().mockImplementationOnce(() => {
+        throw Object.assign(new Error("authority lost"), { code: "EPERM" });
+      }),
+    });
+    expect(denied?.ok).toBe(false);
+    expect(createProcess).not.toHaveBeenCalled();
+    createProcess.mockImplementationOnce(() => {
+      throw Object.assign(new Error("out of memory"), { code: "ENOMEM" });
+    });
+    const failed = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    expect(failed?.ok).toBe(false);
+    expect(os.spawned).toEqual([]);
   });
 
   it("rejects a mismatched authority digest even if the helper is unavailable", async () => {
@@ -375,6 +428,47 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(
       expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", reap.line),
     ).toMatchObject({ outcome: "unproven" });
+  });
+
+  it("requires a real exit after a child error on a live process", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    const exits: (number | null)[] = [];
+    result.tree.onTreeExit((code) => exits.push(code));
+    os.child().emit("error", new Error("failed IPC"));
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    expect(exits).toEqual([1]);
+    expect(os.table).toHaveLength(0);
+  });
+
+  it("rejects a final table that still shows the original root", async () => {
+    const root = { pid: 100, parentPid: 1, createdAt: "100" };
+    const os = fakeHost([root]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    os.setListing(() => [root]);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+  });
+
+  it("rejects a new descendant found only after the last known parent was killed", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 300, parentPid: 100, createdAt: "300" },
+    ]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    os.setListing(() => {
+      if (os.killed.length === 1 && os.table.length === 0)
+        os.table.push({ pid: 400, parentPid: 300, createdAt: "400" });
+      return [...os.table];
+    });
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    expect(os.killed).toEqual([300, 400]);
   });
 
   it("survives a pipe error and still ends the tree with the reap", async () => {

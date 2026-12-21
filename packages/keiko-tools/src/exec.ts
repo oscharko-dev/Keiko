@@ -2272,6 +2272,15 @@ function settledExitCode(ctx: ExecContext, code: number | null): number | null |
       `the Windows step supervisor failed after the step started (${String(answer.code)})`,
     );
   }
+  if (answer.kind === "pending" || answer.kind === "prepared") {
+    // A step stays suspended until START. After authorization the command may have run even
+    // when the process ended before its LAUNCHED frame reached us.
+    step.refused(0, false);
+    return new CommandDeniedError(
+      "isolation unavailable: the Windows step supervisor ended without reporting the step's exit",
+      ctx.input.command,
+    );
+  }
   return new Error("the Windows step supervisor ended without reporting the step's exit");
 }
 
