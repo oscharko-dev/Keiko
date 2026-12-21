@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 // GEN-PERF-CLI-001 — server/evidence graphs load at dispatch; module scope stays type-only.
@@ -93,26 +93,42 @@ function immutableRootOwnedActivationPath(appRoot: string, manager: string): boo
 }
 
 function runActivationManager(path: string, cwd: string): Promise<ActivationManagerResult> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    let child: ChildProcess;
+    try {
+      child = execFile(
+        path,
+        ["--activate"],
+        {
+          cwd,
+          encoding: "utf8",
+          env: {},
+          maxBuffer: MAX_ACTIVATION_OUTPUT_BYTES,
+          shell: false,
+        },
+        (error, stdout, stderr) => {
+          clearTimeout(timer);
+          resolve({ ok: error === null, stdout, stderr });
+        },
+      );
+    } catch (error) {
+      // Only a permission refusal at process creation has the same result as an inactive
+      // manager. The signature and path checks outside this boundary retain their own verdict.
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "EPERM" || error.code === "EACCES")
+      ) {
+        resolve({ ok: false, stdout: "", stderr: "" });
+      } else {
+        reject(new Error("macOS activation manager creation failed", { cause: error }));
+      }
+      return;
+    }
     // The wait only ends the launcher's availability check. The manager owns the remaining
     // bounded permission flow (approval, then Full Disk Access settings), so the timeout must
     // never signal it: it is released from the launcher's event loop and left to finish on its
     // own bounded deadline.
-    const child = execFile(
-      path,
-      ["--activate"],
-      {
-        cwd,
-        encoding: "utf8",
-        env: {},
-        maxBuffer: MAX_ACTIVATION_OUTPUT_BYTES,
-        shell: false,
-      },
-      (error, stdout, stderr) => {
-        clearTimeout(timer);
-        resolve({ ok: error === null, stdout, stderr });
-      },
-    );
     const timer = setTimeout(() => {
       child.unref();
       (child.stdout as import("node:net").Socket | null)?.unref();
