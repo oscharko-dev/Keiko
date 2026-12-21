@@ -364,19 +364,17 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   }
 
   private async sweepDescendants(): Promise<readonly number[]> {
-    const signalled: number[] = [];
     // An unreadable table kills nothing: without the creation time an id may be someone else's.
     const live = (await this.liveDescendants()) ?? [];
-    for (const pid of live) {
-      // An entry that ended between the listing and the kill is already what the sweep wants;
-      // one that survives is counted by the next listing and leaves the proof unproven.
-      const accepted = await this.host.killProcess(pid).then(
-        () => true,
-        () => false,
-      );
-      if (accepted) signalled.push(pid);
-    }
-    return signalled;
+    // Signal every observed descendant even if another signal fails synchronously.
+    // Only the fresh process table after all attempts can prove the tree is gone.
+    const attempts = await Promise.allSettled(
+      live.map(async (pid) => {
+        await this.host.killProcess(pid);
+        return pid;
+      }),
+    );
+    return attempts.flatMap((attempt) => (attempt.status === "fulfilled" ? [attempt.value] : []));
   }
 
   /** The tracked descendants still alive, or undefined when the table cannot be read. */

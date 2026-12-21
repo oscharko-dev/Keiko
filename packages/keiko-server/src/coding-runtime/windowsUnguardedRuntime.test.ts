@@ -576,6 +576,30 @@ describe("a Windows run whose supervisor is blocked", () => {
     ).toMatchObject({ outcome: "unproven", killedDescendantCount: 0 });
   });
 
+  it("still sweeps siblings and checks for survivors after a synchronous refusal", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 300, parentPid: 100, createdAt: "300" },
+      { pid: 400, parentPid: 100, createdAt: "400" },
+    ]);
+    const setup = windowsSetup("spawn-refused", {
+      ...os.host,
+      killProcess: (pid): Promise<void> => {
+        if (pid === 300) throw new Error("denied");
+        return os.host.killProcess(pid);
+      },
+    });
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("expected fallback");
+    expect(await setup.backend.reconcileTreeExit(result.tree)).toBe(false);
+    expect(os.killed).toEqual([400]);
+    expect(os.table.map((entry) => entry.pid)).toEqual([300]);
+    const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
+    expect(
+      expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
+    ).toMatchObject({ outcome: "unproven", killedDescendantCount: 1 });
+  });
+
   it("waits for a poll that observed a transient parent before reporting cleanup", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
     let release!: (value: readonly UnguardedProcessEntry[]) => void;

@@ -620,11 +620,7 @@ function readFailed(resource: CodingWorkbenchResourceState<unknown>): boolean {
 function sourceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
   if (readFailed(state.source)) return "source-read-failed";
   const source = state.source.value;
-  if (
-    state.source.status !== "ready" ||
-    source === null ||
-    source.runtimePreference !== state.runtimePreference
-  )
+  if (state.source.status !== "ready" || source?.runtimePreference !== state.runtimePreference)
     return "source-checking";
   if (!source.available) return unavailableSourceBlocker(source.unavailableReason);
   // F-01: `available` is stored-config truth. A probe that ran and could not reach the gateway
@@ -648,11 +644,7 @@ function workspaceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchSt
 function runtimeBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
   if (readFailed(state.runtime)) return "runtime-read-failed";
   const runtime = state.runtime.value;
-  if (
-    state.runtime.status !== "ready" ||
-    runtime === null ||
-    runtime.requestedMode !== state.requestedMode
-  )
+  if (state.runtime.status !== "ready" || runtime?.requestedMode !== state.requestedMode)
     return "runtime-checking";
   return runtime.runtimeAvailable ? null : "runtime-unavailable";
 }

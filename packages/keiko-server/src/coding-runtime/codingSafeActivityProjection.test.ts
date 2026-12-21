@@ -109,6 +109,23 @@ describe("coding safe-activity projection: the origin of a user message", () => 
     return projection;
   }
 
+  it("starts a subscriber attached during progress delivery on the next frame", () => {
+    const projection = openProjection();
+    const late = vi.fn();
+    const register = vi.fn().mockImplementationOnce(() => {
+      projection.subscribeContent(vi.fn(), late);
+    });
+    projection.subscribeContent(vi.fn(), register);
+    const step = projection.beginModelStep?.(RUN_ID);
+    step?.write({ step: 1, chars: 4 });
+    expect(register).toHaveBeenCalledOnce();
+    expect(late).not.toHaveBeenCalled();
+    step?.write({ step: 1, chars: 12 });
+    expect(late).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runId: RUN_ID, chars: 12 }),
+    );
+  });
+
   it("routes live counts only to the current step and never stores them in history", () => {
     const projection = openProjection();
     const activity = vi.fn();

@@ -1116,7 +1116,9 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
   }
 
   private publishProgress(progress: CodingAppSessionModelProgress): void {
-    for (const [listener, write] of [...this.subscribers]) {
+    // A listener can attach a new subscriber during delivery. It starts on the next frame.
+    const recipients = [...this.subscribers];
+    for (const [listener, write] of recipients) {
       try {
         write?.(progress);
       } catch {

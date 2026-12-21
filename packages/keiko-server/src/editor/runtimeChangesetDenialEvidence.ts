@@ -51,6 +51,11 @@ const RUNTIME_CHANGESET_DENIED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+function denialKind(reason: RuntimeChangesetDenialReason): "cancelled" | "internal" | "conflict" {
+  if (reason === "aborted") return "cancelled";
+  return reason.endsWith("-error") ? "internal" : "conflict";
+}
+
 export function recordRuntimeChangesetDenial(
   reason: RuntimeChangesetDenialReason,
   correlationId: string | undefined,
@@ -61,8 +66,7 @@ export function recordRuntimeChangesetDenial(
       {
         correlationId: correlationIdOrUnknown(correlationId),
         level: "warn",
-        errorKind:
-          reason === "aborted" ? "cancelled" : reason.endsWith("-error") ? "internal" : "conflict",
+        errorKind: denialKind(reason),
       },
       { reason },
     ),

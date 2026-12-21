@@ -108,11 +108,11 @@ function restCopy(
 ): GaugeCopy {
   const rate = last === undefined ? undefined : formatTokensPerSecond(last.tokensPerSecond, locale);
   const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
+  const unavailableLabel = outputSeen
+    ? "modelSpeed.gauge.unratedLabel"
+    : "modelSpeed.gauge.noneLabel";
   return {
-    label:
-      rate === undefined
-        ? t(outputSeen ? "modelSpeed.gauge.unratedLabel" : "modelSpeed.gauge.noneLabel")
-        : t("modelSpeed.gauge.restLabel", { rate }),
+    label: rate === undefined ? t(unavailableLabel) : t("modelSpeed.gauge.restLabel", { rate }),
     details: (
       <>
         <span className={styles.cmpSpeedTipTitle}>{t("modelSpeed.gauge.title")}</span>

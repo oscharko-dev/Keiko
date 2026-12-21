@@ -189,11 +189,11 @@ function useModelProgress(
 ): Pick<UseCodingWorkbenchSafeActivityResult, "modelProgress"> &
   Pick<ActivityConnectionInput, "setProgress"> {
   const scope = useWorkbenchOutputScope(runId, slot);
-  const [received, record] = useState<ReceivedProgress>();
+  const [received, setReceived] = useState<ReceivedProgress>();
   const setProgress = useCallback(
     (frame: CodingAppSessionModelProgress): void => {
       if (!activeRunState(runStateRef.current)) return;
-      record((prior) => ({
+      setReceived((prior) => ({
         scope,
         epoch,
         frame,
