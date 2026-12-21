@@ -110,17 +110,13 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
   });
 
   it("starts the publish only after authorization and all native qualifications succeeded", () => {
-    expect(publish.needs).toStrictEqual([
-      "authorize",
-      "stage-npm-root",
-      "qualify-customer-shape",
-      "native-boundary",
-      "qualify-npm-runtime",
-    ]);
+    // #4931: the npm root is staged and natively qualified by the stable tag build authorize
+    // names, so the publish needs only the release's own authorization and macOS qualifications.
+    expect(publish.needs).toStrictEqual(["authorize", "qualify-customer-shape", "native-boundary"]);
     // #4804: a macOS qualification may be skipped only when authorize named it proven by the pull
     // request on this tree; the publisher then re-derives that proof before it accepts the skip.
     expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && needs.stage-npm-root.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && needs.qualify-npm-runtime.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
+      "${{ !cancelled() && needs.authorize.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && startsWith(github.ref, 'refs/tags/v') }}",
     );
     for (const [job, output] of [
       [release.jobs["qualify-customer-shape"], "customer-shape"],

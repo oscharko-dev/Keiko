@@ -96,7 +96,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       });
       expect(lastRun.status).toBe(1);
       expect(lastRun.stderr).toContain(
-        "stable latest requires an authorized tagged npm qualification run",
+        "stable latest requires the authorized stable tag build and the tagged release run",
       );
       expectNoPublicationSideEffect(lastRun.calls);
     });
@@ -110,22 +110,38 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       [
         "unauthorized run",
         { jobs: { authorization: { conclusion: "skipped" } } },
-        "did not authorize and stage its npm root",
+        "did not authorize the publish of this tag",
       ],
       [
         "failed latest authorization",
         { laterFailedAuthorization: true },
-        "did not authorize and stage its npm root",
+        "did not authorize the publish of this tag",
       ],
       [
         "a job newer than the run snapshot",
         { laterFailedAuthorization: true, run: { run_attempt: 1 } },
-        "qualification run changed attempt",
+        "release run changed attempt",
       ],
       [
         "a new attempt during artifact verification",
         { afterRunAttempt: 2 },
-        "qualification run changed attempt",
+        "release run changed attempt",
+      ],
+      // #4931: the npm root comes from the successful stable tag build that authorize names.
+      [
+        "a failed stable tag build",
+        { tagBuild: { conclusion: "failure" } },
+        "does not match the successful stable build",
+      ],
+      [
+        "a qualification from the release workflow",
+        { tagBuild: { path: ".github/workflows/release.yml", event: "workflow_dispatch" } },
+        "does not match the successful stable build",
+      ],
+      [
+        "an unvalidated stable tag",
+        { jobs: { validation: { conclusion: "skipped" } } },
+        "did not validate and stage its npm root",
       ],
       [
         "foreign artifact",

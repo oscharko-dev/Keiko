@@ -436,12 +436,14 @@ describe("dev quality workflows", () => {
     }
     // The release judges the pins only because its tarball stage runs the whole prepack chain
     // before npm publish; packing with --ignore-scripts there would leave every pin unenforced.
-    const release = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"), {
-      maxAliasCount: 0,
-    });
-    const stage = release.jobs["stage-npm-root"];
+    // #4931: the stable tag build stages the tarball, and its qualification gates the publish.
+    const tagBuild = parse(
+      readFileSync(resolve(root, ".github/workflows/portable-assets.yml"), "utf8"),
+      { maxAliasCount: 0 },
+    );
+    const stage = tagBuild.jobs["stage-npm-root"];
     expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
-    expect(release.jobs.publish.needs).toContain("stage-npm-root");
+    expect(tagBuild.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {

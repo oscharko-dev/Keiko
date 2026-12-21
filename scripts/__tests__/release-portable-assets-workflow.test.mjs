@@ -192,6 +192,8 @@ describe("portable release-trust workflow", () => {
       "stage",
       "release-inputs",
       "assemble",
+      "stage-npm-root",
+      "qualify-npm-runtime",
     ]);
     expect(portableWorkflow).not.toMatch(
       /AZURE_|APPLE_|artifact-signing-action|notarytool|codesign/u,
@@ -271,7 +273,7 @@ describe("portable release-trust workflow", () => {
 
     for (const name of Object.keys(portableWorkflowDocument.jobs)) {
       expect(
-        workflowJob(name).steps.some((step) => step.uses === isolation),
+        (workflowJob(name).steps ?? []).some((step) => step.uses === isolation),
         `${name} must not call the Linux-only isolation action`,
       ).toBe(false);
     }
@@ -542,11 +544,13 @@ describe("stable release rehearsal on dev", () => {
     // An explicit ref makes actions/checkout fetch that ref's tip when the job starts; on
     // refs/heads/dev that can already be a newer push, while every artifact is bound to GITHUB_SHA.
     for (const [jobName, job] of Object.entries(portableWorkflowDocument.jobs)) {
+      // A reusable-workflow call has no steps of its own; its callee checks out github.sha.
+      if (job.uses !== undefined) continue;
       const checkout = job.steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
       expect(checkout, `${jobName} checkout`).toBeDefined();
       expect(checkout.with?.ref, `${jobName} must check out the event commit`).toBeUndefined();
     }
-    for (const jobName of ["stage", "release-inputs"]) {
+    for (const jobName of ["stage", "release-inputs", "stage-npm-root"]) {
       const { steps } = workflowJob(jobName);
       const verify = steps.findIndex((step) => step.name === "Verify checked-out commit");
       expect(verify, `${jobName} verifies its commit`).toBeGreaterThan(0);
@@ -576,7 +580,7 @@ describe("stable release rehearsal on dev", () => {
     for (const [jobName, job] of Object.entries(portableWorkflowDocument.jobs)) {
       const { steps, ...jobSettings } = job;
       expect(JSON.stringify(jobSettings), `${jobName} job settings`).not.toContain("secrets.");
-      for (const step of steps) {
+      for (const step of steps ?? []) {
         if (!JSON.stringify(step).includes("secrets.")) continue;
         expect(stableTagOnly.has(step.if), `${jobName}: ${String(step.name)}`).toBe(true);
       }
