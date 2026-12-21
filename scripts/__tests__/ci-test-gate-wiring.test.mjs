@@ -513,6 +513,14 @@ describe("CI test/gate wiring guard", () => {
     );
     const runtimeWorkflows = texts.join("\n");
     const counts = texts.map((text) => governedPinCounts(text));
+    // Independent of the generated inventory: every governed workflow keeps at least one Node setup
+    // and verifies each one, so a workflow that loses both its setup and its check fails here even
+    // after the inventory is regenerated.
+    for (const [index, entry] of counts.entries()) {
+      const pins = entry.fixedPins + entry.basePins;
+      expect(pins, GOVERNED_RUNTIME_WORKFLOWS[index]).toBeGreaterThan(0);
+      expect(entry.verifications, GOVERNED_RUNTIME_WORKFLOWS[index]).toBe(pins);
+    }
     const total = (field) => counts.reduce((sum, entry) => sum + entry[field], 0);
     expect(total("basePins")).toBe(1);
     const nodeSetupCount = total("fixedPins") + total("basePins");
