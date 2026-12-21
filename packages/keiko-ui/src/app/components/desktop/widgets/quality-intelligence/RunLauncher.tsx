@@ -58,6 +58,7 @@ import {
 } from "@/lib/local-knowledge-api";
 import { Icons } from "@/app/components/desktop/Icons";
 import KeikoSelect from "../../KeikoSelect";
+import { helpTarget } from "../../help/helpTarget";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { formatCodedError, formatError } from "./qiShared";
 import { buildConnectedRunSources } from "./connectedSources";
@@ -1174,6 +1175,7 @@ export function RunLauncher({
           <button
             type="button"
             className="qi-btn qi-btn-secondary qi-browse-btn"
+            {...helpTarget("common.browse")}
             disabled={running || !nativeDialogSupported}
             aria-describedby={nativeDialogSupported ? undefined : nativeUnsupportedNoteId}
             onClick={openNativeSourcePicker}
@@ -1347,6 +1349,7 @@ export function RunLauncher({
         </span>
         <div
           className="qi-source-kind-grid"
+          {...helpTarget("qi.launcher.sourceType")}
           role="radiogroup"
           aria-labelledby={sourceTypeLabelId}
           aria-disabled={running || undefined}
@@ -1388,6 +1391,7 @@ export function RunLauncher({
         <button
           type="button"
           className={running ? "qi-btn qi-btn-secondary" : "qi-btn qi-btn-primary"}
+          {...helpTarget("qi.launcher.generateTestCases")}
           aria-disabled={(!running && generateBlocked) || undefined}
           aria-describedby={running ? undefined : generateDescribedBy}
           onClick={() => {
@@ -1454,7 +1458,9 @@ export function RunLauncher({
   return (
     <section className="qi-launcher" aria-label={t("qi.launcher.startAria")}>
       <header className="qi-col-header">
-        <h2 className="qi-col-title">{t("qi.launcher.newRun")}</h2>
+        <h2 className="qi-col-title" {...helpTarget("qi.launcher.newRun")}>
+          {t("qi.launcher.newRun")}
+        </h2>
       </header>
       <div className="qi-launcher-body">
         {renderWorkflowBar()}
@@ -1494,7 +1500,10 @@ export function RunLauncher({
           </p>
         ) : null}
         <div className="qi-launcher-controls">
-          <div className="qi-field qi-field-inline qi-policy-profile-field">
+          <div
+            className="qi-field qi-field-inline qi-policy-profile-field"
+            {...helpTarget("qi.launcher.policyProfile")}
+          >
             <span className="qi-field-label">{t("qi.launcher.policyProfile")}</span>
             <KeikoSelect
               triggerClassName="qi-select"
@@ -1522,6 +1531,7 @@ export function RunLauncher({
                 min={0}
                 step={1}
                 className="qi-input number-control-input"
+                {...helpTarget("qi.launcher.seedOptional")}
                 value={seed}
                 placeholder={t("qi.launcher.seedPlaceholder")}
                 disabled={running}

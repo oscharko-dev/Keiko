@@ -15,6 +15,7 @@ describe("secondary document actions", () => {
       />,
     );
     const trigger = screen.getByLabelText("More file actions");
+    expect(trigger).toHaveAttribute("data-help-target", "editor.actions.more");
     await user.tab();
     expect(trigger).toHaveFocus();
     await user.click(trigger);

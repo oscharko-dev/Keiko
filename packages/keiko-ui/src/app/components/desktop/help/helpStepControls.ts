@@ -78,7 +78,10 @@ export const HELP_NAMED_CONTROLS = {
   "governedGit.step2.body": ["gitClientWindow.ui.tabChanges", "gitClientWindow.ui.stageAll"],
   "governedGit.step3.body": ["commitComposer.field.summary", "commitComposer.action.generateDraft"],
   "governedGit.step4.body": ["gitClientWindow.sync.push", "gitClientWindow.sync.publishUpstream"],
-  "governedGit.step5.body": ["gitDelivery.preview.title"],
+  "governedGit.step5.body": [
+    "commitComposer.action.createPullRequest",
+    "gitDelivery.preview.title",
+  ],
   "governedGit.step6.body": ["boundRoot.surface.governedMerge", "gitDelivery.preview.title"],
   "editor.step1.body": ["nativeDialog.selectFolder", "editor.empty.open"],
   "editor.step3.body": [
@@ -97,7 +100,7 @@ export const HELP_NAMED_CONTROLS = {
   ],
   "localKnowledge.step3.body": [
     "localKnowledge.detail.actions.index.button",
-    "localKnowledge.readiness.ready",
+    "localKnowledge.state.ready",
   ],
   "localKnowledge.step4.body": ["grounded.knowledge.podSet", "localKnowledge.row.addToWorkspace"],
   "figma.lead": ["rail.figma"],
@@ -131,23 +134,10 @@ export const HELP_NAMED_CONTROLS = {
 >;
 
 type NamedControls = typeof HELP_NAMED_CONTROLS;
-/**
- * The guides whose controls carry a `data-help-target` in the product, so Keiko can point at them.
- * The other guides follow window by window (#4710); until then they are read without pointing.
- */
-export const HELP_POINTING_TOPICS = [
-  "chat",
-  "files",
-  "coding",
-] as const satisfies readonly HelpTopic[];
-type PointingTopic = (typeof HELP_POINTING_TOPICS)[number];
+type StepPart = Extract<keyof NamedControls, `${HelpTopic}.step${number}.body`>;
 
-/** A control named by a step of a guide that points. */
-type PointingControlKey = {
-  [Part in keyof NamedControls]: Part extends `${PointingTopic}.step${number}.body`
-    ? NamedControls[Part][number]
-    : never;
-}[keyof NamedControls];
+/** A control named by a step of a guide. Leads and notes are read aloud, not pointed at. */
+type StepControlKey = NamedControls[StepPart][number];
 
 /** The app's frame around the workspace: the rails and the header. */
 type HelpControlHome = "shell" | WindowType;
@@ -160,24 +150,45 @@ const MENU_OPENERS = {
   "codingWorkbench.mode.governed-assist.label": "codingWorkbench.composer.authority.label",
   "codingWorkbench.mode.supervised-coding.label": "codingWorkbench.composer.authority.label",
   "codingWorkbench.mode.autonomous-delivery.label": "codingWorkbench.composer.authority.label",
-} as const satisfies Partial<Readonly<Record<PointingControlKey, string>>>;
-type MenuEntryKey = keyof typeof MENU_OPENERS;
+  "promptEnhancer.model.deterministicOnly": "promptEnhancer.controls.model",
+  "editor.actions.format": "editor.actions.more",
+  "editor.fileHistory.open": "editor.actions.more",
+} as const satisfies Partial<Readonly<Record<StepControlKey, string>>>;
+
+// One control that a step names by a second label: its label changes with its state, or the guide
+// uses the wording of another message key. The step points at the control under the key it carries.
+const OTHER_LABELS = {
+  "memoria.actions.unpin": "memoria.actions.pin",
+  "qi.export.preview": "qi.export.download",
+  "gitClientWindow.sync.publishUpstream": "gitClientWindow.sync.push",
+  "boundRoot.surface.governedMerge": "commitComposer.action.merge",
+  "gitDelivery.preview.title": "governedDelivery.ui.preview",
+  "nativeDialog.selectFolder": "editor.empty.selectFolder",
+  "localKnowledge.create.title": "localKnowledge.create.submit",
+  "grounded.knowledge.podSet": "localKnowledge.set.submit",
+} as const satisfies Partial<Readonly<Record<StepControlKey, string>>>;
+
+const STAND_INS = { ...MENU_OPENERS, ...OTHER_LABELS } as const;
+type StandInKey = keyof typeof STAND_INS;
 
 /**
- * Why a control that a pointing guide names has nothing to point at. `contextMenuEntry`: it is an
- * entry of a context menu, which opens at the pointer and has no control of its own in the window.
+ * Why a control that a step names has nothing to point at. `contextMenuEntry`: it is an entry of a
+ * context menu, which opens at the pointer and has no control of its own in the window.
+ * `modalDialog`: it sits in a modal dialog, which blocks the rest of the app while it is open, the
+ * guide included.
  */
-export type HelpUnanchoredReason = "contextMenuEntry";
+export type HelpUnanchoredReason = "contextMenuEntry" | "modalDialog";
 
-/** Every control of a pointing guide's steps that Keiko cannot point at, with the reason. */
+/** Every control of a guide's steps that Keiko cannot point at, with the reason. */
 export const HELP_UNANCHORED_CONTROLS = {
   "filesWidget.menu.duplicate": "contextMenuEntry",
-} as const satisfies Partial<Readonly<Record<PointingControlKey, HelpUnanchoredReason>>>;
+  "memoria.dialog.metadata": "modalDialog",
+} as const satisfies Partial<Readonly<Record<StepControlKey, HelpUnanchoredReason>>>;
 type UnanchoredKey = keyof typeof HELP_UNANCHORED_CONTROLS;
 
 /** A control with a `data-help-target` in the product: the attribute's value is this key. */
 export type HelpTargetId =
-  Exclude<PointingControlKey, MenuEntryKey | UnanchoredKey> | (typeof MENU_OPENERS)[MenuEntryKey];
+  Exclude<StepControlKey, StandInKey | UnanchoredKey> | (typeof STAND_INS)[StandInKey];
 
 // A target outside the window its guide explains: in the app's frame, or in another window.
 const TARGET_HOMES: Partial<Readonly<Record<HelpTargetId, HelpControlHome>>> = {
@@ -193,39 +204,30 @@ export interface HelpStepTarget {
   readonly home: HelpControlHome;
 }
 
-function isPointingTopic(topic: HelpTopic): topic is PointingTopic {
-  return (HELP_POINTING_TOPICS as readonly HelpTopic[]).includes(topic);
+function isStandIn(control: StepControlKey): control is StandInKey {
+  return Object.hasOwn(STAND_INS, control);
 }
 
-function isMenuEntry(control: PointingControlKey): control is MenuEntryKey {
-  return Object.hasOwn(MENU_OPENERS, control);
-}
-
-function isUnanchored(control: PointingControlKey): control is UnanchoredKey {
+function isUnanchored(control: StepControlKey): control is UnanchoredKey {
   return Object.hasOwn(HELP_UNANCHORED_CONTROLS, control);
 }
 
-function targetOf(control: PointingControlKey): HelpTargetId | null {
+function targetOf(control: StepControlKey): HelpTargetId | null {
   if (isUnanchored(control)) return null;
-  return isMenuEntry(control) ? MENU_OPENERS[control] : control;
+  return isStandIn(control) ? STAND_INS[control] : control;
 }
 
-type PointingPart = Extract<keyof NamedControls, `${PointingTopic}.step${number}.body`>;
-
-function isNamedPart(part: string): part is PointingPart {
+function isNamedPart(part: string): part is StepPart {
   return Object.hasOwn(HELP_NAMED_CONTROLS, part);
 }
 
 /**
  * The targets Keiko can point at for step `step` (counted from 1) of the guide `topic`: none for a
- * guide that does not point yet, and none for a step that names no control.
+ * step that names no control.
  */
 export function helpStepTargets(topic: HelpTopic, step: number): readonly HelpStepTarget[] {
-  if (!isPointingTopic(topic)) return [];
   const part = `${topic}.step${String(step)}.body`;
-  const controls: readonly PointingControlKey[] = isNamedPart(part)
-    ? HELP_NAMED_CONTROLS[part]
-    : [];
+  const controls: readonly StepControlKey[] = isNamedPart(part) ? HELP_NAMED_CONTROLS[part] : [];
   const targets = new Set<HelpTargetId>();
   for (const control of controls) {
     const target = targetOf(control);

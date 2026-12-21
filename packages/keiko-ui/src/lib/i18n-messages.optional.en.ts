@@ -7429,9 +7429,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.memoria.step5.title": "Delete memories",
   "help.topic.memoria.step5.body":
     "Delete removes a single memory and Keiko no longer uses it. Delete everything asks first and removes all private memories and unused proposals.",
-  "help.topic.memoria.step6.title": "Allow or stop memory",
+  "help.topic.memoria.step6.title": "Turn memory off",
   "help.topic.memoria.step6.body":
-    "With Allow memory you turn memory on or off. The Journal shows what Keiko recently learned, refused or deleted.",
+    "With Allow memory you turn memory off. In this version it cannot be switched on again. The Journal shows what Keiko recently learned, refused or deleted.",
   "help.topic.memoria.note":
     "When you clearly tell Keiko in a chat to remember or forget something, it acts at once in every mode. Entries under Not used are not used by Keiko. Your operator can turn memory off for the whole installation.",
   "help.topic.quality.title": "Generating and reviewing test cases",
@@ -7530,7 +7530,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Choose a file in the project tree. Show or hide project tree toggles the tree.",
   "help.topic.editor.step3.title": "Edit and save",
   "help.topic.editor.step3.body":
-    "Make your changes and choose Save. More file actions offers Format and Reload.",
+    "Make your changes and choose Save. More file actions offers Format. Reload appears next to Save when your version conflicts with the file on disk.",
   "help.topic.editor.step4.title": "Split the view",
   "help.topic.editor.step4.body":
     "Split a file to the right or down to work on two places at once.",
@@ -7550,7 +7550,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Under Connect source choose a folder or documents and choose Connect.",
   "help.topic.localKnowledge.step3.title": "Index",
   "help.topic.localKnowledge.step3.body":
-    "Choose Index now. The state shows Ready once the pod can be used.",
+    "Choose Index now. Once the pod can be used, its state reads Indexed.",
   "help.topic.localKnowledge.step4.title": "Combine pods",
   "help.topic.localKnowledge.step4.body":
     "Create a Knowledge Pod Set to use several pods together, or place a pod in the workspace as a card with Add to workspace.",

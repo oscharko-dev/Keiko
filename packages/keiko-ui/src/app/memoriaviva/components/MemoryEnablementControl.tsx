@@ -7,6 +7,7 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 import { Toggle } from "../../components/desktop/widgets/shared/Toggle";
 import { explainMemoryFailure } from "./memory-failure";
 import styles from "./MemoryEnablementControl.module.css";
@@ -80,7 +81,7 @@ export function MemoryEnablementControl(): ReactNode {
   }
   const note = error ?? enablementMessage(state, t);
   return (
-    <div className={styles.cmpSetting}>
+    <div className={styles.cmpSetting} {...helpTarget("memoria.enablement.label")}>
       <div className="auto-text">
         <span id={labelId} className="auto-name">
           {t("memoria.enablement.label")}

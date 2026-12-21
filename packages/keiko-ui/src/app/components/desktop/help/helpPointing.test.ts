@@ -177,6 +177,53 @@ describe("resolveHelpPointing", () => {
     expect(result.elements).toEqual([targetIn(pod, "chat.model.change")]);
   });
 
+  it("finds a control in a related window when the window asked from does not carry it", () => {
+    const preview: HelpStepTarget = { target: "governedDelivery.ui.preview", home: "governedGit" };
+    frame({ id: "git-1", type: "governedGit", z: 9 });
+    frame({ id: "pr-1", type: "governedPullRequest", z: 2, targets: [preview.target] });
+    const merge = frame({ id: "merge-1", type: "governedMerge", z: 5, targets: [preview.target] });
+    const result = resolveHelpPointing(
+      document,
+      { topic: "governedGit", targets: [preview], sourceWindowId: "git-1" },
+      probe(),
+    );
+    // Of the two related windows that carry it, the one in front.
+    expect(result).toEqual({ outcome: "shown", elements: [targetIn(merge, preview.target)] });
+  });
+
+  it("never lets a second window of the same kind stand in for the one asked from", () => {
+    frame({ id: "chat-1", type: "chat", z: 1 });
+    frame({ id: "chat-2", type: "chat", z: 7, targets: ["chat.model.change"] });
+    expect(resolveHelpPointing(document, request([MODEL], "chat-1"), probe())).toEqual({
+      outcome: "not-visible",
+      elements: [],
+    });
+  });
+
+  it("points at one control when a list repeats it: the first that is in view", () => {
+    const chat = frame({
+      id: "chat-1",
+      type: "chat",
+      z: 1,
+      targets: ["chat.model.change", "chat.model.change", "chat.model.change"],
+    });
+    const [first, second, third] = [...chat.querySelectorAll("button")];
+    if (first === undefined || second === undefined || third === undefined) throw new Error("rows");
+    const ask = request([MODEL], "chat-1");
+    expect(resolveHelpPointing(document, ask, probe()).elements).toEqual([first]);
+    // The first row is scrolled out of view or lies under another window: the next one is shown.
+    expect(resolveHelpPointing(document, ask, probe([], [first]))).toEqual({
+      outcome: "shown",
+      elements: [second],
+    });
+    expect(resolveHelpPointing(document, ask, probe([first], [second])).elements).toEqual([third]);
+    // None is in view: the first one on screen is marked and the step says it is covered.
+    expect(resolveHelpPointing(document, ask, probe([first], [second, third]))).toEqual({
+      outcome: "covered",
+      elements: [second],
+    });
+  });
+
   it("says no-window for a step without any target", () => {
     expect(resolveHelpPointing(document, request([]), probe())).toEqual({
       outcome: "no-window",

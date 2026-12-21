@@ -14,6 +14,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
+import { helpTarget } from "../../../help/helpTarget";
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import type { GitMutationOutcome } from "./git-client-seam";
@@ -198,6 +199,7 @@ export function ChangesPane({
                 style={tabButtonStyle(active)}
                 onClick={() => onTabChange(entry.id)}
                 onKeyDown={onTabKeyDown}
+                {...(entry.id === "changes" ? helpTarget("gitClientWindow.ui.tabChanges") : {})}
               >
                 {t(entry.label)}
                 {entry.id === "changes" ? (
@@ -349,6 +351,7 @@ function ChangesList({
               style={{ ...COMPACT_BTN, ...disabledStyle(bulkActionsBlocked || !hasUnstaged) }}
               disabled={bulkActionsBlocked || !hasUnstaged}
               onClick={onStageAll}
+              {...helpTarget("gitClientWindow.ui.stageAll")}
             >
               <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
             </button>

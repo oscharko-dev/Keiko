@@ -52,6 +52,7 @@ import { CapsuleRename } from "./capsule-rename";
 import { SourceRebindControl } from "./source-rebind-control";
 import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
 
 // ---------------------------------------------------------------------------
@@ -657,6 +658,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
             <output
               className="lk-badge"
               data-state={capsule.lifecycleState}
+              {...helpTarget("localKnowledge.state.ready")}
               aria-label={t("localKnowledge.detail.overview.statusAria", {
                 status: t(STATUS_LABEL_KEYS[capsule.lifecycleState]),
               })}

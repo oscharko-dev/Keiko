@@ -5,6 +5,7 @@ import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { MemoryWindowClearPreviewWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
 import { deleteAllWindowMemories, fetchMemoryClearPreview } from "@/lib/memory-api";
@@ -174,6 +175,7 @@ export function DeleteAllMemories(): ReactNode {
           aria-busy={busy}
           aria-disabled={busy}
           onClick={() => void requestPreview()}
+          {...helpTarget("memoria.deleteAll")}
         >
           {t("memoria.deleteAll")}
         </button>

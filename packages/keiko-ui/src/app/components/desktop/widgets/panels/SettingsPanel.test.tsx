@@ -264,11 +264,20 @@ describe("SettingsPanel conversation eligibility badge (Issue #144 AC #3)", () =
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
     view.rerender(<SettingsPanel onInitialTabHandled={consumed} />);
     // The guide points at this control by this id (#4710).
-    expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute(
-      "data-help-target",
-      "settings.tabs.models",
-    );
-    expect(document.querySelectorAll("[data-help-target]")).toHaveLength(1);
+    const tabs = [
+      ["Models", "settings.tabs.models"],
+      ["MCP", "settings.tabs.mcp"],
+      ["General", "settings.tabs.general"],
+      ["Editor", "settings.tabs.editor"],
+      ["Languages", "settings.tabs.languages"],
+      ["Debugging", "settings.tabs.debugging"],
+      ["Security", "settings.tabs.security"],
+    ] as const;
+    for (const [name, target] of tabs) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute("data-help-target", target);
+    }
+    const tabStrip = screen.getByRole("button", { name: "Models" }).parentElement;
+    expect(tabStrip?.querySelectorAll("[data-help-target]")).toHaveLength(tabs.length);
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     view.rerender(<SettingsPanel initialTab="mcp" onInitialTabHandled={consumed} />);
     await waitFor(() =>
@@ -529,6 +538,16 @@ describe("SettingsPanel Security tab composition (#3394)", () => {
 
     expect(await screen.findByRole("group", { name: "GitHub issue access" })).toBeInTheDocument();
     expect(githubGrantMock).toHaveBeenCalledWith("/workspace/settings");
+    // The guide points at these two sections of the Security tab by these ids (#4710).
+    expect(screen.getByRole("heading", { name: "Autonomy and governance" })).toHaveAttribute(
+      "data-help-target",
+      "settings.autonomy.title",
+    );
+    const workspaceTrust = screen
+      .getByRole("button", { name: "Open Workspace Trust" })
+      .closest("[data-help-target]");
+    expect(workspaceTrust).toHaveAttribute("data-help-target", "window.type.workspaceTrust.title");
+    expect(workspaceTrust).toHaveTextContent("Workspace Trust");
   });
 
   it("passes no repository through when the panel itself has no bound root", async () => {

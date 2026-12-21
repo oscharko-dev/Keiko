@@ -40,6 +40,7 @@ import {
   subscribeMemoryVaultViewChanges,
 } from "@/lib/memory-vault-view-changes";
 
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 import { MemoryProfile } from "./MemoryProfile";
@@ -113,6 +114,7 @@ function DeleteButton({
       aria-disabled={disabled}
       aria-busy={busyId === record.id}
       aria-label={t("memoria.deleteEntry", { preview: bodyPreview(record.body) })}
+      {...helpTarget("memoria.deleteRecord")}
       onClick={() => {
         if (!disabled) onDelete(record);
       }}
@@ -949,11 +951,20 @@ function MemoryListHeader({
         ) : null}
         {memoryControl}
         {onOpenJournal === undefined ? (
-          <Link href="/memoriaviva/journal" className="lk-btn lk-btn-ghost lk-btn-lg">
+          <Link
+            href="/memoriaviva/journal"
+            className="lk-btn lk-btn-ghost lk-btn-lg"
+            {...helpTarget("memoria.journal.open")}
+          >
             {t("memoria.journal.open")}
           </Link>
         ) : (
-          <button type="button" className="lk-btn lk-btn-ghost lk-btn-lg" onClick={onOpenJournal}>
+          <button
+            type="button"
+            className="lk-btn lk-btn-ghost lk-btn-lg"
+            onClick={onOpenJournal}
+            {...helpTarget("memoria.journal.open")}
+          >
             {t("memoria.journal.open")}
           </button>
         )}

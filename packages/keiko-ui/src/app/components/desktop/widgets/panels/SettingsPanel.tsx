@@ -1587,6 +1587,17 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
 
 type Tab = "mcp" | "models" | "general" | "editor" | "languages" | "debugging" | "security";
 
+// The tab a guide step marks (#4710). A tab no guide names has no entry and carries no attribute.
+const TAB_HELP_TARGETS: Readonly<Partial<Record<Tab, ReturnType<typeof helpTarget>>>> = {
+  models: helpTarget("settings.tabs.models"),
+  mcp: helpTarget("settings.tabs.mcp"),
+  general: helpTarget("settings.tabs.general"),
+  editor: helpTarget("settings.tabs.editor"),
+  languages: helpTarget("settings.tabs.languages"),
+  debugging: helpTarget("settings.tabs.debugging"),
+  security: helpTarget("settings.tabs.security"),
+};
+
 // uiux-fix C287: raw transport strings ("HTTP 500", "Failed to fetch") are
 // codes, not explanations — map them to a human-readable message. Messages
 // from the BFF error envelope (anything else) pass through unchanged.
@@ -2210,7 +2221,7 @@ export function SettingsPanel({
             // toggle-button pattern, same as the density buttons in
             // RelationshipListPanel (state was previously CSS-only via data-on).
             aria-pressed={tab === id}
-            {...(id === "models" ? helpTarget("settings.tabs.models") : {})}
+            {...TAB_HELP_TARGETS[id]}
             // GEN-UI-A11Y-010: onClick alone drives the tab switch — the extra
             // onPointerDown duplicated the state update (double setTab) without
             // adding keyboard reach, so it is removed.
@@ -2270,7 +2281,7 @@ export function SettingsPanel({
           <div className="set-list">
             <BrowserApprovalSettings />
             <AutonomySettings root={root} />
-            <div className="set-sec-h">
+            <div className="set-sec-h" {...helpTarget("window.type.workspaceTrust.title")}>
               <div>
                 <div className="set-sec-t">{workspaceT("workspaceTrust.title")}</div>
                 <div className="set-sec-d">{workspaceT("workspaceTrust.settings.description")}</div>
