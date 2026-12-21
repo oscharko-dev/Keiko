@@ -127,6 +127,10 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-
 import { CODING_RUN_WRITING_MESSAGE, readJsonObject } from "../files.js";
 import { isNativeWorkspaceWriteRunning } from "../coding-runtime/nativeWriteGate.js";
 import { recordWriteGateBusy } from "../coding-runtime/opencodeRevert.js";
+import {
+  recordRuntimeChangesetDenial,
+  type RuntimeChangesetDenialReason,
+} from "./runtimeChangesetDenialEvidence.js";
 import { handleGitStatus, handleGitStructuredDiff, handleGitBlame } from "../gitRoutes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { handleEditorLanguage } from "./languageRoutes.js";
@@ -179,6 +183,8 @@ import {
 } from "./agentRootBoundary.js";
 import { strictRedactor } from "../content-redactor.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import { boundSnapshotWorkspace } from "../coding-runtime/codingRuntimeWorkspaceBinding.js";
+import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
 
 type EditorAgentRouteDeps = Pick<
   UiHandlerDeps,
@@ -2069,16 +2075,16 @@ function applyChangeset(
       message: CODING_RUN_WRITING_MESSAGE,
     };
   }
-  if (signal?.aborted === true || !claimRuntimeMutation(runtimeMutation, deps)) {
-    return runtimeMutationLeaseDeniedResult(action);
-  }
-  const fs = changesetWorkspaceFs(snapshot.workspaceRoot, runtimeMutation, deps);
-  if (fs === undefined) return runtimeMutationLeaseDeniedResult(action);
+  if (signal?.aborted === true) return runtimeMutationLeaseDeniedResult(action, "aborted");
+  const claim = claimRuntimeMutation(action, runtimeMutation, deps);
+  if (claim !== "claimed") return runtimeMutationLeaseDeniedResult(action, claim);
+  const fs = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
+  if (!fs.ok) return runtimeMutationLeaseDeniedResult(action, fs.reason);
   try {
     applyPatch(workspaceInfoFromRoot(snapshot.workspaceRoot), projection.diff, {
       applyEnabled: true,
       signal: signal ?? new AbortController().signal,
-      fs,
+      fs: fs.fs,
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,
       ...(editorAgentPatchWriterForTests === undefined
@@ -2099,22 +2105,38 @@ function applyChangeset(
   }
 }
 
+type ChangesetWorkspaceFs =
+  | { readonly ok: true; readonly fs: WorkspaceFs }
+  | { readonly ok: false; readonly reason: RuntimeChangesetDenialReason };
+
 function changesetWorkspaceFs(
+  action: EditorAgentAction,
   workspaceRoot: string,
   runtimeMutation: RuntimeMutationClassification,
   deps?: EditorAgentRouteDeps,
-): WorkspaceFs | undefined {
-  if (runtimeMutation.kind !== "runtime") return nodeWorkspaceFs;
-  if (deps === undefined) return undefined;
+): ChangesetWorkspaceFs {
+  if (runtimeMutation.kind !== "runtime") return { ok: true, fs: nodeWorkspaceFs };
+  if (deps === undefined) return { ok: false, reason: "root-access-unavailable" };
   try {
     const access = workspaceRootAccessOrUndefined(
       deps.workspaceRootAccessResolver?.(workspaceRoot),
     );
-    if (access?.canonicalRoot !== workspaceRoot) return undefined;
-    if (access.kind === "managed-task") return access.fs;
-    return localChangesetWorkspaceFs(workspaceRoot, access.fs, runtimeMutation.request, deps);
-  } catch {
-    return undefined;
+    if (access === undefined) return { ok: false, reason: "root-access-unavailable" };
+    if (access.canonicalRoot !== workspaceRoot) return { ok: false, reason: "root-unresolved" };
+    if (access.kind === "managed-task") return { ok: true, fs: access.fs };
+    const fs = localChangesetWorkspaceFs(workspaceRoot, access.fs, runtimeMutation.request, deps);
+    return fs === undefined
+      ? { ok: false, reason: "workspace-binding-unavailable" }
+      : { ok: true, fs };
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.runtimeChangesetRoot",
+      error,
+      "The runtime changeset workspace could not be resolved.",
+      deps.diagnostics,
+    );
+    return { ok: false, reason: "workspace-fs-error" };
   }
 }
 
@@ -2124,13 +2146,8 @@ function localChangesetWorkspaceFs(
   request: CodingRuntimeEditorMutationLeaseRequest,
   deps: EditorAgentRouteDeps,
 ): WorkspaceFs | undefined {
-  const { runId } = request.authorityRef;
-  const workspaceId =
-    request.workspaceId ?? deps.codingRuntimeSnapshotStore?.get(runId)?.workspaceId;
-  if (workspaceId === undefined) return undefined;
-  const workspace = boundRuntimeChangesetWorkspace(deps.workspaceLifecycle, workspaceId, runId);
+  const workspace = boundRuntimeChangesetWorkspace(request, deps);
   return workspace?.instance.executionLocation === "local" &&
-    workspace.binding.workspaceId === workspaceId &&
     workspace.instance.repositoryRoot === workspaceRoot &&
     workspace.binding.activeRoot === workspaceRoot
     ? fs
@@ -2138,14 +2155,30 @@ function localChangesetWorkspaceFs(
 }
 
 function boundRuntimeChangesetWorkspace(
-  lifecycle: EditorAgentRouteDeps["workspaceLifecycle"],
-  workspaceId: string,
-  runId: string,
+  request: CodingRuntimeEditorMutationLeaseRequest,
+  deps: EditorAgentRouteDeps,
 ): BoundWorkspaceView | undefined {
-  return lifecycle?.getBoundWorkspace?.(workspaceId, runId);
+  const { runId } = request.authorityRef;
+  const snapshot = deps.codingRuntimeSnapshotStore?.get(runId);
+  const lifecycle = deps.workspaceLifecycle;
+  if (snapshot?.runId !== runId || snapshot.workspaceId === undefined || !lifecycle)
+    return undefined;
+  // A direct runtime lease carries the projected identity. The browser review
+  // lease omits it. Only the original run snapshot may select a private key.
+  if (
+    request.workspaceId !== undefined &&
+    request.workspaceId !== projectRuntimeAuthorityValue("workspace", snapshot.workspaceId)
+  )
+    return undefined;
+  const workspace = boundSnapshotWorkspace(snapshot, lifecycle);
+  return workspace?.instance.workspaceId === snapshot.workspaceId ? workspace : undefined;
 }
 
-function runtimeMutationLeaseDeniedResult(action: EditorAgentAction): EditorAgentActionResult {
+function runtimeMutationLeaseDeniedResult(
+  action: EditorAgentAction,
+  reason: RuntimeChangesetDenialReason,
+): EditorAgentActionResult {
+  recordRuntimeChangesetDenial(reason, actionCorrelationId(action));
   return {
     schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
     actionId: action.actionId,
@@ -2175,7 +2208,12 @@ function classifyRuntimeMutation(
   if (deps?.runtimeMutationLease === undefined) return { kind: "local" };
   const request = runtimeMutationRequest(action, snapshot);
   if (request.kind !== "runtime") return request;
-  const matched = matchesRuntimeMutationLease(deps.runtimeMutationLease, request);
+  const matched = matchesRuntimeMutationLease(
+    deps.runtimeMutationLease,
+    request,
+    action,
+    deps.diagnostics,
+  );
   if (matched.kind !== "local") return matched;
   const authorityRef = action.authorityRef;
   if (authorityRef === undefined || snapshot === undefined) return { kind: "denied" };
@@ -2192,12 +2230,21 @@ function classifyRuntimeMutation(
 function matchesRuntimeMutationLease(
   lease: NonNullable<EditorAgentRouteDeps["runtimeMutationLease"]>,
   request: Extract<RuntimeMutationClassification, { readonly kind: "runtime" }>,
+  action: EditorAgentAction,
+  diagnostics: EditorAgentRouteDeps["diagnostics"],
 ): RuntimeMutationClassification {
   try {
     if (!lease.matches(request.request)) return { kind: "local" };
     const requiresReview = lease.requiresReview(request.request);
     return requiresReview === undefined ? { kind: "denied" } : { ...request, requiresReview };
-  } catch {
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.runtimeMutationMatch",
+      error,
+      "The runtime changeset lease could not be checked.",
+      diagnostics,
+    );
     return { kind: "denied" };
   }
 }
@@ -2222,15 +2269,26 @@ function runtimeMutationRequest(
 }
 
 function claimRuntimeMutation(
+  action: EditorAgentAction,
   classification: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
-): boolean {
-  if (classification.kind === "local") return true;
-  if (classification.kind === "denied" || deps?.runtimeMutationLease === undefined) return false;
+): "claimed" | RuntimeChangesetDenialReason {
+  if (classification.kind === "local") return "claimed";
+  if (classification.kind === "denied") return "mutation-denied";
+  if (deps?.runtimeMutationLease === undefined) return "lease-port-missing";
   try {
-    return deps.runtimeMutationLease.claim(classification.request);
-  } catch {
-    return false;
+    return deps.runtimeMutationLease.claim(classification.request)
+      ? "claimed"
+      : "lease-claim-refused";
+  } catch (error) {
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.runtimeMutationClaim",
+      error,
+      "The runtime changeset lease could not be claimed.",
+      deps.diagnostics,
+    );
+    return "lease-claim-error";
   }
 }
 
@@ -2338,7 +2396,7 @@ function commitApprovedChangeset(
     return finishRuntimeChangeset(
       action,
       snapshot,
-      runtimeMutationLeaseDeniedResult(action),
+      runtimeMutationLeaseDeniedResult(action, "mutation-denied"),
       deps,
       runtimeMutation,
       decision,
@@ -2372,10 +2430,11 @@ function projectApprovedChangeset(
   runtimeMutation: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
 ): ChangesetProjectionOutcome {
-  const inspectionFs = changesetWorkspaceFs(snapshot.workspaceRoot, runtimeMutation, deps);
-  if (inspectionFs === undefined) {
-    return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action) };
+  const workspace = changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
+  if (!workspace.ok) {
+    return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action, workspace.reason) };
   }
+  const inspectionFs = workspace.fs;
   try {
     snapshot = withRetainedDirtyTargets(action, snapshot, deps);
   } catch (error) {
@@ -2438,19 +2497,10 @@ export function applyRuntimeChangeset(
   input: RuntimeChangesetApplyInput,
   deps: EditorAgentRouteDeps,
 ): EditorAgentActionResult {
-  const { action, leaseRequest, signal } = input;
-  if (
-    signal.aborted ||
-    !validRuntimeChangesetIdentity(input) ||
-    deps.runtimeMutationLease === undefined
-  )
-    return runtimeMutationLeaseDeniedResult(action);
-  const runtimeMutation = matchesRuntimeMutationLease(deps.runtimeMutationLease, {
-    kind: "runtime",
-    request: leaseRequest,
-  });
-  if (runtimeMutation.kind !== "runtime" || runtimeMutation.requiresReview !== false)
-    return runtimeMutationLeaseDeniedResult(action);
+  const { action, signal } = input;
+  const runtimeMutation = admittedRuntimeChangeset(input, deps);
+  if (typeof runtimeMutation === "string")
+    return runtimeMutationLeaseDeniedResult(action, runtimeMutation);
   const rooted = runtimeChangesetRoot(input, deps);
   if (!rooted.ok) {
     completeRuntimeMutation(action, runtimeMutation, deps, "failed");
@@ -2465,8 +2515,30 @@ export function applyRuntimeChangeset(
   );
   const body: unknown = response.body;
   if (!isRecord(body) || !isEditorAgentActionResult(body.result))
-    return runtimeMutationLeaseDeniedResult(action);
+    return runtimeMutationLeaseDeniedResult(action, "result-unreadable");
   return body.result;
+}
+
+type AdmittedRuntimeMutation = Extract<RuntimeMutationClassification, { readonly kind: "runtime" }>;
+
+function admittedRuntimeChangeset(
+  input: RuntimeChangesetApplyInput,
+  deps: EditorAgentRouteDeps,
+): AdmittedRuntimeMutation | RuntimeChangesetDenialReason {
+  if (input.signal.aborted) return "aborted";
+  if (!validRuntimeChangesetIdentity(input)) return "identity-mismatch";
+  if (deps.runtimeMutationLease === undefined) return "lease-port-missing";
+  const runtimeMutation = matchesRuntimeMutationLease(
+    deps.runtimeMutationLease,
+    {
+      kind: "runtime",
+      request: input.leaseRequest,
+    },
+    input.action,
+    deps.diagnostics,
+  );
+  if (runtimeMutation.kind !== "runtime") return "lease-mismatch";
+  return runtimeMutation.requiresReview === false ? runtimeMutation : "review-required";
 }
 
 function validRuntimeChangesetIdentity({
@@ -2506,11 +2578,12 @@ function runtimeChangesetRoot(
     }
   | { readonly ok: false; readonly result: EditorAgentActionResult } {
   const { action, workspaceRoot } = input;
-  const denied = { ok: false as const, result: runtimeMutationLeaseDeniedResult(action) };
+  const denied = (reason: RuntimeChangesetDenialReason) =>
+    ({ ok: false, result: runtimeMutationLeaseDeniedResult(action, reason) }) as const;
   const access = workspaceRootAccessOrUndefined(
     deps.workspaceRootAccessResolver?.(workspaceRoot, actionCorrelationId(action)),
   );
-  if (access === undefined) return denied;
+  if (access === undefined) return denied("root-access-unavailable");
   const snapshot: EditorAgentSessionSnapshot = {
     schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
     sessionId: action.sessionId,
@@ -2527,14 +2600,14 @@ function runtimeChangesetRoot(
     updatedAt: Date.now(),
   };
   const root = resolveEditorAgentRuntimeRoot(snapshot, access, deps.store);
-  if (!root.ok) return denied;
+  if (!root.ok) return denied("root-unresolved");
   const reason = editorAgentRootContainmentReason(
     root.root,
     actionRootPaths(action, snapshot),
     deps,
     actionCorrelationId(action),
   );
-  if (reason !== null) return denied;
+  if (reason !== null) return denied("root-containment");
   const binding = root.root.binding;
   return {
     ok: true,
@@ -3933,17 +4006,17 @@ function admissionInspectionFs(
   snapshot: EditorAgentSessionSnapshot | undefined,
   runtimeMutation: RuntimeMutationClassification,
   deps: EditorAgentActionRouteDeps | undefined,
-): WorkspaceFs | undefined {
-  if (snapshot === undefined) return nodeWorkspaceFs;
+): ChangesetWorkspaceFs {
+  if (snapshot === undefined) return { ok: true, fs: nodeWorkspaceFs };
   if (action.type === "applyChangeset") {
-    return changesetWorkspaceFs(snapshot.workspaceRoot, runtimeMutation, deps);
+    return changesetWorkspaceFs(action, snapshot.workspaceRoot, runtimeMutation, deps);
   }
   const port = resolveEditorAgentContainmentPort(
     deps,
     snapshot.workspaceRoot,
     actionCorrelationId(action),
   );
-  return port.ok ? port.fs : undefined;
+  return port.ok ? { ok: true, fs: port.fs } : { ok: false, reason: "root-containment" };
 }
 
 function admitAndReserveAction(
@@ -3954,17 +4027,18 @@ function admitAndReserveAction(
   requestHash: string,
   deps: EditorAgentActionRouteDeps | undefined,
 ): { readonly ok: true; readonly inspection: AdmissionInspection } | RouteResult {
-  const inspectionFs = admissionInspectionFs(action, snapshot, runtimeMutation, deps);
-  if (inspectionFs === undefined) {
+  const workspace = admissionInspectionFs(action, snapshot, runtimeMutation, deps);
+  if (!workspace.ok) {
     return rejectActionRequest(
       action,
       snapshot,
       decision,
-      runtimeMutationLeaseDeniedResult(action),
+      runtimeMutationLeaseDeniedResult(action, workspace.reason),
       requestHash,
       403,
     );
   }
+  const inspectionFs = workspace.fs;
   const lineBreakMarkers = changesetLineBreakMarkers({
     action,
     registry: deps?.materializedPatches,

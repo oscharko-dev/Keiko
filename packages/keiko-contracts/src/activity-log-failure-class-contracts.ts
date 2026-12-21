@@ -2509,6 +2509,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "coding-runtime.editor-review.decided",
         "editor.agent.changeset-byte-order-mark",
         "editor.agent.changeset-provenance",
+        "editor.runtime-changeset.denied",
       ],
       end: ["coding-runtime.editor-mutation.settled"],
       // #3610: a governed edit refusal is a warn-level decision line, never a server failure.
@@ -2521,6 +2522,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "coding-runtime.editor-review.decided",
       "editor.agent.changeset-byte-order-mark",
       "editor.agent.changeset-provenance",
+      "editor.runtime-changeset.denied",
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
@@ -2529,6 +2531,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "coding-runtime.editor-review.decided",
       "editor.agent.changeset-byte-order-mark",
       "editor.agent.changeset-provenance",
+      "editor.runtime-changeset.denied",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
@@ -2536,6 +2539,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "coding-runtime.editor-review.decided",
       "editor.agent.changeset-byte-order-mark",
       "editor.agent.changeset-provenance",
+      "editor.runtime-changeset.denied",
     ],
     // #3873 follow-up: the settled and refused edit lines count the files a replacement changeset
     // deletes and moves. The provenance line carries the rendered diff's digest.

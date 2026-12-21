@@ -1634,10 +1634,16 @@ acknowledgement after START does not establish a refusal.
 were tracked and how many successfully signalled descendants disappeared from the final table. A final list still containing the original
 root or any observed descendant leaves the outcome unproven.
 
-`runtime.confinement.job-reconciled` records the result of a single query of the original Windows
-job after launch, supervisor exit and control channel drain. A fresh verified helper must return a
-complete zero-process receipt and exit cleanly. The query proves no command result or root exit
-code. It shares the existing teardown deadline.
+`runtime.confinement.job-reconciled` records one cleanup attempt on the original Windows job
+after launch, supervisor exit and control channel drain. A fresh verified helper checks the job.
+If it exists, the helper terminates it and waits for zero active processes. An absent job or an
+empty job requires a complete receipt and a clean helper exit. This cleanup shares the teardown
+deadline. Only the original supervisor's reap receipt supplies the runtime exit code.
+
+`editor.runtime-changeset.denied` records the closed reason for refusing a runtime mutation,
+including a missing or inconsistent run binding. It uses the run correlation when valid. The
+diagnostic for a thrown lease or workspace error retains its error classes and source frames.
+Neither line includes the workspace identity, file name, exception message or patch.
 
 For a changeset write failure, the server diagnostic for `editor.agent.commitChangeset` uses the
 authority run correlation when available. Its cause chain contains error classes only. The

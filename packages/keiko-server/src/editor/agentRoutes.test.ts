@@ -102,6 +102,8 @@ import {
   editorAgentAuthorityRegistry,
   editorAgentWorkspaceRootDigest,
 } from "./agentAuthorityRegistry.js";
+import { projectRuntimeAuthorityValue } from "../coding-runtime/runtimeAuthorityProjection.js";
+import { runtimeWorkspaceBindingFacts } from "../coding-runtime/codingRuntimeWorkspaceBinding.js";
 import { createCodingToolReadEditPorts } from "../coding-runtime/codingToolReadEditPorts.js";
 import { materializeReplacementChangeset } from "../coding-runtime/codingToolReplacementEdits.js";
 import { createMaterializedPatchRegistry } from "../coding-runtime/materializedPatchRegistry.js";
@@ -115,7 +117,7 @@ import {
 } from "../observability/index.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { deriveManagedWorktreePath } from "../task-workspace/naming.js";
-import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
+import type { WorkspaceLifecycleService, BoundWorkspaceView } from "../task-workspace/types.js";
 import {
   createOrdinaryWorkspaceRootAccess,
   grantedWorkspaceRootAccess,
@@ -4532,56 +4534,176 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     },
   );
 
-  it("applies a leased runtime edit to its bound Local workspace after selection is cleared", () => {
-    const arranged = arrangeTwoFiles();
-    const authorityRef = { runId: "runtime-run-4682", envelopeDigest: HASH };
-    const action = { ...arranged.action, authorityRef };
+  interface LocalEditFixture {
+    readonly getActive: ReturnType<typeof vi.fn>;
+    readonly getBoundWorkspace: ReturnType<typeof vi.fn>;
+    readonly workspaceId: string;
+    readonly lease: NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+    readonly diagnostics: ServerDiagnosticRecord[];
+    readonly apply: () => EditorAgentActionResult;
+  }
+
+  function localEditBinding(
+    kind: string,
+    fault: string,
+    authorityRef: { runId: string },
+  ): Omit<LocalEditFixture, "diagnostics" | "apply"> & {
+    readonly get: NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>["get"];
+  } {
     const getActive = vi.fn(() => undefined);
-    const workspaceId = "workspace-for-run";
-    const getBoundWorkspace = vi.fn(() => ({
-      instance: { executionLocation: "local", repositoryRoot: workspaceRoot },
+    const workspaceId = kind + ":private-wb-1";
+    const bound = {
+      instance: { workspaceId, executionLocation: "local", repositoryRoot: workspaceRoot },
       binding: { workspaceId, activeRoot: workspaceRoot },
-    }));
+    } as BoundWorkspaceView;
+    const getBoundWorkspace = vi.fn((id: string, runId: string) => {
+      if (fault === "lookup")
+        throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
+      return id === workspaceId && runId === authorityRef.runId ? bound : undefined;
+    });
+    const durable = { runId: authorityRef.runId, ...runtimeWorkspaceBindingFacts(bound) };
+    const get = vi.fn((runId: string) => {
+      if (runId !== authorityRef.runId || fault === "absent") return undefined;
+      if (fault === "wrong-run") return { ...durable, runId: "other-run" };
+      if (fault === "root") return { ...durable, workspaceDigest: HASH };
+      if (fault === "binding") return { ...durable, bindingDigest: HASH };
+      return durable;
+    });
     const lease = {
       matches: vi.fn(() => true),
       requiresReview: vi.fn(() => false),
-      claim: vi.fn(() => true),
+      claim: vi.fn(() => {
+        if (fault === "claim")
+          throw new Error(workspaceRoot, { cause: new TypeError("private cause") });
+        if (fault === "drift")
+          Object.assign(bound.binding, { activeRoot: join(workspaceRoot, "other") });
+        return true;
+      }),
       complete: vi.fn(() => true),
       reject: vi.fn(() => true),
       discard: vi.fn(() => true),
     } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+    return {
+      getActive,
+      getBoundWorkspace,
+      workspaceId,
+      lease,
+      get: get as unknown as NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>["get"],
+    };
+  }
 
-    const result = applyRuntimeChangeset(
-      {
-        action,
-        leaseRequest: {
-          authorityRef,
-          runId: authorityRef.runId,
-          envelopeDigest: authorityRef.envelopeDigest,
-          workspaceId,
-          workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
-          actionId: action.actionId,
-          idempotencyKey: action.idempotencyKey,
-        },
-        workspaceRoot,
-        signal: new AbortController().signal,
-      },
-      {
-        ...runtimeMutationDeps(lease, (root) =>
-          grantedWorkspaceRootAccess(createOrdinaryWorkspaceRootAccess(root)),
-        ),
-        workspaceLifecycle: {
-          getActive,
-          getBoundWorkspace,
-        } as unknown as WorkspaceLifecycleService,
-      },
+  function boundLocalEdit(kind: string, fault: string): LocalEditFixture {
+    const { action: proposed } = arrangeTwoFiles();
+    const authorityRef = { runId: "runtime-run-4682", envelopeDigest: HASH };
+    const action = { ...proposed, authorityRef };
+    const { getActive, getBoundWorkspace, workspaceId, lease, get } = localEditBinding(
+      kind,
+      fault,
+      authorityRef,
     );
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const projected = projectRuntimeAuthorityValue(
+      "workspace",
+      fault === "foreign" ? "local:private-wb-2" : workspaceId,
+    );
+    return {
+      getActive,
+      getBoundWorkspace,
+      workspaceId,
+      lease,
+      diagnostics,
+      apply: (): EditorAgentActionResult =>
+        applyRuntimeChangeset(
+          {
+            action,
+            leaseRequest: {
+              authorityRef,
+              runId: authorityRef.runId,
+              envelopeDigest: authorityRef.envelopeDigest,
+              workspaceId: projected,
+              workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
+              actionId: action.actionId,
+              idempotencyKey: action.idempotencyKey,
+            },
+            workspaceRoot,
+            signal: new AbortController().signal,
+          },
+          {
+            ...runtimeMutationDeps(lease, (root) =>
+              grantedWorkspaceRootAccess(createOrdinaryWorkspaceRootAccess(root)),
+            ),
+            diagnostics: {
+              record: (record: ServerDiagnosticRecord): void => void diagnostics.push(record),
+            },
+            codingRuntimeSnapshotStore: { get } as unknown as NonNullable<
+              UiHandlerDeps["codingRuntimeSnapshotStore"]
+            >,
+            workspaceLifecycle: {
+              getActive,
+              getBoundWorkspace,
+            } as unknown as WorkspaceLifecycleService,
+          },
+        ),
+    };
+  }
 
-    expect(result.status).toBe("succeeded");
-    expect(getBoundWorkspace).toHaveBeenCalledWith(workspaceId, authorityRef.runId);
-    expect(getActive).not.toHaveBeenCalled();
-    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
-  });
+  it.each(["local", "folder"])(
+    "applies a projected lease to the run-bound %s workspace after selection clears",
+    (kind) => {
+      const edit = boundLocalEdit(kind, "none");
+      expect(edit.apply().status).toBe("succeeded");
+      expect(edit.getBoundWorkspace).toHaveBeenCalledWith(edit.workspaceId, "runtime-run-4682");
+      expect(edit.getActive).not.toHaveBeenCalled();
+      expect(edit.lease.claim).toHaveBeenCalledOnce();
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+      expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B1\n");
+    },
+  );
+
+  it.each(["absent", "wrong-run", "binding", "root", "foreign", "drift", "lookup", "claim"])(
+    "denies a projected lease with %s and records its body-free cause",
+    (fault) => {
+      const edit = boundLocalEdit("local", fault);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        expect(edit.apply().status).toBe("failed");
+        expect(edit.getActive).not.toHaveBeenCalled();
+        expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
+        expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B0\n");
+        const lines = sink.events
+          .filter((e) => e.op === "editor.runtime-changeset.denied")
+          .map(formatActivityLogProofLine);
+        expect(lines).toHaveLength(1);
+        const reason =
+          fault === "claim"
+            ? "lease-claim-error"
+            : fault === "lookup"
+              ? "workspace-fs-error"
+              : "workspace-binding-unavailable";
+        expect(
+          expectActivityLogProof("editor.runtime-changeset.denied.reason", lines[0] ?? ""),
+        ).toMatchObject({
+          reason,
+          correlationId: "runtime-run-4682",
+          errorKind: fault === "lookup" || fault === "claim" ? "internal" : "conflict",
+        });
+        if (fault === "claim" || fault === "lookup") {
+          expect(edit.diagnostics).toContainEqual(
+            expect.objectContaining({
+              correlationId: "runtime-run-4682",
+              causeChain: ["TypeError"],
+            }),
+          );
+        }
+        const body = JSON.stringify([lines, edit.diagnostics]);
+        for (const value of [workspaceRoot, edit.workspaceId, "private cause", "src/a.txt"])
+          expect(body).not.toContain(value);
+      } finally {
+        resetServerLogger();
+      }
+    },
+  );
 
   // A Keiko-managed task worktree lives below the state directory's always-denied segment. The
   // boundary check answers "does the path leave the resolved root" through the port the managed
@@ -4939,7 +5061,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         getBoundWorkspace: (id: string) =>
           id === workspaceId
             ? {
-                instance: { executionLocation: "local", repositoryRoot: activeRoot },
+                instance: { workspaceId, executionLocation: "local", repositoryRoot: activeRoot },
                 binding: { workspaceId, activeRoot },
               }
             : undefined,
@@ -4954,7 +5076,15 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         ),
         workspaceLifecycle,
         codingRuntimeSnapshotStore: {
-          get: (runId: string) => (runId === "run-2121" ? { workspaceId } : undefined),
+          get: (runId: string) =>
+            runId === "run-2121"
+              ? {
+                  runId,
+                  workspaceId,
+                  bindingDigest: sha256(workspaceId),
+                  workspaceDigest: sha256(workspaceRoot),
+                }
+              : undefined,
         } as unknown as NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>,
       };
 

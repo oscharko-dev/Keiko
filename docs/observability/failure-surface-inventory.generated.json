@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0fae18287c3efd560832176e4168c77049217a03fd654ed889dfd5cb466072ec"
+    "catalogDigest": "dd7c54eb2bc717a023c5bf31ecf6ff9d40152321dace34e6016a92fbededfc55"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 851,
-    "proofCount": 877,
-    "resolvedProofCount": 877,
+    "operationCount": 852,
+    "proofCount": 878,
+    "resolvedProofCount": 878,
     "failureClassCount": 451,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -801,6 +801,7 @@
         "editor.local-history.rekey.completed",
         "editor.local-history.rekey.failed",
         "editor.producer-turn.completed",
+        "editor.runtime-changeset.denied",
         "editor.verification.dependencies",
         "editor.verification.execute",
         "editor.verification.script-binding",
@@ -2469,6 +2470,9 @@
     ],
     "editor.producer-turn.completed.emitted-line": [
       "packages/keiko-server/src/editor/agentProducerRoute.test.ts"
+    ],
+    "editor.runtime-changeset.denied.reason": [
+      "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
     "editor.verification.dependencies.emitted-line": [
       "packages/keiko-server/src/editor/verificationExecution.bootstrap.test.ts",
