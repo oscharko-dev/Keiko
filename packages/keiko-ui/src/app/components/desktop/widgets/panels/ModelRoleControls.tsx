@@ -141,10 +141,10 @@ function RoleDialog({
     error === "settings.models.roleChangeStale";
   return (
     <div className={dialogStyles.confirmBackdrop}>
-      <div
+      <div // NOSONAR typescript:S6819 — a native <dialog> would replace the managed focus trap and its backdrop styling.
         ref={ref}
         className={dialogStyles.confirmDialog}
-        role="dialog" // NOSONAR typescript:S6819 — a native <dialog> would replace the managed focus trap and its backdrop styling.
+        role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyId}

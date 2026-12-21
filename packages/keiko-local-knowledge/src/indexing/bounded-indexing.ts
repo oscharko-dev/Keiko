@@ -416,7 +416,7 @@ async function embedOneBatch(
 ): Promise<boolean> {
   const batch: ChunkToEmbed[] = [];
   try {
-    for (const row of rows) batch.push(await toChunkToEmbed(deps, row));
+    for (const row of rows) batch.push(await toChunkToEmbed(deps, row)); // NOSONAR typescript:S9382 -- one contextual-retrieval call at a time, in chunk order
   } catch {
     acc.errors.push({
       code: "CONTEXTUAL_RETRIEVAL_FAILED",
