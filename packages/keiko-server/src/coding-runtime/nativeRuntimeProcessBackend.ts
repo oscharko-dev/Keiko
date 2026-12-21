@@ -46,6 +46,7 @@ import {
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   encodeLaunchPacket,
+  MAX_NATIVE_RUNTIME_ARGUMENT_BYTES,
   encodeWindowsGatewayGrants,
   encodeWindowsGatewayOpen,
   validateLaunchPacketRequest,
@@ -65,7 +66,11 @@ import {
   safeRealDirectory,
   safeRealFile,
 } from "./nativeRuntimeProcessPaths.js";
-import { NativeRuntimeTree, type NativeRuntimeHelperProcess } from "./nativeRuntimeProcessTree.js";
+import {
+  NativeRuntimeTree,
+  type NativeRuntimeHelperProcess,
+  type MacosProcessGuardUnavailable,
+} from "./nativeRuntimeProcessTree.js";
 import {
   prepareRuntimeGatewayProcessSandbox,
   recordRuntimeGatewayConfinementSpawned,
@@ -138,6 +143,12 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly macosSandboxFallback?: RuntimeProcessBackend | undefined;
 }
 
+class MacosSupervisorProfileTooLarge extends Error {
+  public constructor() {
+    super("macos-supervisor-seatbelt-profile-too-large");
+  }
+}
+
 interface ValidatedBackendOptions {
   readonly useWindowsRelayConfinement: boolean;
   readonly helperPath: string;
@@ -189,7 +200,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     try {
       return this.spawnConfined(request, sandbox);
     } catch (error) {
-      recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
+      if (!(error instanceof MacosSupervisorProfileTooLarge))
+        recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
       throw error;
     }
   }
@@ -258,24 +270,43 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     admission: RuntimeSpawnAdmission,
   ): Promise<RuntimeProcessTree> => {
     admission.beforeSpawn();
-    const owned = nativeTree(this.spawnOwnedTree(request, sandbox));
-    const reason = await owned.macosFallbackReason(admission.signal);
+    const guarded = await this.attemptMacosGuardedLaunch(request, sandbox, admission.signal);
+    if ("tree" in guarded) return guarded.tree;
     const fallback = this.options.macosSandboxFallback;
-    if (reason === undefined || fallback === undefined || !isMacosSeatbeltLaunch(sandbox))
-      return owned;
+    if (fallback === undefined || !isMacosSeatbeltLaunch(sandbox))
+      throw new Error("runtime-gateway-confinement-unavailable");
     admission.signal.throwIfAborted();
     admission.beforeSpawn();
     this.options.activityLog.write(
       activityLogEvent(
         RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
         { correlationId: request.runId },
-        { reason },
+        { reason: guarded.reason },
       ),
     );
     const tree = fallback.spawnOwnedTree(request, sandbox);
     this.sandboxOnlyTrees.add(tree);
     return tree;
   };
+
+  private async attemptMacosGuardedLaunch(
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    signal: AbortSignal,
+  ): Promise<
+    | { readonly tree: RuntimeProcessTree }
+    | { readonly reason: MacosProcessGuardUnavailable | "launch-profile-too-large" }
+  > {
+    try {
+      const tree = nativeTree(this.spawnOwnedTree(request, sandbox));
+      const reason = await tree.macosFallbackReason(signal);
+      return reason === undefined ? { tree } : { reason };
+    } catch (error) {
+      if (error instanceof MacosSupervisorProfileTooLarge)
+        return { reason: "launch-profile-too-large" };
+      throw error;
+    }
+  }
 
   public processGuardUnavailable(tree: RuntimeProcessTree): boolean {
     return this.sandboxOnlyTrees.has(tree);
@@ -306,9 +337,23 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         sandbox,
         prepared,
       );
+    return this.spawnDirectConfinement(request, paths, sandbox, prepared);
+  }
+
+  private spawnDirectConfinement(
+    request: RuntimeSupervisorLaunchRequest,
+    paths: ValidatedLaunchPacketPaths,
+    sandbox: PreparedRuntimeSandboxLaunch | undefined,
+    prepared: PreparedNativeHelper | undefined,
+  ): RuntimeProcessTree {
     const gateway = prepareNativeGatewayLaunch(this.options, request, paths);
-    const effectiveSandbox = gateway?.decision ?? sandbox;
-    const packet = effectiveLaunchPacket(request, paths, effectiveSandbox);
+    if (
+      this.options.macosSandboxFallback !== undefined &&
+      gateway !== undefined &&
+      exceedsNativeSeatbeltProfileCapacity(gateway.decision)
+    )
+      throw new MacosSupervisorProfileTooLarge();
+    const packet = effectiveLaunchPacket(request, paths, gateway?.decision ?? sandbox);
     const child = this.spawnDirectHelper(request.runId, prepared);
     const recordGatewayLaunch = (): void => {
       if (gateway !== undefined)
@@ -501,6 +546,20 @@ const startedHelperProbe: HelperLaunchProbe = () => Promise.resolve("started");
 function helperLaunchProbe(options: NativeRuntimeProcessBackendOptions): HelperLaunchProbe {
   if (options.probeHelperLaunch !== undefined) return options.probeHelperLaunch;
   return options.spawnHelper === undefined ? probeWindowsHelperLaunch : startedHelperProbe;
+}
+
+// Only the server-generated Seatbelt profile can take this path. The original request and
+// all policy bindings have already been validated; the native wire's limits still apply.
+function exceedsNativeSeatbeltProfileCapacity(
+  decision: ReturnType<typeof prepareRuntimeGatewayProcessSandbox>,
+): boolean {
+  const profile = decision.args[1];
+  return (
+    decision.command === "/usr/bin/sandbox-exec" &&
+    decision.args[0] === "-p" &&
+    profile !== undefined &&
+    Buffer.byteLength(profile) > MAX_NATIVE_RUNTIME_ARGUMENT_BYTES
+  );
 }
 
 function isMacosSeatbeltLaunch(sandbox: PreparedRuntimeSandboxLaunch): boolean {

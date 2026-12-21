@@ -1700,10 +1700,13 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
 ### D23 — The macOS Workbench can launch through Seatbelt without the native process guard
 
 A macOS Workbench run may use the existing Seatbelt gateway backend when the native
-supervisor cannot start or reports that the monitor was unavailable before it created the run's
-root process. The fallback launches through `/usr/bin/sandbox-exec` and retains the same run
+supervisor cannot start, reports that the monitor was unavailable before creating the run's root
+process, or cannot carry the validated Seatbelt profile within the native launch wire's size bound.
+The fallback launches through `/usr/bin/sandbox-exec` and retains the same run
 policy, authority and workspace checks. Seatbelt owns the fallback tree's shutdown and reap proof.
 The run records the missing process guard and displays a calm status hint. The packaged runtime's
 signature, seal and qualification receipt still verify before any run is offered. A missing Seatbelt
-backend or an ambiguous supervisor outcome leaves the launch fail-closed.
+backend or an ambiguous supervisor outcome leaves the launch fail-closed. The gateway-only
+profile still requires proof that its entire tree ended. Where Seatbelt cannot provide that proof,
+the run moves to `recovery-required`.
 

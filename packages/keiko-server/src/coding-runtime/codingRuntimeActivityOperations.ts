@@ -246,7 +246,7 @@ export const RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION = defineActivityLogOperat
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["helper-start-failed", "monitor-unavailable"],
+      values: ["helper-start-failed", "launch-profile-too-large", "monitor-unavailable"],
     },
   },
   causal: "correlation",

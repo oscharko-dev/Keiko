@@ -52153,7 +52153,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["helper-start-failed", "monitor-unavailable"],
+        values: ["helper-start-failed", "launch-profile-too-large", "monitor-unavailable"],
       },
     },
     causal: "correlation",
