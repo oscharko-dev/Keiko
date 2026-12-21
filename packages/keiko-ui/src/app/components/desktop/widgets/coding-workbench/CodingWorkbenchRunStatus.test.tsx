@@ -652,7 +652,7 @@ it("presents the macOS sandbox fallback as a calm run-scoped status", async () =
   const notice = screen.getByTestId("coding-runtime-process-guard");
   expect(screen.getAllByRole("status")).toContain(notice);
   expect(notice).toHaveTextContent(
-    "Process protection is unavailable. This run is confined by the macOS sandbox alone, without process-exit proof.",
+    "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
   );
   expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   rerender(

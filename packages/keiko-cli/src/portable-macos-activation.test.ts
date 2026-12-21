@@ -75,6 +75,8 @@ describe("activateMacosPortableRuntime", () => {
       await expect(activation).resolves.toBe("guard-unavailable");
       expect(child.kill).not.toHaveBeenCalled();
       expect(child.unref).toHaveBeenCalledOnce();
+      expect(child.stdout.unref).toHaveBeenCalledOnce();
+      expect(child.stderr.unref).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
       execFile.mockReset();
