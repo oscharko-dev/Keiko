@@ -1704,7 +1704,11 @@ supervisor cannot start, reports that the monitor was unavailable before creatin
 process, or cannot carry the validated Seatbelt profile within the native launch wire's size bound.
 The fallback launches through `/usr/bin/sandbox-exec` and retains the same run
 policy, authority and workspace checks. Seatbelt owns the fallback tree's shutdown and reap proof.
-The run records the missing process guard and displays a calm status hint. The packaged runtime's
+The fallback also applies to gateway runs when the supervisor or the system extension does not
+start. It has **no Endpoint Security process-exit proof**: the Endpoint Security process guard is
+absent, so no native monitor attests that every descendant has exited, and the run's confinement
+rests on the Seatbelt profile alone. The run records the missing process guard and the UI shows a
+calm hint (no red, no blocked colour), worded to be true during and after the run. The packaged runtime's
 signature, seal and qualification receipt still verify before any run is offered. A missing Seatbelt
 backend or an ambiguous supervisor outcome leaves the launch fail-closed. The gateway-only
 profile still requires proof that its entire tree ended. Where Seatbelt cannot provide that proof,

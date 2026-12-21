@@ -281,12 +281,16 @@ export interface CodingWorkbenchRunStatusProps {
 
 function ProcessGuardNotice({
   state,
+  starting,
   t,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  if (state.run.value?.processGuardUnavailable !== true) return null;
+  // The marker belongs to the displayed run. While a new Start is pending that run is not the one
+  // being reported, so its notice waits until the Start settles and that run is shown again.
+  if (starting || state.run.value?.processGuardUnavailable !== true) return null;
   const InfoIcon = Icons.info;
   return (
     <output
@@ -383,7 +387,7 @@ export function CodingWorkbenchRunStatus({
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
         </p>
       ) : null}
-      <ProcessGuardNotice state={state} t={t} />
+      <ProcessGuardNotice state={state} starting={starting} t={t} />
       <StopCauseNote state={state} t={t} />
       <VerificationGapDetailNote state={state} t={t} />
       <ReadinessDetails state={state} t={t} />

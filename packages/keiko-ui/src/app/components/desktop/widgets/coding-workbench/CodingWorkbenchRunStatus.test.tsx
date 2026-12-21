@@ -652,7 +652,7 @@ it("presents the macOS sandbox fallback as a calm run-scoped status", async () =
   const notice = screen.getByTestId("coding-runtime-process-guard");
   expect(screen.getAllByRole("status")).toContain(notice);
   expect(notice).toHaveTextContent(
-    "Process protection unavailable. This run continues in the macOS sandbox.",
+    "Process protection is unavailable. This run is confined by the macOS sandbox alone, without process-exit proof.",
   );
   expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   rerender(
@@ -663,6 +663,28 @@ it("presents the macOS sandbox fallback as a calm run-scoped status", async () =
     />,
   );
   expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
+});
+
+it("hides the previous run's process-guard notice while a new Start is pending", () => {
+  const previous = runState(snapshot("failed", { processGuardUnavailable: true }), []);
+  const { rerender } = render(
+    <CodingWorkbenchRunStatus state={previous} researchGrant={null} phase={null} />,
+  );
+  expect(screen.getByTestId("coding-runtime-process-guard")).toBeInTheDocument();
+  rerender(
+    <CodingWorkbenchRunStatus state={previous} researchGrant={null} phase={null} starting />,
+  );
+  expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
+  // The Start failed: the previous run stays displayed and its notice returns.
+  rerender(
+    <CodingWorkbenchRunStatus
+      state={previous}
+      researchGrant={null}
+      phase={null}
+      starting={false}
+    />,
+  );
+  expect(screen.getByTestId("coding-runtime-process-guard")).toBeInTheDocument();
 });
 
 // U-31: a run Keiko's shutdown cancelled says why it stopped; the person's own Stop says nothing more.

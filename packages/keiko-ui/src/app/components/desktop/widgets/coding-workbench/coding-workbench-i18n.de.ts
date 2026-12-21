@@ -1559,7 +1559,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.runStatus.processGuardUnavailable":
-    "Prozessschutz nicht verfügbar. Für diesen Lauf gilt die macOS-Sandbox.",
+    "Prozessschutz ist nicht verfügbar. Dieser Lauf ist allein durch die macOS-Sandbox eingegrenzt, ohne Nachweis über das Prozessende.",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "Das Modell hat geantwortet, ohne Werkzeuge zu nutzen. Es wurden keine Dateien geändert und keine Befehle ausgeführt.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

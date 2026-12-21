@@ -521,8 +521,9 @@ shipped: its first customer double-click found three dead ends, each of which is
    the lane downgrade above — whether the install carries a release signature. On a signed
    install, only the root-owned immutable manager can request activation. If that optional guard
    cannot start or become active within the launcher's eight-second availability window, portable
-   launch proceeds and the Workbench verifies Seatbelt
-   isolation at run start (ADR-0043 D23). A signature-probe failure or an invalid manager file
+   launch proceeds without terminating the manager, which keeps owning the bounded permission flow,
+   and the Workbench verifies Seatbelt isolation at run start (ADR-0043 D23). That Seatbelt
+   fallback has no Endpoint Security process-exit proof. A signature-probe failure or an invalid manager file
    still refuses launch. Unsigned: activation is **waived** (`waived-unsigned`), because an Endpoint
    Security extension can never load without an Apple-entitled signature, and requiring it turned
    an impossible precondition into a permanent, silent launch failure. The waiver is announced on

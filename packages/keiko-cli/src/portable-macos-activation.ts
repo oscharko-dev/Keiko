@@ -93,29 +93,33 @@ function immutableRootOwnedActivationPath(appRoot: string, manager: string): boo
 }
 
 function runActivationManager(path: string, cwd: string): Promise<ActivationManagerResult> {
-  const deadline = AbortSignal.timeout(ACTIVATION_WAIT_MS);
   return new Promise((resolve) => {
-    const unavailable = (): void => {
-      resolve({ ok: false, stdout: "", stderr: "" });
-    };
-    deadline.addEventListener("abort", unavailable, { once: true });
-    execFile(
+    // The wait only ends the launcher's availability check. The manager owns the remaining
+    // bounded permission flow (approval, then Full Disk Access settings), so the timeout must
+    // never signal it: it is released from the launcher's event loop and left to finish on its
+    // own bounded deadline.
+    const child = execFile(
       path,
       ["--activate"],
       {
         cwd,
         encoding: "utf8",
         env: {},
-        killSignal: "SIGKILL",
         maxBuffer: MAX_ACTIVATION_OUTPUT_BYTES,
         shell: false,
-        signal: deadline,
       },
       (error, stdout, stderr) => {
-        deadline.removeEventListener("abort", unavailable);
+        clearTimeout(timer);
         resolve({ ok: error === null, stdout, stderr });
       },
     );
+    const timer = setTimeout(() => {
+      child.unref();
+      (child.stdout as import("node:net").Socket | null)?.unref();
+      (child.stderr as import("node:net").Socket | null)?.unref();
+      resolve({ ok: false, stdout: "", stderr: "" });
+    }, ACTIVATION_WAIT_MS);
+    timer.unref();
   });
 }
 

@@ -46,29 +46,38 @@ afterEach(() => {
 });
 
 describe("activateMacosPortableRuntime", () => {
-  it("limits the optional activation wait and cancels only the manager it launched", async () => {
+  it("ends the availability wait without terminating the manager that owns the permission flow", async () => {
+    vi.useFakeTimers();
     const fixture = activationFixture();
-    const controller = new AbortController();
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const child = {
+      kill: vi.fn(),
+      unref: vi.fn(),
+      stdout: { unref: vi.fn() },
+      stderr: { unref: vi.fn() },
+    };
+    execFile.mockReturnValue(child);
     try {
       const activation = activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
         carriesReleaseSignature: () => true,
         verifyImmutableOwnership: () => true,
       });
-
-      await Promise.resolve();
-      expect(timeout).toHaveBeenCalledExactlyOnceWith(8_000);
+      await vi.advanceTimersByTimeAsync(0);
       expect(execFile).toHaveBeenCalledExactlyOnceWith(
         fixture.manager,
         ["--activate"],
-        expect.objectContaining({ killSignal: "SIGKILL", signal: controller.signal, shell: false }),
+        expect.objectContaining({ shell: false }),
         expect.any(Function),
       );
-      controller.abort();
+      const options = execFile.mock.calls[0]?.[2] as Record<string, unknown>;
+      expect(options).not.toHaveProperty("signal");
+      expect(options).not.toHaveProperty("killSignal");
+      await vi.advanceTimersByTimeAsync(8_000);
       await expect(activation).resolves.toBe("guard-unavailable");
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(child.unref).toHaveBeenCalledOnce();
     } finally {
-      timeout.mockRestore();
-      execFile.mockClear();
+      vi.useRealTimers();
+      execFile.mockReset();
     }
   });
 
