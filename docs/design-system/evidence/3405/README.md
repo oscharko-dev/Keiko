@@ -1519,3 +1519,9 @@ The optional message catalogs changed two guide texts: Reload sits beside Save o
 usable Knowledge Pod reads Indexed. The nine Chromium cases passed in 2.2 minutes in the Linux gates
 image with Node 26.13.1. The three records were renewed from a clean clone of `22cd01c85`. The
 committed captures were kept; the change does not touch the update window.
+
+## The MemoriaViva guide says memory can only be turned off — 2026-12-21 (#4710)
+
+The optional message catalogs changed the title and text of one guide step. The nine Chromium cases
+passed in the Linux gates image with Node 26.13.1. The three records were renewed from a clean clone
+of `afcce4d35`. The committed captures were kept; the change does not touch the update window.
