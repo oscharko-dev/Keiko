@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 
-import { useLocale, type Locale, type MessageValues } from "@/lib/i18n";
+import { formatI18nMessage, useLocale, type Locale, type MessageValues } from "@/lib/i18n";
 
 const EN_FILES_WIDGET_MESSAGES = {
   "git.change.modified": "Git modified: {path}",
@@ -29,7 +29,6 @@ const EN_FILES_WIDGET_MESSAGES = {
 } as const;
 
 export type FilesWidgetMessageKey = keyof typeof EN_FILES_WIDGET_MESSAGES;
-type FilesWidgetMessageCatalog = Readonly<Record<FilesWidgetMessageKey, string>>;
 
 const DE_FILES_WIDGET_MESSAGES = {
   "git.change.modified": "Von Git geändert: {path}",
@@ -55,28 +54,21 @@ const DE_FILES_WIDGET_MESSAGES = {
   "tree.projectRoot": "Projekt: {name}",
   "git.decorationsIncomplete":
     "Git-Dekorationen unvollständig: Nur die ersten {count} Änderungen werden angezeigt.",
-} satisfies FilesWidgetMessageCatalog;
+} satisfies Record<FilesWidgetMessageKey, string>;
 
-const FILES_WIDGET_MESSAGES: Record<Locale, FilesWidgetMessageCatalog> = {
+const FILES_WIDGET_MESSAGES = {
   en: EN_FILES_WIDGET_MESSAGES,
   de: DE_FILES_WIDGET_MESSAGES,
-};
+} satisfies Record<Locale, Record<FilesWidgetMessageKey, string>>;
 
 export type FilesWidgetTranslate = (key: FilesWidgetMessageKey, values?: MessageValues) => string;
-
-function formatFilesWidgetMessage(template: string, values: MessageValues = {}): string {
-  return template.replace(/\{(\w+)\}/gu, (match, name: string) => {
-    const value = values[name];
-    return value === undefined ? match : String(value);
-  });
-}
 
 export function translateFilesWidget(
   locale: Locale,
   key: FilesWidgetMessageKey,
   values?: MessageValues,
 ): string {
-  return formatFilesWidgetMessage(FILES_WIDGET_MESSAGES[locale][key], values);
+  return formatI18nMessage(FILES_WIDGET_MESSAGES[locale][key], values);
 }
 
 export function useFilesWidgetTranslate(): FilesWidgetTranslate {

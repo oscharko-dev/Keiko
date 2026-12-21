@@ -2737,14 +2737,16 @@ export function GitClientWindow({
                 stagingBusy={staging.flow.busy}
                 stagingOutcome={visibleStagingOutcome}
                 stagingError={staging.flow.error}
-                history={activeHistory}
+                history={{
+                  response: activeHistory,
+                  retry: () => setHistoryRevision((value) => value + 1),
+                }}
                 historyLoading={historyLoading}
                 historyError={historyError}
                 historyLoadingMore={historyLoadingMore}
                 historyLoadMoreError={historyLoadMoreError}
                 historyLimitReached={historyLimitReached}
                 onLoadMoreHistory={loadMoreHistory}
-                onRetryHistory={() => setHistoryRevision((value) => value + 1)}
                 selectedCommitSha={selectedCommitSha}
                 onSelectCommit={(entry) => setSelectedCommitSha(entry.sha)}
                 commitComposer={useCommitWorkspace ? null : commitComposer}

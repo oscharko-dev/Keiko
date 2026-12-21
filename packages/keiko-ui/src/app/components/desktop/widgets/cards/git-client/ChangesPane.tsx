@@ -109,12 +109,11 @@ interface ChangesPaneProps {
   readonly stagingBusy: boolean;
   readonly stagingOutcome: GitMutationOutcome | null;
   readonly stagingError: string | null;
-  readonly history: GitHistoryResponse | null;
+  readonly history: { readonly response: GitHistoryResponse | null; readonly retry: () => void };
   readonly historyLoading: boolean;
   readonly historyError: string | null;
   readonly historyLoadingMore: boolean;
   readonly historyLoadMoreError: "timeout" | "failed" | null;
-  readonly onRetryHistory: () => void;
   // #3650: the server bounds how far history can page; once a Load-more request comes back
   // clamped to that ceiling, further clicks would only replay the same final page forever.
   readonly historyLimitReached: boolean;
@@ -152,7 +151,6 @@ export function ChangesPane({
   historyError,
   historyLoadingMore,
   historyLoadMoreError,
-  onRetryHistory,
   historyLimitReached,
   onLoadMoreHistory,
   selectedCommitSha,
@@ -260,14 +258,14 @@ export function ChangesPane({
         }}
       >
         <HistoryPane
-          history={history}
+          history={history.response}
           loading={historyLoading}
           error={historyError}
           loadingMore={historyLoadingMore}
           loadMoreError={historyLoadMoreError}
           limitReached={historyLimitReached}
           onLoadMore={onLoadMoreHistory}
-          onRetry={onRetryHistory}
+          onRetry={history.retry}
           selectedSha={selectedCommitSha}
           onSelect={onSelectCommit}
         />
