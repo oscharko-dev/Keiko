@@ -30,7 +30,8 @@ import dialogStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./model-retrieval-navigation";
 import { SearchModelChangeImpact, searchModelChangeAction } from "./SearchModelChangeImpact";
-import { useSettingsTranslate, type SettingsMessageKey } from "./settings-i18n";
+import { useTranslate } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n-messages.en";
 
 interface RoleSettingsReader {
   readonly settings: GatewayRetrievalSettings | null;
@@ -68,8 +69,8 @@ export function useRoleSettings(generation: number): RoleSettingsReader {
 
 function roleError(
   error: unknown,
-  fallback: SettingsMessageKey = "settings.models.roleSaveFailed",
-): SettingsMessageKey {
+  fallback: MessageKey = "settings.models.roleSaveFailed",
+): MessageKey {
   if (error instanceof ApiError) {
     if (
       error.code === "EMBEDDING_CONNECTION_UNAVAILABLE" ||
@@ -90,7 +91,7 @@ interface RoleDialogProps {
   readonly children: ReactNode;
   readonly action: string;
   readonly pending: boolean;
-  readonly error: SettingsMessageKey | null;
+  readonly error: MessageKey | null;
   readonly openerRef: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -130,7 +131,7 @@ function RoleDialog({
   onCancel,
   onConfirm,
 }: RoleDialogProps): ReactNode {
-  const t = useSettingsTranslate();
+  const t = useTranslate();
   const titleId = useId();
   const bodyId = useId();
   const ref = useRoleDialogFocus(pending, onCancel, openerRef);
@@ -182,7 +183,7 @@ interface SearchModelChoice {
 interface SearchModelSelection {
   readonly choice: SearchModelChoice | null;
   readonly pending: boolean;
-  readonly error: SettingsMessageKey | null;
+  readonly error: MessageKey | null;
   readonly preview: (modelId: string | null) => Promise<void>;
   readonly cancel: () => void;
   readonly confirm: () => Promise<void>;
@@ -191,7 +192,7 @@ interface SearchModelSelection {
 function useSearchModelSelection(onSaved: SelectionProps["onSaved"]): SearchModelSelection {
   const [choice, setChoice] = useState<SearchModelChoice | null>(null);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<SettingsMessageKey | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   async function preview(modelId: string | null): Promise<void> {
     setError(null);
     setPending(true);
@@ -269,7 +270,7 @@ function ModelRoleSelect({
 }
 
 export function SearchModelControl({ settings, onSaved }: SelectionProps): ReactNode {
-  const t = useSettingsTranslate();
+  const t = useTranslate();
   const openerRef = useRef<HTMLSelectElement>(null);
   const { choice, pending, error, preview, cancel, confirm } = useSearchModelSelection(onSaved);
   const fallback = t("settings.models.roleAutomatic", {
@@ -308,7 +309,7 @@ interface RerankerSelection {
   readonly options: readonly string[] | null;
   readonly chosen: string;
   readonly pending: boolean;
-  readonly error: SettingsMessageKey | null;
+  readonly error: MessageKey | null;
   readonly choose: (value: string) => void;
   readonly open: () => void;
   readonly cancel: () => void;
@@ -319,7 +320,7 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
   const [options, setOptions] = useState<readonly string[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<SettingsMessageKey | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   function open(): void {
     setPending(true);
     setError(null);
@@ -360,7 +361,7 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
 
 export function RerankerControl(props: SelectionProps): ReactNode {
   const { settings } = props;
-  const t = useSettingsTranslate();
+  const t = useTranslate();
   const openerRef = useRef<HTMLButtonElement>(null);
   const { options, chosen, pending, error, choose, open, cancel, confirm } =
     useRerankerSelection(props);

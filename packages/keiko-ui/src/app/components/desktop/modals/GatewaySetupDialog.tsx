@@ -51,7 +51,6 @@ import {
   SearchModelChangeImpact,
   searchModelChangeAction,
 } from "../widgets/panels/SearchModelChangeImpact";
-import { useSettingsTranslate } from "../widgets/panels/settings-i18n";
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { GatewayConfigUploadFields } from "./gatewayConfigParsing";
 import { isFigmaSetupOffered } from "../windows/interfaceOffer";
@@ -2790,7 +2789,7 @@ function GatewaySetupEmbeddingConfirmation({
   onCancel,
   onConfirm,
 }: GatewaySetupEmbeddingConfirmationProps): ReactNode {
-  const t = useSettingsTranslate();
+  const t = useTranslate();
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!busy) cancelRef.current?.focus();

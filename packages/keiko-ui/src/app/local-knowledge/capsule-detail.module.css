@@ -123,6 +123,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.sourceSetup :global(.lkd-connect-path-group .lk-btn) {
+  white-space: nowrap;
+}
+
 .selectedSourceNote {
   margin: -2px 0 0;
   color: var(--text-secondary);

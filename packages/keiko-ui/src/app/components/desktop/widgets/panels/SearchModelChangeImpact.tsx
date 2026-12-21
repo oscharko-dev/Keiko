@@ -2,21 +2,17 @@
 
 import type { ReactNode } from "react";
 import type { GatewaySetupEmbeddingChangePreview } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
-import { useLocale } from "@/lib/i18n";
-import { useSettingsTranslate, type SettingsMessageKey } from "./settings-i18n";
+import { useLocale, useTranslate } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n-messages.en";
 
-export function searchModelChangeAction(
-  preview: GatewaySetupEmbeddingChangePreview,
-): SettingsMessageKey {
+export function searchModelChangeAction(preview: GatewaySetupEmbeddingChangePreview): MessageKey {
   if (preview.toModelId === null) return "settings.models.roleConfirmNoSearch";
   return preview.podCount === 0
     ? "settings.models.roleConfirmSearchOnly"
     : "settings.models.roleConfirmSearch";
 }
 
-function searchModelChangeDescription(
-  preview: GatewaySetupEmbeddingChangePreview,
-): SettingsMessageKey {
+function searchModelChangeDescription(preview: GatewaySetupEmbeddingChangePreview): MessageKey {
   if (preview.toModelId === null) return "settings.models.roleChangeNoSearchModel";
   if (preview.podCount === 0) return "settings.models.roleUseSearchModel";
   return preview.fromModelId === preview.toModelId
@@ -29,7 +25,7 @@ export function SearchModelChangeImpact({
 }: {
   readonly preview: GatewaySetupEmbeddingChangePreview;
 }): ReactNode {
-  const t = useSettingsTranslate();
+  const t = useTranslate();
   const numbers = new Intl.NumberFormat(useLocale());
   return (
     <>
