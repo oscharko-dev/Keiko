@@ -2710,9 +2710,10 @@ fieldset.questionOptions {
   }
 
   .cmpComposerConfiguration {
+    /* Leave room for an additional line of translated composer guidance. */
     max-block-size: max(
       var(--control-height),
-      var(--workbench-wrapped-room, var(--control-height))
+      calc(var(--workbench-wrapped-room, var(--control-height)) - var(--space-7))
     );
     overflow-y: auto;
   }
