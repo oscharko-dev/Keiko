@@ -1150,6 +1150,8 @@ function historyRuntimeState(
   return {
     ...state,
     run: { ...state.run, value: null },
+    // Start is still decided against this run, so its reason is read from it too (#4630).
+    hiddenRun: state.run.value,
     stream: { status: "idle", value: null, error: null },
     events: [],
     canRetry: false,
@@ -1820,13 +1822,15 @@ function pendingSelectedSource(
 
 // Why the held selection cannot start although the source still says available. A window left open
 // outlives the 24 h of a tool-calling proof, and nothing re-reads its source (#4630): the proof is
-// then lapsed and waits for the person's explicit check. "Still checking" is said only for a model
-// the server really is checking, or one the catalog does not list yet.
+// then lapsed and waits for the person's explicit check, and a model the check refuted says so. Every
+// other model stays "still checking": the server renews its proof, or the catalog and the source
+// disagree about it until the next read.
 function heldSelectionReason(selected: ModelCapability | undefined): string {
   if (selected === undefined) return "model-verification-pending";
   if (selected.conversationReady !== true) return "conversation-not-ready";
-  const provenBefore = selected.toolCallingVerification?.status === "verified";
-  return provenBefore && isCodingWorkbenchToolCheckCandidate(selected)
+  const status = selected.toolCallingVerification?.status;
+  if (status === "unsupported") return "no-tool-calling";
+  return status === "verified" && isCodingWorkbenchToolCheckCandidate(selected)
     ? "tool-calling-unverified"
     : "model-verification-pending";
 }

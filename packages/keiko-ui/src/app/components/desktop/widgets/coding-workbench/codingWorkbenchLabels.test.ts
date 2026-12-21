@@ -1644,6 +1644,40 @@ describe("startBlockedReason readiness chain", () => {
     },
   );
 
+  // A read that ended in a failure checks nothing any more, whichever failure status it carries.
+  it.each([
+    ["source", "modelSourceRefreshFailed", "source-read-failed"],
+    ["workspace", "workspaceRefreshFailed", "workspace-read-failed"],
+    ["runtime", "runtimeRefreshFailed", "runtime-read-failed"],
+    ["run", "runRefreshFailed", "run-read-failed"],
+  ] as const)(
+    "says that the %s read failed instead of still checking",
+    (resource, key, blocker) => {
+      for (const status of ["error", "unavailable"] as const) {
+        const state = readyState({ [resource]: { status, value: null, error: null } });
+        expect(startBlockedReason(state, t, false)).toBe(`codingWorkbench.alert.${key}`);
+        expect(codingWorkbenchStartBlocker(state)).toBe(blocker);
+      }
+    },
+  );
+
+  // The window hides a run that belongs to no task on screen. Start is decided against that run,
+  // so the reason is read from it too and not from the empty place it leaves.
+  it.each([
+    ["idle", null, "composer.blocked.modelSelection"],
+    ["succeeded", null, "composer.blocked.modelSelection"],
+    ["running", "model-1", "composer.blocked.runActive"],
+    ["recovery-required", "model-1", "composer.blocked.runRecovery"],
+  ] as const)("reads the reason from a hidden run that is %s", (runState, selectedModelId, key) => {
+    const hiddenRun = { ...readyRun.value, state: runState } as CodingWorkbenchRuntimeSnapshot;
+    const state = readyState({
+      selectedModelId,
+      run: { status: "ready", value: null, error: null },
+      hiddenRun,
+    });
+    expect(startBlockedReason(state, t, false)).toBe(`codingWorkbench.${key}`);
+  });
+
   it("names the missing folder once the workspaces were read and none is bound", () => {
     const workspace = { status: "empty", value: null, error: null } as const;
     expect(startBlockedReason(readyState({ workspace }), t, false)).toBe(

@@ -459,25 +459,36 @@ export function useCodingWorkbenchPairingEffect(dispatch: RuntimeDispatch): void
   const unpairedReads = useCodingAppSessionUnpairedObservations();
   useEffect(() => {
     let cancelled = false;
-    void fetchWorkspaceManifestAccess().then(
-      (access) => {
-        if (access.session === "paired") settleCodingAppSessionUnpairedReport();
-        if (!cancelled) dispatch({ kind: "pairing-set", pairing: access.session });
-      },
-      (error: unknown) => {
-        // Fail closed, but never silently: a BFF or validation outage must stay distinguishable
-        // from an initial boot in the local console (#2843 review). Same bounded idiom as
-        // verified-task-workspace-binding: the caller-visible state stays the sanitized
-        // `unknown`, while the underlying failure remains diagnosable.
-        reportClientDiagnostic(
-          `[keiko] coding workbench pairing discovery failed: ${clientErrorSummary(error)}`,
-          { correlationId: correlationIdOf(error) },
-        );
-        if (!cancelled) dispatch({ kind: "pairing-set", pairing: "unknown" });
-      },
-    );
+    let timer: number | undefined;
+    const fail = (error: unknown, attempt: number): void => {
+      // Fail closed, but never silently: a BFF or validation outage must stay distinguishable
+      // from an initial boot in the local console (#2843 review). Same bounded idiom as
+      // verified-task-workspace-binding: the caller-visible state stays the sanitized
+      // `unknown`, while the underlying failure remains diagnosable.
+      reportClientDiagnostic(
+        `[keiko] coding workbench pairing discovery failed: ${clientErrorSummary(error)}`,
+        { correlationId: correlationIdOf(error) },
+      );
+      if (cancelled) return;
+      dispatch({ kind: "pairing-set", pairing: "unknown" });
+      // #4630: one failed read, as after the machine slept, held Start off for good. It is read
+      // again on the readiness schedule; each failure keeps its own line above.
+      const delay = RUNTIME_READINESS_RETRY_DELAYS_MS[attempt];
+      if (delay !== undefined) timer = window.setTimeout(() => read(attempt + 1), delay);
+    };
+    const read = (attempt: number): void => {
+      void fetchWorkspaceManifestAccess().then(
+        (access) => {
+          if (access.session === "paired") settleCodingAppSessionUnpairedReport();
+          if (!cancelled) dispatch({ kind: "pairing-set", pairing: access.session });
+        },
+        (error: unknown) => fail(error, attempt),
+      );
+    };
+    read(0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [dispatch, redemptions, unpairedReads]);
 }

@@ -221,6 +221,12 @@ export interface CodingWorkbenchRuntimeState {
   readonly runtime: CodingWorkbenchResourceState<CodingWorkbenchRuntimeReadiness>;
   readonly workspace: CodingWorkbenchResourceState<CodingWorkbenchWorkspaceProjection>;
   readonly run: CodingWorkbenchResourceState<CodingWorkbenchRuntimeSnapshot>;
+  /**
+   * The run this window holds but does not show, because it belongs to no task on screen. Start is
+   * still decided against it, so its reason must be too: without it a hidden run reads as one that
+   * was never fetched (#4630).
+   */
+  readonly hiddenRun?: CodingWorkbenchRuntimeSnapshot | null;
   readonly stream: CodingWorkbenchResourceState<CodingWorkbenchStreamProjection>;
   /**
    * The run stream is still waiting for a free browser connection another Keiko tab holds. Set by
@@ -419,7 +425,21 @@ function acceptStatusRead(
   if (state.mutation.kind !== "retry") return acceptSnapshot(state, snapshot);
 
   // Retry is run-addressed and can use another admission lane. Its status poll only updates the
-  // wait on the local predecessor. The mutation response acknowledges the durable successor.
+  // wait on the local predecessor. The mutation response acknowledges the durable successor. The
+  // read is over either way, so it must not leave the run "loading" behind a Retry that then fails.
+  return settledRunRead(withRetryMemoryWait(state, snapshot));
+}
+
+function settledRunRead(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
+  return state.run.status === "loading" && state.run.value !== null
+    ? { ...state, run: ready(state.run.value) }
+    : state;
+}
+
+function withRetryMemoryWait(
+  state: CodingWorkbenchRuntimeState,
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): CodingWorkbenchRuntimeState {
   const predecessor = state.run.value;
   if (predecessor?.state !== "recovery-required") return state;
   const memoryWait = snapshot.startupMemoryWait;
@@ -492,10 +512,8 @@ function markStreamReconnecting(state: CodingWorkbenchRuntimeState): CodingWorkb
  * disabled forever after a restart and the operator has no way to launch a replacement run short
  * of wiping local state.
  */
-function isAcknowledgedRecoveryRequired(state: CodingWorkbenchRuntimeState): boolean {
-  return (
-    state.run.value?.state === "recovery-required" && state.run.value.recoveryAcknowledged === true
-  );
+function isAcknowledgedRecoveryRequired(run: CodingWorkbenchRuntimeSnapshot | null): boolean {
+  return run?.state === "recovery-required" && run.recoveryAcknowledged === true;
 }
 
 function withoutMutationError(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
@@ -584,7 +602,13 @@ function unavailableSourceBlocker(reason: string | undefined): CodingWorkbenchSt
   return reason === "tool-calling-unverified" ? "source-unverified" : "source-unavailable";
 }
 
+// A read that settled as a failure checks nothing any more, whichever failure status it carries.
+function readFailed(resource: CodingWorkbenchResourceState<unknown>): boolean {
+  return resource.status === "error" || resource.status === "unavailable";
+}
+
 function sourceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (readFailed(state.source)) return "source-read-failed";
   const source = state.source.value;
   if (
     state.source.status !== "ready" ||
@@ -603,6 +627,7 @@ function sourceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStart
 
 function workspaceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
   if (state.workspace.status === "empty") return "workspace-unbound";
+  if (readFailed(state.workspace)) return "workspace-read-failed";
   const workspace = state.workspace.value;
   if (state.workspace.status !== "ready" || workspace === null || workspace.switching)
     return "workspace-checking";
@@ -611,6 +636,7 @@ function workspaceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchSt
 }
 
 function runtimeBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (readFailed(state.runtime)) return "runtime-read-failed";
   const runtime = state.runtime.value;
   if (
     state.runtime.status !== "ready" ||
@@ -622,9 +648,10 @@ function runtimeBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStar
 }
 
 function runBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
-  const run = state.run.value;
+  if (readFailed(state.run)) return "run-read-failed";
+  const run = state.run.value ?? state.hiddenRun ?? null;
   if (state.run.status !== "ready" || run === null) return "run-checking";
-  if (STARTABLE_RUN_STATES.has(run.state) || isAcknowledgedRecoveryRequired(state)) return null;
+  if (STARTABLE_RUN_STATES.has(run.state) || isAcknowledgedRecoveryRequired(run)) return null;
   if (run.state === "recovery-required") return "run-recovery";
   return run.state === "awaiting-approval" ? "run-decision" : "run-active";
 }
@@ -661,7 +688,7 @@ function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRu
     canStart: codingWorkbenchStartBlocker(state) === null,
     canRetry:
       sharedBlocker(state) === null &&
-      isAcknowledgedRecoveryRequired(state) &&
+      isAcknowledgedRecoveryRequired(state.run.value) &&
       // A run whose start selection cannot be read has nothing to inherit (#4698 review).
       state.run.value?.retryUnavailable === undefined,
   };

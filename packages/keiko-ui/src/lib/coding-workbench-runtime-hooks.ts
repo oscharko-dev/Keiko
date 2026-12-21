@@ -590,17 +590,19 @@ function untilPreempted(work: Promise<void>, signal: AbortSignal): Promise<void>
   return Promise.race([work, preempted]);
 }
 
+/** Whether the answer itself was installed; otherwise the run was read again instead. */
 async function applyMutationResult(
   { stateRef, refreshRun, dispatch }: RuntimeMutationQueueInput,
   command: CodingWorkbenchMutationCommand,
   snapshot: CodingWorkbenchRuntimeSnapshot,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   if (mutationResultMatchesCurrentTruth(command, stateRef.current.run.value, snapshot)) {
     dispatch({ kind: "run-set", snapshot });
-    return;
+    return true;
   }
   await untilPreempted(refreshRun(), signal);
+  return false;
 }
 
 async function failMutation(
@@ -687,7 +689,7 @@ async function runMutation(
     context.dispatch({ kind: "mutation-start", mutation: kind, requestId: command.requestId });
     const snapshot = await command.run(signal);
     if (wasPreempted(signal)) return;
-    await applyMutationResult(context, command, snapshot, signal);
+    const installed = await applyMutationResult(context, command, snapshot, signal);
     if (wasPreempted(signal)) return;
     refuseStartWithoutTask(kind, snapshot);
     // The run the response acknowledged, whichever run the re-read above went on to show.
@@ -695,6 +697,9 @@ async function runMutation(
       kind: "mutation-complete",
       ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
     });
+    // A read during a Retry carries only its wait, never the successor, so the run the Retry
+    // started is read once the Retry is over (#4630). Until then the old run offers no Start.
+    if (kind === "retry" && !installed) await untilPreempted(context.refreshRun(), signal);
   } catch (error) {
     reportMutationFailure(error, signal);
     await failMutation(context, error, signal, entry.requestId);

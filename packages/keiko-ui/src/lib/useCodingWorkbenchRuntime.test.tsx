@@ -916,8 +916,6 @@ describe("useCodingWorkbenchRuntime", () => {
     });
   });
 
-  // ADR-0137 D10: a message sent while a turn runs reaches the server as a delivery bound to the
-  // running run's revision, and the answer installs the revision-bumped snapshot.
   // #4630: the status read after an ended Start was still asked for that Start's admission. Its
   // answer was dropped, the run stayed "loading", and Start stayed off until the page was left.
   describe("the run read after a Start that ended without a run (#4630)", () => {
@@ -993,6 +991,8 @@ describe("useCodingWorkbenchRuntime", () => {
     });
   });
 
+  // ADR-0137 D10: a message sent while a turn runs reaches the server as a delivery bound to the
+  // running run's revision, and the answer installs the revision-bumped snapshot.
   describe("prompt inputs (ADR-0137 D10)", () => {
     it("sends a steering message with its references to a running turn and installs the answer", async () => {
       installBootstrap(snapshot({ state: "running", pendingPermission: undefined }));

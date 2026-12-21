@@ -1796,6 +1796,7 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started", attempt: 1 },
     { interaction: "start-blocked", startBlocker: "source-unverified" },
     { interaction: "start-blocked", startBlocker: "unclassified" },
+    { interaction: "start-blocked", startBlocker: "run-read-failed" },
     { interaction: "run-read-superseded" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "recovered", attempt: 2 },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "exhausted", attempt: 3 },

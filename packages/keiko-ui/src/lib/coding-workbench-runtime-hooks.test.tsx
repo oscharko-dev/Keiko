@@ -803,6 +803,29 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
   });
 
+  // #4630: a read during the Retry carries only its wait, so the successor has to be read after it.
+  it("reads the run again after a Retry whose answer the window could not install", async () => {
+    const acknowledged = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+    const { mutations, dispatch, refreshRun, stateRef } = renderMutations(
+      readyRunState(acknowledged, { canRetry: true }),
+    );
+    vi.mocked(retryCodingWorkbenchRuntime).mockImplementationOnce(() => {
+      const moved = { ...acknowledged, revision: acknowledged.revision + 1 };
+      stateRef.current = readyRunState(moved, { canRetry: true });
+      return Promise.resolve(snapshot({ runId: "run-2", state: "running" }));
+    });
+    await act(() =>
+      mutations.retry("try again", { runId: "run-1", expectedWorkspaceRoot: EXPECTED_ROOT }),
+    );
+    expect(refreshRun).toHaveBeenCalledTimes(2);
+    const completed = dispatch.mock.calls.findIndex(([action]) => {
+      return action.kind === "mutation-complete";
+    });
+    expect(refreshRun.mock.invocationCallOrder[1]).toBeGreaterThan(
+      dispatch.mock.invocationCallOrder[completed]!,
+    );
+  });
+
   it("completes a retry whose failed run has its task", async () => {
     vi.mocked(retryCodingWorkbenchRuntime).mockResolvedValue(
       snapshot({ runId: "run-2", state: "failed", conversationId: "task-1" }),
