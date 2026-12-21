@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chatAuthorityFixture } from "./editor/chatAuthority.test-support.js";
 import {
   EDITOR_AGENT_AUTHORITY_MAX_RECORDS,
+  EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS,
   EditorAgentAuthorityRegistry,
   editorAgentWorkspaceRootDigest,
 } from "./editor/agentAuthorityRegistry.js";
@@ -257,6 +258,26 @@ describe("a revoked Coding run holds no live capacity (#4931)", () => {
     expect(registry.register(codingEnvelope("run-900"), CEILING, NOW)).toEqual({
       ok: false,
       reason: "revoked",
+    });
+  });
+
+  it("never forgets a revocation: the revoked bound refuses new runs instead", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const oldest = registry.register(codingEnvelope("run-0"), CEILING, NOW);
+    if (!oldest.ok) throw new Error("expected registration");
+    registry.revoke(oldest.authorityRef);
+    for (let run = 1; run < EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS; run++) {
+      const registered = registry.register(codingEnvelope(`run-${String(run)}`), CEILING, NOW);
+      if (!registered.ok) throw new Error("expected registration");
+      registry.revoke(registered.authorityRef);
+    }
+    expect(registry.register(codingEnvelope("run-0"), CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "revoked",
+    });
+    expect(registry.register(codingEnvelope("run-99999"), CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "invalid",
     });
   });
 });

@@ -254,8 +254,11 @@ export async function runSerializedChatTurn<T>(
     } finally {
       // Operations on one Chat are serialized and this one has settled, so no turn of this Chat can
       // still act: its authority leaves the registry now, not 480 minutes later (#4931).
-      deps.agentAuthorityRegistry?.releaseChatAuthorities(chatId, correlationId);
-      release();
+      try {
+        deps.agentAuthorityRegistry?.releaseChatAuthorities(chatId, correlationId);
+      } finally {
+        release();
+      }
     }
   };
   try {

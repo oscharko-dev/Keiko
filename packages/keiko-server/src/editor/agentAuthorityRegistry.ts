@@ -29,11 +29,12 @@ import { recordChatAuthorityResult } from "./chatAuthorityActivity.js";
 /** Live (unrevoked, unexpired) authorities: the bound on turns and runs that can act at once. */
 export const EDITOR_AGENT_AUTHORITY_MAX_RECORDS = 64;
 /**
- * Revoked Coding authorities kept so a late call is told "revoked" and the same envelope cannot be
- * registered again. They hold no capacity; past this bound the oldest is forgotten, and a late call
- * for it then fails closed as "invalid" (#4931).
+ * Revoked authorities are kept until they expire, so a late call is told "revoked" and the same
+ * envelope can never register again. They hold no live capacity. This separate bound only guards
+ * memory against a runaway loop; reaching it refuses new registrations (fail closed) instead of
+ * forgetting a revocation (#4931).
  */
-export const EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS = 256;
+export const EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS = 4096;
 export type EditorAgentAuthorityFailureReason =
   "invalid" | "expired" | "budget-exceeded" | "revoked";
 
@@ -217,7 +218,7 @@ export class EditorAgentAuthorityRegistry {
       return existing.revoked ? { ok: false, reason: "revoked" } : { ok: true, authorityRef };
     }
     this.evictInactive(nowIso);
-    if (this.liveCount() >= EDITOR_AGENT_AUTHORITY_MAX_RECORDS) return AT_CAPACITY;
+    if (!this.admits(1)) return AT_CAPACITY;
     this.records.set(key, record);
     return { ok: true, authorityRef };
   }
@@ -309,8 +310,7 @@ export class EditorAgentAuthorityRegistry {
       if (existing.some((record) => record.revoked)) return { ok: false, reason: "revoked" };
     } else {
       this.evictInactive(nowIso);
-      if (this.liveCount() + records.length > EDITOR_AGENT_AUTHORITY_MAX_RECORDS)
-        return AT_CAPACITY;
+      if (!this.admits(records.length)) return AT_CAPACITY;
       for (const record of records) {
         const reference = { runId: record.envelope.runId, envelopeDigest: record.digest };
         this.records.set(recordKey(reference), { ...record, usage: first.usage });
@@ -810,18 +810,18 @@ export class EditorAgentAuthorityRegistry {
   }
 
   private evictInactive(nowIso: string): void {
-    let revoked = 0;
     for (const [key, record] of this.records) {
       if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
-      else if (record.revoked) revoked++;
     }
-    // Map order is registration order, so the oldest revoked authority is forgotten first.
-    for (const [key, record] of this.records) {
-      if (revoked <= EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS) break;
-      if (!record.revoked) continue;
-      this.records.delete(key);
-      revoked--;
-    }
+  }
+
+  /** Whether `additional` new authorities fit both the live and the revoked bound. */
+  private admits(additional: number): boolean {
+    const live = this.liveCount();
+    return (
+      live + additional <= EDITOR_AGENT_AUTHORITY_MAX_RECORDS &&
+      this.records.size - live < EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS
+    );
   }
 }
 
