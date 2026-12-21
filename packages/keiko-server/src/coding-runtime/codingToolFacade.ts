@@ -1021,14 +1021,16 @@ const PROTECTED_BRANCH_COMMIT_GUIDANCE =
 // not run on the host and named the shell instead, and the model, seeing only `verification-missing`
 // on every commit, restaged and re-proposed until the deadline. The refusal names the model's step.
 const STAGED_VERIFICATION_REQUIRED =
-  "The staged change has no verification yet. Do not stage again and do not retry this commit unchanged. Verify the staged change first with keiko_verification";
-const UNVERIFIED_COMMIT_WITHOUT_SHELL = `${STAGED_VERIFICATION_REQUIRED}. If verification cannot run, report the reason and leave the change staged. Propose the commit again only after verification passes.`;
-const UNVERIFIED_COMMIT_GUIDANCE = `${STAGED_VERIFICATION_REQUIRED} or, when it says to run the check in your shell, run the repository's own test command in your shell, where it counts for the staged change. ${SHELL_VERIFICATION_STATUS_RULE} Then propose the commit again.`;
+  "No verification covers this commit candidate yet. Do not stage again and do not retry this commit unchanged. Verify the staged change first with keiko_verification";
+const COMMIT_AFTER_VERIFICATION =
+  "If verification cannot run, report the reason and leave the change staged. Once checks have run, report the result including failures and propose the commit again only as the accepted task and the current commit policy permit.";
+const UNVERIFIED_COMMIT_WITHOUT_SHELL = `${STAGED_VERIFICATION_REQUIRED}. ${COMMIT_AFTER_VERIFICATION}`;
+const UNVERIFIED_COMMIT_GUIDANCE = `${STAGED_VERIFICATION_REQUIRED} or, when it says to run the check in your shell, run the repository's own test command in your shell, where it counts for the staged change. ${SHELL_VERIFICATION_STATUS_RULE} ${COMMIT_AFTER_VERIFICATION}`;
 
 // Lab T17 on OpenCode 2.4.1 (#4546): Git could not sign the commit and the model repeated it until
 // the deadline. Nothing was committed and only the person can repair the signing setup.
 const SIGNING_FAILED_COMMIT_GUIDANCE =
-  "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Tell the person that the change is staged and verified, and that committing it needs their Git signing setup (key, agent or signing program) to work.";
+  "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Report the actual verification result. Explain that committing requires a working Git signing setup (key, agent or signing program).";
 
 function commitBlockGuidance(
   result: VerifiedCommitResult,

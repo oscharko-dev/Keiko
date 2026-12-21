@@ -127,6 +127,13 @@ describe("native OpenCode context interface", () => {
     expect(OPENCODE_NATIVE_CONTEXT_ADDENDUM).not.toContain("reaches no package registry");
   });
 
+  it("leaves acceptance of a staged verification result to the commit policy", () => {
+    const native = createGeneratedOpenCodeV2Plugins("native").keiko_native_context ?? "";
+    expect(native).not.toContain("a commit needs its passing result");
+    expect(native).toContain("report the actual result, including failures");
+    expect(native).toContain("the current commit policy");
+  });
+
   it("derives the facts of each profile from the guidance its plugin materializes (#3897)", () => {
     const facts = (
       text: string,

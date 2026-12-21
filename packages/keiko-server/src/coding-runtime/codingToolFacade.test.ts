@@ -953,7 +953,10 @@ describe("CodingToolFacade", () => {
       verifiedCommit: { status: "failed", reason: "signing-failed" },
       guidance: expect.stringContaining("Do not retry this commit") as string,
     });
-    expect((result as { readonly guidance?: string }).guidance).toContain("nothing was committed");
+    const guidance = (result as { readonly guidance?: string }).guidance;
+    expect(guidance).toContain("nothing was committed");
+    expect(guidance).toContain("actual verification result");
+    expect(guidance).not.toContain("staged and verified");
 
     verifiedCommit.reason = "execution-failed";
     expect(await propose()).not.toHaveProperty("guidance");
@@ -1017,6 +1020,9 @@ describe("CodingToolFacade", () => {
         expect(guidance).not.toMatch(/shell/iu);
         expect(guidance).toContain("If verification cannot run");
       }
+      expect(guidance).not.toContain("only after verification passes");
+      expect(guidance).toContain("current commit policy");
+      expect(guidance).toContain("No verification covers this commit candidate yet");
 
       verifiedCommit.reason = "verification-failed";
       expect(await propose()).not.toHaveProperty("guidance");
