@@ -39,9 +39,9 @@ To be notified, watch the repository on GitHub and choose **Releases** and **Sec
   attestations, so you can trace each package to the GitHub workflow run and commit that built it.
   A release published through the local recovery path has no provenance attestation
   ([release publishing](../release/release-publish-workflow.md#which-publish-path-a-release-uses)).
-- **Portable, standalone and setup downloads.** Each release asset has a GitHub build provenance
-  attestation. The portable updater installs a release only when its manifest carries a valid Keiko
-  Ed25519 release signature, and checks the archive's SHA-256 digest and size before it replaces
+- **Portable, standalone and setup downloads.** The release workflow generates build provenance.
+  The portable updater validates platform signing evidence or Keiko release trust and
+  checks the archive's SHA-256 digest and size before it replaces
   anything ([ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md)).
 
 Copy-paste verification commands for every delivery form are being completed in

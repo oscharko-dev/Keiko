@@ -4,9 +4,8 @@ Keiko runs on the computer it is installed on. It has no Keiko-hosted service, n
 and no analytics ping ([conversation privacy](../conversation-center-privacy.md)). Keiko does not
 send your prompts, files, conversations, memory or logs to its vendor.
 
-Keiko contacts another system only for one of the reasons in the table below. Almost every
-destination is a service that you or your administrator configures. The exceptions are the
-anonymous update check and GitHub's log storage, whose host GitHub returns.
+The table explains when Keiko contacts external systems. Automatic update checks can use a
+configured registry credential. Commands with network access can reach other destinations.
 
 | Destination                                                                                                                                  | When Keiko contacts it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | What is sent                                                                                                                                                                                                                                                                                                                                                                                  | Who configures it                                                                                                                                                                                                 | How to switch it off                                                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,13 +36,12 @@ The three modes decide whether an agent may use the internet
   connector, relay and delivery calls in the table above still go out.
   On macOS the shell can still reach services that other programs offer on this computer's
   loopback address. If such a program forwards traffic, for example a local proxy, data can leave
-  through it. Run no forwarder that listens on this computer's loopback address, whichever account or
-  system service runs it, or use Windows, where the run reaches only
-  Keiko's own routes.
+  through it. Apply your network policy to local forwarders too.
 - **Full access** allows internet use inside the validated Authority Envelope without asking.
   Keiko's server performs web fetches, web searches and remote MCP calls for the run. On macOS the
-  run's shell can also reach the internet directly. On Windows the confined run reaches only
-  Keiko's own local routes, and on Linux only Keiko's model gateway, in every mode.
+  run's shell can also reach the internet directly.
+- A Windows AppContainer uses Keiko's local routes. When Windows blocks the supervisor, the
+  standard child process uses the host's network policy. This distinction applies in every mode.
 
 The operating system enforces these limits for Coding runs. See
 [Security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) for each platform.

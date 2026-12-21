@@ -23,24 +23,23 @@ this page is a legal statement or a statement of regulatory compliance.
 **1. Which package did we receive, and where does it come from?**
 Keiko is distributed as an npm package and as portable, standalone and setup downloads. Releases
 carry signed build provenance; a release published through the local recovery path carries no npm
-provenance attestation. The portable updater installs only releases that carry Keiko's Ed25519
-release signature. An npm installation updates by running npm for the exact version; Keiko adds
+provenance attestation. The portable updater validates platform signing evidence or Keiko
+release trust. An npm installation updates by running npm for the exact version. Keiko adds
 no verification step there, and the published signatures and attestations let you verify a
 package separately. See [support and updates](support-and-updates.md#how-an-update-is-verified) and
 [ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md).
 
 **2. Which data stays on this device, and what goes to a service we select?**
-Conversations, files, knowledge indexes, credentials and logs stay on the device. Content
-goes only to services that you configure, such as your model provider, Jira, Confluence, GitHub or
-an MCP server, or that a person uses deliberately. The one connection that Keiko makes without
-such a choice is an anonymous update check. See
+Keiko stores conversations, knowledge indexes, credentials and logs locally. Provider requests,
+authorized tool calls and exports can transmit content or credentials. Update checks run
+automatically and can authenticate to your configured npm registry. See
 [what leaves your machine](what-leaves-your-machine.md).
 
 **3. Who authorizes a task, what can the agent do, and how can a person stop it?**
 A person selects the task and one of three modes: **Ask for approval**, **Supervised workspace** or
 **Full access**. The mode decides what an agent may do without asking. Hard denials hold in every
-mode. A person can stop a run at any time, and the coding runtime runs confined by the operating
-system; standalone OpenCode documents no such confinement. See [security boundaries](../security-and-audit-boundaries.md) and
+mode. A person can request a stop at any time. Operating-system protections depend on the
+platform and available execution backend. See [security boundaries](../security-and-audit-boundaries.md) and
 [ADR-0129](../adr/ADR-0129-product-wide-authority-and-autonomy-model.md).
 
 **4. Which responsibilities belong to Keiko, to our IT team and to our providers?**
@@ -93,10 +92,10 @@ browser must be paired with the running Keiko before it can use it
   as hostile input. They cannot widen an agent's authority.
 - **Human oversight.** The three modes decide which actions need a person's approval. An
   installation can cap the mode with `KEIKO_CODING_DEPLOYMENT_CEILING`.
-- **Hard denials.** Expired authority, paths outside the opened folder, sensitive files, secret
-  exfiltration and unsupported actions are refused in every mode.
-- **Your model.** Answers and code can be wrong. Keiko shows every tool call with its input and
-  result, and changes can be reviewed and undone.
+- **Hard denials.** Keiko refuses governed operations outside the active grant, including
+  expired authority, denied paths and unsupported actions.
+- **Your model.** Review answers and code. Tool details can be truncated or unavailable.
+  Keep secrets out of prompts and project files.
 
 ## Known limits
 
