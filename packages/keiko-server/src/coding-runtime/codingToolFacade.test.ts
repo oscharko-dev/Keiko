@@ -1296,6 +1296,33 @@ describe("CodingToolFacade", () => {
     });
   });
 
+  it.each(["direct", "code-mode", undefined] as const)(
+    "offers only available verification recovery without a native shell (%s)",
+    async (toolProfile) => {
+      for (const reasonCode of ["VERIFICATION_NOT_RUN", "NO_RUNNABLE_STEPS"]) {
+        const ports = facade();
+        ports.delegate.execute = vi.fn(() =>
+          Promise.resolve({
+            outcome: "failed",
+            reasonCode,
+            notRun: [{ kind: "test", reason: "native-shell-required" }],
+            shellDependencies: "installed",
+          }),
+        );
+        const result = await createCodingToolFacade(ports, { toolProfile }).execute({
+          body: requestBody({ action: "verification", verifierId: "test" }),
+          capability,
+        });
+        expect(result).toMatchObject({ status: "failed", reasonCode });
+        expect(result).toHaveProperty(
+          "guidance",
+          expect.stringContaining("Do not retry") as unknown,
+        );
+        expect(JSON.stringify(result)).not.toMatch(/your (?:own )?shell|npm test|python3|pytest/iu);
+      }
+    },
+  );
+
   // AC3 lab T19 (#3907): in a repository without package.json the guidance read "add the script"
   // as an order, and the model added an npm project the task forbade. It now points to the
   // repository's own command in the shell, which already counts, and rules the manifest out.
@@ -1308,7 +1335,7 @@ describe("CodingToolFacade", () => {
         notRun: [{ kind: "test", reason: "script-missing" }],
       }),
     );
-    const subject = createCodingToolFacade(ports);
+    const subject = createCodingToolFacade(ports, { toolProfile: "native" });
 
     const result = await subject.execute({
       body: requestBody({ action: "verification", verifierId: "unit" }),
@@ -1336,7 +1363,7 @@ describe("CodingToolFacade", () => {
         notRun: [{ kind: "typecheck", reason: "native-shell-required" }],
       }),
     );
-    const subject = createCodingToolFacade(ports);
+    const subject = createCodingToolFacade(ports, { toolProfile: "native" });
 
     await expect(
       subject.execute({
@@ -1362,7 +1389,7 @@ describe("CodingToolFacade", () => {
     ports.delegate.execute = vi.fn(() =>
       Promise.resolve({ outcome: "failed", reasonCode: "NO_RUNNABLE_STEPS" }),
     );
-    const subject = createCodingToolFacade(ports);
+    const subject = createCodingToolFacade(ports, { toolProfile: "native" });
     const result = (await subject.execute({
       body: requestBody({ action: "verification", verifierId: "unit" }),
       capability,
@@ -1375,7 +1402,7 @@ describe("CodingToolFacade", () => {
     ports.delegate.execute = vi.fn(() =>
       Promise.resolve({ outcome: "failed", reasonCode: "VERIFICATION_NOT_RUN", notRun: [] }),
     );
-    const notRun = (await createCodingToolFacade(ports).execute({
+    const notRun = (await createCodingToolFacade(ports, { toolProfile: "native" }).execute({
       body: requestBody({ action: "verification", verifierId: "unit" }),
       capability,
     })) as { readonly guidance?: string };
@@ -2899,7 +2926,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
   async function modelResult(delegateOutcome: Record<string, unknown>): Promise<CodingToolResult> {
     const ports = facade();
     ports.delegate.execute = vi.fn(() => Promise.resolve(delegateOutcome));
-    return createCodingToolFacade(ports).execute({
+    return createCodingToolFacade(ports, { toolProfile: "native" }).execute({
       body: requestBody({ action: "verification", verifierId: "test" }),
       capability,
     });

@@ -2757,6 +2757,7 @@ describe("production managed worktree tools", () => {
     const [template] = failedVerificationReport().results;
     if (template === undefined) throw new TypeError("fixture result missing");
     const facade = verificationFacade({
+      toolProfile: "native",
       runToReport: () =>
         Promise.resolve({
           ...verificationReport("skipped"),
@@ -2945,6 +2946,7 @@ describe("production managed worktree tools", () => {
       const [template] = failedVerificationReport().results;
       if (template === undefined) throw new TypeError("fixture result missing");
       const facade = verificationFacade({
+        toolProfile: "direct",
         runToReport: () =>
           Promise.resolve({
             ...verificationReport(overallStatus),
@@ -2966,9 +2968,10 @@ describe("production managed worktree tools", () => {
         log,
       });
 
-      await expect(
-        executeVerification(facade, `verification-not-run-${reason}`),
-      ).resolves.toMatchObject({
+      const result = await executeVerification(facade, `verification-not-run-${reason}`);
+      expect(result).toHaveProperty("guidance", expect.stringContaining("Do not retry") as unknown);
+      expect(JSON.stringify(result)).not.toMatch(/your (?:own )?shell/iu);
+      expect(result).toMatchObject({
         status: "failed",
         reasonCode: "VERIFICATION_NOT_RUN",
         detail: `These verification steps did not run: typecheck (${word}).`,
@@ -3037,6 +3040,7 @@ describe("production managed worktree tools", () => {
   it("tells the model to run a step behind a foreign install target in its own shell", async () => {
     const log: ServerLogEvent[] = [];
     const facade = verificationFacade({
+      toolProfile: "native",
       runToReport: () => Promise.resolve(refusedBootstrapReport("install-target-foreign")),
       records: [],
       log,

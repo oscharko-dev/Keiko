@@ -189,6 +189,7 @@ import type {
   CodingToolInvocationRegistry,
   CodingToolInvocationTakeResult,
 } from "./codingToolInvocationRegistry.js";
+import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import { SHELL_VERIFICATION_STATUS_RULE } from "./codingRuntimeVerificationContinuation.js";
 import {
   openCodeToolMayAwaitOperator,
@@ -200,6 +201,8 @@ import {
 // this file's own composition function, so every existing caller that passes a plain
 // CodingToolFacadeOptions (no `catalogBridge`) keeps its exact prior behaviour unchanged.
 export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
+  /** Server-selected execution profile. Only native runs have the governed shell. */
+  readonly toolProfile?: OpenCodeToolProfile | undefined;
   /** Resolves a catalog binding per covered tool call and settles it around the existing handler
    * execution (descriptor, disposition, budget, tool-catalog.* lifecycle log lines). Actions the
    * catalog does not cover dispatch exactly as before -- no behaviour change, no log line. */
@@ -214,6 +217,7 @@ export function createCodingToolFacade(
 ): CodingToolFacade {
   const context: ExecutionContext = {
     ports,
+    hasShell: options.toolProfile === "native",
     maxBodyBytes: boundedOption(options.maxBodyBytes, CODING_TOOL_MAX_REQUEST_BODY_BYTES),
     maxInFlight: boundedOption(options.maxInFlight, CODING_TOOL_MAX_IN_FLIGHT),
     invocationRegistry: options.invocationRegistry,
@@ -231,6 +235,7 @@ export function createCodingToolFacade(
 }
 
 interface ExecutionContext {
+  readonly hasShell: boolean;
   readonly ports: CodingToolFacadePorts;
   readonly maxBodyBytes: number;
   readonly maxInFlight: number;
@@ -259,6 +264,7 @@ async function executeCatalogRequest(
         return project(
           request,
           await context.ports.delegate.execute(request, signal, mutationGuard),
+          context.hasShell,
         );
       } catch (error) {
         // The canonical settlement owner needs the original stack and cause for ADR-0173.
@@ -614,7 +620,7 @@ async function executeAdmitted(
   request: CodingToolActionRequest,
   options: Pick<
     ExecutionContext,
-    "invocationRegistry" | "requireInvocationRegistryForEdits" | "diagnostics"
+    "invocationRegistry" | "requireInvocationRegistryForEdits" | "diagnostics" | "hasShell"
   >,
 ): Promise<CodingToolResult> {
   const { invocationRegistry, requireInvocationRegistryForEdits, diagnostics } = options;
@@ -629,7 +635,7 @@ async function executeAdmitted(
     });
   }
   if (request.action === "edit" && requireInvocationRegistryForEdits) return empty("denied");
-  return executePlainAction(ports, input, request, admission, diagnostics);
+  return executePlainAction(ports, input, request, admission, options);
 }
 
 // F8 (#3413): every non-edit action's delegate call, optionally resolved as a catalog binding and
@@ -640,16 +646,16 @@ async function executePlainAction(
   input: CodingToolFacadeInput,
   request: CodingToolActionRequest,
   admission: Extract<CodingToolAdmission, { readonly ok: true }>,
-  diagnostics: ServerDiagnosticSink | undefined,
+  options: Pick<ExecutionContext, "diagnostics" | "hasShell">,
 ): Promise<CodingToolResult> {
   input.onDelegateStarted?.();
   const runDelegate = (): Promise<unknown> =>
     ports.delegate.execute(request, input.signal, admission.mutationGuard);
   try {
     const outcome = await runDelegate();
-    return project(request, outcome);
+    return project(request, outcome, options.hasShell);
   } catch (error) {
-    return recordHandlerThrow(input.signal, request.actionId, error, diagnostics);
+    return recordHandlerThrow(input.signal, request.actionId, error, options.diagnostics);
   }
 }
 
@@ -759,12 +765,16 @@ function outcomeRecord(
     : undefined;
 }
 
-function project(request: CodingToolActionRequest, input: unknown): CodingToolResult {
+function project(
+  request: CodingToolActionRequest,
+  input: unknown,
+  hasShell = false,
+): CodingToolResult {
   const value = outcomeRecord(input);
   if (value === undefined) return projected("failed");
   const editFailure = projectEditFailure(request, value);
   if (editFailure !== undefined) return editFailure;
-  if (value.outcome === "failed") return projectGovernedFailure(request, value);
+  if (value.outcome === "failed") return projectGovernedFailure(request, value, hasShell);
   const domain = projectDomainResult(request, value);
   if (domain !== undefined) return domain;
   const auxiliary = projectAuxiliary(request, value.auxiliary);
@@ -1049,6 +1059,7 @@ function projectSearch(
 function projectGovernedFailure(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
+  hasShell: boolean,
 ): CodingToolResult {
   const reasonCode = value.reasonCode;
   // The operator declined a server-raised ask (a Git stage, commit, push or pull-request proposal):
@@ -1060,8 +1071,8 @@ function projectGovernedFailure(
   }
   const result = {
     ...projected("failed", reasonCode, true),
-    ...governedFailureCoaching(request, reasonCode),
-    ...verificationNotRunDetail(request, reasonCode, value.notRun, value.shellDependencies),
+    ...governedFailureCoaching(request, reasonCode, hasShell),
+    ...verificationNotRunDetail(request, reasonCode, value, hasShell),
     ...verificationPackageDetail(request, reasonCode, value.packageCandidates),
     ...verificationResourceLimitDetail(request, reasonCode, value.resourceLimit),
   };
@@ -1076,7 +1087,7 @@ function projectGovernedFailure(
         reasonCode,
         evidence: [{ kind: "governed-delegate", code: reasonCode }],
         verificationFailure,
-        ...hostShellDependencyGuidance(verificationFailure),
+        ...(hasShell ? hostShellDependencyGuidance(verificationFailure) : {}),
       };
 }
 
@@ -1221,11 +1232,23 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
   },
 };
 
+const VERIFICATION_WITHOUT_SHELL: Readonly<Record<string, string>> = {
+  VERIFICATION_NOT_RUN:
+    "Not every verification step ran. Report skipped checks and their reasons. For a missing script, choose a verifier the project defines. Never add a package.json or a script only to satisfy this verifier. Do not retry the same verifier unchanged or work around a denial.",
+  NO_RUNNABLE_STEPS:
+    "This verifier has nothing to run for that package. Where the detail names several packages, pass one as packageDir. Otherwise report what could not be checked. Never add a script or build file only to satisfy this verifier. Do not retry the same verifier unchanged.",
+};
+
 function governedFailureCoaching(
   request: CodingToolActionRequest,
   reasonCode: string,
+  hasShell = false,
 ): { readonly guidance?: string } {
-  const guidance = GOVERNED_FAILURE_GUIDANCE[request.action]?.[reasonCode];
+  const withoutShell =
+    request.action === "verification" && !hasShell
+      ? VERIFICATION_WITHOUT_SHELL[reasonCode]
+      : undefined;
+  const guidance = withoutShell ?? GOVERNED_FAILURE_GUIDANCE[request.action]?.[reasonCode];
   return guidance === undefined ? {} : { guidance };
 }
 
@@ -1257,8 +1280,8 @@ function isNotRunStep(value: unknown): value is { kind: string; reason: Verifica
 function verificationNotRunDetail(
   request: CodingToolActionRequest,
   reasonCode: string,
-  notRun: unknown,
-  shellDependencies: unknown,
+  { notRun, shellDependencies }: Record<string, unknown>,
+  hasShell: boolean,
 ): { readonly detail?: string } {
   if (
     request.action !== "verification" ||
@@ -1268,7 +1291,7 @@ function verificationNotRunDetail(
   }
   const steps = Array.isArray(notRun) ? notRun.filter(isNotRunStep).slice(0, 5) : [];
   if (steps.length === 0) return {};
-  const shell = reasonCode === "VERIFICATION_NOT_RUN";
+  const shell = hasShell && reasonCode === "VERIFICATION_NOT_RUN";
   const named = steps.map((step) => `${step.kind} (${notRunWords(step.reason, shell)})`);
   const installed =
     shell && shellDependencies === "installed" ? ` ${SHELL_DEPENDENCIES_INSTALLED}` : "";
@@ -1286,6 +1309,9 @@ const SHELL_DEPENDENCIES_INSTALLED =
 const ISOLATION_UNAVAILABLE_WITH_SHELL = `${NOT_RUN_WORDS["isolation-unavailable"]}, so run this check in your own shell`;
 
 function notRunWords(reason: VerificationNotRunReason, shell: boolean): string {
+  if (!shell && reason === "native-shell-required") {
+    return "the verifier cannot prepare this check and the required shell is unavailable";
+  }
   return shell && reason === "isolation-unavailable"
     ? ISOLATION_UNAVAILABLE_WITH_SHELL
     : NOT_RUN_WORDS[reason];
