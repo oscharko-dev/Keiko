@@ -186,7 +186,7 @@
       }
     },
     "keiko-memory-governance": {
-      "files": 9,
+      "files": 8,
       "uncoveredFiles": 0,
       "uncoveredLines": 11,
       "totalLines": 390,
@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1331,
+      "files": 1330,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
