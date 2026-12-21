@@ -158,6 +158,35 @@ describe("model speed trace", () => {
     expect(rawTokensPerSecond(trace, 14_000)).toBeCloseTo(5, 6);
   });
 
+  // Field report 2026-12-21 (1.7.2): the Coding Workbench shows its text in slices, one per read
+  // of the runtime's history, which takes seconds in a large session. Every slice read as a pause,
+  // so the gauge said "no answer measured yet" while the model visibly streamed.
+  it("measures a producer that shows text in slices longer than the freeze", () => {
+    for (const sliceMs of [2_100, 2_500, 3_000, 4_000]) {
+      let trace = startModelSpeedTrace(0);
+      for (let at = 1_000; at <= 1_000 + 6 * sliceMs; at += sliceMs) {
+        trace = observeModelText(trace, ((at - 1_000) / 1000) * 20 * 4 + 40, at);
+      }
+      const latest = trace.samples.at(-1)?.at ?? 0;
+      expect(rawTokensPerSecond(trace, latest)).toBeCloseTo(20, 6);
+      expect(tickModelSpeed(trace, latest).smoothedTokensPerSecond).toBeCloseTo(20, 6);
+    }
+  });
+
+  it("still measures afresh after a pause between slices", () => {
+    let trace = startModelSpeedTrace(0);
+    for (let at = 1_000; at <= 9_000; at += 2_000) {
+      trace = observeModelText(trace, ((at - 1_000) / 1000) * 30 * 4 + 40, at);
+    }
+    // Twenty seconds of silence (a thinking stretch), then 5 tok/s in the same 2 s slices.
+    const resumedAt = 29_000;
+    const before = trace.samples.at(-1)?.chars ?? 0;
+    for (let at = resumedAt; at <= resumedAt + 4_000; at += 2_000) {
+      trace = observeModelText(trace, before + 4 + ((at - resumedAt) / 1000) * 5 * 4, at);
+    }
+    expect(rawTokensPerSecond(trace, resumedAt + 4_000)).toBeCloseTo(5, 6);
+  });
+
   it("holds the shown rate still while the text pauses", () => {
     let trace = stream(startModelSpeedTrace(0), 30, 0, 6_000);
     trace = tickModelSpeed(trace, 6_000);
