@@ -125,37 +125,23 @@ export async function activateMacosPortableRuntime(
   deps: MacosActivationDeps = {},
 ): Promise<MacosRuntimeActivation> {
   const carriesReleaseSignature = deps.carriesReleaseSignature ?? platformCarriesReleaseSignature;
-  let manager: string | undefined;
   try {
     // Inside the try on purpose: a rejected probe (or a failed lazy server load) must resolve to
     // the fail-closed "unavailable", never escape the MacosRuntimeActivation contract as a
     // rejection.
     if (!(await carriesReleaseSignature(layout.resourceRoot, target))) return "waived-unsigned";
-    manager = activationManagerPath(
+    const manager = activationManagerPath(
       layout,
       deps.verifyImmutableOwnership ?? immutableRootOwnedActivationPath,
     );
+    if (manager === undefined) return "guard-unavailable";
+    const result = await (deps.runManager ?? runActivationManager)(manager, layout.installRoot);
+    return activationConfirmed(result) ? "active" : "guard-unavailable";
   } catch {
     return "unavailable";
   }
-  if (manager === undefined) return "guard-unavailable";
-  return requestMacosGuardActivation(
-    manager,
-    layout.installRoot,
-    deps.runManager ?? runActivationManager,
-  );
 }
 
-async function requestMacosGuardActivation(
-  manager: string,
-  cwd: string,
-  launch: NonNullable<MacosActivationDeps["runManager"]>,
-): Promise<MacosRuntimeActivation> {
-  try {
-    const result = await launch(manager, cwd);
-    const active = result.ok && result.stdout.trim() === "active" && result.stderr === "";
-    return active ? "active" : "guard-unavailable";
-  } catch {
-    return "guard-unavailable";
-  }
+function activationConfirmed(result: ActivationManagerResult): boolean {
+  return result.ok && result.stdout.trim() === "active" && result.stderr === "";
 }

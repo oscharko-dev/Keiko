@@ -237,8 +237,8 @@ describe("macOS runtime activation of an in-place launch", () => {
     );
     const stateDir = join(home, ".keiko-standalone");
     const calls: LifecycleCall[] = [];
-    const runManager = vi.fn((): Promise<never> =>
-      Promise.reject(new Error("fixture: exec refused")),
+    const runManager = vi.fn((): Promise<{ ok: boolean; stdout: string; stderr: string }> =>
+      Promise.resolve({ ok: false, stdout: "", stderr: "fixture: exec refused" }),
     );
     let out = "";
     let err = "";
