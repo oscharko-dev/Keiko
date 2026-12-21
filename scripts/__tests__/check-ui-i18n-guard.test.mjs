@@ -1199,7 +1199,7 @@ test.each(["--write-baseline", "--prune-baseline"])(
   "%s keeps the i18n baseline in the repository's Prettier format",
   async (mode) => {
     await withGitFixture(async (repoRoot) => {
-      await writeRepoFile(repoRoot, ".prettierrc.json", '{"printWidth":100}\n');
+      await writeRepoFile(repoRoot, ".prettierrc.json", '{"useTabs":true}\n');
       await writeRepoFile(repoRoot, UI_FILE, "export const Example = () => <p>Legacy title</p>;\n");
       await writeRepoFile(
         repoRoot,
@@ -1209,7 +1209,7 @@ test.each(["--write-baseline", "--prune-baseline"])(
       expect(await runUiI18nGuard([mode], repoRoot)).toBe(0);
       const baseline = await readFile(join(repoRoot, LITERAL_BASELINE), "utf8");
       expect(JSON.parse(baseline).files).toEqual({ [UI_FILE]: ["Legacy title"] });
-      expect(baseline).toContain(`"${UI_FILE}": ["Legacy title"]`);
+      expect(baseline).toContain(`\t\t"${UI_FILE}": ["Legacy title"]`);
       expect(await runUiI18nGuard([mode], repoRoot)).toBe(0);
       expect(await readFile(join(repoRoot, LITERAL_BASELINE), "utf8")).toBe(baseline);
       expect(await runUiI18nGuard(["--all"], repoRoot)).toBe(0);
