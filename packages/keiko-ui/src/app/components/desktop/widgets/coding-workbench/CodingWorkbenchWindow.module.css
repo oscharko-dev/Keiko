@@ -748,7 +748,8 @@ output.summary {
   overscroll-behavior: contain;
 }
 
-.cmpDockNotices[data-decision="true"] {
+.cmpDockNotices[data-decision="true"],
+.cmpDockNotices:has(> [data-tone]) {
   min-block-size: var(--space-10);
 }
 

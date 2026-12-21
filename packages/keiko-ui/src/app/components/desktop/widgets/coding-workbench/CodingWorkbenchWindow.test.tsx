@@ -3936,7 +3936,12 @@ describe("CodingWorkbenchWindow", () => {
 
     it("does not blame an outside branch change while the checkout is on the bound branch", async () => {
       renderRefusal("chore/mark-reviewed");
-      expect(await screen.findByText(/not the one Keiko had open for this start/u)).toBeVisible();
+      const notice = await screen.findByText(/not the one Keiko had open for this start/u);
+      expect(notice).toBeVisible();
+      expect(screen.getByRole("log", { name: "Event stream" })).not.toContainElement(notice);
+      expect(notice.closest("[data-decision]")?.parentElement).toContainElement(
+        screen.getByRole("textbox", { name: "Task instructions" }),
+      );
       expect(screen.queryByText(/outside Keiko/u)).toBeNull();
     });
 

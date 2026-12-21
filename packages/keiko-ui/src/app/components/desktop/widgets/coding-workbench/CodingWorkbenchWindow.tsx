@@ -2660,20 +2660,24 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
   );
 }
 
+interface WorkbenchFrameBodyProps {
+  readonly frame: ReturnType<typeof useWorkbenchFrameActions>;
+  readonly columns: WorkbenchColumnsInput;
+  readonly alert: WorkbenchContentProps["alert"];
+  readonly notices: ReactNode;
+  readonly onReviewChanges: () => void;
+}
+
 function WorkbenchFrameBody({
   frame,
   columns,
   alert,
   notices,
   onReviewChanges,
-}: {
-  readonly frame: ReturnType<typeof useWorkbenchFrameActions>;
-  readonly columns: WorkbenchColumnsInput;
-  readonly alert: WorkbenchContentProps["alert"];
-  readonly notices: ReactNode;
-  readonly onReviewChanges: () => void;
-}): ReactNode {
+}: WorkbenchFrameBodyProps): ReactNode {
   const pinnedAlert = alert?.tone === "error";
+  const actionNotice = !pinnedAlert && alert?.failure ? alert : null;
+  const transcriptNotice = pinnedAlert || actionNotice !== null ? null : alert;
   return (
     <div className={styles.body}>
       {frame.panel === "find" ? (
@@ -2690,10 +2694,11 @@ function WorkbenchFrameBody({
           {...columns}
           notices={
             <>
-              {pinnedAlert ? null : <WorkbenchAlert notice={alert} />}
+              <WorkbenchAlert notice={transcriptNotice} />
               {notices}
             </>
           }
+          actionNotice={actionNotice}
           reviewOpen={frame.panel === "review"}
           technicalOpen={frame.panel === "technical"}
           inbox={{
@@ -3036,6 +3041,11 @@ function useDockScroll(decisionKey: string): RefObject<HTMLDivElement | null> {
   return dock;
 }
 
+function dockResetIdentity(decisionKey: string, notice: WorkbenchAlertNotice | null): string {
+  const failure = notice?.failure;
+  return JSON.stringify([decisionKey, failure?.code, failure?.correlationId]);
+}
+
 function useBoundSummaryDraft(
   target: string | undefined,
   text: string,
@@ -3176,6 +3186,7 @@ function latestRuntimeEventSequence(events: CodingWorkbenchRuntimeState["events"
 
 type WorkbenchColumnsProps = Omit<WorkbenchContentProps, "alert" | "workbenchLabel"> & {
   readonly notices: ReactNode;
+  readonly actionNotice: WorkbenchAlertNotice | null;
   readonly reviewOpen: boolean;
   readonly technicalOpen: boolean;
   readonly inbox: NonNullable<ComponentProps<typeof CodingWorkbenchInboxPanel>["panel"]>;
@@ -3309,11 +3320,13 @@ function useWorkbenchDecisionDock({
   state,
   questions,
   editorBridge,
+  actionNotice,
   t,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
   readonly questions: ReturnType<typeof useCodingWorkbenchQuestions>;
   readonly editorBridge: ReturnType<typeof useCodingWorkbenchEditorBridge>;
+  readonly actionNotice: WorkbenchAlertNotice | null;
   readonly t: CodingWorkbenchTranslate;
 }): WorkbenchDecisionDock {
   const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
@@ -3330,7 +3343,7 @@ function useWorkbenchDecisionDock({
     questions.questions[0]?.id,
     pendingReview?.actionId,
   ]);
-  const dock = useDockScroll(decisionKey);
+  const dock = useDockScroll(dockResetIdentity(decisionKey, actionNotice));
   return { pendingReview, questionCount, pendingDecision, decisionKey, dock };
 }
 
@@ -3510,7 +3523,13 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     runRoot: runBoundRoot,
   });
   const { pendingReview, questionCount, pendingDecision, decisionKey, dock } =
-    useWorkbenchDecisionDock({ state, questions, editorBridge, t });
+    useWorkbenchDecisionDock({
+      state,
+      questions,
+      editorBridge,
+      actionNotice: props.actionNotice,
+      t,
+    });
   const sessionStreamRef = useRef<HTMLDivElement>(null);
   const freshSessionNoticeId = useId();
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
@@ -3651,6 +3670,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   if (showSetup) {
     return (
       <div className={styles.emptySession} ref={setupPanel} tabIndex={-1}>
+        <WorkbenchAlert notice={props.actionNotice} />
         {props.notices}
         <ChatDraftStatus persistence={draftPersistence} />
         <CodingWorkbenchRunAnnouncement state={state} researchGrant={research.grant} />
@@ -3881,6 +3901,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
         </div>
         <div className={styles.composerDock}>
           <div ref={dock} className={styles.cmpDockNotices} data-decision={pendingDecision}>
+            <WorkbenchAlert notice={props.actionNotice} />
             {questionCount > 0 ? (
               <CodingWorkbenchQuestionsSurface
                 result={questions}
