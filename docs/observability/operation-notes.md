@@ -1631,7 +1631,7 @@ acknowledgement after START does not establish a refusal.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
-were tracked and how many cleanup attempts were made. A final list still containing the original
+were tracked and how many successfully signalled descendants disappeared from the final table. A final list still containing the original
 root or any observed descendant leaves the outcome unproven.
 
 `runtime.confinement.job-reconciled` records the result of a single query of the original Windows

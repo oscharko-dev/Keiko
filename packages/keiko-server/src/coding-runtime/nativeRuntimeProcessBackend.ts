@@ -418,7 +418,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
 
   public signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {
     if (tree instanceof WindowsUnguardedRuntimeTree) {
-      tree.terminate();
+      tree.terminate(signal);
       return;
     }
     if (this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined) {

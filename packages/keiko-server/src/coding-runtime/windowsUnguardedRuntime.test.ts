@@ -78,6 +78,7 @@ class FakeHelper extends EventEmitter implements NativeRuntimeHelperProcess {
 }
 
 class FakeChild extends EventEmitter implements UnguardedChildProcess {
+  public readonly stopRoot = vi.fn<() => void>();
   public readonly stdin = new PassThrough();
   public readonly stdout = new PassThrough();
   public readonly stderr = new PassThrough();
@@ -520,6 +521,51 @@ describe("a Windows run whose supervisor is blocked", () => {
       expect(os.killed).toEqual([]);
     },
   );
+
+  it("force stops the owned child during a stalled initial poll and withholds proof", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    let release!: (value: readonly UnguardedProcessEntry[]) => void;
+    const poll = new Promise<readonly UnguardedProcessEntry[]>((resolve) => {
+      release = resolve;
+    });
+    const host = {
+      ...os.host,
+      listProcesses: vi.fn(() => os.host.listProcesses()).mockImplementationOnce(() => poll),
+    };
+    const setup = windowsSetup("spawn-refused", host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("expected fallback");
+    const stopRoot = os.child().stopRoot.mockImplementation(() => {
+      os.child().emit("exit", null);
+      os.table.length = 0;
+    });
+    setup.backend.signalTree(result.tree, "graceful");
+    setup.backend.signalTree(result.tree, "force");
+    setup.backend.signalTree(result.tree, "force");
+    const observed = stopRoot.mock.calls.length;
+    release([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const proof = await setup.backend.reconcileTreeExit(result.tree);
+    expect(observed).toBe(1);
+    expect(proof).toBe(false);
+  });
+
+  it("does not count a failed descendant termination as a kill", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 300, parentPid: 100, createdAt: "300" },
+    ]);
+    const setup = windowsSetup("spawn-refused", {
+      ...os.host,
+      killProcess: (): Promise<void> => Promise.reject(new Error("denied")),
+    });
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("expected fallback");
+    expect(await setup.backend.reconcileTreeExit(result.tree)).toBe(false);
+    const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
+    expect(
+      expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
+    ).toMatchObject({ outcome: "unproven", killedDescendantCount: 0 });
+  });
 
   it("waits for a poll that observed a transient parent before reporting cleanup", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);

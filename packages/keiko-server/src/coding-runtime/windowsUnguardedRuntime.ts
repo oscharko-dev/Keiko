@@ -22,7 +22,7 @@ import {
   RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
   RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
-import type { RuntimeProcessTree } from "./runtimeProcessSupervisor.js";
+import type { RuntimeProcessTree, RuntimeTreeSignal } from "./runtimeProcessSupervisor.js";
 
 export const PROCESS_GUARD_UNAVAILABLE = "process-guard-unavailable";
 export type RuntimeTreeIsolation = typeof PROCESS_GUARD_UNAVAILABLE;
@@ -135,6 +135,7 @@ export interface UnguardedChildProcess {
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  stopRoot(): void;
   onExit(listener: (code: number | null) => void): void;
   onError(listener: () => void): void;
 }
@@ -172,6 +173,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private poll: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
   private rootReused = false;
+  private rootStopRequested = false;
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
 
@@ -237,8 +239,20 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     this.exitCallbacks.add(callback);
   }
 
-  /** Ends the whole tree. Both signals force: there is no console to deliver a graceful one to. */
-  public terminate(): void {
+  /** Force remains available while a blocked process-table query or taskkill is pending. */
+  public terminate(signal: RuntimeTreeSignal): void {
+    if (
+      signal === "force" &&
+      this.proof &&
+      !this.rootStopRequested &&
+      !this.rootExit &&
+      !this.rootReused
+    ) {
+      // The child's own handle can stop the root without guessing ownership from
+      // an old PID snapshot. Exit and the final descendant proof are still required.
+      this.rootStopRequested = true;
+      this.child.stopRoot();
+    }
     void this.endTree();
   }
 
@@ -283,8 +297,10 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       await this.host.killTree(root).catch(() => undefined);
     }
     const rootEnded = await this.waitForRootExit();
-    const killed = await this.sweepDescendants();
+    const signalled = await this.sweepDescendants();
     const remaining = await this.liveDescendants(true);
+    const killed =
+      remaining === undefined ? 0 : signalled.filter((pid) => !remaining.includes(pid)).length;
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
     const proven = rootEnded && this.rootCreatedAt !== undefined && remaining?.length === 0;
@@ -347,15 +363,20 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     }
   }
 
-  private async sweepDescendants(): Promise<number> {
+  private async sweepDescendants(): Promise<readonly number[]> {
+    const signalled: number[] = [];
     // An unreadable table kills nothing: without the creation time an id may be someone else's.
     const live = (await this.liveDescendants()) ?? [];
     for (const pid of live) {
       // An entry that ended between the listing and the kill is already what the sweep wants;
       // one that survives is counted by the next listing and leaves the proof unproven.
-      await this.host.killProcess(pid).catch(() => undefined);
+      const accepted = await this.host.killProcess(pid).then(
+        () => true,
+        () => false,
+      );
+      if (accepted) signalled.push(pid);
     }
-    return live.length;
+    return signalled;
   }
 
   /** The tracked descendants still alive, or undefined when the table cannot be read. */
@@ -496,6 +517,9 @@ function spawnUnguardedChild(
   }
   return {
     pid: child.pid,
+    stopRoot: (): void => {
+      child.kill("SIGKILL");
+    },
     stdin,
     stdout,
     stderr,
