@@ -32,6 +32,8 @@ export const MODEL_SPEED_REST_DELAY_MS = 1_500;
 export interface ModelSpeedReadingStore {
   readonly mount: () => void;
   readonly report: (scope: string, view: ModelSpeedView | undefined) => void;
+  /** Count-only evidence neither starts a meter nor replaces the last measured rate. */
+  readonly setOutputSeen: (seen: boolean) => void;
   /** A changed model: its predecessor's reading says nothing about it. */
   readonly reset: () => void;
   readonly subscribe: (listener: () => void) => () => void;
@@ -135,6 +137,9 @@ export function createModelSpeedReadingStore(): ModelSpeedReadingStore {
       state.activeScope = scope;
       const outputSeen = state.snapshot.outputSeen || view.phase === "streaming";
       publish(nextSnapshot(state, readingOf(scope, view) ?? state.snapshot.last, outputSeen));
+    },
+    setOutputSeen: (seen): void => {
+      if (!state.disposed) publish(nextSnapshot(state, state.snapshot.last, seen));
     },
     reset: (): void => {
       cancelRest();

@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor, type RenderHookResult } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingAppSessionChannelSnapshot } from "@oscharko-dev/keiko-contracts";
 
@@ -7,6 +8,11 @@ import {
   validateCodingAppSessionChannelSnapshot,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { ApiError } from "./api";
+import {
+  ModelSpeedReadingProvider,
+  useModelSpeedGaugeSnapshot,
+} from "@/app/components/desktop/model-speed/ModelSpeedReadingContext";
+import { WorkbenchSlotProvider } from "./workbench-slot";
 import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
 import {
   admitDirectBrowserStream,
@@ -159,6 +165,143 @@ describe("useCodingWorkbenchSafeActivity", () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  interface GaugeStream {
+    readonly view: RenderHookResult<
+      {
+        readonly activity: ReturnType<typeof useCodingWorkbenchSafeActivity>;
+        readonly gauge: ReturnType<typeof useModelSpeedGaugeSnapshot>;
+      },
+      UseCodingWorkbenchSafeActivityInput
+    >;
+    readonly show: (
+      props?: Partial<UseCodingWorkbenchSafeActivityInput>,
+      model?: string,
+      slot?: number,
+    ) => void;
+    readonly publisher: () => CodingAppSessionStreamInput["onSnapshot"] | undefined;
+  }
+
+  function gaugeStream(): GaugeStream {
+    let modelKey = "model-a";
+    let slot = 1;
+    let publish: CodingAppSessionStreamInput["onSnapshot"] | undefined;
+    streamSnapshotsMock.mockImplementation(
+      ({ signal, onSnapshot }: CodingAppSessionStreamInput): Promise<void> => {
+        publish = onSnapshot;
+        return new Promise((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    );
+    const initialProps: UseCodingWorkbenchSafeActivityInput = {
+      runId: "run-1",
+      runState: "running",
+      runtimeEventSignal: 0,
+    };
+    const view = renderHook(
+      (input: UseCodingWorkbenchSafeActivityInput) => ({
+        activity: useCodingWorkbenchSafeActivity(input),
+        gauge: useModelSpeedGaugeSnapshot(),
+      }),
+      {
+        initialProps,
+        wrapper: ({ children }: { readonly children: ReactNode }): ReactNode => (
+          <WorkbenchSlotProvider slot={slot}>
+            <ModelSpeedReadingProvider modelKey={modelKey}>{children}</ModelSpeedReadingProvider>
+          </WorkbenchSlotProvider>
+        ),
+      },
+    );
+    const show = (
+      props: Partial<UseCodingWorkbenchSafeActivityInput> = {},
+      model = modelKey,
+      nextSlot = slot,
+    ): void => {
+      modelKey = model;
+      slot = nextSlot;
+      view.rerender({ ...initialProps, ...props });
+    };
+    return { view, show, publisher: () => publish };
+  }
+
+  function countFrame(chars: number, step = 1, runId = "run-1"): CodingAppSessionChannelSnapshot {
+    return { schemaVersion: "1", content: { kind: "model-progress", runId, chars, step } };
+  }
+
+  it.each(["next step", "terminal"] as const)(
+    "keeps a batched provider count before the %s without inventing a speed",
+    async (after) => {
+      const { view, show, publisher } = gaugeStream();
+      await waitFor(() => expect(view.result.current.activity.status).toBe("live"));
+      act(() => {
+        publisher()?.(countFrame(97));
+        if (after === "next step") publisher()?.(countFrame(0, 2));
+        else show({ runState: "succeeded" });
+      });
+      expect(view.result.current.gauge).toEqual({
+        outputSeen: true,
+        live: undefined,
+        last: undefined,
+      });
+      if (after === "next step") {
+        expect(view.result.current.activity.modelProgress).toMatchObject({ step: 2, chars: 0 });
+      }
+    },
+  );
+
+  it.each(["model", "slot", "run"] as const)(
+    "never transfers batched provider counts to a new %s",
+    async (changed) => {
+      const { view, show, publisher } = gaugeStream();
+      await waitFor(() => expect(view.result.current.activity.status).toBe("live"));
+      const stale = publisher();
+      act(() => {
+        stale?.(countFrame(6));
+        if (changed === "model") show({ runState: "succeeded" }, "model-b");
+        if (changed === "slot") show({}, "model-a", 2);
+        if (changed === "run") show({ runId: "run-2" });
+      });
+      act(() => stale?.(countFrame(19)));
+      expect(view.result.current.gauge.outputSeen).toBe(false);
+      expect(view.result.current.activity.modelProgress).toBeUndefined();
+    },
+  );
+
+  it("only credits a provider count for a matching live activity feed", async () => {
+    const { view, show, publisher } = gaugeStream();
+    await waitFor(() => expect(view.result.current.activity.status).toBe("live"));
+    act(() => {
+      publisher()?.(countFrame(42, 1, "other-run"));
+      publisher()?.(countFrame(0));
+    });
+    expect(view.result.current.gauge.outputSeen).toBe(false);
+    show({ runState: "succeeded" });
+    act(() => publisher()?.(countFrame(31)));
+    expect(view.result.current.gauge.outputSeen).toBe(false);
+  });
+
+  it("keeps a short answer after settlement and clears it for the next run", async () => {
+    const { view, show, publisher } = gaugeStream();
+    await waitFor(() => expect(view.result.current.activity.status).toBe("live"));
+    act(() => publisher()?.(countFrame(20)));
+    show({ runState: "succeeded" });
+    expect(view.result.current.gauge.outputSeen).toBe(true);
+    getSnapshotMock.mockResolvedValue(snapshot(0, "run-2"));
+    show({ runId: "run-2" });
+    await waitFor(() => expect(view.result.current.activity.feed?.runId).toBe("run-2"));
+    expect(view.result.current.gauge.outputSeen).toBe(false);
+    expect(view.result.current.activity.modelProgress).toBeUndefined();
+  });
+
+  it("withholds provider evidence without the run's available feed", async () => {
+    getSnapshotMock.mockResolvedValue(snapshot(0, "another-run"));
+    const { view, publisher } = gaugeStream();
+    await waitFor(() => expect(publisher()).toBeDefined());
+    act(() => publisher()?.(countFrame(5)));
+    expect(view.result.current.gauge.outputSeen).toBe(false);
+    expect(view.result.current.activity.modelProgress).toBeUndefined();
+  });
 
   it("keeps live model counts separate from feed snapshots and ignores foreign counts", async () => {
     let publish: CodingAppSessionStreamInput["onSnapshot"] | undefined;

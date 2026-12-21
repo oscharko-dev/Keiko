@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type Dispatch,
@@ -44,6 +45,8 @@ import {
   type UseCodingWorkbenchModelTextsResult,
 } from "./useCodingWorkbenchAnswers";
 import { useWorkbenchSlot } from "./workbench-slot";
+import { useWorkbenchOutputScope } from "@/app/components/desktop/model-speed/ModelSpeedReadingContext";
+import { activeRunState } from "@/app/components/desktop/widgets/coding-workbench/codingWorkbenchLabels";
 
 const RESYNC_DEBOUNCE_MS = 400;
 const STREAM_BATCH_MS = 32;
@@ -123,7 +126,6 @@ export function useCodingWorkbenchSafeActivity(
   const { runId, runState, runtimeEventSignal, conversationId } = input;
   const workbenchSlot = useWorkbenchSlot();
   const [state, setState] = useState<CodingWorkbenchSafeActivityState>(IDLE_STATE);
-  const [progress, setProgress] = useState<CodingAppSessionModelProgress>();
   const [epoch, setEpoch] = useState(0);
   const [connectionWaiting, setConnectionWaiting] = useState(false);
   const runStateRef = useRef(runState);
@@ -131,7 +133,7 @@ export function useCodingWorkbenchSafeActivity(
   const retry = useCallback(() => setEpoch((value) => value + 1), []);
 
   useRunLifecycle(runState, runStateRef, setState);
-  useEffect(() => setProgress(undefined), [runId, epoch]);
+  const model = useModelProgress(runId, workbenchSlot, runStateRef, epoch, state.feed);
   useReopenWhenRunResumes(runId, terminalRunState(runState), retry);
   useSettledActivityConfirmation({ runId, runState, state, setState, workbenchSlot });
   const earlierFeeds = useCodingWorkbenchEarlierRunFeeds({
@@ -149,7 +151,7 @@ export function useCodingWorkbenchSafeActivity(
     runStateRef,
     setState,
     ingestDeltas,
-    setProgress,
+    setProgress: model.setProgress,
     setConnectionWaiting,
     settled: terminalRunState(runState),
     workbenchSlot,
@@ -158,7 +160,7 @@ export function useCodingWorkbenchSafeActivity(
   useActivityAutoReconnect({ runId, status: state.status, retry });
   return {
     ...state,
-    modelProgress: progress?.runId === runId && state.feed?.runId === runId ? progress : undefined,
+    modelProgress: model.modelProgress,
     earlierFeeds,
     answers,
     reasoning,
@@ -167,6 +169,45 @@ export function useCodingWorkbenchSafeActivity(
     retry,
     connectionWaiting,
   };
+}
+
+interface ReceivedProgress {
+  readonly scope: ReturnType<typeof useWorkbenchOutputScope>;
+  readonly epoch: number;
+  readonly frame: CodingAppSessionModelProgress;
+  readonly seen: boolean;
+}
+
+// A single stream chunk can end one step and start the next before React commits.
+// Retain the positive signal separately from the latest count used to measure a step.
+function useModelProgress(
+  runId: string | undefined,
+  slot: number,
+  runStateRef: ActivityConnectionInput["runStateRef"],
+  epoch: number,
+  feed: CodingWorkbenchSafeActivityState["feed"],
+): Pick<UseCodingWorkbenchSafeActivityResult, "modelProgress"> &
+  Pick<ActivityConnectionInput, "setProgress"> {
+  const scope = useWorkbenchOutputScope(runId, slot);
+  const [received, record] = useState<ReceivedProgress>();
+  const setProgress = useCallback(
+    (frame: CodingAppSessionModelProgress): void => {
+      if (!activeRunState(runStateRef.current)) return;
+      record((prior) => ({
+        scope,
+        epoch,
+        frame,
+        seen: frame.chars > 0 || (prior?.scope === scope && prior.seen),
+      }));
+    },
+    [scope, epoch, runStateRef],
+  );
+  const current = received?.scope === scope && feed?.runId === runId ? received : undefined;
+  const seen = current?.seen;
+  useEffect(() => {
+    if (seen) scope.reading?.store.setOutputSeen(true);
+  }, [scope, seen]);
+  return { modelProgress: current?.epoch === epoch ? current.frame : undefined, setProgress };
 }
 
 function useRunLifecycle(
@@ -229,7 +270,7 @@ interface ActivityConnectionInput {
   readonly batch: SnapshotBatch;
   readonly runStateRef: RefObject<CodingWorkbenchRuntimeStateName | undefined>;
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>;
-  readonly setProgress: Dispatch<SetStateAction<CodingAppSessionModelProgress | undefined>>;
+  readonly setProgress: (progress: CodingAppSessionModelProgress) => void;
   readonly ingestDeltas: UseCodingWorkbenchModelTextsResult["ingestDeltas"];
   readonly setConnectionWaiting: (waiting: boolean) => void;
   /** The shown run has reached a terminal state. */
@@ -302,6 +343,8 @@ function useActivityConnection(input: ActivityConnectionInput): void {
   // A re-pair without a page load reopens the channel (F65).
   const redemptions = useCodingAppSessionRedemptions();
   const settleRef = useSettleSignal(runId, settled);
+  // Capture this connection's original model. Changing the picker never reopens a stream.
+  const progressSink = useEffectEvent(() => setProgress);
   useEffect(() => {
     cancel();
     if (runId === undefined) {
@@ -315,7 +358,7 @@ function useActivityConnection(input: ActivityConnectionInput): void {
     settleConnection(
       connectActivity(
         controller,
-        snapshotPublisher(controller, runId, setProgress, ingestDeltas, enqueue),
+        snapshotPublisher(controller, runId, progressSink(), ingestDeltas, enqueue),
         runStateRef,
         guardedWaiting(controller, setConnectionWaiting),
         settle.signal,
@@ -340,7 +383,6 @@ function useActivityConnection(input: ActivityConnectionInput): void {
     runId,
     runStateRef,
     setConnectionWaiting,
-    setProgress,
     setState,
     settleRef,
     workbenchSlot,
