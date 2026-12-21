@@ -6,6 +6,9 @@ import { loadServer } from "./lazy-modules.js";
 import type { PortableLayout, PortableTarget } from "./portable-shared.js";
 
 const MAX_ACTIVATION_OUTPUT_BYTES = 1_024;
+// System Settings may leave activation pending. The launcher owns a short availability check,
+// while the operating system owns the approval request.
+const ACTIVATION_WAIT_MS = 8_000;
 
 /**
  * The launch-time activation result for the optional macOS process guard.
@@ -90,7 +93,12 @@ function immutableRootOwnedActivationPath(appRoot: string, manager: string): boo
 }
 
 function runActivationManager(path: string, cwd: string): Promise<ActivationManagerResult> {
+  const deadline = AbortSignal.timeout(ACTIVATION_WAIT_MS);
   return new Promise((resolve) => {
+    const unavailable = (): void => {
+      resolve({ ok: false, stdout: "", stderr: "" });
+    };
+    deadline.addEventListener("abort", unavailable, { once: true });
     execFile(
       path,
       ["--activate"],
@@ -98,10 +106,13 @@ function runActivationManager(path: string, cwd: string): Promise<ActivationMana
         cwd,
         encoding: "utf8",
         env: {},
+        killSignal: "SIGKILL",
         maxBuffer: MAX_ACTIVATION_OUTPUT_BYTES,
         shell: false,
+        signal: deadline,
       },
       (error, stdout, stderr) => {
+        deadline.removeEventListener("abort", unavailable);
         resolve({ ok: error === null, stdout, stderr });
       },
     );

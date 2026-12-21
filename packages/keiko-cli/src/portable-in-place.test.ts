@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPortableCli, type PortableSetupDeps } from "./portable.js";
 import { activateMacosPortableRuntime } from "./portable-macos-activation.js";
 
@@ -220,10 +220,12 @@ describe.each(["macos-arm64", "windows-x64"] as const)(
   },
 );
 
-// The real activation decides here, with only its signature probe replaced: the platform verifier
-// would ask codesign about a fixture that is not signable code.
+// The real activation decides from hermetic signature, ownership and manager results.
 describe("macOS runtime activation of an in-place launch", () => {
-  async function launchWithActivation(signed: boolean, denyManagerStart = false): Promise<Launch> {
+  async function launchWithActivation(
+    signed: boolean,
+    ownsManager = false,
+  ): Promise<Launch & { readonly managerStartAttempts: number }> {
     const home = tempHome();
     const payload = join(home, "Keiko", "system", "Keiko");
     mkdirSync(payload, { recursive: true });
@@ -235,6 +237,9 @@ describe("macOS runtime activation of an in-place launch", () => {
     );
     const stateDir = join(home, ".keiko-standalone");
     const calls: LifecycleCall[] = [];
+    const runManager = vi.fn((): Promise<never> =>
+      Promise.reject(new Error("fixture: exec refused")),
+    );
     let out = "";
     let err = "";
     const code = await runPortableCli(
@@ -265,13 +270,8 @@ describe("macOS runtime activation of an in-place launch", () => {
         activateMacosRuntimeFn: (layout, target) =>
           activateMacosPortableRuntime(layout, target, {
             carriesReleaseSignature: () => signed,
-            ...(denyManagerStart
-              ? {
-                  verifyImmutableOwnership: (): boolean => true,
-                  runManager: (): Promise<never> =>
-                    Promise.reject(new Error("fixture: exec refused")),
-                }
-              : {}),
+            verifyImmutableOwnership: (): boolean => ownsManager,
+            runManager,
           }),
         lifecycleFn: (...call) => {
           calls.push(call);
@@ -279,7 +279,17 @@ describe("macOS runtime activation of an in-place launch", () => {
         },
       },
     );
-    return { code, out, err, calls, home, payload, resources, stateDir };
+    return {
+      code,
+      out,
+      err,
+      calls,
+      home,
+      payload,
+      resources,
+      stateDir,
+      managerStartAttempts: runManager.mock.calls.length,
+    };
   }
 
   it("starts an unsigned payload and keeps the waiver out of the person's start window", async () => {
@@ -296,6 +306,7 @@ describe("macOS runtime activation of an in-place launch", () => {
     expect(result.code).toBe(0);
     expect(result.err).toBe("");
     expect(result.calls).toHaveLength(1);
+    expect(result.managerStartAttempts).toBe(0);
   });
 
   it("starts a signed payload when the OS refuses to execute the activation manager", async () => {
@@ -304,6 +315,7 @@ describe("macOS runtime activation of an in-place launch", () => {
     expect(result.code).toBe(0);
     expect(result.err).toBe("");
     expect(result.calls).toHaveLength(1);
+    expect(result.managerStartAttempts).toBe(1);
   });
 });
 

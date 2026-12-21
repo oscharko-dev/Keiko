@@ -70,6 +70,7 @@ import {
   planWindowsGatewayRuntimeSandbox,
   type LongLivedRuntimeSandboxAttestation,
   type NativeDeveloperDirectoryDisposition,
+  type RuntimeGatewayConfinement,
   type RuntimeGatewayEgress,
   type RuntimeGatewayFilesystem,
 } from "@oscharko-dev/keiko-sandbox";
@@ -2011,6 +2012,7 @@ function runtimeSupervisor(
   if (isEvaluationLaneRuntime(input.portable) && input.portable.target !== "windows-x64") {
     return appSandboxSupervisor(input.portable, input, run, toolProfile);
   }
+  const gatewayConfinement = runtimeGatewayConfinement(input.portable, input, run, toolProfile);
   return createRuntimeProcessSupervisor({
     runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
@@ -2026,13 +2028,13 @@ function runtimeSupervisor(
       runtimeRoots: [join(input.portable.installRoot, input.portable.sidecar.payloadRootPath)],
       workspaceRoot,
       identity: input.portable.qualification,
-      gatewayConfinement: runtimeGatewayConfinement(input.portable, input, run, toolProfile),
+      gatewayConfinement,
       activityLog: input.activityLog,
       ...("platformAssurance" in input.portable &&
       input.portable.qualification.platform === "darwin"
         ? {
             macosSandboxFallback: createDevLaneRuntimeProcessBackend(
-              macosSandboxBackendOptions(input.portable, input, run, toolProfile),
+              macosSandboxBackendOptions(input.portable, gatewayConfinement, input.activityLog),
             ),
           }
         : {}),
@@ -2134,7 +2136,11 @@ function appSandboxSupervisor(
   return createRuntimeProcessSupervisor({
     runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend(
-      macosSandboxBackendOptions(portable, input, run, toolProfile),
+      macosSandboxBackendOptions(
+        portable,
+        runtimeGatewayConfinement(portable, input, run, toolProfile),
+        input.activityLog,
+      ),
     ),
     qualifications: [portable.qualification],
   });
@@ -2142,9 +2148,8 @@ function appSandboxSupervisor(
 
 function macosSandboxBackendOptions(
   portable: QualifiedPortableOpenCodeRuntime | DevLanePortableOpenCodeRuntime,
-  input: LaunchInput,
-  run: ProductionRuntimeBackendInput,
-  toolProfile: OpenCodeToolProfile,
+  gatewayConfinement: RuntimeGatewayConfinement,
+  activityLog: ServerLogSink | undefined,
 ): DevLaneRuntimeProcessBackendOptions {
   return {
     identity: {
@@ -2153,8 +2158,8 @@ function macosSandboxBackendOptions(
       backend: "macos-app-sandbox",
     },
     runtimeRoot: join(portable.installRoot, portable.sidecar.payloadRootPath),
-    gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
-    activityLog: input.activityLog,
+    gatewayConfinement,
+    activityLog,
   };
 }
 

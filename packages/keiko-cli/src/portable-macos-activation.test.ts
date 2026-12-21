@@ -2,12 +2,18 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadServer } from "./lazy-modules.js";
 import { activateMacosPortableRuntime } from "./portable-macos-activation.js";
 import { layoutFor } from "./portable-shared.js";
 
 const roots: string[] = [];
+const execFile = vi.hoisted(() => vi.fn());
+
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFile,
+}));
 
 function activationFixture(): {
   readonly root: string;
@@ -40,6 +46,32 @@ afterEach(() => {
 });
 
 describe("activateMacosPortableRuntime", () => {
+  it("limits the optional activation wait and cancels only the manager it launched", async () => {
+    const fixture = activationFixture();
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    try {
+      const activation = activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+        carriesReleaseSignature: () => true,
+        verifyImmutableOwnership: () => true,
+      });
+
+      await Promise.resolve();
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(8_000);
+      expect(execFile).toHaveBeenCalledExactlyOnceWith(
+        fixture.manager,
+        ["--activate"],
+        expect.objectContaining({ killSignal: "SIGKILL", signal: controller.signal, shell: false }),
+        expect.any(Function),
+      );
+      controller.abort();
+      await expect(activation).resolves.toBe("guard-unavailable");
+    } finally {
+      timeout.mockRestore();
+      execFile.mockClear();
+    }
+  });
+
   it("accepts only the manager's closed active result on a release-signed install", async () => {
     const fixture = activationFixture();
     const calls: string[][] = [];
