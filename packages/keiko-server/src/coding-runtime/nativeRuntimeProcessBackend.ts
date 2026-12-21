@@ -46,6 +46,7 @@ import {
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   encodeLaunchPacket,
+  MAX_NATIVE_RUNTIME_ARGUMENT_BYTES,
   encodeWindowsGatewayGrants,
   encodeWindowsGatewayOpen,
   validateLaunchPacketRequest,
@@ -57,6 +58,7 @@ import {
 import {
   RUNTIME_CONFINEMENT_FAILED_OPERATION,
   RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION,
+  RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
 import {
   invalidRequest,
@@ -64,7 +66,11 @@ import {
   safeRealDirectory,
   safeRealFile,
 } from "./nativeRuntimeProcessPaths.js";
-import { NativeRuntimeTree, type NativeRuntimeHelperProcess } from "./nativeRuntimeProcessTree.js";
+import {
+  NativeRuntimeTree,
+  type NativeRuntimeHelperProcess,
+  type MacosProcessGuardUnavailable,
+} from "./nativeRuntimeProcessTree.js";
 import {
   prepareRuntimeGatewayProcessSandbox,
   recordRuntimeGatewayConfinementSpawned,
@@ -135,6 +141,13 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly probeHelperLaunch?: HelperLaunchProbe | undefined;
   /** Windows: the host of a tree run without the supervisor. Test seam (#4931). */
   readonly unguardedProcessHost?: UnguardedProcessHost | undefined;
+  readonly macosSandboxFallback?: RuntimeProcessBackend | undefined;
+}
+
+class MacosSupervisorProfileTooLarge extends Error {
+  public constructor() {
+    super("macos-supervisor-seatbelt-profile-too-large");
+  }
 }
 
 interface ValidatedBackendOptions {
@@ -152,6 +165,7 @@ interface ValidatedBackendOptions {
   readonly resolveGitExecutable: () => AttestedDarwinGitExecutable;
   readonly probeHelperLaunch: HelperLaunchProbe;
   readonly unguardedProcessHost: UnguardedProcessHost | undefined;
+  readonly macosSandboxFallback?: RuntimeProcessBackend | undefined;
 }
 
 export function createNativeRuntimeProcessBackend(
@@ -162,11 +176,20 @@ export function createNativeRuntimeProcessBackend(
 
 class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   public readonly identity;
+  private readonly sandboxOnlyTrees = new WeakSet<RuntimeProcessTree>();
   public readonly spawnOwnedTreeAsync?: NonNullable<RuntimeProcessBackend["spawnOwnedTreeAsync"]>;
 
   public constructor(private readonly options: ValidatedBackendOptions) {
     this.identity = Object.freeze({ ...options.identity });
     if (this.identity.platform === "win32") this.spawnOwnedTreeAsync = this.spawnWindowsOwnedTree;
+    if (options.macosSandboxFallback !== undefined)
+      this.spawnOwnedTreeAsync = this.spawnMacosOwnedTree;
+  }
+
+  // The macOS helper leaves its stdin inherited by the runtime. Both owners can keep the
+  // runtime's stdin lease in the BFF, so an OpenCode that supports it observes a host exit.
+  public get supportsStdinLifetime(): true | undefined {
+    return this.options.macosSandboxFallback?.supportsStdinLifetime;
   }
 
   public spawnOwnedTree(
@@ -178,7 +201,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     try {
       return this.spawnConfined(request, sandbox);
     } catch (error) {
-      recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
+      if (!(error instanceof MacosSupervisorProfileTooLarge))
+        recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
       throw error;
     }
   }
@@ -248,6 +272,54 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     );
   }
 
+  private readonly spawnMacosOwnedTree = async (
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<RuntimeProcessTree> => {
+    admission.beforeSpawn();
+    const guarded = await this.attemptMacosGuardedLaunch(request, sandbox, admission.signal);
+    if ("tree" in guarded) return guarded.tree;
+    const fallback = this.options.macosSandboxFallback;
+    if (fallback === undefined || !isMacosSeatbeltLaunch(sandbox))
+      throw new Error("runtime-gateway-confinement-unavailable");
+    admission.signal.throwIfAborted();
+    admission.beforeSpawn();
+    this.options.activityLog.write(
+      activityLogEvent(
+        RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
+        { correlationId: request.runId },
+        { reason: guarded.reason },
+      ),
+    );
+    const tree = fallback.spawnOwnedTree(request, sandbox);
+    this.sandboxOnlyTrees.add(tree);
+    return tree;
+  };
+
+  private async attemptMacosGuardedLaunch(
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    signal: AbortSignal,
+  ): Promise<
+    | { readonly tree: RuntimeProcessTree }
+    | { readonly reason: MacosProcessGuardUnavailable | "launch-profile-too-large" }
+  > {
+    try {
+      const tree = nativeTree(this.spawnOwnedTree(request, sandbox));
+      const reason = await tree.macosFallbackReason(signal);
+      return reason === undefined ? { tree } : { reason };
+    } catch (error) {
+      if (error instanceof MacosSupervisorProfileTooLarge)
+        return { reason: "launch-profile-too-large" };
+      throw error;
+    }
+  }
+
+  public processGuardUnavailable(tree: RuntimeProcessTree): boolean {
+    return this.sandboxOnlyTrees.has(tree);
+  }
+
   private spawnConfined(
     request: RuntimeSupervisorLaunchRequest,
     sandbox?: PreparedRuntimeSandboxLaunch,
@@ -273,21 +345,43 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         sandbox,
         prepared,
       );
+    return this.spawnDirectConfinement(request, paths, sandbox, prepared);
+  }
+
+  private spawnDirectConfinement(
+    request: RuntimeSupervisorLaunchRequest,
+    paths: ValidatedLaunchPacketPaths,
+    sandbox: PreparedRuntimeSandboxLaunch | undefined,
+    prepared: PreparedNativeHelper | undefined,
+  ): RuntimeProcessTree {
     const gateway = prepareNativeGatewayLaunch(this.options, request, paths);
-    const effectiveSandbox = gateway?.decision ?? sandbox;
-    const recoveryHandle = request.recoveryHandle;
-    const packet = effectiveLaunchPacket(request, paths, effectiveSandbox);
+    if (
+      this.options.macosSandboxFallback !== undefined &&
+      gateway !== undefined &&
+      exceedsNativeSeatbeltProfileCapacity(gateway.decision)
+    )
+      throw new MacosSupervisorProfileTooLarge();
+    const packet = effectiveLaunchPacket(request, paths, gateway?.decision ?? sandbox);
     const child = this.spawnDirectHelper(request.runId, prepared);
-    const tree = new NativeRuntimeTree(recoveryHandle, child, this.identity.platform);
+    const recordGatewayLaunch = (): void => {
+      if (gateway !== undefined)
+        recordRuntimeGatewayConfinementSpawned(
+          this.options.activityLog,
+          request.runId,
+          "seatbelt",
+          gateway.policy,
+          gateway.git,
+        );
+    };
+    const awaitsNativeConfirmation = this.options.macosSandboxFallback !== undefined;
+    const tree = new NativeRuntimeTree(
+      request.recoveryHandle,
+      child,
+      this.identity.platform,
+      awaitsNativeConfirmation ? { launched: recordGatewayLaunch } : {},
+    );
     child.controlInput.write(packet);
-    if (gateway !== undefined)
-      recordRuntimeGatewayConfinementSpawned(
-        this.options.activityLog,
-        request.runId,
-        "seatbelt",
-        gateway.policy,
-        gateway.git,
-      );
+    if (!awaitsNativeConfirmation) recordGatewayLaunch();
     return tree;
   }
 
@@ -308,6 +402,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       tree.terminate();
       return;
     }
+    if (this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined) {
+      this.options.macosSandboxFallback.signalTree(tree, signal);
+      return;
+    }
     // The portable GUI helper cannot assume that a shared Windows console exists, so both
     // shutdown modes terminate the contained Job Object; the distinction is retained in the
     // protocol for a future qualified cooperative-shutdown implementation.
@@ -316,12 +414,16 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
 
   public waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean> {
     if (tree instanceof WindowsUnguardedRuntimeTree) return tree.waitForProof(timeoutMs);
-    return nativeTree(tree).waitForProof(timeoutMs);
+    return this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined
+      ? this.options.macosSandboxFallback.waitForCompleteTreeExit(tree, timeoutMs)
+      : nativeTree(tree).waitForProof(timeoutMs);
   }
 
   public reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean> {
     if (tree instanceof WindowsUnguardedRuntimeTree) return tree.reconcile();
-    return Promise.resolve(nativeTree(tree).hasReapProof());
+    return this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined
+      ? this.options.macosSandboxFallback.reconcileTreeExit(tree)
+      : Promise.resolve(nativeTree(tree).hasReapProof());
   }
 }
 
@@ -454,6 +556,42 @@ function helperLaunchProbe(options: NativeRuntimeProcessBackendOptions): HelperL
   return options.spawnHelper === undefined ? probeWindowsHelperLaunch : startedHelperProbe;
 }
 
+// Only the server-generated Seatbelt profile can take this path. The original request and
+// all policy bindings have already been validated; the native wire's limits still apply.
+function exceedsNativeSeatbeltProfileCapacity(
+  decision: ReturnType<typeof prepareRuntimeGatewayProcessSandbox>,
+): boolean {
+  const profile = decision.args[1];
+  return (
+    decision.command === "/usr/bin/sandbox-exec" &&
+    decision.args[0] === "-p" &&
+    profile !== undefined &&
+    Buffer.byteLength(profile) > MAX_NATIVE_RUNTIME_ARGUMENT_BYTES
+  );
+}
+
+function isMacosSeatbeltLaunch(sandbox: PreparedRuntimeSandboxLaunch): boolean {
+  return (
+    sandbox.command === "/usr/bin/sandbox-exec" &&
+    sandbox.attestation.platform === "darwin" &&
+    sandbox.attestation.backend === "seatbelt" &&
+    sandbox.attestation.networkEnforced
+  );
+}
+
+function validatedMacosFallback(
+  options: NativeRuntimeProcessBackendOptions,
+): RuntimeProcessBackend | undefined {
+  const { identity, macosSandboxFallback: fallback } = options;
+  return identity?.platform === "darwin" &&
+    identity.backend === "macos-endpoint-security" &&
+    fallback?.identity.platform === "darwin" &&
+    fallback.identity.arch === identity.arch &&
+    fallback.identity.backend === "macos-app-sandbox"
+    ? fallback
+    : undefined;
+}
+
 function validateBackendOptions(
   options: NativeRuntimeProcessBackendOptions,
 ): ValidatedBackendOptions {
@@ -485,6 +623,7 @@ function validateBackendOptions(
     resolveGitExecutable: options.resolveGitExecutable ?? resolveDarwinGitExecutable,
     probeHelperLaunch: helperLaunchProbe(options),
     unguardedProcessHost: options.unguardedProcessHost,
+    macosSandboxFallback: validatedMacosFallback(options),
     ...(gatewayConfinement === undefined ? {} : { gatewayConfinement }),
   };
 }
@@ -1145,6 +1284,7 @@ function spawnNativeHelper(
     stderr,
     controlInput,
     controlOutput,
+    failedToStart: child.pid === undefined,
     onExit: (listener): void => {
       child.once("exit", listener);
     },

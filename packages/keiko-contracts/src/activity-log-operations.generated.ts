@@ -52134,6 +52134,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "runtime.process-guard.seatbelt-fallback",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "coding-runtime.nativeRuntimeProcessBackend.spawnMacosOwnedTree",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["helper-start-failed", "launch-profile-too-large", "monitor-unavailable"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "capability",
+    failureClasses: ["runtime-process-guard-unavailable"],
+    proofIds: ["runtime.process-guard.seatbelt-fallback.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "runtime.process-guard.unavailable",
     category: "process",
     owner: "keiko-server",

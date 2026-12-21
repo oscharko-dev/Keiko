@@ -1197,6 +1197,20 @@ describe("stopCause persistence (schema v85)", () => {
   });
 });
 
+it("keeps the macOS process guard notice on its own run across transitions and store reopen", () => {
+  using db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  const ledger = createCodingRuntimeRunStore(db);
+  ledger.forWorkbench(1).create(snapshot());
+  ledger.forWorkbench(2).create({ ...snapshot(), runId: "run-other" });
+  expect(ledger.get("run-1")?.processGuardUnavailable).toBeUndefined();
+  ledger.forWorkbench(1).recordProcessGuardUnavailable?.("run-1");
+  ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
+  const reopened = createCodingRuntimeRunStore(db);
+  expect(reopened.get("run-1")?.processGuardUnavailable).toBe(true);
+  expect(reopened.get("run-other")?.processGuardUnavailable).toBeUndefined();
+});
+
 // #4698 review: a run's fresh-session notice rides on its own row, so it outlives the process.
 describe("freshSessionReason persistence (schema v102)", () => {
   it("keeps the reason across transitions and a new ledger view, and removes it with the run", () => {

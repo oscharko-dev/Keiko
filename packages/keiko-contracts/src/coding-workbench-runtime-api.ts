@@ -1632,6 +1632,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly updatedAt: string;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
+  /** The macOS run used Seatbelt while the native process guard was unavailable. */
+  readonly processGuardUnavailable?: true | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
@@ -2397,6 +2399,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "revision",
   "updatedAt",
   "startupMemoryWait",
+  "processGuardUnavailable",
   "freshSessionReason",
   "freshSessionHistoryDispatched",
   "runId",
@@ -2429,6 +2432,11 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
 function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
+  if (
+    value.processGuardUnavailable !== undefined &&
+    (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
+  )
+    errors.push("processGuardUnavailable must be true and bound to a run");
   validateOptionalEnum(
     value.startupMemoryWait,
     CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS,
