@@ -20,7 +20,7 @@ describe("workflow package installation security", () => {
     expect(installCommands.every((line) => line === "run: npm ci --ignore-scripts")).toBe(true);
   });
 
-  it.each([".github/workflows/e2e-extended.yml", ".github/workflows/release.yml"])(
+  it.each([".github/workflows/e2e-extended.yml", ".github/workflows/portable-assets.yml"])(
     "invokes the locked Playwright CLI without on-demand npx installation in %s",
     (workflow) => {
       const source = readFileSync(resolve(repoRoot, workflow), "utf8");

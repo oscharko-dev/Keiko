@@ -287,7 +287,9 @@ describe("CI test/gate wiring guard", () => {
       fixtureStep,
     );
     expect(windowsJobStart).toBeGreaterThan(-1);
-    expect(windowsJob).toContain("runs-on: ${{ matrix.os }}");
+    expect(windowsJob).toContain(
+      "runs-on: ${{ matrix.os == 'windows-latest' && 'windows-2025' || matrix.os }}",
+    );
     expect(windowsJob).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
     expect(buildStep).toBeGreaterThan(-1);
     expect(buildStep).toBeLessThan(windowsJobEnd);
@@ -621,7 +623,13 @@ describe("CI test/gate wiring guard", () => {
         String(step.if).includes("runner.os == 'Windows'"),
     );
     expect(windowsOnly.length).toBeGreaterThan(10);
-    for (const step of windowsOnly) expect(step.if, label(step)).toBe(WINDOWS_FULL_LEG);
+    for (const step of windowsOnly) {
+      const expected =
+        step.id === "secure-read-protocol"
+          ? `github.event_name == 'pull_request' && ${WINDOWS_FULL_LEG}`
+          : WINDOWS_FULL_LEG;
+      expect(step.if, label(step)).toBe(expected);
+    }
     // A step without a condition runs in every leg, so it must be shared setup, never a proof
     // that belongs to one OS: such a step would run three times on Windows.
     for (const step of job.steps.filter((candidate) => candidate.if === undefined)) {

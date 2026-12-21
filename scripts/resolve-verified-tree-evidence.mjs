@@ -412,6 +412,36 @@ async function runRecordedArtifact(repo, runId, name, token) {
   );
 }
 
+function planForMetadataEdit(scope, { treeSha, baseSha }) {
+  const scopedJobs =
+    scope === "full"
+      ? []
+      : REUSED_JOB_NAMES.filter(
+          (name) =>
+            name.startsWith("Coverage shard (scripts ") ||
+            (process.env.KEIKO_TEST_UI === "false" && name === "Coverage suite (keiko-ui)"),
+        );
+  const docsOnly = process.env.KEIKO_TEST_DOCUMENTATION_ONLY === "true";
+  const hotfix = docsOnly && process.env.KEIKO_TEST_HOTFIX === "true";
+  const customerReceipts =
+    process.env.KEIKO_TEST_CUSTOMER_QUALIFICATION === "true"
+      ? TREE_PROVEN_RELEASE_JOBS.map(
+          ({ receiptWorkflow }) => `${receiptWorkflow}-candidate-${treeSha}-base-${baseSha}`,
+        )
+      : [];
+  const omittedJobs = [
+    ...scopedJobs,
+    ...(docsOnly
+      ? [
+          ...REUSED_JOB_PREFIXES,
+          ...REUSED_JOB_NAMES.filter((name) => name.startsWith("Portable secure-read smoke")),
+        ]
+      : []),
+    ...(hotfix ? HOTFIX_SKIPPED_JOB_NAMES : []),
+  ];
+  return { hotfix, customerReceipts, omittedJobs };
+}
+
 /**
  * Decide whether a title- or body-only edit may reuse an earlier run's evidence for the same
  * candidate merge tree.
@@ -439,32 +469,7 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
   if (scope !== "full" && !/^[a-f0-9]{64}$/u.test(scope)) {
     return { verified: false, reason: "test plan is unavailable" };
   }
-  const scopedJobs =
-    scope === "full"
-      ? []
-      : REUSED_JOB_NAMES.filter(
-          (name) =>
-            name.startsWith("Coverage shard (scripts ") ||
-            (process.env.KEIKO_TEST_UI === "false" && name === "Coverage suite (keiko-ui)"),
-        );
-  const docsOnly = process.env.KEIKO_TEST_DOCUMENTATION_ONLY === "true";
-  const hotfix = docsOnly && process.env.KEIKO_TEST_HOTFIX === "true";
-  const customerReceipts =
-    process.env.KEIKO_TEST_CUSTOMER_QUALIFICATION === "true"
-      ? TREE_PROVEN_RELEASE_JOBS.map(
-          ({ receiptWorkflow }) => `${receiptWorkflow}-candidate-${treeSha}-base-${edit.baseSha}`,
-        )
-      : [];
-  const omittedJobs = [
-    ...scopedJobs,
-    ...(docsOnly
-      ? [
-          ...REUSED_JOB_PREFIXES,
-          ...REUSED_JOB_NAMES.filter((name) => name.startsWith("Portable secure-read smoke")),
-        ]
-      : []),
-    ...(hotfix ? HOTFIX_SKIPPED_JOB_NAMES : []),
-  ];
+  const { hotfix, customerReceipts, omittedJobs } = planForMetadataEdit(scope, candidate);
   const green = await resolveGreenPullRequestRun(
     repo,
     edit.headSha,

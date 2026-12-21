@@ -95,44 +95,41 @@ function checksOfLine(line, scripts, depth = 0) {
     );
   if (workspace) return [`workspace-tests ${workspace[1] ?? workspace[2]}`];
   const npm = npmRun(line);
-  if (npm !== null) {
-    const { name, rest } = npm;
-    // A workspace script is that package's own, never the root script of the same name.
-    const body = rest.some((token) => token.startsWith("--workspace")) ? undefined : scripts[name];
-    const own = CHECK_SCRIPT.test(name) ? [checkKey(name, rest, body)] : [];
-    const nested = body === undefined || depth > 8 ? [] : checksOfRun(body, scripts, depth + 1);
-    // A pure wrapper of one node script is that script: checkKey already named it.
-    return [...own, ...(isWrapper(body) ? [] : nested)];
-  }
+  if (npm !== null) return checksOfNpmRun(npm, scripts, depth);
   const node = nodeCheck(line);
   return node === null ? [] : [`${node.file} ${normalizedArguments(node.rest)}`.trim()];
+}
+
+function checksOfNpmRun({ name, rest }, scripts, depth) {
+  // Workspace scripts belong to that package. Pure wrappers already share the node check's key.
+  const body = rest.some((token) => token.startsWith("--workspace")) ? undefined : scripts[name];
+  const own = CHECK_SCRIPT.test(name) ? [checkKey(name, rest, body)] : [];
+  if (body === undefined || depth > 8 || isWrapper(body)) return own;
+  return [...own, ...checksOfRun(body, scripts, depth + 1)];
 }
 
 /** Identify native qualification executions even when the caller uses a reusable workflow. */
 export function nativeTagQualifications(root) {
   const workflows = new Map(readWorkflows(root));
-  const executions = [];
-  for (const [file, workflow] of workflows) {
-    if (!workflow.on?.push?.tags && file !== "release.yml") continue;
-    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
-      if (
-        job.uses !== "./.github/workflows/coding-workbench-customer-shape.yml" ||
-        job.with?.qualify_npm_runtime !== true
-      )
-        continue;
-      const reused = workflows.get("coding-workbench-customer-shape.yml").jobs[
-        "qualify-npm-runtime"
-      ];
-      for (const { target, runner } of reused.strategy.matrix.include) {
-        executions.push({
-          check: `native npm admission ${target}`,
-          platform: runner,
-          place: `${file} › ${jobId}`,
-        });
-      }
-    }
-  }
-  return executions;
+  const qualification = "coding-workbench-customer-shape.yml";
+  const reused = workflows.get(qualification).jobs["qualify-npm-runtime"];
+  return [...workflows]
+    .filter(([file, workflow]) => file === "release.yml" || workflow.on?.push?.tags)
+    .flatMap(([file, workflow]) =>
+      Object.entries(workflow.jobs ?? {})
+        .filter(
+          ([, job]) =>
+            job.uses === `./.github/workflows/${qualification}` &&
+            job.with?.qualify_npm_runtime === true,
+        )
+        .flatMap(([jobId]) =>
+          reused.strategy.matrix.include.map(({ target, runner }) => ({
+            check: `native npm admission ${target}`,
+            platform: runner,
+            place: `${file} › ${jobId}`,
+          })),
+        ),
+    );
 }
 
 export function checksOfRun(run, scripts, depth = 0) {
@@ -209,12 +206,7 @@ function readWorkflows(root) {
 /** Jobs still eligible on a push to dev. Unknown conditions stay visible for review. */
 export function devPushJobs(root) {
   return readWorkflows(root).flatMap(([file, workflow]) => {
-    const push = workflow.on?.push;
-    if (!triggers(workflow).includes("push")) return [];
-    if (push?.branches?.includes("!dev")) return [];
-    if (push?.branches && !push.branches.includes("dev") && !push.branches.includes("**"))
-      return [];
-    if (push?.tags && !push.branches && !push["branches-ignore"]) return [];
+    if (!triggers(workflow).includes("push") || !includesDevBranch(workflow.on?.push)) return [];
     return Object.entries(workflow.jobs ?? {})
       .filter(
         ([, job]) =>
@@ -222,6 +214,15 @@ export function devPushJobs(root) {
       )
       .map(([id]) => `${file} › ${id}`);
   });
+}
+
+function includesDevBranch(push) {
+  if (!push) return true;
+  const branches = push.branches;
+  if (branches) {
+    return !branches.includes("!dev") && (branches.includes("dev") || branches.includes("**"));
+  }
+  return !push.tags || Boolean(push["branches-ignore"]);
 }
 
 function runsOnPullRequestOrPush(condition) {

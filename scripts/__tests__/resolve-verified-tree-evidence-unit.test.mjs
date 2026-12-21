@@ -143,6 +143,7 @@ describe("candidateProvedEveryReusedJob", () => {
   });
 
   const everyJob = [
+    "Secret scan",
     "Semantic duplication",
     "Core quality",
     "SonarJS rules after a rule engine change",

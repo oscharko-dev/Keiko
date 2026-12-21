@@ -76,13 +76,17 @@ function pullRequestRun(check, workflow, context) {
   const { read, root, pull, runs } = context;
   if (!runs.has(id)) runs.set(id, read(`${root}/actions/runs/${id}`));
   const run = runs.get(id);
-  return String(run?.id) === id &&
+  return run && isBoundPullRequestRun(run, id, pull, workflow) ? id : undefined;
+}
+
+function isBoundPullRequestRun(run, id, pull, workflow) {
+  return (
+    String(run.id) === id &&
     run.head_sha === pull.head.sha &&
     run.event === "pull_request" &&
     run.repository?.full_name === pull.base.repo.full_name &&
     run.path === `.github/workflows/${workflow}`
-    ? id
-    : undefined;
+  );
 }
 
 export function recordedTree(context, runId, artifactName) {
@@ -148,12 +152,16 @@ export function proofForCheck(name, binding, context, receipt) {
   );
 }
 
-function matchTree(read, root, sha, pull) {
-  const commit = read(`${root}/commits/${sha}`);
+function matchedSquashTree(commit, baseSha) {
   const treeSha = commit?.commit?.tree?.sha;
-  if (!isSha(treeSha) || commit.parents?.length !== 1 || commit.parents[0]?.sha !== pull.base.sha) {
+  if (!isSha(treeSha) || commit.parents?.length !== 1 || commit.parents[0]?.sha !== baseSha) {
     throw new Error("the merge does not have the PR base as its single parent");
   }
+  return treeSha;
+}
+
+function matchTree(read, root, sha, pull) {
+  const treeSha = matchedSquashTree(read(`${root}/commits/${sha}`), pull.base.sha);
   const head = read(`${root}/commits/${pull.head.sha}`);
   if (head?.commit?.tree?.sha !== treeSha) throw new Error("the squash and PR head trees differ");
   return treeSha;

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { URLSearchParams } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { cancelCompetingRuns, RELEASE_RUNNER_LABELS } from "../release-runner-priority.mjs";

@@ -430,10 +430,12 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      - name: Build the release payload and check the produced output
+      - name: Build the release payload
         run: |
           npm run clean
           npm run build
+      - name: Assemble and check the release payload
+        run: |
           npm run prepare:bin
           npm run build:ui
           npm run check:editor-release-evidence
