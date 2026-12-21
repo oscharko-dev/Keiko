@@ -6,6 +6,7 @@
 // PATCHes /capsules/:id and asks the parent to reload so every section reflects the new
 // label. Metadata editing is intentionally not exposed yet (no store migration).
 
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useEffect, useRef, useState, type ReactNode, type Ref, type SubmitEvent } from "react";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { Icons } from "@/app/components/desktop/Icons";
@@ -115,12 +116,12 @@ function RenameFields({
         </div>
       ) : null}
       <div className="lkd-rename-actions">
-        <button type="button" className="lk-btn lk-btn-ghost" disabled={busy} onClick={onCancel}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
           {t("common.cancel")}
-        </button>
-        <button type="submit" className="lk-btn lk-btn-primary" disabled={busy} aria-busy={busy}>
+        </Button>
+        <Button type="submit" variant="primary" disabled={busy} aria-busy={busy}>
           {busy ? t("common.saving") : t("common.save")}
-        </button>
+        </Button>
       </div>
     </form>
   );

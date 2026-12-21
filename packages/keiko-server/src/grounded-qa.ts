@@ -205,7 +205,16 @@ import {
   createSemanticRefreshDocumentBudget,
   type SemanticRefreshDocumentBudget,
 } from "./grounded-repo-semantic-search.js";
-import { handleLocalKnowledgeGroundedAsk } from "./local-knowledge-grounded-qa.js";
+import {
+  handleLocalKnowledgeGroundedAsk,
+  knowledgeEmbeddingEpochChangedResult,
+} from "./local-knowledge-grounded-qa.js";
+import {
+  assertKnowledgeEmbeddingEpoch,
+  KnowledgeEmbeddingEpochChanged,
+  type KnowledgeEmbeddingEpoch,
+} from "./knowledge-embedding-epoch.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import {
   buildConnectedScopes,
   createMultiSourceAnswerer,
@@ -2304,6 +2313,7 @@ interface AskWorkerCtx extends GroundedRetrievalContinuityInput {
 
 interface PreparedGroundedAsk {
   readonly onAdmitted?: ((message: ChatMessage) => void) | undefined;
+  readonly onKnowledgeEmbeddingEpoch?: ((epoch: KnowledgeEmbeddingEpoch) => void) | undefined;
   readonly sourceScopeFingerprints?: ReadonlyMap<ChatConnectedScope, string>;
   readonly messageCountBeforeTurn?: number;
   readonly continuityStartedAt?: number;
@@ -3108,6 +3118,7 @@ async function dispatchHybridAsk(
     signal,
     correlationId: prepared.correlationId,
     readinessAdmission: groundedReadinessAdmission(prepared),
+    onKnowledgeEmbeddingEpoch: prepared.onKnowledgeEmbeddingEpoch,
     preSkippedFolders: skippedFolders.map((s) => ({
       label: s.label,
       reason: "not-accessible",
@@ -3191,6 +3202,7 @@ async function dispatchPreparedGroundedAsk(
       prepared.signal,
       groundedReadinessAdmission(prepared),
       prepared.correlationId,
+      prepared.onKnowledgeEmbeddingEpoch,
     );
   }
   return dispatchHybridAsk(preparedWithCanonicalFolders, deps, skippedFolders, hybrid);
@@ -3601,6 +3613,79 @@ async function prepareGroundedMemoryWithContinuity(
   return prepareGroundedMemory(await withGroundedContinuity(admitted, deps), deps);
 }
 
+async function dispatchGroundedAnswerWithEpoch(
+  prepared: PreparedGroundedAsk,
+  deps: UiHandlerDeps,
+  runner: GroundedRunner | undefined,
+  multiSource: MultiSourceSeam | undefined,
+  hybrid: HybridSeam | undefined,
+): Promise<{
+  readonly result: RouteResult;
+  readonly stagedAssistantId?: string;
+  readonly epoch?: KnowledgeEmbeddingEpoch | undefined;
+}> {
+  let epoch: KnowledgeEmbeddingEpoch | undefined;
+  const guarded = withMemoryPromptAdmission(deps, prepared.memory?.result);
+  const result = await dispatchPreparedGroundedAsk(
+    {
+      ...prepared,
+      onKnowledgeEmbeddingEpoch: (bound): void => {
+        epoch = bound;
+      },
+    },
+    { ...guarded, groundedMemoryContextAvailable: hasAnswerOnlyContext(prepared) },
+    runner,
+    multiSource,
+    hybrid,
+  );
+  return result.status === 200 && groundedAnswerBody(result.body)
+    ? { result, stagedAssistantId: result.body.assistantMessageId, epoch }
+    : { result };
+}
+
+async function enrichAndSettleGroundedAnswer(
+  prepared: PreparedGroundedAsk,
+  deps: UiHandlerDeps,
+  result: RouteResult,
+  epoch: KnowledgeEmbeddingEpoch | undefined,
+): Promise<RouteResult> {
+  ensureNotCancelled(prepared.signal);
+  const session =
+    epoch === undefined ? undefined : openKnowledgeStoreForDeps(deps, { recover: false });
+  const assertEvidenceCurrent = (): void => {
+    if (session !== undefined && epoch !== undefined) {
+      assertKnowledgeEmbeddingEpoch(deps, session.store, epoch);
+    }
+  };
+  try {
+    assertEvidenceCurrent();
+    const withMemory = withGroundedCompactionSummary(
+      prepared,
+      await attachGroundedMemory(prepared, deps, result),
+    );
+    ensureNotCancelled(prepared.signal);
+    return settleGroundedChatTurn(prepared, deps, withMemory, assertEvidenceCurrent);
+  } finally {
+    session?.close();
+  }
+}
+
+function refuseGroundedEmbeddingEpoch(
+  prepared: PreparedGroundedAsk,
+  deps: UiHandlerDeps,
+  error: KnowledgeEmbeddingEpochChanged,
+): RouteResult {
+  logChatRejection(
+    "chat.send.rejected",
+    prepared.correlationId,
+    groundedModelId(prepared),
+    deps,
+    409,
+    "grounding-scope",
+  );
+  return knowledgeEmbeddingEpochChangedResult(error, deps, prepared.correlationId);
+}
+
 async function runAdmittedGroundedAsk(
   admitted: PreparedGroundedAsk,
   deps: UiHandlerDeps,
@@ -3623,30 +3708,29 @@ async function runAdmittedGroundedAsk(
     if (staleReadiness !== undefined) {
       return settleGroundedChatTurn(memoryPrepared, deps, staleReadiness);
     }
-    const guarded = withMemoryPromptAdmission(deps, memoryPrepared.memory?.result);
-    const result = await dispatchPreparedGroundedAsk(
+    const staged = await dispatchGroundedAnswerWithEpoch(
       memoryPrepared,
-      { ...guarded, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
+      deps,
       runner,
       multiSource,
       hybrid,
     );
-    if (result.status === 200 && groundedAnswerBody(result.body)) {
-      stagedAssistantId = result.body.assistantMessageId;
-    }
-    ensureNotCancelled(memoryPrepared.signal);
-    const withMemory = withGroundedCompactionSummary(
+    stagedAssistantId = staged.stagedAssistantId;
+    const settled = await enrichAndSettleGroundedAnswer(
       memoryPrepared,
-      await attachGroundedMemory(memoryPrepared, deps, result),
+      deps,
+      staged.result,
+      staged.epoch,
     );
-    ensureNotCancelled(memoryPrepared.signal);
-    const settled = settleGroundedChatTurn(memoryPrepared, deps, withMemory);
     persistGroundedContinuity(memoryPrepared, deps, settled);
     return settled;
   } catch (error) {
     if (stagedAssistantId !== undefined) discardGroundedTurn(stagedAssistantId);
     failGroundedChatTurn(admitted, deps, error instanceof CancelledError);
     if (admitted.signal.aborted) return groundedCancelledResult();
+    if (error instanceof KnowledgeEmbeddingEpochChanged) {
+      return refuseGroundedEmbeddingEpoch(admitted, deps, error);
+    }
     throw error;
   }
 }
@@ -3809,10 +3893,25 @@ function failGroundedChatTurn(
   );
 }
 
+function attachEnrichedGroundedAnswer(
+  prepared: PreparedGroundedAsk,
+  deps: UiHandlerDeps,
+  answer: GroundedAnswer,
+): void {
+  if (
+    answer.memory !== undefined ||
+    hasAnswerOnlyContext(prepared) ||
+    prepared.continuity?.compaction !== undefined
+  ) {
+    deps.store.attachGroundedAnswer(answer.assistantMessageId, answer);
+  }
+}
+
 function settleGroundedChatTurn(
   prepared: PreparedGroundedAsk,
   deps: UiHandlerDeps,
   result: RouteResult,
+  assertEvidenceCurrent?: () => void,
 ): RouteResult {
   const commitTurnId = groundedCommitTurnId(prepared);
   if (result.status !== 200 || !groundedAnswerBody(result.body)) {
@@ -3823,15 +3922,10 @@ function settleGroundedChatTurn(
     discardGroundedTurn(result.body.assistantMessageId);
     return groundedScopeRefusal(prepared, deps, "scope-changed-during-answer");
   }
-  if (
-    result.body.memory !== undefined ||
-    hasAnswerOnlyContext(prepared) ||
-    prepared.continuity?.compaction !== undefined
-  ) {
-    deps.store.attachGroundedAnswer(result.body.assistantMessageId, result.body);
-  }
+  attachEnrichedGroundedAnswer(prepared, deps, result.body);
   let completion;
   try {
+    assertEvidenceCurrent?.();
     completion = deps.store.completeChatTurn(
       prepared.chat.id,
       commitTurnId,

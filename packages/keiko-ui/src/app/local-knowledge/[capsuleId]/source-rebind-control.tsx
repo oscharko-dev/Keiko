@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type {
   KnowledgeCapsuleId,
@@ -134,14 +135,14 @@ export function SourceRebindControl({
   return (
     <div className="lkd-source-rebind">
       {!editing ? (
-        <button
+        <Button
           type="button"
-          className="lk-btn lk-btn-ghost"
+          variant="ghost"
           title={t("localKnowledge.detail.help.rebind")}
           onClick={openEditor}
         >
           {t("localKnowledge.detail.rebind.button")}
-        </button>
+        </Button>
       ) : (
         <div className="lkd-rebind-form">
           <label
@@ -168,15 +169,15 @@ export function SourceRebindControl({
                 if (event.key === "Enter") void submit();
               }}
             />
-            <button
+            <Button
               type="button"
-              className="lk-btn lk-btn-ghost"
+              variant="ghost"
               disabled={busy || !nativeDialogSupported}
               aria-describedby={nativeDialogSupported ? undefined : nativeNoteId}
               onClick={openNativeRootPicker}
             >
               {t("common.browse")}
-            </button>
+            </Button>
           </div>
           {!nativeDialogSupported ? (
             <span id={nativeNoteId} className="dlg-note">
@@ -184,17 +185,12 @@ export function SourceRebindControl({
             </span>
           ) : null}
           <div className="lkd-rebind-actions">
-            <button
-              type="button"
-              className="lk-btn lk-btn-ghost"
-              disabled={busy}
-              onClick={closeEditor}
-            >
+            <Button type="button" variant="ghost" disabled={busy} onClick={closeEditor}>
               {t("common.cancel")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="lk-btn lk-btn-primary"
+              variant="primary"
               disabled={busy || trimmedRoot.length === 0}
               aria-busy={busy}
               onClick={() => void submit()}
@@ -202,7 +198,7 @@ export function SourceRebindControl({
               {busy
                 ? t("localKnowledge.detail.rebind.saving")
                 : t("localKnowledge.detail.rebind.save")}
-            </button>
+            </Button>
           </div>
           <BroadFolderConfirm
             folderPath={trimmedRoot}

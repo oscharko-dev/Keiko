@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../shared/Button";
+
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 // Issue #2245 (Epic #2238, ADR-0128 D4, ADR-0125) — the write-action approval surface.
 //
@@ -247,21 +249,16 @@ function ApprovalActions({
   const t = useTranslate();
   return (
     <div className="acx-actions">
-      <button
-        type="button"
-        className="lk-btn lk-btn-primary"
-        disabled={busy}
-        onClick={() => onApprove(id)}
-      >
+      <Button type="button" variant="primary" disabled={busy} onClick={() => onApprove(id)}>
         {busy
           ? t("atlassianConnectors.approvals.approving")
           : t("atlassianConnectors.approvals.approve")}
-      </button>
-      <button type="button" className="lk-btn" disabled={busy} onClick={() => onReject(id)}>
+      </Button>
+      <Button type="button" variant="default" disabled={busy} onClick={() => onReject(id)}>
         {busy
           ? t("atlassianConnectors.approvals.rejecting")
           : t("atlassianConnectors.approvals.reject")}
-      </button>
+      </Button>
     </div>
   );
 }

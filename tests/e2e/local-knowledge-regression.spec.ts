@@ -1,4 +1,6 @@
+import { buildTextPdf } from "../../packages/keiko-local-knowledge/src/parsers/parser-test-fixtures.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
+import { pairedBrowserStorageState } from "./support/paired-browser-config.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import {
@@ -6,6 +8,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -17,8 +20,14 @@ import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
 import type { AtlassianCredentialPublicMetadata } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { KnowledgeCapsule } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
+import {
+  GATEWAY_RETRIEVAL_SETTINGS_PATH,
+  type EmbeddingMigrationStatusResponse,
+  type GatewayRetrievalSettings,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
 
@@ -281,6 +290,25 @@ with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
   execFileSync("python3", ["-c", script], { stdio: "pipe" });
 }
 
+// Use a curated document when provided. A clean runner still indexes a real multipage PDF
+// across progressive extraction windows, without depending on a maintainer's files.
+function largePdfName(directory: string): string {
+  return existsSync(join(directory, "microsoft-foundry.pdf"))
+    ? "microsoft-foundry.pdf"
+    : "progressive-pages.pdf";
+}
+
+function prepareLargePdf(directory: string): void {
+  if (!INCLUDE_LARGE_PDF) return;
+  const path = join(directory, largePdfName(directory));
+  if (existsSync(path)) return;
+  const pages = Array.from(
+    { length: 128 },
+    (_, i) => `Knowledge Pod regression, indexed page ${String(i + 1)}.`,
+  );
+  writeFileSync(path, buildTextPdf(pages), { flag: "wx" });
+}
+
 function ensureCorpus(): CorpusPaths {
   const paths: CorpusPaths = {
     smallFiles: join(CORPUS_DATA_ROOT, "small-files"),
@@ -374,6 +402,7 @@ function ensureCorpus(): CorpusPaths {
     join(paths.pdfLarge, "microsoft-foundry.pdf"),
   );
 
+  prepareLargePdf(paths.pdfLarge);
   const oversizeFile = join(paths.oversizePicker, "too-large.pdf");
   if (!existsSync(oversizeFile) || statSync(oversizeFile).size <= MAX_FILE_BYTES) {
     writeFileSync(oversizeFile, "%PDF-1.7\nsparse picker limit fixture\n", "utf8");
@@ -710,7 +739,7 @@ async function assertSmallPdfLargeDocumentEvidence(
     ),
   ).toBeVisible();
   await expect(
-    largeDocuments.getByText(/^1 document indexed with partial coverage/u),
+    largeDocuments.getByText(/^1 document processed with partial coverage/u),
   ).toBeVisible();
   await expect(largeDocuments.getByText(/multimodal capability/u)).toBeVisible();
   await assertLargeDocumentResumeControl(request, page, largeDocuments, smallPdfId);
@@ -738,7 +767,8 @@ async function assertLargeDocumentResumeControl(
   await expect(largeDocuments.getByText(/resumable/u)).toBeVisible();
   await expect(
     largeDocuments.getByRole("button", {
-      name: "Resume interrupted large-document indexing",
+      name: "Resume interrupted large-document processing",
+      exact: true,
     }),
   ).toBeVisible();
 }
@@ -1165,8 +1195,12 @@ async function uiDeleteCapsule(page: Page, displayName: string): Promise<void> {
   await uiOpenCapsuleDetails(page, displayName);
   const deleteButton = page.getByRole("button", { name: `Delete Knowledge Pod ${displayName}` });
   await deleteButton.click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog.getByText("Your files stay untouched.")).toBeVisible();
+  const dialog = page.getByRole("alertdialog", { name: `Delete “${displayName}”?`, exact: true });
+  await expect(
+    dialog.getByText("Your files in fixtures › small-files (2 selected files) stay untouched.", {
+      exact: true,
+    }),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("heading", { name: displayName })).toBeVisible();
   await deleteButton.click();
@@ -1319,9 +1353,9 @@ async function runRegressionPass(
   await assertSmallPdfLargeDocumentEvidence(request, page, smallPdfDetail, smallPdfId);
 
   let largePdfId: string | null = null;
-  if (INCLUDE_LARGE_PDF && existsSync(join(corpus.pdfLarge, "microsoft-foundry.pdf"))) {
+  if (INCLUDE_LARGE_PDF) {
     largePdfId = await createCapsule(request, `E2E Pass ${passLabel} Large PDF`);
-    await connectFiles(request, largePdfId, corpus.pdfLarge, ["microsoft-foundry.pdf"]);
+    await connectFiles(request, largePdfId, corpus.pdfLarge, [largePdfName(corpus.pdfLarge)]);
     await indexCapsule(request, largePdfId);
     await expectIndexed(request, largePdfId);
   }
@@ -1399,9 +1433,13 @@ async function runRegressionPass(
   expect(existsSync(join(corpus.smallFiles, "readme.md"))).toBe(true);
 
   await openLocalKnowledge(page);
+  const originals = ["readme.md", "notes.txt"].map((file) => {
+    const path = join(corpus.smallFiles, file);
+    return { path, bytes: readFileSync(path) };
+  });
   await uiDeleteCapsule(page, renamedUiCapsule);
   assertNoRowsForCapsule(pickedCapsule.id);
-  expect(existsSync(join(corpus.smallFiles, "readme.md"))).toBe(true);
+  for (const { path, bytes } of originals) expect(readFileSync(path)).toEqual(bytes);
 
   const tableCounts = Object.fromEntries(
     [
@@ -1473,6 +1511,472 @@ async function uiObserveIndexingOverview(
   // Resume the original journey's unchanged detail/readback and final overview assertions.
   await uiOpenCapsuleDetails(page, capsule.displayName);
 }
+
+async function expectPodTextFits(locator: Locator): Promise<void> {
+  await expect(locator).toBeVisible();
+  await expect
+    .poll(() =>
+      locator.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        const window = element.closest(".window")?.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return [...range.getClientRects()].every(
+          (line) =>
+            line.left >= Math.max(bounds.left, window?.left ?? bounds.left) - 1 &&
+            line.right <= Math.min(bounds.right, window?.right ?? bounds.right) + 1,
+        );
+      }),
+    )
+    .toBe(true);
+}
+
+async function uiAddSpecificDocuments(
+  page: Page,
+  folder: string,
+  capsuleId: string,
+): Promise<void> {
+  const add = page.getByRole("button", { name: "Add documents", exact: true });
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+  await add.click();
+  await page.getByLabel("Folder or file", { exact: true }).fill(folder);
+  await page
+    .getByText("Options: Only some documents, name, code repository", { exact: true })
+    .click();
+  await page
+    .getByLabel("Process only specific documents", { exact: true })
+    .fill("readable.md\nfailed.pdf");
+  const connection = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname ===
+        `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/connection`,
+  );
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const response = await connection;
+  expect(response.status()).toBe(201);
+  expect(response.request().postDataJSON()).toMatchObject({
+    scope: { rootPath: folder, files: ["readable.md", "failed.pdf"] },
+  });
+}
+
+async function uiConfirmRepair(page: Page, request: APIRequestContext, id: string): Promise<void> {
+  const action = page.getByRole("button", { name: "Try again", exact: true });
+  await action.click();
+  const dialog = page.getByRole("dialog", { name: "Repair failed files" });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("pod-page-state")).toContainText("Partly read");
+  await action.click();
+  const finished = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname ===
+        `/api/local-knowledge/capsules/${encodeURIComponent(id)}/reindex`,
+  );
+  await dialog.getByRole("button", { name: "Repair", exact: true }).click();
+  const response = await finished;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).toMatchObject({ capsuleId: id, mode: "repair-failed" });
+  await expect(page.getByTestId("pod-page-state")).toContainText("Ready · 2 documents");
+  expect((await expectIndexed(request, id)).health.failedDocuments).toBe(0);
+}
+
+async function uiUsePodInNewChat(page: Page, name: string, id: string): Promise<Locator> {
+  const chats = page.getByRole("region", { name: /^Chat(?: —|$)/u });
+  const before = await chats.count();
+  const bound = page.waitForResponse((response) => {
+    const request = response.request();
+    return (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === "/api/chats" &&
+      (
+        request.postDataJSON() as {
+          readonly localKnowledgeScopes?: readonly { kind: string; capsuleId?: string }[];
+        }
+      ).localKnowledgeScopes?.some(
+        (scope) => scope.kind === "capsule" && scope.capsuleId === id,
+      ) === true
+    );
+  });
+  await page.getByRole("button", { name: `Use in chat: ${name}` }).click();
+  const connection = await bound;
+  expect(connection.ok()).toBe(true);
+  await expect(chats).toHaveCount(before + 1);
+  const boundChat = chats.filter({
+    has: page.getByRole("button", { name: `Disconnect ${name} from chat`, exact: true }),
+  });
+  await expect(boundChat).toHaveCount(1);
+  await expect(boundChat.getByRole("textbox", { name: "Chat message" })).toBeFocused();
+  return boundChat;
+}
+
+test("adds specific documents, repairs them, and opens an independent bound Chat", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  await activateChatModel(request);
+  const name = "Review documents";
+  // Only the native OS capability is simulated. The shipped manual controls use the real Pod API.
+  await page.route("**/api/native-file-dialog/capability", (route) =>
+    route.fulfill({ json: { supported: false } }),
+  );
+  await resetWorkspaceState(page);
+  await openLocalKnowledge(page);
+  const capsule = await uiCreateCapsule(page, "Documents before rename");
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-select-repair-"));
+  const unreadable = join(folder, "failed.pdf");
+  try {
+    writeFileSync(join(folder, "readable.md"), "A synthetic instruction with enough text to read.");
+    writeFileSync(unreadable, "%PDF-1.7\nThis synthetic PDF is deliberately incomplete.");
+    writeFileSync(join(folder, "excluded.md"), "This document was outside the explicit selection.");
+    await test.step("rename and process only selected documents", async () => {
+      await uiRenameCapsule(page, capsule.displayName, name);
+      await uiOpenCapsuleDetails(page, name);
+      await uiAddSpecificDocuments(page, folder, capsule.id);
+      await expect(page.getByTestId("pod-page-state")).toContainText("Partly read · 2 documents");
+      const before = await detail(request, capsule.id);
+      expect(before.health).toMatchObject({ documentCount: 2, failedDocuments: 1 });
+    });
+    await test.step("repair the replaced document from the Pod page", async () => {
+      rmSync(unreadable);
+      writeSmallTextLayerPdf(unreadable);
+      await uiConfirmRepair(page, request, capsule.id);
+    });
+    await test.step("bind the repaired Pod to a new Chat", () =>
+      uiUsePodInNewChat(page, name, capsule.id));
+  } finally {
+    try {
+      await apiJson(
+        request,
+        "delete",
+        `/api/local-knowledge/capsules/${encodeURIComponent(capsule.id)}`,
+        {},
+      );
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+test("keeps the complete partly read explanation visible in the overview and pod page", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-readable-status-"));
+  const name = "Partly read display";
+  const id = await createCapsule(request, name);
+  try {
+    writeFileSync(join(folder, "readable.md"), "A synthetic instruction with enough text to read.");
+    writeFileSync(
+      join(folder, "broken.pdf"),
+      "%PDF-1.7\nThis synthetic PDF is deliberately incomplete.",
+    );
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    expect((await detail(request, id)).health.failedDocuments).toBe(1);
+
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    const row = page.getByRole("article", { name: "Knowledge Pod: " + name });
+    await expect(row.getByTestId("pod-row-state")).toHaveText("Partly read");
+    const explanation = row.getByText(/^1 of 2 processed · 1 document could not be read$/u);
+    for (const width of [1029, 640]) {
+      await page.setViewportSize({ width, height: 820 });
+      await expectPodTextFits(explanation);
+    }
+
+    await uiOpenCapsuleDetails(page, name);
+    const detailState = page.getByTestId("pod-page-state");
+    await expect(detailState).toContainText("Partly read · 2 documents");
+    await expectPodTextFits(detailState.locator("span"));
+  } finally {
+    try {
+      await apiJson(
+        request,
+        "delete",
+        "/api/local-knowledge/capsules/" + encodeURIComponent(id),
+        {},
+      );
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+test("places a document Pod on the canvas and deletes it without changing its file", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const name = "Canvas deletion fixture";
+  const id = await createCapsule(request, name);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-canvas-delete-"));
+  const original = join(folder, "independent.md");
+  const content = "A synthetic instruction with enough text to read.";
+  let removed = false;
+  try {
+    writeFileSync(original, content);
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    await uiAddAndDragPayload(page, name);
+    await page.getByRole("button", { name: `Open Knowledge Pod ${name}` }).press("Enter");
+    const remove = page.getByRole("button", { name: `Delete Knowledge Pod ${name}` });
+    await remove.click();
+    const dialog = page.getByRole("alertdialog", { name: `Delete “${name}”?` });
+    await expect(dialog.getByText(/^Your files .*stay untouched\.$/u)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await remove.click();
+    await dialog.getByRole("button", { name: "Delete pod", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Knowledge Pods", level: 1 })).toBeVisible();
+    await expect(page.getByRole("article", { name: `Knowledge Pod: ${name}` })).toHaveCount(0);
+    removed = true;
+    assertNoRowsForCapsule(id);
+    expect(readFileSync(original, "utf8")).toBe(content);
+  } finally {
+    try {
+      if (!removed)
+        await apiJson(
+          request,
+          "delete",
+          `/api/local-knowledge/capsules/${encodeURIComponent(id)}`,
+          {},
+        );
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+const MIGRATION_PATH = "/api/local-knowledge/embedding-migration";
+
+function seedPreviouslyProcessedPod(
+  capsule: KnowledgeCapsule,
+  scenario: "change" | "repair",
+): void {
+  // Model setup is fixture data. The migration itself must be confirmed from the real hub.
+  const previous = "synthetic-previous-search-model";
+  const id = sqlQuote(capsule.id);
+  const active = sqlQuote(
+    JSON.stringify({ modelId: previous, provider: capsule.embeddingModelIdentity.provider }),
+  );
+  expect(
+    sqlScalar(
+      [
+        "BEGIN IMMEDIATE;",
+        `UPDATE capsules SET embedding_model_id = ${sqlQuote(previous)} WHERE id = ${id};`,
+        `UPDATE vectors SET embedding_model_id = ${sqlQuote(previous)} WHERE capsule_id = ${id};`,
+        ...(scenario === "change"
+          ? [
+              `INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('central_embedding:active', ${active});`,
+            ]
+          : []),
+        "COMMIT;",
+        `SELECT COUNT(*) FROM vectors WHERE capsule_id = ${id} AND embedding_model_id = ${sqlQuote(previous)};`,
+      ].join("\n"),
+    ),
+  ).toBeGreaterThan(0);
+}
+
+async function uiStartPodMigration(
+  page: Page,
+  capsule: KnowledgeCapsule,
+  scenario: "change" | "repair",
+): Promise<void> {
+  const action =
+    scenario === "change" ? "Choose what happens to each pod" : "Process these pods again";
+  await page.getByRole("button", { name: action, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  if (scenario === "change") {
+    await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  }
+  const start = dialog.getByRole("button", { name: /^Start /u });
+  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 documents` });
+  const reprocess = choice.getByRole("radio").and(choice.locator('input[value="reindex"]'));
+  if (scenario === "change") {
+    await expect(start).toBeDisabled();
+    await reprocess.check();
+  } else {
+    await expect(reprocess).toBeChecked();
+  }
+  await expect(start).toBeEnabled();
+  const admitted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
+  );
+  await start.click();
+  const response = await admitted;
+  expect(response.status()).toBe(202);
+  expect(response.request().postDataJSON()).toEqual({
+    targetModelId: capsule.embeddingModelIdentity.modelId,
+    pods: [{ capsuleId: capsule.id, choice: "reindex" }],
+  });
+}
+
+test("processes a previously indexed document Pod again through the migration panel", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-change-"));
+  const name = "Previously processed documents";
+  const id = await createCapsule(request, name);
+  const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
+  try {
+    writeFileSync(
+      join(folder, "old-index.md"),
+      "A synthetic instruction with enough text to read.",
+    );
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
+      request,
+      "get",
+      capsulePath,
+    );
+    seedPreviouslyProcessedPod(saved.capsule, "change");
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    await uiStartPodMigration(page, saved.capsule, "change");
+
+    await expect
+      .poll(async () => apiJson(request, "get", MIGRATION_PATH))
+      .toMatchObject({
+        active: { modelId: saved.capsule.embeddingModelIdentity.modelId },
+        needed: false,
+        running: false,
+      });
+    const indexed = await expectIndexed(request, id);
+    expect(indexed.health.documentCount).toBe(1);
+    await expect(
+      page
+        .getByRole("article", { name: `Knowledge Pod: ${name}` })
+        .getByRole("button", { name: `Use in chat: ${name}` }),
+    ).toBeVisible();
+  } finally {
+    try {
+      await apiJson(request, "delete", capsulePath, {});
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
+
+async function changePodNoticeLanguage(page: Page, to: "en" | "de"): Promise<void> {
+  const german = to === "de";
+  const from = german ? "Settings" : "Einstellungen";
+  const language = german ? "Interface language" : "Sprache der Oberfläche";
+  await page.getByRole("button", { name: from, exact: true }).click();
+  await page.getByRole("button", { name: german ? "General" : "Allgemein", exact: true }).click();
+  await page.getByRole("combobox", { name: language }).click();
+  await page.getByRole("option", { name: german ? "Deutsch" : "English", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", to);
+  await page
+    .getByRole("button", { name: german ? "Einstellungen" : "Settings", exact: true })
+    .click();
+}
+
+async function capturePodMismatchNotice(page: Page, chat: Locator): Promise<void> {
+  const before = await page.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.evaluate((choice) => {
+      document.documentElement.dataset.theme = choice;
+    }, theme);
+    await chat.screenshot({
+      path: evidenceScreenshotPath(
+        `docs/design-system/evidence/4821/chat-pod-refusal-${theme}-en.png`,
+      ),
+      animations: "disabled",
+    });
+  }
+  await changePodNoticeLanguage(page, "de");
+  const translated = page.getByRole("region", { name: /^Chat(?: —|$)/u }).filter({
+    has: page.getByRole("button", { name: "Knowledge Pods öffnen", exact: true }),
+  });
+  await expect(
+    translated.getByText(/muss mit dem aktuellen Suchmodell neu eingelesen werden/u),
+  ).toBeVisible();
+  await translated.screenshot({
+    path: evidenceScreenshotPath("docs/design-system/evidence/4821/chat-pod-refusal-dark-de.png"),
+    animations: "disabled",
+  });
+  await changePodNoticeLanguage(page, "en");
+  await page.emulateMedia({ colorScheme: null });
+  await page.evaluate((theme) => {
+    if (theme === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  }, before);
+}
+
+test("opens a mismatched Knowledge Pod from Chat and processes it again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  await ensureProject(request);
+  const readiness = await apiJson<{ readonly probes: readonly { name: string; status: string }[] }>(
+    request,
+    "post",
+    "/api/gateway/readiness",
+    { modelId: "e2e-chat-model", options: { probes: ["chat", "tool_calling"] } },
+  );
+  expect(readiness.probes).toEqual(
+    expect.arrayContaining([expect.objectContaining({ name: "tool_calling", status: "passed" })]),
+  );
+  const name = "Previously processed sources";
+  const id = await createCapsule(request, name);
+  const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-repair-"));
+  try {
+    writeFileSync(join(folder, "policy.md"), "The synthetic policy asks visitors to sign the log.");
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
+      request,
+      "get",
+      capsulePath,
+    );
+    await resetWorkspaceState(page);
+    await openLocalKnowledge(page);
+    await uiOpenCapsuleDetails(page, name);
+    const chat = await uiUsePodInNewChat(page, name, id);
+
+    seedPreviouslyProcessedPod(saved.capsule, "repair");
+    const composer = chat.getByRole("textbox", { name: "Chat message" });
+    await composer.fill("What does the synthetic policy ask visitors to do?");
+    await composer.press("Enter");
+    await expect(
+      chat.getByText(
+        `${name} needs to be processed again with the current search model before it can answer.`,
+      ),
+    ).toBeVisible();
+    await capturePodMismatchNotice(page, chat);
+    await chat.getByRole("button", { name: "Open Knowledge Pods", exact: true }).click();
+    await expect(page.getByRole("article", { name: `Knowledge Pod: ${name}` })).toBeVisible();
+    await uiStartPodMigration(page, saved.capsule, "repair");
+    await expect
+      .poll(async () => apiJson(request, "get", capsulePath))
+      .toMatchObject({ capsule: { embeddingModelIdentity: saved.capsule.embeddingModelIdentity } });
+  } finally {
+    try {
+      await apiJson(request, "delete", capsulePath, {});
+    } finally {
+      rmSync(folder, { force: true, recursive: true });
+    }
+  }
+});
 
 test("keeps document selection and indexing bound to the newly created Knowledge Pod", async ({
   page,
@@ -1698,6 +2202,8 @@ test("creates a Knowledge Pod from its name with the normal model-use policy", a
 });
 
 test.describe.serial("Local Knowledge full regression campaign", () => {
+  // A missing control must fail while there is still time to upload a trace.
+  test.use({ actionTimeout: 15_000 });
   let corpus: CorpusPaths;
 
   test.beforeAll(() => {
@@ -1718,6 +2224,8 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     page,
     request,
   }) => {
+    // Keep failures inside the extended job so Playwright can save its trace.
+    test.setTimeout(120_000);
     resetMutableCorpus(corpus);
     resetLocalKnowledgeDb();
     await ensureProject(request);
@@ -1767,9 +2275,15 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
 
     const chatWindow = page.getByRole("region", { name: "Chat — Local Knowledge catalog refresh" });
     const grounding = chatWindow.getByLabel("Grounding mode");
-    await grounding.click();
-    await expect(page.getByRole("option", { name: `Knowledge Pod: ${initialName}` })).toBeVisible();
-    await page.keyboard.press("Escape");
+    const initialOption = page.getByRole("option", { name: `Knowledge Pod: ${initialName}` });
+    await test.step("Open the mounted Chat picker and close it before indexing", async () => {
+      await expect(chatWindow).toBeVisible();
+      await expect(grounding).toBeEnabled();
+      await grounding.click();
+      await expect(initialOption).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(initialOption).toBeHidden();
+    });
 
     const freshName = "Grounding catalog fresh";
     const freshId = await createCapsule(request, freshName);
@@ -1777,14 +2291,19 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     await indexCapsule(request, freshId);
     await expectIndexed(request, freshId);
 
-    await grounding.click();
-    await expect(page.getByRole("option", { name: `Knowledge Pod: ${freshName}` })).toBeVisible();
-    await expect(page.getByRole("option", { name: `Knowledge Pod: ${initialName}` })).toBeVisible();
-    await captureGroundingCatalogEvidence(page, chatWindow);
+    await test.step("Reopen the same picker and find both indexed Pods", async () => {
+      await grounding.click();
+      await expect(page.getByRole("option", { name: `Knowledge Pod: ${freshName}` })).toBeVisible();
+      await expect(initialOption).toBeVisible();
+    });
+    await test.step("Check the reopened picker across display modes", () =>
+      captureGroundingCatalogEvidence(page, chatWindow));
   });
 
   test("runs the persistent Local Knowledge regression plan", async ({ page, request }) => {
-    test.setTimeout(Math.max(90 * 60_000, PASS_COUNT * 25 * 60_000));
+    // The nightly job has one hour including installation, the preceding journeys and trace upload.
+    // Local operators can also supply a much larger corpus and a custom number of passes.
+    test.setTimeout(process.env.CI ? 40 * 60_000 : Math.max(90 * 60_000, PASS_COUNT * 25 * 60_000));
     const assertNoPageErrors = collectPageErrors(page);
     // #2485: the webServer readiness URL answers before every BFF route has settled; poll the
     // health route with a bounded budget instead of asserting the very first response.
@@ -1796,7 +2315,7 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     await expect(health.json()).resolves.toMatchObject({ status: "ok" });
     expect(existsSync(join(corpus.pdfSmall, "small-text-layer.pdf"))).toBe(true);
     if (INCLUDE_LARGE_PDF) {
-      expect(existsSync(join(corpus.pdfLarge, "microsoft-foundry.pdf"))).toBe(true);
+      expect(existsSync(join(corpus.pdfLarge, largePdfName(corpus.pdfLarge)))).toBe(true);
     }
 
     for (let pass = 1; pass <= PASS_COUNT; pass += 1) {
@@ -1814,4 +2333,345 @@ test.describe.serial("Local Knowledge full regression campaign", () => {
     });
     assertNoPageErrors();
   });
+});
+
+const ORIGINAL = "e2e-embedding-model";
+const REPLACEMENT = "e2e-embedding-replacement";
+const HEALTHY_RANKER = "e2e-rank-healthy";
+const FLAT_RANKER = "e2e-rank-flat";
+const SEARCH_MODEL_POD = "Search model journey";
+
+function retrievalFixtureGateway(prefix = ""): string {
+  const port = Number(process.env.KEIKO_LK_E2E_MOCK_GATEWAY_PORT ?? "42186");
+  return `http://127.0.0.1:${String(port)}${prefix}/v1`;
+}
+
+async function openRetrievalSettings(
+  page: Page,
+  locale: "en" | "de",
+  theme: "light" | "dark",
+  start: "home" | "overview",
+): Promise<void> {
+  await page.addInitScript(
+    (preferences) => {
+      localStorage.setItem("keiko.locale", preferences.locale);
+      localStorage.setItem("keiko.theme", preferences.theme);
+    },
+    { locale, theme },
+  );
+  if (start === "overview") {
+    const read = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === MIGRATION_PATH,
+    );
+    await openLocalKnowledge(page);
+    expect(await (await read).json()).toMatchObject({ needed: false, running: false });
+    await expect(
+      page.getByRole("article", { name: "Knowledge Pod: " + SEARCH_MODEL_POD }),
+    ).toBeVisible();
+  } else {
+    await page.goto("/");
+  }
+  const settings = page.getByRole("button", {
+    name: locale === "de" ? "Einstellungen" : "Settings",
+    exact: true,
+  });
+  // Another tab can already have persisted this singleton. The rail button toggles it.
+  await expect(settings).toBeVisible();
+  if ((await settings.getAttribute("aria-pressed")) !== "true") await settings.click();
+  await expect(settings).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+}
+
+async function captureDialog(dialog: Locator, name: string): Promise<void> {
+  await dialog.screenshot({
+    path: evidenceScreenshotPath(`docs/design-system/evidence/4821/${name}.png`),
+    animations: "disabled",
+  });
+}
+
+async function seedCentralModels(request: APIRequestContext): Promise<void> {
+  await apiJson(
+    request,
+    "post",
+    "/api/gateway/setup",
+    {
+      preserveExisting: true,
+      baseUrl: retrievalFixtureGateway(),
+      apiKey: "e2e-mock",
+      deploymentNames: ["e2e-chat-model", ORIGINAL, REPLACEMENT],
+      embeddingModelIds: [ORIGINAL, REPLACEMENT],
+    },
+    200,
+  );
+}
+
+async function cancelGatewaySetupSearchChange(page: Page, settings: Locator): Promise<void> {
+  const configPath = join(STATE_DIR, "keiko.local-knowledge.e2e.config.json");
+  const configDigest = (): string =>
+    createHash("sha256").update(readFileSync(configPath)).digest("hex");
+  const original = configDigest();
+  const editConnection = settings.getByRole("button", { name: "Edit connection" });
+  await editConnection.press("Enter");
+  const setup = page.getByRole("dialog");
+  await setup.getByText("Replace model gateway settings", { exact: true }).click();
+  await setup.getByLabel(/^base url/iu).fill(retrievalFixtureGateway("/edited-gateway"));
+  await setup.getByLabel(/^api token/iu).fill("e2e-mock");
+  const testAndSave = setup.getByRole("button", { name: "Test & save" });
+  await testAndSave.press("Enter");
+  const review = page.getByRole("dialog", { name: "Change the search model?" });
+  await expect(
+    review.getByText(`The connection for ${ORIGINAL} will change.`, { exact: false }),
+  ).toBeVisible();
+  await expect(review.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  expect(configDigest()).toBe(original);
+  await captureDialog(review, "gateway-setup-search-confirmation-light-en");
+  await page.keyboard.press("Tab");
+  await expect(review.getByRole("button", { name: "Change and choose Pods" })).toBeFocused();
+  const cancelled = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/gateway/setup",
+  );
+  await page.keyboard.press("Escape");
+  expect((await cancelled).status()).toBe(200);
+  await expect(review).toBeHidden();
+  expect(configDigest()).toBe(original);
+  await expect(testAndSave).toBeFocused();
+  await setup.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(setup).toBeHidden();
+  await expect(editConnection).toBeFocused();
+}
+
+function roles(request: APIRequestContext): Promise<GatewayRetrievalSettings> {
+  return apiJson(request, "get", GATEWAY_RETRIEVAL_SETTINGS_PATH);
+}
+
+function migration(request: APIRequestContext): Promise<EmbeddingMigrationStatusResponse> {
+  return apiJson(request, "get", MIGRATION_PATH);
+}
+
+async function chooseReranker(
+  page: Page,
+  settings: Locator,
+  request: APIRequestContext,
+): Promise<void> {
+  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+  await opener.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+  await opener.click();
+  const ranker = dialog.getByRole("combobox", { name: "Reranker" });
+  await ranker.selectOption(FLAT_RANKER);
+  await dialog.getByRole("button", { name: "Save reranker" }).click();
+  await expect(dialog.getByText(/did not pass its check/u)).toBeVisible();
+  expect((await roles(request)).rerankerModelId).toBeNull();
+  await ranker.selectOption(HEALTHY_RANKER);
+  await dialog.getByRole("button", { name: "Save reranker" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await roles(request)).rerankerModelId).toBe(HEALTHY_RANKER);
+}
+
+async function verifyTemporaryConnection(page: Page, settings: Locator): Promise<void> {
+  const pattern = `**${GATEWAY_RETRIEVAL_SETTINGS_PATH}`;
+  await page.route(pattern, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    const body: unknown = request.postDataJSON();
+    if (typeof body !== "object" || body === null || !("action" in body)) return route.fallback();
+    const { action } = body;
+    if (action !== "preview-embedding" && action !== "set-reranker") return route.fallback();
+    const code =
+      action === "preview-embedding"
+        ? "EMBEDDING_CONNECTION_UNAVAILABLE"
+        : "RERANKER_CONNECTION_UNAVAILABLE";
+    await route.fulfill({
+      status: 409,
+      json: { error: { code, message: "Temporary connection" } },
+    });
+  });
+  try {
+    const search = settings.getByRole("combobox", { name: "Search model" });
+    const selected = await search.inputValue();
+    await search.selectOption(REPLACEMENT);
+    await expect(
+      settings.getByRole("status").filter({ hasText: /Choose “Edit connection” to save/iu }),
+    ).toBeVisible();
+    await expect(search).toHaveValue(selected);
+    await settings.getByRole("button", { name: "Choose reranker" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+    const ranker = dialog.getByRole("combobox", { name: "Reranker" });
+    const save = dialog.getByRole("button", { name: "Save reranker" });
+    await ranker.selectOption(HEALTHY_RANKER);
+    await save.click();
+    const hint = dialog
+      .getByRole("status")
+      .filter({ hasText: /Choose “Edit connection” to save/iu });
+    await expect(hint).toBeVisible();
+    await expect(save).toBeDisabled();
+    await ranker.selectOption({ label: "Off" });
+    await expect(hint).toBeHidden();
+    await expect(save).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  } finally {
+    await page.unroute(pattern);
+  }
+}
+
+async function verifyChangedModelFile(page: Page, settings: Locator): Promise<void> {
+  const path = join(STATE_DIR, "keiko.local-knowledge.e2e.config.json");
+  const original = readFileSync(path);
+  const edited = Buffer.concat([original, Buffer.from("\n")]);
+  const search = settings.getByRole("combobox", { name: "Search model" });
+  const selected = await search.inputValue();
+  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const dialog = page.getByRole("dialog", { name: "Choose reranker" });
+  writeFileSync(path, edited);
+  try {
+    await search.selectOption(REPLACEMENT);
+    await expect(settings.getByText(/Restart Keiko/)).toBeVisible();
+    await expect(search).toHaveValue(selected);
+    await opener.click();
+    await expect(dialog.getByText(/Restart Keiko/)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Save reranker" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+  } finally {
+    // Restore only the test's own edit to the per-run copy. Never replace a concurrent write.
+    expect(readFileSync(path).equals(edited)).toBe(true);
+    writeFileSync(path, original);
+  }
+}
+
+async function confirmSearchModel(
+  page: Page,
+  settings: Locator,
+  request: APIRequestContext,
+  previous: EmbeddingMigrationStatusResponse,
+): Promise<void> {
+  const search = settings.getByRole("combobox", { name: "Search model" });
+  const dialog = page.getByRole("dialog", { name: "Change the search model?" });
+  const originalSelection = await search.inputValue();
+  await search.focus();
+  await search.selectOption(REPLACEMENT);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue(originalSelection);
+  expect((await roles(request)).effectiveEmbeddingModelId).toBe(ORIGINAL);
+  await search.selectOption(REPLACEMENT);
+  const podCount = previous.pods.length;
+  const documentCount = previous.pods.reduce((sum, pod) => sum + pod.documentCount, 0);
+  await expect(
+    dialog.getByText(
+      `Knowledge Pods affected (${String(podCount)}) · Documents affected (${String(documentCount)})`,
+    ),
+  ).toBeVisible();
+  await captureDialog(dialog, "search-model-confirmation-light-en");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await roles(request)).effectiveEmbeddingModelId).toBe(ORIGINAL);
+  expect((await migration(request)).needed).toBe(false);
+
+  await search.selectOption(REPLACEMENT);
+  await dialog.getByRole("button", { name: "Change and choose Pods" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await roles(request)).effectiveEmbeddingModelId).toBe(REPLACEMENT);
+  expect(await migration(request)).toMatchObject({
+    active: { modelId: ORIGINAL },
+    target: { modelId: REPLACEMENT },
+    needed: true,
+    running: false,
+  });
+}
+
+async function captureGermanConfirmation(page: Page, request: APIRequestContext): Promise<void> {
+  // Use the ordinary paired fixture with independent workspace storage. A second tab in the
+  // same context can restore the foreground Pods window over the Settings dialog.
+  const browser = page.context().browser();
+  if (browser === null) throw new Error("Missing browser for the second language");
+  const german = await browser.newPage({
+    baseURL: new URL(page.url()).origin,
+    storageState: pairedBrowserStorageState(),
+  });
+  try {
+    await resetWorkspaceState(german);
+    await openRetrievalSettings(german, "de", "dark", "home");
+    await german.getByRole("combobox", { name: "Suchmodell" }).selectOption(ORIGINAL);
+    const dialog = german.getByRole("dialog", { name: "Suchmodell wechseln?" });
+    await dialog.getByRole("button", { name: "Abbrechen" }).click({ trial: true });
+    await captureDialog(dialog, "search-model-confirmation-dark-de");
+    await dialog.getByRole("button", { name: "Abbrechen" }).click();
+    await expect(dialog).toBeHidden();
+    expect((await roles(request)).effectiveEmbeddingModelId).toBe(REPLACEMENT);
+  } finally {
+    await german.close();
+  }
+}
+
+async function processPodAgain(page: Page, request: APIRequestContext): Promise<void> {
+  const hub = page.getByRole("region", { name: /^Knowledge Pods/u });
+  await hub.getByRole("button", { name: "Choose what happens to each pod" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Change the search model?" });
+  await confirmation.getByRole("button", { name: "Continue" }).click();
+  const choices = page.getByRole("dialog", { name: "What should happen to each Knowledge Pod?" });
+  await choices
+    .getByRole("group", { name: "For all pods" })
+    .getByRole("radio", { name: "Leave as is" })
+    .check();
+  await choices
+    .getByRole("group", { name: `${SEARCH_MODEL_POD} · 1 documents` })
+    .getByRole("radio", { name: "Process again" })
+    .check();
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
+  );
+  await choices.getByRole("button", { name: "Start processing" }).click();
+  expect((await started).status()).toBe(202);
+  await expect.poll(async () => (await migration(request)).active?.modelId).toBe(REPLACEMENT);
+}
+
+test("Models confirms the search choice and opens the real Pods migration @retrieval-settings", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await seedCentralModels(request);
+  mkdirSync(CORPUS_DATA_ROOT, { recursive: true });
+  await ensureProject(request);
+  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-settings-search-model-"));
+  writeFileSync(
+    join(folder, "model-selection.md"),
+    "A synthetic document about search model selection.",
+  );
+  const id = await createCapsule(request, SEARCH_MODEL_POD);
+  const path = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
+  try {
+    await connectFolder(request, id, folder);
+    await indexCapsule(request, id);
+    await expectIndexed(request, id);
+    const previous = await migration(request);
+    expect(previous.active?.modelId).toBe(ORIGINAL);
+    await resetWorkspaceState(page);
+    await openRetrievalSettings(page, "en", "light", "overview");
+    const settings = page.getByRole("region", { name: /^Settings/u });
+    await cancelGatewaySetupSearchChange(page, settings);
+    await verifyTemporaryConnection(page, settings);
+    await verifyChangedModelFile(page, settings);
+    await chooseReranker(page, settings, request);
+    await confirmSearchModel(page, settings, request, previous);
+    await processPodAgain(page, request);
+    await captureGermanConfirmation(page, request);
+  } finally {
+    await apiJson(request, "delete", path, {});
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

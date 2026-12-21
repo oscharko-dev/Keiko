@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../shared/Button";
+
 import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey as MessageKey,
@@ -180,9 +182,9 @@ export function ConnectorScopeForm({
               }
             }}
           />
-          <button type="button" className="lk-btn" onClick={scope.addKey}>
+          <Button type="button" variant="default" onClick={scope.addKey}>
             {t("atlassianConnectors.scope.addKey")}
-          </button>
+          </Button>
         </div>
         {scope.error !== undefined ? (
           <p className="acx-error" role="alert">

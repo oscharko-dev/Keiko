@@ -399,17 +399,25 @@ async function ensureGroundingParityProject(
   }
 }
 
-async function createGroundingParityChat(
+async function createVoiceChat(
   request: APIRequestContext,
   projectPath: string,
   title: string,
-): Promise<GroundingParityChat> {
+): Promise<ChatResponse> {
   const create = await request.post("/api/chats", {
     headers: MUTATION_HEADERS,
     data: { projectPath, title, selectedModel: CHAT_MODEL_ID },
   });
   expect(create.status()).toBe(201);
-  const created = (await create.json()) as ChatResponse;
+  return (await create.json()) as ChatResponse;
+}
+
+async function createGroundingParityChat(
+  request: APIRequestContext,
+  projectPath: string,
+  title: string,
+): Promise<GroundingParityChat> {
+  const created = await createVoiceChat(request, projectPath, title);
   const connect = await request.patch(`/api/chats?id=${encodeURIComponent(created.chat.id)}`, {
     headers: MUTATION_HEADERS,
     data: {
@@ -1267,6 +1275,62 @@ test("voice dialogue @smoke — Realtime WebRTC uses canonical chat turns (AC1/A
   request,
 }) => {
   await dialogueTurnFlow(page, request);
+});
+
+test("voice dialogue @smoke — an oversized attachment list stays staged and the transcript persists", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(fakeRealtimeInit({ emitTranscript: true }));
+  await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
+  const sends = captureVoiceChatSends(page);
+  await captureSynthesizedTexts(page);
+  await activateChatModel(request);
+  const projectPath = createGroundingParityFixture();
+  await ensureGroundingParityProject(request, projectPath);
+  const { chat } = await createVoiceChat(request, projectPath, "Release notes");
+  await seedGroundingParityChat(page, chat);
+  await page.goto("/");
+
+  const picker = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach file", exact: true }).click();
+  await (
+    await picker
+  ).setFiles(
+    Array.from({ length: 17 }, (_, index) => ({
+      name: "note-" + String(index) + ".txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("notes"),
+    })),
+  );
+  const files = page.getByRole("button", { name: /Remove attachment note-/u });
+  await expect(files).toHaveCount(17);
+  await page.getByRole("switch", { name: "Voice dialogue mode" }).click();
+  await expectActiveComposerSettled(page);
+  await expect(
+    page.getByText("Keep up to 16 files or your next spoken question will go without them."),
+  ).toBeInViewport();
+  await expect(page.getByText("Sent with your next spoken turn")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Your spoken question was sent without attachments because more than 16 files were selected. Try again with up to 16.",
+    ),
+  ).toBeInViewport();
+  const scope = expectCanonicalVoiceSend(sends, "what is the deploy status");
+  const payload = sends.canonicalPayloads()[0];
+  expect(payload).not.toHaveProperty("attachments");
+  expect(payload).not.toHaveProperty("documentContext");
+  expect(payload).not.toHaveProperty("attachmentIntent");
+  await expect
+    .poll(() => persistedVoiceTurnCounts(request, scope))
+    .toEqual({ assistant: 1, user: 1 });
+  await expect(files).toHaveCount(17);
+  const last = page.getByRole("button", { name: "Remove attachment note-16.txt" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await last.click();
+  await expect(files).toHaveCount(16);
+  await expect(page.getByText("Sent with your next spoken turn")).toBeInViewport();
 });
 
 test("voice dialogue @smoke — Whisper-style STT and TTS complete a browser dialogue turn", async ({

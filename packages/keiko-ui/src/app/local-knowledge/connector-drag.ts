@@ -109,6 +109,8 @@ export function dispatchConnectorDrop(
  * chat window (refused with the parallel-session notice at the limit), a connector node, and the
  * ordinary connector-to-chat binding.
  */
+export const LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT = "keiko:local-knowledge-overview-requested";
+
 export const LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT = "keiko:local-knowledge-use-in-chat";
 
 export interface LocalKnowledgeUseInChatDetail {

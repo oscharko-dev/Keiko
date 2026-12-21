@@ -3164,8 +3164,8 @@ export function useWorkspace(
   // Cmd/Ctrl+Alt+Arrow can arm and commit a snap without re-attaching the keydown
   // listener when the (memoized) snap actions change identity.
   snapChordRef.current = snap;
-  const connectActions = useMemo(
-    () =>
+  const makeWorkspaceConnectActions = useCallback(
+    (focus: ConnectArgs["focus"]) =>
       makeConnectActions({
         wsRef,
         viewRef,
@@ -3176,7 +3176,7 @@ export function useWorkspace(
         connsByEndpointRef,
         connectingRef,
         connectCleanupRef,
-        focus: focusWindow,
+        focus,
         setConns,
         setConnecting,
         onConnectionOutcome: setConnectionOutcome,
@@ -3198,7 +3198,6 @@ export function useWorkspace(
       connsByEndpointRef,
       connectingRef,
       connectCleanupRef,
-      focusWindow,
       setConns,
       setConnecting,
       stableScopeBind,
@@ -3208,6 +3207,22 @@ export function useWorkspace(
       stableGitChangeBind,
       stableGitChangeUnbind,
     ],
+  );
+  const connectActions = useMemo(
+    () => makeWorkspaceConnectActions(focusWindow),
+    [makeWorkspaceConnectActions, focusWindow],
+  );
+  const connect = useCallback<WorkspaceApi["connect"]>(
+    (a, b, shouldFocus) => {
+      if (shouldFocus === undefined) {
+        connectActions.connect(a, b);
+        return;
+      }
+      makeWorkspaceConnectActions((id) => {
+        if (shouldFocus()) focusWindow(id);
+      }).connect(a, b);
+    },
+    [connectActions, makeWorkspaceConnectActions, focusWindow],
   );
   cancelConnectRef.current = connectActions.cancelConnect;
 
@@ -3657,7 +3672,7 @@ export function useWorkspace(
       removeConn: connectActions.removeConn,
       updateConnBoundScope,
       updateConnGitChangeScope,
-      connect: connectActions.connect,
+      connect,
       linkedFilesRoot: connectActions.linkedFilesRoot,
       linkedFilesContext: connectActions.linkedFilesContext,
       linkedAllFilesRoots: connectActions.linkedAllFilesRoots,
@@ -3685,6 +3700,7 @@ export function useWorkspace(
       splitFrontWithActivation,
       cascadeWithActivation,
       connectActions,
+      connect,
       closeActions,
       activateWindow,
       focusWindow,

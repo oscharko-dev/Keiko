@@ -507,19 +507,3 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-
-/* Forced colours: the accent fill and its dark ink are theme colours, so the connect forms' primary
-   step names the person's own system pair, as the shared Button does (Button.module.css). */
-@media (forced-colors: active) {
-  button.cmpPrimaryStep,
-  button.cmpPrimaryStep:hover:not(:disabled) {
-    border-color: ButtonText;
-    color: ButtonText;
-    background: ButtonFace;
-  }
-
-  button.cmpPrimaryStep:disabled {
-    border-color: GrayText;
-    color: GrayText;
-  }
-}

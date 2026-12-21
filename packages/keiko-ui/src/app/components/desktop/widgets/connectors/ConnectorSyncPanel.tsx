@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../shared/Button";
+
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 // Issue #2245 (Epic #2238, ADR-0128 D5) — per-connector sync surface.
 //
@@ -181,25 +183,15 @@ export function ConnectorSyncPanel({
     <div className="acx-section" data-testid="acx-sync">
       <ConnectorScopeForm provider={provider} onChange={ctrl.onScopeChange} />
       <div className="acx-actions">
-        <button
-          type="button"
-          className="lk-btn lk-btn-primary"
-          onClick={ctrl.start}
-          disabled={!ctrl.canStart}
-        >
+        <Button type="button" variant="primary" onClick={ctrl.start} disabled={!ctrl.canStart}>
           {ctrl.busy ? t("atlassianConnectors.sync.starting") : t("atlassianConnectors.sync.start")}
-        </button>
+        </Button>
         {isRunning(ctrl.job) ? (
-          <button
-            type="button"
-            className="lk-btn lk-btn-danger"
-            onClick={ctrl.cancel}
-            disabled={ctrl.cancelling}
-          >
+          <Button type="button" variant="ghost" onClick={ctrl.cancel} disabled={ctrl.cancelling}>
             {ctrl.cancelling
               ? t("atlassianConnectors.sync.cancelling")
               : t("atlassianConnectors.sync.cancel")}
-          </button>
+          </Button>
         ) : null}
       </div>
       {ctrl.error !== undefined ? (

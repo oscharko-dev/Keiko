@@ -64,6 +64,7 @@ export {
   cutOverEmbeddingMigration,
   listEmbeddingMigrationPods,
   readActiveCentralEmbedding,
+  readActiveCentralEmbeddingEpoch,
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,

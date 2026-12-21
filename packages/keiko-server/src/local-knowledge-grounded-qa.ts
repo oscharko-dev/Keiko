@@ -1,3 +1,4 @@
+import { correlationIdOrUnknown } from "./correlation.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
   type GatewayCallRequest,
@@ -38,17 +39,17 @@ import { logGroundedPromptSelection } from "./chat-activity.js";
 import { createHash } from "node:crypto";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
-  createSqliteAuditSink,
   getCapsule,
   getCapsuleSet,
   listCapsuleSources,
   readHtmlManualSourceMetadata,
+  readActiveCentralEmbedding,
+  readActiveCentralEmbeddingEpoch,
   readCitationExcerpt,
   resolveHtmlManualCitationTarget,
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
   type AnswerGenerator,
-  type CentralEmbeddingModel,
   type RetrievalDependencies,
   type AnswerGeneratorInput,
   type KnowledgeStore,
@@ -120,6 +121,18 @@ import {
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
 import { activeCentralEmbeddingModel } from "./local-knowledge-handlers.js";
+import {
+  bindKnowledgeEvidenceEpoch,
+  KnowledgeEmbeddingEpochChanged,
+  type KnowledgeEmbeddingEpoch,
+  withKnowledgeEvidenceEpoch,
+} from "./knowledge-embedding-epoch.js";
+import {
+  beginKnowledgeContextAudit,
+  recordKnowledgeRetrieval,
+  referenceAllowsEvidencePersistence,
+  withKnowledgeContextDispatchObservation,
+} from "./grounded-knowledge-audit.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
@@ -193,13 +206,6 @@ const QUERY_TRANSFORM_MAX_CHARS = 240;
 const MAX_CITATION_LABEL_PART_CHARS = 160;
 const MAX_CITATION_LABEL_CHARS = 512;
 const METADATA_WHITESPACE_PATTERN = /\s+/gu;
-
-interface CapsuleUsageSummary {
-  readonly capsuleId: KnowledgeCapsuleId;
-  readonly sourceIds: readonly KnowledgeSourceId[];
-  readonly chunkIds: readonly string[];
-  readonly referenceCount: number;
-}
 
 interface AskInput {
   readonly chatId: string;
@@ -342,16 +348,57 @@ function embeddingRequestForProvider(
   };
 }
 
-// Every Knowledge Pod retrieval path binds the ONE central embedding model (#4821); a pod indexed
-// with another model is refused instead of being queried in its own vector space.
 export function centralEmbeddingModelOption(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
-): {
-  readonly centralEmbeddingModel?: CentralEmbeddingModel;
-} {
-  const central = activeCentralEmbeddingModel(currentGatewayConfig(deps), store);
-  return central === undefined ? {} : { centralEmbeddingModel: central };
+): KnowledgeEmbeddingEpoch["searchOptions"] {
+  const model =
+    activeCentralEmbeddingModel(currentGatewayConfig(deps), store) ??
+    readActiveCentralEmbedding(store);
+  return model === undefined ? {} : { centralEmbeddingModel: model };
+}
+
+export function captureScopedKnowledgeEmbeddingEpoch(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+): KnowledgeEmbeddingEpoch {
+  // Capture the epoch before resolving the model so a cutover during resolution is detectable.
+  return {
+    indexEpoch: readActiveCentralEmbeddingEpoch(store),
+    gatewayGeneration: deps.gatewayConfig?.generation(),
+    searchOptions: centralEmbeddingModelOption(deps, store),
+  };
+}
+
+export function recordKnowledgeEmbeddingEpochChange(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  error: KnowledgeEmbeddingEpochChanged,
+  retrying: boolean,
+): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    ...serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: "POST /api/chats/messages/grounded",
+      source: retrying
+        ? "grounded.qa.embedding-epoch-retried"
+        : "grounded.qa.embedding-epoch-changed",
+      error,
+      redact: (): string => "server-operation-failed",
+    }),
+    errorClass: "invalid-request",
+    diagnosticOutcome: retrying ? "routine" : "request-refused",
+    ...(retrying ? {} : { httpStatus: 409 }),
+  });
+}
+
+export function knowledgeEmbeddingEpochChangedResult(
+  error: KnowledgeEmbeddingEpochChanged,
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): RouteResult {
+  recordKnowledgeEmbeddingEpochChange(deps, correlationId, error, false);
+  return { status: 409, body: errorBody(error.code, error.message, correlationId) };
 }
 
 export function createEmbeddingAdapter(deps: UiHandlerDeps): OpenAIEmbeddingAdapter | RouteResult {
@@ -893,7 +940,6 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     private readonly model: ModelPort,
     private readonly modelId: string,
     private readonly store: KnowledgeStore,
-    private readonly auditSink: ReturnType<typeof createSqliteAuditSink>,
     private readonly redactExcerpt: (value: string) => string,
     private readonly limits: ReturnType<typeof currentGroundingLimits>,
     private readonly context: AnswerGeneratorContext,
@@ -902,20 +948,6 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   public async generate(input: AnswerGeneratorInput): Promise<string> {
     this.lastInput = input;
     const response = await this.answerResponse(input);
-    const occurredAt = Date.now();
-    for (const usage of summariseReferenceUsage(this.sentReferences)) {
-      if (!capsuleAllowsEvidencePersistence(getCapsule(this.store, usage.capsuleId))) continue;
-      this.auditSink.emit({
-        kind: "model-context-sent",
-        capsuleId: usage.capsuleId,
-        sourceIds: usage.sourceIds,
-        chunkIds: usage.chunkIds,
-        referenceCount: usage.referenceCount,
-        citationCount: this.sentReferences.length,
-        modelId: this.modelId,
-        occurredAt,
-      });
-    }
     this.measuredPromptTokens = response.usage.promptTokens;
     // Only a natural stop is complete: a length cut, a content filter, an error or a cancellation is not.
     this.lastComplete = response.finishReason === "stop";
@@ -1203,13 +1235,17 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     purpose: GroundedSynthesisPurpose,
   ): Promise<NormalizedResponse> {
     const toolTurn = this.context.deps.chatToolTurn;
-    if (toolTurn === undefined) return this.model.call(request, signal);
+    const model = withKnowledgeContextDispatchObservation(
+      this.model,
+      beginKnowledgeContextAudit(this.store, this.sentReferences, this.modelId),
+    );
+    if (toolTurn === undefined) return model.call(request, signal);
     const limits = profile ?? DEFAULT_CONTEXT_PROFILE;
     const outputTokensMax = limits.reservedOutputTokens;
     return callPluralGroundedSynthesis({
       purpose,
       retryFollows,
-      model: this.model,
+      model,
       deps: this.context.deps,
       evidenceCount: this.sentReferences.length,
       evidenceSources: sentReferenceSources(this.sentReferences, this.redactExcerpt),
@@ -1404,103 +1440,6 @@ function citationStableId(
 
 function selectedSourceCount(selected: SelectedLocalKnowledgeScope): number {
   return new Set(selected.capsules.flatMap((capsule) => capsule.sourceIds)).size;
-}
-
-function summariseReferenceUsage(
-  references: readonly AnswerGeneratorInput["references"][number][],
-): readonly CapsuleUsageSummary[] {
-  const byCapsule = new Map<
-    KnowledgeCapsuleId,
-    { sourceIds: Set<KnowledgeSourceId>; chunkIds: Set<string>; referenceCount: number }
-  >();
-  for (const reference of references) {
-    const current = byCapsule.get(reference.capsuleId) ?? {
-      sourceIds: new Set<KnowledgeSourceId>(),
-      chunkIds: new Set<string>(),
-      referenceCount: 0,
-    };
-    current.sourceIds.add(reference.citation.sourceId);
-    current.chunkIds.add(String(reference.chunkId));
-    current.referenceCount += 1;
-    byCapsule.set(reference.capsuleId, current);
-  }
-  return [...byCapsule.entries()]
-    .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1))
-    .map(([capsuleId, value]) => ({
-      capsuleId,
-      sourceIds: [...value.sourceIds].sort((a, b) => (String(a) < String(b) ? -1 : 1)),
-      chunkIds: [...value.chunkIds].sort((a, b) => a.localeCompare(b)),
-      referenceCount: value.referenceCount,
-    }));
-}
-
-function capsuleAllowsEvidencePersistence(capsule: KnowledgeCapsule | undefined): boolean {
-  if (capsule === undefined) return false;
-  return resolveScopeModelUsePolicy([capsule]).operations.evidencePersistence === "allow";
-}
-
-function referenceAllowsEvidencePersistence(
-  store: KnowledgeStore,
-  reference: RetrievalReference,
-): boolean {
-  return capsuleAllowsEvidencePersistence(getCapsule(store, reference.capsuleId));
-}
-
-function emitRetrievalAudit(
-  sink: ReturnType<typeof createSqliteAuditSink>,
-  selected: SelectedLocalKnowledgeScope,
-  result: Awaited<ReturnType<typeof runGroundedAnswer>>,
-  occurredAt: number,
-): void {
-  const usage = summariseReferenceUsage(result.references);
-  if (usage.length === 0) {
-    for (const capsule of selected.capsules) {
-      if (!capsuleAllowsEvidencePersistence(capsule)) continue;
-      sink.emit({
-        kind: "retrieval-performed",
-        capsuleId: capsule.id,
-        sourceIds: capsule.sourceIds,
-        chunkIds: [],
-        referenceCount: 0,
-        noEvidence: result.noEvidence,
-        occurredAt,
-      });
-    }
-    return;
-  }
-  for (const entry of usage) {
-    const capsule = selected.capsules.find((item) => String(item.id) === String(entry.capsuleId));
-    if (!capsuleAllowsEvidencePersistence(capsule)) continue;
-    sink.emit({
-      kind: "retrieval-performed",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      noEvidence: result.noEvidence,
-      occurredAt,
-    });
-  }
-}
-
-function emitAnswerContextAudit(
-  sink: ReturnType<typeof createSqliteAuditSink>,
-  store: KnowledgeStore,
-  result: Awaited<ReturnType<typeof runGroundedAnswer>>,
-  occurredAt: number,
-): void {
-  for (const entry of summariseReferenceUsage(result.references)) {
-    if (!capsuleAllowsEvidencePersistence(getCapsule(store, entry.capsuleId))) continue;
-    sink.emit({
-      kind: "answer-context-assembled",
-      capsuleId: entry.capsuleId,
-      sourceIds: entry.sourceIds,
-      chunkIds: entry.chunkIds,
-      referenceCount: entry.referenceCount,
-      citationCount: entry.referenceCount,
-      occurredAt,
-    });
-  }
 }
 
 export const LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES = 100;
@@ -1751,6 +1690,7 @@ function citationsAndActivityForAnswer(
     ],
     diagnostics: activityLog.diagnostics,
     correlationId: activityLog.correlationId,
+    redactLabel,
   });
   return { citations, retrievalActivity };
 }
@@ -1854,6 +1794,7 @@ function buildStateFailureAnswer(input: {
     skipped: [{ selected, reason: stateFailure.reason }],
     diagnostics: input.diagnostics,
     correlationId: input.correlationId,
+    redactLabel: input.redactLabel,
   });
   return {
     ...answer,
@@ -1929,12 +1870,19 @@ function rerankerDocumentText(
   );
 }
 
-function createReferenceReranker(
+function referenceRerankerForScope(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
+  selected: SelectedLocalKnowledgeScope,
   limits: ReturnType<typeof currentGroundingLimits>,
-  policy: RerankSelectionPolicy,
+  admission: Pick<ScopedGroundedPorts, "assertCurrent"> &
+    Pick<ScopedGroundedAnswerContext, "correlationId">,
 ): ReferenceReranker {
+  const { operations } = resolveScopeModelUsePolicy(selected.capsules);
+  const policy: RerankSelectionPolicy = {
+    externalReranking: operations.externalReranking,
+    localReranking: operations.localReranking,
+  };
   return {
     rerank: async (input): Promise<ReferenceRerankerResult> => {
       // The reranker judges a wider pool than the answer keeps, so it can lift a passage fusion
@@ -1952,24 +1900,13 @@ function createReferenceReranker(
         topN: limits.maxPromptReferences,
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
         policy,
+        assertEvidenceCurrent: admission.assertCurrent,
+        correlationId: admission.correlationId,
         fallbackMode: "slice-topN",
       });
       return { references: result.selected, diagnostics: result.diagnostics };
     },
   };
-}
-
-function referenceRerankerForScope(
-  deps: UiHandlerDeps,
-  store: KnowledgeStore,
-  selected: SelectedLocalKnowledgeScope,
-  limits: ReturnType<typeof currentGroundingLimits>,
-): ReferenceReranker {
-  const policy = resolveScopeModelUsePolicy(selected.capsules);
-  return createReferenceReranker(deps, store, limits, {
-    externalReranking: policy.operations.externalReranking,
-    localReranking: policy.operations.localReranking,
-  });
 }
 
 type ScopedGroundedResult = Awaited<ReturnType<typeof runGroundedAnswer>>;
@@ -2025,6 +1962,7 @@ const UNAVAILABLE_ACTIVITY_REASONS = new Set<KnowledgePodRetrievalActivityReason
   "no-scope",
   "no-vectors",
   "incompatible-embedding-identity",
+  "reindex-required",
   "dense-scan-too-large",
   "scope-not-ready",
   "indexing-in-progress",
@@ -2376,52 +2314,79 @@ function cachedActivitySummary(
   return summary;
 }
 
+type PodActivityOutcome = Pick<
+  KnowledgePodRetrievalActivityPod,
+  "state" | "modes" | "reasonCodes"
+> & {
+  readonly referenceCount: number;
+  readonly citationCount: number;
+};
+
+function projectedPodDisplayName(name: string, redactLabel: LabelRedactor | undefined): string {
+  return activityDisplayName(redactLabel?.(name) ?? name);
+}
+
 function activityPod(
   store: KnowledgeStore,
   cache: ActivitySummaryCache,
   capsule: KnowledgeCapsule,
-  state: KnowledgePodRetrievalActivityState,
-  modes: readonly KnowledgePodRetrievalActivityMode[],
-  reasonCodes: readonly KnowledgePodRetrievalActivityReasonCode[],
-  counts: { readonly referenceCount: number; readonly citationCount: number },
+  outcome: PodActivityOutcome,
+  redactLabel: LabelRedactor | undefined,
 ): KnowledgePodRetrievalActivityPod {
   const summary = cachedActivitySummary(store, cache, capsule);
   return {
     podId: activityPodId(summary.id),
     podKind: "pod",
-    displayName: activityDisplayName(summary.displayName),
-    state,
-    modes,
-    reasonCodes,
+    displayName: projectedPodDisplayName(summary.displayName, redactLabel),
+    state: outcome.state,
+    modes: outcome.modes,
+    reasonCodes: outcome.reasonCodes,
     sourceIds: activitySourceIds(summary.sourceIds),
     counts: {
       sourceCount: summary.sourceCount,
       documentCount: summary.documentCount,
       chunkCount: summary.chunkCount,
       vectorCount: summary.vectorCount,
-      referenceCount: counts.referenceCount,
-      citationCount: counts.citationCount,
+      referenceCount: outcome.referenceCount,
+      citationCount: outcome.citationCount,
     },
   };
 }
+
+const REINDEX_REQUIRED_OUTCOME: PodActivityOutcome = {
+  state: "unavailable",
+  modes: ["local-only"],
+  reasonCodes: ["reindex-required"],
+  referenceCount: 0,
+  citationCount: 0,
+};
 
 function podsForSource(
   store: KnowledgeStore,
   cache: ActivitySummaryCache,
   source: KnowledgePodRetrievalActivitySourceInput,
+  redactLabel: LabelRedactor | undefined,
 ): readonly KnowledgePodRetrievalActivityPod[] {
   const refCounts = countReferencesByCapsule(source.result.references);
+  const refused = new Set(source.result.retrievalDiagnostics?.refusedCentralEmbeddingCapsuleIds);
   return source.selected.capsules.map((capsule) => {
+    if (refused.has(capsule.id)) {
+      return activityPod(store, cache, capsule, REINDEX_REQUIRED_OUTCOME, redactLabel);
+    }
     const referenceCount = refCounts.get(String(capsule.id)) ?? 0;
     const citationCount = source.result.citationCounts.get(String(capsule.id)) ?? 0;
     return activityPod(
       store,
       cache,
       capsule,
-      stateForPod(source.result, referenceCount, capsule.id),
-      activityModes(source.result),
-      reasonCodesForPod(source.result, referenceCount, capsule.id),
-      { referenceCount, citationCount },
+      {
+        state: stateForPod(source.result, referenceCount, capsule.id),
+        modes: activityModes(source.result),
+        reasonCodes: reasonCodesForPod(source.result, referenceCount, capsule.id),
+        referenceCount,
+        citationCount,
+      },
+      redactLabel,
     );
   });
 }
@@ -2430,15 +2395,25 @@ function podsForSkipped(
   store: KnowledgeStore,
   cache: ActivitySummaryCache,
   source: KnowledgePodRetrievalActivitySkippedInput,
+  redactLabel: LabelRedactor | undefined,
 ): readonly KnowledgePodRetrievalActivityPod[] {
   return source.selected.capsules.map((capsule) => {
     const reason = skippedReasonForCapsule(source.selected, capsule, source.reason);
     const modes: readonly KnowledgePodRetrievalActivityMode[] =
       reason === "policy-denied" ? ["local-only", "sealed"] : ["local-only"];
-    return activityPod(store, cache, capsule, stateForReason(reason), modes, [reason], {
-      referenceCount: 0,
-      citationCount: 0,
-    });
+    return activityPod(
+      store,
+      cache,
+      capsule,
+      {
+        state: stateForReason(reason),
+        modes,
+        reasonCodes: [reason],
+        referenceCount: 0,
+        citationCount: 0,
+      },
+      redactLabel,
+    );
   });
 }
 
@@ -2585,14 +2560,21 @@ function mergeDuplicatePods(
   return [...merged.values()];
 }
 
-function boundedActivityPods(
-  pods: readonly KnowledgePodRetrievalActivityPod[],
-): readonly KnowledgePodRetrievalActivityPod[] {
-  if (pods.length <= MAX_RETRIEVAL_ACTIVITY_PODS) return pods;
+function boundedActivityPods(pods: readonly KnowledgePodRetrievalActivityPod[]): {
+  readonly pods: readonly KnowledgePodRetrievalActivityPod[];
+  readonly omittedReindexRequiredCount: number;
+} {
+  if (pods.length <= MAX_RETRIEVAL_ACTIVITY_PODS) return { pods, omittedReindexRequiredCount: 0 };
+  const reindexRequired = pods.filter((pod) => pod.reasonCodes.includes("reindex-required"));
+  const other = pods.filter((pod) => !pod.reasonCodes.includes("reindex-required"));
+  const ordered = [...reindexRequired, ...other];
   const visibleCount = MAX_RETRIEVAL_ACTIVITY_PODS - 1;
-  const visible = pods.slice(0, visibleCount);
-  const collapsed = collapsedActivityPod(pods.slice(visibleCount));
-  return collapsed === undefined ? visible : [...visible, collapsed];
+  const visible = ordered.slice(0, visibleCount);
+  const collapsed = collapsedActivityPod(ordered.slice(visibleCount));
+  return {
+    pods: collapsed === undefined ? visible : [...visible, collapsed],
+    omittedReindexRequiredCount: Math.max(0, reindexRequired.length - visibleCount),
+  };
 }
 
 function summaryForActivity(
@@ -2630,17 +2612,27 @@ export function buildKnowledgePodRetrievalActivity(input: {
   readonly store: KnowledgeStore;
   readonly sources: readonly KnowledgePodRetrievalActivitySourceInput[];
   readonly skipped?: readonly KnowledgePodRetrievalActivitySkippedInput[] | undefined;
+  readonly redactLabel?: LabelRedactor | undefined;
 }): KnowledgePodRetrievalActivity {
   const summaryCache: ActivitySummaryCache = new Map();
   const rawPods = [
-    ...input.sources.flatMap((source) => podsForSource(input.store, summaryCache, source)),
-    ...(input.skipped ?? []).flatMap((source) => podsForSkipped(input.store, summaryCache, source)),
+    ...input.sources.flatMap((source) =>
+      podsForSource(input.store, summaryCache, source, input.redactLabel),
+    ),
+    ...(input.skipped ?? []).flatMap((source) =>
+      podsForSkipped(input.store, summaryCache, source, input.redactLabel),
+    ),
   ];
   const pods = mergeDuplicatePods(rawPods);
-  const boundedPods = boundedActivityPods(pods);
+  const bounded = boundedActivityPods(pods);
   const activity: KnowledgePodRetrievalActivity = {
     schemaVersion: KNOWLEDGE_POD_RETRIEVAL_ACTIVITY_SCHEMA_VERSION,
-    summary: summaryForActivity(pods, input.sources),
+    summary: {
+      ...summaryForActivity(pods, input.sources),
+      ...(bounded.omittedReindexRequiredCount > 0
+        ? { omittedReindexRequiredCount: bounded.omittedReindexRequiredCount }
+        : {}),
+    },
     privacy: {
       localFirst: true,
       rawContentExposed: false,
@@ -2648,7 +2640,7 @@ export function buildKnowledgePodRetrievalActivity(input: {
       privatePathsExposed: false,
       directVectorScoreComparison: false,
     },
-    pods: boundedPods,
+    pods: bounded.pods,
   };
   const validation = validateKnowledgePodRetrievalActivity(activity);
   if (!validation.ok) {
@@ -2675,6 +2667,7 @@ export function tryBuildKnowledgePodRetrievalActivity(input: {
   readonly store: KnowledgeStore;
   readonly sources: readonly KnowledgePodRetrievalActivitySourceInput[];
   readonly skipped?: readonly KnowledgePodRetrievalActivitySkippedInput[] | undefined;
+  readonly redactLabel?: LabelRedactor | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly correlationId?: string | undefined;
 }): KnowledgePodRetrievalActivity | undefined {
@@ -2745,7 +2738,35 @@ function attachGroundedAnswerWithPreviewCitations(
 // "the documents do not say" included) and then the canonical assessment block. The generic notice
 // would only repeat what the answer already says; without retrieved evidence the block stands
 // alone. The source-backed part stays held to every citation rule; the UI labels the block.
-function scopedAssistantContent(result: ScopedGroundedResult, input: AskInput): string {
+function namedReindexRefusal(
+  result: ScopedGroundedResult,
+  selected: SelectedLocalKnowledgeScope,
+  question: string,
+  redactLabel: LabelRedactor,
+): string | undefined {
+  const refused = new Set(result.retrievalDiagnostics?.refusedCentralEmbeddingCapsuleIds);
+  const names = selected.capsules
+    .filter((capsule) => refused.has(capsule.id))
+    .map((capsule) => projectedPodDisplayName(capsule.displayName, redactLabel));
+  if (names.length === 0) return undefined;
+  const german = shouldUseGermanForSystemAnswer(question);
+  const labels = new Intl.ListFormat(german ? "de" : "en").format(names);
+  if (names.length === 1) {
+    return german
+      ? `${labels} muss mit dem aktuellen Suchmodell neu eingelesen werden, bevor der Pod antworten kann.`
+      : `${labels} needs to be processed again with the current search model before it can answer.`;
+  }
+  return german
+    ? `${labels} müssen mit dem aktuellen Suchmodell neu eingelesen werden, bevor die Pods antworten können.`
+    : `${labels} need to be processed again with the current search model before they can answer.`;
+}
+
+function scopedAssistantContent(
+  result: ScopedGroundedResult,
+  input: AskInput,
+  selected: SelectedLocalKnowledgeScope,
+  deps: UiHandlerDeps,
+): string {
   if (result.ownAssessment !== undefined) {
     return composeOwnAssessment(
       result.noEvidence ? "" : result.answer.trim(),
@@ -2753,9 +2774,14 @@ function scopedAssistantContent(result: ScopedGroundedResult, input: AskInput): 
     );
   }
   const noEvidenceReason = enforcedNoEvidenceReason(result);
-  return noEvidenceReason === undefined
-    ? result.answer.trim()
-    : localKnowledgeNoEvidenceAnswer(noEvidenceReason, input.content);
+  if (noEvidenceReason === undefined) return result.answer.trim();
+  if (noEvidenceReason === "incompatible-embedding-identity") {
+    const message = namedReindexRefusal(result, selected, input.content, (value) =>
+      redactText(deps, value),
+    );
+    if (message !== undefined) return message;
+  }
+  return localKnowledgeNoEvidenceAnswer(noEvidenceReason, input.content);
 }
 
 function persistRedactedGroundedExchange(
@@ -2773,103 +2799,61 @@ function persistRedactedGroundedExchange(
   );
 }
 
-async function appendLocalKnowledgeNumericEntailment(
-  answer: GroundedAnswer,
+// Judge against the sent references and delivered tool excerpts before persisting the answer.
+async function settleScopedCitationSupport(
   result: ScopedGroundedResult,
   numericEvidence: readonly NumericEntailmentEvidence[],
   selected: SelectedLocalKnowledgeScope,
-  context: ScopedGroundedAnswerContext & { readonly modelId: string },
+  context: ScopedEvidenceAnswerContext,
   deps: UiHandlerDeps,
-): Promise<SettledCitationSupport | undefined> {
+): Promise<readonly GroundedUncertainty[]> {
   if (
     result.noEvidence ||
     result.answerOnlyContextUsed === true ||
     result.references.length === 0
   ) {
-    return undefined;
+    return [];
   }
+  context.assertEvidenceCurrent();
   const stage = createEntailmentStage(
     deps,
     selected.capsules,
     context.modelId,
     {
       diagnostics: deps.diagnostics,
-      ...(context.correlationId === undefined ? {} : { correlationId: context.correlationId }),
+      correlationId: context.correlationId,
+      assertEvidenceCurrent: context.assertEvidenceCurrent,
     },
     context.signal,
   );
-  if (stage === undefined) return settleWithoutJudge(answer, result);
-  const markers = await stage.evaluateNumeric(result.answer, numericEvidence, Date.now());
+  const markers =
+    stage === undefined
+      ? []
+      : await stage.evaluateNumeric(result.answer, numericEvidence, Date.now());
   if (context.signal.aborted) {
     throw new CancelledError("grounded request cancelled");
   }
-  const judged =
-    markers.length === 0
-      ? answer
-      : {
-          ...answer,
-          uncertainty: [
-            ...answer.uncertainty,
-            ...markers.map((marker) => ({
-              kind: marker.kind,
-              claim: redactText(deps, marker.claim),
-            })),
-          ],
-        };
-  return settleAfterJudge(judged, result, markers);
+  context.assertEvidenceCurrent();
+  const caveat = citationSupportCaveat(result, stage !== undefined, markers);
+  logScopedCitationSupport(result, caveat, context.correlationId);
+  const uncertainty = markers.map((marker) => ({
+    kind: marker.kind,
+    claim: redactText(deps, marker.claim),
+  }));
+  if (caveat === "none" || caveat === "judge-undecided") return uncertainty;
+  const marker = entailmentUnavailableMarker(Date.now());
+  return [...uncertainty, { kind: marker.kind, claim: marker.claim }];
 }
 
-// The answer with its settled support caveat and the reason for it, recorded on
-// search.citations.support-settled once the caveat is decided (PR #3678 review).
-interface SettledCitationSupport {
-  readonly answer: GroundedAnswer;
-  readonly caveat: CitationSupportCaveat;
-}
-
-function settleWithoutJudge(
-  answer: GroundedAnswer,
+function citationSupportCaveat(
   result: ScopedGroundedResult,
-): SettledCitationSupport {
-  const caveated = withWeakCitationCaveat(answer, result);
-  return { answer: caveated, caveat: caveated === answer ? "none" : "no-judge" };
-}
-
-// A stage that ran is no verdict on a weak citation whose claim it could not read: the claim
-// stripper leaves no text for `[The repository enforces MFA] [1]`, so no judge call covers [1]
-// (PR #3678 review, P1). Such a citation keeps the fail-closed caveat.
-function settleAfterJudge(
-  judged: GroundedAnswer,
-  result: ScopedGroundedResult,
+  hasJudge: boolean,
   markers: readonly UncertaintyMarker[],
-): SettledCitationSupport {
-  if (markers.some((marker) => marker.kind === "entailment-unavailable")) {
-    return { answer: judged, caveat: "judge-undecided" };
-  }
-  if (weakCitationsJudged(result)) return { answer: judged, caveat: "none" };
-  const caveated = withWeakCitationCaveat(judged, result);
-  return { answer: caveated, caveat: caveated === judged ? "none" : "unjudged-citation" };
-}
-
-// Judges the answer's numeric citations and records the settled caveat once it is decided.
-async function settleScopedCitationSupport(
-  answer: GroundedAnswer,
-  result: ScopedGroundedResult,
-  numericEvidence: readonly NumericEntailmentEvidence[],
-  selected: SelectedLocalKnowledgeScope,
-  context: ScopedGroundedAnswerContext & { readonly modelId: string },
-  deps: UiHandlerDeps,
-): Promise<GroundedAnswer> {
-  const settled = await appendLocalKnowledgeNumericEntailment(
-    answer,
-    result,
-    numericEvidence,
-    selected,
-    context,
-    deps,
-  );
-  if (settled === undefined) return answer;
-  logScopedCitationSupport(result, settled.caveat, context.correlationId);
-  return settled.answer;
+): CitationSupportCaveat {
+  if (markers.some((marker) => marker.kind === "entailment-unavailable")) return "judge-undecided";
+  if (hasJudge && weakCitationsJudged(result)) return "none";
+  if ((result.weakCitationCount ?? 0) === 0 && !hidesCitedProse(result)) return "none";
+  return hasJudge ? "unjudged-citation" : "no-judge";
 }
 
 // The settled caveat of a Knowledge Pod answer, logged after the entailment decision.
@@ -2922,26 +2906,6 @@ function weakCitationsJudged(result: ScopedGroundedResult): boolean {
   );
   const used = countByIndex(citationMarkerIndices(result.answer));
   return [...weak].every((index) => (judged.get(index) ?? 0) >= (used.get(index) ?? 0));
-}
-
-// Weak lexical overlap is not a verdict. An in-range marker stays attached so the reader can open
-// its source. When no entailment judge read the claim, nothing confirmed that the source supports
-// it, so the answer carries the fail-closed "support could not be verified" caveat instead of
-// presenting the citation as confirmed support (PR #3678 review; the unrelated-evidence pins in
-// citation-attacher.test.ts). When the judge read every weak citation's claim, its verdict (or its
-// own unavailable marker) replaces the caveat. A cited claim whose bracketed prose the claim
-// stripper hides is unverified whatever its overlap, judge or not (PR #3678 review, P1).
-function withWeakCitationCaveat(
-  answer: GroundedAnswer,
-  result: ScopedGroundedResult,
-): GroundedAnswer {
-  if ((result.weakCitationCount ?? 0) === 0 && !hidesCitedProse(result)) return answer;
-  if (answer.uncertainty.some((marker) => marker.kind === "entailment-unavailable")) return answer;
-  const caveat = entailmentUnavailableMarker(Date.now());
-  return {
-    ...answer,
-    uncertainty: [...answer.uncertainty, { kind: caveat.kind, claim: caveat.claim }],
-  };
 }
 
 function buildPersistedScopedAnswer(input: {
@@ -3052,7 +3016,7 @@ interface PersistScopedGroundedAnswerInput {
   readonly selected: SelectedLocalKnowledgeScope;
   readonly result: ScopedGroundedResult;
   readonly startedAt: number;
-  readonly context: ScopedGroundedAnswerContext & { readonly modelId: string };
+  readonly context: ScopedEvidenceAnswerContext;
   readonly numericEvidence: readonly NumericEntailmentEvidence[];
   readonly promptContext?: GroundedPromptContextWire | undefined;
 }
@@ -3065,17 +3029,29 @@ function withScopedPromptContext(
 }
 
 async function persistScopedGroundedAnswer(
-  persistedInput: PersistScopedGroundedAnswerInput,
+  input: PersistScopedGroundedAnswerInput,
 ): Promise<GroundedAnswer> {
-  const { chat, input, deps, env, selected, result, startedAt, context, numericEvidence } =
-    persistedInput;
+  const { result, numericEvidence, selected, context, deps, startedAt } = input;
   const elapsedMs = Date.now() - startedAt;
-  const auditSink = createSqliteAuditSink(env.store);
-  const occurredAt = Date.now();
-  emitRetrievalAudit(auditSink, selected, result, occurredAt);
-  if (result.references.length > 0)
-    emitAnswerContextAudit(auditSink, env.store, result, occurredAt);
-  const assistantContent = scopedAssistantContent(result, input);
+  const citationUncertainty = await settleScopedCitationSupport(
+    result,
+    numericEvidence,
+    selected,
+    context,
+    deps,
+  );
+  if (context.signal.aborted) throw new CancelledError("grounded request cancelled");
+  context.assertEvidenceCurrent();
+  return publishScopedGroundedAnswer(input, citationUncertainty, elapsedMs);
+}
+
+function publishScopedGroundedAnswer(
+  persistedInput: PersistScopedGroundedAnswerInput,
+  citationUncertainty: readonly GroundedUncertainty[],
+  elapsedMs: number,
+): GroundedAnswer {
+  const { chat, input, deps, env, selected, result, context } = persistedInput;
+  const assistantContent = scopedAssistantContent(result, input, selected, deps);
   logScopedAnswerEvidence(result, deps, context.correlationId);
   const persisted = persistRedactedGroundedExchange(deps, chat, input, assistantContent);
   const sourceLookup = buildSelectedScopeSourceLookup(env.store, selected);
@@ -3092,16 +3068,12 @@ async function persistScopedGroundedAnswer(
     deps,
     correlationId: context.correlationId,
   });
-  const entailed = await settleScopedCitationSupport(
-    answer,
-    result,
-    numericEvidence,
-    selected,
-    context,
-    deps,
-  );
+  const cited =
+    citationUncertainty.length === 0
+      ? answer
+      : { ...answer, uncertainty: [...answer.uncertainty, ...citationUncertainty] };
   const finalAnswer = withToolResultsAsSource(
-    withScopedPromptContext(entailed, persistedInput.promptContext),
+    withScopedPromptContext(cited, persistedInput.promptContext),
     deps.chatToolTurn,
   );
   attachGroundedAnswerWithPreviewCitations(
@@ -3132,23 +3104,23 @@ function createScopedAnswerGenerator(
     ),
     modelId,
     env.store,
-    createSqliteAuditSink(env.store),
     (value: string): string => redactText(deps, value),
     limits,
     context,
   );
 }
 
-// The trailing three positional parameters `runScopedGroundedAnswer` used to take (signal,
-// readinessAdmission, correlationId) bundled into one object so the function itself stays under
-// the repository's 7-parameter ceiling (Sonar S107) as ADR-0173 D5 g9's correlationId threading
-// added an 8th. Grouped together because all three travel together for the lifetime of a single
-// grounded-ask attempt, unlike `chat`/`input`/`deps`/`env`/`selected`, which each name a different
-// piece of state.
+/** Request-local state shared by retrieval and answer preparation. */
 interface ScopedGroundedAnswerContext {
   readonly signal: AbortSignal;
   readonly readinessAdmission: ConversationReadinessAdmission;
   readonly correlationId: string | undefined;
+  readonly onKnowledgeEmbeddingEpoch?: ((epoch: KnowledgeEmbeddingEpoch) => void) | undefined;
+}
+
+interface ScopedEvidenceAnswerContext extends ScopedGroundedAnswerContext {
+  readonly modelId: string;
+  readonly assertEvidenceCurrent: () => void;
 }
 
 function scopedCitationFaithfulness(
@@ -3178,24 +3150,29 @@ function generatorContext(
   return { deps, correlationId, chatId: chat.id, userMessageId: input.userMessage?.id };
 }
 
-function scopedRetrievalDependencies(
+function scopedQuestionSources(
   deps: UiHandlerDeps,
   env: Pick<ReturnType<typeof openStoreForDeps>, "store" | "vectorIndex">,
-  embeddingAdapter: OpenAIEmbeddingAdapter,
-  transform: {
-    readonly model: ModelPort;
-    readonly modelId: string;
-    readonly correlationId: string | undefined;
-  },
-): RetrievalDependencies {
-  const { model, modelId, correlationId } = transform;
-  return {
+  selected: SelectedLocalKnowledgeScope,
+  limits: ReturnType<typeof currentGroundingLimits>,
+  ports: ScopedGroundedPorts & Pick<ScopedEvidenceAnswerContext, "modelId" | "correlationId">,
+): Pick<
+  Parameters<typeof runGroundedAnswer>[0],
+  "retrieval" | "referenceReranker" | "citationFaithfulness"
+> {
+  const { model, modelId, correlationId, epoch, embeddingAdapter } = ports;
+  const retrieval: RetrievalDependencies = {
     store: env.store,
     embeddingAdapter,
     ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
     queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
     vectorIndex: env.vectorIndex,
-    ...centralEmbeddingModelOption(deps, env.store),
+    ...epoch.searchOptions,
+  };
+  return {
+    retrieval,
+    referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits, ports),
+    citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
   };
 }
 
@@ -3220,6 +3197,35 @@ function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
     : {};
 }
 
+interface ScopedGroundedPorts {
+  readonly embeddingAdapter: OpenAIEmbeddingAdapter;
+  readonly model: ModelPort;
+  readonly epoch: KnowledgeEmbeddingEpoch;
+  readonly assertCurrent: () => void;
+}
+
+function scopedGroundedPorts(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  modelId: string,
+  readinessAdmission: ConversationReadinessAdmission,
+): ScopedGroundedPorts | RouteResult {
+  const embeddingAdapter = createEmbeddingAdapter(deps);
+  if ("status" in embeddingAdapter) return embeddingAdapter;
+  const resolved = resolveModel(deps, modelId, readinessAdmission);
+  if ("status" in resolved) return resolved;
+  const binding = bindKnowledgeEvidenceEpoch(
+    deps,
+    store,
+    captureScopedKnowledgeEmbeddingEpoch(deps, store),
+  );
+  return {
+    embeddingAdapter,
+    ...binding,
+    model: withKnowledgeEvidenceEpoch(resolved, binding.assertCurrent),
+  };
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3228,26 +3234,23 @@ async function runScopedGroundedAnswer(
   selected: SelectedLocalKnowledgeScope,
   context: ScopedGroundedAnswerContext,
 ): Promise<GroundedAnswer | RouteResult> {
-  const { signal, readinessAdmission, correlationId } = context;
-  const embeddingAdapter = createEmbeddingAdapter(deps);
-  if ("status" in embeddingAdapter) return embeddingAdapter;
+  const { signal, correlationId } = context;
   const modelId = input.modelId ?? chat.selectedModel;
-  const model = resolveModel(deps, modelId, readinessAdmission);
-  if ("status" in model) return model;
+  const ports = scopedGroundedPorts(deps, env.store, modelId, context.readinessAdmission);
+  if ("status" in ports) return ports;
+  context.onKnowledgeEmbeddingEpoch?.(ports.epoch);
+  const { model, assertCurrent } = ports;
   const limits = currentGroundingLimits(deps);
   const generation = generatorContext(chat, input, deps, correlationId);
   const generator = createScopedAnswerGenerator(model, modelId, env, limits, generation);
   const startedAt = Date.now();
   const result = await runGroundedAnswer(
     {
-      retrieval: scopedRetrievalDependencies(deps, env, embeddingAdapter, {
-        model,
-        modelId,
-        correlationId,
-      }),
+      ...scopedQuestionSources(deps, env, selected, limits, { ...ports, modelId, correlationId }),
       answerGenerator: generator,
-      referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits),
-      citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
+      observeRetrieval: (retrieval): void => {
+        recordKnowledgeRetrieval(env.store, selected.capsules, retrieval);
+      },
       ...promptOnlyFollowUpSearch(deps),
       signal,
     },
@@ -3256,6 +3259,7 @@ async function runScopedGroundedAnswer(
   if (signal.aborted) {
     throw new CancelledError("grounded request cancelled");
   }
+  assertCurrent();
   return await persistScopedGroundedAnswer({
     chat,
     input,
@@ -3264,7 +3268,7 @@ async function runScopedGroundedAnswer(
     selected,
     result,
     startedAt,
-    context: { ...context, modelId },
+    context: { ...context, modelId, assertEvidenceCurrent: assertCurrent },
     numericEvidence: generator.numericEntailmentEvidence(),
     promptContext: generator.promptContext(),
   });
@@ -3319,6 +3323,9 @@ export function mapGroundedAskError(
       body: errorBody(error.code, "Grounded request was cancelled.", correlationId),
     };
   }
+  if (error instanceof KnowledgeEmbeddingEpochChanged) {
+    return knowledgeEmbeddingEpochChangedResult(error, deps, correlationId);
+  }
   emitGatewayErrorDiagnostic(
     deps,
     error,
@@ -3354,6 +3361,7 @@ export async function handleLocalKnowledgeGroundedAsk(
   signal: AbortSignal,
   readinessAdmission?: ConversationReadinessAdmission,
   correlationId?: string,
+  onKnowledgeEmbeddingEpoch?: (epoch: KnowledgeEmbeddingEpoch) => void,
 ): Promise<RouteResult> {
   const modelId = input.modelId ?? chat.selectedModel;
   const effectiveAdmission = localKnowledgeReadinessAdmission(deps, modelId, readinessAdmission);
@@ -3371,6 +3379,7 @@ export async function handleLocalKnowledgeGroundedAsk(
       signal,
       readinessAdmission: effectiveAdmission,
       correlationId,
+      onKnowledgeEmbeddingEpoch,
     });
     if ("status" in answer) return answer;
     return { status: 200, body: answer };

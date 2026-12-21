@@ -917,7 +917,12 @@ describe("gateway readiness route", () => {
       // Index 1 is the probe's matching document: it sits second, so only a real ranking gets it
       // to the top.
       .mockResolvedValueOnce(
-        jsonResponse({ results: [{ index: 1, relevance_score: 0.99 }] }),
+        jsonResponse({
+          results: [
+            { index: 1, relevance_score: 0.99 },
+            { index: 0, relevance_score: 0.09 },
+          ],
+        }),
       ) as typeof fetch;
     const config: GatewayConfig = {
       ...gatewayConfig(),
@@ -946,14 +951,46 @@ describe("gateway readiness route", () => {
   });
 
   it.each([
-    { title: "returns the first document only", results: [{ index: 0 }] },
+    {
+      title: "returns the first document only",
+      results: [{ index: 0, relevance_score: 0.8 }],
+      expectedStatus: "unsupported",
+    },
     {
       title: "returns every document in input order with no scores",
       results: [{ index: 0 }, { index: 1 }],
+      expectedStatus: "failed",
     },
-  ])("does not pass a reranker that $title", async ({ results }) => {
-    // An engine that ignores the query answers in input order. The probe must place the matching
-    // document anywhere but first, or that engine and a working one are indistinguishable.
+    {
+      title: "only returns the matching document",
+      results: [{ index: 1, relevance_score: 0.8 }],
+      expectedStatus: "unsupported",
+    },
+    {
+      title: "has tied scores in the expected order",
+      results: [
+        { index: 1, relevance_score: 0.7 },
+        { index: 0, relevance_score: 0.7 },
+      ],
+      expectedStatus: "unsupported",
+    },
+    {
+      title: "has only near-zero scores in the expected order",
+      results: [
+        { index: 1, relevance_score: 4e-9 },
+        { index: 0, relevance_score: -2e-9 },
+      ],
+      expectedStatus: "unsupported",
+    },
+    {
+      title: "puts the match first but scores it below the unrelated document",
+      results: [
+        { index: 1, relevance_score: -3 },
+        { index: 0, relevance_score: -2 },
+      ],
+      expectedStatus: "unsupported",
+    },
+  ])("does not pass a reranker that $title", async ({ results, expectedStatus }) => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(chatPayload("OK")))
@@ -974,7 +1011,7 @@ describe("gateway readiness route", () => {
     if ("status" in report) return;
     expect(report.probes).toEqual([
       expect.objectContaining({ name: "chat", status: "passed" }),
-      expect.objectContaining({ name: "reranker", status: "unsupported" }),
+      expect.objectContaining({ name: "reranker", status: expectedStatus }),
     ]);
     expect(report.verifiedCapabilities.reranker).not.toBe(true);
     deps.store.close();
@@ -1000,7 +1037,14 @@ describe("gateway readiness route", () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes("rerank")) {
         rerankUrls.push(url);
-        return Promise.resolve(jsonResponse({ results: [{ index: 1, relevance_score: 0.99 }] }));
+        return Promise.resolve(
+          jsonResponse({
+            results: [
+              { index: 1, relevance_score: 0.99 },
+              { index: 0, relevance_score: 0.09 },
+            ],
+          }),
+        );
       }
       // Simulate a concurrent gateway-setup save landing while the chat probe is awaited.
       current = saved;

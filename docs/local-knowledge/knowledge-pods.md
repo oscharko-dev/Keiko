@@ -197,17 +197,16 @@ Embedding-space governance adds a redacted profile layer over the existing
 - `reindexRecommended` when compatibility is unknown or incompatible;
 - `queryEmbeddingAllowed` when policy allows semantic query embedding for the profile.
 
-Legacy pods that do not carry hardening fields such as normalization, instruction
-version, and embedding-space fingerprint are `unknown`, not silently compatible. They
-remain usable through lexical retrieval, but the UI can present local reindex guidance.
-Incompatible or unavailable semantic lanes fail closed for vector retrieval and do not
-pretend to be successful dense searches.
+The profile reports `unknown` when legacy metadata lacks fields such as normalization,
+instruction version or an embedding-space fingerprint. For Knowledge Pod answers, the
+[central model guard](#one-central-embedding-model) decides admission before either
+retrieval lane runs. It compares old indexes without an endpoint fingerprint by their
+stored model ID. A Pod that fails that central check contributes neither keyword nor
+vector results.
 
-Query-time retrieval embeds once per distinct compatible embedding identity. Dense
-candidates are ranked inside their embedding lane first. RRF then fuses lane-local dense
-ranks with lexical ranks; it never sorts dense candidates from heterogeneous lanes by
-raw vector score. This preserves ADR-0036: raw vector scores are only meaningful inside
-one embedding space.
+An admitted Knowledge Pod uses the active central model. Reciprocal rank fusion combines
+the dense and keyword ranks. Raw vector scores are meaningful only within one embedding
+space, as recorded in ADR-0036.
 
 The retrieval diagnostics include redacted embedding lane evidence: lane id, participating
 pod ids, vector count, dense candidate count, query-embedding participation, and a closed
@@ -459,8 +458,13 @@ on its own.
 otherwise with the configured one. Retrieval refuses, as a whole, any pod whose index was built with
 another model or through another endpoint: neither its dense lane nor its keyword lane contributes,
 no question vector is requested for it, its embedding lane reports `identity-incompatible`, and a
-question to such pods alone answers with the `incompatible-embedding-identity` re-index state. Two
-embedding spaces are never combined in one answer. Pod health names the cause:
+question to such pods alone answers with the `incompatible-embedding-identity` re-index state.
+Chat names the refused pods with evidence-safe labels, including when another pod can answer. The
+**Open Knowledge Pods** action brings the overview forward so the person can choose and confirm
+processing again. When a question reaches more Pods than the activity panel can list, it shows
+Pods that need processing first and counts any further refusals. Each refusal records the pod
+digest, refusal reason and affected count in the Activity Log. Two embedding spaces are never
+combined in one answer. Pod health names the cause:
 `pinned-model-not-central` when the pod's model is configured but is not the active one,
 `gateway-provider-mismatch` when the model id still matches but its endpoint changed,
 `pinned-model-not-configured` when the pod's model is no longer configured at all, and
@@ -471,18 +475,19 @@ place; while the active model has left the configuration and the change is unfin
 refused with a message that points to the Knowledge Pods hub. Pods indexed before the endpoint
 fingerprint existed are compared by model id alone.
 
-**Changing the model.** When the configured model differs from the active one, the Knowledge Pods
-hub shows a banner naming both models. Its dialog first confirms the change with the number of
-pods and documents affected, then asks for every pod, or all at once: re-index now, delete, or
-leave as is. Start stays disabled until every pod has a choice, and deleting needs its own
-acknowledgement of exactly the pods to delete. Nothing is re-indexed or deleted without that
-choice; a configuration edit on its own changes nothing.
+**Choosing and changing the model.** Choose the search model in **Settings → Models**.
+The confirmation shows how many Knowledge Pods and documents are affected. Cancel keeps the
+configured model and the existing indexes. Confirm saves the target. For a store with Pods, the
+Knowledge Pods hub then names the active model and the target and asks what to do with every Pod.
+Choose whether to process each Pod again, delete it, or leave it as it is. Start becomes available
+when each Pod has a choice. Deletion requires its own acknowledgement of exactly the selected Pods.
 
 The chosen pods are re-embedded with the new model into a separate shadow table while the old
 vectors keep answering. When every chosen pod is complete, one transaction moves them all onto the
 new model and makes it active: a question sees either the old model everywhere or the new one
-everywhere. Pods left as they are keep their old index, refuse questions with the re-index state
-after the cutover, and move to the new model with their own full re-index. A pod that changes
+everywhere. Pods left as they are keep their old index. After cutover, the guard refuses those
+Pods until they are processed again with the active model. The action in Chat opens the Knowledge
+Pods hub, where the person confirms the repair. A pod that changes
 during its re-embed is re-embedded again (up to three rounds, then it fails with
 `changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
 created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted

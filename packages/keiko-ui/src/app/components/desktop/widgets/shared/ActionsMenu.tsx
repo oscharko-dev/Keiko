@@ -14,7 +14,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Icons } from "../../Icons";
-import { Button } from "./Button";
+import { Button, type ButtonProps } from "./Button";
 import styles from "./ActionsMenu.module.css";
 
 const DotsIcon = Icons.dots;
@@ -197,6 +197,7 @@ export function ActionsMenu({
   testId,
   trigger: triggerContent,
   triggerClassName,
+  triggerVariant,
 }: {
   readonly label: string;
   readonly items: readonly ActionsMenuItem[];
@@ -204,7 +205,9 @@ export function ActionsMenu({
   readonly testId?: string;
   /** Visible trigger content (the "Add documents" menu); the default is the quiet "⋯" button. */
   readonly trigger?: ReactNode;
-  readonly triggerClassName?: string;
+  readonly triggerClassName?: string | undefined;
+  /** Opts a visible trigger into the shared Button styles. */
+  readonly triggerVariant?: ButtonProps["variant"];
 }): ReactNode {
   const { id, open, setOpen, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
   const list = open ? (
@@ -224,6 +227,7 @@ export function ActionsMenu({
         trigger={trigger}
         content={triggerContent}
         className={triggerClassName}
+        variant={triggerVariant}
         label={label}
         open={open}
         controls={open ? id : undefined}
@@ -246,30 +250,36 @@ interface TriggerProps {
   readonly onToggle: () => void;
 }
 
-// The quiet "⋯" button by default; a menu with visible trigger content gets a plain button.
+// Visible content can participate in the Button system while existing custom triggers keep their
+// current classes. Icon-only triggers always use the compact Button.
 function MenuTrigger({
   content,
   className,
+  variant,
   ...props
 }: TriggerProps & {
   readonly content: ReactNode | undefined;
   readonly className: string | undefined;
+  readonly variant: ButtonProps["variant"];
 }): ReactNode {
   if (content === undefined) return <DotsTrigger {...props} />;
-  return (
-    <button
-      ref={props.trigger}
-      type="button"
-      className={className}
-      aria-haspopup="menu"
-      aria-expanded={props.open}
-      aria-controls={props.controls}
-      disabled={props.disabled}
-      data-testid={props.testId}
-      onClick={props.onToggle}
-    >
+  const button = {
+    ref: props.trigger,
+    type: "button",
+    className,
+    "aria-haspopup": "menu",
+    "aria-expanded": props.open,
+    "aria-controls": props.controls,
+    "data-testid": props.testId,
+    disabled: props.disabled,
+    onClick: props.onToggle,
+  } as const;
+  return variant === undefined ? (
+    <button {...button}>{content}</button>
+  ) : (
+    <Button {...button} variant={variant}>
       {content}
-    </button>
+    </Button>
   );
 }
 

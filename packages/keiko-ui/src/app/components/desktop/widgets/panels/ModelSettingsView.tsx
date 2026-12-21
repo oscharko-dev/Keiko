@@ -37,6 +37,7 @@ import { Button } from "../shared/Button";
 import { requestGatewaySetup } from "../shared/gatewaySetupBus";
 import editorStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
+import { RerankerControl, SearchModelControl, useRoleSettings } from "./ModelRoleControls";
 import {
   chatReadinessFailed,
   chatReadinessInconclusive,
@@ -1073,7 +1074,7 @@ function RoleRow({
   readonly glyph: (typeof Icons)[keyof typeof Icons];
   readonly name: string;
   readonly meta: string;
-  readonly value: string;
+  readonly value: ReactNode;
   readonly testId: string;
 }): ReactNode {
   return (
@@ -1088,24 +1089,82 @@ function RoleRow({
           </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
-        <span className={styles.cmpRoleValue} data-testid={testId}>
+        <div
+          className={typeof value === "string" ? styles.cmpRoleValue : styles.cmpRoleControl}
+          data-testid={testId}
+        >
           {value}
-        </span>
+        </div>
       </div>
     </li>
+  );
+}
+
+type RoleSettings = ReturnType<typeof useRoleSettings>;
+
+function SearchRoleRow({
+  settings,
+  publish,
+  embeddingModelId,
+}: Pick<RoleSettings, "settings" | "publish"> & {
+  readonly embeddingModelId: string | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  const value =
+    settings === null || settings.embeddingModelIds.length === 0 ? (
+      (embeddingModelId ?? t("settings.models.roleNone"))
+    ) : (
+      <SearchModelControl settings={settings} onSaved={publish} />
+    );
+  return (
+    <RoleRow
+      glyph={Icons.embedding}
+      name={t("settings.models.roleEmbedding")}
+      meta={t("settings.models.roleEmbeddingHint")}
+      value={value}
+      testId="model-role-embedding"
+    />
+  );
+}
+
+function RerankerRoleRow({
+  settings,
+  publish,
+  config,
+}: Pick<RoleSettings, "settings" | "publish"> & {
+  readonly config: SafeGatewayConfig | null;
+}): ReactNode {
+  const t = useTranslate();
+  const rerankerModelId = settings === null ? config?.reranker?.modelId : settings.rerankerModelId;
+  const meta =
+    rerankerModelId == null
+      ? t("settings.models.roleRerankerOffHint")
+      : t("settings.models.roleRerankerHint");
+  const value =
+    settings === null ? (
+      (rerankerModelId ?? t("settings.models.roleOff"))
+    ) : (
+      <RerankerControl settings={settings} onSaved={publish} />
+    );
+  return (
+    <RoleRow
+      glyph={Icons.filter}
+      name={t("settings.models.roleReranker")}
+      meta={meta}
+      value={value}
+      testId="model-role-reranker"
+    />
   );
 }
 
 function RolesSection({
   embeddingModelId,
   config,
-}: {
-  readonly embeddingModelId: string | undefined;
-  readonly config: SafeGatewayConfig | null;
-}): ReactNode {
+  configGeneration,
+}: Pick<ModelsTabContentProps, "embeddingModelId" | "config" | "configGeneration">): ReactNode {
   const t = useTranslate();
   const headingId = useId();
-  const rerankerModelId = config?.reranker?.modelId;
+  const { settings, failed, publish } = useRoleSettings(configGeneration);
   return (
     <section className={styles.cmpSection} aria-labelledby={headingId}>
       <SectionHead
@@ -1121,25 +1180,10 @@ function RolesSection({
           value={t("settings.models.roleChatValue")}
           testId="model-role-chat"
         />
-        <RoleRow
-          glyph={Icons.embedding}
-          name={t("settings.models.roleEmbedding")}
-          meta={t("settings.models.roleEmbeddingHint")}
-          value={embeddingModelId ?? t("settings.models.roleNone")}
-          testId="model-role-embedding"
-        />
-        <RoleRow
-          glyph={Icons.filter}
-          name={t("settings.models.roleReranker")}
-          meta={
-            rerankerModelId === undefined
-              ? t("settings.models.roleRerankerOffHint")
-              : t("settings.models.roleRerankerHint")
-          }
-          value={rerankerModelId ?? t("settings.models.roleOff")}
-          testId="model-role-reranker"
-        />
+        <SearchRoleRow embeddingModelId={embeddingModelId} settings={settings} publish={publish} />
+        <RerankerRoleRow config={config} settings={settings} publish={publish} />
       </ul>
+      {failed ? <output>{t("settings.models.roleLoadFailed")}</output> : null}
     </section>
   );
 }
@@ -1256,7 +1300,7 @@ export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
         readiness={props.readiness}
         onOpenSetup={props.onOpenSetup}
       />
-      <RolesSection embeddingModelId={props.embeddingModelId} config={props.config} />
+      <RolesSection {...props} />
       <ModelsSection {...props} />
     </div>
   );

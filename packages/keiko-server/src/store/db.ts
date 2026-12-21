@@ -285,15 +285,38 @@ function createChatRecord(
       );
 }
 
+// Live admissions share the transcript's indexed (timestamp, rowid) order. During a clock
+// rollback the last stored time stays put and SQLite breaks the tie. Explicit historical
+// imports keep their recorded timestamps. Read the floor inside the writer transaction.
+function liveTurnMessage(db: DatabaseSync, message: NewChatMessage): NewChatMessage {
+  const latest = db
+    .prepare(
+      "SELECT timestamp FROM chat_messages WHERE chat_id = ? ORDER BY timestamp DESC, rowid DESC LIMIT 1",
+    )
+    .get(message.chatId);
+  if (typeof latest?.timestamp !== "number" || latest.timestamp <= message.timestamp)
+    return message;
+  // Preserve the backdated-insert trigger's checkpoint invalidation even though the
+  // timestamp we persist now ties with the previous row.
+  db.prepare("UPDATE chats SET history_revision = history_revision + 1 WHERE id = ?").run(
+    message.chatId,
+  );
+  return { ...message, timestamp: latest.timestamp };
+}
+
+type LiveTurnWrite =
+  | { readonly kind: "legacy" }
+  | { readonly kind: "admit"; readonly clientTurnId: string; readonly contentDigest: string }
+  | { readonly kind: "complete"; readonly messageId: string };
+
 function createMessageRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
   msg: NewChatMessage,
-  clientTurnId?: string,
-  clientTurnState?: "pending",
-  messageId = options.newId(),
-  clientTurnContentDigest?: string,
+  turn?: LiveTurnWrite,
 ): ChatMessage {
+  const messageId = turn?.kind === "complete" ? turn.messageId : options.newId();
+  const admission = turn?.kind === "admit" ? turn : undefined;
   return withImmediateTransaction(db, () => {
     const library = createMarkdownSkillStore(db, options.now);
     const selected = msg.role === "user" ? library.selection(msg.chatId).skill : null;
@@ -301,11 +324,11 @@ function createMessageRecord(
     const message = sqlInsertMessage(
       db,
       messageId,
-      msg,
+      turn === undefined ? msg : liveTurnMessage(db, msg),
       options,
-      clientTurnId,
-      clientTurnState,
-      clientTurnContentDigest,
+      admission?.clientTurnId,
+      admission === undefined ? undefined : "pending",
+      admission?.contentDigest,
     );
     bindMarkdownSkillTurn(db, message.id, selected);
     return message;
@@ -350,7 +373,7 @@ function createTurnAssistantRecord(
     throw invalidRequest("Canonical chat turn completion requires assistant role.");
   }
   const owner = sqlFindClientTurnOwner(db, userMessageId);
-  if (owner === undefined) return createMessageRecord(db, options, draft);
+  if (owner === undefined) return createMessageRecord(db, options, draft, { kind: "legacy" });
   if (owner.state !== "pending" || owner.userMessage.chatId !== draft.chatId) {
     throw invalidRequest("Canonical assistant does not match the admitted chat turn.");
   }
@@ -665,15 +688,11 @@ function admitChatTurnRecord(
       contentDigest,
     );
     if (existing !== undefined) return existing;
-    const admitted = createMessageRecord(
-      db,
-      options,
-      userMessage,
-      storedTurnId,
-      "pending",
-      undefined,
+    const admitted = createMessageRecord(db, options, userMessage, {
+      kind: "admit",
+      clientTurnId: storedTurnId,
       contentDigest,
-    );
+    });
     sqlTouchChat(db, userMessage.chatId, options.now());
     return { kind: "admitted", userMessage: admitted };
   });
@@ -728,14 +747,10 @@ function persistStagedAssistant(
   assistantMessageId: string,
   pending: StagedTurnAssistant,
 ): ChatMessage {
-  const assistant = createMessageRecord(
-    db,
-    options,
-    pending.draft,
-    undefined,
-    undefined,
-    assistantMessageId,
-  );
+  const assistant = createMessageRecord(db, options, pending.draft, {
+    kind: "complete",
+    messageId: assistantMessageId,
+  });
   return pending.previewCitations !== undefined && pending.draft.groundedAnswer !== undefined
     ? sqlAttachGroundedAnswer(
         db,
@@ -953,8 +968,13 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       updateChatToolTranscript(db, id, update, options.redactContentString, correlationId);
     },
     chatToolTranscriptSize: (id) => chatToolTranscriptSize(db, id),
-    createMessage: (msg: NewChatMessage): ChatMessage => {
-      const message = createMessageRecord(db, options, msg);
+    createMessage: (msg, source): ChatMessage => {
+      const message = createMessageRecord(
+        db,
+        options,
+        msg,
+        source === "live-turn" ? { kind: "legacy" } : undefined,
+      );
       sqlTouchChat(db, msg.chatId, options.now());
       return message;
     },
@@ -1021,7 +1041,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       ),
     findGroundedPreviewCitations: (id: string) => sqlFindGroundedPreviewCitations(db, id),
     createAssistantResponseVersion: (id: string, content: string, timestamp: number): ChatMessage =>
-      sqlCreateAssistantResponseVersion(db, id, content, timestamp),
+      withImmediateTransaction(db, () => {
+        const original = db.prepare("SELECT timestamp FROM chat_messages WHERE id = ?").get(id);
+        const recorded = typeof original?.timestamp === "number" ? original.timestamp : timestamp;
+        return sqlCreateAssistantResponseVersion(db, id, content, Math.max(recorded, timestamp));
+      }),
     readMemoryAutonomyPolicy: () => sqlReadMemoryAutonomyPolicy(db),
     readMemoryPersonSetting: () => readMemoryPersonSetting(db),
     writeMemoryPersonSetting: (enabled) => {
