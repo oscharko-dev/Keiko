@@ -182,52 +182,79 @@ function recordRequiredCheck(name, context) {
   missing.push(name);
 }
 
-// ADR-0178. An integration run reuses the required matrix's verdict when this commit's tree is
-// byte-identical to a pull-request head that matrix already proved green, so the gate it reused
-// reports `skipped` on THIS commit while its evidence binds the tree-identical head. The release
-// binds a tree, not a sha: the tagged commit and that head cannot differ in one byte a gate could
-// read. This step therefore resolves a `skipped` required check — and ONLY `skipped` — against a
-// commit that carries the identical tree.
+// ADR-0178. A tree a pull-request run proved green is not re-measured before the release (#4931):
+// the release binds a tree, not a sha, and the tagged commit and that pull-request head cannot
+// differ in one byte a gate could read. A required check that is `skipped`, still `pending`, or not
+// yet reported on THIS commit is therefore resolved against the one pull-request head that carries
+// the identical tree. Before #4931 only `skipped` was, so a release waited for the dev run of a check
+// (CodeQL, about 25 minutes) that the pull request had already passed on the same tree.
 //
 // It never rescues a check that ran and FAILED here, never accepts evidence from a commit whose
 // tree was not confirmed equal, and returns the verdict untouched when no such evidence exists.
 
-/**
- * Re-classify `skipped` required checks that an identical tree already proved green.
- * @param {{failed: Array<{name: string, state: string}>, missing: string[], ok: boolean, passed: string[], pending: unknown[]}} result
- * @param {Array<{name?: unknown, status?: unknown, conclusion?: unknown}>} treeCheckRuns
- * @returns {typeof result}
- */
 /** Identity of a check for reuse: its name AND the app that produced it. */
 function evidenceKey(name, appId) {
   return `${String(name)}\u0000${appId === undefined || appId === null ? "" : String(appId)}`;
 }
 
-export function resolveSkippedWithTreeEvidence(result, treeCheckRuns) {
-  // Keyed by name AND producing app id. A check name is not unique across GitHub Apps, so matching
-  // on the name alone would let an unrelated app's same-named success rescue a skipped required
-  // check. An entry whose own app is unknown can only be matched by an evidence run whose app is
-  // equally unknown, so the pairing never loosens.
-  const provenByTree = new Set(
-    (Array.isArray(treeCheckRuns) ? treeCheckRuns : [])
-      .filter((run) => run?.status === "completed" && run?.conclusion === "success")
-      .filter((run) => typeof run?.name === "string")
-      .map((run) => evidenceKey(run.name, run?.app?.id)),
-  );
-  if (provenByTree.size === 0) return result;
+const ACTIONS_APP_SLUG = "github-actions";
 
-  const rescued = result.failed.filter(
-    (entry) => entry.state === "skipped" && provenByTree.has(evidenceKey(entry.name, entry.appId)),
+function treeProofs(treeCheckRuns) {
+  const green = (Array.isArray(treeCheckRuns) ? treeCheckRuns : [])
+    .filter((run) => run?.status === "completed" && run?.conclusion === "success")
+    .filter((run) => typeof run?.name === "string");
+  return {
+    // Keyed by name AND producing app id. A check name is not unique across GitHub Apps, so
+    // matching on the name alone would let an unrelated app's same-named success rescue a required
+    // check. An entry whose own app is unknown can only be matched by an evidence run whose app is
+    // equally unknown, so the pairing never loosens.
+    byApp: new Set(green.map((run) => evidenceKey(run.name, run?.app?.id))),
+    // A check not yet reported here names no app; only a GitHub Actions job proves it, the producer
+    // of every release-required check.
+    byActions: new Set(
+      green.filter((run) => run?.app?.slug === ACTIONS_APP_SLUG).map((run) => run.name),
+    ),
+  };
+}
+
+/** The verdict has a check that tree evidence may resolve: skipped, pending or missing. */
+export function awaitsTreeEvidence(result) {
+  return (
+    result.failed.some((entry) => entry.state === "skipped") ||
+    result.pending.length > 0 ||
+    result.missing.length > 0
   );
+}
+
+/**
+ * Re-classify skipped, pending and missing required checks that an identical tree proved green.
+ * @param {{failed: Array<{name: string, state: string, appId?: unknown}>, missing: string[], ok: boolean, passed: string[], pending: Array<{name: string, appId?: unknown}>}} result
+ * @param {Array<{name?: unknown, status?: unknown, conclusion?: unknown, app?: {id?: unknown, slug?: unknown}}>} treeCheckRuns
+ * @returns {typeof result}
+ */
+export function resolveWithTreeEvidence(result, treeCheckRuns) {
+  const proofs = treeProofs(treeCheckRuns);
+  if (proofs.byApp.size === 0) return result;
+  const proven = (entry) => proofs.byApp.has(evidenceKey(entry.name, entry.appId));
+  const rescuedFailed = result.failed.filter((entry) => entry.state === "skipped" && proven(entry));
+  const rescuedPending = result.pending.filter(proven);
+  const rescuedMissing = result.missing.filter((name) => proofs.byActions.has(name));
+  const rescued = [
+    ...rescuedFailed.map((entry) => entry.name),
+    ...rescuedPending.map((entry) => entry.name),
+    ...rescuedMissing,
+  ];
   if (rescued.length === 0) return result;
-
-  const stillFailed = result.failed.filter((entry) => !rescued.includes(entry));
-  const passed = [...result.passed, ...rescued.map((entry) => entry.name)];
+  const failed = result.failed.filter((entry) => !rescuedFailed.includes(entry));
+  const pending = result.pending.filter((entry) => !rescuedPending.includes(entry));
+  const missing = result.missing.filter((name) => !rescuedMissing.includes(name));
   return {
     ...result,
-    failed: stillFailed,
-    ok: stillFailed.length === 0 && result.missing.length === 0 && result.pending.length === 0,
-    passed,
+    failed,
+    missing,
+    ok: failed.length === 0 && missing.length === 0 && pending.length === 0,
+    passed: [...result.passed, ...rescued],
+    pending,
   };
 }
 
@@ -513,16 +540,13 @@ async function verifyRequiredChecks() {
 
 /**
  * A required check that a tree-identical commit already proved green is evidence, not absence
- * (ADR-0178). Only `skipped` is resolved this way, and only after the trees are confirmed equal;
- * a verdict with nothing skipped is returned untouched without any extra API call.
+ * (ADR-0178, #4931). A skipped, pending or missing check is resolved this way, only after the trees
+ * are confirmed equal; a verdict with nothing to resolve is returned untouched without any request.
  * @returns {Promise<typeof verdict>}
  */
 export async function applyTreeEvidence(config, verdict) {
-  if (!verdict.failed.some((entry) => entry.state === "skipped")) return verdict;
-  const resolved = resolveSkippedWithTreeEvidence(
-    verdict,
-    await fetchTreeIdenticalCheckRuns(config),
-  );
+  if (!awaitsTreeEvidence(verdict)) return verdict;
+  const resolved = resolveWithTreeEvidence(verdict, await fetchTreeIdenticalCheckRuns(config));
   for (const name of resolved.passed.filter((entry) => !verdict.passed.includes(entry))) {
     console.log(`release-required-checks: ${name} reused proven evidence from an identical tree.`);
   }

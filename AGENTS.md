@@ -380,8 +380,8 @@ Security defects and release-blocking regressions are repaired in either phase.
 - Signed commits. Branches `type/short-slug` (`feat/`, `fix/`, `issue/<n>-`, `codex/`, `claude/`,
   `release/`). Conventional commit subjects with the issue or PR (`fix: … (#1234)`).
 - `dev` is the integration branch: linear history, signed squash merges. Only `oscharko` and
-  `HendrikD2005` merge or arm auto-merge, after green required checks on the exact head and resolved
-  conversations (ADR-0135). Close an issue only after verified merge.
+  `HendrikD2005` integrate, through native auto-merge only, after green required checks on the exact
+  head and resolved conversations (ADR-0135, ADR-0178 D8). Close an issue only after verified merge.
 - Never work or push on `dev` directly, force-push, bypass a check or dismiss a finding to get
   green. Accepting a contributor's task grants no integration authority.
 - The `dev` run reuses a PR's evidence only for a byte-identical tree (ADR-0178).

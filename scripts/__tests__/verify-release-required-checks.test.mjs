@@ -14,7 +14,8 @@ import {
   parseRequiredChecks,
   readRequiredChecksVerdict,
   requiredChecksFromBranchProtection,
-  resolveSkippedWithTreeEvidence,
+  awaitsTreeEvidence,
+  resolveWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
 
 describe("parseRequiredChecks", () => {
@@ -77,8 +78,8 @@ describe("evaluateRequiredChecks", () => {
         failed: [{ name, state: "skipped", appId: 42 }],
       });
       const evidence = (id) => [{ name, status: "completed", conclusion: "success", app: { id } }];
-      expect(resolveSkippedWithTreeEvidence(result, evidence(99)).ok).toBe(false);
-      expect(resolveSkippedWithTreeEvidence(result, evidence(42)).ok).toBe(true);
+      expect(resolveWithTreeEvidence(result, evidence(99)).ok).toBe(false);
+      expect(resolveWithTreeEvidence(result, evidence(42)).ok).toBe(true);
     },
   );
 
@@ -151,9 +152,9 @@ describe("evaluateRequiredChecks", () => {
 // ADR-0178: an integration run may reuse the required matrix's verdict when this commit's tree is
 // byte-identical to a pull-request head that matrix already proved. The reused gate then reports
 // `skipped` on the release commit while its evidence binds the tree-identical head. The release
-// binds a tree, not a sha, so that evidence counts — but ONLY for `skipped`, and only after the
-// trees were confirmed equal. A gate that ran and FAILED here must never be rescued by it.
-describe("resolveSkippedWithTreeEvidence", () => {
+// binds a tree, not a sha, so that evidence counts for a skipped, pending or missing check (#4931),
+// and only after the trees were confirmed equal. A gate that ran and FAILED here is never rescued.
+describe("resolveWithTreeEvidence", () => {
   const skippedResult = () => ({
     failed: [{ name: "ui", source: "check-run", state: "skipped" }],
     missing: [],
@@ -164,7 +165,7 @@ describe("resolveSkippedWithTreeEvidence", () => {
   const green = (name) => ({ name, status: "completed", conclusion: "success" });
 
   it("accepts a skipped check an identical tree already proved green", () => {
-    const resolved = resolveSkippedWithTreeEvidence(skippedResult(), [green("ui")]);
+    const resolved = resolveWithTreeEvidence(skippedResult(), [green("ui")]);
     expect(resolved.ok).toBe(true);
     expect(resolved.failed).toEqual([]);
     expect(resolved.passed).toContain("ui");
@@ -178,13 +179,13 @@ describe("resolveSkippedWithTreeEvidence", () => {
       passed: [],
       pending: [],
     };
-    const resolved = resolveSkippedWithTreeEvidence(failed, [green("ui")]);
+    const resolved = resolveWithTreeEvidence(failed, [green("ui")]);
     expect(resolved.ok).toBe(false);
     expect(resolved.failed).toEqual(failed.failed);
   });
 
   it("never rescues a check the identical tree did not prove", () => {
-    const resolved = resolveSkippedWithTreeEvidence(skippedResult(), [green("Core quality")]);
+    const resolved = resolveWithTreeEvidence(skippedResult(), [green("Core quality")]);
     expect(resolved.ok).toBe(false);
     expect(resolved.failed).toHaveLength(1);
   });
@@ -195,21 +196,85 @@ describe("resolveSkippedWithTreeEvidence", () => {
       { name: "ui", status: "completed", conclusion: "failure" },
       { name: "ui", status: "in_progress", conclusion: null },
     ]) {
-      expect(resolveSkippedWithTreeEvidence(skippedResult(), [run]).ok).toBe(false);
+      expect(resolveWithTreeEvidence(skippedResult(), [run]).ok).toBe(false);
     }
   });
 
   it("leaves the verdict untouched when there is no tree evidence at all", () => {
     for (const evidence of [[], undefined, null]) {
-      expect(resolveSkippedWithTreeEvidence(skippedResult(), evidence)).toEqual(skippedResult());
+      expect(resolveWithTreeEvidence(skippedResult(), evidence)).toEqual(skippedResult());
     }
   });
 
   it("keeps the run red while something else is still missing or pending", () => {
     const mixed = { ...skippedResult(), missing: ["workflow hygiene"] };
-    const resolved = resolveSkippedWithTreeEvidence(mixed, [green("ui")]);
+    const resolved = resolveWithTreeEvidence(mixed, [green("ui")]);
     expect(resolved.ok).toBe(false);
     expect(resolved.missing).toEqual(["workflow hygiene"]);
+  });
+  // #4931: the release does not wait for a dev run of a check the identical tree already passed.
+  const actions = (name) => ({ ...green(name), app: { id: 15368, slug: "github-actions" } });
+  const waiting = () => ({
+    failed: [],
+    missing: ["Analyze (javascript-typescript)"],
+    ok: false,
+    passed: ["workflow hygiene"],
+    pending: [{ name: "ci", source: "check-run", state: "in_progress", appId: 15368 }],
+  });
+
+  it("accepts a pending or not yet reported check the identical tree proved green", () => {
+    const resolved = resolveWithTreeEvidence(waiting(), [
+      actions("ci"),
+      actions("Analyze (javascript-typescript)"),
+    ]);
+    expect(resolved.ok).toBe(true);
+    expect(resolved.pending).toEqual([]);
+    expect(resolved.missing).toEqual([]);
+    expect(resolved.passed).toEqual(["workflow hygiene", "ci", "Analyze (javascript-typescript)"]);
+  });
+
+  it("resolves a pending check only from its own app and a missing one only from Actions", () => {
+    const foreign = (name) => ({ ...green(name), app: { id: 99, slug: "other-app" } });
+    const resolved = resolveWithTreeEvidence(waiting(), [
+      foreign("ci"),
+      foreign("Analyze (javascript-typescript)"),
+    ]);
+    expect(resolved.ok).toBe(false);
+    expect(resolved.pending.map((entry) => entry.name)).toEqual(["ci"]);
+    expect(resolved.missing).toEqual(["Analyze (javascript-typescript)"]);
+    const noApp = resolveWithTreeEvidence(waiting(), [green("Analyze (javascript-typescript)")]);
+    expect(noApp.missing).toEqual(["Analyze (javascript-typescript)"]);
+  });
+
+  it("never resolves a pending commit status or a check the tree did not pass", () => {
+    const status = {
+      ...waiting(),
+      missing: [],
+      pending: [{ name: "ci", source: "status", state: "pending" }],
+    };
+    expect(resolveWithTreeEvidence(status, [actions("ci")]).ok).toBe(false);
+    for (const conclusion of ["failure", "cancelled", "skipped"]) {
+      const run = { ...actions("ci"), conclusion };
+      expect(
+        resolveWithTreeEvidence(waiting(), [run, actions("Analyze (javascript-typescript)")]).ok,
+      ).toBe(false);
+    }
+  });
+
+  it("asks for tree evidence only when something is skipped, pending or missing", () => {
+    expect(awaitsTreeEvidence(waiting())).toBe(true);
+    expect(awaitsTreeEvidence({ ...waiting(), pending: [] })).toBe(true);
+    expect(awaitsTreeEvidence({ ...waiting(), missing: [] })).toBe(true);
+    expect(awaitsTreeEvidence(skippedResult())).toBe(true);
+    expect(
+      awaitsTreeEvidence({
+        failed: [{ name: "ui", source: "check-run", state: "failure" }],
+        missing: [],
+        ok: false,
+        passed: [],
+        pending: [],
+      }),
+    ).toBe(false);
   });
 });
 
@@ -453,24 +518,24 @@ describe("reuse evidence is bound, not aggregated", () => {
   });
 
   it("accepts a success from the SAME app", () => {
-    const resolved = resolveSkippedWithTreeEvidence(skipped(42), [success("ui", 42)]);
+    const resolved = resolveWithTreeEvidence(skipped(42), [success("ui", 42)]);
     expect(resolved.ok).toBe(true);
     expect(resolved.passed).toContain("ui");
   });
 
   it("refuses a same-named success from a DIFFERENT app", () => {
-    const resolved = resolveSkippedWithTreeEvidence(skipped(42), [success("ui", 99)]);
+    const resolved = resolveWithTreeEvidence(skipped(42), [success("ui", 99)]);
     expect(resolved.ok).toBe(false);
     expect(resolved.failed).toHaveLength(1);
   });
 
   it("refuses when the evidence carries no app and the skipped check does", () => {
-    const resolved = resolveSkippedWithTreeEvidence(skipped(42), [success("ui", undefined)]);
+    const resolved = resolveWithTreeEvidence(skipped(42), [success("ui", undefined)]);
     expect(resolved.ok).toBe(false);
   });
 
   it("refuses when the skipped check carries no app and the evidence does", () => {
-    const resolved = resolveSkippedWithTreeEvidence(skipped(undefined), [success("ui", 42)]);
+    const resolved = resolveWithTreeEvidence(skipped(undefined), [success("ui", 42)]);
     expect(resolved.ok).toBe(false);
   });
 

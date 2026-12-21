@@ -233,7 +233,26 @@ a host inspection) around the same command. The proof therefore rests on D1's tr
 tree must equal the head's tree, which any later change of the base breaks. A skipped job that calls
 the reusable native-boundary workflow is accepted only when the caller itself is listed as skipped.
 The npm runtime admission of the staged tarball still runs on every
-release, because no pull request qualifies that artifact.
+release, because no pull request qualifies that artifact; since #4931 it runs in the stable tag
+build, beside the portable assets (ADR-0177 D9).
+
+### D8 — The release does not wait for a dev run of a check the pull request passed (#4931)
+
+The release-required checks (`ci`, `workflow hygiene`, both CodeQL `Analyze` checks,
+`Build, scan, SBOM, smoke`, `ui`) are judged on the requested `dev` commit by one verdict that
+release-advance and the publish job share (`evaluateRequiredChecks` and `resolveWithTreeEvidence`
+in `scripts/verify-release-required-checks.mjs`). A check that is `skipped`, still running, or not
+yet reported on that commit counts as green when the one pull-request head that carries the
+identical tree passed it, produced by the same app; a check not yet reported is matched only to a
+GitHub Actions job. A check that ran and failed on the commit stays failed. Before this, only
+`skipped` was resolved, so the Keiko 1.7.2 publish waited for `dev`'s CodeQL analysis (29 minutes)
+of a tree whose pull-request analysis had passed. `dev` still analyzes every push for code scanning;
+the release only stops waiting for it.
+
+The evidence exists only when the pull request's run completed green on its last head. A head
+merged before that has no evidence, `dev` runs the full matrix, and the release waits for it
+(1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
+merges the moment the required checks succeed on the exact head.
 
 ## Consequences
 

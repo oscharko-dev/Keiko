@@ -190,6 +190,7 @@ describe("portable release-trust workflow", () => {
     expect(Object.keys(portableWorkflowDocument.jobs)).toEqual([
       "rehearsal-readiness",
       "stage",
+      "secure-read-harness",
       "release-inputs",
       "assemble",
       "stage-npm-root",
@@ -224,8 +225,16 @@ describe("portable release-trust workflow", () => {
 
   it("assembles only a complete stable matrix and keeps attestations supplementary", () => {
     const assemble = workflowJob("assemble");
-    expect(assemble.needs).toEqual(["stage", "release-inputs"]);
+    expect(assemble.needs).toEqual(["stage", "secure-read-harness", "release-inputs"]);
     expect(assemble.if).toContain("needs.stage.result == 'success'");
+    // #4931: the adversarial harness runs beside staging, and its failure still stops assembly.
+    expect(assemble.if).toContain("needs.secure-read-harness.result == 'success'");
+    const harness = workflowJob("secure-read-harness");
+    expect(harness.if).toBe(workflowJob("stage").if);
+    expect(harness.strategy.matrix.include).toEqual(workflowJob("stage").strategy.matrix.include);
+    expect(namedStep(harness, "Run executable secure-read adversarial harness").run).toBe(
+      "node native/secure-workspace-read/test-protocol.mjs",
+    );
     // A stable tag assembles only after its release inputs were judged; a dev rehearsal leaves them
     // to Core quality and may find the job skipped, never failed.
     expect(assemble.if).toContain(
