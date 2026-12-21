@@ -552,6 +552,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This paused run is waiting for a required decision. Use the decision action shown above.",
   "codingWorkbench.composer.blocked.notReady":
     "Keiko is not ready to start this coding run yet. Check the Workbench information above.",
+  "codingWorkbench.composer.blocked.pairingFailed": "Keiko could not check this browser session.",
+  "codingWorkbench.pairing.recheck": "Check browser session again",
   "codingWorkbench.composer.blocked.pairing":
     "Keiko is still checking whether this browser session is paired.",
   "codingWorkbench.composer.blocked.unpaired":

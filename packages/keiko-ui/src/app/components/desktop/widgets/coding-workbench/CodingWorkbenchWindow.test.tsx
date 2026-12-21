@@ -8049,15 +8049,59 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         actions: liveActions,
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /Choose Check tool calling to check it now/u,
-      );
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, { selector: "output" }),
+      ).not.toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent("model-a");
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
 
       await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
 
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    it("offers a session recheck after all pairing reads fail", () => {
+      publishCatalog([MODEL_A]);
+      renderNewTask(liveState({ pairing: "failed", canStart: false, selectedModelId: "model-a" }));
+      expect(screen.getByRole("button", { name: "Check browser session again" })).toBeEnabled();
+      expect(
+        screen.getByText(/could not check this browser session/i, { selector: "output" }),
+      ).toBeInTheDocument();
+    });
+
+    it("removes a lapsed alternative from the open picker while preserving the selected proof", () => {
+      const now = Date.parse(MODEL_A.toolCallingVerification!.checkedAt);
+      vi.useFakeTimers({ now });
+      try {
+        publishCatalog([
+          MODEL_A,
+          {
+            ...MODEL_B,
+            toolCallingVerification: {
+              ...MODEL_B.toolCallingVerification!,
+              checkedAt: new Date(now - TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1000).toISOString(),
+            },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        fireEvent.click(screen.getByRole("combobox", { name: /Coding model/u }));
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(screen.getByRole("option", { name: "model-b" })).toBeInTheDocument();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.queryByRole("option", { name: "model-b" })).not.toBeInTheDocument();
+        expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
@@ -8109,9 +8153,10 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       runtimeHookMock.mockReturnValue({ state, actions: liveActions });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /Choose Check tool calling to check it now/u,
-      );
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, { selector: "output" }),
+      ).not.toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByText(/still checking this model/u)).not.toBeInTheDocument();
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
 

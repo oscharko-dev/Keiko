@@ -159,8 +159,8 @@ its tool calling was never confirmed (the state after Gateway Setup, whose tool-
 without a verdict, or after an activation whose own step did) or its proof aged out, the Workbench
 lists the activated, not refuted models of that kind instead of an empty picker and offers one
 explicit action, "Check tool calling" (amended 2026-11-19). The action sends `check=1` for the
-selected model, exactly as a pick does, and the alert names that action; opening a window, a timer or
-a passive read still dispatches nothing. With an eligible model present the picker lists eligible
+selected model, exactly as a pick does. A status notice names the action. Opening a window, a timer or
+a passive read never starts a tool check. With an eligible model present the picker lists eligible
 models only, as before. The press is recorded as `client.coding-workbench.interaction`
 `tool-check-requested` (no fields). A window left open past the proof's 24 hours judges the proof by
 its own catalog entry: although its source was read while the proof was fresh, it names the lapsed
@@ -175,7 +175,8 @@ caller's wait and never authorizes an unverified model or cancels the configurat
 
 Chat creation uses the stored result as a default-model preference. Send, regeneration, grounded
 questions, model lists, page loads and passive Workbench profile reads consume the stored result
-without scheduling provider readiness work; only activation in Settings > Models starts a check.
+without scheduling provider readiness work. People request checks through activation or rechecking
+in Settings > Models, or explicitly check tool calling in the Workbench.
 This includes
 old failed results and unavailable observations. A passive profile read does not await background
 verification. Failed startup remains visible until explicit Settings verification, connection

@@ -214,7 +214,7 @@ describe("useCodingWorkbenchRuntimeResources profile refresh", () => {
 });
 
 describe("useCodingWorkbenchRuntimeResources source refresh", () => {
-  it("does not rediscover the catalog on repeated pending verification timer reads", async () => {
+  it("refreshes the model catalog once after the last pending verification timer read", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const catalogRefresh = vi.fn();
     window.addEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
@@ -226,10 +226,14 @@ describe("useCodingWorkbenchRuntimeResources source refresh", () => {
       const { resources, dispatch, unmount } = renderResources(runtimeState());
       await act(() => resources.refreshSource());
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS * 2);
+        await vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS);
       });
-      expect(fetchCodingWorkbenchSidecarGatewayProfile).toHaveBeenCalledTimes(3);
       expect(catalogRefresh).toHaveBeenCalledOnce();
+      await act(() => vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS));
+      expect(fetchCodingWorkbenchSidecarGatewayProfile).toHaveBeenCalledTimes(3);
+      expect(catalogRefresh).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(CODING_WORKBENCH_VERIFYING_REFRESH_MS));
+      expect(catalogRefresh).toHaveBeenCalledTimes(2);
       expect(dispatch).toHaveBeenLastCalledWith({
         kind: "source-set",
         source: expect.objectContaining({ available: true }),
@@ -238,6 +242,27 @@ describe("useCodingWorkbenchRuntimeResources source refresh", () => {
     } finally {
       window.removeEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
       vi.useRealTimers();
+    }
+  });
+
+  it("updates a pending picker once if catalog adoption supersedes its timer", async () => {
+    const catalogRefresh = vi.fn();
+    window.addEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
+    const { resources, unmount } = renderResources(runtimeState());
+    try {
+      vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile)
+        .mockResolvedValueOnce({ status: "unavailable", reason: "model-verification-pending" })
+        .mockResolvedValue({ status: "available" } as CodingWorkbenchSidecarGatewayResult);
+      await act(() => resources.refreshSource(false, undefined, true));
+      await act(() => resources.refreshSource(true));
+      await act(() => resources.refreshSource(true));
+      expect(catalogRefresh).toHaveBeenCalledTimes(2);
+      expect(
+        vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile).mock.calls.map((call) => call[2]),
+      ).toEqual([true, false, false]);
+    } finally {
+      unmount();
+      window.removeEventListener("keiko:gateway-model-catalog-refresh-requested", catalogRefresh);
     }
   });
 

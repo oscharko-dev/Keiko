@@ -450,7 +450,7 @@ function usePostRunDescriptionRefresh(
  * Release-audit F-08/RG-12: resolve the window's pairing dimension on mount, and again after every
  * re-pair without a page load (F65), from the honest workspaces read (which itself orders behind
  * the boot pairing redemption, #2478). The state stays
- * fail-closed on `unknown` when the read cannot answer — readiness must never claim a paired
+ * fail-closed during retries and after the last failed read — readiness must never claim a paired
  * session it has not confirmed, because an unpaired start is guaranteed to 403 (ADR-0141).
  */
 export function useCodingWorkbenchPairingEffect(dispatch: RuntimeDispatch): void {
@@ -463,17 +463,16 @@ export function useCodingWorkbenchPairingEffect(dispatch: RuntimeDispatch): void
     const fail = (error: unknown, attempt: number): void => {
       // Fail closed, but never silently: a BFF or validation outage must stay distinguishable
       // from an initial boot in the local console (#2843 review). Same bounded idiom as
-      // verified-task-workspace-binding: the caller-visible state stays the sanitized
-      // `unknown`, while the underlying failure remains diagnosable.
+      // verified-task-workspace-binding. A failed last attempt offers a manual recheck.
       reportClientDiagnostic(
         `[keiko] coding workbench pairing discovery failed: ${clientErrorSummary(error)}`,
         { correlationId: correlationIdOf(error) },
       );
       if (cancelled) return;
-      dispatch({ kind: "pairing-set", pairing: "unknown" });
       // #4630: one failed read, as after the machine slept, held Start off for good. It is read
       // again on the readiness schedule; each failure keeps its own line above.
       const delay = RUNTIME_READINESS_RETRY_DELAYS_MS[attempt];
+      dispatch({ kind: "pairing-set", pairing: delay === undefined ? "failed" : "unknown" });
       if (delay !== undefined) timer = window.setTimeout(() => read(attempt + 1), delay);
     };
     const read = (attempt: number): void => {

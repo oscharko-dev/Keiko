@@ -1,5 +1,7 @@
 "use client";
 
+import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
+
 import { isMemoryInterfaceOffered } from "../../windows/interfaceOffer";
 import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingContext";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
@@ -1592,10 +1594,8 @@ export function CodingWorkbenchWindow({
     chatCatalog,
   );
 
-  const codingModels = useMemo(
-    () => offeredCodingModels(chatCatalog?.models ?? []),
-    [chatCatalog?.models],
-  );
+  // Eligibility can change while the gateway keeps the same catalog object.
+  const codingModels = offeredCodingModels(chatCatalog);
   // Subscribed before the refresh below is requested, so that refresh's own outcome is observed.
   const catalogSettled = useGatewayModelCatalogSettled();
   useEffect(() => requestGatewayModelCatalogRefresh({ check: true }), []);
@@ -1779,6 +1779,20 @@ function catalogInconclusive(catalog: ChatSessionCatalog | null, settled: boolea
   return (catalog?.models.length ?? 0) === 0 && !settled;
 }
 
+// Wake for the next picker entry, including alternatives. On each wake the next deadline
+// is computed again. The contract still includes the exact 24-hour boundary.
+function nextToolProofDeadline(models: readonly ModelCapability[]): number | undefined {
+  const now = Date.now();
+  let next: number | undefined;
+  for (const model of models) {
+    const proof = model.toolCallingVerification;
+    if (proof?.status !== "verified") continue;
+    const end = Date.parse(proof.checkedAt) + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1;
+    if (end > now && (next === undefined || end < next)) next = end;
+  }
+  return next;
+}
+
 function useSelectedConversationReadiness(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
@@ -1787,13 +1801,7 @@ function useSelectedConversationReadiness(
   const selected = managed
     ? configuredCatalogModels(catalog).find((model) => model.id === state.selectedModelId)
     : undefined;
-  const proof = selected?.toolCallingVerification;
-  // The shared contract includes the exact 24-hour boundary.
-  useEvidenceClock(
-    proof?.status === "verified"
-      ? Date.parse(proof.checkedAt) + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1
-      : undefined,
-  );
+  useEvidenceClock(nextToolProofDeadline(configuredCatalogModels(catalog)));
   if (!managed) return state;
   if (isActivatedUsableCodingModel(selected)) return state;
   return {
@@ -1871,7 +1879,8 @@ function electedCodingDefault(models: readonly ModelCapability[]): ModelCapabili
 // models whose tool calling nobody confirmed are listed instead, so the person can pick one and ask
 // for its one explicit check (ADR-0171 D2, amended 2026-11-19); with an eligible model present a
 // choice that is not eligible keeps falling back to it (#3642, #3905).
-function offeredCodingModels(models: readonly ModelCapability[]): readonly ModelCapability[] {
+function offeredCodingModels(catalog: ChatSessionCatalog | null): readonly ModelCapability[] {
+  const models = catalog?.models ?? [];
   const eligible = models.filter(isCodingWorkbenchModel);
   return eligible.length > 0 ? eligible : models.filter(isCodingWorkbenchToolCheckCandidate);
 }
@@ -2127,6 +2136,18 @@ interface WorkbenchContentProps {
   readonly runIsActive: boolean;
   /** An open local task whose branch is not the one its next message would run on (#4491). */
   readonly taskBranchMove: TaskBranchMove | null;
+}
+
+function PairingRecovery(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={styles.cmpStreamNotice}>
+      <output>{t("codingWorkbench.composer.blocked.pairingFailed")}</output>
+      <button className={styles.button} type="button" onClick={requestCodingAppSessionReinspection}>
+        {t("codingWorkbench.pairing.recheck")}
+      </button>
+    </div>
+  );
 }
 
 function WorkbenchAlert({
@@ -2525,6 +2546,7 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
         <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
           <WorkbenchHeader columns={columns} />
           <div className={styles.body}>
+            {state.pairing === "failed" && <PairingRecovery />}
             <WorkbenchAlert message={alert} failure={visibleAlertFailure(state)} />
             <CodingWorkbenchSetupHint
               setup={columns.setup}

@@ -42,7 +42,7 @@ export type CodingWorkbenchResourceStatus =
  * client-side. Every runtime mutation needs this session authority, so both `unknown` (boot, or
  * the read failed) and `unpaired` block start fail-closed.
  */
-export type CodingWorkbenchPairingState = "unknown" | "paired" | "unpaired";
+export type CodingWorkbenchPairingState = "failed" | "unknown" | "paired" | "unpaired";
 
 export interface CodingWorkbenchClientError {
   readonly code: string;
@@ -589,11 +589,21 @@ export type CodingWorkbenchStartBlocker = Exclude<
   "location-unavailable" | "task-branch-moved" | "unclassified"
 >;
 
+/** Whether the selected model waits for its explicit tool-calling check. */
+export function toolCheckOffered(state: CodingWorkbenchRuntimeState): boolean {
+  return (
+    state.runtimePreference === "managed-gateway" &&
+    state.selectedModelId !== null &&
+    state.source.value?.unavailableReason === "tool-calling-unverified"
+  );
+}
+
 function pairingBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
   // A confirmed unpaired browser cannot mutate the runtime: the server correctly refuses every
   // such request. Keep the draft editable, but do not present a Start or Retry action that is
   // guaranteed to fail authority resolution.
   if (state.pairing === "paired") return null;
+  if (state.pairing === "failed") return "pairing-failed";
   return state.pairing === "unpaired" ? "unpaired" : "pairing-checking";
 }
 

@@ -386,7 +386,7 @@ async function renewInOpenWorkbench(
   const check = page.getByRole("button", { name: "Check tool calling" });
   await expect(check).toBeVisible();
   const reason = fixture.workbench
-    .getByRole("alert")
+    .getByRole("status")
     .filter({ hasText: /Choose Check tool calling/u });
   await expect(reason).toBeVisible();
   await expect(draft).toHaveValue("Read the test file");

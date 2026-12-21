@@ -2831,6 +2831,7 @@ export const CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX = 16;
 export const CLIENT_CODING_WORKBENCH_START_BLOCKERS = [
   "action-pending",
   "pairing-checking",
+  "pairing-failed",
   "unpaired",
   "source-checking",
   "source-read-failed",

@@ -581,6 +581,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieser pausierte Lauf wartet auf eine erforderliche Entscheidung. Nutze die oben angezeigte Entscheidungsaktion.",
   "codingWorkbench.composer.blocked.notReady":
     "Keiko ist noch nicht startbereit. Prüfe die Workbench-Informationen oben.",
+  "codingWorkbench.composer.blocked.pairingFailed":
+    "Keiko konnte diese Browsersitzung nicht prüfen.",
+  "codingWorkbench.pairing.recheck": "Browsersitzung erneut prüfen",
   "codingWorkbench.composer.blocked.pairing":
     "Keiko prüft noch, ob diese Browsersitzung gekoppelt ist.",
   "codingWorkbench.composer.blocked.unpaired":

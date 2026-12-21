@@ -7257,6 +7257,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: [
           "action-pending",
           "pairing-checking",
+          "pairing-failed",
           "unpaired",
           "source-checking",
           "source-read-failed",

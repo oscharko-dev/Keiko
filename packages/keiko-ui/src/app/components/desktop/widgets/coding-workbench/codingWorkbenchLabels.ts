@@ -20,6 +20,7 @@ import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
 import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 import {
   codingWorkbenchStartBlocker,
+  toolCheckOffered,
   type CodingWorkbenchResourceStatus,
   type CodingWorkbenchClientError,
   type CodingWorkbenchMutationKind,
@@ -840,6 +841,7 @@ export function workspaceHoldNoticeKey(
 // the next step.
 const START_BLOCKED_KEYS = {
   "action-pending": "codingWorkbench.composer.blocked.busy",
+  "pairing-failed": "codingWorkbench.composer.blocked.pairingFailed",
   "pairing-checking": "codingWorkbench.composer.blocked.pairing",
   unpaired: "codingWorkbench.composer.blocked.unpaired",
   "source-checking": "codingWorkbench.composer.blocked.modelSource",
@@ -931,7 +933,7 @@ function standingConditionAlert(
   // unlike the runtime note below: the bootstrap setup card states the runtime posture itself but
   // says nothing about the model source, so there is nothing to duplicate.
   const sourceReason =
-    sourceVerificationPending(state.source.value) || modelSetup
+    sourceVerificationPending(state.source.value) || modelSetup || toolCheckOffered(state)
       ? null
       : (modelReadinessText(modelReadiness, t) ??
         sourceUnavailableReasonText(state.source.value, t));

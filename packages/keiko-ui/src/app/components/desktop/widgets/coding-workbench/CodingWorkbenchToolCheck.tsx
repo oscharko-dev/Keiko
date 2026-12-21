@@ -3,23 +3,17 @@
 import type { ReactNode } from "react";
 
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
-import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
+import {
+  toolCheckOffered,
+  type CodingWorkbenchRuntimeState,
+} from "@/lib/coding-workbench-live-state";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import windowStyles from "./CodingWorkbenchWindow.module.css";
 
 // The one explicit action that checks an activated model's tool calling (ADR-0171 D2, amended
 // 2026-11-19). After Gateway Setup, or after an activation whose tool-calling step ended without a
 // verdict, nothing else would ever check the model: opening the Workbench never dispatches a check,
-// only this person's own action does. The alert above names this button.
-
-/** Whether the selected model waits for its explicit tool-calling check. */
-function toolCheckOffered(state: CodingWorkbenchRuntimeState): boolean {
-  return (
-    state.runtimePreference === "managed-gateway" &&
-    state.selectedModelId !== null &&
-    state.source.value?.unavailableReason === "tool-calling-unverified"
-  );
-}
+// only a person can request one. An expired proof offers the same action.
 
 export function CodingWorkbenchToolCheck({
   state,
@@ -33,7 +27,8 @@ export function CodingWorkbenchToolCheck({
   const modelId = state.selectedModelId;
   if (modelId === null || !toolCheckOffered(state)) return null;
   return (
-    <div data-testid="coding-workbench-tool-check">
+    <div data-testid="coding-workbench-tool-check" className={windowStyles.cmpStreamNotice}>
+      <output>{t("codingWorkbench.source.unavailableReason.tool-calling-unverified")}</output>
       <button
         className={`${windowStyles.button} ${windowStyles.buttonPrimary}`}
         type="button"

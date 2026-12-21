@@ -167,6 +167,11 @@ describe("useCodingWorkbenchPairingEffect (release-audit F-08/RG-12)", () => {
       expect(manifestAccessMock).toHaveBeenCalledTimes(
         RUNTIME_READINESS_RETRY_DELAYS_MS.length + 1,
       );
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "failed" });
+      manifestAccessMock.mockResolvedValueOnce({ session: "paired", manifests: [] });
+      act(() => requestCodingAppSessionReinspection());
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "paired" });
       failing.unmount();
 
       manifestAccessMock.mockClear();
