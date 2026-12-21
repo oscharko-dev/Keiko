@@ -821,7 +821,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.runtimeUnavailable":
     "Auf dieser Installation kann kein Coding-Lauf gestartet werden. Du kannst weiterhin einen Workspace binden. Prüfe die Startdiagnose im Aktivitätsprotokoll, bevor du die Installation änderst.",
   "codingWorkbench.setup.runtimeEvaluation":
-    "Diese Installation nutzt eine ungeprüfte Evaluations-Runtime. Sie trägt keine Apple- oder Microsoft-Codesignatur und läuft unter macOS ohne die Endpoint-Security-Eingrenzung eines Release-Builds. Die Integrität ihrer Nutzdaten wird bei jedem Start weiterhin Byte für Byte geprüft.",
+    "Diese Installation nutzt eine ungeprüfte Evaluations-Runtime ohne Apple- oder Microsoft-Codesignatur. Keiko prüft die Runtime-Dateien anhand der erwarteten Hashwerte.",
   "codingWorkbench.readiness.modelSource.label": "Modellquelle",
   "codingWorkbench.readiness.modelSource.select": "Verfügbare Quelle auswählen",
   "codingWorkbench.readiness.workspace.label": "Aufgabenarbeitsbereich",

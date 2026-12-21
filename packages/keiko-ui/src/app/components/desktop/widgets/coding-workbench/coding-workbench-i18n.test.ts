@@ -172,6 +172,19 @@ describe("Coding Workbench translations", () => {
     expect(en).not.toMatch(/\bverified\b(?!\s*evaluation)/u);
   });
 
+  it("explains evaluation status without promising release-only process protection", () => {
+    const key = "codingWorkbench.setup.runtimeEvaluation";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("unverified evaluation runtime");
+    expect(de).toContain("ungeprüfte Evaluations-Runtime");
+    for (const message of [en, de]) {
+      expect(message).not.toMatch(/Endpoint[ -]Security|release|byte for byte|Byte für Byte/iu);
+    }
+    expect(en).toContain("code signature");
+    expect(de).toContain("Codesignatur");
+  });
+
   // #3878: the timeline shows the model's reasoning now, so its boundary copy says what is shown
   // instead of promising that reasoning is never exposed, and the reasoning is called unverified.
   it("describes the timeline's model reasoning as unverified in both catalogs", () => {
