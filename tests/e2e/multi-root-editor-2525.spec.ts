@@ -162,6 +162,10 @@ async function verifyResponsiveExplorer(page: Page): Promise<void> {
   await test.step("FU-1221-01.1 keeps file rows and removal controls usable in both roots", async () => {
     await expectHitTargets(explorer.locator(".tr-file"), 4);
     await expectHitTargets(explorer.getByRole("button", { name: /^Remove root:/u }), 2);
+    const actions = explorer.locator(".files-refresh");
+    await actions.first().hover();
+    await expect(actions.first()).toHaveCSS("opacity", "1");
+    await expectHitTargets(actions, 6);
   });
   const width = await explorer.evaluate((element) => ({
     client: element.clientWidth,

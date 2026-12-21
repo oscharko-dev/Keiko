@@ -3,18 +3,34 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding-right: 2px;
 }
 
-.cmpRootBar[data-navigation="false"] {
-  padding-top: 32px;
+/* Let the actions occupy real space as the workspace scales, so the path and
+   navigation controls never share their hit area with a floating button. */
+.cmpRootGroup .cmpRootBar {
+  padding-right: var(--space-1);
 }
 
-.cmpControls {
+.cmpToolbar,
+.cmpControls,
+.cmpFolderActions {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  padding-right: var(--files-root-action-reserve);
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.cmpFolderActions {
+  margin-left: auto;
+}
+
+.cmpFolderActions > button {
+  position: static;
+}
+
+.cmpFolderActions:focus-within > button {
+  opacity: 1;
 }
 
 .cmpPath {
@@ -25,6 +41,7 @@
 
 .cmpPath > input,
 .cmpPath > button,
+.cmpFolderActions > button,
 .cmpControls > button {
   min-width: var(--files-target-size);
   min-height: var(--files-target-size);
