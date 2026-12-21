@@ -5,6 +5,15 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.7.2
+
+### Fixed
+
+- Chats with Knowledge Pods, Jira, GitHub or MCP sources keep answering however many questions you
+  ask. Before, Keiko refused every question after the 64th since its start with "Chat tool access
+  is not authorized for this turn" for eight hours or until a restart; many Coding Workbench runs
+  in one session could hit the same limit. #4931
+
 ## 1.7.1
 
 ### Fixed
