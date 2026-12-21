@@ -183,6 +183,7 @@ type EditorAgentRouteDeps = Pick<
   UiHandlerDeps,
   | "autonomousDeliveryDeploymentCeiling"
   | "codingRuntimeSnapshotStore"
+  | "diagnostics"
   | "materializedPatches"
   | "runtimeMutationLease"
   | "workspaceLifecycle"
@@ -1960,11 +1961,12 @@ function emitChangesetDiagnostic(
   source: string,
   error: unknown,
   summary: string,
+  diagnostics?: UiHandlerDeps["diagnostics"],
 ): void {
   emitServerDiagnostic(
-    undefined,
+    diagnostics,
     serverDiagnosticFromError({
-      correlationId: action.actionId,
+      correlationId: actionCorrelationId(action) ?? UNKNOWN_CORRELATION_ID,
       operation: "editor.agent.applyChangeset",
       source,
       error,
@@ -2005,6 +2007,7 @@ function projectChangeset(
   validation: PatchValidation,
   fs: WorkspaceFs = nodeWorkspaceFs,
   lineBreakMarkers: PatchLineBreakMarkers = "reject",
+  diagnostics?: UiHandlerDeps["diagnostics"],
 ): ChangesetProjectionOutcome {
   const selectedPaths = selectedChangesetPaths(action);
   try {
@@ -2024,7 +2027,7 @@ function projectChangeset(
       error instanceof PatchValidationError
         ? "The selected changeset could not be projected."
         : "The selected changeset projection failed.";
-    emitChangesetDiagnostic(action, "editor.agent.projectChangeset", error, message);
+    emitChangesetDiagnostic(action, "editor.agent.projectChangeset", error, message, diagnostics);
     return {
       kind: "conflict",
       result: changesetConflict(action, [{ code: "INVALID_EDITS", message }]),
@@ -2035,7 +2038,11 @@ function projectChangeset(
 // Exported for direct regression coverage (Issue #2723): pure, no closures, otherwise only reachable
 // by forcing applyPatch to fail deep inside a queued changeset commit.
 export function applyChangesetErrorMessage(error: unknown): string {
-  if (error instanceof PatchApplyError) return "The changeset write failed and was rolled back.";
+  if (error instanceof PatchApplyError) {
+    return error.rollbackIncomplete
+      ? "The changeset write failed. Some files could not be restored. Review the workspace."
+      : "The changeset write failed and was rolled back.";
+  }
   if (error instanceof PatchValidationError) {
     return "The selected changeset no longer passes patch validation.";
   }
@@ -2082,7 +2089,13 @@ function applyChangeset(
     return changesetTerminalResult(action, projection.selectedPaths, "succeeded");
   } catch (error) {
     const message = applyChangesetErrorMessage(error);
-    emitChangesetDiagnostic(action, "editor.agent.commitChangeset", error, message);
+    emitChangesetDiagnostic(
+      action,
+      "editor.agent.commitChangeset",
+      error,
+      message,
+      deps?.diagnostics,
+    );
     return changesetTerminalResult(action, projection.selectedPaths, "failed", message);
   }
 }
@@ -2340,6 +2353,20 @@ function commitApprovedChangeset(
   return finishRuntimeChangeset(action, snapshot, result, deps, runtimeMutation, decision);
 }
 
+function withRetainedDirtyTargets(
+  action: EditorAgentAction,
+  snapshot: EditorAgentSessionSnapshot,
+  deps: EditorAgentRouteDeps | undefined,
+): EditorAgentSessionSnapshot {
+  const retained = retainedDirtyTargets(
+    snapshot.workspaceRoot,
+    normalizedChangesetPaths(action),
+    deps?.store,
+    deps?.workspaceRootAccessResolver,
+  );
+  return { ...snapshot, dirtyFiles: [...new Set([...snapshot.dirtyFiles, ...retained])] };
+}
+
 function projectApprovedChangeset(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot,
@@ -2351,19 +2378,14 @@ function projectApprovedChangeset(
     return { kind: "conflict", result: runtimeMutationLeaseDeniedResult(action) };
   }
   try {
-    const retained = retainedDirtyTargets(
-      snapshot.workspaceRoot,
-      normalizedChangesetPaths(action),
-      deps?.store,
-      deps?.workspaceRootAccessResolver,
-    );
-    snapshot = { ...snapshot, dirtyFiles: [...new Set([...snapshot.dirtyFiles, ...retained])] };
+    snapshot = withRetainedDirtyTargets(action, snapshot, deps);
   } catch (error) {
     emitChangesetDiagnostic(
       action,
       "editor.agent.bufferSafety",
       error,
       "Buffer safety state could not be resolved.",
+      deps?.diagnostics,
     );
     return {
       kind: "conflict",
@@ -2384,7 +2406,14 @@ function projectApprovedChangeset(
   if (inspection.result !== null) {
     return { kind: "conflict", result: inspection.result };
   }
-  return projectChangeset(action, snapshot, inspection.validation, inspectionFs, lineBreakMarkers);
+  return projectChangeset(
+    action,
+    snapshot,
+    inspection.validation,
+    inspectionFs,
+    lineBreakMarkers,
+    deps?.diagnostics,
+  );
 }
 
 export interface RuntimeChangesetApplyInput {
@@ -2557,6 +2586,7 @@ function completeRuntimeMutation(
       "editor.agent.completeRuntimeMutation",
       error,
       "The runtime mutation lease could not be settled.",
+      deps.diagnostics,
     );
   }
 }

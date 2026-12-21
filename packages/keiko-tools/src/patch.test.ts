@@ -982,6 +982,38 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
     expect(writes).toEqual(["A1\n", "A0\n"]);
   });
 
+  it("attempts every restoration and reports incomplete rollback without private messages", () => {
+    const diff = ["a", "b", "c"]
+      .map((file) => {
+        const path = "src/" + file + ".txt";
+        write(path, file + "0\n");
+        return modifyFirstLineDiff(path, file + "0", file + "1");
+      })
+      .join("");
+    const failure = new TypeError("PRIVATE_write");
+    const writer = {
+      ...recordingWriter("unused").writer,
+      writeFileUtf8: (path: string, content: string): void => {
+        if (content === "c1\n") throw failure;
+        if (content === "a0\n") throw new Error("PRIVATE_rollback");
+        writeFileSync(path, content);
+      },
+    };
+    const error = ((): unknown => {
+      try {
+        applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer });
+        return undefined;
+      } catch (caught) {
+        return caught;
+      }
+    })();
+    expect(read("src/b.txt")).toBe("b0\n");
+    expect(error).toBeInstanceOf(PatchApplyError);
+    expect(error).toMatchObject({ rollbackIncomplete: true, cause: failure });
+    expect(String(error)).not.toContain("PRIVATE_");
+    expect(JSON.stringify(error)).not.toContain("PRIVATE_");
+  });
+
   it("rolls back the first write when a later write fails", () => {
     write("src/a.txt", "A0\n");
     write("src/b.txt", "B0\n");

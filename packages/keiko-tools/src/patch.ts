@@ -1078,14 +1078,18 @@ function applyOne(writer: WorkspaceWriter, plan: PlannedWrite, requireEffect: ()
   writer.writeFileUtf8(plan.absolute, plan.newContent ?? "");
 }
 
-function rollback(writer: WorkspaceWriter, done: readonly PlannedWrite[]): void {
+function rollback(writer: WorkspaceWriter, done: readonly PlannedWrite[]): boolean {
+  let complete = true;
   for (const plan of done) {
-    if (plan.original === undefined) {
-      writer.remove(plan.absolute);
-    } else {
-      writer.writeFileUtf8(plan.absolute, plan.original);
+    try {
+      if (plan.original === undefined) writer.remove(plan.absolute);
+      else writer.writeFileUtf8(plan.absolute, plan.original);
+    } catch {
+      // Continue restoring independent files and report incomplete restoration to the caller.
+      complete = false;
     }
   }
+  return complete;
 }
 
 function commit(
@@ -1101,10 +1105,13 @@ function commit(
       requireEffect();
     } catch (error) {
       // Restoration must remain possible after authority expiry or cancellation.
-      rollback(writer, done);
-      if (error instanceof CommandCancelledError) throw error;
-      const message = error instanceof Error ? error.message : "write failed";
-      throw new PatchApplyError(`apply failed, rolled back: ${message}`, plan.path);
+      const restored = rollback(writer, done);
+      if (restored && error instanceof CommandCancelledError) throw error;
+      const message = restored ? "apply failed, rolled back" : "apply failed, rollback incomplete";
+      throw new PatchApplyError(message, plan.path, [], {
+        cause: error,
+        rollbackIncomplete: !restored,
+      });
     }
   }
 }

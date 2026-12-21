@@ -162,6 +162,11 @@ function portFixture(options: FixtureOptions = {}): PortFixture {
       editorRoutes.applyRuntimeChangeset(options.rewriteInput?.(input) ?? input, {
         runtimeMutationLease: coordinator.lease,
         workspaceRootAccessResolver: fixture.resolveAccess,
+        diagnostics: {
+          record: (record): void => {
+            diagnosticRecords.push(record);
+          },
+        },
         store,
         ...(options.serviceReview === undefined
           ? {}
@@ -524,7 +529,7 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       writeFileUtf8: (path, content): void => {
         writes.push({ path, content });
         if (path === join(fixture.root, "second.tsx"))
-          throw new Error("Injected second write failure");
+          throw new TypeError("PRIVATE_write", { cause: new RangeError("PRIVATE_nested") });
         writer.writeFileUtf8(path, content);
       },
     });
@@ -545,6 +550,18 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
         binding: fixture.binding,
       }),
     ).toMatchObject({ status: "failed" });
+    expect(fixture.diagnosticRecords).toContainEqual(
+      expect.objectContaining({
+        correlationId: RUN_ID,
+        source: "editor.agent.commitChangeset",
+        causeChain: ["TypeError", "RangeError"],
+      }),
+    );
+    expect(fixture.diagnosticRecords[0]?.frames?.length).toBeGreaterThan(0);
+    const diagnostic = JSON.stringify(fixture.diagnosticRecords);
+    expect(diagnostic).not.toContain("PRIVATE_");
+    expect(diagnostic).not.toContain("second.tsx");
+    expect(diagnostic).not.toContain(fixture.root);
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
     expect(readFileSync(join(fixture.root, "second.tsx"), "utf8")).toBe("second-before\n");
     expect(writes).toEqual([

@@ -8545,6 +8545,7 @@ function runtimeChangesetApplyPort(
 ): ReturnType<typeof createRuntimeChangesetApplyPort> {
   const { bundle } = input.args;
   return createRuntimeChangesetApplyPort({
+    diagnostics: input.args.options.diagnostics ?? defaultServerDiagnosticSink,
     runtimeMutationLease: input.runtimeMutationLeaseBroker,
     materializedPatches: input.materializedPatches,
     workspaceRootAccessResolver,
