@@ -414,7 +414,8 @@ export function codingToolEditPresentation(
 
 // The closed refusal codes of a governed verification that were never a check failing (#3579): the
 // operator's package-script decision, a repository without a runnable step, and a run whose steps
-// were skipped, denied or cancelled. `VERIFICATION_FAILED` alone is a check that ran and went red.
+// were skipped, denied or cancelled. A failed dependency install is distinguished below from a
+// failed check even though both fail the verification report.
 // A timeout, a resource ceiling or a refusal before the runner stay out: they claim no more than
 // the card's generic failure.
 const VERIFICATION_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityVerificationOutcome> =
@@ -448,18 +449,18 @@ export function codingToolVerificationPresentation(
   return verificationOutcome === undefined ? {} : Object.freeze({ verificationOutcome });
 }
 
-// A refused or failed installation for the run's own shell fails the report, but no check ran: the
-// card says so instead of "a check ran and failed" (#4522). An installation for the governed
-// verifier's own steps keeps its existing outcome (ADR-0043 D17). The facade forwards only a
-// validated summary.
+// ADR-0043 D17 fails the report when dependency setup fails for either consumer. The validated
+// bootstrap summary says no step ran. Never hide evidence of a failed check behind that label.
 function dependenciesUnavailable(
   result: Extract<CodingToolResult, { readonly status: "failed" }>,
 ): boolean {
   if (result.reasonCode !== "VERIFICATION_FAILED") return false;
-  const dependencies = result.verificationFailure?.dependencies;
+  const failure = result.verificationFailure;
   return (
-    dependencies?.consumer === "host-shell" &&
-    VERIFICATION_DEPENDENCY_FAILURE_STATES.has(dependencies.state)
+    failure?.dependencies !== undefined &&
+    failure.locations.length === 0 &&
+    !failure.truncated &&
+    summaryNamesItsSubject(failure.summary, failure.dependencies)
   );
 }
 

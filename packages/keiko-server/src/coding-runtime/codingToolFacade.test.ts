@@ -39,11 +39,14 @@ import { createCodingToolInvocationRegistry } from "./codingToolInvocationRegist
 import { SHELL_VERIFICATION_STATUS_RULE } from "./codingRuntimeVerificationContinuation.js";
 import type { CodingRepositoryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-repository-search";
 import type { CodingToolActionRequest, CodingToolResult } from "./codingToolIpc.js";
-import { codingToolDiscoveryText } from "./codingToolIpc.js";
+import { codingToolDiscoveryText, dependencyBootstrapFailureSummary } from "./codingToolIpc.js";
 import { createCodingToolReadEditPorts } from "./codingToolReadEditPorts.js";
 import { createCodingToolGovernedDelegate } from "./codingToolGovernedDelegate.js";
 import { memFs } from "@oscharko-dev/keiko-workspace/testing";
-import { decodeGovernedToolModelContent } from "./governedToolModelContent.js";
+import {
+  decodeGovernedToolModelContent,
+  recordGovernedToolModelContent,
+} from "./governedToolModelContent.js";
 import { ScriptedGovernedTools } from "./opencodeFunctionalHarness/_governedTools.js";
 import { VERIFIED_COMMIT_BLOCKING_PATHS_MAX } from "../gitDelivery/verifiedCommitTypes.js";
 
@@ -2783,6 +2786,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     state: "refused" | "failed" | "timed-out",
     consumer: "host-shell" | "verification-steps" | undefined,
     refusalReason?:
+      | "project-npm-config"
       | "install-scripts-required"
       | "package-manager-unsupported"
       | "lockfile-mismatch"
@@ -2792,7 +2796,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       outcome: "failed",
       reasonCode: "VERIFICATION_FAILED",
       verificationFailure: {
-        summary: `dependency installation ${state}; no verification step ran`,
+        summary: dependencyBootstrapFailureSummary(state),
         locations: [],
         truncated: false,
         dependencies: {
@@ -2824,11 +2828,67 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     },
   );
 
-  // ADR-0043 D17: the governed verifier's own installation keeps the outcome it had before #4522.
-  it.each([["verification-steps"], [undefined]] as const)(
-    "keeps failed-check for a failed installation for the verifier's own steps (consumer %s)",
-    async (consumer) => {
-      await expect(presented(dependencyFailure("failed", consumer))).resolves.toEqual({
+  // ADR-0043 D17 fails the report, but the verifier skipped the checks. The Workbench and
+  // the Activity Log distinguish that cause from a test that actually ran and failed.
+  it.each([
+    ["refused", "verification-steps", "project-npm-config"],
+    ["refused", undefined, "project-npm-config"],
+    ["failed", "verification-steps", undefined],
+    ["failed", undefined, undefined],
+    ["timed-out", "verification-steps", undefined],
+  ] as const)(
+    "keeps the failed report and names the %s installation for %s (%s)",
+    async (state, consumer, reason) => {
+      const result = await modelResult(dependencyFailure(state, consumer, reason));
+      expect(result).toMatchObject({
+        status: "failed",
+        reasonCode: "VERIFICATION_FAILED",
+        verificationFailure: {
+          summary: dependencyBootstrapFailureSummary(state),
+          locations: [],
+          dependencies: { state, ...(reason === undefined ? {} : { refusalReason: reason }) },
+        },
+      });
+      expect(result).not.toHaveProperty("guidance");
+      const { verificationOutcome } = codingToolVerificationPresentation(result);
+      expect(verificationOutcome).toBe("dependencies-unavailable");
+      const log = createBufferedServerLogSink();
+      recordGovernedToolModelContent(log, "run-bootstrap", result, 4, verificationOutcome);
+      expect(log.events[0]).toMatchObject({
+        op: "coding-runtime.tool-result-rendered",
+        correlationId: "run-bootstrap",
+        extra: { resultStatus: "failed", verificationOutcome: "dependencies-unavailable" },
+      });
+      expect(JSON.stringify(log.events)).not.toContain("dependency installation");
+    },
+  );
+
+  it.each([
+    {
+      locations: [{ file: "test.js", line: 12, column: 7, message: "assertion failed" }],
+      truncated: false,
+    },
+    { locations: [], truncated: true },
+  ])(
+    "does not hide check diagnostics behind contradictory dependency metadata ($truncated)",
+    async (diagnostics) => {
+      const result = await modelResult({
+        outcome: "failed",
+        reasonCode: "VERIFICATION_FAILED",
+        verificationFailure: {
+          summary: dependencyBootstrapFailureSummary("refused"),
+          dependencies: {
+            state: "refused",
+            lockfile: "absent",
+            exitCode: null,
+            durationMs: 0,
+            refusalReason: "project-npm-config",
+          },
+          ...diagnostics,
+        },
+      });
+      expect(result).toMatchObject({ status: "failed", verificationFailure: diagnostics });
+      expect(codingToolVerificationPresentation(result)).toEqual({
         verificationOutcome: "failed-check",
       });
     },
@@ -2836,7 +2896,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
 
   // #4522 AC4: the model reads one fixed sentence per refusal of the installation for its shell,
   // and the general one for any other failure of it; the verifier's own installation adds none.
-  async function modelResult(delegateOutcome: Record<string, unknown>): Promise<unknown> {
+  async function modelResult(delegateOutcome: Record<string, unknown>): Promise<CodingToolResult> {
     const ports = facade();
     ports.delegate.execute = vi.fn(() => Promise.resolve(delegateOutcome));
     return createCodingToolFacade(ports).execute({
@@ -2888,7 +2948,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
         outcome: "failed",
         reasonCode: "VERIFICATION_FAILED",
         verificationFailure: {
-          summary: "test failed (exit 1)",
+          summary: "test failed; 0 structured failure locations",
           locations: [],
           truncated: false,
         },

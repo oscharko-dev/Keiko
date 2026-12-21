@@ -1878,7 +1878,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.passed":
     "Alle angeforderten Verifizierungsprüfungen sind bestanden.",
   "codingWorkbench.activity.verification.failed-check":
-    "Eine Verifizierungsprüfung wurde ausgeführt und ist fehlgeschlagen. Das Modell hat die fehlerhaften Stellen erhalten.",
+    "Eine Verifizierungsprüfung wurde ausgeführt und ist fehlgeschlagen.",
   "codingWorkbench.activity.verification.waiting-for-trust":
     "Die Verifizierung ist nicht gelaufen: Du hast die Build-Dateien dieses Repositorys noch nicht freigegeben. Wähle oben in der Coding Workbench „Build-Dateien dieses Repositorys vertrauen“ und verifiziere dann erneut.",
   "codingWorkbench.activity.verification.no-runnable-steps":
@@ -1888,7 +1888,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Nicht geprüft: Keiko führt Projektprüfungen nur in einem geschützten Bereich aus, und auf diesem Computer steht keiner bereit. Keiko nutzt dafür den Schutz, der in macOS und Windows eingebaut ist, oder Docker bzw. Podman. Deine Änderung bleibt erhalten. Prüfe sie selbst, oder starte Docker und prüfe erneut.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
-    "Die Verifizierung ist nicht gelaufen: Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Das ist keine fehlgeschlagene Prüfung. Installiere die Abhängigkeiten selbst im Projektordner und verifiziere dann erneut.",
+    "Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
   "codingWorkbench.activity.git.prepared":
     "Hier vorbereitet; es ist keine weitere Entscheidung nötig.",
   "codingWorkbench.activity.git.waiting-for-approval":

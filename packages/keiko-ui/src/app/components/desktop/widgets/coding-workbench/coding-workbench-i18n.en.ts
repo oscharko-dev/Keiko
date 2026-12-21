@@ -1813,8 +1813,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.outputShortened.hintLines":
     "The model saw the first {kept} of {total} lines of this result; the rest was kept out of its context.",
   "codingWorkbench.activity.verification.passed": "Every requested verification check passed.",
-  "codingWorkbench.activity.verification.failed-check":
-    "A verification check ran and failed. The model received the failing locations.",
+  "codingWorkbench.activity.verification.failed-check": "A verification check ran and failed.",
   "codingWorkbench.activity.verification.waiting-for-trust":
     "Verification has not run: you have not yet trusted this repository's build files. Choose \u201cTrust this repository's build files\u201d at the top of the Coding Workbench, then verify again.",
   "codingWorkbench.activity.verification.no-runnable-steps":
@@ -1824,7 +1823,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.isolation-unavailable":
     "Not checked: Keiko runs project checks only in a protected area, and none is available on this computer. Keiko uses the protection built into macOS and Windows, or Docker or Podman. The change is kept. Check it yourself, or start Docker and run the check again.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
-    "Verification has not run: Keiko could not install the project's dependencies, so no check ran. That is not a failing check. Install the dependencies in the project folder yourself, then verify again.",
+    "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",
   "codingWorkbench.activity.git.waiting-for-approval":
     "Waiting for a decision before this step is carried out.",
