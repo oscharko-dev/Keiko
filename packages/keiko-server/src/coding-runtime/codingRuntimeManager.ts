@@ -2024,20 +2024,16 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private async finalizeUnexpectedExit(
     active: ActiveRuntime,
-    code: number | null,
+    observed: number | null,
   ): Promise<CodingRuntimeStopResult> {
     const receipt = await this.revokeAndTerminate(active);
     if (this.active !== active) return { ok: true, status: "stopped" };
-    if (receipt === undefined) {
+    if (receipt === undefined || !(await this.disposeAndReleaseAfterReap(active, receipt))) {
       await this.enterRecoveryRequired(active);
-      this.emit(runtimeExitEvent(active, this.nextSequence(active), code));
+      this.emit(runtimeExitEvent(active, this.nextSequence(active), null));
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
-    if (!(await this.disposeAndReleaseAfterReap(active, receipt))) {
-      await this.enterRecoveryRequired(active);
-      this.emit(runtimeExitEvent(active, this.nextSequence(active), code));
-      return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
-    }
+    const code = active.tree.runtimeExitCode ? active.tree.runtimeExitCode(observed) : observed;
     // #3099 R8 P2: when a client stop(runId, "failed") races a crash-triggered teardown, it
     // folds onto this promise via active.stopPromise (KEIKO-0402), after having merged the
     // requested "failed" into active.stopResultStatus. An explicit client "failed" must remain

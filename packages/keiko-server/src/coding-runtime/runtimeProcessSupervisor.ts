@@ -87,6 +87,8 @@ export interface RuntimeProcessTree {
   /** Present only for duplex runtimes such as the Codex app-server transport. */
   readonly stdin?: Writable | undefined;
   onTreeExit(callback: (code: number | null) => void): void;
+  /** After control drain, distinguish the runtime outcome from its supervisor's exit. */
+  runtimeExitCode?(observed: number | null): number | null;
   /** A closed reason the backend gave for ending the tree before it ran, when it gave one. */
   failureReason?(): string | undefined;
   /** #4931: present when the tree runs without the platform's process guard (ADR-0043 D21). */

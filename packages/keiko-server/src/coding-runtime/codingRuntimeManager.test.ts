@@ -631,9 +631,11 @@ function codexRequest(
 // `holdReap` the teardown stays open until the attach has failed (the host's real ordering).
 function nativeTreeCodexHarness(options: {
   readonly refusal: boolean;
+  readonly reconcileJob?: (remainingMs: number) => Promise<boolean>;
   readonly holdReap: boolean;
 }): {
   readonly supervisor: RuntimeProcessSupervisor;
+  readonly exitAfterLaunch: (rootCode: number | undefined) => void;
   readonly attach: () => Promise<ExpectedCodexLifecycleAttachment>;
 } {
   let releaseReap: () => void = () => undefined;
@@ -669,7 +671,7 @@ function nativeTreeCodexHarness(options: {
       backend: TEST_QUALIFICATION.backend,
     },
     spawnOwnedTree: (request) => {
-      const tree = new NativeRuntimeTree(request.recoveryHandle, helper, "win32");
+      const tree = new NativeRuntimeTree(request.recoveryHandle, helper, "win32", options);
       trees.push(tree);
       return tree;
     },
@@ -690,6 +692,21 @@ function nativeTreeCodexHarness(options: {
       qualifications: [TEST_QUALIFICATION],
       planSandbox: testSandboxPlanner,
     }),
+    exitAfterLaunch: (rootCode): void => {
+      const header = Buffer.from(refusal.subarray(0, 12));
+      header.writeUInt16LE(1, 6);
+      header.writeUInt32LE(0, 8);
+      controlOutput.write(header);
+      helperExit?.(0);
+      if (rootCode !== undefined) {
+        const reap = Buffer.concat([header, Buffer.alloc(8)]);
+        reap.writeUInt16LE(2, 6);
+        reap.writeUInt32LE(8, 8);
+        reap.writeUInt32LE(rootCode, 12);
+        controlOutput.write(reap);
+      }
+      controlOutput.end();
+    },
     attach: (): Promise<ExpectedCodexLifecycleAttachment> => {
       if (options.refusal) controlOutput.write(refusal);
       else {
@@ -2225,6 +2242,36 @@ describe("coding runtime manager", () => {
     );
     expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain(fixture.workspaceRoot);
   });
+
+  it.each([
+    [undefined, "signalled", null, "failure-redacted"],
+    [0, "succeeded", 0, "runtime-stopped"],
+    [9, "failed", 9, "failure-redacted"],
+  ] as const)(
+    "distinguishes Windows cleanup from the original root receipt %s",
+    async (root, status, exitCode, kind) => {
+      const fixture = createManagedFixture();
+      const reconcileJob = vi.fn(() => Promise.resolve(true));
+      const harness = nativeTreeCodexHarness({ refusal: false, holdReap: false, reconcileJob });
+      const events: CodingWorkbenchRuntimeEvent[] = [];
+      const manager = createTestCodingRuntimeManager({
+        supervisor: harness.supervisor,
+        processEnv: {},
+        onRuntimeEvent: (event): void => void events.push(event),
+      });
+      const request = launchRequest(
+        fixture.workspaceRoot,
+        fixture.managedRoot,
+        fixture.executablePath,
+      );
+      expect(await manager.start(request)).toMatchObject({ ok: true });
+      harness.exitAfterLaunch(root);
+      await settle();
+      expect(reconcileJob).toHaveBeenCalledTimes(root === undefined ? 1 : 0);
+      expect(manager.result("run-1988")).toMatchObject({ status, exitCode });
+      expect(events.at(-1)).toMatchObject({ kind });
+    },
+  );
 
   // #3593: a sidecar that dies mid-run with a non-zero exit is one closed failure event, never a
   // blank transcript, and its exit line carries the Keiko-code frames of the site that observed it.

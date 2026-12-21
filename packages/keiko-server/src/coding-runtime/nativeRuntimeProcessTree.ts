@@ -399,6 +399,13 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     return this.rootExit;
   }
 
+  public runtimeExitCode(observed: number | null): number | null {
+    if (this.supervisor !== "win32" || observed !== 0) return observed;
+    // The Windows helper returns zero for a delivered receipt. Only the original
+    // receipt carries the runtime result. An empty reconciled job has no such code.
+    return this.launched && this.proved ? (this.rootExit ?? null) : null;
+  }
+
   /** The closed step at which the supervisor refused the tree, when it said so (#4068). */
   public failureReason(): string | undefined {
     return this.refusal;
