@@ -228,7 +228,8 @@ describe("workflow Node toolchain parity", () => {
     // the publish job's OIDC token, adds one. The native npm runtime admission matrix (#4707)
     // and the credential-free root tarball stager each add one, as does the Windows native
     // toolchain canary. The native OpenCode update qualification before owner signing adds one.
-    expect(withSetupNode).toHaveLength(59);
+    // The person-started handbook build (#4711, handbook.yml) adds one.
+    expect(withSetupNode).toHaveLength(60);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {
