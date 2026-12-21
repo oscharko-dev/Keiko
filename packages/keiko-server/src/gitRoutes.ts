@@ -1257,14 +1257,18 @@ async function readContainedUntrackedSnapshot(
   return readOpenSnapshot(candidate, resolved, repo.realRoot, maxBytes, observer);
 }
 
-function hasUsableDiffOutput(result: GitProcessResult): boolean {
+function hasCleanDiffStatus(result: GitProcessResult): boolean {
   return (
     result.refusal === undefined &&
     result.aborted !== true &&
     result.timedOut !== true &&
-    stderrHoldsOnlyGitWarnings(result.stderr) &&
-    result.stdout.startsWith("diff --git ")
+    stderrHoldsOnlyGitWarnings(result.stderr)
   );
+}
+
+// A close event can report zero even after the runner cancelled the read.
+function failedDiff(result: GitProcessResult): GitProcessResult {
+  return result.exitCode === 0 ? { ...result, exitCode: 1 } : result;
 }
 
 function normalizeNoIndexDiff(
@@ -1277,10 +1281,11 @@ function normalizeNoIndexDiff(
   const expectedDifference =
     (result.exitCode === 1 || isCapTerminatedTruncation(result)) &&
     abortSignal?.aborted !== true &&
-    hasUsableDiffOutput(result);
+    hasCleanDiffStatus(result) &&
+    result.stdout.startsWith("diff --git ");
   return expectedDifference
     ? { ...result, exitCode: 0, truncated: result.truncated || sourceTruncated }
-    : result;
+    : failedDiff(result);
 }
 
 /**
@@ -1292,8 +1297,11 @@ function normalizeNoIndexDiff(
  * endings carries one, and it must not turn a large diff into a failed one.
  */
 function byteCapCutAsBoundedDiff(result: GitProcessResult): GitProcessResult {
-  const cutAtByteCap = isCapTerminatedTruncation(result) && hasUsableDiffOutput(result);
-  return cutAtByteCap ? { ...result, exitCode: 0 } : result;
+  if (!hasCleanDiffStatus(result)) return failedDiff(result);
+  if (!result.truncated) return result;
+  return isCapTerminatedTruncation(result) && result.stdout.startsWith("diff --git ")
+    ? { ...result, exitCode: 0 }
+    : failedDiff(result);
 }
 
 async function runSnapshotDiff(
