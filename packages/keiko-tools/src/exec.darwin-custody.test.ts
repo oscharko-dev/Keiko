@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DescendantSweep } from "@oscharko-dev/keiko-sandbox";
@@ -8,7 +8,7 @@ import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { CommandDescendantsUnprovenError } from "./darwin-step-custody.js";
 import { CommandDeniedError } from "./errors.js";
-import { nodeSpawnFn, runCommand, type RunCommandDeps } from "./exec.js";
+import { nodeSpawnFn, runCommand, type RunCommandDeps, workspaceFsOf } from "./exec.js";
 import { makeFakeChild, makeWorkspace, recordingSpawn, type FakeChild } from "./_support.js";
 import { DEFAULT_COMMAND_RULES, DEFAULT_SANDBOX_POLICY, type CommandRule } from "./types.js";
 
@@ -147,9 +147,35 @@ describe("macOS execution-root step custody (#4878)", () => {
       expect(call?.options.env.PATH).toBe("/caller/bin:/usr/bin:/bin");
       expect(result.attestation?.backend).toBe("seatbelt");
       expect(swept.map((sweep) => sweep.outcome)).toEqual(["clean"]);
+      expect(swept[0]).toMatchObject({ gitAdmission: "attestation-failed" });
+      expect(JSON.stringify(swept)).not.toContain("runtime-gateway-git-untrusted");
     } finally {
       attest.mockRestore();
     }
+  });
+
+  it("reports an unreadable Git directory without exposing its path or altering the step", async () => {
+    const spawn = recordingSpawn(custodyChild(scriptedMember(["empty"]).channel));
+    const swept: DescendantSweep[] = [];
+    const deps = nativeDeps(spawn.fn, swept);
+    const fs = workspaceFsOf(deps);
+    const pending = runCommand(input(), {
+      ...deps,
+      fs: {
+        ...fs,
+        stat(path) {
+          if (basename(path) === ".git") throw Object.assign(new Error(path), { code: "EPERM" });
+          return fs.stat(path);
+        },
+      },
+    });
+    spawn.child.emit("spawn");
+    spawn.child.emit("exit", 0, null);
+    spawn.child.emit("close", 0, null);
+    expect((await pending).exitCode).toBe(0);
+    expect(swept[0]).toMatchObject({ outcome: "clean", gitAdmission: "lookup-failed" });
+    expect(JSON.stringify(swept)).not.toContain(".git");
+    expect(spawn.calls()[0]?.args[1]).not.toContain("/usr/bin/git");
   });
 
   it("runs the step under Seatbelt beside its member and settles once the end is proven", async () => {
@@ -174,6 +200,7 @@ describe("macOS execution-root step custody (#4878)", () => {
       platform: "darwin",
     });
     expect(swept.map((sweep) => sweep.outcome)).toEqual(["clean"]);
+    expect(swept[0]).toMatchObject({ gitAdmission: "no-checkout" });
     // The proof closed the member.
     expect(member.asked).toEqual(["check", "exit"]);
   });
@@ -348,6 +375,7 @@ describe.runIf(process.platform === "darwin")(
       });
       expect(readFileSync(join(cwd, ".git", "index"))).toEqual(index);
       expect(swept.map((sweep) => sweep.outcome)).toEqual(["clean"]);
+      expect(swept[0]?.gitAdmission).toMatch(/^(?:fallback-)?attested$/u);
     });
 
     it("settles a step that started nothing as cleanly ended", async () => {

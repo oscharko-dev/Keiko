@@ -40,6 +40,7 @@ import {
   LocalDockerEndpointUnavailableError,
   selectEnforcingBackend,
   type BackendAvailability,
+  type DescendantSweep,
   type IsolatedRunPlan,
 } from "@oscharko-dev/keiko-sandbox";
 import {
@@ -1224,7 +1225,7 @@ interface SpawnTarget {
   // A strict bubblewrap execution-root run's own home inside `cwd`, already created and mounted as
   // the child's /tmp. The run state takes it over, so it is removed when the run settles.
   readonly executionHome?: string | undefined;
-  readonly executionGit?: IsolatedRunPlan["executionGit"];
+  readonly repositoryGit?: RepositoryGit | undefined;
   // A `windows-appcontainer` step (#4496): what the supervisor copy in `command` is sent, and the
   // removal of that copy. The run state takes it over.
   readonly windowsStep?:
@@ -1516,6 +1517,11 @@ function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnPlan
   target.windowsStep?.release();
 }
 
+interface RepositoryGit {
+  readonly path?: IsolatedRunPlan["executionGit"];
+  readonly admission: NonNullable<DescendantSweep["gitAdmission"]>;
+}
+
 // Never resolve Git from a caller's search path. Unlike the native runtime, a verification
 // step needs only its own checkout's index. No selector process, linked worktree or extra root.
 function seatbeltRepositoryGit(
@@ -1523,7 +1529,7 @@ function seatbeltRepositoryGit(
   cwd: string,
   availability: BackendAvailability,
   platform: NodeJS.Platform,
-): IsolatedRunPlan["executionGit"] {
+): RepositoryGit | undefined {
   if (
     platform !== "darwin" ||
     deps.policy.network !== "none" ||
@@ -1533,32 +1539,39 @@ function seatbeltRepositoryGit(
     selectEnforcingBackend(platform, availability, "execution-root") !== "seatbelt"
   )
     return undefined;
-  return localGitDirectory(deps, cwd) ? verifiedAppleGit() : undefined;
+  return localGitDirectory(deps, cwd);
 }
 
-function localGitDirectory(deps: RunCommandDeps, cwd: string): boolean {
+function localGitDirectory(deps: RunCommandDeps, cwd: string): RepositoryGit {
   try {
     const metadata = workspaceFsOf(deps).stat(join(cwd, ".git"));
-    return metadata.isDirectory && !metadata.isSymbolicLink;
-  } catch {
-    // Not a readable checkout. This step gets no additional executable.
-    return false;
+    if (!metadata.isDirectory || metadata.isSymbolicLink) return { admission: "no-checkout" };
+  } catch (error) {
+    const absent = error instanceof Error && "code" in error && error.code === "ENOENT";
+    return { admission: absent ? "no-checkout" : "lookup-failed" };
   }
+  return verifiedAppleGit();
 }
 
-function verifiedAppleGit(): IsolatedRunPlan["executionGit"] {
-  for (const candidate of [
-    "/Library/Developer/CommandLineTools/usr/bin/git",
-    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
-  ] as const) {
-    try {
-      if (attestDarwinGitExecutable(candidate).path === candidate) return candidate;
-    } catch {
-      // Absent or untrusted: the ordinary sandbox is still available without this tool.
-      continue;
-    }
+function verifiedAppleGit(): RepositoryGit {
+  const first = checkAppleGit("/Library/Developer/CommandLineTools/usr/bin/git", "attested");
+  return first.path === undefined
+    ? checkAppleGit("/Applications/Xcode.app/Contents/Developer/usr/bin/git", "fallback-attested")
+    : first;
+}
+
+function checkAppleGit(
+  candidate: NonNullable<IsolatedRunPlan["executionGit"]>,
+  admission: "attested" | "fallback-attested",
+): RepositoryGit {
+  try {
+    return attestDarwinGitExecutable(candidate).path === candidate
+      ? { path: candidate, admission }
+      : { admission: "attestation-failed" };
+  } catch {
+    // Missing and untrusted candidates are equivalent for admission. Never log the host error.
+    return { admission: "attestation-failed" };
   }
-  return undefined;
 }
 
 function planIsolatedSpawnTarget(
@@ -1574,7 +1587,7 @@ function planIsolatedSpawnTarget(
   },
 ): SpawnPlan {
   const { availability, executionHome, platform } = host;
-  const executionGit = seatbeltRepositoryGit(deps, cwd, availability, platform);
+  const repositoryGit = seatbeltRepositoryGit(deps, cwd, availability, platform);
   const decision = planIsolatedRun(
     {
       command: isolatedInnerExecutable(input.command, executable, deps, availability, platform),
@@ -1583,7 +1596,7 @@ function planIsolatedSpawnTarget(
       network: deps.policy.network,
       filesystem: deps.policy.filesystem ?? "inherit",
       ...(executionHome === undefined ? {} : { executionTmp: executionHome }),
-      executionGit,
+      executionGit: repositoryGit?.path,
     },
     availability,
     platform,
@@ -1601,7 +1614,7 @@ function planIsolatedSpawnTarget(
     command: resolveWrapperExecutable(decision.command, deps),
     args: isolatedWrapperArgs(decision, deps, cwd, input.command),
     attestation: decision.attestation,
-    executionGit,
+    repositoryGit,
   };
 }
 
@@ -2701,11 +2714,17 @@ function startConfinedStep(
     startWindowsStep(child, state.windowsStep, frames, deadline);
   }
   if (!confinedDarwinTarget(target) || child.pid === undefined) return;
+  const gitAdmission = target.repositoryGit?.admission;
+  const onSwept = deps.onDescendantsSwept;
   state.darwinCustody = takeDarwinStepCustody(
     child,
     child.pid,
     deps.darwinStepDescendants,
-    deps.onDescendantsSwept,
+    gitAdmission === undefined || onSwept === undefined
+      ? onSwept
+      : (sweep, durationMs): void => {
+          onSwept({ ...sweep, gitAdmission }, durationMs);
+        },
   );
 }
 
@@ -2940,7 +2959,7 @@ function commandEnvironment(
   // Homebrew's ambient OpenSSL configuration lives outside the admitted execution root: one rule
   // in keiko-sandbox decides what a confined step imports (#4878).
   const env = confinedDarwinTarget(target)
-    ? executionRootSeatbeltEnvironment(built, input.args, target.executionGit)
+    ? executionRootSeatbeltEnvironment(built, input.args, target.repositoryGit?.path)
     : built;
   if (confinedDarwinTarget(target) && (input.command === "npm" || input.command === "npx")) {
     // npm's bare shell lookup can hit an unreadable caller bin directory in PATH. The system

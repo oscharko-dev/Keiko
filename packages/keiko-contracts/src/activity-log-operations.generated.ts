@@ -11789,6 +11789,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "membership-unavailable",
         ],
       },
+      gitAdmission: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "no-checkout",
+          "lookup-failed",
+          "attestation-failed",
+          "attested",
+          "fallback-attested",
+        ],
+      },
       roundCount: {
         type: "integer",
         dataClass: "count",
