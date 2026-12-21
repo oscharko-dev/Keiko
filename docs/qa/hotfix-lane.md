@@ -68,6 +68,10 @@ second time. The dev run therefore takes about 4 minutes, and `release-advance.y
 publish as soon as the stable tag build is green. The whole-project SonarCloud analysis skips that
 one dev push (it has no coverage to analyze); the next dev push analyzes the hotfix with it.
 
+The coverage floors and the whole-project SonarCloud analysis of a hotfix are first measured on the
+next `dev` push, after the hotfix shipped. The lane refuses gate data and test deletions so that
+this deferral cannot loosen a floor; a hotfix that edits a test is still reviewed like any change.
+
 ## Release side
 
 The stable tag build stages the npm root tarball and qualifies it on the three native targets in

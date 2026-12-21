@@ -199,8 +199,30 @@ function evidenceKey(name, appId) {
 
 const ACTIONS_APP_SLUG = "github-actions";
 
+/**
+ * The pull request this commit is the merge of: merged, with this exact commit as its
+ * `merge_commit_sha`. GitHub also lists open or unmerged pull requests that merely contain the
+ * commit; none of those is evidence (ADR-0178 D2).
+ */
+export function mergedAsCommit(pull, sha) {
+  return (
+    typeof pull?.merged_at === "string" && pull.merged_at !== "" && pull?.merge_commit_sha === sha
+  );
+}
+
+/** The head of a pull request merged as `sha`, the only candidate for its tree evidence. */
+export function mergedPullHead(pull, sha) {
+  const headSha = pull?.head?.sha;
+  return /^[a-f0-9]{40}$/u.test(String(headSha)) && headSha !== sha && mergedAsCommit(pull, sha)
+    ? headSha
+    : undefined;
+}
+
 function treeProofs(treeCheckRuns) {
-  const green = (Array.isArray(treeCheckRuns) ? treeCheckRuns : [])
+  // Only the newest run of each name counts: an older success never outvotes a newer failure of
+  // the same check on that head.
+  const runs = Array.isArray(treeCheckRuns) ? treeCheckRuns : [];
+  const green = [...latestCheckRunsByName(runs).values()]
     .filter((run) => run?.status === "completed" && run?.conclusion === "success")
     .filter((run) => typeof run?.name === "string");
   return {
@@ -459,8 +481,8 @@ export async function fetchTreeIdenticalCheckRuns({ owner, repo, sha, token }) {
   // complete gate. The first candidate that carries the identical tree is the evidence, or there
   // is none.
   for (const pull of pulls) {
-    const headSha = pull?.head?.sha;
-    if (typeof headSha !== "string" || headSha === sha) continue;
+    const headSha = mergedPullHead(pull, sha);
+    if (headSha === undefined) continue;
     const runs = await checkRunsForIdenticalTree({ headSha, owner, repo, token, treeSha });
     if (runs.length > 0) return runs;
   }

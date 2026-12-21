@@ -61,7 +61,9 @@ function fakeGithub({ checks, routes = {} } = {}) {
   const defaults = {
     [`repos/${REPO}/commits/${SHA}`]: ok({ commit: { tree: { sha: TREE } } }),
     [`repos/${REPO}/commits/${HEAD}`]: ok({ commit: { tree: { sha: TREE } } }),
-    [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([{ head: { sha: HEAD } }]),
+    [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([
+      { head: { sha: HEAD }, merged_at: "2026-12-21T13:03:56Z", merge_commit_sha: SHA },
+    ]),
     [`repos/${REPO}/commits/${HEAD}/check-runs?filter=latest&per_page=100&page=1`]: ok({
       check_runs: checks ?? TREE_PROVEN_RELEASE_JOBS.map((entry, index) => check(entry, index)),
     }),

@@ -493,6 +493,11 @@ describe("runReleaseAdvance", () => {
     const TREE = "c".repeat(40);
     const APP = { id: 15368 };
     const HEAD_CHECKS = `repos/${REPO}/commits/${OTHER}/check-runs?filter=latest&per_page=100&page=1`;
+    const MERGED_PULL = {
+      head: { sha: OTHER },
+      merged_at: "2026-12-21T13:03:56Z",
+      merge_commit_sha: SHA,
+    };
     const reused = { ...checkRun("ui", "skipped"), app: APP };
     const proven = { ...checkRun("ui"), app: APP };
 
@@ -500,7 +505,7 @@ describe("runReleaseAdvance", () => {
       return fakeGithub({
         [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), reused] }),
         [`repos/${REPO}/commits/${SHA}`]: ok({ commit: { tree: { sha: TREE } } }),
-        [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([{ head: { sha: OTHER } }]),
+        [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([MERGED_PULL]),
         [`repos/${REPO}/commits/${OTHER}`]: ok({ commit: { tree: { sha: TREE } } }),
         [HEAD_CHECKS]: ok({ check_runs: [proven] }),
         ...overrides,
@@ -569,6 +574,26 @@ describe("runReleaseAdvance", () => {
       [
         "a different app produced the same-named success",
         { [HEAD_CHECKS]: ok({ check_runs: [{ ...proven, app: { id: 1 } }] }) },
+      ],
+      [
+        "the pull request only contains the commit and was not merged as it",
+        {
+          [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([
+            { ...MERGED_PULL, merged_at: null },
+            { ...MERGED_PULL, merge_commit_sha: OTHER },
+          ]),
+        },
+      ],
+      [
+        "a newer run of the gate on the head failed",
+        {
+          [HEAD_CHECKS]: ok({
+            check_runs: [
+              { ...proven, completed_at: "2026-12-21T10:00:00Z" },
+              { ...proven, conclusion: "failure", completed_at: "2026-12-21T11:00:00Z" },
+            ],
+          }),
+        },
       ],
       [
         "the head did not conclude success either",
