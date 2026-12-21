@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { CommandDeniedError } from "@oscharko-dev/keiko-security/errors/tools";
+import { npmCredentialUsesEnvironment } from "./repository-relay/npmRepositoryCredentials.js";
 import {
   noProxyMatches,
   type OutboundHttpEgressConfig,
@@ -101,13 +102,28 @@ function mergedNpmText(
 // refused, never replaced by the public registry.
 const REFUSED_CONFIG: NpmPackageSource = { status: "refused", refusals: { "document-refused": 1 } };
 
+const NPM_AUTH_ACTION =
+  "This npm registry uses an environment variable for authentication. Update Keiko with your package manager in a terminal configured for that registry, then restart Keiko.";
+
+export class NpmUpdateAuthDeniedError extends CommandDeniedError {
+  constructor() {
+    super(NPM_AUTH_ACTION, "npm");
+  }
+}
+
 /** The npm registry and credential the update check reads Keiko's latest version from. */
 export function updateNpmPackageSource(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions = {},
-): NpmPackageSource {
+): NpmPackageSource & { readonly manualUpdateReason?: string } {
   const text = mergedNpmText(env, options);
-  return text === undefined ? REFUSED_CONFIG : resolveNpmPackageSource(text, env);
+  if (text === undefined) return REFUSED_CONFIG;
+  const source = resolveNpmPackageSource(text, env);
+  // The host can authenticate one registry request. Giving npm the variable would make it
+  // available for interpolation in every config entry, including unrelated registries.
+  return source.status !== "refused" && npmCredentialUsesEnvironment(text, source.registryUrl)
+    ? { ...source, manualUpdateReason: NPM_AUTH_ACTION }
+    : source;
 }
 
 /** The npm registry an unscoped package comes from under the person's configuration. */
@@ -224,9 +240,12 @@ export function updateCommandEnvironment(
   options: UpdatePackageSourceOptions = {},
 ): Readonly<Record<string, string>> {
   const location = packageSourceLocation(env, options);
-  if (location === undefined) {
-    throw new CommandDeniedError("The npm configuration paths cannot be resolved safely.", "npm");
+  // A candidate can outlive a change to the user's or administrator's npm configuration.
+  const source = updateNpmPackageSource(env, options);
+  if (location === undefined || source.status === "refused") {
+    throw new CommandDeniedError("The npm configuration cannot be resolved safely.", "npm");
   }
+  if (source.manualUpdateReason !== undefined) throw new NpmUpdateAuthDeniedError();
   return {
     npm_config_userconfig: npmUserConfigPath(location),
     npm_config_globalconfig: npmGlobalConfigPath(location),

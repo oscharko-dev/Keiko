@@ -87,6 +87,13 @@ function authForRegistry(
   return undefined;
 }
 
+/** Whether the selected registry's nearest auth entry needs the host process environment. */
+export function npmCredentialUsesEnvironment(npmrc: string, registryUrl: string): boolean {
+  const url = new URL(registryUrl);
+  const auth = authForRegistry(authByPrefix(npmrcEntries(npmrc), url.protocol), url);
+  return auth !== undefined && Object.values(auth).some(isInterpolated);
+}
+
 type FieldResolution =
   | { readonly ok: true; readonly value: string | undefined }
   | { readonly ok: false; readonly reason: RepositoryRefusalReason };

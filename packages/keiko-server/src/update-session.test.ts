@@ -447,6 +447,47 @@ describe("UpdateSessionManager", () => {
     },
   );
 
+  it("rechecks credentials before installing an already issued candidate", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "keiko-update-auth-"));
+    const env = {
+      NPM_CONFIG_GLOBALCONFIG: join(dir, "global"),
+      NPM_CONFIG_USERCONFIG: join(dir, "user"),
+      NPM_TOKEN: ["gateway", "fixture", "0123456789"].join("-"),
+    };
+    const events: SecurityLogEvent[] = [];
+    const lock = new MemoryUpdateSessionLock();
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: env,
+      activityLog: { write: (event): void => void events.push(event) },
+      lock,
+      runCommandImpl,
+    });
+    try {
+      await writeFile(
+        env.NPM_CONFIG_USERCONFIG,
+        [
+          "registry=https://registry.example.test/team/",
+          "//registry.example.test/team/:_authToken=${NPM_TOKEN}",
+          "//unrelated.example.test/:_authToken=${NPM_TOKEN}",
+        ].join("\n"),
+      );
+      manager.start(claim("0.2.12"));
+      await waitForPhase(manager, "failed");
+      expect(runCommandImpl).not.toHaveBeenCalled();
+      expect(lock.isLocked()).toBe(false);
+      expect(manager.getStatus().lastSession?.message).toContain("terminal");
+      expect(events.at(-1)).toMatchObject({
+        op: "update.session.lifecycle",
+        extra: { phase: "failed", failureReason: "command-denied" },
+      });
+      expect(JSON.stringify({ events, status: manager.getStatus() })).not.toContain(env.NPM_TOKEN);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("denies an update with an unstable npm configuration before spawn", async () => {
     const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
     const events: SecurityLogEvent[] = [];

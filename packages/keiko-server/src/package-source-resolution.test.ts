@@ -20,6 +20,7 @@ const LOCATION = {
   realHome: "/home/p",
   platform: "linux",
   execPath: "/opt/node/bin/node",
+  read: reader({}),
 } as const;
 
 describe("updateEgress (#4877)", () => {
@@ -60,6 +61,46 @@ describe("registryAuthorization (#4877)", () => {
 });
 
 describe("updateCommandEnvironment (#4877)", () => {
+  it.each([
+    ["_authToken=${NPM_TOKEN}", TOKEN],
+    ["_auth=${NPM_TOKEN}", Buffer.from(`user:${TOKEN}`).toString("base64")],
+    ["_password=${NPM_TOKEN}", Buffer.from(TOKEN).toString("base64")],
+  ])("stops before launching npm with an unresolved %s", (auth, value) => {
+    const env = { NPM_TOKEN: value };
+    const options = {
+      ...LOCATION,
+      read: reader({
+        "/home/p/.npmrc": [
+          `registry=${NEXUS}`,
+          "//nexus.example.test/repository/:username=user",
+          `//nexus.example.test/repository/:${auth}`,
+        ].join("\n"),
+      }),
+    };
+    expect(updateNpmPackageSource(env, options).status).toBe("configured");
+    expect(() => updateCommandEnvironment(env, undefined, options)).toThrow(/terminal/u);
+  });
+
+  it("uses the nearest literal credential without forwarding variables from other scopes", () => {
+    const env = { NPM_TOKEN: TOKEN, OTHER: TOKEN };
+    const options = {
+      ...LOCATION,
+      read: reader({
+        "/home/p/.npmrc": [
+          `@oscharko-dev:registry=${NEXUS}`,
+          "//nexus.example.test/:_authToken=${NPM_TOKEN}",
+          `//nexus.example.test/repository/npm-group/:_authToken=${TOKEN}`,
+          "//unrelated.example.test/:_authToken=${OTHER}",
+        ].join("\n"),
+      }),
+    };
+    expect(updateCommandEnvironment(env, undefined, options)).toEqual({
+      npm_config_userconfig: "/home/p/.npmrc",
+      npm_config_globalconfig: "/opt/node/etc/npmrc",
+      NODE_USE_SYSTEM_CA: "1",
+    });
+  });
+
   it.each([{ NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" }, { NPM_CONFIG_PREFIX: "cfg/tools" }])(
     "pins the Windows configuration used for preflight across a drive change (%j)",
     (settings) => {

@@ -79,7 +79,7 @@ import {
   resolveOutboundHttpEgressConfig,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway";
-import { updateCommandEnvironment } from "./package-source-resolution.js";
+import { NpmUpdateAuthDeniedError, updateCommandEnvironment } from "./package-source-resolution.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -1352,7 +1352,8 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       );
       this.settleResult(session, result);
     } catch (error) {
-      this.settleFailure(session, failureFromError(error));
+      const action = error instanceof NpmUpdateAuthDeniedError ? error.message : undefined;
+      this.settleFailure(session, failureFromError(error), undefined, action);
     } finally {
       if (workingDirectory !== undefined) this.removeWorkingDirectory(session, workingDirectory);
       if (this.activeAbort.sessionId === session.sessionId) {
@@ -1424,11 +1425,12 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     session: UpdateSession,
     reason: UpdateSessionFailureReason,
     result?: CommandResult,
+    message = messageForFailure(reason),
   ): void {
     this.finishTransition(session, reason === "cancelled" ? "cancelled" : "failed", {
       failureReason: reason,
       retryable: retryableFailure(reason),
-      message: messageForFailure(reason),
+      message,
       ...(result === undefined ? {} : { logs: logPreview(result, this.redactor) }),
     });
   }
