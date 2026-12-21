@@ -195,7 +195,7 @@ function refreshProofCatalog(
   const settled = !pending && awaitingProof.current === modelId;
   awaitingProof.current = pending ? modelId : undefined;
   if (catalogAlreadyCurrent && !settled) return "skipped";
-  requestGatewayModelCatalogRefresh();
+  requestGatewayModelCatalogRefresh({ afterProof: settled });
   return "requested";
 }
 
@@ -217,7 +217,7 @@ async function refreshManagedGatewaySource(read: GatewaySourceRead): Promise<voi
   reportGatewayProfileRefresh(correlationId, parentCorrelationId);
   // A pending catalog can overtake the explicit request. Arm the passive refresh before
   // awaiting the gateway so that the first terminal answer can retire that pending entry.
-  if (model.check === true) read.awaitingProof.current = model.id;
+  if (model.check !== false) read.awaitingProof.current = model.id;
   dispatch({ kind: "profile-empty" });
   try {
     const profile = await fetchCodingWorkbenchSidecarGatewayProfile(

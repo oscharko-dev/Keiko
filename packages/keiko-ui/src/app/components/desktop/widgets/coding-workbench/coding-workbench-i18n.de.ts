@@ -385,7 +385,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool-Profil",
   "codingWorkbench.info.toolProfile.native": "Native OpenCode-Tools",
   "codingWorkbench.info.toolProfile.mapped":
-    "Keiko unterstützt Dateiänderungen und Prüfungen. Planen und Shell-Befehle sind nicht verfügbar.",
+    "Du kannst Dateien ändern. Prüfungen brauchen eine geschützte Umgebung. Planen und Shell-Befehle sind nicht verfügbar.",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
   "codingWorkbench.info.modelReadiness.verified": "Geprüft",
   "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",

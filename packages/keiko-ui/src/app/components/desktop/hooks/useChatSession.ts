@@ -82,6 +82,7 @@ import {
   GATEWAY_MODEL_READINESS_UPDATED_EVENT,
   attachGatewayModelCatalogRefreshConsumer,
   detachGatewayModelCatalogRefreshConsumer,
+  gatewayModelCatalogAfterProof,
   gatewayModelCatalogCheckRequested,
   notifyGatewayModelCatalogUpdated,
 } from "../widgets/shared/gatewaySetupBus";
@@ -2235,6 +2236,7 @@ function joinsForegroundRefresh(event: Event | undefined, check: boolean): boole
   if (inflight === undefined || event?.type !== GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT) {
     return false;
   }
+  if (gatewayModelCatalogAfterProof(event)) return false;
   return inflight.generation === gatewayModelRefreshGeneration && (inflight.check || !check);
 }
 

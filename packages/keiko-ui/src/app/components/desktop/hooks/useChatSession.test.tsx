@@ -843,6 +843,40 @@ describe("useChatSession bootstrap", () => {
       };
     }
 
+    it("keeps a completed proof in both windows when an older picker read returns last", async () => {
+      const first = renderHook(() => useChatSession({ autoCreate: false }));
+      const second = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() =>
+        expect(first.result.current.loading || second.result.current.loading).toBe(false),
+      );
+      const other = model({ id: "another" });
+      const stale = model({ toolCallingRenewalPending: true });
+      const current = model({ toolCalling: true });
+      let completeOld = (): void => undefined;
+      const reads = vi.mocked(fetchModels);
+      reads
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              completeOld = (): void => resolve({ models: [stale, other] });
+            }),
+        )
+        .mockResolvedValueOnce({ models: [current, other] });
+      const before = reads.mock.calls.length;
+      act(() => {
+        requestGatewayModelCatalogRefresh({ check: true });
+      });
+      await act(async () => {
+        requestGatewayModelCatalogRefresh({ afterProof: true });
+      });
+      await act(async () => {
+        completeOld();
+      });
+      for (const window of [first, second])
+        expect(window.result.current.modelCatalogRead?.capabilities).toEqual([current, other]);
+      expect(reads.mock.calls.slice(before).map((call) => call[1])).toEqual([true, false]);
+    });
+
     it("joins an equal request instead of reading the catalog again", async () => {
       const held = holdCatalogReads();
       const { result } = renderHook(() => useGatewayModelCatalogSettled());

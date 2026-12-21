@@ -8129,6 +8129,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
     it("removes a lapsed alternative from the open picker while preserving the selected proof", () => {
       const now = Date.parse(MODEL_A.toolCallingVerification!.checkedAt);
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
       vi.useFakeTimers({ now });
       try {
         publishCatalog([
@@ -8149,14 +8151,24 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
           vi.advanceTimersByTime(1000);
         });
         expect(screen.getByRole("option", { name: "model-b" })).toBeInTheDocument();
+        diagnostic.mockClear();
         act(() => {
           vi.advanceTimersByTime(1);
         });
         expect(screen.queryByRole("option", { name: "model-b" })).not.toBeInTheDocument();
         expect(screen.getByRole("option", { name: "model-a" })).toBeInTheDocument();
+        expect(diagnostic).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            stageReport: expect.objectContaining({
+              modelCatalog: expect.objectContaining({ usableModelCount: 1, outcome: "changed" }),
+            }),
+          }),
+        );
         expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
         expect(liveActions.adoptModel).not.toHaveBeenCalled();
       } finally {
+        resetClientDiagnosticWriter();
         vi.useRealTimers();
       }
     });
@@ -8355,6 +8367,34 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
           { interaction: "start-blocked", startBlocker: "model-selection" },
         ]);
       });
+    });
+
+    it("reconciles an unarmed pending selection once when the source has already settled", () => {
+      const requests: boolean[] = [];
+      const record = (event: Event): void => {
+        requests.push(gatewayModelCatalogCheckRequested(event));
+      };
+      window.addEventListener(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, record);
+      try {
+        publishCatalog([HELD_B]);
+        runtimeHookMock.mockReturnValue({
+          state: liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+          actions: actions(),
+        });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        publishCatalog([{ ...HELD_B }]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(requests.filter((check) => !check)).toHaveLength(1);
+        publishCatalog([MODEL_B]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        fireEvent.change(screen.getByLabelText("Task instructions"), {
+          target: { value: "Review package.json" },
+        });
+        expect(screen.getByRole("button", { name: "Start coding run" })).toBeEnabled();
+        expect(requests.filter(Boolean)).toHaveLength(1);
+      } finally {
+        window.removeEventListener(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, record);
+      }
     });
 
     it("keeps saying that a check runs while the server renews the proof", async () => {
@@ -9634,7 +9674,7 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(within(dialog).getByText("Build")).toBeVisible();
     expect(
       within(dialog).getByText(
-        "Keiko tools support file edits and verification. Plan and shell commands are unavailable.",
+        "You can edit files. Checks require a protected runner. Plan and shell commands are unavailable.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();

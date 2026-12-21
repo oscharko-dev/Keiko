@@ -1810,6 +1810,27 @@ function nextToolProofDeadline(models: readonly ModelCapability[]): number | und
   return next;
 }
 
+// A different window may have started the renewal. Reconcile a pending picker with
+// a terminal source once per renewal, even when this window never saw a pending source.
+// Do not clear the latch while the shared picker is temporarily empty during its GET.
+function usePendingSelectionRefresh(
+  selected: ModelCapability | undefined,
+  source: CodingWorkbenchRuntimeState["source"],
+): void {
+  const reported = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (selected === undefined) return;
+    if (!isCodingWorkbenchProofRenewing(selected)) {
+      reported.current = undefined;
+      return;
+    }
+    if (source.status !== "ready" || source.value?.available !== true) return;
+    if (reported.current === selected.id) return;
+    reported.current = selected.id;
+    return requestGatewayModelCatalogRefresh();
+  }, [selected, source.status, source.value?.available]);
+}
+
 function useSelectedConversationReadiness(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
@@ -1818,7 +1839,7 @@ function useSelectedConversationReadiness(
   const selected = managed
     ? configuredCatalogModels(catalog).find((model) => model.id === state.selectedModelId)
     : undefined;
-  useEvidenceClock(nextToolProofDeadline(configuredCatalogModels(catalog)));
+  usePendingSelectionRefresh(selected, state.source);
   if (!managed) return state;
   if (isActivatedUsableCodingModel(selected)) return state;
   return {
@@ -2023,7 +2044,8 @@ function workbenchCatalogEvidenceSnapshot(
   const fresh = isUsableSelectedCodingModel(selected);
   const selectionDigest = selectedId === null ? undefined : sha256Hex(selectedId);
   const held = selected !== undefined && isOfferedOrRenewing(selected) && !fresh;
-  const catalogDigest = sha256Hex(JSON.stringify(read.capabilities));
+  const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
+  const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
   return {
     next: {
       catalogDigest,
@@ -2037,7 +2059,7 @@ function workbenchCatalogEvidenceSnapshot(
       surface: "coding-workbench",
       source: read.source,
       configuredModelCount: read.capabilities.length,
-      usableModelCount: read.capabilities.filter(isUsableSelectedCodingModel).length,
+      usableModelCount,
     },
   };
 }
@@ -2077,13 +2099,15 @@ function useWorkbenchCatalogEvidence(
   human: boolean,
 ): void {
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
+  const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
+  useEvidenceClock(deadline);
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
     const snapshot = workbenchCatalogEvidenceSnapshot(state.selectedModelId, read, human);
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
-  }, [catalog?.modelCatalogRead, human, state.runtimePreference, state.selectedModelId]);
+  }, [catalog?.modelCatalogRead, deadline, human, state.runtimePreference, state.selectedModelId]);
 }
 
 // Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
