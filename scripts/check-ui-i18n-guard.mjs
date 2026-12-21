@@ -2422,7 +2422,7 @@ export async function runUiI18nGuard(argv = process.argv.slice(2), repoRoot = pr
     }
     result = flags.has("--all")
       ? checkUiI18nGuard({ repoRoot, changedFiles: allScopeChangedFiles(repoRoot) })
-      : checkUiI18nGuard({ repoRoot });
+      : checkUiI18nGuard({ repoRoot, changedFiles: changedFilesFromInput(repoRoot, argv) });
   } catch (error) {
     console.error("check:ui-i18n FAIL");
     console.error("");

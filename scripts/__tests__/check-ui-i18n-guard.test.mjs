@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { URL } from "node:url";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   changedFilesFromGit,
@@ -1179,6 +1179,21 @@ async function withGitFixture(callback) {
     await rm(repoRoot, { recursive: true, force: true });
   }
 }
+
+test("the i18n entry point prefers explicit files to the environment selection", async () => {
+  vi.stubEnv("KEIKO_I18N_GUARD_CHANGED_FILES", "README.md");
+  try {
+    await withFixture(
+      { [UI_FILE]: "export const Example = () => <p>Untranslated copy</p>;\n" },
+      async (repoRoot) => {
+        expect(await runUiI18nGuard([], repoRoot)).toBe(0);
+        expect(await runUiI18nGuard(["--files", UI_FILE], repoRoot)).toBe(1);
+      },
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 test.each(["--write-baseline", "--prune-baseline"])(
   "%s keeps the i18n baseline in the repository's Prettier format",
