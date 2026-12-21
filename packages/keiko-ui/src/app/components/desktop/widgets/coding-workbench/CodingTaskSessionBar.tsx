@@ -495,7 +495,11 @@ function TranscriptMessages({
         <output>{t("codingWorkbench.history.truncated")}</output>
       ) : null}
       <EarlierMessagesControl earlier={earlier} hidden={hidden} showEarlier={showEarlier} t={t} />
-      {searchMiss ? <p role="status">{t("codingWorkbench.find.noMatches")}</p> : null}
+      {searchMiss ? (
+        <p>
+          <output>{t("codingWorkbench.find.noMatches")}</output>
+        </p>
+      ) : null}
       {visible.slice(hidden).map((message) => (
         <TranscriptMessageCard
           key={message.id}

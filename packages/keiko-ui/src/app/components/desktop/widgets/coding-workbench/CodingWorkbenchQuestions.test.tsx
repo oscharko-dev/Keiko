@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import type { ReactElement } from "react";
@@ -83,7 +83,8 @@ describe("CodingWorkbenchQuestions", () => {
       hookResult({ questions: [{ ...request, questions: [request.questions[0]] }] }),
     );
 
-    await user.click(screen.getByRole("button", { name: /Proceed/u }));
+    const choices = screen.getByRole("group", { name: "Choose one" });
+    await user.click(within(choices).getByRole("button", { name: /Proceed/u }));
 
     expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Proceed"]]);
     expect(screen.queryByRole("button", { name: "Send answer" })).not.toBeInTheDocument();

@@ -2309,6 +2309,13 @@ details[open] > .cmpCmdSummary {
   margin-top: var(--space-3);
 }
 
+fieldset.questionOptions {
+  min-width: 0;
+  margin-inline: 0;
+  border: 0;
+  padding: 0;
+}
+
 .questionRequest {
   display: flex;
   flex-direction: column;

@@ -3373,7 +3373,8 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
           }),
         ),
       );
-      const notice = screen.getByText(text, { exact: false }).closest(`[role="${role}"]`);
+      const sentence = screen.getByText(text, { exact: false });
+      const notice = screen.getAllByRole(role).find((status) => status.contains(sentence));
       expect(notice).toHaveAttribute("data-tone", tone);
       expect(notice?.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
     },
@@ -3400,7 +3401,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
       const notice = OPTIONAL_WIDGET_EN_MESSAGES["chat.connectors.githubModelUnavailable"];
       if (model === undefined) expect(screen.queryByText(notice)).toBeNull();
       else {
-        const hint = screen.getByText(notice).closest('[role="status"]');
+        const hint = screen.getByText(notice).closest("output:not([role])");
         expect(hint).toBeVisible();
         expect(hint).toHaveAttribute("data-tone", "hint");
       }
@@ -3492,7 +3493,9 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         );
         // #4848: a setup step, said in the calm setup hint (a polite status), never the alert.
         const sentence = await screen.findByText(notice);
-        expect(sentence.closest("[role='status']")).not.toBeNull();
+        expect(screen.getAllByRole("status").some((status) => status.contains(sentence))).toBe(
+          true,
+        );
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);

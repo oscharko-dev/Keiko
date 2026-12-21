@@ -737,7 +737,7 @@ describe("Coding Workbench composer", () => {
 
     const notice = screen
       .getByText("This browser session is not paired.")
-      .closest('[role="status"]');
+      .closest("output:not([role])");
     expect(notice).toHaveAttribute("data-tone", "hint");
     expect(start).toHaveAttribute("aria-describedby", notice?.id);
     expect(actions.onStart).not.toHaveBeenCalled();
@@ -761,7 +761,7 @@ describe("Coding Workbench composer", () => {
         .getByText(
           "This paused run is waiting for a required decision. Use the decision action shown above.",
         )
-        .closest('[role="status"]'),
+        .closest("output:not([role])"),
     ).toHaveAttribute("data-tone", "hint");
     expect(actions.onSend).not.toHaveBeenCalled();
   });

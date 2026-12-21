@@ -363,7 +363,11 @@ export function CodingWorkbenchInfoPanel(props: InfoPanelProps): ReactNode {
             <h3>{t("codingWorkbench.info.label")}</h3>
           </header>
           <InformationFacts facts={props.facts.filter((fact) => fact.primary)} />
-          <InformationDetails {...props} />
+          <InformationDetails
+            facts={props.facts}
+            contextUsage={props.contextUsage}
+            runtimeVersion={props.runtimeVersion}
+          />
           {props.disclosures}
         </dialog>
       ) : null}
@@ -393,7 +397,9 @@ function InformationTrigger({
   );
 }
 
-function InformationDetails(props: InfoPanelProps): ReactNode {
+function InformationDetails(
+  props: Pick<InfoPanelProps, "facts" | "contextUsage" | "runtimeVersion">,
+): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const versions = useCodingWorkbenchVersionFacts(props.runtimeVersion);
   return (

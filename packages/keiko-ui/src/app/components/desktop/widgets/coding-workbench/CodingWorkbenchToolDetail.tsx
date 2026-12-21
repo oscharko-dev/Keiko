@@ -212,9 +212,9 @@ export function ToolTextDetail({
 
 function isStructuredOutput(output: CodingSafeActivityToolOutput | undefined): boolean {
   const start = output?.head.trimStart();
-  if (output === undefined || start === undefined || !/^[\[{]/u.test(start)) return false;
+  if (output === undefined || start === undefined || !/^[[{]/u.test(start)) return false;
   if (output.truncated || output.hiddenLineCount > 0) {
-    return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:["\[\]{}0-9-]|true\b|false\b|null\b|$))/u.test(start);
+    return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:["[\]{}0-9-]|true\b|false\b|null\b|$))/u.test(start);
   }
   try {
     const value: unknown = JSON.parse(output.tail === "" ? start : `${start}\n${output.tail}`);

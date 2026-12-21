@@ -208,7 +208,7 @@ describe("attaching images to a Workbench prompt", () => {
     expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
     await paste([png()]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("cannot see images");
+      expect(screen.getByRole("status")).toHaveTextContent("cannot see images");
     });
     await paste([new File(["a = 1\n"], "notes.txt", { type: "text/plain" })]);
     await screen.findByText("notes.txt");
@@ -226,7 +226,7 @@ describe("attaching images to a Workbench prompt", () => {
     const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9]);
     await paste([new File([latin1], "latin1.txt", { type: "text/plain" })]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("No text could be read from this file");
+      expect(screen.getByRole("status")).toHaveTextContent("No text could be read from this file");
     });
     const bom = new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69]);
     await paste([new File([bom], "bom.txt", { type: "text/plain" })]);
@@ -257,7 +257,7 @@ describe("attaching images to a Workbench prompt", () => {
   it("names why a file was not added, and keeps the ones that fit", async () => {
     renderComposer();
     await paste([png("ok.png"), new File([new Uint8Array([0, 1, 2])], "blob.bin")]);
-    const notice = await screen.findByRole("alert");
+    const notice = await screen.findByRole("status");
     expect(notice).toHaveAttribute("data-tone", "warning");
     expect(notice).toHaveTextContent("No text could be read from this file");
     expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("ok.png");
@@ -305,12 +305,12 @@ describe("attaching images to a Workbench prompt", () => {
     readTextMock.mockResolvedValueOnce({ outcome: "encrypted" });
     await paste([new File(["x"], "locked.docx", { type: "application/msword" })]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("password-protected");
+      expect(screen.getByRole("status")).toHaveTextContent("password-protected");
     });
     readTextMock.mockResolvedValueOnce({ outcome: "no-text-layer" });
     await paste([new File(["x"], "scan.pdf", { type: "application/pdf" })]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("holds no readable text");
+      expect(screen.getByRole("status")).toHaveTextContent("holds no readable text");
     });
     expect(screen.queryByRole("list", { name: /attach/i })).toBeNull();
   });
@@ -335,7 +335,7 @@ describe("attaching images to a Workbench prompt", () => {
     );
     await paste(files);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("more than 192 KiB");
+      expect(screen.getByRole("status")).toHaveTextContent("more than 192 KiB");
     });
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
@@ -347,7 +347,7 @@ describe("attaching images to a Workbench prompt", () => {
     // jsdom has no image decoder, so the oversized picture cannot be drawn smaller.
     await paste([png("huge.png", large)]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("too large to attach");
+      expect(screen.getByRole("status")).toHaveTextContent("too large to attach");
     });
   });
 
@@ -358,7 +358,7 @@ describe("attaching images to a Workbench prompt", () => {
     );
     await paste(many);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+      expect(screen.getByRole("status")).toHaveTextContent("at most 16 files");
     });
     expect(screen.getAllByRole("listitem")).toHaveLength(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);
   });
@@ -428,7 +428,7 @@ describe("attaching images to a Workbench prompt", () => {
       return;
     }
     expect(taskActions.onStart).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+    expect(screen.getByRole("status")).toHaveTextContent("at most 16 files");
     expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("shot.png");
   });
 
@@ -626,7 +626,7 @@ describe("attaching images to a Workbench prompt", () => {
     const read = vi.spyOn(file, "arrayBuffer");
     await paste([file]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("more than 8192 × 8192 pixels");
+      expect(screen.getByRole("status")).toHaveTextContent("more than 8192 × 8192 pixels");
     });
     expect(read).not.toHaveBeenCalled();
     expect(reencode).not.toHaveBeenCalled();
@@ -637,7 +637,7 @@ describe("attaching images to a Workbench prompt", () => {
     renderComposer();
     await paste([png("renamed.png", new TextEncoder().encode("this is a text file"))]);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("The file could not be read");
+      expect(screen.getByRole("status")).toHaveTextContent("The file could not be read");
     });
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(screen.queryByRole("listitem")).toBeNull();
@@ -678,7 +678,7 @@ describe("attaching images to a Workbench prompt", () => {
       await Promise.resolve();
     });
     fireEvent.submit(textbox().closest("form")!);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("status")).toHaveTextContent(
       "The selected model does not accept a file you added",
     );
     expect(readTextMock).toHaveBeenCalledTimes(1);
@@ -787,7 +787,7 @@ describe("attaching images to a Workbench prompt", () => {
     await paste(names.map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" })));
     await screen.findByText("d.pdf");
     view.rerender(harness(IMAGE_MODEL.id));
-    expect(await screen.findByRole("alert")).toHaveTextContent("more than 192 KiB");
+    expect(await screen.findByRole("status")).toHaveTextContent("more than 192 KiB");
     expect(screen.getAllByRole("listitem")).toHaveLength(4);
     expect(screen.getByText("d.pdf")).toBeInTheDocument();
   });
@@ -815,7 +815,7 @@ describe("attaching images to a Workbench prompt", () => {
     await paste(names.map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" })));
     await screen.findByText("d.pdf");
     view.rerender(harness(IMAGE_MODEL.id));
-    expect(await screen.findByRole("alert")).toHaveTextContent("more than 192 KiB");
+    expect(await screen.findByRole("status")).toHaveTextContent("more than 192 KiB");
     expect(screen.getByText("d.pdf")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove attachment a.pdf.txt" }));
     await screen.findByText("d.pdf.txt");
@@ -1050,7 +1050,7 @@ describe("attaching images to a Workbench prompt", () => {
     const reads = files.map((file) => vi.spyOn(file, "arrayBuffer"));
     await paste(files);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("at most 16 files");
+      expect(screen.getByRole("status")).toHaveTextContent("at most 16 files");
     });
     const read = reads.filter((spy) => spy.mock.calls.length > 0).length;
     expect(read).toBe(CODING_WORKBENCH_PROMPT_REFERENCES_MAX);

@@ -363,7 +363,8 @@ function DirectQuestionChoices({
   readonly choose: (label: string) => void;
 }): ReactNode {
   return (
-    <div className={styles.questionOptions} role="group" aria-label={question.header}>
+    <fieldset className={styles.questionOptions}>
+      <legend className="sr-only">{question.header}</legend>
       {question.options.map(({ label, description }, index) => (
         <button
           key={label}
@@ -381,7 +382,7 @@ function DirectQuestionChoices({
           </span>
         </button>
       ))}
-    </div>
+    </fieldset>
   );
 }
 

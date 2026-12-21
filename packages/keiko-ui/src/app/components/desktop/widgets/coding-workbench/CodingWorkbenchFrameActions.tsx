@@ -8,6 +8,9 @@ import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
 
+const InfoIcon = Icons.info;
+const SearchIcon = Icons.search;
+
 export type FramePanel = "review" | "find" | "shortcuts" | "technical" | "schedules" | "inbox";
 
 export function useWorkbenchFrameActions(
@@ -124,14 +127,14 @@ export function useWorkbenchMenuActions(
       key: "technical",
       label: t("codingWorkbench.timeline.technicalEvents"),
       disabled: !available.hasEvents,
-      icon: <Icons.info size={16} />,
+      icon: <InfoIcon size={16} />,
       onSelect: () => open("technical"),
     },
     {
       key: "find",
       label: t("codingWorkbench.find.label"),
       disabled: !available.bound,
-      icon: <Icons.search size={16} />,
+      icon: <SearchIcon size={16} />,
       onSelect: () => open("find"),
     },
     {

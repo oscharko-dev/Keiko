@@ -48,6 +48,7 @@ const VIRTUAL_THRESHOLD = 80;
 const VISIBLE_ROWS = 24;
 const OVERSCAN_ROWS = 6;
 const ROW_HEIGHT = 54;
+const CheckIcon = Icons.check;
 const DiffIcon = Icons.diff;
 const InfoIcon = Icons.info;
 const ErrorIcon = Icons.error;
@@ -558,7 +559,7 @@ function ChangedFileButton({
           <span className={styles.changesFileState}>{changedFileState(file, t)}</span>
           {viewed ? (
             <span className={styles.cmpViewedFile} title={t("codingWorkbench.changes.viewed")}>
-              <Icons.check size={14} aria-hidden="true" />
+              <CheckIcon size={14} aria-hidden="true" />
               <span className="sr-only">{t("codingWorkbench.changes.viewed")}</span>
             </span>
           ) : null}

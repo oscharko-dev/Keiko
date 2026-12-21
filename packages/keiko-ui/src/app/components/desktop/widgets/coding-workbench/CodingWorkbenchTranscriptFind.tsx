@@ -6,6 +6,8 @@ import { Button } from "../shared/Button";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
 
+const CloseIcon = Icons.close;
+
 export const TranscriptQuery = createContext("");
 
 export function matchesTranscript(text: string, query: string): boolean {
@@ -50,7 +52,7 @@ export function TranscriptFind({
         aria-label={t("codingWorkbench.find.close")}
         onClick={onClose}
       >
-        <Icons.close size={16} aria-hidden="true" />
+        <CloseIcon size={16} aria-hidden="true" />
       </Button>
       <p>{t("codingWorkbench.find.scope")}</p>
     </div>

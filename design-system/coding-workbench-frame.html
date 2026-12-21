@@ -2306,7 +2306,7 @@ Please also check empty values.</textarea>
           document
             .querySelectorAll("#wf-mock [data-de], .wf-switch [data-de], .wf-approval [data-de]")
             .forEach(function (n) {
-              n.textContent = n.getAttribute("data-de");
+              n.textContent = n.dataset.de;
             });
           document.getElementById("wf-mock").setAttribute("lang", "de");
           document.querySelectorAll(".wf-approval").forEach(function (specimen) {
@@ -2317,10 +2317,10 @@ Please also check empty values.</textarea>
         function show(state) {
           mock.dataset.state = state;
           mock.querySelectorAll("[data-only]").forEach(function (n) {
-            n.classList.toggle("wf-hidden", n.getAttribute("data-only") !== state);
+            n.classList.toggle("wf-hidden", n.dataset.only !== state);
           });
           mock.querySelectorAll("[data-only-not]").forEach(function (n) {
-            n.classList.toggle("wf-hidden", n.getAttribute("data-only-not") === state);
+            n.classList.toggle("wf-hidden", n.dataset.onlyNot === state);
           });
           document.querySelectorAll(".wf-switch button").forEach(function (b) {
             b.setAttribute("aria-pressed", String(b.dataset.state === state));

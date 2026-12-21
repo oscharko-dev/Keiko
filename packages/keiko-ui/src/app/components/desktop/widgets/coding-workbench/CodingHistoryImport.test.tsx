@@ -146,7 +146,7 @@ describe("coding task import action", () => {
       selector: `[data-tone="${tone}"]`,
     });
     expect(notice).toBeVisible();
-    expect(notice).toHaveAttribute("role", tone === "error" ? "alert" : "status");
+    expect(screen.getAllByRole(tone === "error" ? "alert" : "status")).toContain(notice);
     expect(onOpen).not.toHaveBeenCalled();
     expect(reportClientDiagnostic).toHaveBeenCalledWith(
       expect.stringContaining("coding task import failed"),

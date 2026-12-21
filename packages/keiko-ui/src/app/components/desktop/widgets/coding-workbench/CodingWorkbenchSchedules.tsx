@@ -89,9 +89,9 @@ function ScheduleList({
     <section className={styles.cmpSchedules} aria-label={t("codingWorkbench.schedules.title")}>
       {labelled ? <strong>{t("codingWorkbench.schedules.title")}</strong> : null}
       {!failed && schedules.length === 0 ? (
-        <p role="status">
+        <output>
           {t(loading ? "codingWorkbench.schedules.loading" : "codingWorkbench.schedules.empty")}
-        </p>
+        </output>
       ) : null}
       <ul>
         {schedules.map((schedule) => (

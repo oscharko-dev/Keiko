@@ -34,15 +34,15 @@ export function ComposerNotice({
 }): ReactNode {
   const Mark = NOTICE_MARKS[tone];
   return (
-    <p
+    <output
       className={styles.cmpComposerNotice}
       data-tone={tone}
       id={id}
-      role={tone === "error" ? "alert" : "status"}
+      role={tone === "error" ? "alert" : undefined}
     >
       <Mark size={16} aria-hidden="true" />
       <span>{children}</span>
-    </p>
+    </output>
   );
 }
 

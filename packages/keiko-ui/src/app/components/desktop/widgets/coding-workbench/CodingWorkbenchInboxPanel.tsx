@@ -80,18 +80,14 @@ function InboxView({ panel, inbox, available, children }: InboxViewProps): React
   const t = useCodingWorkbenchTranslate();
   const count = inbox.items.length;
   const hasUpdate = inbox.status === "error" || count > 0;
+  const summaryLabel =
+    count === 1 ? "codingWorkbench.inbox.summary.one" : "codingWorkbench.inbox.summary";
   const text =
-    inbox.status === "error"
-      ? t("codingWorkbench.inbox.error")
-      : t(count === 1 ? "codingWorkbench.inbox.summary.one" : "codingWorkbench.inbox.summary", {
-          count,
-        });
-  const emptyLabel =
-    inbox.status === "ready"
-      ? "codingWorkbench.inbox.empty"
-      : available
-        ? "codingWorkbench.inbox.loading"
-        : "codingWorkbench.inbox.inactive";
+    inbox.status === "error" ? t("codingWorkbench.inbox.error") : t(summaryLabel, { count });
+  const pendingLabel = available
+    ? "codingWorkbench.inbox.loading"
+    : "codingWorkbench.inbox.inactive";
+  const emptyLabel = inbox.status === "ready" ? "codingWorkbench.inbox.empty" : pendingLabel;
   return (
     <>
       {hasUpdate ? (
@@ -108,9 +104,7 @@ function InboxView({ panel, inbox, available, children }: InboxViewProps): React
           {hasUpdate ? (
             children
           ) : (
-            <p role="status" className={styles.cmpInboxSummary}>
-              {t(emptyLabel)}
-            </p>
+            <output className={styles.cmpInboxSummary}>{t(emptyLabel)}</output>
           )}
         </CodingWorkbenchReadPanel>
       ) : null}

@@ -400,7 +400,7 @@ describe("Coding Workbench prompt issue intake", () => {
     const alert = await screen.findByTestId("coding-workbench-issue-alert");
     expect(alert).toHaveAttribute("data-failure", failure);
     expect(alert).toHaveAttribute("data-tone", tone);
-    expect(alert).toHaveAttribute("role", tone === "error" ? "alert" : "status");
+    expect(screen.getAllByRole(tone === "error" ? "alert" : "status")).toContain(alert);
     expect(alert).toHaveFocus();
     expect(alert).not.toHaveTextContent("sensitive server detail");
     expect(runtimeActions.start).not.toHaveBeenCalled();

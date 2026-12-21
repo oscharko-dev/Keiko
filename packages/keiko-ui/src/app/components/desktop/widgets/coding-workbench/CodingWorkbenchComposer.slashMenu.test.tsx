@@ -550,7 +550,7 @@ describe("sending a command", () => {
     const idle = renderNewTask();
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
     expect(
-      screen.getByText("Describe what Keiko should do first.").closest('[role="status"]'),
+      screen.getByText("Describe what Keiko should do first.").closest("output:not([role])"),
     ).toHaveAttribute("data-tone", "hint");
     expect(idle.onStart).not.toHaveBeenCalled();
   });
@@ -609,7 +609,7 @@ describe("sending a command", () => {
     expect(
       screen
         .getByText("Keiko is still loading this task's commands. Send again in a moment.")
-        .closest('[role="status"]'),
+        .closest("output:not([role])"),
     ).toHaveAttribute("data-tone", "hint");
     expect(paused.onSend).not.toHaveBeenCalled();
 

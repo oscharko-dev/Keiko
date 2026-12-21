@@ -1092,7 +1092,7 @@ describe("CodingWorkbenchSetup", () => {
       const notice = screen.getByTestId("coding-workbench-setup-runtime-note");
       expect(notice).toHaveTextContent(explanation);
       expect(notice).toHaveAttribute("data-tone", tone);
-      expect(notice).toHaveAttribute("role", tone === "error" ? "alert" : "status");
+      expect(screen.getAllByRole(tone === "error" ? "alert" : "status")).toContain(notice);
       expect(notice).not.toHaveTextContent(/npm install|darwin|Mac/u);
     },
   );
@@ -1571,7 +1571,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
     await user.click(await bindable());
 
     const notice = await screen.findByText(/not available in Git/u);
-    expect(notice).toHaveAttribute("role", "status");
+    expect(screen.getAllByRole("status")).toContain(notice);
     expect(notice).toHaveAttribute("data-tone", "hint");
     expect(selectFolderMock).not.toHaveBeenCalled();
   });

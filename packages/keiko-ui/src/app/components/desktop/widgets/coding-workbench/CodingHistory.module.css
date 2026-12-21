@@ -327,7 +327,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.cmpSchedules > p {
+.cmpSchedules > :is(p, output) {
   margin: 0;
 }
 .cmpScheduleActions {

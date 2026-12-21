@@ -115,10 +115,9 @@ describe("Send now and Queue while a turn runs", () => {
     const send = screen.getByRole("button", { name: "Send now" });
     expect(send).toHaveAttribute("aria-disabled", "true");
     await user.click(send);
-    expect(screen.getByText("Write a message first.").closest('[role="status"]')).toHaveAttribute(
-      "data-tone",
-      "hint",
-    );
+    expect(
+      screen.getByText("Write a message first.").closest("output:not([role])"),
+    ).toHaveAttribute("data-tone", "hint");
     expect(taskActions.onDeliver).not.toHaveBeenCalled();
     expect(taskActions.onPause).not.toHaveBeenCalled();
   });

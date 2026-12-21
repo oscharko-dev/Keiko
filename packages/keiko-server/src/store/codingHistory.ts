@@ -612,8 +612,9 @@ function forkTask(
     const task = createTask(db, store, input);
     const inheritedRun = inheritedRunId(input.runId);
     bindRun(db, store, task.id, inheritedRun, now);
+    const fork = { source: input.sourceId, target: task.id, runId: inheritedRun };
     selection.inherited.forEach((entry, index) => {
-      appendForkMessage(db, store, now, input.sourceId, task.id, inheritedRun, entry, index);
+      appendForkMessage(db, store, now, fork, entry, index);
     });
     bindRun(db, store, task.id, input.runId, now);
     appendMessage(db, store, now, {
@@ -631,9 +632,7 @@ function appendForkMessage(
   db: DatabaseSync,
   store: UiStore,
   now: () => number,
-  source: string,
-  target: string,
-  runId: string,
+  fork: { readonly source: string; readonly target: string; readonly runId: string },
   entry: ForkMessage,
   index: number,
 ): void {
@@ -641,10 +640,10 @@ function appendForkMessage(
   let offset = 0;
   for (const id of [entry.id, ...entry.chunks]) {
     const chunk = store.findMessageById(id);
-    if (chunk?.chatId !== source) throw invalidRequest("Coding fork source changed.");
+    if (chunk?.chatId !== fork.source) throw invalidRequest("Coding fork source changed.");
     appendMessage(db, store, now, {
-      id: target,
-      runId,
+      id: fork.target,
+      runId: fork.runId,
       sourceId: codingHistoryChunkSourceId(sourceId, offset),
       role: entry.role,
       content: chunk.content,

@@ -2785,6 +2785,8 @@ function WorkbenchHeader({
   );
 }
 
+const WorkbenchInfoIcon = Icons.info;
+
 function WorkbenchHeaderMenu({
   columns,
   onChanges,
@@ -2825,7 +2827,7 @@ function WorkbenchHeaderMenu({
             {
               key: "information",
               label: t("codingWorkbench.info.label"),
-              icon: <Icons.info size={16} />,
+              icon: <WorkbenchInfoIcon size={16} />,
               onSelect: openInfo,
             },
             ...menu,
@@ -3226,49 +3228,34 @@ function useWorkbenchResumeSelection(snapshot: CodingWorkbenchRuntimeSnapshot | 
   };
 }
 
-function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
+interface WorkbenchColumnDraft {
+  readonly composerHandle: RefObject<ComposerHandle | null>;
+  readonly setComposerHasAttachments: (present: boolean) => void;
+  readonly draftSettlement: ReturnType<typeof useDraftSettlement>;
+  readonly summaryTarget: ReturnType<typeof summaryWorkspaceKey>;
+  readonly summaryDraft: ReturnType<typeof useBoundSummaryDraft>;
+  readonly taskIntent: string;
+  readonly onTaskIntentChange: (intent: string) => void;
+  readonly canOfferSummaryDraft: boolean;
+  readonly draftOwned: boolean;
+  readonly configurationLocked: boolean;
+  readonly addLineReference: AddLineReference | null;
+}
+
+function useWorkbenchColumnDraft(
+  props: WorkbenchColumnsProps,
+  issuePending: boolean,
+): WorkbenchColumnDraft {
   const {
-    history,
     state,
-    actions,
-    activeWorkspace,
-    selectedBranch,
-    locationState,
-    taskIntent: savedTaskIntent,
-    draftOwner,
-    draftPersistence,
-    onTaskIntentChange: setSavedTaskIntent,
-    activeRunElsewhere,
-    taskSeedWaiting,
-    retryHandoffRunStatus,
-    focusRef,
-    onDecision,
-  } = props;
-  const {
-    research,
-    codingModels,
-    onSelectedModelChange,
+    history,
     authority,
-    onOpenGit,
-    onSelectRepository,
-    runWorkspace,
-    repositoryRoot,
-    taskBranchMove,
+    taskIntent: savedTaskIntent,
+    onTaskIntentChange: setSavedTaskIntent,
   } = props;
-  const runIsActive = runIsActiveFrom(state);
-  const t = useCodingWorkbenchTranslate();
   const composerHandle = useRef<ComposerHandle | null>(null);
   const [composerHasAttachments, setComposerHasAttachments] = useState(false);
   const draftSettlement = useDraftSettlement(state.mutation);
-  const connectors = withPodTools(
-    useCodingWorkbenchConnectors(undefined, offeredCodingWorkbenchMcpSelection(state)),
-    offeredCodingWorkbenchPodTools(state),
-  );
-  const issueIntake = useCodingWorkbenchIssueIntake(
-    repositoryRoot ?? "",
-    `${activeWorkspace.activeBinding?.workspaceId ?? ""}:${history.conversationId ?? ""}`,
-  );
-  const issuePending = issueIntake.state.kind === "loading";
   const summaryTarget = summaryWorkspaceKey(props);
   const summaryDraft = useBoundSummaryDraft(
     summaryTarget,
@@ -3289,6 +3276,194 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     composerHandle,
     draftOwned,
   );
+  return {
+    composerHandle,
+    setComposerHasAttachments,
+    draftSettlement,
+    summaryTarget,
+    summaryDraft,
+    taskIntent,
+    onTaskIntentChange,
+    canOfferSummaryDraft,
+    draftOwned,
+    configurationLocked,
+    addLineReference,
+  };
+}
+
+interface WorkbenchDecisionDock {
+  readonly pendingReview: ReturnType<typeof useCodingWorkbenchEditorBridge>["pendingReview"];
+  readonly questionCount: number;
+  readonly pendingDecision: boolean;
+  readonly decisionKey: string;
+  readonly dock: RefObject<HTMLDivElement | null>;
+}
+
+function useWorkbenchDecisionDock({
+  state,
+  questions,
+  editorBridge,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly questions: ReturnType<typeof useCodingWorkbenchQuestions>;
+  readonly editorBridge: ReturnType<typeof useCodingWorkbenchEditorBridge>;
+  readonly t: CodingWorkbenchTranslate;
+}): WorkbenchDecisionDock {
+  const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
+  const pendingReview = canWaitForDecision ? editorBridge.pendingReview : null;
+  const questionCount = canWaitForDecision ? questions.questions.length : 0;
+  const pendingDecision =
+    runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null;
+  useReportWorkbenchAttention(
+    canWaitForDecision && pendingDecision,
+    t("codingWorkbench.attention"),
+  );
+  const decisionKey = JSON.stringify([
+    pendingPermissionKey(state),
+    questions.questions[0]?.id,
+    pendingReview?.actionId,
+  ]);
+  const dock = useDockScroll(decisionKey);
+  return { pendingReview, questionCount, pendingDecision, decisionKey, dock };
+}
+
+function useWorkbenchColumnStop({
+  runIsActive,
+  run,
+  pendingMutation,
+  activity,
+  onStop,
+}: {
+  readonly runIsActive: boolean;
+  readonly run: CodingWorkbenchRuntimeState["run"]["value"];
+  readonly pendingMutation: CodingWorkbenchRuntimeState["mutation"]["kind"];
+  readonly activity: ReturnType<typeof useCodingWorkbenchSafeActivity>;
+  readonly onStop: () => void;
+}): ReturnType<typeof useWorkbenchStopShortcut> {
+  return useWorkbenchStopShortcut({
+    runId:
+      runIsActive && run?.state !== "stopping" && pendingMutation !== "stop"
+        ? run?.runId
+        : undefined,
+    feed: activity.status === "live" ? activity.feed : null,
+    onStop,
+  });
+}
+
+function WorkbenchTurnUndo({
+  state,
+  actions,
+  revert,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly actions: WorkbenchColumnsProps["actions"];
+  readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
+}): ReactNode {
+  return (
+    <CodingWorkbenchRevertBar
+      revert={revert.revert}
+      scope={revert.scope}
+      busy={state.mutation.status === "pending"}
+      applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
+      sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
+      onRevert={(action): void => {
+        const run = state.run.value;
+        if (run?.runId !== undefined)
+          void actions.revert(action, { runId: run.runId, revision: run.revision });
+      }}
+    />
+  );
+}
+
+interface WorkbenchReviewLayerProps {
+  readonly open: boolean;
+  readonly pairing: CodingWorkbenchRuntimeState["pairing"];
+  readonly changes: ReturnType<typeof useCodingWorkbenchChanges>;
+  readonly close: () => void;
+  readonly returnFocus: () => HTMLElement | null;
+  readonly addLineReference: AddLineReference | null;
+  readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
+}
+
+function WorkbenchReviewLayer({
+  open,
+  pairing,
+  changes,
+  close,
+  returnFocus,
+  addLineReference,
+  handoff,
+}: WorkbenchReviewLayerProps): ReactNode {
+  if (!open) return null;
+  return (
+    <WorkbenchReviewHandoff.Provider value={handoff}>
+      <CodingWorkbenchReview
+        changes={changes}
+        pairing={pairing}
+        onClose={close}
+        returnFocus={returnFocus}
+        addReferences={
+          addLineReference === null
+            ? null
+            : (references): void => handoff(() => addLineReference(references))
+        }
+      />
+    </WorkbenchReviewHandoff.Provider>
+  );
+}
+
+function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
+  const {
+    history,
+    state,
+    actions,
+    activeWorkspace,
+    selectedBranch,
+    locationState,
+    draftOwner,
+    draftPersistence,
+    activeRunElsewhere,
+    taskSeedWaiting,
+    retryHandoffRunStatus,
+    focusRef,
+    onDecision,
+  } = props;
+  const {
+    research,
+    codingModels,
+    onSelectedModelChange,
+    authority,
+    onOpenGit,
+    onSelectRepository,
+    runWorkspace,
+    repositoryRoot,
+    taskBranchMove,
+  } = props;
+  const runIsActive = runIsActiveFrom(state);
+  const t = useCodingWorkbenchTranslate();
+  const connectors = withPodTools(
+    useCodingWorkbenchConnectors(undefined, offeredCodingWorkbenchMcpSelection(state)),
+    offeredCodingWorkbenchPodTools(state),
+  );
+  const issueIntake = useCodingWorkbenchIssueIntake(
+    repositoryRoot ?? "",
+    `${activeWorkspace.activeBinding?.workspaceId ?? ""}:${history.conversationId ?? ""}`,
+  );
+  const issuePending = issueIntake.state.kind === "loading";
+  const {
+    composerHandle,
+    setComposerHasAttachments,
+    draftSettlement,
+    summaryTarget,
+    summaryDraft,
+    taskIntent,
+    onTaskIntentChange,
+    canOfferSummaryDraft,
+    draftOwned,
+    configurationLocked,
+    addLineReference,
+  } = useWorkbenchColumnDraft(props, issuePending);
   const resume = useWorkbenchResumeSelection(state.run.value);
   const showSetup = repositoryRoot === null && !runIsActive;
   const startBlocker = workbenchStartBlocker(props, t, showSetup);
@@ -3328,21 +3503,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     active: activeRunState(state.run.value?.state),
     runRoot: runBoundRoot,
   });
-  const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
-  const pendingReview = canWaitForDecision ? editorBridge.pendingReview : null;
-  const questionCount = canWaitForDecision ? questions.questions.length : 0;
-  const pendingDecision =
-    runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null;
-  useReportWorkbenchAttention(
-    canWaitForDecision && pendingDecision,
-    t("codingWorkbench.attention"),
-  );
-  const decisionKey = JSON.stringify([
-    pendingPermissionKey(state),
-    questions.questions[0]?.id,
-    pendingReview?.actionId,
-  ]);
-  const dock = useDockScroll(decisionKey);
+  const { pendingReview, questionCount, pendingDecision, decisionKey, dock } =
+    useWorkbenchDecisionDock({ state, questions, editorBridge, t });
   const sessionStreamRef = useRef<HTMLDivElement>(null);
   const freshSessionNoticeId = useId();
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
@@ -3419,12 +3581,11 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     resumeMode: resume.mode,
   });
   const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
-  const stop = useWorkbenchStopShortcut({
-    runId:
-      runIsActive && state.run.value?.state !== "stopping" && pendingMutation !== "stop"
-        ? runId
-        : undefined,
-    feed: activity.status === "live" ? activity.feed : null,
+  const stop = useWorkbenchColumnStop({
+    runIsActive,
+    run: state.run.value,
+    pendingMutation,
+    activity,
     onStop: taskActions.composer.onStop,
   });
   const taskComposer = (
@@ -3554,20 +3715,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     // An undo the server still offers for a settled run is never hidden behind the welcome.
     revert: revert.revert !== null,
   });
-  const undo = (
-    <CodingWorkbenchRevertBar
-      revert={revert.revert}
-      scope={revert.scope}
-      busy={state.mutation.status === "pending"}
-      applying={state.mutation.kind === "revert" && state.mutation.status === "pending"}
-      sendRefused={state.mutation.error?.code === "CODING_RUNTIME_INVALID_INTENT"}
-      onRevert={(action): void => {
-        const run = state.run.value;
-        if (run?.runId !== undefined)
-          void actions.revert(action, { runId: run.runId, revision: run.revision });
-      }}
-    />
-  );
+  const undo = <WorkbenchTurnUndo state={state} actions={actions} revert={revert} />;
   const scopedActions =
     summaryTarget !== undefined &&
     locationState.ready &&
@@ -3591,21 +3739,15 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
       <div className={styles.session} onKeyDown={stop.onKeyDown}>
         {stop.confirmation}
-        {props.reviewOpen ? (
-          <WorkbenchReviewHandoff.Provider value={reviewHandoff}>
-            <CodingWorkbenchReview
-              changes={journeyChanges}
-              pairing={state.pairing}
-              onClose={props.onClosePanel}
-              returnFocus={() => sessionStreamRef.current}
-              addReferences={
-                addLineReference === null
-                  ? null
-                  : (references): void => reviewHandoff(() => addLineReference(references))
-              }
-            />
-          </WorkbenchReviewHandoff.Provider>
-        ) : null}
+        <WorkbenchReviewLayer
+          open={props.reviewOpen}
+          pairing={state.pairing}
+          changes={journeyChanges}
+          close={props.onClosePanel}
+          returnFocus={() => sessionStreamRef.current}
+          addLineReference={addLineReference}
+          handoff={reviewHandoff}
+        />
         <div className={styles.cmpSessionContent}>
           {runIsActive ? <WorkbenchCurrentRequest feed={activity.feed} /> : null}
           <div

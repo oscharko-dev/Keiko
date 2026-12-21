@@ -525,7 +525,9 @@ function TimelineMessages({
   if (items.length > 0) return <TimelineList items={items} timeline={timeline} t={t} />;
   const hasMessages = allItems.some((item) => item.kind === "message");
   return query !== "" && hasMessages ? (
-    <p role="status">{t("codingWorkbench.find.noMatches")}</p>
+    <p>
+      <output>{t("codingWorkbench.find.noMatches")}</output>
+    </p>
   ) : null;
 }
 

@@ -268,7 +268,7 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect((await screen.findByText(/8 MiB/u)).closest('[role="status"]')).toHaveAttribute(
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
       "data-tone",
       "warning",
     );
@@ -307,7 +307,7 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect((await screen.findByText(/8 MiB/u)).closest('[role="status"]')).toHaveAttribute(
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
       "data-tone",
       "warning",
     );
@@ -333,7 +333,7 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');
     if (input === null) throw new Error("file input missing");
     fireEvent.change(input, { target: { files: [makeFile("big.bin", "")] } });
-    expect((await screen.findByText(/8 MiB/u)).closest('[role="status"]')).toHaveAttribute(
+    expect((await screen.findByText(/8 MiB/u)).closest("output:not([role])")).toHaveAttribute(
       "data-tone",
       "warning",
     );
@@ -359,7 +359,7 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
         <ChatWindow />
       </ChatSessionProvider>,
     );
-    expect(screen.getByText(/8 MiB/u).closest('[role="status"]')).toHaveAttribute(
+    expect(screen.getByText(/8 MiB/u).closest("output:not([role])")).toHaveAttribute(
       "data-tone",
       "warning",
     );

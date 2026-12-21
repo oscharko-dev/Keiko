@@ -24,6 +24,8 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { toolArgumentSubject } from "./codingWorkbenchToolSubject";
 import styles from "./CodingWorkbenchWindow.module.css";
 
+const WarningIcon = Icons.warning;
+
 type SummaryEvent = Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>;
 type Verification = NonNullable<SummaryEvent["verificationSummary"]>;
 type CheckRequest = (verifier: Verification["verifierId"]) => void;
@@ -97,7 +99,7 @@ export function turnFacts(
   events: readonly CodingWorkbenchRuntimeSseEvent[],
   feed: AvailableCodingSafeActivityFeed | null,
 ): TurnFacts {
-  if (snapshot?.runId === undefined || feed === null || feed.runId !== snapshot.runId)
+  if (snapshot?.runId === undefined || feed?.runId !== snapshot.runId)
     return incompleteFacts(snapshot);
   const end = runSettledAt(snapshot, events);
   const last = finalTurn(feed);
@@ -215,7 +217,8 @@ function TurnCheck({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { passed, failed, unchecked, verifierId } = check;
-  const tone = failed > 0 ? "failure" : unchecked > 0 ? "warning" : "success";
+  const nonFailureTone = unchecked > 0 ? "warning" : "success";
+  const tone = failed > 0 ? "failure" : nonFailureTone;
   if (tone === "warning" && passed === 0) {
     return <UncheckedTurnCheck check={check} onRequestCheck={onRequestCheck} />;
   }
@@ -243,7 +246,7 @@ function UncheckedTurnCheck({
   const { verifierId } = check;
   return (
     <li data-tone="warning">
-      <Icons.warning size={16} aria-hidden="true" />
+      <WarningIcon size={16} aria-hidden="true" />
       <span>
         {verifierId === undefined
           ? t("codingWorkbench.verification.incomplete")

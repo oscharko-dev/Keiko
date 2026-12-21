@@ -719,16 +719,16 @@ function SetupStatusNotice({
 }): ReactNode {
   const Mark = workbenchNoticeMarks[tone];
   return (
-    <p
+    <output
       className={styles.alert}
       data-testid={testId}
       data-tone={tone}
-      role={tone === "error" ? "alert" : "status"}
+      role={tone === "error" ? "alert" : undefined}
       id={id}
     >
       <Mark size={16} aria-hidden="true" />
       {children}
-    </p>
+    </output>
   );
 }
 

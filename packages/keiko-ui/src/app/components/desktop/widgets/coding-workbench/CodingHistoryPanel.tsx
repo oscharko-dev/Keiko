@@ -165,7 +165,9 @@ function HistoryEmpty({
   }
   return (
     <div className={styles.cmpEmpty}>
-      <p role="status">{t("codingWorkbench.history.noMatches")}</p>
+      <p>
+        <output>{t("codingWorkbench.history.noMatches")}</output>
+      </p>
       <button className={styles.cmpSecondary} type="button" onClick={clearSearch}>
         {t("codingWorkbench.history.clearSearch")}
       </button>
@@ -298,14 +300,14 @@ function HistoryNotice({ message, tone }: HistoryNoticeCopy): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const Mark = workbenchNoticeMarks[tone];
   return (
-    <p
+    <output
       className={noticeStyles.cmpNotice}
       data-tone={tone}
-      role={tone === "error" ? "alert" : "status"}
+      role={tone === "error" ? "alert" : undefined}
     >
       <Mark size={16} aria-hidden="true" />
       {t(message)}
-    </p>
+    </output>
   );
 }
 
