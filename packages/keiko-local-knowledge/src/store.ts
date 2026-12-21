@@ -141,6 +141,7 @@ export interface KnowledgeStore {
   readonly _internal: {
     readonly db: DatabaseSync;
     readonly now: () => number;
+    readonly logSink?: KnowledgeLogSink | undefined;
     // The store-boundary cipher for reconstructive content columns (ADR-0047). The identity cipher
     // in plaintext mode, an AES-256-GCM cipher when a key provider is supplied. The row layer
     // threads it through every content read/write; no other module touches crypto.
@@ -606,6 +607,6 @@ export function openKnowledgeStore(opts: OpenKnowledgeStoreOptions): KnowledgeSt
     close: (): void => {
       handle.close();
     },
-    _internal: { db: handle, now, contentCipher },
+    _internal: { db: handle, now, contentCipher, logSink: opts.logSink },
   };
 }

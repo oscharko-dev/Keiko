@@ -789,37 +789,37 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.phase.complete": "Abgeschlossen",
   "localKnowledge.detail.large.phase.cancelled": "Abgebrochen",
   "localKnowledge.detail.large.phase.failed": "Fehlgeschlagen",
-  "localKnowledge.migration.title": "Wechsel des Embedding-Modells",
+  "localKnowledge.migration.title": "Wechsel des Suchmodells",
   "localKnowledge.migration.needed":
-    "Das Embedding-Modell wurde von {from} auf {to} geändert. Jeder Knowledge Pod braucht einen neuen Index mit {to}. Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell.",
+    "Das Suchmodell wurde von {from} auf {to} geändert. Jeder Knowledge Pod muss mit {to} neu eingelesen werden. Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell.",
   "localKnowledge.migration.neededUnconfigured":
-    "Deine Knowledge Pods wurden mit {from} indexiert. Dieses Modell ist nicht mehr konfiguriert, deshalb können sie nicht antworten. Jeder Pod braucht einen neuen Index mit {to}.",
+    "Deine Knowledge Pods wurden mit {from} eingelesen. Dieses Modell ist nicht mehr konfiguriert. Damit sie wieder antworten können, müssen sie mit {to} neu eingelesen werden.",
   "localKnowledge.migration.failedSummary":
-    "Bei {failed} von {total} Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist. Bis dahin antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell.",
+    "Bei {failed} von {total} Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist. Bis dahin antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell.",
   "localKnowledge.migration.failedSummaryUnconfigured":
-    "Bei {failed} von {total} Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist.",
+    "Bei {failed} von {total} Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist.",
   "localKnowledge.migration.repair":
-    "Diese Knowledge Pods wurden mit einem anderen Embedding-Modell indexiert und antworten erst wieder, wenn sie mit {to} neu indexiert sind: {names}.",
+    "Diese Knowledge Pods wurden mit einem anderen Suchmodell eingelesen. Sie antworten wieder, sobald sie mit {to} neu eingelesen sind: {names}.",
   "localKnowledge.migration.choose": "Für jeden Pod entscheiden",
   "localKnowledge.migration.retry": "Erneut versuchen",
-  "localKnowledge.migration.repairAction": "Diese Pods neu indexieren",
+  "localKnowledge.migration.repairAction": "Diese Pods neu einlesen",
   "localKnowledge.migration.running":
-    "Die Knowledge Pods werden mit {to} neu indexiert. Bis jeder gewählte Pod fertig ist, antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell. Danach antworten neu indexierte Pods mit {to}, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
+    "Die Knowledge Pods werden mit {to} neu eingelesen. Bis jeder gewählte Pod fertig ist, antworten Pods, die mit {from} eingelesen wurden, weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.runningUnconfigured":
-    "Die Knowledge Pods werden mit {to} neu indexiert. Neu indexierte Pods antworten wieder, sobald jeder gewählte Pod fertig ist. Unverändert gelassene Pods bleiben bis zu einer Neu-Indexierung nicht verfügbar.",
+    "Die Knowledge Pods werden mit {to} neu eingelesen. Fertige Pods antworten wieder, sobald jeder gewählte Pod fertig ist. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.runningRepair":
-    "Die Knowledge Pods werden mit {to} neu indexiert. Diese Pods antworten wieder, sobald alle fertig sind. Alle anderen Pods antworten weiter.",
-  "localKnowledge.migration.stop": "Neu-Indexierung anhalten",
+    "Die Knowledge Pods werden mit {to} neu eingelesen. Diese Pods antworten wieder, sobald alle fertig sind. Alle anderen Pods antworten weiter.",
+  "localKnowledge.migration.stop": "Einlesen anhalten",
   "localKnowledge.migration.stopping": "Wird angehalten…",
   "localKnowledge.migration.stopNote":
     "Beim Anhalten bleibt {from} für jeden Pod erhalten. Pods, die du löschen wolltest, sind bereits gelöscht.",
   "localKnowledge.migration.stopFailed":
-    "Die Neu-Indexierung konnte nicht angehalten werden. Versuche es erneut.",
-  "localKnowledge.migration.confirm.title": "Embedding-Modell wechseln?",
+    "Das Einlesen konnte nicht angehalten werden. Versuche es erneut.",
+  "localKnowledge.migration.confirm.title": "Suchmodell wechseln?",
   "localKnowledge.migration.confirm.body":
-    "Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell. Danach antworten neu indexierte Pods mit {to}, gelöschte Pods sind entfernt, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
+    "Pods, die mit {from} eingelesen wurden, antworten bis zum Abschluss weiter mit diesem Modell. Danach antworten fertige Pods mit {to}. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
-    "Deine Knowledge Pods wurden mit {from} indexiert. Dieses Modell ist nicht mehr konfiguriert, deshalb können sie gerade nicht antworten. Neu indexierte Pods antworten mit {to}, sobald der Wechsel abgeschlossen ist. Unverändert gelassene Pods bleiben bis zu einer Neu-Indexierung nicht verfügbar.",
+    "Deine Knowledge Pods wurden mit {from} eingelesen. Dieses Modell ist nicht mehr konfiguriert. Fertige Pods antworten mit {to}, sobald der Wechsel abgeschlossen ist. Unverändert gelassene Pods müssen neu eingelesen werden, bevor sie wieder antworten.",
   "localKnowledge.migration.confirm.counts":
     "Betroffene Knowledge Pods: {podCount}. Dokumente: {documentCount}.",
   "localKnowledge.migration.choose.title": "Was soll mit jedem Knowledge Pod geschehen?",
@@ -827,41 +827,41 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.choose.pod": "{name} · {documentCount} Dokumente",
   "localKnowledge.migration.choose.missing":
     "Wähle für jeden Pod eine Option, um fortzufahren. Noch offen: {count}.",
-  "localKnowledge.migration.choice.reindex": "Jetzt neu indexieren",
+  "localKnowledge.migration.choice.reindex": "Neu einlesen",
   "localKnowledge.migration.choice.delete": "Löschen",
   "localKnowledge.migration.choice.leave": "Unverändert lassen",
   "localKnowledge.migration.choose.deleteWarning":
     "Zu löschende Pods: {names}. Sie werden sofort beim Start gelöscht, und Anhalten bringt sie nicht zurück.",
   "localKnowledge.migration.choose.deleteAck":
-    "Diese Pods und alles, was in ihnen indexiert ist, endgültig löschen",
-  "localKnowledge.migration.choose.start": "Neu-Indexierung starten",
+    "Diese Pods und die von Keiko für die Suche vorbereiteten Daten endgültig löschen",
+  "localKnowledge.migration.choose.start": "Einlesen starten",
   "localKnowledge.migration.choose.startDelete": "Starten und Pods löschen ({count})",
   "localKnowledge.migration.choose.starting": "Wird gestartet…",
   "localKnowledge.migration.back": "Zurück",
   "localKnowledge.migration.repairFailed":
-    "Bei {failed} dieser Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Sie antworten erst wieder, wenn sie neu indexiert oder gelöscht sind.",
+    "Bei {failed} dieser Knowledge Pods ist das Einlesen mit {to} fehlgeschlagen. Sie antworten wieder, sobald sie erfolgreich eingelesen wurden.",
   "localKnowledge.migration.stopNoteUnconfigured":
-    "Nach dem Anhalten bleibt jeder Pod bis zu einer Neu-Indexierung nicht verfügbar. Pods, die du löschen wolltest, sind bereits gelöscht.",
+    "Nach dem Anhalten muss jeder Pod neu eingelesen werden, bevor er wieder antwortet. Pods, die du löschen wolltest, sind bereits gelöscht.",
   "localKnowledge.migration.choose.needsAck": "Bestätige das Löschen, um fortzufahren.",
   "localKnowledge.migration.progress": "Fortschritt",
-  "localKnowledge.migration.summary.running": "Neu-Indexierung: {done} von {total} Pods fertig.",
-  "localKnowledge.migration.summary.failed": "Nicht neu indexierte Knowledge Pods: {failed}.",
+  "localKnowledge.migration.summary.running": "Einlesen: {done} von {total} Pods fertig.",
+  "localKnowledge.migration.summary.failed":
+    "Knowledge Pods, die noch eingelesen werden müssen: {failed}.",
   "localKnowledge.migration.state.pending": "Wartet",
   "localKnowledge.migration.state.reindexing":
-    "Wird neu indexiert: {embedded} von {total} Abschnitten",
+    "Wird eingelesen: {embedded} von {total} Abschnitten",
   "localKnowledge.migration.state.ready": "Fertig",
   "localKnowledge.migration.state.stopped": "Angehalten",
   "localKnowledge.migration.state.failed": "Fehlgeschlagen: {reason}",
-  "localKnowledge.migration.state.current": "Bereits mit {to} indexiert: antwortet weiter",
-  "localKnowledge.migration.state.left":
-    "Unverändert: antwortet erst nach einer Neu-Indexierung wieder",
-  "localKnowledge.migration.reason.incomplete": "nicht jeder Abschnitt konnte neu indexiert werden",
+  "localKnowledge.migration.state.current": "Bereits mit {to} eingelesen: antwortet weiter",
+  "localKnowledge.migration.state.left": "Unverändert: antwortet nach dem erneuten Einlesen wieder",
+  "localKnowledge.migration.reason.incomplete": "einige Abschnitte konnten nicht eingelesen werden",
   "localKnowledge.migration.reason.changed":
-    "der Pod hat sich während der Neu-Indexierung geändert. Versuche es erneut, um ihn einzubeziehen",
+    "der Pod hat sich während des Einlesens geändert. Versuche es erneut, um ihn einzubeziehen",
   "localKnowledge.migration.reason.interrupted":
     "die Änderung wurde unterbrochen, zum Beispiel durch einen Neustart. Versuche es erneut, um fortzufahren",
   "localKnowledge.migration.reason.policyDenied":
-    "die Einstellungen dieses Pods erlauben nicht, seinen Inhalt an ein Embedding-Modell zu senden",
+    "die Einstellungen dieses Pods erlauben nicht, seinen Inhalt an ein Suchmodell zu senden",
   "localKnowledge.migration.reason.other":
     "das neue Modell konnte ihn nicht verarbeiten. Versuche es erneut, und prüfe die Modellverbindung, wenn es wieder fehlschlägt",
 };

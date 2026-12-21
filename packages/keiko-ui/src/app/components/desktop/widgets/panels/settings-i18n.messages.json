@@ -1796,8 +1796,8 @@
     "de": "Modellrollen"
   },
   "settings.models.sectionRolesHint": {
-    "en": "Keiko uses these models automatically for every chat and every Knowledge Pod. You can't change them here yet.",
-    "de": "Keiko nutzt diese Modelle automatisch für jeden Chat und jeden Knowledge Pod. Ändern kannst du sie hier noch nicht."
+    "en": "The search model and reranker you choose apply to every Knowledge Pod.",
+    "de": "Deine Auswahl für Suchmodell und Reranker gilt für alle Knowledge Pods."
   },
   "settings.models.sectionModels": {
     "en": "Models",
@@ -1816,12 +1816,12 @@
     "de": "Zuletzt verwendetes Chat-Modell"
   },
   "settings.models.roleEmbedding": {
-    "en": "Embedding model",
-    "de": "Embedding-Modell"
+    "en": "Search model",
+    "de": "Suchmodell"
   },
   "settings.models.roleEmbeddingHint": {
-    "en": "Builds the search index for every Knowledge Pod.",
-    "de": "Erstellt den Suchindex für jeden Knowledge Pod."
+    "en": "Processes documents for search in every Knowledge Pod.",
+    "de": "Liest Dokumente für die Suche in allen Knowledge Pods ein."
   },
   "settings.models.roleReranker": {
     "en": "Reranker",
@@ -1842,6 +1842,94 @@
   "settings.models.roleOff": {
     "en": "Off",
     "de": "Aus"
+  },
+  "settings.models.roleAutomatic": {
+    "en": "Automatic · {model}",
+    "de": "Automatisch · {model}"
+  },
+  "settings.models.roleChangeSearch": {
+    "en": "Change the search model?",
+    "de": "Suchmodell wechseln?"
+  },
+  "settings.models.roleChangeSearchCounts": {
+    "en": "Knowledge Pods affected ({pods}) · Documents affected ({documents})",
+    "de": "Betroffene Knowledge Pods ({pods}) · Betroffene Dokumente ({documents})"
+  },
+  "settings.models.roleChangeSearchModel": {
+    "en": "The Knowledge Pods need to be processed again with {model} to keep answering.",
+    "de": "Damit die Knowledge Pods weiter antworten können, müssen sie mit {model} neu eingelesen werden."
+  },
+  "settings.models.roleChangeSearchNext": {
+    "en": "Next you choose which Pods to process again, delete or leave as they are. Pods left as they are need to be processed again before they can answer with the new model.",
+    "de": "Als Nächstes wählst du, welche Pods du neu einliest, löschst oder unverändert lässt. Unveränderte Pods müssen neu eingelesen werden, bevor sie mit dem neuen Modell antworten können."
+  },
+  "settings.models.roleChangeSearchConnection": {
+    "en": "The connection for {model} will change. Process the affected Knowledge Pods again to keep using them in answers.",
+    "de": "Die Verbindung für {model} ändert sich. Lies die betroffenen Knowledge Pods neu ein, damit sie weiter in Antworten einfließen."
+  },
+  "settings.models.roleChangeNoSearchModel": {
+    "en": "Keiko will have no search model. Existing indexes stay stored. Knowledge Pods can answer again once a compatible search model is available.",
+    "de": "Keiko hat danach kein Suchmodell. Vorhandene Suchindizes bleiben gespeichert. Knowledge Pods können wieder antworten, sobald ein passendes Suchmodell verfügbar ist."
+  },
+  "settings.models.roleUseSearchModel": {
+    "en": "Use {model} as the search model.",
+    "de": "{model} als Suchmodell verwenden."
+  },
+  "settings.models.roleConfirmSearch": {
+    "en": "Change and choose Pods",
+    "de": "Wechseln und Pods auswählen"
+  },
+  "settings.models.roleConfirmSearchOnly": {
+    "en": "Save search model",
+    "de": "Suchmodell speichern"
+  },
+  "settings.models.roleConfirmNoSearch": {
+    "en": "Save without a search model",
+    "de": "Ohne Suchmodell speichern"
+  },
+  "settings.models.roleCancel": {
+    "en": "Cancel",
+    "de": "Abbrechen"
+  },
+  "settings.models.roleChooseReranker": {
+    "en": "Choose reranker",
+    "de": "Reranker auswählen"
+  },
+  "settings.models.roleSaveReranker": {
+    "en": "Save reranker",
+    "de": "Reranker speichern"
+  },
+  "settings.models.roleCheckPending": {
+    "en": "Checking the model…",
+    "de": "Modell wird geprüft…"
+  },
+  "settings.models.roleLoadFailed": {
+    "en": "The retrieval model settings could not be loaded.",
+    "de": "Die Einstellungen für die Suchmodelle konnten nicht geladen werden."
+  },
+  "settings.models.roleSaveFailed": {
+    "en": "The model choice could not be saved. Try again.",
+    "de": "Die Modellauswahl konnte nicht gespeichert werden. Versuche es erneut."
+  },
+  "settings.models.roleConnectionRequired": {
+    "en": "Choose “Edit connection” to save this model’s gateway connection, or select a different model.",
+    "de": "Wähle „Verbindung bearbeiten“, um die Gateway-Verbindung für dieses Modell zu speichern, oder wähle ein anderes Modell."
+  },
+  "settings.models.roleRestartRequired": {
+    "en": "The saved gateway settings changed. Restart Keiko, then review the model roles.",
+    "de": "Die gespeicherten Gateway-Einstellungen haben sich geändert. Starte Keiko neu und prüfe dann die Modellrollen."
+  },
+  "settings.models.roleChangeStale": {
+    "en": "The model or the Knowledge Pods changed. Review your choice again.",
+    "de": "Das Modell oder die Knowledge Pods wurden geändert. Prüfe deine Auswahl erneut."
+  },
+  "settings.models.roleMigrationRunning": {
+    "en": "A search model change is already running.",
+    "de": "Ein Wechsel des Suchmodells läuft bereits."
+  },
+  "settings.models.roleProbeFailed": {
+    "en": "The model did not pass its check. The current choice is still in use.",
+    "de": "Das Modell hat die Prüfung nicht bestanden. Die aktuelle Auswahl gilt weiter."
   },
   "settings.models.groupChat": {
     "en": "Chat",

@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 // One Jira Pod (owner decision 2026-11-02): its name, base URL and a status chip in one row, one
 // visible primary action, and the secondary actions behind a single "…" menu. A healthy Pod shows
 // no explanatory text; a Pod that needs attention shows one remediation line and the action that
@@ -342,9 +344,9 @@ export function LivePodActions({
         primary={repair === undefined}
       />
       {repair === undefined ? null : (
-        <button
+        <Button
           type="button"
-          className="lk-btn lk-btn-primary"
+          variant="primary"
           disabled={ctrl.busy}
           onClick={repair === "verify" ? ctrl.verify : ctrl.refresh}
         >
@@ -353,7 +355,7 @@ export function LivePodActions({
               ? "atlassianConnectors.verify.button"
               : "atlassianConnectors.live.refresh",
           )}
-        </button>
+        </Button>
       )}
       <ActionsMenu
         label={t("atlassianConnectors.live.more", { name: connector.displayName })}

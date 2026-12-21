@@ -107,6 +107,7 @@ import {
   selectConfiguredModel,
   Gateway,
   GatewayError,
+  ConfigInvalidError,
   resolveCostClass,
   type EnvSource,
   type GatewayRequest,
@@ -240,6 +241,13 @@ import {
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { correlationIdOrUnknown, newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { logRetrievalModelChanges } from "./gateway-retrieval-model-evidence.js";
+import {
+  projectConfiguredGateway,
+  readGatewayStorageRevision,
+  sameGatewayStorageRevision,
+  type GatewayStorageRevision,
+} from "./gateway-configuration-stamp.js";
 import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
 import {
@@ -777,12 +785,17 @@ export interface RuntimeGatewayConfig {
     ((reporter: (report: ContextWindowReport) => void) => void) | undefined;
   readonly initializationCorrelationId?: string | undefined;
   readonly storagePath: string;
+  /** Accepted storage snapshot. Null means the load could not establish a stable revision. */
+  readonly storedConfigurationRevision?:
+    (() => GatewayStorageRevision | null | undefined) | undefined;
+  readonly recordStoredConfiguration?: ((revision: GatewayStorageRevision) => void) | undefined;
   current(): GatewayConfig | undefined;
   /** Accepted connection/source snapshot, retained when its active catalog becomes empty. */
   readonly configured?: (() => GatewayConfig | undefined) | undefined;
   /** Apply a persisted metadata-only source update while retaining the current active inventory. */
   readonly replaceConfigured?:
-    ((configured: GatewayConfig, correlationId?: string) => void) | undefined;
+    | ((configured: GatewayConfig, correlationId?: string, active?: GatewayConfig) => void)
+    | undefined;
   /** Merge an active metadata update into the accepted source before durable credential sealing. */
   readonly forPersistence?: ((active: GatewayConfig) => GatewayConfig) | undefined;
   /** Apply only a current-generation catalog/update; preserve truly unchanged live observations. */
@@ -924,6 +937,13 @@ export interface GatewayDiscoveredModels {
   // gateway declared no mode. They are ALSO listed in `unsupportedModels` until setup admits one as
   // the retrieval reranker after a live probe; never present when the gateway offers none.
   readonly rerankModelIds?: readonly string[];
+  /** Role evidence for named deployment setup, including aliases beyond the usable-list cap. */
+  readonly setupRoleHints?: readonly GatewaySetupRoleHint[];
+}
+
+export interface GatewaySetupRoleHint {
+  readonly id: string;
+  readonly role: "declared-rerank" | "chat" | "embedding" | "conflict" | "unsupported";
 }
 
 export interface GatewayDiscoveredModelMetadata {
@@ -1885,6 +1905,24 @@ function recordConfigLoadFailure(
   );
 }
 
+interface ResolvedGatewayConfiguration {
+  readonly config: GatewayConfig | undefined;
+  readonly configPresent: boolean;
+  readonly storageRevision?: GatewayStorageRevision | null | undefined;
+}
+
+interface LoadedGatewayConfiguration extends ResolvedGatewayConfiguration {
+  readonly storagePath: string;
+}
+
+function tryGatewayStorageRevision(path: string): GatewayStorageRevision | undefined {
+  try {
+    return readGatewayStorageRevision(path);
+  } catch {
+    throw new ConfigInvalidError("The gateway configuration could not be read.");
+  }
+}
+
 // Loads the config without leaking the path or any secret on failure: a missing/invalid config file
 // falls back to KEIKO_MODEL_* env wiring when present, otherwise it is a normal "no config" state.
 // Only a missing local file is that normal state; every other load failure is recorded.
@@ -1897,10 +1935,18 @@ function resolveConfig(
     readonly correlationId: string;
     readonly diagnostics: ServerDiagnosticSink | undefined;
   },
-): { config: GatewayConfig | undefined; configPresent: boolean } {
+): ResolvedGatewayConfiguration {
   const path = configPath ?? localConfigPath;
   try {
-    return { config: loadConfigFromFile(path, env, { secretResolver }), configPresent: true };
+    const before = tryGatewayStorageRevision(path);
+    const config = loadConfigFromFile(path, env, { secretResolver });
+    const after = tryGatewayStorageRevision(path);
+    return {
+      config,
+      configPresent: true,
+      storageRevision:
+        before !== undefined && sameGatewayStorageRevision(before, after) ? before : null,
+    };
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
     if (configPath !== undefined || existsSync(localConfigPath)) {
@@ -2173,6 +2219,7 @@ function setRuntimeGateway(
   correlationId?: string,
   configured = next,
 ): void {
+  const previous = state.config;
   const kept = unchangedActivations(state, next);
   state.config = next;
   state.configured = configured;
@@ -2182,6 +2229,7 @@ function setRuntimeGateway(
   state.generation++;
   for (const observation of kept) state.observations.set(observation.modelId, observation);
   syncActivation(state, "configuration-changed", correlationId);
+  logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
 }
 
@@ -2200,8 +2248,10 @@ function refineRuntimeCatalog(
   next: GatewayConfig,
   correlationId?: string,
 ): void {
+  const previous = state.config;
   state.configured = mergeConfiguredGateway(state, next);
   state.config = next;
+  logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
 }
 
@@ -2218,47 +2268,27 @@ function replaceRuntimeCatalog(
     refineRuntimeCatalog(state, active, correlationId);
     return true;
   }
-  const previous = new Map(state.config?.providers.map((provider) => [provider.modelId, provider]));
+  const previous = state.config;
+  const previousProviders = new Map(
+    previous?.providers.map((provider) => [provider.modelId, provider]),
+  );
   const next = new Map(active.providers.map((provider) => [provider.modelId, provider]));
   state.configured = mergeConfiguredGateway(state, active);
   state.config = active;
   state.generation++;
   state.verification = UNVERIFIED_GATEWAY;
   for (const [id, observation] of state.observations) {
-    if (next.has(id) && JSON.stringify(next.get(id)) === JSON.stringify(previous.get(id))) {
+    if (
+      next.has(id) &&
+      JSON.stringify(next.get(id)) === JSON.stringify(previousProviders.get(id))
+    ) {
       state.observations.set(id, { ...observation, generation: state.generation });
     } else state.observations.delete(id);
   }
   syncActivation(state, "configuration-changed", correlationId);
+  logRetrievalModelChanges(previous, state.config, correlationId);
   state.listeners.notify(correlationId);
   return true;
-}
-
-function replaceConfiguredGateway(
-  state: RuntimeGatewayState,
-  configured: GatewayConfig,
-  correlationId?: string,
-): void {
-  const inactive = new Set(
-    state.configured?.providers
-      .filter(
-        (provider) =>
-          state.config?.providers.some((current) => current.modelId === provider.modelId) !== true,
-      )
-      .map((provider) => provider.modelId),
-  );
-  const providers = configured.providers.filter((provider) => !inactive.has(provider.modelId));
-  const activeIds = new Set(providers.map((provider) => provider.modelId));
-  const active = {
-    ...configured,
-    providers,
-    ...(configured.capabilities === undefined
-      ? {}
-      : {
-          capabilities: configured.capabilities.filter((model) => activeIds.has(model.id)),
-        }),
-  };
-  setRuntimeGateway(state, active, true, correlationId, configured);
 }
 
 function runtimeCatalogFacets(
@@ -2269,8 +2299,14 @@ function runtimeCatalogFacets(
 > {
   return {
     configured: (): GatewayConfig | undefined => state.configured,
-    replaceConfigured(configured, correlationId): void {
-      replaceConfiguredGateway(state, configured, correlationId);
+    replaceConfigured(configured, correlationId, active): void {
+      setRuntimeGateway(
+        state,
+        active ?? projectConfiguredGateway(state.config, state.configured, configured),
+        true,
+        correlationId,
+        configured,
+      );
     },
     forPersistence: (active): GatewayConfig => mergeConfiguredGateway(state, active),
     replaceCatalog: (active, generation, correlationId): boolean =>
@@ -2282,24 +2318,28 @@ function runtimeCatalogFacets(
 }
 
 function createRuntimeGatewayConfig(
-  initial: GatewayConfig | undefined,
-  initialPresent: boolean,
-  storagePath: string,
+  loaded: LoadedGatewayConfiguration,
   env: EnvSource,
   bootstrapCorrelationId: string,
 ): RuntimeGatewayConfig {
   const state: RuntimeGatewayState = {
-    config: initial,
-    configured: initial,
-    present: initialPresent,
+    config: loaded.config,
+    configured: loaded.config,
+    present: loaded.configPresent,
     verification: UNVERIFIED_GATEWAY,
     generation: 0,
     observations: new Map(),
     listeners: gatewayConfigListeners(),
   };
+  let storedConfigurationRevision = loaded.storageRevision;
   const spend = acquireGatewaySpendBudgetForEnv(env);
   return {
-    storagePath,
+    storagePath: loaded.storagePath,
+    storedConfigurationRevision: (): GatewayStorageRevision | null | undefined =>
+      storedConfigurationRevision,
+    recordStoredConfiguration(revision): void {
+      storedConfigurationRevision = revision;
+    },
     initializationCorrelationId: bootstrapCorrelationId,
     spendBudget: spend.budget,
     releaseSpendBudget: spend.release,
@@ -4718,7 +4758,7 @@ function loadRuntimeGatewayConfig(
   runtimeConfigPath: string,
   resolvedEvidenceDir: string,
   bootstrapCorrelationId: string,
-): { config: GatewayConfig | undefined; configPresent: boolean; storagePath: string } {
+): LoadedGatewayConfiguration {
   const effectiveConfigPath = options.configPath ?? runtimeConfigPath;
   const securityLogSink = processServerLogSinkFor(bootstrapCorrelationId);
   migrateLocalConfigCredentials({
@@ -8697,13 +8737,7 @@ function buildInitialGatewayState(
   return {
     config: loaded.config,
     configPresent: loaded.configPresent,
-    runtimeConfig: createRuntimeGatewayConfig(
-      loaded.config,
-      loaded.configPresent,
-      loaded.storagePath,
-      options.env,
-      bootstrapCorrelationId,
-    ),
+    runtimeConfig: createRuntimeGatewayConfig(loaded, options.env, bootstrapCorrelationId),
     egress: resolveConfiguredEgress(options.configPath, options.env, runtimeConfigPath),
   };
 }

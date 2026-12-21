@@ -7,7 +7,7 @@ import {
   standingProfileForUser,
   standingProfileWire,
 } from "./memory-profile.js";
-import { parseDocumentContext } from "./chat-document-context.js";
+import { MAX_DOCUMENT_CONTEXT_ENTRIES, parseDocumentContext } from "./chat-document-context.js";
 import {
   createChatToolTurn,
   scopeChatToolTurn,
@@ -257,6 +257,7 @@ import { rememberChatModelChoice, savedChatModelChoice } from "./model-choice-ha
 import {
   logChatCreationOpenedEvent,
   logChatCreationRejectionEvent,
+  logChatAttachmentLimit,
   logChatRejectionEvent,
   logChatTurnStartedEvent,
   logChatContextSelection,
@@ -858,10 +859,32 @@ function parseAttachmentEntry(value: unknown): ConversationAttachment | undefine
   };
 }
 
+// Check the original arrays before parsing any prefix. A successful turn consumes every
+// staged descriptor, including images that follow documents in the combined list.
+function attachmentCountRefusal(
+  body: Record<string, unknown>,
+  correlationId: string | undefined,
+): RouteResult | undefined {
+  const { attachments, documentContext } = body;
+  if (
+    (!Array.isArray(attachments) || attachments.length <= MAX_ATTACHMENT_ENTRIES) &&
+    (!Array.isArray(documentContext) || documentContext.length <= MAX_DOCUMENT_CONTEXT_ENTRIES)
+  )
+    return undefined;
+  logChatAttachmentLimit(correlationId);
+  return {
+    status: 400,
+    body: errorBody(
+      "BAD_REQUEST",
+      `Send at most ${String(MAX_ATTACHMENT_ENTRIES)} attachments at a time.`,
+    ),
+  };
+}
+
 function parseAttachments(value: unknown): readonly ConversationAttachment[] {
   if (!Array.isArray(value)) return [];
   const out: ConversationAttachment[] = [];
-  for (const entry of value.slice(0, MAX_ATTACHMENT_ENTRIES)) {
+  for (const entry of value) {
     const parsed = parseAttachmentEntry(entry);
     if (parsed !== undefined) out.push(parsed);
   }
@@ -1125,18 +1148,21 @@ export function createUserMessage(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
 ): ChatMessage {
-  return deps.store.createMessage({
-    chatId: request.chatId,
-    role: "user",
-    content: request.content,
-    documentContext: request.documentContext,
-    timestamp: Date.now(),
-    runId: undefined,
-    workflowId: undefined,
-    workflowStatus: undefined,
-    shortResult: undefined,
-    taskType: undefined,
-  });
+  return deps.store.createMessage(
+    {
+      chatId: request.chatId,
+      role: "user",
+      content: request.content,
+      documentContext: request.documentContext,
+      timestamp: Date.now(),
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    },
+    "live-turn",
+  );
 }
 
 export type DesktopChatTurnAdmission =
@@ -3726,6 +3752,8 @@ export async function parseDesktopChatSend(
 ): Promise<ParsedDesktopChatSend | RouteResult> {
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
+  const refusal = attachmentCountRefusal(body, ctx.correlationId);
+  if (refusal !== undefined) return refusal;
   const parsedRequest = sendRequestFromBody(body, ctx);
   if (isRouteResult(parsedRequest)) return parsedRequest;
   const hasImages = parsedRequest.attachments.some((attachment) => attachment.kind === "image");
@@ -4963,6 +4991,7 @@ function validateRegenerateCommit(
   );
   if (isRouteResult(current)) return current;
   if (
+    current.assistant.responseVersion !== prepared.turn.assistant.responseVersion ||
     current.assistant.content !== prepared.turn.assistant.content ||
     current.assistant.timestamp !== prepared.turn.assistant.timestamp
   ) {

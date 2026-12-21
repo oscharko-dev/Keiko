@@ -422,7 +422,6 @@ describe("live UI journey wiring", () => {
     const setup = read("browser-rules-knowledge-setup.mjs");
     for (const control of [
       "Create Knowledge Pod",
-      "Source path",
       "Process only specific documents",
       "Process this Knowledge Pod now",
       "Use in this chat",
@@ -430,6 +429,15 @@ describe("live UI journey wiring", () => {
       "Matches Jira.",
     ])
       expect(setup).toContain(control);
+    expect(setup).toContain(
+      'page.getByRole("button", { name: "Add documents", exact: true, expanded: false }).click()',
+    );
+    expect(setup).toContain(
+      'page.getByLabel("Folder or file", { exact: true }).fill(scope.rootPath)',
+    );
+    expect(setup).toMatch(
+      /responseAfter\(page, "POST", `\$\{path\}\/connection`, \(\) =>\s+page\.getByRole\("button", \{ name: "Add", exact: true \}\)\.click\(\)/u,
+    );
     expect(setup).not.toMatch(
       /page\.route\(|\.request\.(?:post|put|patch|delete)\(|jsonRequest\(/u,
     );

@@ -466,8 +466,7 @@
                 <div>
                   <div class="sm-sec-t" data-copy="sec.roles">Model roles</div>
                   <div class="sm-sec-d" data-copy="sec.roles.d">
-                    Keiko uses these models automatically for every chat and every Knowledge Pod.
-                    You can't change them here yet.
+                    The search model and reranker you choose apply to every Knowledge Pod.
                   </div>
                 </div>
               </div>
@@ -489,12 +488,15 @@
                     ><span class="ico" data-licon="embedding" data-size="16"></span
                   ></span>
                   <div>
-                    <div class="sm-name" data-copy="role.emb">Embedding model</div>
+                    <div class="sm-name" data-copy="role.emb">Search model</div>
                     <div class="sm-meta" data-copy="role.emb.d">
-                      Builds the search index for every Knowledge Pod.
+                      Processes documents for search in every Knowledge Pod.
                     </div>
                   </div>
-                  <span class="sm-val">qwen3-embedding-8b</span>
+                  <select class="sm-pick" aria-label="Search model">
+                    <option>Automatic · qwen3-embedding-8b</option>
+                    <option>bge-m3</option>
+                  </select>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -506,7 +508,7 @@
                       Sorts search hits by relevance before Keiko answers.
                     </div>
                   </div>
-                  <span class="sm-val">qwen3-reranker-8b</span>
+                  <button class="c-btn" aria-label="Choose reranker">qwen3-reranker-8b</button>
                 </div>
               </div>
             </div>
@@ -865,19 +867,17 @@
       <!-- 04 ROLES -->
       <section class="sec" id="roles">
         <div class="sec-head">
-          <div class="num">
-            04 — ROLES
-            <span class="c-badge" style="margin-left: 8px"
-              ><span class="dot"></span>Planned: selectable roles</span
-            >
-          </div>
+          <div class="num">04 — ROLES</div>
           <h2>One model per job, chosen in one place</h2>
           <p>
-            Planned for the release after the redesign: until then the roles show the models in use
-            as read-only text (see the delivery note below). The roles are where a person decides
-            which model does which job. There is one embedding model and one reranker for all
-            Knowledge Pods: several pods are asked together in one question, and that only works
-            when all of them were indexed with the same model. No pod has its own (issue #4821).
+            Choose one search model and one reranker for all Knowledge Pods. When a question asks
+            several pods together, those pods need to have been processed with the same search model
+            (issue #4821). If the saved gateway settings change outside Keiko, show a calm restart
+            instruction beside the affected role or in the open dialog. Keep Cancel available and
+            disable confirmation. A changed Pod count needs only a fresh preview. If a model is
+            available through a temporary connection, direct the person to “Edit connection” to save
+            it. Keep the current role in place and let the person choose another model or turn the
+            reranker off.
           </p>
         </div>
         <div class="card">
@@ -892,21 +892,18 @@
             <tbody>
               <tr>
                 <td>Default for new chats</td>
-                <td>
-                  “Last used” (the default, what Keiko does today), or one active chat model. Only
-                  active models are offered; a model that is deactivated falls back to Last used.
-                </td>
-                <td>Saved at once. Open chats keep their model.</td>
+                <td>The last used chat model is shown here. Each chat can switch models.</td>
+                <td>New chats already follow this rule.</td>
               </tr>
               <tr>
-                <td>Embedding model</td>
+                <td>Search model</td>
                 <td>
                   The gateway's embedding models. Without a choice Keiko keeps its automatic pick,
                   shown as “Automatic · model id”.
                 </td>
                 <td>
-                  Confirmation first (05), then the Knowledge Pods hub's per-pod choice. Nothing is
-                  re-indexed or deleted before that.
+                  Confirmation first (05), then the Knowledge Pods hub opens for the per-pod
+                  choices.
                 </td>
               </tr>
               <tr>
@@ -915,16 +912,10 @@
                   “Off”, or a rerank engine the gateway offers. Keiko checks it with two documents
                   before it is saved.
                 </td>
-                <td>Applies to every pod at once. No re-index.</td>
+                <td>Applies to every pod at once. The existing processed documents stay ready.</td>
               </tr>
             </tbody>
           </table>
-          <p class="sm-cap">
-            Delivery: the first release shows each role as plain read-only text (the chat default
-            reads “Last used chat model”, a missing reranker reads “Off”), with no field shape a
-            person would try to edit. The pickers and the confirmation in 05 replace that text when
-            the roles become selectable.
-          </p>
         </div>
         <figure class="sm mock" id="mock-roles" lang="en" style="margin-top: 18px">
           <div class="sm-body">
@@ -934,10 +925,10 @@
                   ><span class="ico" data-licon="embedding" data-size="16"></span
                 ></span>
                 <div>
-                  <div class="sm-name" data-copy="role.emb">Embedding model</div>
+                  <div class="sm-name" data-copy="role.emb">Search model</div>
                   <div class="sm-meta" data-copy="role.emb.run">
-                    Re-indexing 2 of 4 pods with bge-m3. Pods answer from their old index until all
-                    are done.
+                    Processing 2 of 4 pods with bge-m3. Pods answer with their previous search model
+                    until all are ready.
                   </div>
                 </div>
                 <span class="sm-pick"
@@ -992,44 +983,41 @@
       <!-- 05 CHANGE EMBEDDING -->
       <section class="sec" id="change-embedding">
         <div class="sec-head">
-          <div class="num">
-            05 — CHANGING THE EMBEDDING MODEL
-            <span class="c-badge" style="margin-left: 8px"
-              ><span class="dot"></span>Planned: selectable roles</span
-            >
-          </div>
+          <div class="num">05 — CHANGING THE SEARCH MODEL</div>
           <h2>Say the consequence first, then hand over to the pods</h2>
           <p>
-            Choosing another embedding model opens this confirmation before anything changes. Cancel
-            changes nothing. Confirm saves the model and opens the Knowledge Pods hub on its
-            migration panel, where the person chooses per pod or for all: re-index now, delete, or
-            leave it marked “re-index required”. It is one flow with one migration path; Settings
-            never re-indexes or deletes on its own.
+            Choosing another search model opens this confirmation with the pod and document counts.
+            Cancel keeps the current choice. Confirm saves the model and opens the Knowledge Pods
+            hub, where the person chooses which pods to process again, delete or leave as they are.
           </p>
         </div>
         <figure class="sm-dlg-wrap" id="mock-dialog">
           <dialog class="sm-dlg mock" lang="en" open aria-labelledby="dlg-t">
             <h4 id="dlg-t">
               <span class="ico" data-licon="alert" data-size="18"></span
-              ><span data-copy="dlg.t">Change the embedding model?</span>
+              ><span data-copy="dlg.t">Change the search model?</span>
             </h4>
             <div data-copy="dlg.lead">
-              All 4 Knowledge Pods (1,284 documents) were indexed with qwen3-embedding-8b. To keep
-              answering, each needs a new index built with bge-m3.
+              Knowledge Pods affected (4) · Documents affected (1,284). The Knowledge Pods need to
+              be processed again with bge-m3 to keep answering.
             </div>
             <ul>
               <li data-copy="dlg.l1">
-                Next, you choose per pod: re-index now, delete, or leave it for later.
+                Next you choose which Pods to process again, delete or leave as they are.
               </li>
               <li data-copy="dlg.l2">
-                Pods answer from their old index until every pod you chose is ready.
+                Pods keep answering with their previous search model until every chosen pod is
+                ready.
               </li>
-              <li data-copy="dlg.l3">A pod you leave stops answering until it is re-indexed.</li>
+              <li data-copy="dlg.l3">
+                Pods left as they are need to be processed again before they can answer with the new
+                model.
+              </li>
             </ul>
             <div class="sm-dlg-f">
               <button class="c-btn" data-copy="act.cancel">Cancel</button
               ><button class="c-btn c-btn--primary" data-copy="act.choose">
-                Change and choose pods
+                Change and choose Pods
               </button>
             </div>
           </dialog>
@@ -1131,13 +1119,13 @@
             "act.editConn": "Verbindung bearbeiten",
             "sec.roles": "Modellrollen",
             "sec.roles.d":
-              "Keiko nutzt diese Modelle automatisch für jeden Chat und jeden Knowledge Pod. Ändern kannst du sie hier noch nicht.",
+              "Deine Auswahl für Suchmodell und Reranker gilt für alle Knowledge Pods.",
             "role.chat": "Standard für neue Chats",
             "role.chat.d":
               "Neue Chats starten mit dem Modell, das du zuletzt benutzt hast. Jeder Chat kann wechseln.",
             "role.chat.v": "Zuletzt verwendetes Chat-Modell",
-            "role.emb": "Embedding-Modell",
-            "role.emb.d": "Erstellt den Suchindex für jeden Knowledge Pod.",
+            "role.emb": "Suchmodell",
+            "role.emb.d": "Liest Dokumente für die Suche in allen Knowledge Pods ein.",
             "role.rr": "Reranker",
             "role.rr.d": "Sortiert Suchtreffer nach Relevanz, bevor Keiko antwortet.",
             "sec.models": "Modelle",
@@ -1176,23 +1164,24 @@
             "chk.pdf": "PDFs · nicht geprüft",
             "chk.foot": "Heute um 13:02 geprüft · 131.072 Tokens Kontext getestet",
             "role.emb.run":
-              "2 von 4 Pods werden mit bge-m3 neu indiziert. Bis alle fertig sind, antworten die Pods aus ihrem alten Index.",
+              "2 von 4 Pods werden mit bge-m3 neu eingelesen. Bis alle fertig sind, antworten die Pods mit ihrem bisherigen Suchmodell.",
             "act.pods": "Knowledge Pods öffnen",
             "role.rr.none": "Keiko sortiert Suchtreffer nach seiner eigenen Suchwertung.",
             "role.rr.off": "Aus",
-            "hint.reidx.tt": "Indiziere 1 Knowledge Pod neu, um ihn wieder zu fragen",
+            "hint.reidx.tt": "Lies 1 Knowledge Pod neu ein, um ihn wieder zu fragen",
             "hint.reidx.tx":
-              "„Verträge 2026“ wurde mit dem vorherigen Embedding-Modell gebaut. Keiko fragt ihn erst wieder, wenn er neu indiziert ist.",
-            "dlg.t": "Embedding-Modell wechseln?",
+              "„Verträge 2026“ wurde mit dem bisherigen Suchmodell eingelesen. Dieser Pod antwortet wieder, sobald er neu eingelesen wurde.",
+            "dlg.t": "Suchmodell wechseln?",
             "dlg.lead":
-              "Alle 4 Knowledge Pods (1.284 Dokumente) wurden mit qwen3-embedding-8b indiziert. Damit sie weiter antworten, braucht jeder einen neuen Index mit bge-m3.",
+              "Betroffene Knowledge Pods (4) · Betroffene Dokumente (1.284). Damit die Knowledge Pods weiter antworten können, müssen sie mit bge-m3 neu eingelesen werden.",
             "dlg.l1":
-              "Als Nächstes wählst du je Pod: jetzt neu indizieren, löschen oder für später lassen.",
+              "Als Nächstes wählst du, welche Pods du neu einliest, löschst oder unverändert lässt.",
             "dlg.l2":
-              "Bis jeder gewählte Pod fertig ist, antworten die Pods aus ihrem alten Index.",
-            "dlg.l3": "Ein Pod, den du lässt, antwortet erst nach dem Neuindizieren wieder.",
+              "Bis alle gewählten Pods fertig sind, antworten die Pods mit ihrem bisherigen Suchmodell.",
+            "dlg.l3":
+              "Unveränderte Pods müssen neu eingelesen werden, bevor sie mit dem neuen Modell antworten können.",
             "act.cancel": "Abbrechen",
-            "act.choose": "Wechseln und Pods wählen",
+            "act.choose": "Wechseln und Pods auswählen",
             "hint.gw.tt": "Verbinde ein Modell-Gateway, um zu starten",
             "hint.gw.tx":
               "Keiko arbeitet mit deinen eigenen Modellen. Gib Adresse und Schlüssel deines Gateways ein oder lade eine keiko.config.json. Schlüssel bleiben auf diesem Computer.",

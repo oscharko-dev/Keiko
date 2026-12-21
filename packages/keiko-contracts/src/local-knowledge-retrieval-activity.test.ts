@@ -197,6 +197,19 @@ const SAFE_ACTIVITY_TEXTS = [
   "Accept third-party cookies",
 ] as const;
 
+it("accepts a safe optional omitted refusal count and rejects malformed counts", () => {
+  const prior = happyActivity();
+  expect(validateKnowledgePodRetrievalActivity(prior)).toEqual({ ok: true, value: prior });
+  for (const [omittedReindexRequiredCount, valid] of [
+    [2, true],
+    [-1, false],
+    ["2", false],
+  ] as const) {
+    const activity = { ...prior, summary: { ...prior.summary, omittedReindexRequiredCount } };
+    expect(validateKnowledgePodRetrievalActivity(activity)).toMatchObject({ ok: valid });
+  }
+});
+
 describe("validateKnowledgePodRetrievalActivity", () => {
   it("accepts every retrieval activity state and future participation posture token", () => {
     const result = validateKnowledgePodRetrievalActivity(happyActivity());

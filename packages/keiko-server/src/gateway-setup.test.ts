@@ -21,6 +21,7 @@ import { ServerResponse, type IncomingMessage } from "node:http";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { codingWorkbenchModelEligibility } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
+import type { GatewaySetupEmbeddingChangeResponse } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import { FigmaConnectorError } from "./qualityIntelligence/figma/figmaConnectorErrors.js";
 import {
   currentConversationReadinessObservation,
@@ -52,8 +53,10 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type {
   GatewayConfig,
+  LiteLLMRerankRequest,
   ModelCapability,
   ModelProviderConfig,
+  RerankOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
   admitChatSmokeCandidates,
@@ -6373,11 +6376,20 @@ describe("handleGatewaySetup", () => {
 
     // The corrected upload submits an EXPLICIT deployment list declaring model-x as chat (no
     // embedding assertion) — the stored embedding kind must not override it.
+    const body = {
+      preserveExisting: true,
+      apiKey: "rotated-token",
+      deploymentNames: ["example-chat-model", "model-x"],
+    };
+    const preview = await handleGatewaySetup(ctx(body), deps);
+    expect(preview.status).toBe(202);
+    const { embeddingChange } = preview.body as GatewaySetupEmbeddingChangeResponse;
+    expect(embeddingChange).toMatchObject({ fromModelId: "model-x", toModelId: null });
+    expect(selectEmbeddingModelId(currentGatewayConfig(deps))).toBe("model-x");
     const corrected = await handleGatewaySetup(
       ctx({
-        preserveExisting: true,
-        apiKey: "rotated-token",
-        deploymentNames: ["example-chat-model", "model-x"],
+        ...body,
+        embeddingSelection: { action: "confirm", revision: embeddingChange.revision },
       }),
       deps,
     );
@@ -8192,6 +8204,7 @@ describe("handleGatewaySetup", () => {
       deps,
     );
     expect(rotated.status).toBe(200);
+    expect(selectEmbeddingModelId(currentGatewayConfig(deps))).toBe("dedicated-embed");
     const tokens = new Map(
       (currentGatewayConfig(deps)?.providers ?? []).map((provider) => [
         provider.modelId,
@@ -9971,51 +9984,44 @@ describe("handleGatewaySetup", () => {
 
   it("preserves stored egress when only workflow eligibility changes", async () => {
     const uiDir = await tempDir("keiko-gw-ui-workflow-egress-");
-    const deps = buildUiHandlerDeps({
-      configPath: undefined,
-      evidenceDir: await tempDir("keiko-gw-ev-workflow-egress-"),
-      env: { ...VAULT_ENV },
-      uiDbPath: join(uiDir, "keiko-ui.db"),
-      gatewayEmbeddingProbe: PASSTHROUGH_EMBEDDING_PROBE,
-      gatewaySetupTester: (_config, modelIds) => Promise.resolve(modelIds),
-    });
-    await handleGatewaySetup(
-      ctx({
-        baseUrl: "https://llm-gateway.example.com/v1",
-        apiKey: "first-secret-token",
-        deploymentNames: ["coding-chat"],
-        workflowEligibleModelIds: ["coding-chat"],
-      }),
-      deps,
-    );
-    const gatewayConfig = deps.gatewayConfig;
-    if (gatewayConfig === undefined) throw new Error("expected runtime gateway config");
-    const persisted = JSON.parse(readFileSync(gatewayConfig.storagePath, "utf8")) as Record<
-      string,
-      unknown
-    >;
+    const configPath = join(uiDir, "keiko.config.json");
     const egress = {
       httpsProxy: "http://proxy.internal.example:8443",
       caBundlePath: "/etc/keiko/private-ca.pem",
       allowPrivateNetwork: false,
       denyLoopback: true,
     };
-    writeFileSync(gatewayConfig.storagePath, JSON.stringify({ ...persisted, egress }), "utf8");
-    gatewayConfig.set(
-      parseGatewayConfig({
-        ...rawConfigFromCurrent(requiredGatewayConfig(deps), undefined),
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        providers: [
+          {
+            modelId: "coding-chat",
+            baseUrl: "https://llm-gateway.example.com/v1",
+            apiKey: "first-secret-token",
+            capability: { ...createDefaultChatCapability("coding-chat"), workflowEligible: true },
+          },
+        ],
         egress,
       }),
-      true,
+      "utf8",
     );
-
+    const deps = buildUiHandlerDeps({
+      configPath,
+      evidenceDir: await tempDir("keiko-gw-ev-workflow-egress-"),
+      env: { ...VAULT_ENV },
+      uiDbPath: join(uiDir, "keiko-ui.db"),
+      gatewayEmbeddingProbe: PASSTHROUGH_EMBEDDING_PROBE,
+      gatewaySetupTester: (_config, modelIds) => Promise.resolve(modelIds),
+    });
     const updated = await handleGatewaySetup(
       ctx({ preserveExisting: true, workflowEligibleModelIds: [] }),
       deps,
     );
 
     expect(updated.status).toBe(200);
-    expect(JSON.parse(readFileSync(gatewayConfig.storagePath, "utf8"))).toMatchObject({ egress });
+    expect(JSON.parse(readFileSync(configPath, "utf8"))).toMatchObject({ egress });
+    expect(requiredGatewayConfig(deps).capabilities?.[0]?.workflowEligible).toBe(false);
     deps.store.close();
   });
 
@@ -13188,6 +13194,50 @@ function expectSelectedDeploymentMetadata(deps: UiHandlerDeps): void {
 }
 
 describe("selected deployment discovery metadata", () => {
+  it("keeps a named rerank declaration from a metadata inventory with no listed chat model", async () => {
+    const deps = await metadataResponsivenessDeps();
+    const modelId = "house-quality";
+    const fetchImpl = vi.fn<typeof fetch>((url) => {
+      expect(fetchInputUrl(url)).toMatch(/\/model\/info$/u);
+      return Promise.resolve(
+        Response.json({ data: [{ model_name: modelId, model_info: { mode: "rerank" } }] }),
+      );
+    });
+    Object.assign(deps, {
+      gatewayModelDiscovery: undefined,
+      rerankRequest: (request: LiteLLMRerankRequest): Promise<RerankOutcome> =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            modelId: request.modelId,
+            results: request.documents
+              .map((text, index) => ({ index, relevanceScore: text === request.query ? 0.9 : 0.1 }))
+              .sort((left, right) => right.relevanceScore - left.relevanceScore),
+          },
+        }),
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchImpl;
+    try {
+      const result = await handleGatewaySetup(
+        ctx({
+          baseUrl: "https://selected.example.invalid/v1",
+          apiKey: "synthetic-selected-key",
+          deploymentNames: ["selected-small", modelId],
+        }),
+        deps,
+      );
+
+      expect(result.status).toBe(200);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      const config = requiredGatewayConfig(deps);
+      expect(config.reranker?.modelId).toBe(modelId);
+      expect(config.providers.map((provider) => provider.modelId)).toEqual(["selected-small"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it.each(["missing", "different-role"] as const)(
     "records a body-free explicit selection when metadata is %s",
     async (state) => {

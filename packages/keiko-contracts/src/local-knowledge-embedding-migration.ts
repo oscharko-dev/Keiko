@@ -15,6 +15,49 @@ export interface EmbeddingMigrationModel {
   readonly modelId: string;
 }
 
+export const GATEWAY_RETRIEVAL_SETTINGS_PATH = "/api/gateway/retrieval-settings";
+
+export interface GatewayRetrievalSettings {
+  readonly embeddingModelIds: readonly string[];
+  readonly effectiveEmbeddingModelId: string | null;
+  readonly automaticEmbeddingModelId: string | null;
+  readonly selectedEmbeddingModelId: string | null;
+  readonly rerankerModelId: string | null;
+}
+
+export interface GatewaySetupEmbeddingChangePreview {
+  readonly revision: string;
+  readonly fromModelId: string | null;
+  readonly toModelId: string | null;
+  readonly podCount: number;
+  readonly documentCount: number;
+}
+
+export interface GatewayEmbeddingChangePreview extends GatewaySetupEmbeddingChangePreview {
+  readonly toModelId: string;
+}
+
+export interface GatewaySetupEmbeddingChangeAction {
+  readonly action: "confirm" | "cancel";
+  readonly revision: string;
+}
+
+export interface GatewaySetupEmbeddingChangeResponse {
+  readonly ok: false;
+  readonly embeddingChange: GatewaySetupEmbeddingChangePreview;
+}
+
+export type GatewayRetrievalSettingsRequest =
+  | { readonly action: "preview-embedding"; readonly modelId: string | null }
+  | {
+      readonly action: "confirm-embedding";
+      readonly modelId: string | null;
+      readonly revision: string;
+    }
+  | { readonly action: "cancel-embedding"; readonly revision: string }
+  | { readonly action: "list-rerankers" }
+  | { readonly action: "set-reranker"; readonly modelId: string | null };
+
 export interface EmbeddingMigrationPodStatus {
   readonly capsuleId: string;
   readonly displayName: string;

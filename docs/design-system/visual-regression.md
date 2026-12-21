@@ -1,4 +1,39 @@
-# Design System 0.4.0 — Visual Regression & Designer Acceptance (Issue #1300)
+# Design System visual acceptance and the #1300 evidence archive
+
+## Current acceptance for UI changes
+
+Drive the affected controls in the running product and review the rendered states against their
+design-system reference. Inspect Light, Dark and High Contrast, including compact viewports and
+reduced motion where the surface has applicable states. Put the real browser journey and
+screenshots in the pull request, including Light and Dark and at least one German capture. An
+independent UI/UX reviewer checks the controls, readability and states before merge. This is the
+acceptance route in [ADR-0050 Gate 8](../adr/ADR-0050-component-state-and-governance-contract.md#decision)
+and the [design agent rules](design-agent.md#rules-every-ui-change-follows). Token, contrast and
+pixel checks support that review. The [Editor governance guide](editor-governance.md) defines
+the Editor's additional evidence.
+
+### Search model changes and Chat attachment notices
+
+These Chromium captures use the shipped static UI, a loopback model fixture, and synthetic documents.
+The browser journeys exercise the controls shown here.
+
+| Decision                                                                                                                          | Browser proof                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Review the number of affected Pods and documents before changing the search model in Settings.                                    | [English Light capture](evidence/4821/search-model-confirmation-light-en.png) |
+| Review a changed connection for the same model in Gateway Setup. Cancel returns to Test & save and keeps the saved configuration. | [Chromium journey](../../tests/e2e/local-knowledge-regression.spec.ts)        |
+| Open Knowledge Pods from the Chat notice that identifies a Pod needing processing again.                                          | [Chromium journey](../../tests/e2e/local-knowledge-regression.spec.ts)        |
+| See what happened to a spoken question with 17 selected files, then remove a file to reach the limit of 16.                       | [German Dark capture](evidence/4821/voice-attachments-dark-de.png)            |
+
+[The Knowledge Pods journey](../../tests/e2e/local-knowledge-regression.spec.ts) changes
+the interface language with the notice on screen. It also checks that a confirmed change exposes
+the processing action in a hub that was already open. The administrator chooses which Pod to
+process again. The test verifies the active model after processing.
+
+[The Voice journey](../../tests/e2e/voice-dialogue.smoke.spec.ts) checks that the transcript
+and answer each persist once, the request carries no attachments, and every file stays selected.
+The last Remove action is reachable by scrolling the file list inside the Chat window.
+
+## Historical Design System 0.4.0 acceptance (Issue #1300)
 
 Status: Accepted (Issue #1300, Epic #1290, 2026-06-22)
 Version: 0.2.0
@@ -6,11 +41,10 @@ Owner: `verifier` (coordinator) · Human Review Required: **Yes**
 
 This is the **historical acceptance evidence** for epic #1290 (pixel-perfect Keiko Design System). Children #1291–#1299
 each migrated one product surface onto Design System 0.4.0 tokens and shipped a per-surface 0-diff proof.
-This document consolidates that work into a single, **re-runnable** visual-regression suite, a cross-theme
+The closeout consolidated that work into a single, **re-runnable** visual-regression suite, a cross-theme
 / cross-viewport screenshot bundle, a dedicated **editor matrix**, an accessibility proof, a performance
 smoke, the **final variance register**, and the **designer-acceptance** record so Engineering and Design can
-close the epic on evidence rather than subjective claims (per [ADR-0050](../adr/ADR-0050-component-state-and-governance-contract.md)
-Gate 8: visual inspection of the running UI is primary; automated checks are supporting).
+close the epic using the rendered application and supporting automation (ADR-0050 Gate 8).
 
 All artifacts live under [`evidence/1300/`](evidence/1300/). All twelve browser equivalence harnesses beneath
 `docs/design-system/evidence/` are
@@ -25,7 +59,7 @@ suites.
 
 ---
 
-## 1. Agreed surface matrix
+### 1. Agreed surface matrix
 
 The 0.4.0 reference/product matrix covered by the consolidated suite. Every row is proven by computed-value
 fidelity probes (product `globals.css` vs the governed DS reference CSS) **and** rendered screenshots.
@@ -47,9 +81,9 @@ the existing `Issue #1292` drift gate and are the resolution base for every surf
 
 ---
 
-## 2. Selected visual-diff tolerance & artifact retention
+### 2. Selected visual-diff tolerance & artifact retention
 
-**Tolerance.** The authoritative gate is **computed-value fidelity** (not raw pixel diffing), because the
+**Tolerance.** The migration harness compares **computed-value fidelity**, because the
 product and the DS reference author the same colour two ways (the product uses hex `#4eba87` for the brand
 `--accent`; the reference uses `oklch(0.72 0.124 160)`). Every probed colour is normalised to rendered sRGB
 pixels through an in-page `<canvas>` and compared with a tolerance of **≤ 1 LSB per channel** (`oklch()→sRGB`
@@ -74,7 +108,7 @@ contract; it is deliberately not a substitute for executing the historical brows
 
 ---
 
-## 3. Historical reproduction
+### 3. Historical reproduction
 
 From the repo root, after `npm ci` + `npx playwright install chromium`:
 
@@ -87,7 +121,7 @@ From the repo root, after `npm ci` + `npx playwright install chromium`:
 | `npm run test:coverage:ui` (CI `ui` + `ci`)                     | the `Issue #1300` drift gate pins this register + proofs                        | vitest red on drift                                                                                       | —                                                       |
 | `npm run test:e2e:editor-fidelity-1295` / `-1296`               | running Monaco / tabs / diagnostics / find / ghost-text / agent prompts         | playwright red on regression                                                                              | `evidence/1295/editor/`, `evidence/1296/editor/`        |
 
-### Results (at capture time)
+#### Results (at capture time)
 
 - **Component reference fidelity:** 427 probes, **0 gated diffs** (Dark + Light); 0 recorded diffs in HC /
   forced-colors / prefers-contrast / reduced-motion. `verdict: PASS`.
@@ -107,12 +141,10 @@ From the repo root, after `npm ci` + `npx playwright install chromium`:
 
 ---
 
-## 4. Designer acceptance — agent visual-inspection notes
+### 4. Designer acceptance — agent visual-inspection notes
 
-Per ADR-0050 Gate 8, pixel/token/contrast automation is supporting evidence only; the surfaces below were
-**inspected as rendered images** (not measured) for polish, readability and usability. `Human Review Required`
-remains **Yes** — these notes are the autonomous agent-assisted acceptance pass; final human designer sign-off
-is the governance step recorded on the epic.
+The surfaces below were inspected as rendered images for polish, readability and usability. The
+historical record uses `Human Review Required` for the epic's final designer sign-off.
 
 | Surface                                                | Reference compared    | Inspection note                                                                                                                                                                                         | Variance                               | Disposition                   |
 | ------------------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------- |
@@ -134,7 +166,7 @@ No visual defect, contrast failure, illegible state, or unapproved deviation was
 
 ---
 
-## 5. Final variance register
+### 5. Final variance register
 
 Only the deviations below exist between the product and the DS 0.4.0 reference. All are **approved** or
 **carried-forward with an owner** — none is an unresolved regression.
@@ -148,7 +180,7 @@ Only the deviations below exist between the product and the DS 0.4.0 reference. 
 
 ---
 
-## 6. Child-issue evidence index (epic #1290)
+### 6. Child-issue evidence index (epic #1290)
 
 Final evidence links back to **every** child affected by the 0.4.0 update (required by the issue):
 
@@ -165,11 +197,10 @@ Final evidence links back to **every** child affected by the 0.4.0 update (requi
 
 ---
 
-## 7. Epic closure readiness
+### 7. Epic closure evidence
 
 With component fidelity (427/427), editor token fidelity (160/160), accessibility (0 serious/critical × 7
 modes), performance smoke, the cross-theme/cross-viewport shell and seeded high-traffic screenshot bundle, the
 editor matrix, and this variance register all green and re-runnable, epic #1290 has measurable, reproducible
-evidence for closure. The only open carry-forward (V2) is explicitly owned by the editor epics #1373/#1390 and
-is not a #1290 deliverable. Final human designer sign-off (`Human Review Required: Yes`) is the remaining
-governance step, recorded on the epic closure comment.
+evidence for closure. The closeout assigned the V2 carry-forward to the Editor epics #1373 and
+#1390 and reserved human designer sign-off as the epic's final governance step.

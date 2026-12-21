@@ -30,6 +30,7 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - [connector-graph.tsx](../../packages/keiko-ui/src/app/local-knowledge/connector-graph.tsx)
 - [delete-pod-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/delete-pod-dialog.tsx)
 - [disconnect-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/disconnect-dialog.tsx)
+- [knowledge-pod-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/knowledge-pod-dialog.tsx)
 - [embedding-migration-panel.module.css](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.module.css)
 - [embedding-migration-panel.tsx](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.tsx)
 - [detail-help.tsx](../../packages/keiko-ui/src/app/local-knowledge/detail-help.tsx)

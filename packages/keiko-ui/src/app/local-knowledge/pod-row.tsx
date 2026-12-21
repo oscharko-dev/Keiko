@@ -4,6 +4,7 @@
 // identity (mark, name, one meta line), the state as glyph and word, ONE next step, a visible
 // delete, and a menu for everything else. Kinds differ only by mark, meta and their actions.
 
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { markKnowledgeCatalogStale } from "@/app/components/desktop/knowledge-catalog";
 import type { ReactNode } from "react";
 import { Icons } from "@/app/components/desktop/Icons";
@@ -68,16 +69,16 @@ export interface PodNextAction {
 
 function PodNextButton({ action }: { readonly action: PodNextAction }): ReactNode {
   return (
-    <button
+    <Button
       type="button"
-      className={`lk-btn ${styles.cmpNext}`}
+      className={styles.cmpNext}
       aria-label={action.ariaLabel}
       aria-busy={action.busy === true ? true : undefined}
       disabled={action.disabled}
       onClick={action.onClick}
     >
       {action.label}
-    </button>
+    </Button>
   );
 }
 
@@ -94,16 +95,19 @@ export function PodTrashButton({
   readonly onClick: () => void;
 }): ReactNode {
   return (
-    <button
+    <Button
       type="button"
-      className={`lk-btn ${styles.cmpTrash}`}
+      variant="ghost"
+      size="sm"
+      iconOnly
+      className={styles.cmpTrash}
       aria-label={label}
       title={title}
       disabled={disabled}
       onClick={onClick}
     >
       <TrashIcon size={15} />
-    </button>
+    </Button>
   );
 }
 

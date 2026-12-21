@@ -303,13 +303,63 @@ their existing provider-free ports. The facade absorbs `grounded-model-reranker.
 server orchestrations; behavior does not move into contracts.
 
 The model-gateway transport validator
-([`rerank-adapter.ts:198-227`](../../packages/keiko-model-gateway/src/rerank-adapter.ts#L198-L227))
+([`rerank-adapter.ts`](../../packages/keiko-model-gateway/src/rerank-adapter.ts))
 and the facade result validator are deliberate defense in depth. Neither may be removed as
 "duplicate" validation. The facade signature carries the resolved `localReranking` decision now,
 even though the operation is reserved and currently has no consumer
 ([`local-knowledge-model-use-policy.ts:16-24`](../../packages/keiko-contracts/src/local-knowledge-model-use-policy.ts#L16-L24),
 [`local-knowledge-grounded-qa.ts:1387-1397`](../../packages/keiko-server/src/local-knowledge-grounded-qa.ts#L1387-L1397)).
 A future local reranker must gate there rather than add another policy path.
+
+Both supported wire formats require a finite number for every returned score. An absent, string
+or non-finite score makes the entire HTTP response invalid. The transport preserves the provider's
+score scale, including negative values.
+
+Gateway Setup uses the same discovered rerank roles for an explicit list of deployment names.
+It filters the inventory to the submitted aliases and preserves the declared-first probe order.
+Setup and readiness share the same probe and require scores for both synthetic documents. The
+matching document must rank first with a strictly higher score, and the magnitude of at least one
+score must exceed `1e-6`. An unsuccessful probe leaves a named reranker out of the chat and
+embedding lists. The probe's threshold has no effect on a retrieval request.
+
+After the runtime gateway publishes a changed central model, `gateway.retrieval.model-changed`
+records one line per changed role with the originating correlation and the previous and next model
+ID digests. A missing side has no digest. The embedding event records the configured target that
+the published gateway selects. The knowledge store records the later migration cutover separately.
+
+Settings > Models previews the affected Pod and document counts before accepting an explicit
+search-model choice. The confirmation belongs to one configuration generation and target binding.
+The server checks the saved configuration, current Pod inventory and migration activity before and
+after the embedding probe, then publishes through the existing sealed configuration writer. Cancel
+consumes the preview without publishing. `gateway.retrieval.embedding-selection` records either
+outcome with the target model digest and the preview's affected Pod and document counts. The
+Knowledge Pods hub owns choices and processing after the change. Reranker
+choices come from the gateway's role inventory and use the shared probe before publication. A
+saved Off choice survives connection edits through `rerankerDisabled`.
+
+Gateway Setup uses the same approval before publishing a different search binding. Setup retains
+an explicit search model while the rebuilt catalog still admits it as an embedding. If it
+disappears or changes role, the fallback or removal requires approval. Changing the endpoint for
+the same search model ID also requires approval. Discovery and probes run on the draft. The Setup
+confirmation repeats verification and checks that the result matches the approved binding, saved
+configuration and Pod inventory before publishing. The server
+keeps only the preview and binding metadata between the requests. A cancelled Setup leaves the
+existing configuration and index untouched. When the last embedding provider is removed, the
+stored active model still defines which Knowledge Pods can answer. A compatible
+Pod can answer keyword searches in Chat and Editor. Dense search resumes after a compatible
+provider is configured or a migration publishes replacement indexes.
+
+Before preview or save, Roles compares the saved gateway configuration with the configuration
+Keiko accepted at startup or at the last update. It checks both the configured and effective
+connections, including environment overrides, model order, other roles and operator settings.
+If the accepted file changed or disappeared, restart Keiko to load the new state. A gateway
+configured only in memory can still save its first file. A choice changes only its own role.
+Roles verifies and publishes the same prepared active configuration. When a person switches back
+to Automatic, the same catalog must select the previewed model after a restart. Saving a discovered
+search model preserves the preference order of equally ranked models that precede it. A model
+that depends on a temporary connection needs a saved connection before Keiko can save it as a
+search model or reranker. The person can edit the connection or choose another model. Temporary
+overrides stay out of the file.
 
 M2.3 makes one deliberate behavior correction. The current connected-context path accepts an empty
 provider result and returns `[]`, dropping every candidate
@@ -547,6 +597,14 @@ M2.7 swaps only the internals of `configuredRepoSemanticSearchProviderFor`; it d
 `SemanticSearchProvider`. The provider name remains `configured-repo-semantic-search` because
 repository evidence atom stable ids include the provider-derived tool identity
 ([`repoSearch.ts:1582-1594`](../../packages/keiko-workspace/src/repoSearch.ts#L1582-L1594)).
+The provider prefilter refuses a ready Pod for that repository when its index uses another
+embedding model or endpoint. It records `search.central-embedding-refused` under the search
+correlation before any query embedding or live refresh. Repository file keyword search remains
+available through the workspace search path.
+
+Chat records Pod retrieval and context assembly when they occur. The `model-context-sent` audit
+requires an observed provider dispatch. A later epoch refusal preserves that audit and withholds
+the assistant turn.
 
 The first consumption version intersects pod hits with `request.documents`, preserving current
 match validation

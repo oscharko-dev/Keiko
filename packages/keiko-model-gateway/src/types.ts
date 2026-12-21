@@ -279,6 +279,8 @@ export interface GatewayConfig {
   readonly capabilities?: readonly ModelCapability[] | undefined;
   readonly grounding?: Partial<GroundingLimits> | undefined;
   readonly reranker?: RerankerConfig | undefined;
+  /** Explicit Off in Settings. An absent reranker without this marker can be discovered. */
+  readonly rerankerDisabled?: true | undefined;
   // The ONE central embedding model of Knowledge Pods (#4821). Absent keeps the deterministic
   // choice: the cheapest configured embedding provider first.
   readonly retrieval?: RetrievalModelsConfig | undefined;

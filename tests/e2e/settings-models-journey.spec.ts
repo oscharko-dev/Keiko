@@ -5,7 +5,7 @@ import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activ
 // tests/e2e/support/model-mock-server.mjs), with no route mocks for the surface under test. The
 // journey clicks every control of the page the way a person does and proves that each click
 // reaches the server: Activate, Check again, the row menu (thorough check, copy report,
-// Deactivate), Edit connection and the read-only model roles (#4821). Design-agent rule 11.
+// Deactivate), Edit connection and the configured model roles (#4821). Design-agent rule 11.
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
@@ -108,10 +108,10 @@ test("Settings > Models: every control reaches the server and shows its result @
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 
-  // Model roles are shown, read-only.
+  // The chat default stays visible and retrieval has its own independent controls.
   await expect(settings.getByRole("heading", { name: "Model roles" })).toBeVisible();
   await expect(settings.getByText("Last used chat model")).toBeVisible();
-  await expect(settings.getByRole("combobox")).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Choose reranker" })).toBeVisible();
 
   // Activate: the row's one action runs the check on the server.
   const row = chatRow(settings);
