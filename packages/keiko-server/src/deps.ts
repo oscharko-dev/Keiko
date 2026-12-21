@@ -524,6 +524,7 @@ import {
 } from "./coding-runtime/materializedPatchRegistry.js";
 import {
   MAX_CODING_RUNTIME_WORKBENCH_SLOT,
+  codingRunExecutes,
   createCodingRuntimeRunStore,
   type CodingRuntimeRunStore,
   type CodingRuntimeSnapshot,
@@ -7309,10 +7310,17 @@ function hasLiveCodingRun(
   services: UiHandlerRuntimeServices,
   runs: CodingRuntimeRunStore | undefined,
 ): boolean {
-  if (runs?.listRecentActive(1).length === 1) return true;
+  // Only a run that executes uses the gateway. An interrupted run stays unsettled in the ledger
+  // until a successor starts, so counting it withheld the model check for good (#4931).
+  const unsettled = runs?.listRecentActive(MAX_CODING_RUNTIME_WORKBENCH_SLOT + 1) ?? [];
+  if (unsettled.some(codingRunExecutes)) return true;
   return codingRunWindows(services).some((window) => {
     const control = window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator;
-    return control?.hasLiveRun() === true || control?.workspaceSelectionBlock() !== undefined;
+    const cause = control?.workspaceSelectionBlock()?.cause;
+    return (
+      control?.hasExecutingRun() === true ||
+      (cause !== undefined && cause !== "recovery-unacknowledged")
+    );
   });
 }
 
