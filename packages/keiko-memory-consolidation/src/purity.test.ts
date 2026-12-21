@@ -22,7 +22,7 @@ import {
 } from "./_constants.js";
 import { FIXED_NOW_MS, makeEdgeIdFactory, makeIdFactory, makeRecord } from "./_support.js";
 import { runConsolidation } from "./consolidate.js";
-import { findDuplicateClusters } from "./dedupe.js";
+import { scanDuplicateClusters } from "./dedupe.js";
 import { findStaleMemories } from "./stale.js";
 import type { ConsolidationOptions } from "./types.js";
 
@@ -67,11 +67,11 @@ describe("runConsolidation - input immutability", () => {
   });
 });
 
-describe("findDuplicateClusters - input immutability", () => {
+describe("scanDuplicateClusters - input immutability", () => {
   it("does not throw on a deeply-frozen input array", () => {
     const a = Object.freeze(makeRecord({ id: "m-a", body: "x", createdAt: 100 }));
     const b = Object.freeze(makeRecord({ id: "m-b", body: "x", createdAt: 200 }));
-    expect(() => findDuplicateClusters(Object.freeze([a, b]), JACCARD_DEFAULT)).not.toThrow();
+    expect(() => scanDuplicateClusters(Object.freeze([a, b]), JACCARD_DEFAULT)).not.toThrow();
   });
 });
 

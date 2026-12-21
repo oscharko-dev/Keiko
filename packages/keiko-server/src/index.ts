@@ -225,11 +225,7 @@ export {
   type MemoryScopeCount,
   type MemoryStatusHistogram,
 } from "./memory-diagnostics.js";
-export {
-  createMemoryEmbedder,
-  selectMemoryEmbeddingModelId,
-  type MemoryEmbedder,
-} from "./memory-embedding.js";
+export { createMemoryEmbedder, type MemoryEmbedder } from "./memory-embedding.js";
 export {
   buildTerminalEvidenceEntry,
   appendTerminalEvidence,

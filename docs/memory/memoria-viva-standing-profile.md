@@ -75,7 +75,7 @@ memory is retrieved only when its semantic score reaches the semantic floor of t
 or it shares at least one informative word with the question. No list of any language decides
 which words are informative (#4205 L5): a word of fewer than three letters is not, and neither is a
 word that more than half of the memories weighed together state, and at least three of them
-(`commonWordsOf`). No statistic over the memories alone can tell a word every sentence carries from a
+(`poolWordsOf`). No statistic over the memories alone can tell a word every sentence carries from a
 topic many memories share ("mir" in four of eight memories looks like "Postgres" in four of eight),
 so the rule fails toward recall: a topic stays evidence until it outnumbers the rest of the store,
 and a function word that fewer than half of the memories state may let an unrelated memory through;

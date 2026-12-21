@@ -21,7 +21,6 @@ import type { MemoryEvent, MemoryTombstone } from "@oscharko-dev/keiko-memory-va
 import {
   auditRunIdFor,
   createMemoryAuditHandler,
-  createNoopMemoryAuditHandler,
   recordMemoryAudit,
   recordMemoryAudits,
   createMemoryAuditDeleteCommitHandler,
@@ -941,16 +940,5 @@ describe("recordMemoryAudits", () => {
     const [written] = readEvents(store, FIXED_NOW);
     expect(written?.summary.length).toBeLessThanOrEqual(MEMORY_AUDIT_EVENT_SUMMARY_MAX_CHARS);
     expect(written?.summary).not.toContain(secret);
-  });
-});
-
-// ── createNoopMemoryAuditHandler ─────────────────────────────────────────────
-
-describe("createNoopMemoryAuditHandler", () => {
-  it("ignores every vault event", () => {
-    const handler = createNoopMemoryAuditHandler();
-    expect(() => {
-      handler({ kind: "memory:inserted", record: makeRecord({ status: "proposed" }) });
-    }).not.toThrow();
   });
 });

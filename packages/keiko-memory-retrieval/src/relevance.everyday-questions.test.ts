@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { commonWordsOf, sharedInformativeWordCountInText } from "./relevance.js";
+import { poolWordsOf, sharedInformativeWordCountInText } from "./relevance.js";
 
 describe("the evidence that Coding recall counts", () => {
   it.each([
@@ -18,7 +18,7 @@ describe("the evidence that Coding recall counts", () => {
   ])("ignores a verb most stored facts share in %s", (question, fact, verb) => {
     const projects = ["Atlas", "Borealis", "Cirrus", "Dorado", "Eridanus", "Fornax", "Gemini"];
     const pool = [fact, ...projects.map((name, index) => `${name} ${verb} Tool${String(index)}.`)];
-    expect(sharedInformativeWordCountInText(question, fact, commonWordsOf(pool))).toBe(0);
+    expect(sharedInformativeWordCountInText(question, fact, poolWordsOf(pool).isCommon)).toBe(0);
   });
 
   it.each([

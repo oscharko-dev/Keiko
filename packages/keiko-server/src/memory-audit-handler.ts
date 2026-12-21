@@ -389,13 +389,3 @@ export function createMemoryAuditDeleteCommitHandler(
     );
   };
 }
-
-// ─── No-op handler ────────────────────────────────────────────────────────────
-// Used when no evidence store is configured (legacy tests, tooling). Keeps the
-// `onMemoryEvent` port wired so the vault doesn't have to special-case undefined.
-
-export function createNoopMemoryAuditHandler(): MemoryAuditHandler {
-  return Object.assign((_: MemoryEvent): void => undefined, {
-    seed: (_records: readonly MemoryAuditSeedRecord[]): void => undefined,
-  });
-}

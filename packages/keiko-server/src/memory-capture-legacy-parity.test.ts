@@ -19,7 +19,7 @@ import type {
   UserId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { captureSalientFromTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -166,7 +166,7 @@ describe("legacy fail-closed parity for mode-aware capture", () => {
     async (_name, deps, status) => {
       const vault = makeVault();
       const ctx = context();
-      const actions = await captureSalientFromTurn(
+      const actions = await actionsForStoredTurn(
         legacyDeps(vault, deps),
         { content: USER_TEXT, memory: { enabled: true } },
         ctx,
@@ -210,7 +210,7 @@ describe("legacy fail-closed parity for mode-aware capture", () => {
   it("writes nothing when memory is disabled", async () => {
     const vault = makeVault();
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       legacyDeps(vault),
       { content: USER_TEXT, memory: { enabled: false } },
       ctx,
@@ -224,7 +224,7 @@ describe("legacy fail-closed parity for mode-aware capture", () => {
   it("writes nothing when the memory request is absent", async () => {
     const vault = makeVault();
     const ctx = context();
-    const actions = await captureSalientFromTurn(
+    const actions = await actionsForStoredTurn(
       legacyDeps(vault),
       { content: USER_TEXT, memory: undefined },
       ctx,

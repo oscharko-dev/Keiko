@@ -6,7 +6,7 @@
 // reaches the vault: a new fact, a confirmation of a known one, or the replacement of an older one.
 //
 // This is the model/IO boundary: the WHOLE body runs inside one try/catch so a model error, a
-// vault hiccup, or any other failure can NEVER throw into the chat path — it logs and returns [].
+// vault hiccup, or any other failure is reported as a learning outcome.
 
 import { randomUUID } from "node:crypto";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
@@ -415,10 +415,7 @@ function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefin
 // Content-free operator diagnostic for the salience pipeline: routes through the single
 // redaction-safe server diagnostic sink (diagnostics-log.ts) instead of console.* directly. errorClass doubles as a
 // machine-readable event-kind tag; expected records explicitly select the routine observation channel.
-// `correlationId` is always the turn-scoped id `captureSalientFromTurn` already resolved (or its
-// own fallback default) — never minted fresh here — so an informational salience diagnostic joins
-// the SAME trail as that turn's eventual failure diagnostic (`emitSalienceFailureDiagnostic`)
-// instead of reporting under a disconnected, unrelated id.
+// Every diagnostic carries the stored turn's correlation id.
 // Issue #3245: `message` is now the fixed closed-vocabulary condition label. Every call site
 // below used to compose a per-invocation detail string (model id, mode, surface, bounded counts —
 // never user/model text, per each site's own "safe diagnostic" comment) directly into `message`;
@@ -1251,7 +1248,7 @@ function logSalienceCaptureSummary(
   emitSalienceDiagnostic(
     deps,
     correlationId,
-    "memory-salience.captureSalientFromTurn",
+    "memory-salience.learnStoredTurn",
     "SalienceCaptureSummary",
     "salience-capture-summary",
     `mode=${mode}:accepted=${String(summary.accepted)}:` +
@@ -1333,9 +1330,6 @@ interface SalienceCaptureInputs extends TurnSalienceInputs {
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
 }
 
-// The turn-scoped work `captureSalientFromTurn` runs inside its own try/catch. Split out so that
-// function's own body stays a thin boundary (resolve the vault, catch, report) — everything that
-// can throw lives here instead.
 type SalienceCaptureRun =
   | { readonly kind: "unavailable" }
   | { readonly kind: "captured"; readonly actions: readonly ConversationMemoryActionWire[] };
@@ -1411,43 +1405,6 @@ function logSettlement(
   );
 }
 
-// Captures salient memories from a completed chat turn. Never throws — any failure (model error,
-// vault error, malformed output) yields [] so the chat response is unaffected. Direct callers that
-// do not own a committed message id receive one capture-scoped fallback correlation id; post-commit
-// schedulers pass the assistant message id so every diagnostic for that turn stays correlated.
-export async function captureSalientFromTurn(
-  deps: UiHandlerDeps,
-  request: SalienceTurnRequest,
-  context: ConversationMemoryRuntimeContext,
-  modelId: string,
-  assistantText: string,
-  surface: SalienceCaptureSurface = "desktop",
-  correlationId: string = randomUUID(),
-): Promise<readonly ConversationMemoryActionWire[]> {
-  const vault = activeSalienceVault(deps, request);
-  if (vault === undefined || isExplicitMemoryStatement(request.content)) return [];
-  try {
-    const run = await runSalienceCapture(deps, vault, request, context, {
-      modelId,
-      assistantText,
-      surface,
-      correlationId,
-      signal: new AbortController().signal,
-    });
-    return run.kind === "captured" ? run.actions : [];
-  } catch (error) {
-    // Boundary: salience must never break the chat path. Log and continue.
-    emitSalienceFailureDiagnostic(
-      deps,
-      correlationId,
-      "memory.salience.capture",
-      "memory-salience.captureSalientFromTurn",
-      error,
-    );
-    return [];
-  }
-}
-
 /** One stored turn a learning pass hands to the learner (#4213). */
 export interface StoredLearningTurn {
   readonly sourceSurface?: CaptureContext["sourceSurface"];
@@ -1474,7 +1431,7 @@ export type StoredTurnLearningOutcome =
 
 export interface StoredTurnLearning {
   readonly outcome: StoredTurnLearningOutcome;
-  readonly actionCount: number;
+  readonly actions: readonly ConversationMemoryActionWire[];
 }
 
 function isGatewayFailure(error: unknown): boolean {
@@ -1487,8 +1444,8 @@ function failedTurnLearning(
   error: unknown,
   signal: AbortSignal,
 ): StoredTurnLearning & { readonly outcome: "cancelled" | "unavailable" | "failed" } {
-  if (signal.aborted) return { outcome: "cancelled", actionCount: 0 };
-  return { outcome: isGatewayFailure(error) ? "unavailable" : "failed", actionCount: 0 };
+  if (signal.aborted) return { outcome: "cancelled", actions: [] };
+  return { outcome: isGatewayFailure(error) ? "unavailable" : "failed", actions: [] };
 }
 
 // A turn that failed for a reason other than the model is reported where it failed, under the turn's
@@ -1526,7 +1483,7 @@ export async function learnStoredTurn(
     !statesWords(turn.request.content) ||
     isExplicitMemoryStatement(turn.request.content)
   ) {
-    return { outcome: "skipped", actionCount: 0 };
+    return { outcome: "skipped", actions: [] };
   }
   try {
     const run = await runSalienceCapture(deps, vault, turn.request, turn.context, {
@@ -1543,8 +1500,8 @@ export async function learnStoredTurn(
     });
     // A turn whose facts are stored is learned, even when the pass was cancelled meanwhile.
     return run.kind === "unavailable"
-      ? { outcome: "unavailable", actionCount: 0 }
-      : { outcome: "learned", actionCount: run.actions.length };
+      ? { outcome: "unavailable", actions: [] }
+      : { outcome: "learned", actions: run.actions };
   } catch (error) {
     const learning = failedTurnLearning(error, signal);
     if (learning.outcome === "failed") reportTurnLearningFailure(deps, turn, error);

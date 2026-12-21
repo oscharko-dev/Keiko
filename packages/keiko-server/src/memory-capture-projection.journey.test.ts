@@ -31,7 +31,7 @@ import {
 import { buildMemoryCaptureDecisionAuditEvent } from "./memory-capture-projection.js";
 import { handleForgetMemory, handleListMemories } from "./memory-handlers.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
-import { captureSalientFromTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
@@ -243,11 +243,8 @@ describe("recent memory capture journey", () => {
       "autonomous-delivery",
       modelFact(acceptedText),
     );
-    const capture = (
-      deps: UiHandlerDeps,
-      body: string,
-    ): ReturnType<typeof captureSalientFromTurn> =>
-      captureSalientFromTurn(deps, makeRequest(body), ctx, "gpt-test", "ok");
+    const capture = (deps: UiHandlerDeps, body: string): ReturnType<typeof actionsForStoredTurn> =>
+      actionsForStoredTurn(deps, makeRequest(body), ctx, "gpt-test", "ok");
     await capture(governed, withheldText);
     await capture(autonomous, acceptedText);
     await capture(supervised, SECRET_TURN);
@@ -308,7 +305,7 @@ describe("recent memory capture journey", () => {
       expect(recentCaptures(autonomous, 0)).toMatchObject([
         { memoryId: original.id, outcome: "proposed", currentStatus: "proposed" },
       ]);
-      await captureSalientFromTurn(autonomous, makeRequest(body), ctx, "gpt-test", "ok", surface);
+      await actionsForStoredTurn(autonomous, makeRequest(body), ctx, "gpt-test", "ok", surface);
       const after = recentCaptures(autonomous, 0);
       expect(after).toMatchObject([
         { outcome: "auto-accepted", currentStatus: "accepted" },
@@ -349,7 +346,7 @@ describe("voice-passive-capture journey", () => {
       modelFact("My timezone is UTC+1."),
     );
 
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       governed,
       makeRequest("I prefer stand-ups at 9am."),
       ctx,
@@ -357,7 +354,7 @@ describe("voice-passive-capture journey", () => {
       "ok",
       "voice",
     );
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       autonomous,
       makeRequest("My timezone is UTC+1."),
       ctx,
@@ -365,7 +362,7 @@ describe("voice-passive-capture journey", () => {
       "ok",
       "voice",
     );
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       supervised,
       makeRequest(SECRET_TURN),
       ctx,
@@ -389,7 +386,7 @@ describe("voice-passive-capture journey", () => {
 
     // A second, identical voice turn is absorbed by the novelty gate: the Journal count for the
     // autonomous-delivery fact does not double.
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       autonomous,
       makeRequest("My timezone is UTC+1."),
       ctx,
@@ -409,7 +406,7 @@ describe("voice-passive-capture journey", () => {
       "autonomous-delivery",
       modelFact("I want a status bar in the desktop client."),
     );
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       autonomousDesktop,
       makeRequest("I want a status bar in the desktop client."),
       ctx,
@@ -438,14 +435,14 @@ describe("refused turn in the Journal", () => {
     const ctx = context();
     const since = Date.now() - 1_000;
 
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       makeRequest("I use deterministic deployment windows."),
       ctx,
       "gpt-test",
       "ok",
     );
-    await captureSalientFromTurn(deps, makeRequest(SECRET_TURN), ctx, "gpt-test", "ok");
+    await actionsForStoredTurn(deps, makeRequest(SECRET_TURN), ctx, "gpt-test", "ok");
 
     // Only the person's private scope holds memory, so only that scope is listed by default.
     expect(vault.listMemoryScopes().map((scope) => scope.kind)).toEqual(["user"]);

@@ -41,8 +41,8 @@ import {
   memoryEmbeddingProviderIdentity,
   refreshMemoryEmbeddingAfterBodyEdit,
   RELATED_LINK_COSINE_THRESHOLD,
-  selectMemoryEmbeddingModelId,
 } from "./memory-embedding.js";
+import { selectEmbeddingModelId } from "./local-knowledge-handlers.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import {
   createServerLogger,
@@ -179,19 +179,19 @@ function insertAccepted(vault: MemoryVaultStore, body: string): MemoryRecord {
   return vault.insertMemory(record);
 }
 
-describe("selectMemoryEmbeddingModelId (#204)", () => {
+describe("selectEmbeddingModelId (#204)", () => {
   it("returns an embedding model id when one is configured", () => {
-    expect(selectMemoryEmbeddingModelId(gatewayConfig(EMBEDDING_MODEL))).toBe(EMBEDDING_MODEL);
+    expect(selectEmbeddingModelId(gatewayConfig(EMBEDDING_MODEL))).toBe(EMBEDDING_MODEL);
   });
 
   it("returns undefined when the only model is a chat model", () => {
-    expect(selectMemoryEmbeddingModelId(gatewayConfig(CHAT_MODEL))).toBeUndefined();
+    expect(selectEmbeddingModelId(gatewayConfig(CHAT_MODEL))).toBeUndefined();
   });
 
   it("accepts an explicit embedding capability even when the model id is not embed-shaped", () => {
     const modelId = "gateway-vector-01";
     expect(
-      selectMemoryEmbeddingModelId({
+      selectEmbeddingModelId({
         ...gatewayConfig(modelId),
         capabilities: [
           {
@@ -217,7 +217,7 @@ describe("selectMemoryEmbeddingModelId (#204)", () => {
   });
 
   it("returns undefined when no gateway config is present", () => {
-    expect(selectMemoryEmbeddingModelId(undefined)).toBeUndefined();
+    expect(selectEmbeddingModelId(undefined)).toBeUndefined();
   });
 });
 
