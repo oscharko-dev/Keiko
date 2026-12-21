@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Pre-push SonarJS gate (ADR-0131 amendment 2026-11-21).
+# Pre-push gates: generated and derived files, then SonarJS (ADR-0131 amendment 2026-11-21).
+#
+# First `npm run verify:generated` regenerates every value derived from the tree (catalogs,
+# inventories, source counts, shrink-only ledgers) and stops the push when one was stale; the
+# regenerated files are left in the working tree to review and commit (docs/qa/generated-values.md).
 #
 # The full SonarCloud analysis runs only after integration, on `dev`. Before a branch leaves this
 # machine, the real SonarJS analyzer checks the files the branch changed against origin/dev in the
@@ -41,6 +45,12 @@ if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
 fi
 
 repo_root="$(git rev-parse --show-toplevel)"
+printf 'pre-push: generated and derived files (npm run verify:generated)\n'
+if ! (cd "${repo_root}" && node scripts/fix-gate-drift.mjs --verify); then
+  printf 'pre-push: FAIL - commit the regenerated files above, or fix the failed repair or check it names, then push again.\n' >&2
+  exit 1
+fi
+
 printf 'pre-push: SonarJS analysis of the files this branch changed against origin/dev\n'
 if ! "${repo_root}/docker/gates/run-sonar.sh"; then
   printf 'pre-push: FAIL - fix the findings above, or start Docker if the scan could not run.\n' >&2

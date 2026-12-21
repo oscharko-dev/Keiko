@@ -85,6 +85,8 @@ export interface RuntimeProcessTree {
   onTreeExit(callback: (code: number | null) => void): void;
   /** A closed reason the backend gave for ending the tree before it ran, when it gave one. */
   failureReason?(): string | undefined;
+  /** #4931: present when the tree runs without the platform's process guard (ADR-0043 D21). */
+  isolation?(): "process-guard-unavailable";
   /** A resource failure reported through the supervisor's private control path. */
   resourceLimitReason?(): NativeRuntimeResourceLimitReason | undefined;
 }
@@ -325,7 +327,10 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     this.ownedTrees.add(tree);
     this.ownedRunIds.set(tree, request.runId);
     this.ownedTreeBindingIds.set(tree, request.treeBindingId);
-    return { ok: true, tree, sandboxAttestation: sandbox.attestation };
+    const isolation = tree.isolation?.();
+    const sandboxAttestation =
+      isolation === undefined ? sandbox.attestation : { ...sandbox.attestation, isolation };
+    return { ok: true, tree, sandboxAttestation };
   }
 
   private recordTreeRefusal(errorKind: "validation-failed" | "conflict"): void {

@@ -54460,7 +54460,9 @@
           "editor.verification.windows-step-node",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
-          "runtime.confinement.unavailable"
+          "runtime.confinement.unavailable",
+          "runtime.process-guard.unavailable",
+          "runtime.process-guard.unguarded-reap"
         ],
         "end": [],
         "failure": [],
@@ -54486,6 +54488,14 @@
         {
           "op": "runtime.confinement.unavailable",
           "mode": "correlation"
+        },
+        {
+          "op": "runtime.process-guard.unavailable",
+          "mode": "correlation"
+        },
+        {
+          "op": "runtime.process-guard.unguarded-reap",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
@@ -54494,7 +54504,9 @@
         "editor.verification.windows-step-node",
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
-        "runtime.confinement.unavailable"
+        "runtime.confinement.unavailable",
+        "runtime.process-guard.unavailable",
+        "runtime.process-guard.unguarded-reap"
       ],
       "replayReferences": [],
       "operations": [
@@ -54728,6 +54740,66 @@
             "causeChain": false
           },
           "proofIds": ["runtime.confinement.unavailable.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.process-guard.unavailable",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "process-lifecycle",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.process-guard.unguarded-reap",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "process-lifecycle",
+          "safeContextFields": [
+            {
+              "name": "killedDescendantCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "trackedDescendantCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

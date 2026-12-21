@@ -227,6 +227,7 @@ function contentFreeSandboxAttestation(
     reviewedEgressReceipt: value.reviewedEgressReceipt,
     policyDigest: value.policyDigest,
     ...(value.directEgress === undefined ? {} : { directEgress: value.directEgress }),
+    ...(value.isolation === "process-guard-unavailable" ? { isolation: value.isolation } : {}),
     ...(value.proxyIdentityDigest === undefined
       ? {}
       : { proxyIdentityDigest: value.proxyIdentityDigest }),

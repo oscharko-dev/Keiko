@@ -23,6 +23,7 @@ type Phase =
   | "resolve"
   | "reserve"
   | "revoke"
+  | "release"
   | "current-state"
   | "action-policy"
   | "read-grant"
@@ -38,7 +39,8 @@ export type ChatAuthorityReadiness =
   | "generation-changed"
   | "mode-changed"
   | "authority-unavailable"
-  | "authority-denied";
+  | "authority-denied"
+  | "capacity-reached";
 
 const OPTIONAL_DIGEST = {
   type: "string",
@@ -64,6 +66,7 @@ const CHAT_AUTHORITY_OPERATION = defineActivityLogOperation({
         "resolve",
         "reserve",
         "revoke",
+        "release",
         "current-state",
         "action-policy",
         "read-grant",
@@ -133,6 +136,7 @@ const CHAT_AUTHORITY_OPERATION = defineActivityLogOperation({
         "mode-changed",
         "authority-unavailable",
         "authority-denied",
+        "capacity-reached",
       ],
     },
     actorDigest: OPTIONAL_DIGEST,

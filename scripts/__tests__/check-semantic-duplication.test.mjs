@@ -7,6 +7,7 @@ import {
   DUPES_BASELINE,
   FALLOW_DUPES_ARGS,
   ownedGroups,
+  pruneAction,
   staleEntries,
 } from "../check-semantic-duplication.mjs";
 
@@ -30,6 +31,20 @@ describe("semantic duplication gate (#3898)", () => {
     expect(staleEntries({ stale_entries: 3 })).toBe(3);
     expect(staleEntries({ stale_entries: 0 })).toBe(0);
     expect(staleEntries(undefined)).toBe(0);
+  });
+
+  it("prunes only gone entries and refuses while any clone group is not baselined", () => {
+    const stale = (count) => ({ stale_entries: count, baseline_entries: 5 });
+    expect(pruneAction({ clone_groups: [], baseline_staleness: stale(2) })).toBe("save");
+    expect(pruneAction({ clone_groups: [], baseline_staleness: stale(0) })).toBe("current");
+    expect(pruneAction({ clone_groups: [], baseline_staleness: undefined })).toBe("current");
+    // A swap (one gone, one new) must not be recorded: the count alone would not notice it.
+    expect(
+      pruneAction({ clone_groups: [group("x.ts", "y.ts")], baseline_staleness: stale(1) }),
+    ).toBe("refuse");
+    expect(
+      pruneAction({ clone_groups: [group("x.ts", "y.ts")], baseline_staleness: stale(0) }),
+    ).toBe("refuse");
   });
 
   it("analyzes the whole project with the reviewed settings and a committed baseline", () => {

@@ -195,7 +195,7 @@ describe("applySetVersion", () => {
     expect(spawned).toStrictEqual([
       ["npm", "install", "--package-lock-only", "--ignore-scripts", `@${ROOT}`],
       ["node", "scripts/generate-support-registry-history.mjs", `@${ROOT}`],
-      ["node", "scripts/generate-support-code-inventory.mjs", `@${ROOT}`],
+      ["node", "scripts/fix-gate-drift.mjs", `@${ROOT}`],
       ["node", "scripts/check-version-consistency.mjs", `@${ROOT}`],
     ]);
   });
@@ -229,15 +229,15 @@ describe("applySetVersion", () => {
     );
   });
 
-  it("fails when the support code inventory cannot capture a release, and names it", () => {
+  it("fails when a generated or derived file cannot be regenerated, and names it", () => {
     const { seams } = repo();
     const spawn = (_executable, args) =>
-      args[0] === "scripts/generate-support-code-inventory.mjs"
-        ? { status: 1, stdout: "", stderr: "no release tag is available" }
+      args[0] === "scripts/fix-gate-drift.mjs"
+        ? { status: 1, stdout: "", stderr: "fix-gate-drift: FAIL — support-code inventory" }
         : { status: 0 };
 
     expect(() => applySetVersion({ ...seams, spawn, version: "1.0.1" })).toThrow(
-      "the support code inventory failed: no release tag is available",
+      "the generated and derived files failed: fix-gate-drift: FAIL — support-code inventory",
     );
   });
 
