@@ -10,7 +10,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 
-export const HOTFIX_BRANCH_PREFIX = "hotfix/";
+const HOTFIX_BRANCH_PREFIX = "hotfix/";
 
 /** The jobs the full matrix runs and the hotfix lane does not. docs/qa/hotfix-lane.md says why. */
 export const HOTFIX_SKIPPED_JOB_NAMES = Object.freeze([
@@ -68,7 +68,7 @@ const ADMITTED_PATHS = [
 ];
 // Release-cut evidence a hotfix may renew: only its measured or counted values may move, never a
 // budget, a floor or the harness that measures it.
-export const COVERAGE_BASELINE = "docs/qa/package-coverage-baseline.json";
+const COVERAGE_BASELINE = "docs/qa/package-coverage-baseline.json";
 const PERF_EVIDENCE = /^docs\/release\/[a-z0-9-]+-perf-evidence\.json$/u;
 const GATE_KEY = /budget|threshold|floor|ceiling|limit|harness|minimum|maximum/iu;
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/u;
