@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CommandCancelledError, runCommand, type CommandResult } from "@oscharko-dev/keiko-tools";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -413,6 +413,57 @@ describe("UpdateSessionManager", () => {
       extra: { phase: "failed", failureReason: "unsupported-install-mode" },
     });
     expect(JSON.stringify(events)).not.toContain("/different/installation");
+  });
+
+  it.each([
+    { env: { NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" }, globalPath: "cfg/admin/npmrc" },
+    { env: { NPM_CONFIG_PREFIX: "cfg/tools" }, globalPath: "cfg/tools/etc/npmrc" },
+  ])(
+    "keeps relative npm configuration anchored across the private spawn ($globalPath)",
+    async ({ env, globalPath }) => {
+      const spawned: { cwd?: string; user?: string; global?: string } = {};
+      const manager = createTestUpdateSessionManager({
+        detector: () => supportedMode("npm"),
+        processEnv: { NPM_CONFIG_USERCONFIG: "cfg/user/npmrc", ...env },
+        runCommandImpl: (input, runDeps) =>
+          runCommand(input, {
+            ...runDeps,
+            resolveExecutable: () => process.execPath,
+            spawn: (_command, _args, options) => {
+              spawned.cwd = options.cwd;
+              spawned.user = options.env.npm_config_userconfig ?? "";
+              spawned.global = options.env.npm_config_globalconfig ?? "";
+              return nodeSpawnFn(process.execPath, ["-e", ""], options);
+            },
+          }),
+      });
+
+      manager.start(claim("0.2.12"));
+      await waitForPhase(manager, "restart-required");
+
+      expect(spawned.cwd).not.toBe(process.cwd());
+      expect(spawned.user).toBe(resolve("cfg/user/npmrc"));
+      expect(spawned.global).toBe(resolve(globalPath));
+    },
+  );
+
+  it("denies an update with an unstable npm configuration before spawn", async () => {
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const events: SecurityLogEvent[] = [];
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: { NPM_CONFIG_USERCONFIG: "/private/${HOME}/npmrc" },
+      activityLog: { write: (event): void => void events.push(event) },
+      runCommandImpl,
+    });
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+    expect(runCommandImpl).not.toHaveBeenCalled();
+    expect(events.at(-1)).toMatchObject({
+      op: "update.session.lifecycle",
+      extra: { phase: "failed", failureReason: "command-denied" },
+    });
+    expect(JSON.stringify(events)).not.toContain("/private/");
   });
 
   // #4877 lab: the installation's own folder lies below `node_modules`, which the real command

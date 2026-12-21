@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { posix, win32 } from "node:path";
+import { CommandDeniedError } from "@oscharko-dev/keiko-security/errors/tools";
 import {
   noProxyMatches,
   type OutboundHttpEgressConfig,
@@ -41,21 +43,47 @@ export type DependencyRegistryResolution =
 export interface UpdatePackageSourceOptions {
   /** The person's real home; the process owner's when absent. */
   readonly realHome?: string | undefined;
+  /** The server's working directory before npm switches to its private folder. */
+  readonly cwd?: string | undefined;
   readonly platform?: NodeJS.Platform | undefined;
   readonly execPath?: string | undefined;
   readonly read?: PackageSourceFileReader | undefined;
 }
 
+// npm resolves path settings against its own cwd and home and expands environment references.
+// Resolve them once on the host. A drive-relative path depends on Windows' per-drive directory,
+// and an environment substitution could mean something else in the isolated child.
+function absoluteNpmConfigPath(
+  path: string,
+  location: PackageSourceLocation,
+  cwd: string,
+): string | undefined {
+  const windows = location.platform === "win32";
+  if (windows && /^[a-z]:(?![\\/])/iu.test(path)) return undefined;
+  const paths = windows ? win32 : posix;
+  const fromHome = path.startsWith("~/") || (windows && path.startsWith("~\\"));
+  const absolute = fromHome
+    ? paths.resolve(location.realHome, `.${path.slice(1)}`)
+    : paths.resolve(cwd, path);
+  if (absolute.includes("${") || absolute.includes("\0")) return undefined;
+  return absolute;
+}
+
 function packageSourceLocation(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions,
-): PackageSourceLocation {
-  return {
+): PackageSourceLocation | undefined {
+  const location = {
     realHome: options.realHome ?? homedir(),
     env,
     platform: options.platform ?? process.platform,
     execPath: options.execPath ?? process.execPath,
   };
+  const cwd = options.cwd ?? process.cwd();
+  const user = absoluteNpmConfigPath(npmUserConfigPath(location), location, cwd);
+  const global = absoluteNpmConfigPath(npmGlobalConfigPath(location), location, cwd);
+  if (user === undefined || global === undefined) return undefined;
+  return { ...location, env: { npm_config_userconfig: user, npm_config_globalconfig: global } };
 }
 
 /** The merged npm configuration, or undefined when one of its files exists but was refused. */
@@ -63,10 +91,9 @@ function mergedNpmText(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions,
 ): string | undefined {
-  const files = readNpmConfigFiles(
-    packageSourceLocation(env, options),
-    options.read ?? readPackageSourceFile,
-  );
+  const location = packageSourceLocation(env, options);
+  if (location === undefined) return undefined;
+  const files = readNpmConfigFiles(location, options.read ?? readPackageSourceFile);
   return files.refused > 0 ? undefined : mergedNpmConfig(files, env);
 }
 
@@ -197,6 +224,9 @@ export function updateCommandEnvironment(
   options: UpdatePackageSourceOptions = {},
 ): Readonly<Record<string, string>> {
   const location = packageSourceLocation(env, options);
+  if (location === undefined) {
+    throw new CommandDeniedError("The npm configuration paths cannot be resolved safely.", "npm");
+  }
   return {
     npm_config_userconfig: npmUserConfigPath(location),
     npm_config_globalconfig: npmGlobalConfigPath(location),

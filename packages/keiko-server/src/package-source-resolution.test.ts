@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   registryAuthorization,
@@ -59,6 +60,63 @@ describe("registryAuthorization (#4877)", () => {
 });
 
 describe("updateCommandEnvironment (#4877)", () => {
+  it.each([{ NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" }, { NPM_CONFIG_PREFIX: "cfg/tools" }])(
+    "pins the Windows configuration used for preflight across a drive change (%j)",
+    (settings) => {
+      const env = { NPM_CONFIG_USERCONFIG: "cfg/user/npmrc", ...settings };
+      const user = String.raw`D:\Keiko Home\cfg\user\npmrc`;
+      const global =
+        "NPM_CONFIG_PREFIX" in settings
+          ? String.raw`D:\Keiko Home\cfg\tools\etc\npmrc`
+          : String.raw`D:\Keiko Home\cfg\admin\npmrc`;
+      const options = {
+        realHome: String.raw`C:\Users\Alice`,
+        platform: "win32",
+        execPath: String.raw`C:\Node\node.exe`,
+        cwd: String.raw`D:\Keiko Home`,
+        read: reader({ [global]: `registry=${NEXUS}` }),
+      } as const;
+      const pinned = updateCommandEnvironment(env, undefined, options);
+      const privateCwd = String.raw`C:\Temp\keiko-update`;
+      expect(win32.resolve(privateCwd, pinned.npm_config_userconfig ?? "")).toBe(user);
+      expect(win32.resolve(privateCwd, pinned.npm_config_globalconfig ?? "")).toBe(global);
+      expect(updateNpmPackageSource(env, options)).toMatchObject({
+        status: "configured",
+        registryUrl: NEXUS,
+      });
+    },
+  );
+
+  it("resolves home references before switching to npm's private home", () => {
+    const env = { NPM_CONFIG_USERCONFIG: "~/.npmrc", NPM_CONFIG_PREFIX: "~/tools" };
+    expect(updateCommandEnvironment(env, undefined, LOCATION)).toMatchObject({
+      npm_config_userconfig: "/home/p/.npmrc",
+      npm_config_globalconfig: "/home/p/tools/etc/npmrc",
+    });
+  });
+
+  it("refuses paths npm could resolve against a different Windows drive directory", () => {
+    const env = { NPM_CONFIG_GLOBALCONFIG: String.raw`D:cfg\npmrc` };
+    const options = {
+      realHome: String.raw`C:\Users\Alice`,
+      platform: "win32",
+      execPath: String.raw`C:\Node\node.exe`,
+      cwd: String.raw`C:\Keiko`,
+      read: reader({}),
+    } as const;
+    expect(updateNpmPackageSource(env, options).status).toBe("refused");
+    expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+  });
+
+  it.each([
+    { NPM_CONFIG_USERCONFIG: "/cfg/${HOME}/npmrc" },
+    { NPM_CONFIG_GLOBALCONFIG: "${HOME}/npmrc" },
+    { NPM_CONFIG_PREFIX: "${HOME}/tools" },
+  ])("refuses paths npm could expand differently at both stages (%j)", (env) => {
+    expect(updateNpmPackageSource(env, { ...LOCATION, read: reader({}) }).status).toBe("refused");
+    expect(() => updateCommandEnvironment(env, undefined, LOCATION)).toThrow();
+  });
+
   it("gives the in-app npm update the person's npm configuration, Keiko's proxy and its CA", () => {
     const env = updateCommandEnvironment(
       { npm_config_registry: ` ${NEXUS} `, NPM_CONFIG_FETCH_RETRIES: "9", OPENAI_API_KEY: "x" },
