@@ -1126,19 +1126,16 @@ consistent, release-trust-required targets and the Windows setup companion. On s
 protected `release-inputs` job must also succeed. A missing, mismatched, or integrity-invalid target fails that gate before any attestation
 step runs; there is no path that attests an incomplete release set. The `ci` workflow's root,
 per-workspace, and UI CycloneDX SBOMs receive the
-same treatment as build-provenance attestations of the SBOM documents themselves, scoped to `push`
-events on integration branches, so pull-request and `workflow_dispatch` runs stay pre-signing and do
-not accumulate attestations for commits that never ship. A `workflow_dispatch` run produces
+same treatment as build-provenance attestations of the SBOM documents themselves on integration
+pushes that build those artifacts. The `dev` push reuses the PR proof under ADR-0178 D9.
+A `workflow_dispatch` run produces
 `unverified-staging` by default and, when the run explicitly requests the ADR-0163 D9 evaluation
 build, `evaluation-unqualified` instead. Neither dispatch mode is attested or can reach `assemble`.
 Stable-tag builds also report unsigned native status honestly, but additionally declare
-`releaseTrustRequired`. Only the stable-tag bundle can pass to the protected publisher. ADR-0177 runs the same
-`assemble` job, attestations included, as a rehearsal on every `dev` push whose version is approved:
-those attestations name `refs/heads/dev`, the bundle is uploaded as `portable-rehearsal-assets`,
-which the release resolver refuses, and the publisher verifies the setup companion's attestation
-with `--signer-workflow`, `--source-digest`, and `--source-ref refs/tags/<tag>`, so no rehearsal
-output crosses the publish boundary. Consumers verify with the same signer-workflow and tag
-bindings; without them, `gh attestation verify` also accepts a rehearsal attestation.
+`releaseTrustRequired`. The protected publisher accepts the stable-tag bundle. The publisher and
+archive consumers verify the setup companion's attestation with `--signer-workflow`,
+`--source-digest`, and `--source-ref refs/tags/<tag>`. These bindings identify the stable build and
+exclude historical `refs/heads/dev` rehearsal attestations from release evidence.
 
 This is additive evidence, not a replacement for the existing portable manifest, the content-free
 `evidence/signing-verification.json` projection, or the `provenance.intoto.jsonl` statement. Those

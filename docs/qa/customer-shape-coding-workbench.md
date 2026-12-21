@@ -45,8 +45,8 @@ importing the publisher. The lane uses a local twin and synthetic repositories, 
 no customer endpoint, credentials, or export. `smoke:install` uses the same staged package and Yarn
 machinery.
 
-The `Coding Workbench customer-shape qualification` workflow also runs this command on macOS 15
-for relevant `dev` pull requests. This measures the candidate before a release tag is requested.
+Required CI calls `Coding Workbench customer-shape qualification` on macOS 15 for source pull
+requests into `dev`. It measures the merge candidate before a release tag is requested.
 It reports closed Git attestation facts for the selected Xcode toolchain and the system Command
 Line Tools before the browser run, without printing either executable path.
 When the selected Git fails Keiko's ownership or path checks, the runtime may use only the fixed
@@ -59,14 +59,12 @@ the local LiteLLM twin; inspect the runtime start or handshake code before chang
 
 ## Proof at publication
 
-The tag's release can use the pull request's qualification when the tag tree equals the tree on
-the merged pull request's head. It requires one successful GitHub Actions check named
-**Qualify staged Coding Workbench on macOS 15**, bound to a pull-request run of
-`coding-workbench-customer-shape.yml` in this repository on that head. The publisher verifies the
-same evidence independently before accepting a skipped release job. A change to the tagged tree
-or absent, ambiguous or unreadable evidence means the macOS qualification runs again. Publication
-requires a passing run or the verified proof. The macOS native boundary has its own check, and the
-staged npm tarball's native runtime qualification runs on every release.
+The tag build reuses the successful GitHub Actions check **Prove PR customer shape / Qualify staged
+Coding Workbench on macOS 15** from the merged head's `ci.yml` run when its receipt names the same
+candidate tree and base. A title or body edit can carry the earlier receipt for that candidate.
+When a documentation-only PR omits this qualification, the stable tag build supplies it. The
+publisher verifies the receipt or the tag job verdict before publication. The macOS native
+boundary has its own proof, and all releases qualify the staged npm tarball on its native targets.
 See [ADR-0178 D7](../adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md#d7--the-release-reuses-the-pull-requests-macos-qualifications-of-the-same-tree-4804).
 
 The live counterpart of this gate — real coding tasks completed by a self-hosted Gemma model behind
