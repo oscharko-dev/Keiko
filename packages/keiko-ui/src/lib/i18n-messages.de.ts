@@ -894,41 +894,4 @@ export const DE_MESSAGES = {
     "Standardmäßig keine Rechte. Im manuellen Modus genehmigen Sie; im autonomen Modus steuert Keiko nach Richtlinie.",
   "permControl.noteLegacyFull": "Älterer Modus: Der Agent handelt ohne Rückfrage.",
   "permControl.noteLegacyAsk": "Älterer Modus: Sie genehmigen jede privilegierte Aktion.",
-  "settings.models.roleConfirmNoSearch": "Ohne Suchmodell speichern",
-  "settings.models.roleConfirmSearchOnly": "Suchmodell speichern",
-  "settings.models.roleConfirmSearch": "Wechseln und Pods auswählen",
-  "settings.models.roleChangeNoSearchModel":
-    "Keiko hat danach kein Suchmodell. Vorhandene Suchindizes bleiben gespeichert. Knowledge Pods können wieder antworten, sobald ein passendes Suchmodell verfügbar ist.",
-  "settings.models.roleUseSearchModel": "{model} als Suchmodell verwenden.",
-  "settings.models.roleChangeSearchConnection":
-    "Die Verbindung für {model} ändert sich. Lies die betroffenen Knowledge Pods neu ein, damit sie weiter in Antworten einfließen.",
-  "settings.models.roleChangeSearchModel":
-    "Damit die Knowledge Pods weiter antworten können, müssen sie mit {model} neu eingelesen werden.",
-  "settings.models.roleChangeSearchCounts":
-    "Betroffene Knowledge Pods ({pods}) · Betroffene Dokumente ({documents})",
-  "settings.models.roleChangeSearchNext":
-    "Als Nächstes wählst du, welche Pods du neu einliest, löschst oder unverändert lässt. Unveränderte Pods müssen neu eingelesen werden, bevor sie mit dem neuen Modell antworten können.",
-  "settings.models.roleSaveFailed":
-    "Die Modellauswahl konnte nicht gespeichert werden. Versuche es erneut.",
-  "settings.models.roleConnectionRequired":
-    "Wähle „Verbindung bearbeiten“, um die Gateway-Verbindung für dieses Modell zu speichern, oder wähle ein anderes Modell.",
-  "settings.models.roleRestartRequired":
-    "Die gespeicherten Gateway-Einstellungen haben sich geändert. Starte Keiko neu und prüfe dann die Modellrollen.",
-  "settings.models.roleChangeStale":
-    "Das Modell oder die Knowledge Pods wurden geändert. Prüfe deine Auswahl erneut.",
-  "settings.models.roleMigrationRunning": "Ein Wechsel des Suchmodells läuft bereits.",
-  "settings.models.roleProbeFailed":
-    "Das Modell hat die Prüfung nicht bestanden. Die aktuelle Auswahl gilt weiter.",
-  "settings.models.roleCancel": "Abbrechen",
-  "settings.models.roleCheckPending": "Modell wird geprüft…",
-  "settings.models.roleAutomatic": "Automatisch · {model}",
-  "settings.models.roleNone": "Keines",
-  "settings.models.roleEmbedding": "Suchmodell",
-  "settings.models.roleChangeSearch": "Suchmodell wechseln?",
-  "settings.models.roleLoadFailed":
-    "Die Einstellungen für die Suchmodelle konnten nicht geladen werden.",
-  "settings.models.roleOff": "Aus",
-  "settings.models.roleChooseReranker": "Reranker auswählen",
-  "settings.models.roleSaveReranker": "Reranker speichern",
-  "settings.models.roleReranker": "Reranker",
 } satisfies MessageCatalog;

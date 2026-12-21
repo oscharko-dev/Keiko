@@ -30,8 +30,7 @@ import dialogStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./model-retrieval-navigation";
 import { SearchModelChangeImpact, searchModelChangeAction } from "./SearchModelChangeImpact";
-import { useTranslate } from "@/lib/i18n";
-import type { MessageKey } from "@/lib/i18n-messages.en";
+import { useSettingsTranslate as useTranslate, type SettingsMessageKey } from "./settings-i18n";
 
 interface RoleSettingsReader {
   readonly settings: GatewayRetrievalSettings | null;
@@ -69,8 +68,8 @@ export function useRoleSettings(generation: number): RoleSettingsReader {
 
 function roleError(
   error: unknown,
-  fallback: MessageKey = "settings.models.roleSaveFailed",
-): MessageKey {
+  fallback: SettingsMessageKey = "settings.models.roleSaveFailed",
+): SettingsMessageKey {
   if (error instanceof ApiError) {
     if (
       error.code === "EMBEDDING_CONNECTION_UNAVAILABLE" ||
@@ -91,7 +90,7 @@ interface RoleDialogProps {
   readonly children: ReactNode;
   readonly action: string;
   readonly pending: boolean;
-  readonly error: MessageKey | null;
+  readonly error: SettingsMessageKey | null;
   readonly openerRef: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -183,7 +182,7 @@ interface SearchModelChoice {
 interface SearchModelSelection {
   readonly choice: SearchModelChoice | null;
   readonly pending: boolean;
-  readonly error: MessageKey | null;
+  readonly error: SettingsMessageKey | null;
   readonly preview: (modelId: string | null) => Promise<void>;
   readonly cancel: () => void;
   readonly confirm: () => Promise<void>;
@@ -192,7 +191,7 @@ interface SearchModelSelection {
 function useSearchModelSelection(onSaved: SelectionProps["onSaved"]): SearchModelSelection {
   const [choice, setChoice] = useState<SearchModelChoice | null>(null);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<MessageKey | null>(null);
+  const [error, setError] = useState<SettingsMessageKey | null>(null);
   async function preview(modelId: string | null): Promise<void> {
     setError(null);
     setPending(true);
@@ -309,7 +308,7 @@ interface RerankerSelection {
   readonly options: readonly string[] | null;
   readonly chosen: string;
   readonly pending: boolean;
-  readonly error: MessageKey | null;
+  readonly error: SettingsMessageKey | null;
   readonly choose: (value: string) => void;
   readonly open: () => void;
   readonly cancel: () => void;
@@ -320,7 +319,7 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
   const [options, setOptions] = useState<readonly string[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<MessageKey | null>(null);
+  const [error, setError] = useState<SettingsMessageKey | null>(null);
   function open(): void {
     setPending(true);
     setError(null);

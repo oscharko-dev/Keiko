@@ -868,41 +868,6 @@ export const EN_MESSAGES = {
     "No rights by default. You approve while manual; Keiko governs per policy when autonomous.",
   "permControl.noteLegacyFull": "Legacy: agent acts without prompts.",
   "permControl.noteLegacyAsk": "Legacy: you approve each privileged action.",
-  "settings.models.roleConfirmNoSearch": "Save without a search model",
-  "settings.models.roleConfirmSearchOnly": "Save search model",
-  "settings.models.roleConfirmSearch": "Change and choose Pods",
-  "settings.models.roleChangeNoSearchModel":
-    "Keiko will have no search model. Existing indexes stay stored. Knowledge Pods can answer again once a compatible search model is available.",
-  "settings.models.roleUseSearchModel": "Use {model} as the search model.",
-  "settings.models.roleChangeSearchConnection":
-    "The connection for {model} will change. Process the affected Knowledge Pods again to keep using them in answers.",
-  "settings.models.roleChangeSearchModel":
-    "The Knowledge Pods need to be processed again with {model} to keep answering.",
-  "settings.models.roleChangeSearchCounts":
-    "Knowledge Pods affected ({pods}) · Documents affected ({documents})",
-  "settings.models.roleChangeSearchNext":
-    "Next you choose which Pods to process again, delete or leave as they are. Pods left as they are need to be processed again before they can answer with the new model.",
-  "settings.models.roleSaveFailed": "The model choice could not be saved. Try again.",
-  "settings.models.roleConnectionRequired":
-    "Choose “Edit connection” to save this model’s gateway connection, or select a different model.",
-  "settings.models.roleRestartRequired":
-    "The saved gateway settings changed. Restart Keiko, then review the model roles.",
-  "settings.models.roleChangeStale":
-    "The model or the Knowledge Pods changed. Review your choice again.",
-  "settings.models.roleMigrationRunning": "A search model change is already running.",
-  "settings.models.roleProbeFailed":
-    "The model did not pass its check. The current choice is still in use.",
-  "settings.models.roleCancel": "Cancel",
-  "settings.models.roleCheckPending": "Checking the model…",
-  "settings.models.roleAutomatic": "Automatic · {model}",
-  "settings.models.roleNone": "None",
-  "settings.models.roleEmbedding": "Search model",
-  "settings.models.roleChangeSearch": "Change the search model?",
-  "settings.models.roleLoadFailed": "The retrieval model settings could not be loaded.",
-  "settings.models.roleOff": "Off",
-  "settings.models.roleChooseReranker": "Choose reranker",
-  "settings.models.roleSaveReranker": "Save reranker",
-  "settings.models.roleReranker": "Reranker",
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;
