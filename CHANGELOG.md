@@ -10,7 +10,7 @@ described in the [release policy](docs/release/release-policy.md).
 ### Fixed
 
 - Chats with Knowledge Pods, Jira, GitHub or MCP sources keep answering however many questions you
-  ask. Before, Keiko refused every question after the 64th since its start with "Chat tool access
+  ask. Before, after about 64 questions since its start Keiko refused every further one with "Chat tool access
   is not authorized for this turn" for eight hours or until a restart; many Coding Workbench runs
   in one session could hit the same limit. #4931
 
