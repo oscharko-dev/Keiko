@@ -35,7 +35,7 @@ export const GOVERNED_RUNTIME_WORKFLOWS = Object.freeze([
 ]);
 
 const FIXED_PIN = new RegExp(
-  `node-version: "${EXPECTED_NODE_BASELINE.replaceAll(".", "\\.")}"`,
+  `node-version: "${EXPECTED_NODE_BASELINE.replaceAll(".", String.raw`\.`)}"`,
   "gu",
 );
 const BASE_PIN = /node-version: \$\{\{ steps\.base-runtime\.outputs\.node \}\}/gu;
