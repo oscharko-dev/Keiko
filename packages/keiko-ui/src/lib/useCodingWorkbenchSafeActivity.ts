@@ -16,6 +16,7 @@ import type {
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 
+import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
@@ -89,6 +90,7 @@ export interface UseCodingWorkbenchSafeActivityInput {
 }
 
 export interface UseCodingWorkbenchSafeActivityResult extends CodingWorkbenchSafeActivityState {
+  readonly modelProgress?: CodingAppSessionModelProgress | undefined;
   readonly retry: () => void;
   /** The activity stream waits for a free browser connection (a status, never a failure). */
   readonly connectionWaiting?: boolean;
@@ -121,16 +123,15 @@ export function useCodingWorkbenchSafeActivity(
   const { runId, runState, runtimeEventSignal, conversationId } = input;
   const workbenchSlot = useWorkbenchSlot();
   const [state, setState] = useState<CodingWorkbenchSafeActivityState>(IDLE_STATE);
+  const [progress, setProgress] = useState<CodingAppSessionModelProgress>();
   const [epoch, setEpoch] = useState(0);
   const [connectionWaiting, setConnectionWaiting] = useState(false);
   const runStateRef = useRef(runState);
   const batch = useSnapshotBatch(runId, runStateRef, setState);
   const retry = useCallback(() => setEpoch((value) => value + 1), []);
 
-  useEffect(() => {
-    runStateRef.current = runState;
-    setState((current) => stateForLifecycle(current, runState));
-  }, [runState]);
+  useRunLifecycle(runState, runStateRef, setState);
+  useEffect(() => setProgress(undefined), [runId, epoch]);
   useReopenWhenRunResumes(runId, terminalRunState(runState), retry);
   useSettledActivityConfirmation({ runId, runState, state, setState, workbenchSlot });
   const earlierFeeds = useCodingWorkbenchEarlierRunFeeds({
@@ -139,8 +140,8 @@ export function useCodingWorkbenchSafeActivity(
     conversationId,
     feed: state.feed,
   });
-  const texts = useCodingWorkbenchModelTexts(runId, state.feed);
-  const { ingestDeltas } = texts;
+  const { answers, reasoning, readReasoning, retryText, ingestDeltas } =
+    useCodingWorkbenchModelTexts(runId, state.feed);
   useActivityConnection({
     runId,
     epoch,
@@ -148,6 +149,7 @@ export function useCodingWorkbenchSafeActivity(
     runStateRef,
     setState,
     ingestDeltas,
+    setProgress,
     setConnectionWaiting,
     settled: terminalRunState(runState),
     workbenchSlot,
@@ -156,14 +158,26 @@ export function useCodingWorkbenchSafeActivity(
   useActivityAutoReconnect({ runId, status: state.status, retry });
   return {
     ...state,
+    modelProgress: progress?.runId === runId && state.feed?.runId === runId ? progress : undefined,
     earlierFeeds,
-    answers: texts.answers,
-    reasoning: texts.reasoning,
-    readReasoning: texts.readReasoning,
-    retryText: texts.retryText,
+    answers,
+    reasoning,
+    readReasoning,
+    retryText,
     retry,
     connectionWaiting,
   };
+}
+
+function useRunLifecycle(
+  runState: UseCodingWorkbenchSafeActivityInput["runState"],
+  runStateRef: ActivityConnectionInput["runStateRef"],
+  setState: ActivityConnectionInput["setState"],
+): void {
+  useEffect(() => {
+    runStateRef.current = runState;
+    setState((current) => stateForLifecycle(current, runState));
+  }, [runState, runStateRef, setState]);
 }
 
 interface SnapshotBatch {
@@ -215,6 +229,7 @@ interface ActivityConnectionInput {
   readonly batch: SnapshotBatch;
   readonly runStateRef: RefObject<CodingWorkbenchRuntimeStateName | undefined>;
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>;
+  readonly setProgress: Dispatch<SetStateAction<CodingAppSessionModelProgress | undefined>>;
   readonly ingestDeltas: UseCodingWorkbenchModelTextsResult["ingestDeltas"];
   readonly setConnectionWaiting: (waiting: boolean) => void;
   /** The shown run has reached a terminal state. */
@@ -224,6 +239,8 @@ interface ActivityConnectionInput {
 
 function snapshotPublisher(
   controller: AbortController,
+  runId: string,
+  setProgress: ActivityConnectionInput["setProgress"],
   ingestDeltas: UseCodingWorkbenchModelTextsResult["ingestDeltas"],
   enqueue: (snapshot: CodingAppSessionChannelSnapshot, final?: boolean) => void,
 ): (snapshot: CodingAppSessionChannelSnapshot, final?: boolean) => void {
@@ -231,6 +248,10 @@ function snapshotPublisher(
     if (controller.signal.aborted) return;
     // Deltas are appended as they arrive: the batch keeps only the newest snapshot.
     const content = snapshot.content;
+    if (content !== null && "step" in content) {
+      if (content.runId === runId) setProgress(content);
+      return;
+    }
     if (content !== null && "feed" in content) ingestDeltas(content.textDeltas);
     enqueue(snapshot, final);
   };
@@ -276,8 +297,8 @@ function useSettleSignal(
 
 function useActivityConnection(input: ActivityConnectionInput): void {
   const { batch, epoch, runId, runStateRef, setState } = input;
-  const { ingestDeltas, setConnectionWaiting, settled, workbenchSlot } = input;
   const { cancel, enqueue, flush } = batch;
+  const { ingestDeltas, setProgress, setConnectionWaiting, settled, workbenchSlot } = input;
   // A re-pair without a page load reopens the channel (F65).
   const redemptions = useCodingAppSessionRedemptions();
   const settleRef = useSettleSignal(runId, settled);
@@ -294,7 +315,7 @@ function useActivityConnection(input: ActivityConnectionInput): void {
     settleConnection(
       connectActivity(
         controller,
-        snapshotPublisher(controller, ingestDeltas, enqueue),
+        snapshotPublisher(controller, runId, setProgress, ingestDeltas, enqueue),
         runStateRef,
         guardedWaiting(controller, setConnectionWaiting),
         settle.signal,
@@ -319,6 +340,7 @@ function useActivityConnection(input: ActivityConnectionInput): void {
     runId,
     runStateRef,
     setConnectionWaiting,
+    setProgress,
     setState,
     settleRef,
     workbenchSlot,

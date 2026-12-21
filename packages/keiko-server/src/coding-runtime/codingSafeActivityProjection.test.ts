@@ -109,6 +109,26 @@ describe("coding safe-activity projection: the origin of a user message", () => 
     return projection;
   }
 
+  it("routes live counts only to the current step and never stores them in history", () => {
+    const projection = openProjection();
+    const activity = vi.fn();
+    const counts = vi.fn();
+    projection.subscribeContent(activity, counts);
+    expect(projection.beginModelStep?.("foreign")).toBeUndefined();
+    const first = projection.beginModelStep?.(RUN_ID);
+    const second = projection.beginModelStep?.(RUN_ID);
+    first?.write({ step: 1, chars: 12 });
+    second?.write({ step: 2, chars: 24 });
+    expect(activity).not.toHaveBeenCalled();
+    expect(counts.mock.calls).toEqual([
+      [{ kind: "model-progress", runId: RUN_ID, step: 2, chars: 24 }],
+    ]);
+    expect(projection.currentContent()?.feed).not.toHaveProperty("chars");
+    projection.interrupt(RUN_ID, "run-ended");
+    second?.write({ step: 2, chars: 36 });
+    expect(counts).toHaveBeenCalledTimes(1);
+  });
+
   it("projects a Keiko turn with its origin, the person's without one, and validates the feed", () => {
     const projection = openProjection();
     projection.ingest(RUN_ID, message("msg_person", "user"));

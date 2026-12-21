@@ -602,6 +602,31 @@ describe("coding-sidecar gateway", () => {
     vi.unstubAllEnvs();
   });
 
+  it("publishes provider counts for the authenticated run even when tool text is held", async () => {
+    const write = vi.fn();
+    const beginCodingModelStep = vi.fn(() => ({ step: 3, write }));
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({
+        model: "azure-coding-model",
+        stream: true,
+        messages: [{ role: "user", content: "continue" }],
+        tools: [],
+      }),
+      {
+        ...depsValue(configValue(provider(), capability())),
+        beginCodingModelStep,
+        codingSidecarGatewayChatStreamFactory: () =>
+          async function* (request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+            request.generationObserver?.(384);
+            yield* streamedResponse(assistantResponse("azure-coding-model"));
+          },
+      },
+    );
+    expect(result).toBe(STREAMING);
+    expect(beginCodingModelStep).toHaveBeenCalledWith("run-gateway-test");
+    expect(write.mock.calls).toEqual([[{ step: 3, chars: 0 }], [{ step: 3, chars: 384 }]]);
+  });
+
   // #3873 review: the outage window is an explicit request signal that only this route sets, on its
   // buffered AND its streamed model calls; the commit draft borrows the latency profile alone. The
   // coding profile streams upstream wherever the capability streams and `codingStreaming` is not

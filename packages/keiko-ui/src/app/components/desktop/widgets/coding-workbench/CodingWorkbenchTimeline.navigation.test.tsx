@@ -83,12 +83,14 @@ function speedLevel(): string | null {
 
 function TimelineOf({
   feed,
+  modelProgress,
   active = false,
   reasoning,
   events = [],
   modelHeld = false,
 }: {
   readonly feed: AvailableCodingSafeActivityFeed;
+  readonly modelProgress?: TimelineProps["activity"]["modelProgress"];
   readonly active?: boolean;
   readonly reasoning?: CodingWorkbenchAnswers;
   readonly events?: TimelineProps["events"];
@@ -103,6 +105,7 @@ function TimelineOf({
           events={events}
           activity={{
             status: "live",
+            modelProgress,
             feed,
             errorCode: null,
             retry: vi.fn(),
@@ -355,6 +358,42 @@ describe("the model's speed in a run", () => {
       vi.advanceTimersByTime(42_000);
     });
     expect(screen.getByRole("status")).toHaveTextContent("slow to answer.42 s");
+  });
+
+  it("measures tool-only output and sparse history without counting a later text batch twice", () => {
+    vi.useFakeTimers();
+    const frame = (chars: number, step = 1): ReactNode => (
+      <TimelineOf
+        active
+        feed={feedOf([], [userMessage("msg-1"), answer(chars >= 360 ? "x".repeat(4_000) : "")])}
+        modelProgress={{ kind: "model-progress", runId: "run-1", step, chars }}
+      />
+    );
+    const view = render(frame(0));
+    for (let index = 1; index <= 10; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender(frame(60 * index));
+    }
+    expect(speedButton()).toHaveAccessibleName(/about 30 tokens per second/u);
+    view.rerender(frame(0, 2));
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    view.rerender(frame(48, 2));
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    // Between steps the gauge retains the last measurement until a new one is ready.
+    expect(speedButton()).toHaveAccessibleName(/about 30 tokens per second/u);
+    for (let index = 2; index <= 6; index += 1) {
+      view.rerender(frame(48 * index, 2));
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    expect(speedButton()).toHaveAccessibleName(/about 12 tokens per second/u);
   });
 
   it("shows the speed while the answer streams, holds it through a pause and rests after the run", () => {

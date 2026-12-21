@@ -14,6 +14,7 @@ import {
   isRecord,
   result,
   validateUntrustedDisplayText,
+  validateSafeId,
 } from "./coding-workbench-runtime-api-validation.js";
 import {
   validateCodingSafeActivityAnswerPage,
@@ -222,8 +223,16 @@ export interface CodingAppSessionSafeActivityContent {
   readonly textDeltas?: readonly CodingSafeActivityTextDelta[];
 }
 
+/** Live only. Never copy a model response or an activity snapshot for a gauge reading. */
+export interface CodingAppSessionModelProgress {
+  readonly kind: "model-progress";
+  readonly runId: string;
+  readonly step: number;
+  readonly chars: number;
+}
+
 export type CodingAppSessionChannelContent =
-  CodingAppSessionTextContent | CodingAppSessionSafeActivityContent;
+  CodingAppSessionModelProgress | CodingAppSessionTextContent | CodingAppSessionSafeActivityContent;
 
 /**
  * The authenticated channel snapshot. Fail-closed (ADR-0141 D6): an unpaired caller receives the
@@ -329,9 +338,32 @@ function serializedUtf8Bytes(value: object): number {
   }
 }
 
+function checkModelProgress(value: Record<string, unknown>, path: string, errors: string[]): void {
+  errors.push(...exactKeys(value, ["kind", "runId", "step", "chars"], path));
+  validateSafeId(value.runId, path + ".runId", errors, 128);
+  for (const [field, minimum] of [
+    ["step", 1],
+    ["chars", 0],
+  ] as const) {
+    const count = value[field];
+    if (
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < minimum ||
+      count > 1_000_000_000
+    ) {
+      errors.push(path + "." + field + " must be a bounded count");
+    }
+  }
+}
+
 function checkChannelContent(value: unknown, path: string, errors: string[]): void {
   if (!isRecord(value)) {
     errors.push(`${path} must be an object or null`);
+    return;
+  }
+  if (value.kind === "model-progress") {
+    checkModelProgress(value, path, errors);
     return;
   }
   if (value.kind === "safe-activity") {

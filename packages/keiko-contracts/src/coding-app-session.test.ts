@@ -344,3 +344,22 @@ describe("coding app-session pairing attestation", () => {
     expect(decodeCodingAppSessionPairingFragment(fragment.slice(0, -4))).toBeUndefined();
   });
 });
+
+describe("Workbench model progress", () => {
+  const valid = { kind: "model-progress", runId: "run-1", step: 1, chars: 0 };
+  it("allows only counts from one identified model step", () => {
+    expect(validateCodingAppSessionChannelContent(valid).ok).toBe(true);
+    for (const change of [
+      { step: 0 },
+      { chars: -1 },
+      { chars: 1.5 },
+      { chars: 1_000_000_001 },
+      { runId: "" },
+      { runId: "a/b" },
+      { body: "text" },
+      { step: Number.NaN },
+    ]) {
+      expect(validateCodingAppSessionChannelContent({ ...valid, ...change }).ok).toBe(false);
+    }
+  });
+});

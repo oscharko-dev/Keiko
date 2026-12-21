@@ -633,17 +633,21 @@ function modelStepKey(
 // While the first prompt waits for its MCP servers to start, the model has not been asked yet, so
 // its measurement (the slow notice's clock and the first-token time) starts only once they started.
 function useRunModelSpeed(
-  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  activity: UseCodingWorkbenchSafeActivityResult,
   texts: ModelTextsView,
   generating: boolean,
   mcpStarting: boolean,
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
+  const { feed, modelProgress } = activity;
   const waitKey = awaitedFirstStep(feed, generating);
-  const stepKey = modelStepKey(feed, generating);
+  const stepKey =
+    generating && modelProgress !== undefined
+      ? modelProgress.runId + ":provider:" + String(modelProgress.step)
+      : modelStepKey(feed, generating);
   const modelSpeed = useModelSpeed({
     active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
     answerKey: stepKey,
-    chars: openMessageChars(feed, openMessageId(feed, generating), texts),
+    chars: modelProgress?.chars ?? openMessageChars(feed, openMessageId(feed, generating), texts),
   });
   // The run's speed shows on the composer's gauge (owner decision 2026-12-18).
   useReportModelSpeed(generating ? (feed?.runId ?? "run") : undefined, modelSpeed);
@@ -665,12 +669,7 @@ function RunModelProgress({
   const texts = useContext(ModelTextsContext);
   // Selected MCP servers still starting: the first prompt waits for them, not for the model.
   const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
-  const { waitKey, modelSpeed } = useRunModelSpeed(
-    activity.feed,
-    texts,
-    generating,
-    startingMcp > 0,
-  );
+  const { waitKey, modelSpeed } = useRunModelSpeed(activity, texts, generating, startingMcp > 0);
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
   return <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />;

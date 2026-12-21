@@ -1016,6 +1016,7 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRuntimeEventHub?: CodingRuntimeEventHub | undefined;
   /** The in-memory activity feed is confined to the paired Workbench channel. */
   readonly codingSafeActivityProjection?: CodingSafeActivityProjection | undefined;
+  readonly beginCodingModelStep?: CodingSafeActivityProjection["beginModelStep"];
   readonly codingRuntimeEvidenceAggregator?: CodingRuntimeEvidenceAggregator | undefined;
   /** Dedicated store for coding records; absent routes use diagnostics evidence. */
   readonly codingWorkbenchEvidenceStore?: EvidenceStore | undefined;
@@ -5511,6 +5512,7 @@ function gatewayOutcomeFailureCode(
 }
 
 interface UiHandlerRuntimeServices {
+  readonly beginCodingModelStep: CodingSafeActivityProjection["beginModelStep"];
   readonly gitChangeSnapshotService: GitChangeSnapshotService;
   readonly dapRuntime: DapRuntimeReference;
   readonly codingRuntimeEvidenceAggregator: ReturnType<
@@ -6222,6 +6224,8 @@ function assembleUiHandlerRuntimeServices(
     dapProduction,
     codingRuntimeCeiling,
     runtimeComposition,
+    // Gateway requests are authenticated by run, independently of the visible window.
+    beginCodingModelStep: (runId) => runtimeHost?.safeActivityProjection?.beginModelStep?.(runId),
     ...codingRunWindowFields(args, shared, runtimeHost?.safeActivityProjection),
   };
 }
@@ -7255,6 +7259,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     | "codingRuntimeDeploymentCeiling"
     | "memoryDeploymentCeiling"
     | "memoryDeploymentCeilingConfigured"
+    | "beginCodingModelStep"
     | "codingSidecarGatewayEvidenceAggregator"
   >;
 
@@ -7288,6 +7293,7 @@ function buildRuntimeUiHandlerDeps(
     ...memoryDeploymentCeilingFields(resolveConfiguredDeploymentCeiling(args.options)),
     ...buildRuntimeMutationLeaseDependency(args.options, services.runtimeComposition),
     ...codingRuntimeControlPlaneDeps,
+    beginCodingModelStep: services.beginCodingModelStep,
     codingSidecarGatewayEvidenceAggregator: codingSidecarGatewayEvidenceRecorder(
       services.codingRuntimeEvidenceAggregator,
       services.codingRuntimeControlPlane?.eventHub,

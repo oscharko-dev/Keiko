@@ -160,6 +160,34 @@ describe("useCodingWorkbenchSafeActivity", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("keeps live model counts separate from feed snapshots and ignores foreign counts", async () => {
+    let publish: CodingAppSessionStreamInput["onSnapshot"] | undefined;
+    streamSnapshotsMock.mockImplementation(
+      ({ signal, onSnapshot }: CodingAppSessionStreamInput): Promise<void> => {
+        publish = onSnapshot;
+        return new Promise((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    );
+    const view = renderHook(() =>
+      useCodingWorkbenchSafeActivity({
+        runId: "run-1",
+        runState: "running",
+        runtimeEventSignal: 0,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.status).toBe("live"));
+    const progress = { kind: "model-progress", runId: "run-1", step: 3, chars: 120 } as const;
+    act(() => {
+      publish?.({ schemaVersion: "1", content: progress });
+      publish?.(snapshot(1));
+      publish?.({ schemaVersion: "1", content: { ...progress, runId: "run-2", chars: 32 } });
+    });
+    await waitFor(() => expect(view.result.current.feed?.droppedEventCount).toBe(1));
+    expect(view.result.current.modelProgress).toEqual(progress);
+  });
+
   it("loads the authenticated projection and labels paused content as a confirmed snapshot", async () => {
     const view = renderHook(
       ({ runState }: { readonly runState: "running" | "paused" }) =>

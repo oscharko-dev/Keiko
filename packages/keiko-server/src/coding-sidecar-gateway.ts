@@ -41,6 +41,7 @@ import {
   TimeoutError,
   TransportError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
+import { countModelStream } from "./chat-model-progress.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   findConfiguredCapability,
@@ -1474,7 +1475,7 @@ export type CodingSidecarGatewayChatFactory = (
 export type CodingSidecarGatewayChatStreamFactory = (
   config: GatewayConfig,
   modelId: string,
-) => (request: GatewayRequest) => AsyncIterable<GatewayStreamChunk>;
+) => (request: GatewayCallRequest) => AsyncIterable<GatewayStreamChunk>;
 
 /** Local until UiHandlerDeps owns this port (Issue #2256). */
 export interface CodingSidecarGatewayCancellationRegistry {
@@ -4635,18 +4636,32 @@ function deliverBufferedGatewayAnswer(
   return STREAMING;
 }
 
+function openGatewayStream(
+  dispatch: GatewayChatDispatchContext,
+  request: GatewayRequest,
+): AsyncIterator<GatewayStreamChunk> {
+  const { deps, binding, modelAlias, runId } = dispatch;
+  const call = chatStreamFactoryFor(deps, binding.gateway)(binding.config, modelAlias);
+  const progress = deps.beginCodingModelStep?.(runId);
+  const stream =
+    progress === undefined
+      ? call(request)
+      : countModelStream(
+          (generationObserver) => call({ ...request, generationObserver }),
+          progress,
+        );
+  return stream[Symbol.asyncIterator]();
+}
+
 // Closed stream state machine keeps iterator, cancellation, and SSE backpressure transitions together.
 async function streamGatewayChat(
   ctx: RouteContext,
   dispatch: GatewayChatDispatchContext,
 ): Promise<RouteResult | typeof STREAMING> {
-  const { deps, binding, modelAlias, request, runId, promptTokenReservation } = dispatch;
+  const { deps, request, runId, promptTokenReservation } = dispatch;
   let iterator: AsyncIterator<GatewayStreamChunk>;
   try {
-    iterator = chatStreamFactoryFor(deps, binding.gateway)(
-      binding.config,
-      modelAlias,
-    )(request)[Symbol.asyncIterator]();
+    iterator = openGatewayStream(dispatch, request);
   } catch (error) {
     recordGatewayOutcome(
       ctx,
@@ -4820,15 +4835,11 @@ interface StreamTextualRecovery {
 }
 
 function createStreamTextualRecovery(dispatch: GatewayChatDispatchContext): StreamTextualRecovery {
-  const { deps, binding, modelAlias, textualRecovery } = dispatch;
+  const { textualRecovery } = dispatch;
   return {
     state: textualRecovery,
     hold: new LiveTextHold(textualRecovery.tools.size > 0, textualRecovery.tools),
-    restart: (request) =>
-      chatStreamFactoryFor(deps, binding.gateway)(
-        binding.config,
-        modelAlias,
-      )(request)[Symbol.asyncIterator](),
+    restart: (request) => openGatewayStream(dispatch, request),
     proseForwarded: false,
     visibleSamplePrefix: undefined,
     continuationText: "",
