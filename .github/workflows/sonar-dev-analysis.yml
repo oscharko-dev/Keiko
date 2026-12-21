@@ -71,7 +71,15 @@ jobs:
   analyze:
     name: Whole-project SonarCloud analysis of dev
     needs: coverage
-    if: ${{ needs.coverage.outputs.present == 'true' }}
+    # The same-repository `dev` guard is repeated here, not only inherited through `needs`: this job
+    # holds the Sonar token and executes the checked-out tree.
+    if: >-
+      needs.coverage.outputs.present == 'true'
+      && github.event.workflow_run.conclusion == 'success'
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.head_branch == 'dev'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
     # A full hosted scan measured 18 to 37 minutes (2026-11-30 to 2026-12-18). Each attempt is bounded
     # at 45 minutes; ADR-0139 D6 permits three attempts with 30/60-second backoff, so 150 minutes

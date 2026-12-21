@@ -540,15 +540,20 @@ describe("dev quality workflows", () => {
     // docs/qa/hotfix-lane.md: the dev push of a hotfix merge measured no coverage; the analysis
     // waits for the next dev push instead of failing on a missing artifact.
     expect(job.needs).toBe("coverage");
-    expect(job.if).toBe("${{ needs.coverage.outputs.present == 'true' }}");
     expect(gate.permissions).toEqual({ actions: "read" });
     expect(gate.steps[0].run).toContain('.conclusion == "skipped"');
-    expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual([
+    const devGuard = [
       "github.event.workflow_run.conclusion == 'success'",
       "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
       "github.event.workflow_run.head_branch == 'dev'",
       "github.event.workflow_run.head_repository.full_name == github.repository",
       "github.event.workflow_run.head_sha == github.sha",
+    ];
+    expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual(devGuard);
+    // The job holding the Sonar token repeats the guard itself, never only through `needs`.
+    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
+      "needs.coverage.outputs.present == 'true'",
+      ...devGuard,
     ]);
     expect(job.permissions).toEqual({ actions: "read", contents: "read" });
     // A skipped pull-request completion, or an older dev completion that the job condition would
