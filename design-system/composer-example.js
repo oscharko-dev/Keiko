@@ -20,14 +20,16 @@
     const future = [];
     let sampled = false;
     let typingEnd = -1;
-    function remember() {
-      past.push(snapshot());
+    /** @type {ReturnType<typeof snapshot> | undefined} */
+    let composition;
+    function remember(before = snapshot()) {
+      past.push(before);
       future.length = 0;
       typingEnd = -1;
     }
     /** @param {Event} event @param {boolean} redo */
     function replay(event, redo) {
-      if (!sampled || draft.readOnly || !event.cancelable) return;
+      if (!sampled || composition || draft.readOnly || !event.cancelable) return;
       event.preventDefault();
       const step = (redo ? future : past).pop();
       if (!step) return;
@@ -43,8 +45,18 @@
       if (key === "z") replay(event, event.shiftKey);
       if (key === "y" && event.ctrlKey) replay(event, true);
     });
-    draft.addEventListener("beforeinput", (event) => {
+    draft.addEventListener("compositionstart", () => {
       if (sampleFirst && !sampled) return;
+      composition = snapshot();
+      typingEnd = -1;
+    });
+    draft.addEventListener("compositionend", () => {
+      const before = composition;
+      composition = undefined;
+      if (before && before.value !== draft.value) remember(before);
+    });
+    draft.addEventListener("beforeinput", (event) => {
+      if (composition || (sampleFirst && !sampled)) return;
       if (event.inputType === "historyUndo") return replay(event, false);
       if (sampled && event.inputType === "historyRedo") return replay(event, true);
       const typing =
@@ -72,6 +84,7 @@
     }
     function clear() {
       sampled = false;
+      composition = undefined;
       past.length = 0;
       future.length = 0;
       typingEnd = -1;

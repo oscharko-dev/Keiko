@@ -354,6 +354,50 @@ test("Dictate preserves earlier editing steps and drops abandoned changes", asyn
   }
 });
 
+test("Dictate keeps each IME composition in one Undo step", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const session = await page.context().newCDPSession(page);
+  await page.goto(new globalThis.URL("memory.html", import.meta.url).href);
+  for (const form of await page.locator("[data-memory-composer] form").all()) {
+    const draft = form.locator("textarea");
+    await form.getByRole("button", { name: "Dictate" }).click();
+    const sample = await draft.inputValue();
+    assert.equal(sample, "Explain the latest change.");
+    for (const [first, second, final] of [
+      ["に", "にほ", "日本"],
+      ["ご", "ごく", "語"],
+    ]) {
+      for (const text of [first, second]) {
+        await session.send("Input.imeSetComposition", {
+          text,
+          selectionStart: text.length,
+          selectionEnd: text.length,
+        });
+      }
+      await session.send("Input.insertText", { text: final });
+    }
+    assert.equal(await draft.inputValue(), sample + "日本語");
+    await session.send("Input.imeSetComposition", {
+      text: "か",
+      selectionStart: 1,
+      selectionEnd: 1,
+    });
+    await session.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    assert.equal(await draft.inputValue(), sample + "日本語");
+    await draft.press("ControlOrMeta+z");
+    assert.equal(await draft.inputValue(), sample + "日本");
+    await draft.press("ControlOrMeta+z");
+    assert.equal(await draft.inputValue(), sample);
+    await draft.press("ControlOrMeta+Shift+z");
+    assert.equal(await draft.inputValue(), sample + "日本");
+    await draft.press("ControlOrMeta+Shift+z");
+    assert.equal(await draft.inputValue(), sample + "日本語");
+  }
+});
+
 test("WebKit keeps both edited drafts and privacy choices during the dictation example", async (t) => {
   const browser = await webkit.launch();
   t.after(() => browser.close());
