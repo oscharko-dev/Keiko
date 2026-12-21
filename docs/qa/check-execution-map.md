@@ -94,6 +94,8 @@ waiting for that job. GitHub queue time and npm processing stay in the elapsed r
 | `npm publish` acknowledged               | Phase timestamp from the publish log           |
 | npm serves exact version and `latest`    | Registry observation timestamp and release URL |
 
+Hosted customer-shape evidence covers the LiteLLM twin and macOS standard accounts. A managed Windows estate with AppLocker or Ivanti, the corporate proxy, and the 16 GB profile remains a separate qualification.
+
 A dry run records the package and publish rehearsal timestamps. An owner-authorized live publish
 provides the registry acknowledgement and public visibility measurements.
 

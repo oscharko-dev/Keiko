@@ -146,6 +146,25 @@ jobs:
       - name: Run customer-shape qualification
         timeout-minutes: 25
         run: npm run qualify:coding-workbench:customer-shape
+      - name: Record the qualified PR candidate
+        id: candidate-tree
+        if: github.event_name == 'pull_request'
+        env:
+          CANDIDATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/qualification-tree.txt"
+          echo "artifact=coding-workbench-customer-shape-candidate-${tree}-base-${CANDIDATE_BASE}" >> "$GITHUB_OUTPUT"
+      - name: Retain the qualification proof's tree
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate-tree.outputs.artifact }}
+          path: ${{ runner.temp }}/qualification-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
   repository-relay:
     # #4530: a Coding run on macOS builds and tests a Maven and an npm project whose dependencies
     # only a password-protected internal repository serves, in all three modes, through the real

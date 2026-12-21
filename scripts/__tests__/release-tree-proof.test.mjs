@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   TREE_PROVEN_RELEASE_JOBS,
   runReleaseTreeProof,
+  secureReadTargetsForTag,
   treeProvenReleaseJobs,
 } from "../lib/release-tree-proof.mjs";
 
@@ -13,6 +14,7 @@ const REPO = "oscharko-dev/Keiko";
 const SHA = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const TREE = "c".repeat(40);
+const BASE = "b0".repeat(20);
 const [CUSTOMER, BOUNDARY] = TREE_PROVEN_RELEASE_JOBS;
 
 function ok(value) {
@@ -59,10 +61,19 @@ function run(entry, index, overrides = {}) {
 
 function fakeGithub({ checks, routes = {} } = {}) {
   const defaults = {
-    [`repos/${REPO}/commits/${SHA}`]: ok({ commit: { tree: { sha: TREE } } }),
+    [`repos/${REPO}/commits/${SHA}`]: ok({
+      commit: { tree: { sha: TREE } },
+      parents: [{ sha: BASE }],
+    }),
     [`repos/${REPO}/commits/${HEAD}`]: ok({ commit: { tree: { sha: TREE } } }),
     [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([
-      { head: { sha: HEAD }, merged_at: "2026-12-21T13:03:56Z", merge_commit_sha: SHA },
+      {
+        number: 31,
+        head: { sha: HEAD },
+        base: { ref: "dev", sha: BASE, repo: { full_name: REPO } },
+        merged_at: "2026-12-21T13:03:56Z",
+        merge_commit_sha: SHA,
+      },
     ]),
     [`repos/${REPO}/commits/${HEAD}/check-runs?filter=latest&per_page=100&page=1`]: ok({
       check_runs: checks ?? TREE_PROVEN_RELEASE_JOBS.map((entry, index) => check(entry, index)),
@@ -71,6 +82,13 @@ function fakeGithub({ checks, routes = {} } = {}) {
   TREE_PROVEN_RELEASE_JOBS.forEach((entry, index) => {
     defaults[`repos/${REPO}/actions/jobs/${String(800 + index)}`] = ok(job(index));
     defaults[`repos/${REPO}/actions/runs/${String(900 + index)}`] = ok(run(entry, index));
+    const artifactName = `${entry.workflowPath.split("/").at(-1).slice(0, -4)}-candidate-${TREE}-base-${BASE}`;
+    defaults[
+      `repos/${REPO}/actions/runs/${String(900 + index)}/artifacts?name=${artifactName}&per_page=100`
+    ] = ok({
+      total_count: 1,
+      artifacts: [{ name: artifactName, expired: false, workflow_run: { id: 900 + index } }],
+    });
   });
   const all = { ...defaults, ...routes };
   return (args) => {
@@ -122,6 +140,45 @@ describe("release qualifications proven by the pull request on the same tree", (
   ])("refuses %s", (_label, overrides) => {
     const routes = { [`repos/${REPO}/actions/jobs/800`]: ok(job(0, overrides)) };
     expect(proven(fakeGithub({ routes }))).toStrictEqual([BOUNDARY.releaseJob]);
+  });
+
+  it("requires the candidate receipt, even with a green check on the identical PR head", () => {
+    const receipt = `repos/${REPO}/actions/runs/900/artifacts?name=coding-workbench-customer-shape-candidate-${TREE}-base-${BASE}&per_page=100`;
+    expect(
+      proven(fakeGithub({ routes: { [receipt]: ok({ total_count: 0, artifacts: [] }) } })),
+    ).toStrictEqual([BOUNDARY.releaseJob]);
+  });
+
+  it("keeps unproved platforms in the tag matrix and reuses a complete native source proof", () => {
+    const ciRun = 902;
+    const proof = {
+      ...check({ pullRequestCheck: "Cross-platform smoke (windows-latest)" }, 2, {
+        id: 21,
+        app: { id: 15368 },
+        completed_at: "2026-12-21T13:02:00Z",
+      }),
+      details_url: `https://github.com/${REPO}/actions/runs/${ciRun}/job/802`,
+    };
+    const ciName = `ci-candidate-tree-${TREE}-base-${BASE}`;
+    const protocolName = `secure-read-protocol-windows-x64-${TREE}`;
+    const artifact = (name) =>
+      ok({ total_count: 1, artifacts: [{ name, expired: false, workflow_run: { id: ciRun } }] });
+    const routes = {
+      [`repos/${REPO}/actions/runs/${ciRun}`]: ok(
+        run({ workflowPath: ".github/workflows/ci.yml" }, 2),
+      ),
+      [`repos/${REPO}/actions/runs/${ciRun}/artifacts?name=${ciName}&per_page=100`]:
+        artifact(ciName),
+      [`repos/${REPO}/actions/runs/${ciRun}/artifacts?name=${protocolName}&per_page=100`]:
+        artifact(protocolName),
+    };
+    const runGh = fakeGithub({ checks: [proof], routes });
+    const read = (path) => JSON.parse(runGh(["api", path]).stdout);
+    expect(
+      secureReadTargetsForTag({ repository: REPO, sha: SHA, read }).map(
+        ({ platform_target }) => platform_target,
+      ),
+    ).toEqual(["macos-arm64", "macos-x64"]);
   });
 
   it("proves nothing when the tree differs or any read fails", () => {

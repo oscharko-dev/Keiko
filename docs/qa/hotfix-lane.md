@@ -1,12 +1,13 @@
 # Hotfix lane
 
 A hotfix repairs one urgent defect and ships at once ([release policy › Hotfix path](../release/release-policy.md#hotfix-path)).
-It must not take as long as a weekly train. The hotfix lane is the CI path that proves such a
-change with the checks its size needs, and never measures the merged tree a second time.
+The hotfix lane checks that the PR contains the fix and its release cut. A source change runs the
+complete PR matrix. The trusted documentation-only classifier can activate the reduced lane for a
+prose-only candidate. Both paths reuse their proof after the merge.
 
 ## Who gets it
 
-A pull request gets the lane when all of these hold:
+A pull request enters hotfix admission when all of these hold:
 
 - its head branch starts with `hotfix/` and lives in this repository (never a fork);
 - it targets `dev`;
@@ -33,7 +34,11 @@ read), and any manifest change beyond versions (a dependency, a script, a field)
 refused hotfix never falls back to a silently lean run. Move the extra change to an ordinary pull
 request, which runs the full matrix.
 
-## What runs
+## Documentation-only fast lane
+
+The reduced job list below applies when the trusted base classifier confirms a documentation-only
+diff. Source changes and release cuts that modify runtime inputs keep the full coverage, browser, and
+platform matrices. The stable artifact still gets its macOS and Windows install qualifications.
 
 | Check                                                                                                                                                          | Hotfix lane                       | Why                                                          |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------ |
@@ -53,9 +58,8 @@ through their built `dist/`, so it selects the changed package's own tests and t
 reach the change, not the tests of dependent packages. `keiko-ui` files run under the UI suite's
 own configuration.
 
-The skipped lanes run on the next ordinary pull request: its candidate merge tree contains the
-hotfix. The `ci` aggregate accepts an admitted hotfix only when the Hotfix lane job and every gate
-above succeeded and exactly the skipped jobs skipped.
+The `ci` aggregate accepts the reduced plan only with the trusted documentation scope and a
+green Hotfix lane verdict.
 
 ## After the merge
 

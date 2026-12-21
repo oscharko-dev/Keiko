@@ -269,8 +269,9 @@ export async function candidateProvedEveryReusedJob(
   const missing = REUSED_JOB_NAMES.filter(
     (name) => !omittedJobs.includes(name) && !succeeded.has(name),
   );
-  const everyPrefixedJobPassed = REUSED_JOB_PREFIXES.every((prefix) =>
-    [...succeeded].some((name) => name.startsWith(prefix)),
+  const everyPrefixedJobPassed = REUSED_JOB_PREFIXES.every(
+    (prefix) =>
+      omittedJobs.includes(prefix) || [...succeeded].some((name) => name.startsWith(prefix)),
   );
   if (!everyPrefixedJobPassed) return false;
   if (missing.length === 0) return true;
@@ -436,7 +437,7 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
   if (scope !== "full" && !/^[a-f0-9]{64}$/u.test(scope)) {
     return { verified: false, reason: "test plan is unavailable" };
   }
-  const omittedJobs =
+  const scopedJobs =
     scope === "full"
       ? []
       : REUSED_JOB_NAMES.filter(
@@ -444,6 +445,18 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
             name.startsWith("Coverage shard (scripts ") ||
             (process.env.KEIKO_TEST_UI === "false" && name === "Coverage suite (keiko-ui)"),
         );
+  const docsOnly = process.env.KEIKO_TEST_DOCUMENTATION_ONLY === "true";
+  const hotfix = docsOnly && process.env.KEIKO_TEST_HOTFIX === "true";
+  const omittedJobs = [
+    ...scopedJobs,
+    ...(docsOnly
+      ? [
+          ...REUSED_JOB_PREFIXES,
+          ...REUSED_JOB_NAMES.filter((name) => name.startsWith("Portable secure-read smoke")),
+        ]
+      : []),
+    ...(hotfix ? HOTFIX_SKIPPED_JOB_NAMES : []),
+  ];
   const green = await resolveGreenPullRequestRun(
     repo,
     edit.headSha,
@@ -451,7 +464,8 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
     token,
     async (runId) =>
       (await runRecordedCandidateTree(repo, runId, candidate, token)) &&
-      (await runRecordedArtifact(repo, runId, `ci-test-plan-${scope}`, token)),
+      (await runRecordedArtifact(repo, runId, `ci-test-plan-${scope}`, token)) &&
+      (!hotfix || (await runProvedHotfixLane(repo, runId, token))),
     omittedJobs,
   );
   if (green === null) {

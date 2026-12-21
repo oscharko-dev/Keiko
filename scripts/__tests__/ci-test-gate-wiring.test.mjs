@@ -591,7 +591,7 @@ describe("CI test/gate wiring guard", () => {
     );
     const scope = parse(ci).jobs["change-scope"].outputs["cross-platform-exclude"];
     const [, hotfixExclude, fullExclude] =
-      /^\$\{\{ steps\.hotfix\.outputs\.hotfix-lane == 'true' && '(.+)' \|\| '(.+)' \}\}$/u.exec(
+      /^\$\{\{ steps\.hotfix\.outputs\.hotfix-lane == 'true' && steps\.classify\.outputs\.documentation-only == 'true' && '(.+)' \|\| '(.+)' \}\}$/u.exec(
         scope,
       ) ?? [];
     const legsOf = (exclude, os) =>

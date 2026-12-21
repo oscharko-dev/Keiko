@@ -8,8 +8,13 @@
 // cannot be bound exactly. The release workflow decides with this module and the publisher decides
 // again with a fresh read of the same facts, so neither trusts the other's output.
 
-import { readGithub } from "./github-api.mjs";
-import { readTreeIdenticalCheckRuns } from "./release-automation.mjs";
+import { readFound, readGithub } from "./github-api.mjs";
+import {
+  DEV_CHECKS,
+  proofForCheck,
+  readDevTreeContext,
+  recordedTree,
+} from "./verified-dev-tree.mjs";
 
 export const TREE_PROVEN_RELEASE_JOBS = Object.freeze([
   Object.freeze({
@@ -25,6 +30,45 @@ export const TREE_PROVEN_RELEASE_JOBS = Object.freeze([
     workflowPath: ".github/workflows/macos-native-boundary.yml",
   }),
 ]);
+
+const SECURE_READ_TARGETS = [
+  {
+    platform_target: "windows-x64",
+    runner: "windows-2025",
+    check: "Cross-platform smoke (windows-latest)",
+  },
+  {
+    platform_target: "macos-arm64",
+    runner: "macos-15",
+    check: "Cross-platform smoke (macos-latest)",
+  },
+  { platform_target: "macos-x64", runner: "macos-15-intel" },
+];
+
+export function secureReadTargetsForTag({ repository, sha, read }) {
+  const context = readDevTreeContext({ repository, sha, read });
+  return SECURE_READ_TARGETS.filter(
+    ({ platform_target, check }) =>
+      check === undefined ||
+      !proofForCheck(
+        check,
+        DEV_CHECKS.ci,
+        context,
+        `secure-read-protocol-${platform_target}-${context.treeSha}`,
+      ),
+  ).map(({ platform_target, runner }) => ({ platform_target, runner }));
+}
+
+export function previewSecureReadMatrix() {
+  const targets = SECURE_READ_TARGETS.map(({ platform_target, runner }) => ({
+    platform_target,
+    runner,
+  }));
+  return {
+    line: "Release preview exercises the secure-read protocol on every native target.",
+    outputs: `secure-read-matrix=${JSON.stringify(targets)}\n`,
+  };
+}
 
 const JOB_URL = /\/actions\/runs\/(\d+)\/job\/(\d+)$/u;
 
@@ -68,13 +112,16 @@ function pullRequestRunOf(run, job, check, workflowPath, repository) {
 }
 
 /** The check run's job and workflow run, bound to the committed pull-request workflow. */
-function boundToWorkflow(runGh, repository, check, workflowPath) {
+function boundToWorkflow(runGh, repository, check, workflowPath, context) {
   const [, runId, jobId] = JOB_URL.exec(String(check.details_url ?? "")) ?? [];
   if (runId === undefined) return false;
   const job = found(runGh, `repos/${repository}/actions/jobs/${jobId}`);
   if (!successfulJobOf(job, runId, check)) return false;
   const run = found(runGh, `repos/${repository}/actions/runs/${runId}`);
-  return pullRequestRunOf(run, job, check, workflowPath, repository);
+  if (!pullRequestRunOf(run, job, check, workflowPath, repository)) return false;
+  const workflow = workflowPath.slice(".github/workflows/".length, -".yml".length);
+  const { treeSha, pull } = context;
+  return recordedTree(context, runId, `${workflow}-candidate-${treeSha}-base-${pull.base.sha}`);
 }
 
 /**
@@ -85,12 +132,24 @@ function boundToWorkflow(runGh, repository, check, workflowPath) {
  * @returns {Set<string>} release job names
  */
 export function treeProvenReleaseJobs({ runGh, repository, sha }) {
-  const checkRuns = readTreeIdenticalCheckRuns(runGh, repository, sha);
   const proven = new Set();
+  let context;
+  try {
+    context = readDevTreeContext({ repository, sha, read: (path) => readFound(runGh, path, path) });
+  } catch {
+    return proven;
+  }
   for (const entry of TREE_PROVEN_RELEASE_JOBS) {
-    const check = uniqueSuccessfulCheck(checkRuns, entry.pullRequestCheck);
-    if (check !== undefined && boundToWorkflow(runGh, repository, check, entry.workflowPath)) {
-      proven.add(entry.releaseJob);
+    const check = uniqueSuccessfulCheck(context.checks, entry.pullRequestCheck);
+    if (check?.head_sha === context.pull.head.sha) {
+      try {
+        if (boundToWorkflow(runGh, repository, check, entry.workflowPath, context)) {
+          proven.add(entry.releaseJob);
+        }
+      } catch {
+        // An unreadable receipt leaves this qualification to the stable tag build.
+        continue;
+      }
     }
   }
   return proven;
@@ -116,11 +175,21 @@ export function runReleaseTreeProof({ env, runGh }) {
   }
   const proven = treeProvenReleaseJobs({ runGh, repository, sha });
   const names = [...proven];
+  const matrix =
+    env.KEIKO_SECURE_READ_TAG_PLAN === "true"
+      ? `secure-read-matrix=${JSON.stringify(
+          secureReadTargetsForTag({
+            repository,
+            sha,
+            read: (path) => readFound(runGh, path, path),
+          }),
+        )}\n`
+      : "";
   return {
     line:
       names.length === 0
         ? `Release tree proof: no pull-request proof binds to ${sha}; every qualification runs.`
         : `Release tree proof: reusing the pull-request proof of ${names.join(", ")} for ${sha}.`,
-    outputs: treeProofOutputs(proven),
+    outputs: treeProofOutputs(proven) + matrix,
   };
 }

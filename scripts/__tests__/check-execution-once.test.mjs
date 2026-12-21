@@ -3,6 +3,7 @@ import {
   checksOfRun,
   devPushJobs,
   executionsByCheck,
+  nativeTagQualifications,
   pullRequestExecutions,
   tagSourceCheckExecutions,
 } from "../lib/check-execution-inventory.mjs";
@@ -11,12 +12,8 @@ import {
 // execution is allowed only on another platform, or where its input genuinely differs. These are
 // per-runner preconditions: each verifies the runner or checkout it executes on, not the tree.
 //
-// This is a regression pin, not a complete proof: it sees `run:` steps of workflows that trigger on
-// pull_request, follows root package scripts and the installable smokes' prepack, and reads only
-// the simple event conditions. Checks hidden inside a script's own child processes, a composite
-// action or a reusable workflow are outside its view, as are `npm test`, direct `vitest` calls,
-// `npm run --silent X`, `A || B` / `A | B` (one key) and backslash continuations. None of those
-// spellings hides a check in ci.yml today; the audit table covers the rest by hand.
+// The inventory reads PR and tag steps, package scripts, the gate wrappers, and native npm calls.
+// Arbitrary shell control flow, action internals and indirect subprocesses still require review.
 const RUNNER_PRECONDITIONS = new Set([
   "scripts/check-runtime-toolchain.mjs --exact",
   "scripts/check-ci-merge-candidate.mjs",
@@ -71,6 +68,18 @@ describe("each check runs once per tree on a pull request", () => {
       "ci.yml › dev-tree",
       "release-candidate.yml › plan",
       "release-candidate.yml › tag",
+    ]);
+  });
+
+  it("qualifies each concrete native npm platform through one tag workflow call", () => {
+    const native = nativeTagQualifications(".");
+    expect(native.map(({ platform }) => platform).sort()).toEqual([
+      "macos-15",
+      "macos-15-intel",
+      "windows-2025",
+    ]);
+    expect([...new Set(native.map(({ place }) => place))]).toEqual([
+      "portable-assets.yml › qualify-npm-runtime",
     ]);
   });
 

@@ -93,3 +93,22 @@ jobs:
           ran=$?
           [ "$tests" -eq 0 ] && [ "$ran" -eq 0 ]
           BOUNDARY
+      - name: Record the qualified PR candidate
+        id: candidate-tree
+        if: github.event_name == 'pull_request'
+        env:
+          CANDIDATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/qualification-tree.txt"
+          echo "artifact=macos-native-boundary-candidate-${tree}-base-${CANDIDATE_BASE}" >> "$GITHUB_OUTPUT"
+      - name: Retain the qualification proof's tree
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate-tree.outputs.artifact }}
+          path: ${{ runner.temp }}/qualification-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

@@ -11,6 +11,7 @@ import {
   resolveEvidence,
   runRecordedCandidateTree,
 } from "../resolve-verified-tree-evidence.mjs";
+import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "../lib/hotfix-lane.mjs";
 
 // ADR-0178 D6. A title- or body-only `edited` event may reuse an earlier pull-request run's
 // evidence, but only for the exact candidate merge tree that run measured. Every refusal below is
@@ -217,6 +218,23 @@ describe("resolveEvidence for a pull-request edit", () => {
       headSha: HEAD,
       treeSha: TREE,
     });
+  });
+
+  it("reuses the admitted documentation hotfix after a metadata edit", async () => {
+    useEvent(editEvent());
+    const jobs = EVERY_REUSED_JOB.filter(
+      ({ name }) =>
+        !HOTFIX_SKIPPED_JOB_NAMES.includes(name) &&
+        !name.startsWith("Cross-platform smoke") &&
+        !name.startsWith("Portable secure-read smoke"),
+    );
+    jobs.push({ name: HOTFIX_LANE_JOB_NAME, conclusion: "success" });
+    stubGitHub({ jobs });
+    process.env.KEIKO_TEST_DOCUMENTATION_ONLY = "true";
+    process.env.KEIKO_TEST_HOTFIX = "true";
+    await expect(resolveEvidence()).resolves.toMatchObject({ verified: true, runId: RUN_ID });
+    process.env.KEIKO_TEST_DOCUMENTATION_ONLY = "false";
+    await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
   });
 
   it("reuses scope-matched evidence but refuses it after the full-run switch", async () => {

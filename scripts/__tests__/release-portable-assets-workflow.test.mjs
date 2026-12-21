@@ -39,16 +39,6 @@ function workflowJob(name) {
   return portableWorkflowDocument.jobs[name];
 }
 
-// Evaluates the one ref-selecting expression shape this workflow uses:
-// ${{ github.ref == 'refs/heads/dev' && 'A' || 'B' }}
-function valueForRef(expression, ref) {
-  const match = /^\$\{\{\s*github\.ref == '([^']+)' && '([^']+)' \|\| '([^']+)'\s*\}\}$/u.exec(
-    String(expression).trim(),
-  );
-  if (match === null) throw new Error(`unexpected ref expression: ${String(expression)}`);
-  return ref === match[1] ? match[2] : match[3];
-}
-
 function jobNeeds(job) {
   return Array.isArray(job.needs) ? job.needs : [job.needs].filter(Boolean);
 }
@@ -232,8 +222,11 @@ describe("portable release-trust workflow", () => {
     // #4931: the adversarial harness runs beside staging, and its failure still stops assembly.
     expect(assemble.if).toContain("needs.secure-read-harness.result == 'success'");
     const harness = workflowJob("secure-read-harness");
-    expect(harness.if).toBe(workflowJob("stage").if);
-    expect(harness.strategy.matrix.include).toEqual(workflowJob("stage").strategy.matrix.include);
+    expect(harness.needs).toBe("release-inputs");
+    expect(harness.if).toContain("needs.release-inputs.result == 'success'");
+    expect(harness.strategy.matrix.include).toBe(
+      "${{ fromJSON(needs.release-inputs.outputs.secure-read-matrix) }}",
+    );
     expect(namedStep(harness, "Run executable secure-read adversarial harness").run).toBe(
       "node native/secure-workspace-read/test-protocol.mjs",
     );
@@ -247,8 +240,8 @@ describe("portable release-trust workflow", () => {
       "id-token": "write",
     });
     const bundleName = namedStep(assemble, "Upload release-trust candidate bundle").with.name;
-    expect(valueForRef(bundleName, "refs/tags/v1.0.0")).toBe(PORTABLE_ASSETS_ARTIFACT_NAME);
-    expect(valueForRef(bundleName, "refs/heads/dev")).not.toBe(PORTABLE_ASSETS_ARTIFACT_NAME);
+    expect(bundleName).toBe(PORTABLE_ASSETS_ARTIFACT_NAME);
+    expect(assemble.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(assemble.steps.filter((step) => step.uses?.startsWith("actions/attest@"))).toHaveLength(
       5,
     );
@@ -448,6 +441,15 @@ describe("release workflow portable asset manifest resolution", () => {
 });
 
 describe("stable release tag build", () => {
+  it("installs dependencies for each tag and preview staging leg before packaged smokes", () => {
+    const stage = workflowJob("stage");
+    const dependencies = namedStep(stage, "Install dependencies");
+    expect(dependencies.run).toBe("npm ci --ignore-scripts");
+    expect(dependencies.if).toBeUndefined();
+    expect(stage.steps.indexOf(dependencies)).toBeLessThan(
+      stage.steps.indexOf(namedStep(stage, "Smoke test the staged artifact")),
+    );
+  });
   it("uses the native tarball path for the manual build preview without creating a stable bundle", () => {
     expect(portableWorkflowDocument.on.workflow_dispatch.inputs.package_preview.default).toBe(
       false,
@@ -465,7 +467,7 @@ describe("stable release tag build", () => {
 
   it("starts staging and release input verification together", () => {
     expect(portableWorkflowDocument.on.push).toStrictEqual({ tags: ["v*"] });
-    for (const id of ["stage", "secure-read-harness", "stage-npm-root", "release-inputs"]) {
+    for (const id of ["stage", "stage-npm-root", "release-inputs"]) {
       expect(workflowJob(id).needs, id).toBeUndefined();
     }
     expect(workflowJob("qualify-npm-runtime").needs).toBe("stage-npm-root");

@@ -89,6 +89,11 @@ function checkKey(name, rest, body) {
 
 /** Expands one shell line into every check it executes, following package scripts. */
 function checksOfLine(line, scripts, depth = 0) {
+  const workspace =
+    /^(?:npm --workspace @oscharko-dev\/(keiko-[\w-]+) (?:run )?test|npm (?:run )?test --workspace @oscharko-dev\/(keiko-[\w-]+))$/u.exec(
+      line,
+    );
+  if (workspace) return [`workspace-tests ${workspace[1] ?? workspace[2]}`];
   const npm = npmRun(line);
   if (npm !== null) {
     const { name, rest } = npm;
@@ -101,6 +106,33 @@ function checksOfLine(line, scripts, depth = 0) {
   }
   const node = nodeCheck(line);
   return node === null ? [] : [`${node.file} ${normalizedArguments(node.rest)}`.trim()];
+}
+
+/** Identify native qualification executions even when the caller uses a reusable workflow. */
+export function nativeTagQualifications(root) {
+  const workflows = new Map(readWorkflows(root));
+  const executions = [];
+  for (const [file, workflow] of workflows) {
+    if (!workflow.on?.push?.tags && file !== "release.yml") continue;
+    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+      if (
+        job.uses !== "./.github/workflows/coding-workbench-customer-shape.yml" ||
+        job.with?.qualify_npm_runtime !== true
+      )
+        continue;
+      const reused = workflows.get("coding-workbench-customer-shape.yml").jobs[
+        "qualify-npm-runtime"
+      ];
+      for (const { target, runner } of reused.strategy.matrix.include) {
+        executions.push({
+          check: `native npm admission ${target}`,
+          platform: runner,
+          place: `${file} › ${jobId}`,
+        });
+      }
+    }
+  }
+  return executions;
 }
 
 export function checksOfRun(run, scripts, depth = 0) {
@@ -228,16 +260,18 @@ export function tagSourceCheckExecutions(root) {
   });
 }
 
-function stepExecutions(workflow, jobId, job, scripts) {
+function stepExecutions(workflow, jobId, job, scripts, coverageWorkspaces) {
   return (job.steps ?? [])
     .filter((step) => typeof step.run === "string" && runsOnPullRequest(step.if))
-    .flatMap((step) =>
-      stepChecks(step, scripts).map((check) => ({
+    .flatMap((step) => {
+      const checks = stepChecks(step, scripts);
+      if (checks.includes("test:coverage:packages:shard")) checks.push(...coverageWorkspaces);
+      return checks.map((check) => ({
         check,
         platform: platformOf(job),
         place: `${workflow} › ${jobId} › ${step.name ?? step.run.split("\n")[0]}`,
-      })),
-    );
+      }));
+    });
 }
 
 /** Every check execution of one pull_request event, in workflow order. */
@@ -245,12 +279,15 @@ export function pullRequestExecutions(root) {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const directory = join(root, ".github", "workflows");
   const files = readdirSync(directory).filter((name) => name.endsWith(".yml"));
+  const coverageWorkspaces = readdirSync(join(root, "packages"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "keiko-ui")
+    .map((entry) => `workspace-tests ${entry.name}`);
   return files.toSorted(compareStrings).flatMap((file) => {
     const document = parse(readFileSync(join(directory, file), "utf8"));
     if (!triggers(document).includes("pull_request")) return [];
     return Object.entries(document.jobs ?? {})
       .filter(([, job]) => runsOnPullRequest(job.if))
-      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts));
+      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts, coverageWorkspaces));
   });
 }
 

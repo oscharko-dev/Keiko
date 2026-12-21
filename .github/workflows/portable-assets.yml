@@ -92,7 +92,6 @@ jobs:
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
-        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: npm ci --ignore-scripts
       - name: Validate stable tag and governed release authority
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
@@ -159,17 +158,12 @@ jobs:
   # (Windows: 4.8 minutes off the tag build's critical path); assemble still needs it.
   secure-read-harness:
     name: Secure-read adversarial harness (${{ matrix.platform_target }})
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))) }}
+    needs: release-inputs
+    if: ${{ !cancelled() && needs.release-inputs.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform_target: windows-x64
-            runner: windows-2025
-          - platform_target: macos-arm64
-            runner: macos-15
-          - platform_target: macos-x64
-            runner: macos-15-intel
+        include: ${{ fromJSON(needs.release-inputs.outputs.secure-read-matrix) }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -214,6 +208,7 @@ jobs:
     outputs:
       customer-shape: ${{ steps.tree-proof.outputs.customer-shape }}
       native-boundary: ${{ steps.tree-proof.outputs.native-boundary }}
+      secure-read-matrix: ${{ steps.tree-proof.outputs.secure-read-matrix || steps.preview-matrix.outputs.secure-read-matrix }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,6 +224,7 @@ jobs:
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: npm ci --ignore-scripts
       - name: Validate stable tag and governed release authority
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -258,11 +254,14 @@ jobs:
         # hosted macOS arm64 runner GitHub often cannot assign. Anything unbound runs the job.
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         id: tree-proof
-        # A failed lookup proves nothing and must not stop the release: the jobs then run.
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          KEIKO_SECURE_READ_TAG_PLAN: "true"
         run: node scripts/release-tree-proof.mjs
+      - name: Exercise all targets for an unsigned preview
+        id: preview-matrix
+        if: github.event_name == 'workflow_dispatch'
+        run: node scripts/release-tree-proof.mjs --preview-matrix
 
   qualify-customer-shape:
     name: Qualify staged Coding Workbench on customer shape

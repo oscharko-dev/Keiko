@@ -85,7 +85,7 @@ function pullRequestRun(check, workflow, context) {
     : undefined;
 }
 
-function recordedTree(context, runId, artifactName) {
+export function recordedTree(context, runId, artifactName) {
   const { read, root } = context;
   const key = `${runId}/${artifactName}`;
   if (context.receipts.has(key)) return context.receipts.get(key);
@@ -109,7 +109,7 @@ export function codeqlTreeReceipt(language, treeSha) {
   return `codeql-candidate-${language}-${treeSha}`;
 }
 
-function proofForCheck(name, [appId, workflow], context) {
+export function proofForCheck(name, [appId, workflow], context, receipt) {
   const matching = context.checks
     .filter(
       (check) => check?.name === name && check.app?.id === appId && Number.isSafeInteger(check.id),
@@ -125,7 +125,10 @@ function proofForCheck(name, [appId, workflow], context) {
   const { runId } = candidate;
   if (workflow === "ci.yml") {
     const { treeSha, pull } = context;
-    return recordedTree(context, runId, `ci-candidate-tree-${treeSha}-base-${pull.base.sha}`);
+    return (
+      recordedTree(context, runId, `ci-candidate-tree-${treeSha}-base-${pull.base.sha}`) &&
+      (receipt === undefined || recordedTree(context, runId, receipt))
+    );
   }
   if (workflow === "codeql.yml") {
     const language = name.slice("Analyze (".length, -1);
@@ -151,6 +154,18 @@ function matchTree(read, root, sha, pull) {
   return treeSha;
 }
 
+export function readDevTreeContext({ repository, sha, read }) {
+  if (!isSha(sha) || !/^[\w.-]+\/[\w.-]+$/u.test(repository)) {
+    throw new Error("the repository or integration SHA is invalid");
+  }
+  const root = `repos/${repository}`;
+  const pull = matchingPull(read(`${root}/commits/${sha}/pulls?per_page=100`), repository, sha);
+  if (!pull) throw new Error("no unique merged PR to dev points to this SHA");
+  const treeSha = matchTree(read, root, sha, pull);
+  const checks = readChecks(read, root, pull.head.sha);
+  return { checks, pull, read, root, runs: new Map(), receipts: new Map(), treeSha };
+}
+
 /** Resolve all required checks together. A fresh dev check can never replace an incomplete PR. */
 export function resolveVerifiedDevTree({
   repository,
@@ -159,16 +174,9 @@ export function resolveVerifiedDevTree({
   read = readsWithToken(token),
   release,
 }) {
-  const root = `repos/${repository}`;
   try {
-    if (!isSha(sha) || !/^[\w.-]+\/[\w.-]+$/u.test(repository)) {
-      throw new Error("the repository or integration SHA is invalid");
-    }
-    const pull = matchingPull(read(`${root}/commits/${sha}/pulls?per_page=100`), repository, sha);
-    if (!pull) throw new Error("no unique merged PR to dev points to this SHA");
-    const treeSha = matchTree(read, root, sha, pull);
-    const checks = readChecks(read, root, pull.head.sha);
-    const context = { checks, pull, read, root, runs: new Map(), receipts: new Map(), treeSha };
+    const context = readDevTreeContext({ repository, sha, read });
+    const { pull, treeSha } = context;
     const missing = Object.entries(DEV_CHECKS)
       .filter(([name, binding]) => !proofForCheck(name, binding, context))
       .map(([name]) => name);

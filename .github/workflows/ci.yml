@@ -117,9 +117,9 @@ jobs:
       test-packages: ${{ steps.select.outputs.test-packages }}
       test-scope: ${{ steps.select.outputs.test-scope || 'full' }}
       test-ui: ${{ steps.select.outputs.test-ui }}
-      # docs/qa/hotfix-lane.md: `true` only for an admitted same-repository `hotfix/` pull request.
-      hotfix-lane: ${{ steps.hotfix.outputs.hotfix-lane || 'false' }}
-      cross-platform-exclude: ${{ steps.hotfix.outputs.hotfix-lane == 'true' && '[{"os":"macos-latest","leg":"install"},{"os":"macos-latest","leg":"install-optional"},{"os":"windows-latest","leg":"full"},{"os":"windows-latest","leg":"install-optional"}]' || '[{"os":"macos-latest","leg":"install"},{"os":"macos-latest","leg":"install-optional"}]' }}
+      # The trusted classifier admits the reduced lane only for documentation. Code gets full CI.
+      hotfix-lane: ${{ steps.hotfix.outputs.hotfix-lane == 'true' && steps.classify.outputs.documentation-only == 'true' && 'true' || 'false' }}
+      cross-platform-exclude: ${{ steps.hotfix.outputs.hotfix-lane == 'true' && steps.classify.outputs.documentation-only == 'true' && '[{"os":"macos-latest","leg":"install"},{"os":"macos-latest","leg":"install-optional"},{"os":"windows-latest","leg":"full"},{"os":"windows-latest","leg":"install-optional"}]' || '[{"os":"macos-latest","leg":"install"},{"os":"macos-latest","leg":"install-optional"}]' }}
     steps:
       # The classifier decides whether the cross-platform matrix runs, so a pull request must not be
       # able to edit its own classifier and suppress the native install checks (CWE-807). The code
@@ -347,6 +347,8 @@ jobs:
           KEIKO_WORKFLOW_FILE: ci.yml
           KEIKO_TEST_SCOPE: ${{ needs.change-scope.outputs.test-scope }}
           KEIKO_TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
+          KEIKO_TEST_DOCUMENTATION_ONLY: ${{ needs.change-scope.outputs.documentation-only }}
+          KEIKO_TEST_HOTFIX: ${{ needs.change-scope.outputs.hotfix-lane }}
         run: node scripts/resolve-verified-tree-evidence.mjs
       # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
       # re-running the ten coverage suites. For scoped evidence (#4900), re-measure only the
@@ -532,23 +534,10 @@ jobs:
       # the enforced-egress proof below actually exercises the isolation boundary (ADR-0043).
       - name: Setup Linux sandbox isolation
         uses: ./.github/actions/setup-sandbox-isolation
-      - name: Enforced sandbox egress proof (ADR-0043 / #1202)
-        # NOT gated by the feat/keiko-editor branch skip: the assured pre-filter executes untrusted
-        # model-generated code, so the deny-by-default egress boundary must be proven on every run.
-        # The egress test fails the job if an outbound connection from inside network:"none" succeeds.
-        # keiko-sandbox imports the shared NetworkGatewayPolicy guard from keiko-contracts at runtime
-        # (ADR-0043 D11), and its real Linux gateway proof executes the assembled bridge entry point.
-        # `npm run typecheck` builds every package but runs later, so build the dependency and the
-        # sandbox package here before the focused proof (AGENTS.md §2).
-        run: |
-          npm --workspace @oscharko-dev/keiko-contracts run build
-          npm --workspace @oscharko-dev/keiko-sandbox run build
-          npm --workspace @oscharko-dev/keiko-sandbox test
       - name: Verify Keiko Editor package
         run: |
           npm --workspace @oscharko-dev/keiko-editor run build
           npm --workspace @oscharko-dev/keiko-editor run typecheck
-          npm --workspace @oscharko-dev/keiko-editor test
       - run: npm run typecheck
       # Every catalog, inventory, source count and shrink-only ledger derived from the tree is
       # regenerated, and any that was stale fails here, with its path, instead of one CI round later
@@ -810,7 +799,7 @@ jobs:
           path: ~/.npm
           key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts
-      # Coverage executes the same live isolation proofs as the core test job. Ubuntu 24.04
+      # The package coverage shards own the live isolation proofs. Ubuntu 24.04
       # otherwise exposes bubblewrap while AppArmor prevents it from creating the namespace.
       - name: Setup Linux sandbox isolation
         uses: ./.github/actions/setup-sandbox-isolation
@@ -2263,6 +2252,29 @@ jobs:
       - name: Verify productive native sources on Windows
         if: runner.os == 'Windows' && matrix.leg == 'full'
         run: npm run check:native:windows
+      - name: Record the native secure-read source proof
+        id: secure-read-protocol
+        if: github.event_name == 'pull_request' && matrix.leg == 'full'
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "${RUNNER_OS}:${RUNNER_ARCH}" in
+            Windows:X64) target=windows-x64 ;;
+            macOS:ARM64) target=macos-arm64 ;;
+            *) exit 0 ;;
+          esac
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/secure-read-protocol-tree.txt"
+          echo "artifact=secure-read-protocol-${target}-${tree}" >> "$GITHUB_OUTPUT"
+      - name: Retain the native secure-read source proof
+        if: steps.secure-read-protocol.outputs.artifact != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.secure-read-protocol.outputs.artifact }}
+          path: ${{ runner.temp }}/secure-read-protocol-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
       - name: Smoke the Windows setup bootstrap
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # #2992: build the real Keiko-owned native setup bootstrap and exercise fresh install,

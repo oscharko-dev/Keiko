@@ -127,9 +127,8 @@ request) adds the analyzer rules the plugin does not ship. The optional `.githoo
 from `node scripts/install-git-hooks.mjs` runs it on every push; each run needs Docker and several
 minutes, so do not use it on a shared or busy machine. The scan is a local check that no workflow
 enforces, so it never stands in for the CI step.
-The full analysis runs in `sonar-dev-analysis.yml` after every green CI run of a `dev` push or manual
-dispatch; a finding there turns that workflow red and is repaired by the next pull request. It is a
-signal and gates no release (ADR-0131, amended 2026-12-19).
+The full analysis runs in `sonar-dev-analysis.yml` after a successful manual CI dispatch on `dev`.
+It reports whole-project SonarCloud findings separately from release admission.
 
 `workflow hygiene` runs actionlint, the pinned-SHA verification, zizmor and the OSV lockfile scan as
 one context (ADR-0159); the tools, pinned versions and rule sets are unchanged. It also runs the
@@ -138,19 +137,11 @@ repository-owned `check:zizmor-anchors` ahead of zizmor, so a line anchor that d
 and their bounded zero-cost eligibility are recorded in
 [`docs/qa/external-quality-gates.md`](docs/qa/external-quality-gates.md).
 
-The required matrix measures a change once. `dev` is protected with linear history and signed
-squash merges of up-to-date heads, so the integration commit carries a new sha and the identical
-tree sha as the pull-request head the matrix already proved green. The `dev` run resolves that
-before any gate starts and reuses that verdict rather than re-measuring identical bytes
-([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Reuse requires
-the merge commit to be that pull request's exact `merge_commit_sha`, the trees to match, a completed
-successful `pull_request` run on that head, and that run to have executed every skipped job; any
-other outcome runs the full matrix, and the `ci` aggregate still fails closed. The SonarCloud
-analysis is never reused on `dev`: it runs after every green CI run of a `dev` push, in
-`sonar-dev-analysis.yml`, so that SonarCloud's branch history stays current (ADR-0178 D1, amended
-2026-09-25), over the proving run's coverage while it is downloadable (#4796). It is a signal and
-gates no release (ADR-0131, amended 2026-12-19). Editing a workflow
-changes the tree, so CI changes always measure themselves.
+The required matrix measures the PR candidate. An up-to-date signed squash merge carries its
+identical Git tree into `dev`. CI verifies the merged PR identity, the app-bound green checks on
+its head, and the receipts that bind those checks to the candidate tree. Release Advance and
+publication require the same PR proof. An incomplete proof turns the `dev` proof job red and
+blocks publication. See [ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md).
 
 The candidate matrix admits PR events only while their payload state is `open`. Open metadata
 edits and base retargets retain fresh strict verdicts. Closed/merged metadata edits are rejected
