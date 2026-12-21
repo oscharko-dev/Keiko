@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 107;
+export const SCHEMA_VERSION = 108;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -3924,6 +3924,11 @@ export const MIGRATIONS: readonly Migration[] = [
       issue_key TEXT NOT NULL CHECK (length(issue_key) BETWEEN 1 AND 128 AND issue_key NOT GLOB '*[^A-Za-z0-9._~-]*'),
       issue_id TEXT NOT NULL CHECK (length(issue_id) BETWEEN 1 AND 32 AND issue_id NOT GLOB '*[^0-9]*')
     ) STRICT;`,
+  },
+  {
+    version: 108,
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN process_guard_unavailable INTEGER NOT NULL DEFAULT 0
+      CHECK (process_guard_unavailable IN (0, 1));`,
   },
 ];
 

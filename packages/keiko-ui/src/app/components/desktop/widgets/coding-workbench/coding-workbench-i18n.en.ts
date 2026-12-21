@@ -1508,6 +1508,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Waiting for your decision",
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
+  "codingWorkbench.runStatus.processGuardUnavailable":
+    "Process protection unavailable. This run continues in the macOS sandbox.",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

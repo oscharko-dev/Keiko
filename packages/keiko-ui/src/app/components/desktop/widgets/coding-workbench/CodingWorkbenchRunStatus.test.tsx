@@ -641,6 +641,30 @@ describe("CodingWorkbenchRunStatus answered without tools", () => {
   });
 });
 
+it("presents the macOS sandbox fallback as a calm run-scoped status", async () => {
+  const { container, rerender } = render(
+    <CodingWorkbenchRunStatus
+      state={runState(snapshot("running", { processGuardUnavailable: true }), [])}
+      researchGrant={null}
+      phase={null}
+    />,
+  );
+  const notice = screen.getByTestId("coding-runtime-process-guard");
+  expect(notice).toHaveAttribute("role", "status");
+  expect(notice).toHaveTextContent(
+    "Process protection unavailable. This run continues in the macOS sandbox.",
+  );
+  expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
+  rerender(
+    <CodingWorkbenchRunStatus
+      state={runState(snapshot("running"), [])}
+      researchGrant={null}
+      phase={null}
+    />,
+  );
+  expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
+});
+
 // U-31: a run Keiko's shutdown cancelled says why it stopped; the person's own Stop says nothing more.
 describe("CodingWorkbenchRunStatus stop cause", () => {
   const WAITING_EN =

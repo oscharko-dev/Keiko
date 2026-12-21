@@ -234,6 +234,29 @@ export const RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION = defineActivityLogOperat
   releaseImpact: "patch",
 });
 
+export const RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.process-guard.seatbelt-fallback",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.nativeRuntimeProcessBackend.spawnMacosOwnedTree",
+  fields: {
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["helper-start-failed", "monitor-unavailable"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "capability",
+  failureClasses: ["runtime-process-guard-unavailable"],
+  proofIds: ["runtime.process-guard.seatbelt-fallback.emitted-line"],
+  releaseImpact: "patch",
+});
+
 export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,

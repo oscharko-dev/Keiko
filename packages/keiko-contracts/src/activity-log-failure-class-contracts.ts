@@ -10706,6 +10706,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "runtime-process-guard-unavailable",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["runtime.process-guard.seatbelt-fallback"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["runtime.process-guard.seatbelt-fallback"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["runtime.process-guard.seatbelt-fallback"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["runtime.process-guard.seatbelt-fallback"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "runtime-git-identity",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

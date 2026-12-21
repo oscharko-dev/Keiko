@@ -81,6 +81,18 @@
   overflow-wrap: anywhere;
 }
 
+.cmpProcessGuardHint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.cmpProcessGuardHint > svg {
+  flex: 0 0 auto;
+  inline-size: var(--space-4);
+  block-size: var(--space-4);
+}
+
 .cmpRunStatusReadiness {
   /* Keep the disclosure on its own row as the live status text changes width. */
   flex: 1 1 100%;

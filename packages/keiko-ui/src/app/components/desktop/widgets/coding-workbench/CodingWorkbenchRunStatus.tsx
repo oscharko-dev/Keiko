@@ -28,6 +28,7 @@ import {
   runStartedAt,
   type CodingWorkbenchRunPhase,
 } from "./codingWorkbenchRunFacts";
+import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
@@ -294,6 +295,27 @@ export interface CodingWorkbenchRunStatusProps {
  */
 // The live run status sentence, which is also the line's visible text. While the model still needs
 // setting up it leaves that to the setup hint (#4848).
+function ProcessGuardNotice({
+  state,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (state.run.value?.processGuardUnavailable !== true) return null;
+  const InfoIcon = Icons.info;
+  return (
+    <p
+      className={`${styles.cmpRunStatusNote} ${styles.cmpProcessGuardHint}`}
+      role="status"
+      data-testid="coding-runtime-process-guard"
+    >
+      <InfoIcon aria-hidden="true" />
+      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
+    </p>
+  );
+}
+
 function RunStatusSummary({
   state,
   researchGrant,
@@ -362,6 +384,7 @@ export function CodingWorkbenchRunStatus({
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
         </p>
       ) : null}
+      <ProcessGuardNotice state={state} t={t} />
       <StopCauseNote state={state} t={t} />
       <VerificationGapDetailNote state={state} t={t} />
       <ReadinessDetails state={state} t={t} />

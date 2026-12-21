@@ -938,13 +938,8 @@ export function readMacosAttestation(
     macosDeveloperIdRequirement(expectedTeamIdentifier, MACOS_SYSTEM_EXTENSION_IDENTIFIER),
     run,
   );
-  const status = run(paths.manager, ["--status"], {
-    env: {},
-    timeout: 10_000,
-  });
-  if (status.status !== 0 || status.stdout.trim() !== "active" || status.stderr !== "") {
-    throw new Error("runtime-system-extension-inactive");
-  }
+  // The receipt binds the release artifact. The native supervisor proves monitor availability
+  // when it starts a run; discovery never needs to execute the extension manager.
   return readRecord(safeRealFile(join(resourceRoot, ...QUALIFICATION_RECEIPT_PATH.split("/"))));
 }
 

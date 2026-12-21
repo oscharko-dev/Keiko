@@ -123,7 +123,10 @@ import {
   resolveNativeExternalReadRoots,
 } from "./opencodeNativeExternalRoots.js";
 import { exactWorkspaceRead, type SecureWorkspaceTextReadPort } from "./secureWorkspaceTextRead.js";
-import { createDevLaneRuntimeProcessBackend } from "./devLaneRuntimeProcessBackend.js";
+import {
+  createDevLaneRuntimeProcessBackend,
+  type DevLaneRuntimeProcessBackendOptions,
+} from "./devLaneRuntimeProcessBackend.js";
 import { createNativeRuntimeProcessBackend } from "./nativeRuntimeProcessBackend.js";
 import { pathIsContained } from "./nativeRuntimeProcessPaths.js";
 import type { WindowsFilesystemGrant } from "./nativeRuntimeProcessProtocol.js";
@@ -2024,6 +2027,15 @@ function runtimeSupervisor(
       workspaceRoot,
       identity: input.portable.qualification,
       gatewayConfinement: runtimeGatewayConfinement(input.portable, input, run, toolProfile),
+      activityLog: input.activityLog,
+      ...("platformAssurance" in input.portable &&
+      input.portable.qualification.platform === "darwin"
+        ? {
+            macosSandboxFallback: createDevLaneRuntimeProcessBackend(
+              macosSandboxBackendOptions(input.portable, input, run, toolProfile),
+            ),
+          }
+        : {}),
     }),
     qualifications: [input.portable.qualification],
   });
@@ -2121,17 +2133,29 @@ function appSandboxSupervisor(
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
     runId: run.minted.authorityRef.runId,
-    backend: createDevLaneRuntimeProcessBackend({
-      identity: {
-        platform: "darwin",
-        arch: portable.qualification.arch,
-        backend: "macos-app-sandbox",
-      },
-      runtimeRoot: join(portable.installRoot, portable.sidecar.payloadRootPath),
-      gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
-    }),
+    backend: createDevLaneRuntimeProcessBackend(
+      macosSandboxBackendOptions(portable, input, run, toolProfile),
+    ),
     qualifications: [portable.qualification],
   });
+}
+
+function macosSandboxBackendOptions(
+  portable: QualifiedPortableOpenCodeRuntime | DevLanePortableOpenCodeRuntime,
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+): DevLaneRuntimeProcessBackendOptions {
+  return {
+    identity: {
+      platform: "darwin",
+      arch: portable.qualification.arch,
+      backend: "macos-app-sandbox",
+    },
+    runtimeRoot: join(portable.installRoot, portable.sidecar.payloadRootPath),
+    gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
+    activityLog: input.activityLog,
+  };
 }
 
 /**
