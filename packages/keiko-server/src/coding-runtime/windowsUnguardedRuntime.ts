@@ -123,7 +123,7 @@ export interface UnguardedProcessHost {
     options: { readonly cwd: string; readonly env: Readonly<Record<string, string>> },
   ): UnguardedChildProcess;
   killTree(pid: number): Promise<void>;
-  killProcess(pid: number): void;
+  killProcess(pid: number): Promise<void>;
   /** Every process with its parent and creation time, or undefined when the table is unreadable. */
   listProcesses(): Promise<readonly UnguardedProcessEntry[] | undefined>;
 }
@@ -304,12 +304,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     // An unreadable table kills nothing: without the creation time an id may be someone else's.
     const live = (await this.liveDescendants()) ?? [];
     for (const pid of live) {
-      try {
-        this.host.killProcess(pid);
-      } catch {
-        // An entry that ended between the listing and the kill is already what the sweep wants;
-        // one that survives is counted by the next listing and leaves the proof unproven.
-      }
+      // An entry that ended between the listing and the kill is already what the sweep wants;
+      // one that survives is counted by the next listing and leaves the proof unproven.
+      await this.host.killProcess(pid).catch(() => undefined);
     }
     return live.length;
   }
@@ -372,9 +369,12 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
         "/F",
       ]);
     },
-    killProcess: (pid): void => {
-      process.kill(pid, "SIGKILL");
-    },
+    // A throw in the executor rejects the promise, so a process that already ended is a rejection.
+    killProcess: (pid): Promise<void> =>
+      new Promise<void>((resolve) => {
+        process.kill(pid, "SIGKILL");
+        resolve();
+      }),
     listProcesses: async (): Promise<readonly UnguardedProcessEntry[] | undefined> => {
       const output = await runForOutput(resolveWindowsPowerShellExecutable(), [
         "-NoProfile",

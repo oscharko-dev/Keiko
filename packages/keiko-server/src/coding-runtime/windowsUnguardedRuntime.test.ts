@@ -118,6 +118,7 @@ function fakeHost(initial: UnguardedProcessEntry[]): FakeOs {
     killProcess: (pid) => {
       killed.push(pid);
       remove(pid);
+      return Promise.resolve();
     },
     listProcesses: () => {
       calls += 1;
