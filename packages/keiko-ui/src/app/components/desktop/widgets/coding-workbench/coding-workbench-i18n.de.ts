@@ -589,6 +589,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.workspace": "Keiko prüft noch den Task-Workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko prüft noch die Coding-Runtime.",
   "codingWorkbench.composer.blocked.run": "Keiko prüft noch den aktuellen Laufstatus.",
+  "codingWorkbench.composer.blocked.modelSourceUnavailable":
+    "Die Modellquelle ist gerade nicht nutzbar. Prüfe sie unter Einstellungen > Modelle.",
+  "codingWorkbench.composer.blocked.modelSourceUnreachable":
+    "Keiko konnte das Modell-Gateway bei der letzten Prüfung nicht erreichen. Prüfe die Verbindung unter Einstellungen > Modelle.",
+  "codingWorkbench.composer.blocked.workspaceUnhealthy":
+    "Der Task-Workspace kann gerade keinen Lauf aufnehmen (Zustand: {health}). Prüfe den Ordner oder wähle ein anderes Repository oder einen anderen Ordner.",
+  "codingWorkbench.composer.blocked.runActive":
+    "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder halte ihn zuerst an.",
+  "codingWorkbench.composer.blocked.runDecision":
+    "Der aktuelle Coding-Lauf wartet auf deine Entscheidung. Beantworte zuerst seine Anfrage.",
+  "codingWorkbench.composer.blocked.runRecovery":
+    "Der letzte Coding-Lauf wurde unterbrochen. Wähle zuerst „Wiederherstellung bestätigen“.",
   "codingWorkbench.composer.blocked.modelSelection":
     "Es ist noch kein Coding-Modell ausgewählt. Keiko wählt eines aus, sobald ein Modell bereit ist. Erscheint keines, wähle eines über Coding-Modell auswählen oder aktiviere zuerst ein Modell unter Einstellungen > Modelle.",
   "codingWorkbench.editorBridge.reconnecting":

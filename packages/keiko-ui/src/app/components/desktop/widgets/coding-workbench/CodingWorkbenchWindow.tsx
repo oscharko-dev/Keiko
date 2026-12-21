@@ -13,6 +13,7 @@ import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bf
 import { anyToolStarted, recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
 import type {
   ClientCodingWorkbenchActivationTrigger,
+  ClientCodingWorkbenchStartBlocker,
   ClientModelCatalogEvidence,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
@@ -134,6 +135,7 @@ import {
   offeredCodingWorkbenchAgents,
   offeredCodingWorkbenchMcpSelection,
   offeredCodingWorkbenchPodTools,
+  codingWorkbenchStartBlocker,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchClientError,
   type CodingWorkbenchMutationKind,
@@ -141,6 +143,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchWorkspaceProjection,
 } from "@/lib/coding-workbench-live-state";
+import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchQuestions } from "@/lib/useCodingWorkbenchQuestions";
 import { useCodingWorkbenchSafeActivity } from "@/lib/useCodingWorkbenchSafeActivity";
 import { useFollowNewest } from "@/lib/useFollowNewest";
@@ -222,7 +225,6 @@ import {
   LocationBindingNotices,
   WorkspaceHoldNotice,
   locationBlockerKey,
-  workspaceHoldNoticeKey,
 } from "./CodingWorkbenchLocationNotices";
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
@@ -260,6 +262,7 @@ import {
   runFailureFact,
   runStateFact,
   startBlockedReason,
+  workspaceHoldNoticeKey,
   startupMemoryWaitLabel,
   visibleAlertFailure,
   visibleStatusNotice,
@@ -1810,12 +1813,22 @@ function pendingSelectedSource(
     value: {
       ...source.value,
       available: false,
-      unavailableReason:
-        selected !== undefined && selected.conversationReady !== true
-          ? "conversation-not-ready"
-          : "model-verification-pending",
+      unavailableReason: heldSelectionReason(selected),
     },
   };
+}
+
+// Why the held selection cannot start although the source still says available. A window left open
+// outlives the 24 h of a tool-calling proof, and nothing re-reads its source (#4630): the proof is
+// then lapsed and waits for the person's explicit check. "Still checking" is said only for a model
+// the server really is checking, or one the catalog does not list yet.
+function heldSelectionReason(selected: ModelCapability | undefined): string {
+  if (selected === undefined) return "model-verification-pending";
+  if (selected.conversationReady !== true) return "conversation-not-ready";
+  const provenBefore = selected.toolCallingVerification?.status === "verified";
+  return provenBefore && isCodingWorkbenchToolCheckCandidate(selected)
+    ? "tool-calling-unverified"
+    : "model-verification-pending";
 }
 
 // A model the Workbench would offer, or that it does not offer only while the server renews its
@@ -2619,6 +2632,22 @@ function workbenchStartBlocker(
   return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness, setup);
 }
 
+// The closed condition of `workbenchStartBlocker`, for the Activity Log (#4630).
+function workbenchStartBlockerCode({
+  state,
+  activeWorkspace,
+  locationState,
+  taskBranchMove,
+}: Pick<
+  WorkbenchContentProps,
+  "state" | "activeWorkspace" | "locationState" | "taskBranchMove"
+>): ClientCodingWorkbenchStartBlocker {
+  if (activeWorkspace.runHold !== undefined) return "workspace-held";
+  if (!locationState.ready) return "location-unavailable";
+  if (taskBranchMove !== null) return "task-branch-moved";
+  return codingWorkbenchStartBlocker(state) ?? "unclassified";
+}
+
 // The repository catalog reloads when the selected folder's workspace is found lost or back (#4491).
 function catalogRefreshKeyOf(locationState: WorkbenchExecutionLocationState): string {
   return locationState.unbound ? "unbound" : "bound";
@@ -2928,6 +2957,12 @@ function WorkbenchColumns(
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
+      onStartBlocked={(): void =>
+        reportCodingWorkbenchInteraction({
+          interaction: "start-blocked",
+          startBlocker: workbenchStartBlockerCode(props),
+        })
+      }
       connectors={connectors.menu}
       autonomyMode={confirmedMode(state)}
       autonomyLabel={confirmedModeLabel(state, t)}

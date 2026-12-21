@@ -1794,6 +1794,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "workspace-activation-requested", activationTrigger: "active-follow" },
     // U-37: a failed readiness read read again, never a body.
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started", attempt: 1 },
+    { interaction: "start-blocked", startBlocker: "source-unverified" },
+    { interaction: "start-blocked", startBlocker: "unclassified" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "recovered", attempt: 2 },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "exhausted", attempt: 3 },
   ])("persists the Coding Workbench interaction $interaction at info", async (interaction) => {
@@ -1857,6 +1859,9 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "workspace-activation-requested" },
     { interaction: "workspace-activation-requested", activationTrigger: "/repos/a" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "/repos/a", attempt: 1 },
+    { interaction: "start-blocked" },
+    { interaction: "start-blocked", startBlocker: "/repos/a" },
+    { interaction: "start-blocked", startBlocker: "run-active", modelId: "private-model-name" },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started", attempt: -1 },
     { interaction: "runtime-readiness-retry", readinessRetryOutcome: "started" },
     { interaction: "repository-resolved" },

@@ -14,6 +14,7 @@ import {
 import { CODING_WORKBENCH_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { CODING_WORKBENCH_RUNTIME_UNAVAILABLE_REASONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
+  codingWorkbenchStartBlocker,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchResourceState,
   type CodingWorkbenchRuntimeState,
@@ -1595,6 +1596,132 @@ describe("startBlockedReason readiness chain", () => {
     expect(startBlockedReason(state, t, false)).toBe(
       "codingWorkbench.composer.blocked.modelSelection",
     );
+  });
+
+  function readyState(
+    overrides: Partial<CodingWorkbenchRuntimeState> = {},
+  ): CodingWorkbenchRuntimeState {
+    return {
+      ...pairedState(),
+      requestedMode: "supervised-coding",
+      selectedModelId: "model-1",
+      source: readySource,
+      workspace: readyWorkspace,
+      runtime: readyRuntime,
+      run: readyRun,
+      ...overrides,
+    };
+  }
+
+  // #4630: each settled condition that withholds Start names itself. "Still checking" is said only
+  // while something is checked, and the generic sentence points at information that is not there.
+  it.each([
+    ["starting", "codingWorkbench.composer.blocked.runActive"],
+    ["ready", "codingWorkbench.composer.blocked.runActive"],
+    ["running", "codingWorkbench.composer.blocked.runActive"],
+    ["paused", "codingWorkbench.composer.blocked.runActive"],
+    ["awaiting-approval", "codingWorkbench.composer.blocked.runDecision"],
+    ["recovery-required", "codingWorkbench.composer.blocked.runRecovery"],
+  ] as const)("names a run that is %s as the blocker", (runState, key) => {
+    const run = ready({ ...readyRun.value, state: runState } as CodingWorkbenchRuntimeSnapshot);
+    expect(startBlockedReason(readyState({ run }), t, false)).toBe(key);
+  });
+
+  it("names a gateway whose last check failed instead of a check that is not running", () => {
+    const source = ready({ ...readySource.value, verification: "failed" as const } as never);
+    expect(startBlockedReason(readyState({ source }), t, false)).toBe(
+      "codingWorkbench.composer.blocked.modelSourceUnreachable",
+    );
+  });
+
+  it.each(["degraded", "drifted", "locked-out", "missing", "unknown"] as const)(
+    "names a workspace that is %s instead of a check that is not running",
+    (health) => {
+      const workspace = ready({ health, switching: false } as never);
+      expect(startBlockedReason(readyState({ workspace }), t, false)).toBe(
+        "codingWorkbench.composer.blocked.workspaceUnhealthy",
+      );
+    },
+  );
+
+  it("names the missing folder once the workspaces were read and none is bound", () => {
+    const workspace = { status: "empty", value: null, error: null } as const;
+    expect(startBlockedReason(readyState({ workspace }), t, false)).toBe(
+      "codingWorkbench.setupHint.choose-repository.body",
+    );
+  });
+
+  // #4630: Start and its reason come from one rule. Every combination that withholds Start names a
+  // condition; the generic sentence ("check the Workbench information above") is never the answer.
+  it("never withholds Start behind the generic sentence, over every readiness combination", () => {
+    const pick = <K extends keyof CodingWorkbenchRuntimeState>(
+      key: K,
+      values: readonly CodingWorkbenchRuntimeState[K][],
+    ): readonly Partial<CodingWorkbenchRuntimeState>[] =>
+      values.map((value) => ({ [key]: value }) as Partial<CodingWorkbenchRuntimeState>);
+    const idle = { status: "idle", value: null, error: null } as const;
+    const empty = { status: "empty", value: null, error: null } as const;
+    const runs = [
+      "idle",
+      "running",
+      "awaiting-approval",
+      "stopping",
+      "recovery-required",
+      "failed",
+    ];
+    const axes: readonly (readonly Partial<CodingWorkbenchRuntimeState>[])[] = [
+      pick("pairing", ["paired", "unpaired", "unknown"]),
+      pick("selectedModelId", ["model-1", null]),
+      pick("source", [
+        readySource,
+        idle,
+        ready({ ...readySource.value, verification: "failed" } as never),
+        ready({ ...readySource.value, available: false } as never),
+        ready({
+          ...readySource.value,
+          available: false,
+          unavailableReason: "tool-calling-unverified",
+        } as never),
+      ]),
+      pick("workspace", [
+        readyWorkspace,
+        idle,
+        empty,
+        ready({ health: "drifted", switching: false } as never),
+        ready({ health: "healthy", switching: false, runHold: "retained-undo" } as never),
+      ]),
+      pick("runtime", [
+        readyRuntime,
+        idle,
+        ready({ ...(readyRuntime.value as unknown as object), runtimeAvailable: false } as never),
+        ready({
+          ...(readyRuntime.value as unknown as object),
+          requestedMode: "governed-assist",
+        } as never),
+      ]),
+      pick(
+        "run",
+        runs.map((state) => ready({ ...readyRun.value, state } as CodingWorkbenchRuntimeSnapshot)),
+      ),
+    ];
+    const states = axes.reduce<readonly CodingWorkbenchRuntimeState[]>(
+      (all, axis) => all.flatMap((state) => axis.map((part) => ({ ...state, ...part }))),
+      [readyState()],
+    );
+    const startable = states.filter((state) => codingWorkbenchStartBlocker(state) === null);
+    expect(states).toHaveLength(3 * 2 * 5 * 5 * 4 * 6);
+    // Only the idle and the failed run of the one combination that is ready throughout.
+    expect(startable.map((state) => state.run.value?.state)).toEqual(["idle", "failed"]);
+    const generic = states.filter(
+      (state) =>
+        codingWorkbenchStartBlocker(state) !== null &&
+        [true, false].some(
+          (setupVisible) =>
+            startBlockedReason(state, t, setupVisible) ===
+            "codingWorkbench.composer.blocked.notReady",
+        ),
+    );
+    expect(generic).toEqual([]);
   });
 
   // `pairing: "unknown"` is the boot-time default; it must return the "pairing" sentence, not the

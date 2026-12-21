@@ -162,7 +162,10 @@ explicit action, "Check tool calling" (amended 2026-11-19). The action sends `ch
 selected model, exactly as a pick does, and the alert names that action; opening a window, a timer or
 a passive read still dispatches nothing. With an eligible model present the picker lists eligible
 models only, as before. The press is recorded as `client.coding-workbench.interaction`
-`tool-check-requested` (no fields). A connection is the provider entry
+`tool-check-requested` (no fields). A window left open past the proof's 24 hours judges the proof by
+its own catalog entry: although its source was read while the proof was fresh, it names the lapsed
+proof and offers the same action, and never says that a check is running when none is (#4630). A
+connection is the provider entry
 with its credential; a proof another model's check persists advances the generation without
 changing the connection, so it repeats no check. Startup and explicit readiness probes share the
 interactive gateway's silence floor (#4038; fifteen minutes since the 2026-11-24 owner decision,

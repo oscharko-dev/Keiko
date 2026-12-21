@@ -8059,6 +8059,82 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
     });
 
+    // #4630: the window stayed open for a day. Its source was read while the proof was fresh, so it
+    // still says available, and nothing re-reads it; the proof then aged out. No check runs, so
+    // "still checking" was untrue, and the one action that renews the proof was missing.
+    it("names the lapsed proof of a window left open and offers the check that renews it", async () => {
+      const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+      const lapsed: ModelCapability = {
+        ...MODEL_A,
+        toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+      };
+      publishCatalog([lapsed]);
+      const liveActions = actions();
+      const state = liveState({ canStart: true, selectedModelId: "model-a" });
+      expect(state.source.value?.available).toBe(true);
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Choose Check tool calling to check it now/u,
+      );
+      expect(screen.queryByText(/still checking this model/u)).not.toBeInTheDocument();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
+
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    it("records which condition withheld the Start the person asked for", async () => {
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+      publishCatalog([
+        {
+          ...MODEL_A,
+          toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+        },
+      ]);
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        actions: liveActions,
+      });
+      render(
+        <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t")}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>,
+      );
+      const blocked = (): readonly unknown[] =>
+        diagnostic.mock.calls
+          .map(([, meta]) => meta?.codingWorkbenchInteraction)
+          .filter((report) => report?.interaction === "start-blocked");
+      const user = userEvent.setup();
+      const start = screen.getByRole("button", { name: "Start coding run" });
+      await user.click(start);
+      expect(blocked()).toEqual([]);
+      await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+      await user.click(start);
+      expect(blocked()).toEqual([
+        { interaction: "start-blocked", startBlocker: "source-unverified" },
+      ]);
+      expect(liveActions.start).not.toHaveBeenCalled();
+      resetClientDiagnosticWriter();
+    });
+
+    it("keeps saying that a check runs while the server renews the proof", () => {
+      publishCatalog([HELD_B]);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ canStart: true, selectedModelId: "model-b" }),
+        actions: actions(),
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
+    });
+
     it("offers no check while the source names another reason", () => {
       chatCatalogMock.models = [UNCONFIRMED];
       const liveActions = actions();
