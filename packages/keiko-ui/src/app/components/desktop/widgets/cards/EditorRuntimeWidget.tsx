@@ -5335,6 +5335,18 @@ function EditorRuntimeWidget({
     </>
   );
 
+  const renderGitReadRetry = (): ReactNode => {
+    if (retryGitRead === undefined) return null;
+    return (
+      <output className="ed-recovery">
+        <span>{optionalT("chat.git.reason.timedOut")}</span>
+        <button type="button" className="ed-reload" onClick={retryGitRead}>
+          {commonT("editor.runtime.retry")}
+        </button>
+      </output>
+    );
+  };
+
   const renderEditorChrome = (): ReactNode => (
     <div className={`editor ${runtimeStyles.themeTokens}`} data-workspace-scroll-owner="virtual">
       <div className="ed-tabs mono">
@@ -5353,14 +5365,7 @@ function EditorRuntimeWidget({
       >
         {toolbarNotice}
       </div>
-      {retryGitRead === undefined ? null : (
-        <output className="ed-recovery">
-          <span>{optionalT("chat.git.reason.timedOut")}</span>
-          <button type="button" className="ed-reload" onClick={retryGitRead}>
-            {commonT("editor.runtime.retry")}
-          </button>
-        </output>
-      )}
+      {renderGitReadRetry()}
       {renderWorkspaceWatchBanner()}
       {renderLocalHistoryProtectionBanner()}
       {renderExternalChangeBanner()}
