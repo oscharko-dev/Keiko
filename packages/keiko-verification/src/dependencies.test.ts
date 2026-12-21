@@ -278,6 +278,36 @@ describe("planDependencyBootstrap", () => {
     });
   });
 
+  it.each(["\n", "\r\n"])(
+    "installs a project that opts out of creating a lockfile (%j)",
+    (newline) => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
+      writeFileSync(
+        join(root, ".npmrc"),
+        ["; Project settings", "", "package-lock=false", ""].join(newline),
+      );
+      expect(planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs)).toEqual({
+        kind: "install",
+        lockfile: "absent",
+      });
+    },
+  );
+
+  it.each(["npm-shrinkwrap.json", "package-lock.json"])(
+    "does not allow npm to ignore an existing %s",
+    (file) => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
+      writeFileSync(join(root, ".npmrc"), "package-lock=false\n");
+      writeFileSync(join(root, file), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+      expect(planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs)).toMatchObject({
+        kind: "refused",
+        reason: "project-npm-config",
+      });
+    },
+  );
+
   it("keeps an absent project npm config approved and silent", () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
@@ -304,6 +334,9 @@ describe("planDependencyBootstrap", () => {
   });
 
   it.each([
+    "package-lock=false\nregistry=https://example.invalid",
+    "package-lock=false\nignore-scripts=false",
+    "package-lock=false\npackage-lock=true",
     "strict-allow-scripts=false",
     "ignore-scripts=false",
     "registry=https://example.invalid",
@@ -1319,6 +1352,27 @@ describe("runDependencyBootstrap — registry egress", () => {
       reason: "project-npm-config",
     });
   });
+
+  it.each(["npm-shrinkwrap.json", "package-lock.json"])(
+    "refuses package-lock=false if %s appears before spawn",
+    async (file) => {
+      const root = tempRoot();
+      const plan = installPlan(root);
+      writeFileSync(join(root, ".npmrc"), "package-lock=false\n");
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const outcome = await runDependencyBootstrap(plan, {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => {
+          writeFileSync(join(root, file), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+          return Promise.resolve(fakeEgressProxy());
+        },
+      });
+      expect(rec.calls()).toHaveLength(0);
+      expect(outcome.summary.completionRecorded).toBe(false);
+      expect(outcome.summary.state).toBe("failed");
+    },
+  );
 
   it("refuses CR-only hidden npm settings at the final pre-spawn boundary", async () => {
     const root = tempRoot();

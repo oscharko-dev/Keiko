@@ -977,6 +977,22 @@ function hostShellPlanRefusal(
   }
 }
 
+function approvedProjectSettings(text: string, root: string, fs: WorkspaceFs): boolean {
+  const settings = new Set(text.split(/[\r\n]+/u).map((raw) => raw.trim()));
+  // Without a root lockfile this opts out of a write already prohibited by --no-save.
+  // Never let npm ignore existing pins. Rechecked at spawn, before npm can read the project.
+  if (
+    settings.delete("package-lock=false") &&
+    LOCKFILES.some((name) => optionalInspectionStat(fs, join(root, name)) !== undefined)
+  )
+    return false;
+  for (const line of settings) {
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    if (!SAFE_PROJECT_NPM_SETTINGS.has(line)) return false;
+  }
+  return true;
+}
+
 function projectNpmConfigApproved(
   root: string,
   fs: WorkspaceFs,
@@ -989,15 +1005,7 @@ function projectNpmConfigApproved(
     if (!stat.isFile || stat.isSymbolicLink || stat.size > 16_384) return false;
     const read = fs.readFileUtf8SameDescriptor?.(path, 16_384, "reject", stat);
     if (read === undefined) return false;
-    return read.rawText.split(/[\r\n]+/u).every((raw) => {
-      const line = raw.trim();
-      return (
-        line === "" ||
-        line.startsWith("#") ||
-        line.startsWith(";") ||
-        SAFE_PROJECT_NPM_SETTINGS.has(line)
-      );
-    });
+    return approvedProjectSettings(read.rawText, root, fs);
   } catch (error) {
     reportDependencyBootstrapFailure({ onFailure }, "inspection", error);
     return false;

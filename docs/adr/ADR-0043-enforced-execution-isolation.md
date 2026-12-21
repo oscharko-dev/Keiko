@@ -766,8 +766,12 @@ cannot confine; only a caller that explicitly selects the `inherit` compatibilit
 inherit host network. The child receives the ephemeral empty HOME every
 governed command receives (C5). Its registry is the one the server resolves from the person's or
 administrator's npm configuration outside the workspace (#4877, below), and a
-project-level `.npmrc` permits only the closed guard settings `strict-allow-scripts=true`,
-`ignore-scripts=true` and `engine-strict=true`, plus blank and comment lines. Every other setting,
+project-level `.npmrc` permits the guard settings `strict-allow-scripts=true`,
+`ignore-scripts=true` and `engine-strict=true`, plus blank and comment lines. Keiko accepts the
+literal `package-lock=false` only when both `package-lock.json` and `npm-shrinkwrap.json` are absent
+at planning and immediately before spawn. The governed install already forbids creating a root
+lockfile with `--no-save`. It still requires and validates npm's internal installation record under
+`node_modules`. A conflicting root lockfile, any other setting,
 unreadable or oversized config, interpolation or unsafe descriptor refuses the bootstrap
 (`refused`, `project npm config present`). Config admission is checked again immediately before
 the npm spawn and config identity participates in the process-owned installation receipt. The
