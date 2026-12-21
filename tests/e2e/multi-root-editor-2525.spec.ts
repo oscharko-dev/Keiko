@@ -1,3 +1,4 @@
+import { activateWindow } from "./support/window-chrome.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { WorkspaceManifest } from "@oscharko-dev/keiko-contracts";
@@ -134,6 +135,8 @@ async function expectHitTargets(controls: Locator, count: number): Promise<void>
       })),
     )
     .toEqual({ count, undersized: [] });
+  // Exercise Playwright's pointer checks without opening a file or removing a root.
+  for (const control of await controls.all()) await control.click({ trial: true });
 }
 
 async function verifyResponsiveExplorer(page: Page): Promise<void> {
@@ -150,6 +153,9 @@ async function verifyResponsiveExplorer(page: Page): Promise<void> {
       ),
     )
     .toBeLessThan(1);
+  // The Editor raised by the preceding journey covers part of Files. Raise Files
+  // before checking the actual click targets and scanning its entire explorer.
+  await activateWindow(page.locator('[data-window-id="issue-2525-files"]'));
   await test.step("#4885 keeps both folder paths usable at 320 px and 200% text", async () => {
     await expectHitTargets(explorer.locator(".files-root-input"), 2);
   });
