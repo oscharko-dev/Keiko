@@ -2031,6 +2031,10 @@ function readNpmTagBuild(coordinates) {
   const runPath = `${base}/runs/${String(coordinates.runId)}`;
   const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
   assertNpmQualificationRun(workflowRun, coordinates);
+  // The portable assets are bound to the attempt authorize named; the npm root must be too.
+  if (workflowRun.run_attempt !== Number(process.env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT)) {
+    fail("the npm qualification run attempt is not the one the release authorized.");
+  }
   assertQualifiedNpmTagAtHead(coordinates);
   const artifacts = readNpmQualificationList(
     `${runPath}/artifacts`,
@@ -2202,8 +2206,12 @@ function readQualifiedNpmRoot(
     file: "keiko-root.tgz",
     maximumBytes: maxPortableArchiveBytes,
   });
+  // #4931: the stage job's digest reaches the publisher through the receipts. Each native job
+  // admitted the downloaded root only after it matched the digest the stage job output and
+  // recorded it as productSha256; assertNpmReleaseReceipts below requires every receipt to name the
+  // digest of exactly these downloaded bytes.
   const productSha256 = sha256FileChunked(tarballPath);
-  assertNpmReleaseTarball(tarballPath, process.env.KEIKO_NPM_PRODUCT_SHA256 ?? productSha256);
+  assertNpmReleaseTarball(tarballPath, productSha256);
   const receipts = receiptArtifacts.map(({ target, artifact }) => {
     const path = extractNpmQualificationFile({
       repository,

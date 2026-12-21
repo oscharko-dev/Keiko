@@ -1468,7 +1468,12 @@ describe("native npm runtime qualification", () => {
       "${{ needs.authorize.outputs.run-id }}",
     );
     expect(publish.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID).toBeUndefined();
+    // The stage digest now reaches the publisher through the receipts: each native job admits the
+    // downloaded root only against the stage job's output and records it (#4931).
     expect(publish.env.KEIKO_NPM_PRODUCT_SHA256).toBeUndefined();
+    const admission = native.steps.find((step) => step.id === "native-admission");
+    expect(admission.env.STAGED_ROOT_SHA256).toBe("${{ inputs.staged_root_sha256 }}");
+    expect(admission.run).toContain("$env:STAGED_ROOT_SHA256");
     expect(publish.env.KEIKO_NPM_PRODUCT_TARBALL).toBeUndefined();
     expect(publish.env.KEIKO_NPM_RUNTIME_RECEIPT_DIR).toBeUndefined();
   });
