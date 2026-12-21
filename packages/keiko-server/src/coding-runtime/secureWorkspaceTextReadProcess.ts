@@ -30,7 +30,7 @@ export interface SecureWorkspaceReadChild {
     on(event: "data", listener: (chunk: Uint8Array) => void): unknown;
     on(event: "error", listener: () => void): unknown;
   };
-  readonly stderr: { on(event: "data", listener: (chunk: Uint8Array) => void): unknown };
+  readonly stderr: SecureWorkspaceReadChild["stdout"];
   readonly stdin: { end(data: Uint8Array): void };
   on(event: "error" | "close", listener: (code?: number | null) => void): unknown;
   kill(): void;
@@ -159,9 +159,13 @@ function runOneShot(
         }
       }
     });
-    child.stdout.on("error", () => {
-      abort();
-    });
+    const pipeFailed = (): void => {
+      if (settled) return;
+      child.kill();
+      void finish(new SecureWorkspaceReadProcessError("process-failed"));
+    };
+    child.stdout.on("error", pipeFailed);
+    child.stderr.on("error", pipeFailed);
     child.stderr.on("data", (chunk) => {
       chunk.fill(0);
       if (settled) return;

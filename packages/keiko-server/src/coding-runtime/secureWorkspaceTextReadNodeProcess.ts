@@ -26,7 +26,7 @@ export interface SecureWorkspaceReadNodeChild {
   readonly stdout: {
     on(event: "data" | "error", listener: ((chunk: Uint8Array) => void) | (() => void)): unknown;
   };
-  readonly stderr: { on(event: "data", listener: (chunk: Uint8Array) => void): unknown };
+  readonly stderr: SecureWorkspaceReadChild["stdout"];
   kill(signal: "SIGKILL"): boolean;
   on(event: "error" | "close", listener: (code?: number | null) => void): unknown;
   once(event: "close", listener: () => void): unknown;
@@ -100,7 +100,11 @@ function nodeOptions(cwd: string): NodeSpawnOptions {
 }
 
 function hasReadPipes(child: Partial<SecureWorkspaceReadNodeChild>): boolean {
-  return Boolean(child.stdin && child.stdout && child.stderr);
+  if (child.stdin && child.stdout && child.stderr) return true;
+  child.stdin?.on("error", () => undefined);
+  child.stdout?.on("error", () => undefined);
+  child.stderr?.on("error", () => undefined);
+  return false;
 }
 
 function adaptNodeChild(child: SecureWorkspaceReadNodeChild): SecureWorkspaceReadChild {

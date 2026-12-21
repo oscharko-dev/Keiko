@@ -2547,6 +2547,12 @@ function reserveWindowsTermination(
   return reservation;
 }
 
+// A refused launch can leave unconnected control pipes. settleOnClose handles
+// stdout, stderr and the authoritative creation error.
+function observeUnconnectedPipes(child: Partial<Pick<ChildProcess, "stdio">>): void {
+  for (const pipe of child.stdio?.slice(3) ?? []) pipe?.on("error", () => undefined);
+}
+
 function spawnChild(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -2595,10 +2601,9 @@ function spawnChild(
       ...(target.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
       ...stepDescriptors(target),
     });
-    // A pid-less child has no descriptors to configure. Let settleOnClose observe the
-    // pending OS error and release the step exactly once.
     if (child.pid !== undefined)
       startConfinedStep(child, { target, deps, state, frames, deadline });
+    else observeUnconnectedPipes(child);
     return child;
   } catch (error) {
     cleanup(state, input.signal);

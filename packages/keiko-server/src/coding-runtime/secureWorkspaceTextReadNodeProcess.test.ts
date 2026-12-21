@@ -73,6 +73,23 @@ describe("Node secure workspace-read process adapter", () => {
     expect(listen.mock.calls.some(([event]) => event === "error")).toBe(true);
   });
 
+  it("settles a read transport failure on stderr even when the child closes with zero", async () => {
+    const fake = fakeChild();
+    const stderr = new PassThrough();
+    const factory = createNodeSecureWorkspaceReadProcessFactory({
+      binding,
+      safeCwd: "/Applications/Keiko.app/Contents/Resources/runtime",
+      spawn: () => ({ ...fake.child, stderr }),
+    });
+    const run = factory.create(artifact).run({
+      stdin: Buffer.from("KSR1"),
+      signal: new AbortController().signal,
+    });
+    if (stderr.listenerCount("error")) stderr.emit("error", new Error("read ENOTCONN"));
+    fake.close(0);
+    await expect(run).rejects.toMatchObject({ reason: "process-failed" });
+  });
+
   it("spawns the closed executable with fixed empty launch authority", async () => {
     const fake = fakeChild();
     const spawn = vi.fn(() => fake.child);

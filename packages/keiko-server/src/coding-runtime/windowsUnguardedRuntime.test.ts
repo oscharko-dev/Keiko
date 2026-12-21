@@ -274,6 +274,28 @@ describe("a Windows run whose supervisor is blocked", () => {
     if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
   });
 
+  it("observes errors on all five pipes while Windows reports a creation refusal", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup("started", os.host, true);
+    const stdio = Array.from({ length: 5 }, () => new PassThrough());
+    const child = Object.assign(new EventEmitter(), { stdio });
+    const monitored: boolean[] = [];
+    createProcess.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        for (const pipe of stdio) {
+          monitored.push(pipe.listenerCount("error") > 0);
+          if (pipe.listenerCount("error")) pipe.emit("error", new Error("read ENOTCONN"));
+        }
+        child.emit("error", Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" }));
+      });
+      return child;
+    });
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
+    expect(monitored).toEqual([true, true, true, true, true]);
+    expect(os.spawned).toHaveLength(1);
+  });
+
   it.each(["throw", "event"])(
     "rechecks admission when Windows refuses the actual helper after a successful probe via %s",
     async (channel) => {

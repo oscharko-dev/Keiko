@@ -1827,6 +1827,29 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     },
   );
 
+  it("drains both control pipe errors before settling a step creation refusal", async () => {
+    const h = harness();
+    const monitored: boolean[] = [];
+    const run = runCommand(input(new AbortController().signal), {
+      ...h.deps,
+      spawn: (...args) => {
+        const child = h.deps.spawn(...args);
+        Reflect.deleteProperty(child, "pid");
+        queueMicrotask(() => {
+          for (const pipe of [control(h.child), answers(h.child)]) {
+            monitored.push(pipe.listenerCount("error") > 0);
+            if (pipe.listenerCount("error")) pipe.emit("error", new Error("read ENOTCONN"));
+          }
+          child.emit("error", Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" }));
+        });
+        return child;
+      },
+    });
+    await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+    expect(monitored).toEqual([true, true]);
+    expect(h.released()).toBe(1);
+  });
+
   it.each(["UNKNOWN", "EMFILE"])("settles a pid-less step with no pipes and %s", async (code) => {
     const h = harness();
     const failure = Object.assign(new Error("spawn failed"), { code });
