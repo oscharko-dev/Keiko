@@ -1850,6 +1850,28 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
+  it("preserves the OS error when stdin was requested but no descriptors exist", async () => {
+    const h = harness();
+    const failure = Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" });
+    const run = runCommand(
+      { ...input(new AbortController().signal), stdin: "test" },
+      {
+        ...h.deps,
+        spawn: (...args) => {
+          const child = h.deps.spawn(...args);
+          for (const key of ["pid", "stdin", "stdout", "stderr", "stdio"])
+            Reflect.deleteProperty(child, key);
+          queueMicrotask(() => {
+            child.emit("error", failure);
+          });
+          return child;
+        },
+      },
+    );
+    await expect(run).rejects.toBe(failure);
+    expect(h.released()).toBe(1);
+  });
+
   it.each(["UNKNOWN", "EMFILE"])("settles a pid-less step with no pipes and %s", async (code) => {
     const h = harness();
     const failure = Object.assign(new Error("spawn failed"), { code });

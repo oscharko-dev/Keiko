@@ -2547,9 +2547,10 @@ function reserveWindowsTermination(
   return reservation;
 }
 
-// A refused launch can leave unconnected control pipes. settleOnClose handles
-// stdout, stderr and the authoritative creation error.
+// A refused launch can leave unconnected input and control pipes. settleOnClose
+// handles stdout, stderr and the authoritative creation error.
 function observeUnconnectedPipes(child: Partial<Pick<ChildProcess, "stdio">>): void {
+  child.stdio?.[0]?.on("error", () => undefined);
   for (const pipe of child.stdio?.slice(3) ?? []) pipe?.on("error", () => undefined);
 }
 
@@ -2810,13 +2811,14 @@ function failWindowsStepControl(ctx: ExecContext, message: string): void {
 function runSpawnedChild(ctx: ExecContext): Promise<CommandResult> {
   return new Promise<CommandResult>((resolve, reject) => {
     settleOnClose(ctx, resolve, reject);
+    if (ctx.child.pid === undefined) return;
     wireStreams(ctx.child, ctx.buffers, ctx.deps, ctx.state, ctx.input);
     if (ctx.deadline.preventsStepLaunch()) {
       armTimersAndAbort(ctx);
       return;
     }
     try {
-      if (ctx.child.pid !== undefined) ctx.input.onSpawn?.(ctx.child.pid);
+      ctx.input.onSpawn?.(ctx.child.pid);
     } catch (error) {
       ctx.state.spawnCallbackError = asError(error, "spawn callback failed");
       terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "spawn-callback-error");

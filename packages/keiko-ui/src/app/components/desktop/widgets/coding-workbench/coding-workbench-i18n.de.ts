@@ -1665,7 +1665,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure.runtime-supervisor-refused":
     "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil Windows den Start verweigert hat. Starte die Aufgabe erneut. Tritt es wieder auf, bitte deine Administration um Hilfe.",
   "codingWorkbench.event.failure.runtime-path-lookup-denied":
-    "Keiko konnte den Coding-Lauf auf diesem Windows-Computer nicht starten, weil Windows der geschützten Coding-Umgebung eine nötige Ordnerabfrage verweigert hat. Ein neuer Start hilft nicht, und keine Einstellung in Keiko ändert das bisher. Erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter. Die Ursache steht auf der Keiko-Hilfeseite zu blockierten Coding-Läufen.",
+    "Windows hat eine Ordnerabfrage verweigert, die Keiko zum Start des Coding-Laufs auf diesem Windows-Computer benötigt. Erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.generic":
     "Dieser Schritt konnte nicht abgeschlossen werden. Versuche es erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":

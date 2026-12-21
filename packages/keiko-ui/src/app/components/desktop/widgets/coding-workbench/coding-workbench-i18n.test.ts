@@ -297,6 +297,12 @@ describe("Coding Workbench translations", () => {
     expect(translateCodingWorkbench("de", key)).toContain("auf diesem Windows-Computer");
   });
 
+  it("describes a refused Windows lookup on either process backend", () => {
+    const key = "codingWorkbench.event.failure.runtime-path-lookup-denied";
+    expect(translateCodingWorkbench("en", key)).not.toContain("protected coding environment");
+    expect(translateCodingWorkbench("de", key)).not.toContain("geschützten Coding-Umgebung");
+  });
+
   it("points a refused folder grant at a folder that belongs to the person", () => {
     const acl = "codingWorkbench.event.failure.runtime-supervisor-grants-acl";
     expect(translateCodingWorkbench("en", acl)).toContain("your own user folder");

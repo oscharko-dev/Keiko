@@ -293,6 +293,7 @@ function testAsyncSupervisor(
   spawn: CodingRuntimeSpawnFn,
   prepare: (signal: AbortSignal) => Promise<void>,
   planSandbox = testSandboxPlanner,
+  tracking = false,
 ): RuntimeProcessSupervisor {
   const backend = new TestRuntimeProcessBackend(
     spawn,
@@ -308,7 +309,12 @@ function testAsyncSupervisor(
       ): Promise<RuntimeProcessTree> {
         await prepare(admission.signal);
         admission.beforeSpawn();
-        return backend.spawnOwnedTree(request);
+        const tree = backend.spawnOwnedTree(request);
+        return tracking
+          ? Object.assign(tree, {
+              isolation: (): "process-guard-unavailable" => "process-guard-unavailable",
+            })
+          : tree;
       },
     }),
     runId: "run-1988",
@@ -5459,49 +5465,53 @@ describe("coding runtime manager", () => {
 
   // #4774: on a real host the closed stdout can fail the handshake before the exit is known. The
   // start then owns the teardown, and the drained cause must still name the failure.
-  it("names a denied Windows path lookup when the handshake fails before the exit is seen", async () => {
-    const fixture = createManagedFixture();
-    const child = fakeChild();
-    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
-    const manager = createTestCodingRuntimeManager({
-      processEnv: {},
-      diagnostics,
-      supervisor: testAsyncSupervisor(
-        () => ({
-          ...child.handle,
-          kill: (): void => {
-            child.exit(1);
+  it.each([false, true])(
+    "names a denied Windows path lookup when the handshake fails before the exit is seen (tracking %s)",
+    async (tracking) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        diagnostics,
+        supervisor: testAsyncSupervisor(
+          () => ({
+            ...child.handle,
+            kill: (): void => {
+              child.exit(1);
+            },
+          }),
+          () => Promise.resolve(),
+          testWindowsStartupSandbox,
+          tracking,
+        ),
+        openCodeLifecycleAdapter: {
+          handshake: () => {
+            child.stderr.write("EPERM: operation not permitted, realpath\n");
+            return Promise.resolve({ ok: false, reason: "closed" });
           },
-        }),
-        () => Promise.resolve(),
-        testWindowsStartupSandbox,
-      ),
-      openCodeLifecycleAdapter: {
-        handshake: () => {
-          child.stderr.write("EPERM: operation not permitted, realpath\n");
-          return Promise.resolve({ ok: false, reason: "closed" });
         },
-      },
-    });
+      });
 
-    await expect(
-      manager.start(
-        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
-      ),
-    ).resolves.toEqual({
-      ok: false,
-      failureCode: "runtime-path-lookup-denied",
-      retryable: false,
-    });
-    expect(diagnostics.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        correlationId: "run-1988",
-        operation: "coding-runtime.exit",
-        runtimeStartupErrno: "EPERM",
-        runtimeStartupFsOperation: "realpath",
-      }),
-    );
-  });
+      await expect(
+        manager.start(
+          launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        ),
+      ).resolves.toEqual({
+        ok: false,
+        failureCode: "runtime-path-lookup-denied",
+        retryable: false,
+      });
+      expect(diagnostics.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          correlationId: "run-1988",
+          operation: "coding-runtime.exit",
+          runtimeStartupErrno: "EPERM",
+          runtimeStartupFsOperation: "realpath",
+        }),
+      );
+    },
+  );
 
   // The Codex start folds onto the exit's teardown the same way the OpenCode one does: the attach
   // fails while the exit's own teardown is reaping the real native tree, so the start must not reap

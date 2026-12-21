@@ -1467,9 +1467,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const active = createActiveRuntime(request, launched.tree, this.deps, lifecycleAdapter);
     this.active = active;
     const startupPaths =
-      launched.sandboxAttestation.backend === "windows-wfp"
-        ? windowsStartupPaths(launch)
-        : undefined;
+      launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
     this.attachRuntime(active, startupPaths);
     if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
