@@ -1824,7 +1824,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.not-run":
     "Verification did not run to completion: a step was skipped, denied or cancelled. That is not a failing check.",
   "codingWorkbench.activity.verification.isolation-unavailable":
-    "Not checked: Keiko runs project checks only in a protected area, and none is available on this computer. Keiko uses the protection built into macOS and Windows, or Docker or Podman. The change is kept. Check it yourself, or start Docker and run the check again.",
+    "Keiko could not start a protected environment for this check. Keiko can use the protection built into macOS and Windows. Windows application control can block the helper. Any edits are preserved. If permitted, start Docker or Podman and try again.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko could not install the project's dependencies, so no check ran. Review the project's dependency settings and resolve the installation issue before verifying again.",
   "codingWorkbench.activity.git.prepared": "Prepared here; no further decision is needed.",

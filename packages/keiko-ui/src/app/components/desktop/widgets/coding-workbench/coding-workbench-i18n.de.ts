@@ -1889,7 +1889,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.verification.not-run":
     "Die Verifizierung ist nicht vollständig gelaufen: Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen. Das ist keine fehlgeschlagene Prüfung.",
   "codingWorkbench.activity.verification.isolation-unavailable":
-    "Nicht geprüft: Keiko führt Projektprüfungen nur in einem geschützten Bereich aus, und auf diesem Computer steht keiner bereit. Keiko nutzt dafür den Schutz, der in macOS und Windows eingebaut ist, oder Docker bzw. Podman. Deine Änderung bleibt erhalten. Prüfe sie selbst, oder starte Docker und prüfe erneut.",
+    "Keiko konnte keine geschützte Umgebung starten. Für diese Prüfung kann Keiko den integrierten Schutz von macOS und Windows nutzen. Die Anwendungssteuerung von Windows kann das Hilfsprogramm blockieren. Vorhandene Änderungen bleiben erhalten. Wenn erlaubt, starte Docker oder Podman und versuche es erneut.",
   "codingWorkbench.activity.verification.dependencies-unavailable":
     "Keiko konnte die Abhängigkeiten des Projekts nicht installieren, deshalb lief keine Prüfung. Prüfe die Einstellungen für die Projektabhängigkeiten und behebe das Installationsproblem, bevor du erneut verifizierst.",
   "codingWorkbench.activity.git.prepared":
