@@ -77,14 +77,29 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       lastRun = undefined;
     });
 
+    // #4931: the stage job's digest reaches the publisher only through the native receipts.
     it("refuses a staged root digest that disagrees with the verified artifact", () => {
+      const other = { productSha256: "f".repeat(64) };
       lastRun = runPublish({
         npmBody: npmStub("", { failOnPublish: true }),
         initState: { published: false },
-        qualificationEnv: { KEIKO_NPM_PRODUCT_SHA256: "f".repeat(64) },
+        npmReceiptOverrides: { "macos-arm64": other, "macos-x64": other, "windows-x64": other },
       });
       expect(lastRun.status).toBe(1);
-      expect(lastRun.stderr).toContain("does not match the staged release digest");
+      expect(lastRun.stderr).toContain(
+        "an npm runtime receipt does not match the exact staged release",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses a tag build attempt other than the one the release authorized", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: { tagBuild: { run_attempt: 2 } },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("is not the one the release authorized");
       expectNoPublicationSideEffect(lastRun.calls);
     });
 
@@ -1266,7 +1281,6 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         qualificationEnv: {
           ...NO_REGISTRY_TOKEN_ENV,
           ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
-          KEIKO_NPM_PRODUCT_SHA256: undefined,
         },
         npmQualificationOptions: {
           run: { status: "in_progress", conclusion: null },

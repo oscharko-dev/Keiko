@@ -118,6 +118,15 @@ function targetSupportLaunchers(target) {
     : ["support/keiko-support.sh"];
 }
 
+// The stable tag build attempt authorize names: the portable assets and, since #4931, the npm root
+// come from that one attempt. runPublish sets it from the npm qualification fixture.
+let fixtureBuildAttempt = 1;
+
+function authorizedBuildAttempt(env) {
+  const attempt = Number(env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT);
+  return Number.isSafeInteger(attempt) && attempt > 0 ? attempt : 1;
+}
+
 function portableManifest(target, archivePath, assetId) {
   const archiveBytes = readFileSync(archivePath);
   const archiveSha256 = digestFor(archiveBytes);
@@ -128,7 +137,7 @@ function portableManifest(target, archivePath, assetId) {
   ];
   const provenanceText = `${JSON.stringify({
     artifact: target.assetName,
-    buildWorkflowAttempt: 1,
+    buildWorkflowAttempt: fixtureBuildAttempt,
     buildWorkflowRunId: 123456789,
     packageVersion: RELEASE_VERSION,
     sourceCommitSha: HEAD_SHA,
@@ -354,7 +363,7 @@ function portableProvenance(provenanceSha256) {
     rootPackageTarballSha256: DIGEST_B,
     packagedAppTreeSha256: DIGEST_C,
     buildWorkflowRunId: 123456789,
-    buildWorkflowAttempt: 1,
+    buildWorkflowAttempt: fixtureBuildAttempt,
     provenanceStatementPath: "evidence/provenance.intoto.jsonl",
     provenanceStatementSha256: provenanceSha256,
   };
@@ -1729,19 +1738,22 @@ function writeNpmQualificationFixture(directory, archive, receipts, options) {
   const jobs = [...fixtureTagBuildStageJobs(options), ...native.jobs];
   const releaseJobs = fixtureReleaseQualificationJobs(options);
   const attempt = (list) => Math.max(1, ...list.map((job) => job.run_attempt));
-  return writeNpmQualificationState(directory, {
+  // authorize names the tag build's attempt; an override of the run models a later re-run.
+  const authorizedAttempt = Math.max(
+    attempt(jobs),
+    ...Object.values(options.receiptAttempts ?? {}),
+  );
+  const path = writeNpmQualificationState(directory, {
     downloads,
     stage,
     receipts: native.artifacts,
     jobs,
     releaseJobs,
-    tagBuild: fixtureTagBuildRun(
-      Math.max(attempt(jobs), ...Object.values(options.receiptAttempts ?? {})),
-      options.tagBuild,
-    ),
+    tagBuild: fixtureTagBuildRun(authorizedAttempt, options.tagBuild),
     run: fixtureReleaseRun(attempt(releaseJobs), options.run),
     options,
   });
+  return { path, authorizedAttempt };
 }
 
 function qualifiedNpmReceiptBytes(
@@ -1799,16 +1811,17 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
     receipts[target] = receipt;
     writeFileSync(join(targetDirectory, "npm-runtime-receipt.json"), receipt);
   }
+  const qualification = writeNpmQualificationFixture(
+    directory,
+    artifactBytes,
+    receipts,
+    qualificationOptions,
+  );
   return {
     KEIKO_NPM_RELEASE_RUN_ID: String(npmReleaseRunId),
-    KEIKO_TEST_NPM_QUALIFICATION_FIXTURE: writeNpmQualificationFixture(
-      directory,
-      artifactBytes,
-      receipts,
-      qualificationOptions,
-    ),
+    KEIKO_TEST_NPM_QUALIFICATION_FIXTURE: qualification.path,
+    KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: String(qualification.authorizedAttempt),
     KEIKO_NPM_PRODUCT_TARBALL: tarballPath,
-    KEIKO_NPM_PRODUCT_SHA256: productSha256,
     KEIKO_NPM_RUNTIME_RECEIPT_DIR: receiptsPath,
     KEIKO_TEST_NPM_PRODUCT_INTEGRITY: `sha512-${createHash("sha512").update(artifactBytes).digest("base64")}`,
   };
@@ -1845,6 +1858,7 @@ export function runPublish({
       ...qualificationEnv,
     },
   });
+  fixtureBuildAttempt = authorizedBuildAttempt(env);
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
       portableDir,
@@ -1855,6 +1869,7 @@ export function runPublish({
   try {
     return runOrchestrator(env, extraArgs, logFile, stateFile);
   } finally {
+    fixtureBuildAttempt = 1;
     rmSync(binDir, { recursive: true, force: true });
     rmSync(portableDir, { recursive: true, force: true });
   }
