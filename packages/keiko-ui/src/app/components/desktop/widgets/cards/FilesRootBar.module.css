@@ -1,4 +1,5 @@
 .cmpRootBar {
+  composes: cmpTargetScope from "./FilesPresentation.module.css";
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -11,6 +12,7 @@
 
 .cmpControls {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
   padding-right: var(--files-root-action-reserve);
 }
@@ -19,6 +21,13 @@
   display: flex;
   gap: 5px;
   min-width: 0;
+}
+
+.cmpPath > input,
+.cmpPath > button,
+.cmpControls > button {
+  min-width: var(--files-target-size);
+  min-height: var(--files-target-size);
 }
 
 .cmpForward {
