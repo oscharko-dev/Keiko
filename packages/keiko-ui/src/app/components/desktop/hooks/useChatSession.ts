@@ -3187,12 +3187,12 @@ function noEligibleSessionModels(state: SessionState, loading: boolean): boolean
 function handleStreamUngroundedTransportFailure(
   caught: unknown,
   context: StreamFailureContext,
-  setError: Dispatch<SetStateAction<ChatError>>,
+  setReportedError: Dispatch<SetStateAction<ChatError>>,
   resolve: (outcome: SendAttemptOutcome) => void,
 ): void {
   const failure = canonicalTurnInProgressFailure(caught);
   retainStreamFailure(caught, context);
-  if (failure.canonicalTurnInProgress !== true) setError(errorMessage(caught));
+  if (failure.canonicalTurnInProgress !== true) setReportedError(errorMessage(caught));
   resolve({
     ...failure,
     correlationId: failure.correlationId ?? correlationIdOf(caught) ?? context.correlationId,
@@ -4002,9 +4002,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [canonicalVoiceOutboxStatus, setCanonicalVoiceOutboxStatus] = useState(
     canonicalVoicePageOutbox.status,
   );
-  const [reportedError, setError] = useState<ChatError>();
+  const [reportedError, setReportedError] = useState<ChatError>();
   const error = useChatError(reportedError);
-  const [sessionNotice, setNotice] = useState<string | typeof VOICE_ATTACHMENTS_OMITTED>();
+  const [sessionNotice, setSessionNotice] = useState<string | typeof VOICE_ATTACHMENTS_OMITTED>();
   const notice = sessionNoticeText(sessionNotice, uiLanguage);
   // Issue #185 — most recent grounded answer for the active chat. Cleared when the active
   // chat changes (see openChat) so a stale answer never overhangs into another conversation.
@@ -4097,7 +4097,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const prepareDraftClose = useCallback(async (): Promise<boolean> => {
     const saved = await chatDraft.controller.prepareClose();
     if (pendingAttachmentsRef.current.length > 0) {
-      setError(DRAFT_ATTACHMENTS_UNSAVED_ERROR);
+      setReportedError(DRAFT_ATTACHMENTS_UNSAVED_ERROR);
       return false;
     }
     return saved;
@@ -4155,7 +4155,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     if (removed !== undefined) {
       revokeAttachmentPreview(removed);
       void deletePendingImage(removed).catch(() => {
-        setError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
+        setReportedError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
       });
     }
     setPendingAttachments((previous) => previous.filter((attachment) => attachment.id !== id));
@@ -4168,7 +4168,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     for (const attachment of removed) {
       revokeAttachmentPreview(attachment);
       void deletePendingImage(attachment).catch(() => {
-        setError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
+        setReportedError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
       });
     }
     setPendingAttachments((previous) => (previous.length === 0 ? previous : []));
@@ -4194,7 +4194,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     for (const attachment of removed) {
       revokeAttachmentPreview(attachment);
       void deletePendingImage(attachment).catch(() => {
-        setError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
+        setReportedError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
       });
     }
     setPendingAttachments((previous) => {
@@ -4242,7 +4242,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const extracted = await reader.extractDocumentContext(documents, t, signal);
       const notices = extracted.failures;
       // A cancelled send reads no further file and reports no notice for the one it stopped.
-      if (notices.length > 0 && !signal.aborted) setError(notices.join(" "));
+      if (notices.length > 0 && !signal.aborted) setReportedError(notices.join(" "));
       const disclosures = extracted.entries.map((e) => ({
         id: e.id,
         displayName: e.displayName,
@@ -4322,7 +4322,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // for concurrent-call gating; the state is the source for renders.
   const updateSendStatus = useCallback((next: SendStatus) => {
     if (next === "queued") {
-      setNotice((current) => (current === VOICE_ATTACHMENTS_OMITTED ? undefined : current));
+      setSessionNotice((current) => (current === VOICE_ATTACHMENTS_OMITTED ? undefined : current));
       transcriptRead.current?.controller.abort();
       transcriptRead.current = undefined;
     }
@@ -4372,7 +4372,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     if (sendControllerRef.current === null) updateSendStatus("idle");
   }, [state.activeChat?.id, updateSendStatus]);
   const onObservationAbandoned = useCallback((): void => {
-    setError(t("chat.pendingObservation.unknown"));
+    setReportedError(t("chat.pendingObservation.unknown"));
   }, [t]);
   useRestoredToolTurn(
     state.activeChat,
@@ -4552,7 +4552,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const current = beginChatNavigation(navigationOwnerRef, mountedRef);
     async function run(): Promise<void> {
       setLoading(true);
-      setError(undefined);
+      setReportedError(undefined);
       try {
         const patch = await sharedBootstrapSession(autoCreate);
         if (!cancelled) {
@@ -4575,7 +4575,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
       } catch (error_) {
         if (!cancelled) {
-          if (current()) setError(errorMessage(error_));
+          if (current()) setReportedError(errorMessage(error_));
           else reportSupersededChatNavigation();
         }
       } finally {
@@ -4592,7 +4592,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     let catalogError: ChatError;
     return subscribeGatewayModelRefresh((result): void => {
       if (result.kind === "pending") {
-        setError(undefined);
+        setReportedError(undefined);
         setState((previous) => clearSessionModelsForPendingRefresh(previous));
         return;
       }
@@ -4602,7 +4602,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       if (result.kind === "failure") {
         catalogError = result.message;
-        setError(result.message);
+        setReportedError(result.message);
         setState((previous) => ({
           ...previous,
           modelCatalogStatus: "failed",
@@ -4612,7 +4612,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       const recoveredError = catalogError;
       catalogError = undefined;
-      setError((previous) => (previous === recoveredError ? undefined : previous));
+      setReportedError((previous) => (previous === recoveredError ? undefined : previous));
       setState((previous) => refreshSessionModels(previous, result));
     });
   }, []);
@@ -4732,7 +4732,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   }, [state.activeChat, state.activeProject, state.messages, syncRunSummaryMessage]);
 
   const setSelectedModel = useCallback((id: string) => {
-    setError(undefined);
+    setReportedError(undefined);
     const session = sessionStateRef.current;
     const chat = session.activeChat;
     setState((previous) => {
@@ -4783,7 +4783,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       .catch((error_): void => {
         if (pending.get(chat.id) !== choice) return;
         pending.delete(chat.id);
-        if (activeChatIdRef.current === chat.id) setError(errorMessage(error_));
+        if (activeChatIdRef.current === chat.id) setReportedError(errorMessage(error_));
         setState((previous) => restoreSavedModel(previous, choice.saved));
       });
   }, []);
@@ -4792,7 +4792,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const selectionUnavailable = sessionSelectionUnavailable(state);
   useSessionSelectionEvidence(state);
   const refuseHeldSelection = useCallback((): void => {
-    setError(t("chat.modelSelectionUnavailable"));
+    setReportedError(t("chat.modelSelectionUnavailable"));
     reportSessionSelection(sessionStateRef.current, "refused");
   }, [t]);
 
@@ -4818,14 +4818,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const current = beginChatNavigation(navigationOwnerRef, mountedRef);
       if (originalModelChoice === undefined && selectedSessionModelId === undefined) {
         if (selectionUnavailable) refuseHeldSelection();
-        else setError(NO_CONVERSATION_MODEL_MESSAGE);
+        else setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
         return undefined;
       }
       const choice = originalModelChoice ?? creationModelChoice;
       const preservedSelection = choice.kind === "explicit";
       const modelId = choice.kind === "explicit" ? choice.modelId : "";
-      setError(undefined);
-      setNotice(undefined);
+      setReportedError(undefined);
+      setSessionNotice(undefined);
       setStreamingAssistantMessage(undefined);
       // 0.3.0 release audit — a new conversation is a different conversation: whatever was staged
       // for the previous one must not be carried into it.
@@ -4859,7 +4859,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setState((previous) => sessionAfterChatCreate(previous, complete, preservedSelection));
         return complete.chat;
       } catch (error_) {
-        if (current()) setError(errorMessage(error_));
+        if (current()) setReportedError(errorMessage(error_));
         else reportSupersededChatNavigation();
         return undefined;
       }
@@ -4876,8 +4876,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const openProject = useCallback(
     async (project: ProjectWithAvailability): Promise<void> => {
-      setError(undefined);
-      setNotice(undefined);
+      setReportedError(undefined);
+      setSessionNotice(undefined);
       setStreamingAssistantMessage(undefined);
       // 0.3.0 release audit — a project switch changes the active conversation, so the one
       // app-wide composer must not carry the previous project's draft or staged files into it.
@@ -4922,7 +4922,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setLatestMemory(undefined);
       } catch (error_) {
         if (!current()) return reportSupersededChatNavigation(load.correlationId);
-        setError(errorMessage(error_));
+        setReportedError(errorMessage(error_));
       } finally {
         catalog.close();
       }
@@ -4943,8 +4943,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         )
       )
         return;
-      setError(undefined);
-      setNotice(undefined);
+      setReportedError(undefined);
+      setSessionNotice(undefined);
       setStreamingAssistantMessage(undefined);
       // Issue #152 — opening a different chat must abort any in-flight send so
       // a late response from the prior chat never lands here.
@@ -4976,7 +4976,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
       } catch (error_) {
         if (!current()) return reportSupersededChatNavigation();
-        setError(errorMessage(error_));
+        setReportedError(errorMessage(error_));
       }
     },
     [canonicalVoiceProjectionRef, resetComposerForConversationSwitch, state.activeChat?.id],
@@ -4986,8 +4986,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     async (path: string): Promise<ProjectWithAvailability | undefined> => {
       const trimmed = path.trim();
       if (trimmed.length === 0) return undefined;
-      setError(undefined);
-      setNotice(undefined);
+      setReportedError(undefined);
+      setSessionNotice(undefined);
       try {
         const created = await createProject({
           path: trimmed,
@@ -4996,11 +4996,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const projectPayload = await fetchProjects();
         setState((previous) => ({ ...previous, projects: Array.from(projectPayload.projects) }));
         await openProject(created.project);
-        if (pickChatModelId(state.models) === undefined) setError(NO_CONVERSATION_MODEL_MESSAGE);
-        setNotice(projectResponseWarningMessage(created));
+        if (pickChatModelId(state.models) === undefined)
+          setReportedError(NO_CONVERSATION_MODEL_MESSAGE);
+        setSessionNotice(projectResponseWarningMessage(created));
         return created.project;
       } catch (error_) {
-        setError(errorMessage(error_));
+        setReportedError(errorMessage(error_));
         return undefined;
       }
     },
@@ -5140,7 +5141,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           notifyTurnChat(payload.chat, beforeTurn, acknowledgedChatRef.current);
           if (payload.memory !== undefined) setLatestMemory(payload.memory);
           const outcome = completedSendOutcome(payload.messages, payload.attachmentDeliveries);
-          if (outcome.status === "failed") setError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
+          if (outcome.status === "failed") setReportedError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
           resolve(outcome);
         },
         onError: ({ code, message, correlationId }: SseErrorPayload): void => {
@@ -5164,7 +5165,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           const apiError = new ApiError(code, message, 0);
           if (correlationId !== undefined) apiError.correlationId = correlationId;
           retainStreamFailure(apiError, { ...context, kind: "sse-error" });
-          setError(errorMessage(apiError));
+          setReportedError(errorMessage(apiError));
           removeTempMessage(tempAssistantId);
           resolve({ status: "failed", correlationId });
         },
@@ -5237,7 +5238,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             }
             if (tools === undefined) {
               removeTempMessage(tempAssistantId);
-              setError(errorMessage(undefined));
+              setReportedError(errorMessage(undefined));
               resolve(undispatchedFailure(context.correlationId));
               return;
             }
@@ -5274,7 +5275,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               // UI does not silently swallow the failure. The server has already persisted the
               // user message at this point; removing it here is UI-only — it reappears on reload,
               // which matches the behaviour of sendUngroundedBuffered and sendGrounded.
-              handleStreamUngroundedTransportFailure(error_, context, setError, resolve);
+              handleStreamUngroundedTransportFailure(error_, context, setReportedError, resolve);
             }
           });
       });
@@ -5287,7 +5288,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     (signal: AbortSignal, correlationId?: string, stop?: () => void): SendAttemptOutcome => {
       stop?.();
       if (signal.aborted) return cancelledBeforeDispatch(correlationId);
-      if (latestSendSignalRef.current === signal) setError(t("chat.error.group.retry.message"));
+      if (latestSendSignalRef.current === signal)
+        setReportedError(t("chat.error.group.retry.message"));
       return undispatchedFailure(correlationId);
     },
     [t],
@@ -5368,7 +5370,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }));
         notifyTurnChat(result.chat, beforeTurn, acknowledgedChatRef.current);
         setLatestMemory(result.memory);
-        if (outcome.status === "failed") setError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
+        if (outcome.status === "failed") setReportedError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
         return outcome;
       } catch (error_) {
         if (error_ instanceof DOMException && error_.name === "AbortError") {
@@ -5376,7 +5378,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
         if (isSupersededOrAborted(chat.id, signal)) return { status: "cancelled" };
         const failure = canonicalTurnInProgressFailure(error_);
-        if (failure.canonicalTurnInProgress !== true) setError(errorMessage(error_));
+        if (failure.canonicalTurnInProgress !== true) setReportedError(errorMessage(error_));
         return failure;
       } finally {
         stopConsentWatch();
@@ -5508,7 +5510,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         }
         if (isSupersededOrAborted(chat.id, signal)) return { status: "cancelled" };
         const failure = canonicalTurnInProgressFailure(error_);
-        if (failure.canonicalTurnInProgress !== true) setError(errorMessage(error_));
+        if (failure.canonicalTurnInProgress !== true) setReportedError(errorMessage(error_));
         return failure;
       } finally {
         stopConsentWatch();
@@ -5551,7 +5553,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // GROUNDED_ATTACHMENT_NOTICE — see KEIKO-0793) states that the staged attachments were not
       // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
       // the user is told rather than silently ignored.
-      if (grounded && staged.length > 0) setError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
+      if (grounded && staged.length > 0) setReportedError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
       const delivery = sendDelivery(request, memory);
       if (hasGroundedRouteScope(chat)) {
         const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
@@ -5603,7 +5605,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (!mountedRef.current) return;
       releasePendingAttachments(attachments.consumedAttachmentIds);
       if (!ownsDisclosure) return;
-      if (attachments.voiceAttachmentsOmitted === true) setNotice(VOICE_ATTACHMENTS_OMITTED);
+      if (attachments.voiceAttachmentsOmitted === true) setSessionNotice(VOICE_ATTACHMENTS_OMITTED);
       setLastSentDocuments(attachments.disclosures);
       const delivered = new Set(deliveredImageIds);
       setLastSentImages(
@@ -5631,7 +5633,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         else setSubmittedDraft(undefined);
       }
       if (turn.kind === "uncertain" && decision === "confirmed") {
-        setError(undefined);
+        setReportedError(undefined);
         presentCompletedSend(turn.attachments, true);
         updateSendStatus("completed");
       }
@@ -5762,7 +5764,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         activeChatIdRef.current === request.chat.id &&
         latestSendSignalRef.current === request.signal
       ) {
-        setError(undefined);
+        setReportedError(undefined);
       }
       return { settled, persistence };
     },
@@ -5873,7 +5875,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const outcome = await cancelDesktopChatTurn({ chatId, canonicalTurnRef });
         if (ownsStoppedTurn(owner, attempt)) {
           unconfirmedStopTargetRef.current = null;
-          setError(undefined);
+          setReportedError(undefined);
         }
         // No running worker: the review may have been decided elsewhere, so show the saved state.
         if (!outcome.cancelled)
@@ -5889,7 +5891,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         failed = true;
         attempt ??= claimStoppedTurn(owner, predecessor, { chatId, controller });
         if (attempt !== undefined && ownsStoppedTurn(owner, attempt))
-          setError(t("chat.pendingCancellation.unconfirmed"));
+          setReportedError(t("chat.pendingCancellation.unconfirmed"));
         reportChatWorkFailure("Chat pending turn cancellation failed.", error_, correlationId);
       } finally {
         if (attempt !== undefined) settleStoppedToolTurn(owner, attempt, failed);
@@ -6109,7 +6111,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ): void => {
       if (selectionUnavailable && options?.canonicalVoiceTarget === undefined)
         refuseHeldSelection();
-      if (admission.error !== undefined) setError(admission.error);
+      if (admission.error !== undefined) setReportedError(admission.error);
     },
     [selectionUnavailable, refuseHeldSelection],
   );
@@ -6135,7 +6137,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       const { canonicalTarget, chat, project, content, modelId } = admission;
       if (skillSelectionBlocksSend(markdownSkill, chat.id, canonicalTarget)) {
-        setError(SKILL_SELECTION_UNAVAILABLE_ERROR);
+        setReportedError(SKILL_SELECTION_UNAVAILABLE_ERROR);
         return { status: "not-sent" };
       }
       const expectedSkillSelectionRevision =
@@ -6150,7 +6152,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // hits the isInFlight guard above (AC#2).
       updateSendStatus("queued");
       const clearedDraftRevision = clearAdmittedDraft(options, canonicalTarget);
-      setError(undefined);
+      setReportedError(undefined);
       // AC2 (#2670) — the queue re-attempts a retryable transport failure with the SAME optimistic
       // row, whose id reconciliation already replaced with the durable row it fetched. The id guard
       // alone would therefore project the transcript a second time next to that row, so a
@@ -6313,7 +6315,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
       } catch (error_) {
         if (mountedRef.current && activeChatIdRef.current === chatId)
-          setError(errorMessage(error_));
+          setReportedError(errorMessage(error_));
       }
     },
     [canonicalVoiceProjectionRef],
@@ -6324,7 +6326,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const registration: CanonicalVoiceDeliveryRuntimeRegistration = {
       sendRef: sendMessageRef,
       waitForSendSlotRef: waitForCanonicalVoiceSendSlotRef,
-      onDeliveryDelayed: () => setError(CANONICAL_VOICE_PENDING_ERROR),
+      onDeliveryDelayed: () => setReportedError(CANONICAL_VOICE_PENDING_ERROR),
       activeChatIdRef,
       reconcilePersistedTarget: reconcilePersistedCanonicalVoiceTarget,
     };
@@ -6544,7 +6546,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         clientTurnId.length === 0 ||
         clientTurnId.length > MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS
       ) {
-        setError(CANONICAL_VOICE_INPUT_ERROR);
+        setReportedError(CANONICAL_VOICE_INPUT_ERROR);
         return undefined;
       }
       // KEIKO-0692: voice-only precondition, with no equivalent in resolveSendMessageAdmission
@@ -6563,39 +6565,39 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // which another client could change the chat's grounding scope, so voice must fail closed
       // here, at enqueue time, on a value the typed path never needs to pre-validate.
       if (!isGroundingScopeIdentity(chat.groundingScopeIdentity)) {
-        setError(CANONICAL_VOICE_SCOPE_IDENTITY_ERROR);
+        setReportedError(CANONICAL_VOICE_SCOPE_IDENTITY_ERROR);
         return undefined;
       }
       let contentDigest: string;
       try {
         contentDigest = canonicalVoiceContentDigest(content);
       } catch {
-        setError(CANONICAL_VOICE_HASHING_ERROR);
+        setReportedError(CANONICAL_VOICE_HASHING_ERROR);
         return undefined;
       }
       const key = canonicalVoiceDeliveryKey(chat.id, clientTurnId);
       const active = canonicalVoiceDeliveriesRef.current.get(key);
       if (active !== undefined) {
         if (active.contentDigest === contentDigest) return active.promise;
-        setError(CANONICAL_VOICE_IDENTITY_ERROR);
+        setReportedError(CANONICAL_VOICE_IDENTITY_ERROR);
         return undefined;
       }
       const settled = canonicalVoiceSettledRef.current.get(key);
       if (settled !== undefined) {
         if (settled.contentDigest === contentDigest) return Promise.resolve(settled.outcome);
-        setError(CANONICAL_VOICE_IDENTITY_ERROR);
+        setReportedError(CANONICAL_VOICE_IDENTITY_ERROR);
         return undefined;
       }
       const existingProjection = canonicalVoiceProjectionRef.current.get(key);
       if (existingProjection !== undefined && existingProjection.content !== content) {
-        setError(CANONICAL_VOICE_IDENTITY_ERROR);
+        setReportedError(CANONICAL_VOICE_IDENTITY_ERROR);
         return undefined;
       }
       if (
         existingProjection === undefined &&
         !canonicalVoicePageOutboxHasCapacity(byteLength, input.allowReservedCapacity === true)
       ) {
-        setError(CANONICAL_VOICE_QUEUE_ERROR);
+        setReportedError(CANONICAL_VOICE_QUEUE_ERROR);
         return undefined;
       }
       const optimistic =
@@ -6639,7 +6641,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         });
         canonicalVoiceProjectionBytesRef.current += byteLength;
       }
-      setError(undefined);
+      setReportedError(undefined);
       setState((previous) =>
         previous.activeChat?.id !== chat.id ||
         previous.messages.some((message) => message.id === optimistic.id)
@@ -6664,7 +6666,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const chatId = activeChatIdRef.current;
     const suspended = new Set(canonicalVoicePageOutbox.status);
     if (chatId === undefined || !suspended.delete(chatId)) return;
-    setError(undefined);
+    setReportedError(undefined);
     publishCanonicalVoicePageOutboxStatus(suspended);
     launchChatWork(drainCanonicalVoiceQueue());
   }, [drainCanonicalVoiceQueue]);
@@ -6678,7 +6680,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     // no delivery in flight). Scoped to that turn: the interrupt is a no-op unless Voice still owns
     // the send, so a typed composer send is never touched.
     if (ownedActiveDelivery) interruptCanonicalVoiceDelivery();
-    setError(undefined);
+    setReportedError(undefined);
     launchChatWork(drainCanonicalVoiceQueue());
   }, [drainCanonicalVoiceQueue, interruptCanonicalVoiceDelivery]);
 
@@ -6705,7 +6707,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (refuseChatScopeSend(chat.id) !== undefined) return;
       updateSendStatus("queued");
       setRegeneratingMessageId(assistantMessageId);
-      setError(undefined);
+      setReportedError(undefined);
       setLatestGrounded(undefined);
       setLatestMemory(undefined);
       const controller = new AbortController();
@@ -6760,7 +6762,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           updateOwnedSendStatus(controller.signal, "cancelled");
           return;
         }
-        if (latestSendSignalRef.current === controller.signal) setError(errorMessage(error_));
+        if (latestSendSignalRef.current === controller.signal)
+          setReportedError(errorMessage(error_));
         updateOwnedSendStatus(controller.signal, "failed");
       } finally {
         stopModelStatusWatch();
@@ -6800,10 +6803,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }));
   }, []);
   const clearError = useCallback((): void => {
-    setError(undefined);
+    setReportedError(undefined);
   }, []);
   const clearNotice = useCallback((): void => {
-    setNotice(undefined);
+    setSessionNotice(undefined);
   }, []);
 
   const modelCatalogRead = useMemo<ChatModelCatalogRead | undefined>(

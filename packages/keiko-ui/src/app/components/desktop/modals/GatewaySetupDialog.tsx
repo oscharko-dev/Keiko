@@ -3439,8 +3439,8 @@ export function GatewaySetupDialog({
     void bffFetchJson("/api/gateway/setup", {
       method: "POST",
       body: JSON.stringify({ embeddingSelection: selection }),
-    }).catch((failure) => {
-      const details = errorDetails(failure);
+    }).catch((error_) => {
+      const details = errorDetails(error_);
       setError(details.message);
       setErrorCode(details.code);
     });

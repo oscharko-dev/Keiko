@@ -93,7 +93,9 @@ export function withKnowledgeEvidenceEpoch(
     call,
     callStream: async function* (request, signal): AsyncIterable<GatewayStreamChunk> {
       try {
-        yield* stream(guardedEvidenceRequest(request, assertCurrent), signal);
+        for await (const chunk of stream(guardedEvidenceRequest(request, assertCurrent), signal)) {
+          yield chunk;
+        }
       } finally {
         assertCurrent();
       }

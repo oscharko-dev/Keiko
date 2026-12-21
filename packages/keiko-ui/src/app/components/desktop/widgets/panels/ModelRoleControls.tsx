@@ -144,7 +144,7 @@ function RoleDialog({
       <div
         ref={ref}
         className={dialogStyles.confirmDialog}
-        role="dialog"
+        role="dialog" // NOSONAR typescript:S6819 — a native <dialog> would replace the managed focus trap and its backdrop styling.
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyId}
@@ -156,7 +156,7 @@ function RoleDialog({
         <div id={bodyId} className={dialogStyles.confirmBody}>
           {children}
         </div>
-        {error === null ? null : <p role="status">{t(error)}</p>}
+        {error === null ? null : <output>{t(error)}</output>}
         <div className={dialogStyles.confirmActions}>
           <Button disabled={pending} onClick={onCancel}>
             {t("settings.models.roleCancel")}
@@ -287,7 +287,7 @@ export function SearchModelControl({ settings, onSaved }: SelectionProps): React
         fallback={fallback}
         onChange={(value) => void preview(value || null)}
       />
-      {choice === null && error !== null ? <p role="status">{t(error)}</p> : null}
+      {choice === null && error !== null ? <output>{t(error)}</output> : null}
       {choice !== null ? (
         <RoleDialog
           title={t("settings.models.roleChangeSearch")}
@@ -359,12 +359,13 @@ function useRerankerSelection({ settings, onSaved }: SelectionProps): RerankerSe
   };
 }
 
-export function RerankerControl(props: SelectionProps): ReactNode {
-  const { settings } = props;
+export function RerankerControl({ settings, onSaved }: SelectionProps): ReactNode {
   const t = useTranslate();
   const openerRef = useRef<HTMLButtonElement>(null);
-  const { options, chosen, pending, error, choose, open, cancel, confirm } =
-    useRerankerSelection(props);
+  const { options, chosen, pending, error, choose, open, cancel, confirm } = useRerankerSelection({
+    settings,
+    onSaved,
+  });
   const currentLabel = settings.rerankerModelId ?? t("settings.models.roleOff");
   const choices = new Set([
     ...(options ?? []),

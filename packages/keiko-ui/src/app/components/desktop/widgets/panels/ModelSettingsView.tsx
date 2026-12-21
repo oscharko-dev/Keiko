@@ -1183,7 +1183,7 @@ function RolesSection({
         <SearchRoleRow embeddingModelId={embeddingModelId} settings={settings} publish={publish} />
         <RerankerRoleRow config={config} settings={settings} publish={publish} />
       </ul>
-      {failed ? <p role="status">{t("settings.models.roleLoadFailed")}</p> : null}
+      {failed ? <output>{t("settings.models.roleLoadFailed")}</output> : null}
     </section>
   );
 }
