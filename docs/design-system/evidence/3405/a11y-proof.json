@@ -88,7 +88,7 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "8898ed6495f3891ddc2d42e6f5bf05c7082289cf0b536129d40cb5d9169bbb34"
+      "sha256": "cd3bf3ee1483ad27edc4825ab54274315d664ffb00ec97ac8b5857debd391838"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
@@ -100,11 +100,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "08fae83f44aafa14cecd5b2e2cc622bd62a0ac9986d18bba5b59d5d3a2d8fe63"
+      "sha256": "0b0c9381f9eaa6660caaf18c156adcd63e48359a795bc2d5054057cc02f49010"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "baa9823482b64dbc6b76ecac1749a685aab51dcf843ae87b519d4293384a82e6"
+      "sha256": "c067579fbe126b1d7d7a6e820002850e3a0bdf6b56a8474e186e58c5467c6670"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",

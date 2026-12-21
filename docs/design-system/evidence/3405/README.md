@@ -1529,6 +1529,7 @@ of `afcce4d35`. The committed captures were kept; the change does not touch the 
 ## The pause before Keiko answers — 2026-12-21 (#4655)
 
 `api.ts` joins a transcription to its spoken turn, and the optional message catalogs gained the four
-texts of "Answer after a pause". The nine Chromium cases passed in 2.3 minutes in the Linux gates
-image with Node 26.13.1. The three records were renewed from a clean clone of `0c0b8ba5e`. The
-committed captures were kept; the change does not touch the update window.
+texts of "Answer after a pause". After the merge with the epic branch at `9462b9b1f` the nine
+Chromium cases passed in 2.1 minutes in the Linux gates image with Node 26.13.1. The three records
+were renewed from a clean clone of `aa28964f1`. The committed captures were kept; the change does
+not touch the update window.
