@@ -7790,9 +7790,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.memoria.step5.title": "Erinnerungen löschen",
   "help.topic.memoria.step5.body":
     "Löschen entfernt eine einzelne Erinnerung, und Keiko nutzt sie nicht mehr. Alles löschen fragt vorher nach und entfernt alle privaten Erinnerungen und ungenutzten Vorschläge.",
-  "help.topic.memoria.step6.title": "Gedächtnis erlauben oder stoppen",
+  "help.topic.memoria.step6.title": "Gedächtnis ausschalten",
   "help.topic.memoria.step6.body":
-    "Mit Gedächtnis erlauben schaltest du das Gedächtnis ein oder aus. Das Journal zeigt, was Keiko zuletzt gelernt, abgelehnt oder gelöscht hat.",
+    "Mit Gedächtnis erlauben schaltest du das Gedächtnis aus. In dieser Version lässt es sich nicht wieder einschalten. Das Journal zeigt, was Keiko zuletzt gelernt, abgelehnt oder gelöscht hat.",
   "help.topic.memoria.note":
     "Wenn du Keiko im Chat klar sagst, dass es sich etwas merken oder etwas vergessen soll, geschieht das in jedem Modus sofort. Einträge unter Nicht verwendet nutzt Keiko nicht. Dein Betreiber kann das Gedächtnis für die ganze Installation ausschalten.",
   "help.topic.quality.title": "Testfälle erzeugen und prüfen",
