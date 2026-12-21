@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Where does a paragraph go? · Keiko</title>
+    <meta
+      name="description"
+      content="Follow a document from your computer to a search model and into Chat. Check each destination before you add a file."
+    />
+    <!-- site:head -->
+  </head>
+  <body>
+    <!-- site:mast -->
+
+    <main class="wrap post" id="main">
+      <article class="prose">
+        <a href="blog.html">Keiko blog</a>
+        <p class="label">Field note · Model settings</p>
+        <h1>Where does a paragraph go?</h1>
+        <div class="art models" aria-hidden="true">
+          <div class="node">
+            <span aria-hidden="true" data-licon="database" data-size="18"></span
+            ><strong>Local index</strong>
+          </div>
+          <svg viewBox="0 0 100 56" fill="none" stroke="currentColor" stroke-width=".45">
+            <path d="M24 28H40C52 28 44 14 56 14H73M40 28C52 28 44 42 56 42H73" />
+          </svg>
+          <div class="endpoint">
+            <span aria-hidden="true" data-licon="search" data-size="18"></span> Search
+          </div>
+          <div class="endpoint">
+            <span aria-hidden="true" data-licon="llm" data-size="18"></span> Chat
+          </div>
+        </div>
+        <p>
+          Imagine a paragraph in an internal handbook. The file sits on your laptop. Before you add
+          it to a Knowledge Pod, find out which services could read that paragraph.
+        </p>
+        <h2>Before the first question</h2>
+        <p>
+          Keiko keeps the document index on your computer. To make passages searchable, it sends
+          text to the configured embedding model. This model turns text into numbers that help match
+          a question to a passage with a similar meaning.
+        </p>
+        <p>
+          A remote embedding service can receive document text as soon as processing begins. In
+          <strong>Settings → Models</strong>, identify the active embedding model and confirm where
+          the gateway routes requests.
+        </p>
+        <h2>Look for a second model</h2>
+        <p>
+          In the Pod’s <strong>Technical details</strong>, check
+          <strong>Context while processing</strong>. When enabled, a chat model adds context to
+          passages during processing. Check that destination too, including the default model if the
+          gateway chooses it.
+        </p>
+        <h2>When you ask in Chat</h2>
+        <p>
+          The answering model can receive your question, conversation history and relevant excerpts.
+          If you chose a connected Pod, retrieving information can also contact its source service.
+        </p>
+        <p>
+          For work that must stay on the device, confirm that each model runs locally and check
+          which connections and tools are enabled. A gateway on your computer could still forward
+          requests elsewhere. Use a harmless sample until you know the route.
+        </p>
+        <p>
+          <a
+            href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/what-leaves-your-machine.md"
+            >Review Keiko’s outbound connections</a
+          >
+          with your administrator before introducing sensitive material.
+        </p>
+        <aside>
+          <p class="label">Read next</p>
+          <a href="check-a-citation.html"
+            >Can you trace an answer back to the rule?
+            <span aria-hidden="true" data-licon="chevronR" data-size="18"></span
+          ></a>
+        </aside>
+      </article>
+    </main>
+    <!-- site:footer -->
+  </body>
+</html>

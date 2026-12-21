@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Documentation · Keiko</title>
+    <meta
+      name="description"
+      content="Install Keiko and use a local workspace with your own models, Knowledge Pods and repository."
+    />
+    <!-- site:head -->
+  </head>
+  <body>
+    <!-- site:mast -->
+
+    <main class="wrap manual" id="main">
+      <header class="manual-intro prose">
+        <p class="label">Keiko documentation</p>
+        <h1>Getting started</h1>
+        <p class="lead">
+          Install Keiko, connect a model and follow a rule from a document to a code review.
+        </p>
+      </header>
+      <nav aria-label="Documentation" class="directory">
+        <h2 class="label">On this page</h2>
+        <div class="finder" role="search" hidden>
+          <label for="find">Search guides</label>
+          <div>
+            <span aria-hidden="true" data-licon="search" data-size="18"></span
+            ><input type="search" id="find" placeholder="Try “proxy”" autocomplete="off" />
+            <button type="button" aria-label="Clear search" hidden>
+              <span aria-hidden="true" data-licon="close" data-size="18"></span>
+            </button>
+          </div>
+          <output></output>
+        </div>
+        <div class="chapters">
+          <a href="#install"
+            ><span aria-hidden="true" data-licon="terminal" data-size="18"></span>Install and
+            start</a
+          >
+          <a href="#models"
+            ><span aria-hidden="true" data-licon="llm" data-size="18"></span>Connect a model</a
+          >
+          <a href="#knowledge"
+            ><span aria-hidden="true" data-licon="database" data-size="18"></span>Create a Knowledge
+            Pod</a
+          >
+          <a href="#citations"
+            ><span aria-hidden="true" data-licon="compose" data-size="18"></span>Check a citation</a
+          >
+          <a href="#workbench"
+            ><span aria-hidden="true" data-licon="code" data-size="18"></span>Review a change</a
+          >
+          <a href="#permissions"
+            ><span aria-hidden="true" data-licon="shield" data-size="18"></span>Permissions and
+            activity</a
+          >
+          <a href="#network"
+            ><span aria-hidden="true" data-licon="server" data-size="18"></span>Registries and
+            proxies</a
+          >
+          <a href="#privacy"
+            ><span aria-hidden="true" data-licon="lock" data-size="18"></span>Where data goes</a
+          >
+        </div>
+      </nav>
+      <article class="prose">
+        <div class="route">
+          <a href="#knowledge"
+            ><span aria-hidden="true" data-licon="database" data-size="26"></span>Choose a source</a
+          ><a href="#citations"
+            ><span aria-hidden="true" data-licon="compose" data-size="26"></span>Check the answer</a
+          ><a href="#workbench"
+            ><span aria-hidden="true" data-licon="terminal" data-size="26"></span>Review the code</a
+          >
+        </div>
+        <section id="install" tabindex="-1">
+          <h2>Install and start</h2>
+          <p>
+            Use Node.js 26.13.1 or later in the 26.x series. Open a terminal in the folder where you
+            want Keiko to keep its local data. Run these two commands in order.
+          </p>
+          <pre class="commands"><code><span>npm install -g @oscharko-dev/keiko</span>
+<span>keiko start</span></code></pre>
+          <p>
+            If you see <strong>Connect browser</strong>, select it and continue in the connected
+            window or follow the approval instructions. If the connection fails, reopen Keiko from
+            its launcher.
+          </p>
+          <p>
+            By default, Keiko keeps local data in a <code>.keiko</code> folder in the starting
+            directory. You choose the project separately. Run <code>keiko stop</code> when you’re
+            done.
+          </p>
+          <a href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md"
+            >Installation options for Windows and macOS
+            <span aria-hidden="true" data-licon="external" data-size="14"></span
+          ></a>
+        </section>
+        <section id="models" tabindex="-1">
+          <h2>Connect a model</h2>
+          <ol>
+            <li>
+              When gateway setup opens, enter the <strong>Base URL</strong> and
+              <strong>API token</strong> for your approved model gateway. Check the address and
+              choose <strong>Test &amp; save</strong>. Keep tokens out of chat messages.
+            </li>
+            <li>
+              Open <strong>Settings → Models</strong>. Choose a chat model and select
+              <strong>Activate</strong>. Wait for the readiness check to finish.
+            </li>
+            <li>
+              For document search, activate an embedding model too. Check which services process
+              your data <a href="#privacy">before adding documents</a>.
+            </li>
+          </ol>
+          <a
+            href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0171-gateway-readiness-capability-reconciliation.md"
+            >How model activation works
+            <span aria-hidden="true" data-licon="external" data-size="14"></span
+          ></a>
+        </section>
+        <section id="knowledge" tabindex="-1">
+          <h2>Create a Knowledge Pod</h2>
+          <p>
+            Start with a small set of documents you are allowed to use. Processing can send document
+            text to a remote model before you ask a question.
+          </p>
+          <ol>
+            <li>
+              Open <strong>Knowledge Pods</strong>. Select <strong>Create pod</strong> →
+              <strong>Documents</strong> and give the Pod a name.
+            </li>
+            <li>
+              Choose <strong>Add documents</strong>. On Windows or macOS, select
+              <strong>Files…</strong> for individual files or <strong>Folder…</strong> to include a
+              folder and its subfolders.
+            </li>
+            <li>
+              With a search model active, <strong>Processing</strong> starts automatically. If Keiko
+              asks for a search model, choose <strong>Open Settings › Models</strong> and activate
+              an embedding model. Your files stay added.
+            </li>
+            <li>
+              Check the document count. Once the Pod shows <strong>Ready</strong>, choose
+              <strong>Use in chat</strong> to start a conversation with that source.
+            </li>
+          </ol>
+          <p>
+            Seeing <strong>Partly read</strong>?
+            <a href="partly-read.html">Check which documents need attention</a> before relying on an
+            answer.
+          </p>
+          <a href="check-a-citation.html"
+            >Try the sample release guide
+            <span aria-hidden="true" data-licon="chevronR" data-size="15"></span
+          ></a>
+        </section>
+        <section id="citations" tabindex="-1">
+          <h2>Check a citation</h2>
+          <p>
+            In Chat, check the selected Pod under <strong>Sources</strong>. Ask a precise question
+            about one rule in your documents.
+          </p>
+          <blockquote>How many approvals are required, and who must give one of them?</blockquote>
+          <p>
+            Expand <strong>Knowledge evidence</strong>. Open the cited passage if available. If
+            there is no preview, check the filename and read the original document. Compare the
+            answer with the text, including any exceptions. If the answer has no citation, check
+            which Pod is selected and whether the document is indexed.
+          </p>
+          <a
+            href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0034-hybrid-multi-source-grounding.md"
+            >How Keiko attributes evidence
+            <span aria-hidden="true" data-licon="external" data-size="14"></span
+          ></a>
+        </section>
+        <section id="workbench" tabindex="-1">
+          <h2>Review a change</h2>
+          <p>
+            Open <strong>Coding Workbench</strong> and choose the repository you intend to change.
+            Check the branch and permission mode before submitting a task.
+          </p>
+          <blockquote>
+            Find the release approval check. Show me the current rule and which test covers it. Wait
+            for my review before editing.
+          </blockquote>
+          <p>
+            Ask for an edit only once you’ve checked the rule. Inspect the diff, the command and its
+            result. A completed task alone does not establish that a test ran.
+          </p>
+          <a href="test-a-rule.html"
+            >Walk through a boundary test
+            <span aria-hidden="true" data-licon="chevronR" data-size="15"></span
+          ></a>
+        </section>
+        <section id="permissions" tabindex="-1">
+          <h2>Permissions and activity</h2>
+          <p>
+            Your deployment can limit the choices available in Coding Workbench. Use the narrowest
+            mode that fits the task.
+          </p>
+          <dl>
+            <dt>Ask for approval</dt>
+            <dd>Start here to review proposed edits and commands before they run.</dd>
+            <dt>Supervised workspace</dt>
+            <dd>
+              Allow routine work in the selected workspace. Higher-risk actions still require
+              approval.
+            </dd>
+            <dt>Full access</dt>
+            <dd>
+              Allow broader work within the authorised scope. Deployment restrictions still apply.
+            </dd>
+          </dl>
+          <p>
+            Check the action, its destination and the details before choosing
+            <strong>Approve once</strong>. Open the Activity Log for a record of operations. Read
+            the actual changes and tool output in the Workbench.
+          </p>
+          <a
+            href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0138-monotonic-product-wide-autonomy-semantics-and-code-task-terminology.md"
+            >Permission rules by mode
+            <span aria-hidden="true" data-licon="external" data-size="14"></span
+          ></a>
+        </section>
+        <section id="network" tabindex="-1">
+          <h2>Registries and proxies</h2>
+          <p>
+            Ask your administrator which npm registry and proxy to use. A Nexus repository must
+            carry the package and its dependencies for your platform. Before installing, run these
+            two commands to check the active registry.
+          </p>
+          <pre class="commands"><code><span>npm config get @oscharko-dev:registry</span>
+<span>npm config get registry</span></code></pre>
+          <p>
+            If the first command returns <code>undefined</code>, npm uses the default registry shown
+            by the second command for Keiko. To update a global npm installation after the new
+            release is available in your registry, finish active work. Then run these three commands
+            in order from your usual starting folder.
+          </p>
+          <pre class="commands"><code><span>keiko stop</span>
+<span>npm install -g @oscharko-dev/keiko@latest</span>
+<span>keiko start</span></code></pre>
+          <p>
+            The npm registry and model gateway serve different purposes. Configure the model
+            connection separately in Settings.
+          </p>
+          <a
+            href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/administrator-controls.md"
+            >Administrator controls
+            <span aria-hidden="true" data-licon="external" data-size="14"></span
+          ></a>
+        </section>
+        <section id="privacy" tabindex="-1">
+          <h2>Where data goes</h2>
+          <p>
+            Keiko keeps your document index on your computer.
+            <a href="local-models.html">Check where each model runs</a>. Depending on your
+            configuration, prompts, conversation history and relevant excerpts can reach the
+            selected model provider. A connected Pod can contact its source service.
+          </p>
+          <p>
+            For a local workflow, check the endpoints for both generation and embeddings. Review
+            enabled tools, connectors and network rules with your administrator before using
+            sensitive documents.
+          </p>
+          <a
+            href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/what-leaves-your-machine.md"
+            >Review outbound connections
+            <span aria-hidden="true" data-licon="external" data-size="14"></span
+          ></a>
+        </section>
+        <a class="more" href="#main">Back to the guide</a>
+      </article>
+    </main>
+    <!-- site:footer -->
+  </body>
+</html>

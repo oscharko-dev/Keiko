@@ -1535,7 +1535,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
   "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
-  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Wartet auf mehr freien Arbeitsspeicher.",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure":
+    "Wartet auf freien Arbeitsspeicher. Der Lauf startet, sobald genug Speicher frei ist, höchstens etwa 3 GB, und unter macOS, sobald das System nicht unter Speicherdruck steht. Schließe andere Apps oder brich ab.",
   "codingWorkbench.runStatus.memoryWait.in-flight-starts":
     "Wartet, bis die anderen Läufe gestartet sind.",
   "codingWorkbench.runStatus.memoryWait.observation-unavailable":

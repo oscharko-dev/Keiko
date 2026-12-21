@@ -1,4 +1,4 @@
-# Public API surface — 1.7.0
+# Public API surface — 1.7.1
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -119,6 +119,8 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.7.1: CLI entrypoints, root exports and server routes are unchanged. The gateway's `NO_PROXY`
+  matcher is shared with the server's verifier registry (#4924); it is not a root product export.
 - 1.7.0: CLI entrypoints and root exports are unchanged. The server adds the source confirmation
   for broad Knowledge Pod folders (`local-knowledge.source.confirmation-required`) and the
   internal workspace packages add the source-breadth and macOS step-custody helpers (#4899, #4878);
