@@ -37,9 +37,14 @@ describe("DeleteAllMemories", () => {
       const region = screen.getByRole("status");
       expect(region).toHaveTextContent("");
 
-      await user.click(screen.getByRole("button", { name: "Delete everything" }));
+      const start = screen.getByRole("button", { name: "Delete everything" });
+      // #4710: a guide step points at the control in the window, never at the modal confirmation.
+      expect(start).toHaveAttribute("data-help-target", "memoria.deleteAll");
+      await user.click(start);
       const confirmation = await screen.findByRole("alertdialog");
-      await user.click(within(confirmation).getByRole("button", { name: "Delete everything" }));
+      const confirm = within(confirmation).getByRole("button", { name: "Delete everything" });
+      expect(confirm).not.toHaveAttribute("data-help-target");
+      await user.click(confirm);
 
       await screen.findByText(/The memories and unused proposals have been deleted\./u);
       expect(screen.getByRole("status")).toBe(region);

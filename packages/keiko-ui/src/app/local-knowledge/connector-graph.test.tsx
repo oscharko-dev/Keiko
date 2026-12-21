@@ -187,6 +187,15 @@ describe("ConnectorGraph — empty state", () => {
 
     // Header button still present
     expect(screen.getByRole("button", { name: /^create Knowledge Pod$/i })).toBeInTheDocument();
+    // #4710: a guide step finds the two header controls by the message keys of their labels.
+    expect(screen.getByRole("button", { name: /^create Knowledge Pod$/i })).toHaveAttribute(
+      "data-help-target",
+      "localKnowledge.create.submit",
+    );
+    expect(screen.getByRole("button", { name: /^create Knowledge Pod Set$/i })).toHaveAttribute(
+      "data-help-target",
+      "localKnowledge.set.submit",
+    );
     expect(screen.queryByRole("button", { name: /add html manual/i })).toBeNull();
   });
 
@@ -215,7 +224,10 @@ describe("ConnectorGraph — empty state", () => {
     await user.click(screen.getByRole("button", { name: /create your first Knowledge Pod/i }));
 
     expect(promptSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
+    expect(dialog).toBeInTheDocument();
+    // #4710: the modal dialog lies outside the window, so nothing in it is a guide target.
+    expect(dialog.querySelector("[data-help-target]")).toBeNull();
     promptSpy.mockRestore();
   });
 
@@ -426,6 +438,8 @@ describe("ConnectorGraph — with capsules", () => {
       name: /add to workspace: Knowledge Pod Set Release Readiness/i,
     });
     expect(addButton).toHaveAccessibleDescription(/embedding mismatch, no vectors/i);
+    // #4710: a set's row offers the same control a guide step names for a pod's row.
+    expect(addButton).toHaveAttribute("data-help-target", "localKnowledge.row.addToWorkspace");
 
     await user.click(addButton);
 
@@ -971,6 +985,8 @@ describe("ConnectorGraph — LK-02 keyboard add-to-workspace", () => {
     const addBtn = screen.getByRole("button", {
       name: /add to workspace: Knowledge Pod KB Capsule/i,
     });
+    // #4710: a guide step finds the control by the message key of its label.
+    expect(addBtn).toHaveAttribute("data-help-target", "localKnowledge.row.addToWorkspace");
     await user.click(addBtn);
 
     expect(dropListener).toHaveBeenCalledTimes(1);

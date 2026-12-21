@@ -308,6 +308,15 @@ describe("FigmaSnapshotWindow", () => {
       renderWindow();
       expect(screen.getByLabelText(/board link/iu)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /snapshot/iu })).toBeInTheDocument();
+      // The guide's steps name both controls; each carries its target (#4710).
+      expect(screen.getByRole("textbox", { name: "Board link" })).toHaveAttribute(
+        "data-help-target",
+        "figmaSnapshotWindow.form.boardLinkLabel",
+      );
+      expect(screen.getByRole("button", { name: "Snapshot" })).toHaveAttribute(
+        "data-help-target",
+        "figmaSnapshotWindow.form.snapshotButton",
+      );
     });
 
     it("disables the Snapshot button when input is empty", () => {
@@ -592,6 +601,16 @@ describe("FigmaSnapshotWindow", () => {
       await typeAndSubmit(user);
 
       const card = await screen.findByRole("article", { name: /screen 2: screen 2/iu });
+      // Every screen card's button carries the target a guide step points at (#4710).
+      const addButtons = screen.getAllByRole("button", {
+        name: /^add screen .+ to the workspace/iu,
+      });
+      expect(addButtons).toHaveLength(MOCK_SUMMARY.screens.length);
+      for (const button of addButtons)
+        expect(button).toHaveAttribute(
+          "data-help-target",
+          "figmaSnapshotWindow.screenCard.addToWorkspace",
+        );
       await user.click(within(card).getByRole("button", { name: /add screen screen 2/iu }));
 
       expect(openScreenSource).toHaveBeenCalledWith({
@@ -747,6 +766,9 @@ describe("FigmaSnapshotWindow", () => {
         name: /screen 1: collapsed cluster/iu,
       });
       expect(within(card).getByRole("img", { name: /structural data only/iu })).toBeInTheDocument();
+      expect(
+        within(card).getByRole("button", { name: /add screen collapsed cluster/iu }),
+      ).toHaveAttribute("data-help-target", "figmaSnapshotWindow.screenCard.addToWorkspace");
       await user.click(
         within(card).getByRole("button", { name: /add screen collapsed cluster/iu }),
       );
@@ -918,6 +940,10 @@ describe("FigmaSnapshotWindow", () => {
       expect(
         await screen.findByRole("button", { name: /re-snapshot this board/iu }),
       ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Re-snapshot this board" })).toHaveAttribute(
+        "data-help-target",
+        "figmaSnapshotWindow.result.resnapshotButton",
+      );
     });
 
     it("calls triggerImpl again when Re-snapshot is clicked", async () => {

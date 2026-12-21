@@ -7891,7 +7891,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Wähle eine Datei im Projektbaum. Projektbaum anzeigen oder ausblenden schaltet den Baum um.",
   "help.topic.editor.step3.title": "Bearbeiten und speichern",
   "help.topic.editor.step3.body":
-    "Nimm deine Änderungen vor und wähle Speichern. Weitere Dateiaktionen bietet Formatieren und Neu laden.",
+    "Nimm deine Änderungen vor und wähle Speichern. Weitere Dateiaktionen bietet Formatieren. Neu laden erscheint neben Speichern, wenn deine Fassung mit der Datei auf dem Datenträger in Konflikt steht.",
   "help.topic.editor.step4.title": "Ansicht teilen",
   "help.topic.editor.step4.body":
     "Teile eine Datei nach rechts oder nach unten, um an zwei Stellen gleichzeitig zu arbeiten.",
@@ -7911,7 +7911,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Wähle unter Knowledgequelle verbinden einen Ordner oder Dokumente und dann Verbinden.",
   "help.topic.localKnowledge.step3.title": "Indexieren",
   "help.topic.localKnowledge.step3.body":
-    "Wähle Jetzt indexieren. Der Zustand zeigt Bereit, sobald der Pod genutzt werden kann.",
+    "Wähle Jetzt indexieren. Sobald der Pod genutzt werden kann, lautet sein Zustand Indexiert.",
   "help.topic.localKnowledge.step4.title": "Pods kombinieren",
   "help.topic.localKnowledge.step4.body":
     "Erstelle ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder lege einen Pod über Zum Arbeitsbereich hinzufügen als Karte in den Workspace.",

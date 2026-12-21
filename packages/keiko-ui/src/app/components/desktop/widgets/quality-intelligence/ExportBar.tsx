@@ -17,6 +17,7 @@ import {
 import { decodeBase64ArrayBuffer } from "@/lib/bytes";
 import { useQiTranslate as useTranslate, type I18nTranslate } from "./qi-i18n";
 import KeikoSelect from "../../KeikoSelect";
+import { helpTarget } from "../../help/helpTarget";
 import { formatError } from "./qiShared";
 
 // Traceability adapters are served by a dedicated, matrix-driven route (Epic #734, Issue #740);
@@ -198,7 +199,7 @@ function ApprovedOnlyToggle({
 }): ReactNode {
   if (isTms) return null;
   return (
-    <label className="qi-export-approved-label">
+    <label className="qi-export-approved-label" {...helpTarget("qi.export.approvedOnly")}>
       <input
         type="checkbox"
         className="qi-checkbox"
@@ -346,7 +347,9 @@ export function ExportBar({
     <div className="qi-export" data-testid="qi-export-bar">
       <div className="qi-export-head">
         <div className="qi-export-copy">
-          <p className="qi-export-title">{t("qi.export.title")}</p>
+          <p className="qi-export-title" {...helpTarget("qi.export.title")}>
+            {t("qi.export.title")}
+          </p>
           <ExportScopeNotice isTms={isTms} approvedOnly={approvedOnly} t={t} />
         </div>
         <ApprovedOnlyToggle
@@ -403,6 +406,7 @@ export function ExportBar({
         <button
           type="button"
           className="qi-btn qi-btn-primary qi-export-action"
+          {...helpTarget("qi.export.download")}
           disabled={busy}
           onClick={() => {
             void handleExport();

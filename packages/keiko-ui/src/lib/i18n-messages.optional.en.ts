@@ -7526,7 +7526,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Choose a file in the project tree. Show or hide project tree toggles the tree.",
   "help.topic.editor.step3.title": "Edit and save",
   "help.topic.editor.step3.body":
-    "Make your changes and choose Save. More file actions offers Format and Reload.",
+    "Make your changes and choose Save. More file actions offers Format. Reload appears next to Save when your version conflicts with the file on disk.",
   "help.topic.editor.step4.title": "Split the view",
   "help.topic.editor.step4.body":
     "Split a file to the right or down to work on two places at once.",
@@ -7546,7 +7546,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Under Connect source choose a folder or documents and choose Connect.",
   "help.topic.localKnowledge.step3.title": "Index",
   "help.topic.localKnowledge.step3.body":
-    "Choose Index now. The state shows Ready once the pod can be used.",
+    "Choose Index now. Once the pod can be used, its state reads Indexed.",
   "help.topic.localKnowledge.step4.title": "Combine pods",
   "help.topic.localKnowledge.step4.body":
     "Create a Knowledge Pod Set to use several pods together, or place a pod in the workspace as a card with Add to workspace.",

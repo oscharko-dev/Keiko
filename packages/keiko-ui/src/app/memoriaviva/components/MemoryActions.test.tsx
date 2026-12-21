@@ -50,6 +50,19 @@ describe("MemoryActions", () => {
     ).toEqual(
       ["Correct this memory", "Delete this memory", `Pin ${makeRecord().body.slice(0, 60)}`].sort(),
     );
+    // #4710: a guide step finds each of the three by the message key of its label.
+    expect(screen.getByRole("button", { name: "Correct this memory" })).toHaveAttribute(
+      "data-help-target",
+      "memoria.actions.correct",
+    );
+    expect(screen.getByRole("button", { name: /^Pin /u })).toHaveAttribute(
+      "data-help-target",
+      "memoria.actions.pin",
+    );
+    expect(screen.getByRole("button", { name: "Delete this memory" })).toHaveAttribute(
+      "data-help-target",
+      "memoria.deleteRecord",
+    );
   });
 
   // #4214: an old proposed record is never accepted from here; it offers delete only.
@@ -251,6 +264,11 @@ describe("MemoryActions", () => {
       />,
     );
 
+    // #4710: "Unpin" is the pin control in its other state, so it keeps the pin target.
+    expect(screen.getByRole("button", { name: /^Unpin /u })).toHaveAttribute(
+      "data-help-target",
+      "memoria.actions.pin",
+    );
     await user.click(screen.getByRole("button", { name: /^Unpin /u }));
 
     await waitFor(() => {

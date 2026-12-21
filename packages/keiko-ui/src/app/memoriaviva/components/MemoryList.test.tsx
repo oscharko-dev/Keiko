@@ -511,7 +511,10 @@ describe("MemoryListContent — populated state", () => {
     const onOpenJournal = vi.fn();
     const user = userEvent.setup();
     renderDefaultList(fetchWith([makeRecord()]), { onOpenJournal, showWorkspaceBackLink: false });
-    await user.click(await screen.findByRole("button", { name: /^journal$/i }));
+    const journal = await screen.findByRole("button", { name: /^journal$/i });
+    // #4710: a guide step finds the control by the message key of its label.
+    expect(journal).toHaveAttribute("data-help-target", "memoria.journal.open");
+    await user.click(journal);
     expect(onOpenJournal).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("link", { name: /back to workspace/i })).not.toBeInTheDocument();
   });
@@ -524,6 +527,10 @@ describe("MemoryListContent — populated state", () => {
         "/memoriaviva/journal",
       );
     });
+    expect(screen.getByRole("link", { name: /^journal$/i })).toHaveAttribute(
+      "data-help-target",
+      "memoria.journal.open",
+    );
   });
 });
 
@@ -552,11 +559,19 @@ describe("MemoryListContent — old proposed records", () => {
     expect(row.getByText("Project")).toBeInTheDocument();
     expect(row.getByText(/Voice.*Planning/)).toBeInTheDocument();
     // Several unused rows can each offer evidence: the button names the entry it belongs to.
-    await user.click(row.getByRole("button", { name: `Show what you said: ${record.body}` }));
+    const evidence = row.getByRole("button", { name: `Show what you said: ${record.body}` });
+    expect(evidence).toHaveAttribute("data-help-target", "memoria.evidence.show");
+    await user.click(evidence);
     expect(row.getByText("A spoken fixture.")).toBeVisible();
-    expect(
-      row.getByRole("button", { name: `Hide what you said: ${record.body}` }),
-    ).toBeInTheDocument();
+    // #4710: the same control, now labelled "Hide", keeps the target a guide step points at.
+    expect(row.getByRole("button", { name: `Hide what you said: ${record.body}` })).toHaveAttribute(
+      "data-help-target",
+      "memoria.evidence.show",
+    );
+    expect(row.getByRole("button", { name: /^Delete:/ })).toHaveAttribute(
+      "data-help-target",
+      "memoria.deleteRecord",
+    );
     expect(
       row.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
     ).toBeNull();
@@ -603,10 +618,16 @@ describe("MemoryListContent — direct delete", () => {
     try {
       renderDefaultList(fetchImpl);
       const stale = await screen.findByRole("button", { name: "Unpin A standing preference" });
+      // #4710: the profile's title and its pin control, in either state, are guide targets.
+      expect(screen.getByRole("heading", { name: "What Keiko knows about you" })).toHaveAttribute(
+        "data-help-target",
+        "memoria.profileTitle",
+      );
+      expect(stale).toHaveAttribute("data-help-target", "memoria.actions.pin");
       await user.click(stale);
-      expect(
-        await screen.findByRole("button", { name: "Pin A standing preference" }),
-      ).toBeVisible();
+      const pin = await screen.findByRole("button", { name: "Pin A standing preference" });
+      expect(pin).toBeVisible();
+      expect(pin).toHaveAttribute("data-help-target", "memoria.actions.pin");
       expect(screen.queryByRole("button", { name: "Unpin A standing preference" })).toBeNull();
       expect(fetchImpl).toHaveBeenCalledTimes(2);
       expect(unpin).toHaveBeenCalledTimes(1);
@@ -648,7 +669,12 @@ describe("MemoryListContent — direct delete", () => {
       makeRecord({ id: makeMemoryId(2), body: "Second entry" }),
     ]);
     renderDefaultList(fetchImpl, { deleteMemoryImpl: deleteImpl });
-    await user.click(await screen.findByRole("button", { name: "Delete: First entry" }));
+    const first = await screen.findByRole("button", { name: "Delete: First entry" });
+    // #4710: every row's Delete carries the target a guide step points at.
+    for (const control of [first, screen.getByRole("button", { name: "Delete: Second entry" })]) {
+      expect(control).toHaveAttribute("data-help-target", "memoria.deleteRecord");
+    }
+    await user.click(first);
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(deleteImpl).toHaveBeenCalledExactlyOnceWith("mem-1", undefined, makeRecord().updatedAt);

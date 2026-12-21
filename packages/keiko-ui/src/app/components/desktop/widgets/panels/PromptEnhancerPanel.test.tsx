@@ -177,6 +177,34 @@ describe("PromptEnhancerPanel", () => {
     expect(screen.getByLabelText("Raw prompt")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Enhance prompt/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear prompt workspace" })).toBeDisabled();
+    // The guide points at these controls by these ids (#4710).
+    expect(screen.getByLabelText("Raw prompt")).toHaveAttribute(
+      "data-help-target",
+      "promptEnhancer.field.rawPrompt",
+    );
+    expect(screen.getByRole("button", { name: /Enhance prompt/ })).toHaveAttribute(
+      "data-help-target",
+      "promptEnhancer.action.enhance",
+    );
+    expect(screen.getByRole("button", { name: "Clear prompt workspace" })).toHaveAttribute(
+      "data-help-target",
+      "promptEnhancer.action.clear",
+    );
+  });
+
+  it("marks the Profile and Enhancement model selects for the guide, not Missing information (#4710)", () => {
+    render(<PromptEnhancerPanel enhanceImpl={vi.fn()} fetchModelsImpl={noModels} />);
+    const marked = (name: string): Element | null =>
+      screen.getByRole("combobox", { name }).closest("[data-help-target]");
+    expect(marked("Profile")).toHaveAttribute(
+      "data-help-target",
+      "promptEnhancer.analysis.profile",
+    );
+    expect(marked("Enhancement model")).toHaveAttribute(
+      "data-help-target",
+      "promptEnhancer.controls.model",
+    );
+    expect(marked("Missing information")).toBeNull();
   });
 
   it("renders the design-system workflow shell before a result exists", () => {
@@ -600,6 +628,10 @@ describe("PromptEnhancerPanel", () => {
     typeDraft("x");
     fireEvent.click(screen.getByRole("button", { name: /Enhance prompt/ }));
     await screen.findByTestId("pe-result");
+    expect(screen.getByRole("button", { name: /Copy rendered prompt/ })).toHaveAttribute(
+      "data-help-target",
+      "promptEnhancer.action.copy",
+    );
     fireEvent.click(screen.getByRole("button", { name: /Copy rendered prompt/ }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(makeResponse().renderedPrompt);

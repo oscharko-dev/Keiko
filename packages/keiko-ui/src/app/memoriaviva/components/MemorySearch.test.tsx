@@ -15,6 +15,11 @@ describe("MemorySearch", () => {
   it("offers one search box and no filter chips", () => {
     render(<MemorySearch query="" onChange={vi.fn()} />);
     expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
+    // #4710: a guide step that names "Search memories" finds the field itself.
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveAttribute(
+      "data-help-target",
+      "memoria.searchRegion",
+    );
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryAllByRole("group")).toHaveLength(0);
   });

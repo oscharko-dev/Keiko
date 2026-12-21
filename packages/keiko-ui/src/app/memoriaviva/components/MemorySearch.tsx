@@ -1,6 +1,7 @@
 "use client";
 
 import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
@@ -58,6 +59,7 @@ export function MemorySearch({ query, onChange, onDraftChange }: MemorySearchPro
         <span className="mc-filter-label">{t("memoria.search")}</span>
         <input
           type="search"
+          {...helpTarget("memoria.searchRegion")}
           value={draft}
           placeholder={t("memoria.searchPlaceholder")}
           onChange={(event) => {

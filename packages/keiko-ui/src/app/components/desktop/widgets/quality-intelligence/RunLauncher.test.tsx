@@ -370,6 +370,15 @@ describe("RunLauncher — initial render", () => {
   it("renders the shipped source-type options", () => {
     render(<RunLauncher />);
     expect(screen.getByRole("radiogroup", { name: /source type/i })).toBeInTheDocument();
+    // The guide's first step names the section and this group; both carry its target (#4710).
+    expect(screen.getByRole("heading", { name: "New run" })).toHaveAttribute(
+      "data-help-target",
+      "qi.launcher.newRun",
+    );
+    expect(screen.getByRole("radiogroup", { name: "Source type" })).toHaveAttribute(
+      "data-help-target",
+      "qi.launcher.sourceType",
+    );
     expect(sourceTypeRadio("Requirements")).toHaveAttribute("aria-checked", "true");
     expect(sourceTypeRadio("Folder")).toBeInTheDocument();
     expect(sourceTypeRadio("File")).toBeInTheDocument();
@@ -516,6 +525,11 @@ describe("RunLauncher — initial render", () => {
     const select = screen.getByRole("combobox", { name: /policy profile/i });
     expect(select).toBeInTheDocument();
     expect(select.closest(".qi-policy-profile-field")).not.toBeNull();
+    // The select takes no attribute of its own, so its field is what a guide step marks (#4710).
+    expect(select.closest(".qi-policy-profile-field")).toHaveAttribute(
+      "data-help-target",
+      "qi.launcher.policyProfile",
+    );
 
     await user.click(select);
     expect(document.querySelector(".qi-policy-profile-menu")).not.toBeNull();
@@ -527,6 +541,10 @@ describe("RunLauncher — initial render", () => {
   it("renders an optional seed input", () => {
     render(<RunLauncher />);
     expect(screen.getByRole("spinbutton", { name: /seed \(optional\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "Seed (optional)" })).toHaveAttribute(
+      "data-help-target",
+      "qi.launcher.seedOptional",
+    );
   });
 
   it("renders a blocked 'Generate test cases' button when requirements are empty", () => {
@@ -536,6 +554,7 @@ describe("RunLauncher — initial render", () => {
     // reach it and hear the reason via aria-describedby (uiux F004, mirrors GovernedActionButton).
     expect(btn).toHaveAttribute("aria-disabled", "true");
     expect(btn).not.toBeDisabled();
+    expect(btn).toHaveAttribute("data-help-target", "qi.launcher.generateTestCases");
     expect(btn).toHaveAccessibleDescription(
       "Add requirements text, a folder path, a file path, select a Knowledge Pod, select a Knowledge Pod Set, or connect a source to generate.",
     );
@@ -748,6 +767,10 @@ describe("RunLauncher — source-type switching", () => {
     // input), textarea gone.
     expect(screen.getByText(/^folder path$/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /browse/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Browse" })).toHaveAttribute(
+      "data-help-target",
+      "common.browse",
+    );
     expect(screen.queryByRole("textbox", { name: /requirements/i })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /folder path/i })).toBeInTheDocument();
   });
@@ -760,6 +783,10 @@ describe("RunLauncher — source-type switching", () => {
 
     expect(screen.getByText(/^file path$/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /browse/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Browse" })).toHaveAttribute(
+      "data-help-target",
+      "common.browse",
+    );
     expect(screen.queryByRole("textbox", { name: /requirements/i })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /file path/i })).toBeInTheDocument();
   });
@@ -1286,6 +1313,11 @@ describe("RunLauncher — run lifecycle (in-progress state)", () => {
       expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: /generate test cases/i })).not.toBeInTheDocument();
+    // The one button a guide step names keeps its target while it reads Cancel (#4710).
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+      "data-help-target",
+      "qi.launcher.generateTestCases",
+    );
     expect(screen.getByRole("button", { name: "Increase seed" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Decrease seed" })).toBeDisabled();
 

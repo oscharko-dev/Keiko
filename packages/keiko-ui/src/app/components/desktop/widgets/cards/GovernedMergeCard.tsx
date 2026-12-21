@@ -24,6 +24,7 @@ import {
   type GitDeliveryMergePreviewResponse,
   type GitDeliveryMergeStrategy,
 } from "@/lib/api";
+import { helpTarget } from "../../help/helpTarget";
 import { Icons } from "../../Icons";
 import {
   GovernedEmpty,
@@ -732,6 +733,7 @@ function GovernedMergeBody({
           style={GHOST_BTN}
           disabled={async.busy || !canPreview}
           onClick={onPreview}
+          {...helpTarget("governedDelivery.ui.preview")}
         >
           {tUi("governedDelivery.ui.preview")}
         </button>

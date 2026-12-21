@@ -63,10 +63,18 @@ describe("coding history navigation", () => {
     expect(screen.queryByText("Refactor FAQ")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Completed 1" }));
     expect(screen.getByText("Refactor FAQ")).toBeVisible();
+    expect(screen.getByRole("searchbox")).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.history.search",
+    );
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "  FEATURE/FAQ  " } });
     expect(screen.getByText("Refactor FAQ")).toBeVisible();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "unmatched" } });
     expect(screen.getByText(/No tasks match/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "New task" })).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.history.new",
+    );
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(create).toHaveBeenCalledOnce();
   });
@@ -219,6 +227,14 @@ describe("history panel messages, focus and dates", () => {
     render(<CodingHistoryPanel onOpen={vi.fn()} onNew={vi.fn()} />);
     await screen.findByText(task.title);
     expect(screen.getByRole("group", { name: "Task status" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Active 1" })).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.history.active",
+    );
+    expect(screen.getByRole("button", { name: "Completed 1" })).toHaveAttribute(
+      "data-help-target",
+      "codingWorkbench.history.completed",
+    );
   });
 
   it("formats dates in the app locale and survives an invalid timestamp", async () => {

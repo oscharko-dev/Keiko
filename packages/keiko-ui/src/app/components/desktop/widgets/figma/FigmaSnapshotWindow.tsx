@@ -42,6 +42,7 @@ import {
 import Image from "next/image";
 import { parseFigmaSnapshotLink } from "@oscharko-dev/keiko-contracts/runtime/figma-url";
 import { Icons } from "../../Icons";
+import { helpTarget } from "../../help/helpTarget";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { correlationIdOf } from "@/lib/client-error-summary";
@@ -634,6 +635,7 @@ function ScreenCard({
             <button
               type="button"
               className="figma-snapshot-screen-source-btn"
+              {...helpTarget("figmaSnapshotWindow.screenCard.addToWorkspace")}
               onClick={onAddSource}
               disabled={isSourceSelected}
               aria-disabled={isSourceSelected ? "true" : undefined}
@@ -2435,6 +2437,7 @@ export function FigmaSnapshotWindow({
           id={inputId}
           type="url"
           className="figma-snapshot-input"
+          {...helpTarget("figmaSnapshotWindow.form.boardLinkLabel")}
           placeholder={t("figmaSnapshotWindow.form.boardLinkPlaceholder")}
           value={boardLink}
           onChange={(e) => {
@@ -2457,6 +2460,7 @@ export function FigmaSnapshotWindow({
         <button
           type="submit"
           className="figma-snapshot-trigger-btn"
+          {...helpTarget("figmaSnapshotWindow.form.snapshotButton")}
           disabled={!linkValid && !busy}
           aria-disabled={!linkValid || busy ? "true" : undefined}
           aria-busy={isBuilding}
@@ -2726,6 +2730,7 @@ export function FigmaSnapshotWindow({
           <button
             type="button"
             className="figma-snapshot-resnapshot-btn"
+            {...helpTarget("figmaSnapshotWindow.result.resnapshotButton")}
             onClick={handleResnapshot}
             aria-disabled={busy ? "true" : undefined}
             aria-busy={isBuilding}

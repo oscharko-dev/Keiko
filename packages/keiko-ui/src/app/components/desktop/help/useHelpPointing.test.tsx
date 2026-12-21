@@ -185,10 +185,8 @@ describe("useHelpPointing", () => {
     expect(idle.result.current).toBeNull();
     const unnamed = renderHook(() => useHelpPointing("files", { mode: "selected", step: 2 }, null));
     expect(unnamed.result.current).toBeNull();
-    const unpointed = renderHook(() =>
-      useHelpPointing("settings", { mode: "selected", step: 1 }, null),
-    );
-    expect(unpointed.result.current).toBeNull();
+    const other = renderHook(() => useHelpPointing("editor", { mode: "selected", step: 4 }, null));
+    expect(other.result.current).toBeNull();
     expect(marked()).toEqual([]);
     expect(report).not.toHaveBeenCalled();
   });

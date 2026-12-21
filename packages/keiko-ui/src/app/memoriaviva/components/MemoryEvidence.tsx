@@ -3,6 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 
 interface MemoryEvidenceProps {
   readonly evidence: string | undefined;
@@ -22,6 +23,7 @@ export function MemoryEvidence({ evidence, preview }: MemoryEvidenceProps): Reac
         className="lk-btn lk-btn-ghost"
         aria-expanded={open}
         aria-controls={id}
+        {...helpTarget("memoria.evidence.show")}
         {...(preview === undefined
           ? {}
           : {

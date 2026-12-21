@@ -169,27 +169,21 @@ describe("HelpWindow", () => {
       return source;
     }
 
-    function showButtons(): readonly HTMLElement[] {
-      return within(screen.getByRole("list")).queryAllByRole("button", {
-        name: en("help.point.show"),
-      });
-    }
-
-    it("offers to show a step only where the step names a control Keiko can point at", () => {
-      renderGuide("files");
-      const steps = within(screen.getByRole("list")).getAllByRole("listitem");
-      const offering = steps.map(
-        (step) => within(step).queryByRole("button", { name: en("help.point.show") }) !== null,
-      );
-      // Steps 2 and 3 name no control; the others do.
-      expect(offering).toEqual([true, false, false, true, true]);
-    });
-
-    it.each(["settings", "memoria", "localKnowledge"] as const)(
-      "offers nothing in the %s guide, whose controls carry no target yet",
-      (topic) => {
+    // Files steps 2 and 3, Editor steps 2 and 4 and Local Knowledge step 5 name no control.
+    it.each([
+      ["files", [true, false, false, true, true]],
+      ["editor", [true, false, true, false, true]],
+      ["localKnowledge", [true, true, true, true, false]],
+      ["settings", [true, true, true, true, true]],
+    ] as const)(
+      "offers to show a step of the %s guide only where the step names a control",
+      (topic, expected) => {
         renderGuide(topic);
-        expect(showButtons()).toEqual([]);
+        const steps = within(screen.getByRole("list")).getAllByRole("listitem");
+        const offering = steps.map(
+          (step) => within(step).queryByRole("button", { name: en("help.point.show") }) !== null,
+        );
+        expect(offering).toEqual(expected);
       },
     );
 

@@ -46,6 +46,10 @@ describe("EditorEmptyState", () => {
     pickMock.mockResolvedValue({ kind: "picked", paths: ["/home/me/project"] });
     const onOpenRoot = vi.fn();
     render(<EditorEmptyState onOpenRoot={onOpenRoot} />);
+    expect(screen.getByRole("button", { name: "Select folder…" })).toHaveAttribute(
+      "data-help-target",
+      "editor.empty.selectFolder",
+    );
 
     fireEvent.click(screen.getByTestId("editor-empty-browse"));
 
@@ -64,6 +68,10 @@ describe("EditorEmptyState", () => {
     fireEvent.change(screen.getByLabelText("Project folder path"), {
       target: { value: "  /abs/project  " },
     });
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute(
+      "data-help-target",
+      "editor.empty.open",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
 
     await waitFor(() => expect(onOpenRoot).toHaveBeenCalledWith("/abs/project"));
