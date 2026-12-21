@@ -586,16 +586,28 @@ describe("CI test/gate wiring guard", () => {
     );
     expect(job.strategy.matrix.leg).toEqual(["full", "install", "install-optional"]);
     expect(job.strategy.matrix.include).toBeUndefined();
-    expect(job.strategy.matrix.exclude).toEqual([
+    // docs/qa/hotfix-lane.md: change scope names the excluded legs. Every run but an admitted
+    // hotfix gets the full split below; a hotfix keeps the macOS proof and the Windows install leg.
+    expect(job.strategy.matrix.exclude).toBe(
+      "${{ fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
+    );
+    const scope = parse(ci).jobs["change-scope"].outputs["cross-platform-exclude"];
+    const [, hotfixExclude, fullExclude] =
+      /^\$\{\{ steps\.hotfix\.outputs\.hotfix-lane == 'true' && '(.+)' \|\| '(.+)' \}\}$/u.exec(
+        scope,
+      ) ?? [];
+    const legsOf = (exclude, os) =>
+      job.strategy.matrix.leg.filter(
+        (leg) => !JSON.parse(exclude).some((rule) => rule.os === os && rule.leg === leg),
+      );
+    expect(JSON.parse(fullExclude)).toEqual([
       { os: "macos-latest", leg: "install" },
       { os: "macos-latest", leg: "install-optional" },
     ]);
-    const legsOf = (os) =>
-      job.strategy.matrix.leg.filter(
-        (leg) => !job.strategy.matrix.exclude.some((rule) => rule.os === os && rule.leg === leg),
-      );
-    expect(legsOf("macos-latest")).toEqual(["full"]);
-    expect(legsOf("windows-latest")).toEqual(["full", "install", "install-optional"]);
+    expect(legsOf(fullExclude, "macos-latest")).toEqual(["full"]);
+    expect(legsOf(fullExclude, "windows-latest")).toEqual(["full", "install", "install-optional"]);
+    expect(legsOf(hotfixExclude, "macos-latest")).toEqual(["full"]);
+    expect(legsOf(hotfixExclude, "windows-latest")).toEqual(["install"]);
     const smoke = (command) => job.steps.find((step) => step.run === command);
     expect(smoke("npm run smoke:install").if).toBe(
       "(matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')",
