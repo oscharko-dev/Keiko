@@ -4105,6 +4105,7 @@ function gatewayRequestCancellation(
 
 interface GatewayChatDelivery {
   readonly toolProfile: OpenCodeToolProfile;
+  readonly reportRunProgress: boolean;
   readonly mappedMcpTools?: ReadonlySet<string> | undefined;
   readonly modelAlias: string;
   readonly maxOutputTokens: number;
@@ -4132,6 +4133,7 @@ interface GatewayChatDispatchContext {
   readonly deps: UiHandlerDeps;
   readonly binding: PinnedGatewayBinding;
   readonly modelAlias: string;
+  readonly reportRunProgress: boolean;
   readonly request: GatewayRequest;
   readonly runId: string;
   readonly cancellation: GatewayRequestCancellation;
@@ -4349,6 +4351,7 @@ async function dispatchGatewayChat(
       deps,
       binding,
       modelAlias,
+      reportRunProgress: delivery.reportRunProgress,
       // Built inside the settlement: a bound skill that is already gone refuses here (#4025 AC5).
       request: gatewayDispatchRequest(ctx, deps, binding, parsed, runId, delivery, {
         signal: cancellation.signal,
@@ -4729,7 +4732,9 @@ function openGatewayStream(
 ): AsyncIterator<GatewayStreamChunk> {
   const { deps, binding, modelAlias, runId } = dispatch;
   const call = chatStreamFactoryFor(deps, binding.gateway)(binding.config, modelAlias);
-  const progress = deps.beginCodingModelStep?.(runId);
+  // All native agents share a run id. Opening a step for a different model would retire the
+  // active model's meter even if the agent never produced a single character.
+  const progress = dispatch.reportRunProgress ? deps.beginCodingModelStep?.(runId) : undefined;
   const stream =
     progress === undefined
       ? call(request)
@@ -6978,20 +6983,21 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     productive.parsed,
     authentication,
     productive.estimatedPromptTokens,
-    { ...productiveChatOptions(ctx, deps, resolved, authentication, productive), pause },
+    { ...productiveChatOptions(ctx, deps, admitted, productive), pause },
   );
 }
 
 function productiveChatOptions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  resolved: AvailableGatewayProfile,
-  authentication: AuthenticatedGatewayRequest,
+  admitted: GatewayRouteAdmission,
   productive: ProductiveChatRequest,
 ): Parameters<typeof executeBudgetedGatewayChat>[6] {
-  const { estimatedPromptTokens, skillTurnMessageId } = productive;
+  const { authentication, runProfile } = admitted;
+  const { resolved, estimatedPromptTokens, skillTurnMessageId } = productive;
   return {
     ...boundSkillProtection(ctx, deps, authentication, skillTurnMessageId),
+    reportRunProgress: resolved === runProfile,
     modelAlias: resolved.result.modelAlias,
     maxOutputTokens: admittedOutputTokens(resolved.result.runMetadata, estimatedPromptTokens),
     upstreamStreamingSupported: upstreamGatewayStreamingSupported(
@@ -7333,6 +7339,7 @@ function executeBudgetedGatewayChat(
   estimatedPromptTokens: number,
   profile: {
     readonly modelAlias: string;
+    readonly reportRunProgress: boolean;
     readonly maxOutputTokens: number;
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];

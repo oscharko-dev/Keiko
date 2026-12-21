@@ -148,6 +148,7 @@ import {
 import { observeGatewayPromptTokens } from "./coding-runtime/codingRuntimeContextUsageObservation.js";
 import { codingJiraCatalogAccounting } from "./coding-runtime/codingJiraCatalogBudget.js";
 import { CodingRuntimeEventHub } from "./coding-runtime/codingRuntimeEventHub.js";
+import { createCodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
 import type { CodingRunEvents, ResolvedCodingRun } from "./coding-runtime/codingRunHost.js";
 import {
   expectActivityLogProof,
@@ -11670,6 +11671,62 @@ describe("configuration-bound chat serving for new coding tasks", () => {
         ),
     };
   }
+
+  it("keeps the primary model's live step when a native agent streams on another model", async () => {
+    const route = admittedProofRoute();
+    const sink = captureServerLog("info");
+    const runId = "run-tool-proof";
+    const projection = createCodingSafeActivityProjection();
+    projection.open({
+      runId,
+      workspaceId: "workspace-proof",
+      workspaceIsCurrent: () => true,
+      authorityExpiresAt: new Date(recheckedMs).toISOString(),
+    });
+    const counts = vi.fn();
+    const subscription = projection.subscribeContent(vi.fn(), counts);
+    const dispatched: string[] = [];
+    const settled: (RouteResult | typeof STREAMING)[] = [];
+    const deps: UiHandlerDeps = {
+      ...route.deps,
+      beginCodingModelStep: (id) => projection.beginModelStep?.(id),
+      codingSidecarGatewayChatStreamFactory: () =>
+        async function* (request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+          dispatched.push(request.modelId);
+          if (dispatched.length === 1) {
+            request.generationObserver?.(128);
+            settled.push(await ask(alternate));
+            request.generationObserver?.(384);
+          } else request.generationObserver?.(4096);
+          yield* streamedResponse(assistantResponse(request.modelId));
+        },
+    };
+    function ask(model: string): Promise<RouteResult | typeof STREAMING> {
+      const messages = [{ role: "user", content: "continue" }];
+      const ctx = authenticatedContext({
+        model,
+        stream: true,
+        messages,
+        tools: modelVisibleTools(),
+      });
+      return handleCodingSidecarGatewayChatCompletions(ctx, deps);
+    }
+    try {
+      settled.push(await ask("coding"));
+      expect(dispatched).toEqual([primary, alternate]);
+      expect(settled).toEqual([STREAMING, STREAMING]);
+      const usage = sink.events.filter((e) => e.op === "coding-sidecar.gateway.usage-settled");
+      expect(usage.map((e) => e.extra?.completionTokens)).toEqual([8, 8]);
+      expect(counts.mock.calls).toEqual([
+        [{ kind: "model-progress", runId, step: 1, chars: 0 }],
+        [{ kind: "model-progress", runId, step: 1, chars: 128 }],
+        [{ kind: "model-progress", runId, step: 1, chars: 384 }],
+      ]);
+    } finally {
+      subscription.detach();
+      projection.purgeAll("shutdown");
+    }
+  });
 
   it.each(["coding", alternate])(
     "keeps the admitted tool proof through a fresh recheck for %s",
