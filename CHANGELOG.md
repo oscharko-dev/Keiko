@@ -13,6 +13,13 @@ described in the [release policy](docs/release/release-policy.md).
   ask. Before, after about 64 questions since its start Keiko refused every further one with "Chat tool access
   is not authorized for this turn" for eight hours or until a restart; many Coding Workbench runs
   in one session could hit the same limit. #4931
+- The Coding Workbench no longer stays blocked after an interrupted run: the model check runs again
+  for new runs in every Workbench window. #4931
+- On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding
+  Workbench runs start again. When Keiko's process supervisor cannot start, the run continues as a
+  normal process, guarded by Keiko's own controls (network through Keiko, writes only in the
+  workspace, approval before commands), and ends its whole process tree with Windows' own tools.
+  The run's evidence and the Activity Log record that the process guard was unavailable. #4931
 
 ## 1.7.1
 

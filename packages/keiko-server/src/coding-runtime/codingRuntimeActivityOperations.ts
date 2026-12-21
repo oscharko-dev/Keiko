@@ -553,3 +553,55 @@ export const GIT_CI_REPAIR_BUDGET_OPERATION = defineActivityLogOperation({
   proofIds: ["git.ci-repair.budget.emitted-line"],
   releaseImpact: "patch",
 });
+
+// Windows Coding runs whose pinned process supervisor cannot start (application control such as
+// AppLocker or WDAC blocks it, or it is missing) run as plain child processes guarded only by
+// Keiko's own controls (ADR-0043 D21, #4931). One line says the guard is unavailable and why.
+export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.process-guard.unavailable",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.windowsUnguardedRuntime.fallback",
+  fields: {
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["spawn-refused", "probe-failed", "probe-timeout", "probe-mismatch"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement-unavailable"],
+  proofIds: ["runtime.process-guard.unavailable.emitted-line"],
+  releaseImpact: "patch",
+});
+
+// The end of such an unguarded tree: whether the root exit and the descendant sweep proved it gone.
+export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.process-guard.unguarded-reap",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.windowsUnguardedRuntime.reap",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["proven", "unproven"],
+    },
+    trackedDescendantCount: { type: "integer", dataClass: "count", required: true },
+    killedDescendantCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement-unavailable"],
+  proofIds: ["runtime.process-guard.unguarded-reap.emitted-line"],
+  releaseImpact: "patch",
+});

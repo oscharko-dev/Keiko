@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e01a9888369466f3e573d3fbc8c3ec0861a29452628df368e621abc4940265da"
+    "catalogDigest": "56ac38f3b5cd94b2fda96b43fe2ee23b289a0862a8e91b1680bd843ebc7b767b"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 847,
-    "proofCount": 873,
-    "resolvedProofCount": 873,
+    "operationCount": 849,
+    "proofCount": 875,
+    "resolvedProofCount": 875,
     "failureClassCount": 450,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -615,6 +615,8 @@
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
         "runtime.confinement.unavailable",
+        "runtime.process-guard.unavailable",
+        "runtime.process-guard.unguarded-reap",
         "task-workspace.binding-observer.failed",
         "task-workspace.identity.creation-time-probe",
         "task-workspace.lifecycle",
@@ -3588,6 +3590,12 @@
     ],
     "runtime.confinement.unavailable.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
+    ],
+    "runtime.process-guard.unavailable.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
+    ],
+    "runtime.process-guard.unguarded-reap.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
     "search.answer.assessed.line": ["packages/keiko-server/src/grounded-citation-log.test.ts"],
     "search.citations.reconciled.line": [

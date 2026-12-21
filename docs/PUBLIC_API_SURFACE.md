@@ -120,7 +120,9 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 ## Stability notes
 
 - 1.7.2: CLI entrypoints, root exports and server routes are unchanged. A settled Chat turn
-  releases its tool authority, and revoked authorities no longer hold live capacity (#4931).
+  releases its tool authority, and revoked authorities no longer hold live capacity (#4931). A
+  runtime sandbox attestation may carry `isolation: "process-guard-unavailable"` when a Windows run
+  started without its process supervisor (#4931).
 - 1.7.1: CLI entrypoints, root exports and server routes are unchanged. The gateway's `NO_PROXY`
   matcher is shared with the server's verifier registry (#4924); it is not a root product export.
 - 1.7.0: CLI entrypoints and root exports are unchanged. The server adds the source confirmation

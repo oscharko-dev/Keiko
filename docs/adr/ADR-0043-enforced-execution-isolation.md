@@ -150,6 +150,18 @@ reaches it through Keiko's forward proxy unless `NO_PROXY` names its host, and f
 of a registry that serves only `http`. A configured registry the install cannot use refuses the
 bootstrap as `registry-unusable`.
 
+1.23 — #4931 amends D21 (2026-12-21, owner decision): corporate application control (AppLocker,
+WDAC, allowlisting) blocks the unsigned per-run supervisor copy. Before each Windows launch the
+verified copy runs once in its `--probe-stdio-owner` mode; when Windows refuses to start it, or it
+does not answer, the run starts its runtime as a plain child process instead of failing. That tree
+has no AppContainer, no network confinement and no Job Object: it is guarded by Keiko's own
+controls (the runtime's egress environment, the workspace write guard, approvals before commands)
+and ended with `taskkill /T /F` plus a sweep of every descendant seen while it ran, matched by
+process id and creation time. Its sandbox attestation carries `isolation:
+"process-guard-unavailable"`, and `runtime.process-guard.unavailable` and
+`runtime.process-guard.unguarded-reap` record the reason and the reap. When the probe answers, the
+confined path is unchanged.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a

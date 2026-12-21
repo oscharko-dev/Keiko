@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e01a9888369466f3e573d3fbc8c3ec0861a29452628df368e621abc4940265da",
+    "catalogDigest": "56ac38f3b5cd94b2fda96b43fe2ee23b289a0862a8e91b1680bd843ebc7b767b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -53806,9 +53806,9 @@
         },
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:190",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:333",
-          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:386",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:464",
+          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:338",
+          "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:391",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:528",
           "packages/keiko-server/src/coding-runtime/darwinRuntimeResourceMonitor.ts:136",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:599",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:671"
@@ -54108,9 +54108,87 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:197",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:497",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:561",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:647"
         ]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "runtime.process-guard.unavailable",
+        "category": "process",
+        "owner": "keiko-server",
+        "emitter": "coding-runtime.windowsUnguardedRuntime.fallback",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["spawn-refused", "probe-failed", "probe-timeout", "probe-mismatch"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "process-lifecycle",
+        "failureClasses": ["runtime-confinement-unavailable"],
+        "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:560",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:89"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "runtime.process-guard.unguarded-reap",
+        "category": "process",
+        "owner": "keiko-server",
+        "emitter": "coding-runtime.windowsUnguardedRuntime.reap",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["proven", "unproven"]
+          },
+          "trackedDescendantCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "killedDescendantCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "process-lifecycle",
+        "failureClasses": ["runtime-confinement-unavailable"],
+        "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:584",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:233"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -75781,7 +75859,9 @@
             "editor.verification.windows-step-node",
             "editor.verification.windows-step-refused",
             "editor.verification.windows-step-supervisor",
-            "runtime.confinement.unavailable"
+            "runtime.confinement.unavailable",
+            "runtime.process-guard.unavailable",
+            "runtime.process-guard.unguarded-reap"
           ],
           "end": [],
           "failure": [],
@@ -75792,7 +75872,9 @@
           "editor.verification.windows-step-node",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
-          "runtime.confinement.unavailable"
+          "runtime.confinement.unavailable",
+          "runtime.process-guard.unavailable",
+          "runtime.process-guard.unguarded-reap"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
@@ -75800,7 +75882,9 @@
           "editor.verification.windows-step-node",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
-          "runtime.confinement.unavailable"
+          "runtime.confinement.unavailable",
+          "runtime.process-guard.unavailable",
+          "runtime.process-guard.unguarded-reap"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
@@ -75808,7 +75892,9 @@
           "editor.verification.windows-step-node",
           "editor.verification.windows-step-refused",
           "editor.verification.windows-step-supervisor",
-          "runtime.confinement.unavailable"
+          "runtime.confinement.unavailable",
+          "runtime.process-guard.unavailable",
+          "runtime.process-guard.unguarded-reap"
         ],
         "requiredEvidenceClasses": [
           "closed-enum",
@@ -132868,7 +132954,9 @@
               "editor.verification.windows-step-node",
               "editor.verification.windows-step-refused",
               "editor.verification.windows-step-supervisor",
-              "runtime.confinement.unavailable"
+              "runtime.confinement.unavailable",
+              "runtime.process-guard.unavailable",
+              "runtime.process-guard.unguarded-reap"
             ],
             "end": [],
             "failure": [],
@@ -132894,6 +132982,14 @@
             {
               "op": "runtime.confinement.unavailable",
               "mode": "correlation"
+            },
+            {
+              "op": "runtime.process-guard.unavailable",
+              "mode": "correlation"
+            },
+            {
+              "op": "runtime.process-guard.unguarded-reap",
+              "mode": "correlation"
             }
           ],
           "lossSignals": [],
@@ -132902,7 +132998,9 @@
             "editor.verification.windows-step-node",
             "editor.verification.windows-step-refused",
             "editor.verification.windows-step-supervisor",
-            "runtime.confinement.unavailable"
+            "runtime.confinement.unavailable",
+            "runtime.process-guard.unavailable",
+            "runtime.process-guard.unguarded-reap"
           ],
           "replayReferences": [],
           "operations": [
@@ -133136,6 +133234,66 @@
                 "causeChain": false
               },
               "proofIds": ["runtime.confinement.unavailable.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "runtime.process-guard.unavailable",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "process-lifecycle",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "runtime.process-guard.unguarded-reap",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "process-lifecycle",
+              "safeContextFields": [
+                {
+                  "name": "killedDescendantCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "trackedDescendantCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -145054,20 +145212,20 @@
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:472",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:536",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:668",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:732",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:908",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:972",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150195,6 +150353,18 @@
       "package": "keiko-server"
     },
     {
+      "op": "runtime.process-guard.unavailable",
+      "category": "process",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:563",
+      "package": "keiko-server"
+    },
+    {
+      "op": "runtime.process-guard.unguarded-reap",
+      "category": "process",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:587",
+      "package": "keiko-server"
+    },
+    {
       "op": "search.answer.assessed",
       "category": "search",
       "site": "packages/keiko-server/src/grounded-citation-log.ts:424",
@@ -151923,6 +152093,8 @@
     "runtime.confinement.stale-grants-swept",
     "runtime.confinement.tree-reaped",
     "runtime.confinement.unavailable",
+    "runtime.process-guard.unavailable",
+    "runtime.process-guard.unguarded-reap",
     "search.answer.assessed",
     "search.citations.reconciled",
     "search.citations.support-settled",

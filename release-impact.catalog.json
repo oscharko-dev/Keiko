@@ -6039,7 +6039,9 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
-        "Fixed: Chats with Knowledge Pods, Jira, GitHub or MCP sources keep answering however many questions you ask. Before, after about 64 questions since its start Keiko refused every further one with \"Chat tool access is not authorized for this turn\" for eight hours or until a restart; many Coding Workbench runs in one session could hit the same limit. #4931"
+        "Fixed: Chats with Knowledge Pods, Jira, GitHub or MCP sources keep answering however many questions you ask. Before, after about 64 questions since its start Keiko refused every further one with \"Chat tool access is not authorized for this turn\" for eight hours or until a restart; many Coding Workbench runs in one session could hit the same limit. #4931",
+        "Fixed: The Coding Workbench no longer stays blocked after an interrupted run: the model check runs again for new runs in every Workbench window. #4931",
+        "Fixed: On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding Workbench runs start again. When Keiko's process supervisor cannot start, the run continues as a normal process, guarded by Keiko's own controls (network through Keiko, writes only in the workspace, approval before commands), and ends its whole process tree with Windows' own tools. The run's evidence and the Activity Log record that the process guard was unavailable. #4931"
       ],
       "review": {
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#7903415271",
@@ -6047,7 +6049,7 @@
         "reviewer": "release-owner",
         "status": "reviewed",
         "reviewedAt": "2026-12-21",
-        "rationale": "On 2026-12-21 the repository owner approved hotfix 1.7.2 for the defect reported in #4931 comment 7903415271: every Chat tool turn kept its authority until it expired 480 minutes later, so after 64 turns in one process every further turn was refused with 403; Coding runs shared the class. Since v1.7.1, dev also carries #4922 (feat(site)), which changes only the website sources, design-system evidence and test configuration, and this PR carries feat(qa) tooling for generated values (hooks, CI, scripts, docs); neither changes anything in the published packages; by the release policy's content rule the release is therefore a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
+        "rationale": "On 2026-12-21 the repository owner approved hotfix 1.7.2 for the defect reported in #4931 comment 7903415271: every Chat tool turn kept its authority until it expired 480 minutes later, so after 64 turns in one process every further turn was refused with 403; Coding runs shared the class. At 09:21 the owner added two Coding Workbench defects reported on 1.7.1 for the same hotfix (#4931 comments 7906718749 and 7907262382): an interrupted run withheld the model check installation-wide, and Windows application control that blocks the supervisor copy blocked every run; the owner decided that such a run proceeds without the supervisor, guarded by Keiko's own controls. Since v1.7.1, dev also carries #4922 (feat(site)), which changes only the website sources, design-system evidence and test configuration, and this PR carries feat(qa) tooling for generated values (hooks, CI, scripts, docs); neither changes anything in the published packages; by the release policy's content rule the release is therefore a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
       }
     }
   ]
