@@ -279,6 +279,26 @@ export interface CodingWorkbenchRunStatusProps {
   readonly action?: ReactNode;
 }
 
+function ProcessGuardNotice({
+  state,
+  t,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (state.run.value?.processGuardUnavailable !== true) return null;
+  const InfoIcon = Icons.info;
+  return (
+    <output
+      className={`${styles.cmpRunStatusNote} ${styles.cmpProcessGuardHint}`}
+      data-testid="coding-runtime-process-guard"
+    >
+      <InfoIcon aria-hidden="true" />
+      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
+    </output>
+  );
+}
+
 /**
  * The run status line (#3873 live review). The run's own state, how long it has been running, its
  * revision and, when known, its current phase come first; the technical readiness facts that used
@@ -295,27 +315,6 @@ export interface CodingWorkbenchRunStatusProps {
  */
 // The live run status sentence, which is also the line's visible text. While the model still needs
 // setting up it leaves that to the setup hint (#4848).
-function ProcessGuardNotice({
-  state,
-  t,
-}: {
-  readonly state: CodingWorkbenchRuntimeState;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  if (state.run.value?.processGuardUnavailable !== true) return null;
-  const InfoIcon = Icons.info;
-  return (
-    <p
-      className={`${styles.cmpRunStatusNote} ${styles.cmpProcessGuardHint}`}
-      role="status"
-      data-testid="coding-runtime-process-guard"
-    >
-      <InfoIcon aria-hidden="true" />
-      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
-    </p>
-  );
-}
-
 function RunStatusSummary({
   state,
   researchGrant,

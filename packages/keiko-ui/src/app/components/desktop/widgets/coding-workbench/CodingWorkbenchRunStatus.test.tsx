@@ -650,7 +650,7 @@ it("presents the macOS sandbox fallback as a calm run-scoped status", async () =
     />,
   );
   const notice = screen.getByTestId("coding-runtime-process-guard");
-  expect(notice).toHaveAttribute("role", "status");
+  expect(screen.getAllByRole("status")).toContain(notice);
   expect(notice).toHaveTextContent(
     "Process protection unavailable. This run continues in the macOS sandbox.",
   );
