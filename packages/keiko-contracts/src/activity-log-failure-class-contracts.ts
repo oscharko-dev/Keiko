@@ -10608,13 +10608,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {
       start: ["runtime.confinement.spawned"],
-      state: ["runtime.confinement.stale-grants-swept"],
+      state: ["runtime.confinement.job-reconciled", "runtime.confinement.stale-grants-swept"],
       end: ["runtime.confinement.tree-reaped"],
       failure: ["runtime.confinement.failed"],
       loss: [],
     },
     requiredCausalOperations: [
       "runtime.confinement.failed",
+      "runtime.confinement.job-reconciled",
       "runtime.confinement.spawned",
       "runtime.confinement.stale-grants-swept",
       "runtime.confinement.tree-reaped",
@@ -10622,12 +10623,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLossOperations: [],
     requiredProofOperations: [
       "runtime.confinement.failed",
+      "runtime.confinement.job-reconciled",
       "runtime.confinement.spawned",
       "runtime.confinement.stale-grants-swept",
       "runtime.confinement.tree-reaped",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "runtime.confinement.job-reconciled",
       "runtime.confinement.spawned",
       "runtime.confinement.stale-grants-swept",
       "runtime.confinement.tree-reaped",

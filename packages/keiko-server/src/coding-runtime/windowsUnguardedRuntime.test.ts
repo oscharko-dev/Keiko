@@ -32,6 +32,7 @@ import {
   createRuntimeProcessSupervisor,
   type RuntimeProcessBackend,
   type RuntimeProcessSupervisor,
+  type RuntimeProcessTree,
   type RuntimeSupervisorLaunchRequest,
 } from "./runtimeProcessSupervisor.js";
 import {
@@ -637,6 +638,93 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(refused?.ok).toBe(false);
     expect(os.spawned).toEqual([]);
     expect(setup.spawnHelper).not.toHaveBeenCalled();
+  });
+});
+
+function jobReply(kind: 1 | 2, count = 0): Buffer {
+  const size = kind === 1 ? 16 : 8;
+  const packet = Buffer.alloc(12 + size);
+  packet.write("KRS1");
+  packet.writeUInt16LE(1, 4);
+  packet.writeUInt16LE(kind, 6);
+  packet.writeUInt32LE(size, 8);
+  packet.writeUInt32LE(count, 16);
+  return packet;
+}
+
+describe("loss of the Windows supervisor after launch", () => {
+  async function started(): Promise<{
+    setup: WindowsSetup;
+    child: FakeHelper;
+    tree: RuntimeProcessTree;
+    os: ReturnType<typeof fakeHost>;
+  }> {
+    const os = fakeHost([]);
+    const setup = windowsSetup("started", os.host);
+    const child = new FakeHelper();
+    setup.spawnHelper.mockReturnValueOnce(child);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("launch failed");
+    child.controlOutput.write(jobReply(1));
+    return { setup, child, tree: result.tree, os };
+  }
+
+  it.each(["proof", "partial", "active", "trailing", "failed", "refused"])(
+    "requires one clean reconciliation of the original job after a killed helper (%s)",
+    async (outcome) => {
+      const { setup, child, tree, os } = await started();
+      child.emit("exit", null);
+      child.controlOutput.end();
+      setup.spawnHelper.mockImplementationOnce(() => {
+        if (outcome === "refused")
+          throw Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
+        const verifier = new FakeHelper();
+        queueMicrotask(() => {
+          const proof = jobReply(2, outcome === "active" ? 1 : 0);
+          verifier.controlOutput.write(proof.subarray(0, 7));
+          verifier.emit("exit", outcome === "failed" ? 1 : 0);
+          if (outcome !== "partial") verifier.controlOutput.write(proof.subarray(7));
+          if (outcome === "trailing") verifier.controlOutput.write(Buffer.from([0]));
+          verifier.controlOutput.end();
+        });
+        return verifier;
+      });
+      const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1000);
+      const again = await setup.supervisor.reconcile(tree);
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+      expect(setup.spawnHelper.mock.calls[1]?.[1]).toEqual([
+        "--reconcile",
+        setup.request.recoveryHandle,
+      ]);
+      expect(setup.spawnHelper.mock.calls[1]?.[0]).not.toBe(setup.spawnHelper.mock.calls[0]?.[0]);
+      expect(first.status).toBe(outcome === "proof" ? "reaped" : "recovery-required");
+      expect(again).toEqual(first);
+      const event = proofOf(setup, "runtime.confinement.job-reconciled");
+      expect(
+        expectActivityLogProof("runtime.confinement.job-reconciled.emitted-line", event.line),
+      ).toMatchObject({
+        correlationId: "run-4931",
+        outcome: outcome === "proof" ? "proven" : "unproven",
+      });
+      expect(os.spawned).toHaveLength(0);
+    },
+  );
+
+  it("never tries to terminate a named job on a control error while the helper is alive", async () => {
+    const { setup, child, tree } = await started();
+    child.controlOutput.emit("error", new Error("read"));
+    expect(await setup.backend.waitForCompleteTreeExit(tree, 1000)).toBe(false);
+    expect(setup.spawnHelper).toHaveBeenCalledOnce();
+    child.emit("exit", null);
+  });
+
+  it("uses a late native receipt without another launch", async () => {
+    const { setup, child, tree } = await started();
+    child.emit("exit", 0);
+    const waiting = setup.backend.waitForCompleteTreeExit(tree, 1000);
+    child.controlOutput.end(jobReply(2));
+    expect(await waiting).toBe(true);
+    expect(setup.spawnHelper).toHaveBeenCalledOnce();
   });
 });
 

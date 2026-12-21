@@ -60,6 +60,7 @@ import {
   RUNTIME_CONFINEMENT_FAILED_OPERATION,
   RUNTIME_CONFINEMENT_UNAVAILABLE_OPERATION,
   RUNTIME_MACOS_SEATBELT_FALLBACK_OPERATION,
+  RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
 import {
   invalidRequest,
@@ -67,6 +68,7 @@ import {
   safeRealDirectory,
   safeRealFile,
 } from "./nativeRuntimeProcessPaths.js";
+import { confirmWindowsJobExit } from "./windowsRuntimeReconciliation.js";
 import {
   NativeRuntimeTree,
   type NativeRuntimeHelperProcess,
@@ -492,7 +494,10 @@ function spawnWindowsGateway(
     paths,
     prepared,
   );
-  const tree = new NativeRuntimeTree(request.recoveryHandle, child, "win32", {
+  const { recoveryHandle, runId } = request;
+  const tree = new NativeRuntimeTree(recoveryHandle, child, "win32", {
+    reconcileJob: (remainingMs): Promise<boolean> =>
+      reconcileWindowsJob(options, runId, recoveryHandle, remainingMs),
     launchSweep: (sweep): void => {
       recordWindowsStaleGrantsSwept(options.activityLog, request.runId, sweep);
     },
@@ -503,6 +508,42 @@ function spawnWindowsGateway(
   child.controlInput.write(packet);
   recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
   return tree;
+}
+
+async function reconcileWindowsJob(
+  options: ValidatedBackendOptions,
+  runId: string,
+  recoveryHandle: string,
+  remainingMs: number,
+): Promise<boolean> {
+  const started = performance.now();
+  let proven = false;
+  try {
+    const { helperPath, expectedHelperSha256, spawnHelper } = options;
+    if (expectedHelperSha256 === undefined || !/^[0-9a-f]{32}$/u.test(recoveryHandle)) return false;
+    const child = spawnVerifiedHelper(
+      helperPath,
+      expectedHelperSha256,
+      spawnHelper,
+      ["--reconcile", recoveryHandle],
+      runId,
+    );
+    proven = await confirmWindowsJobExit(child, remainingMs - (performance.now() - started));
+  } catch (error) {
+    recordNativeConfinementFailure(
+      options.activityLog,
+      runId,
+      error instanceof HelperNotCreated ? await error.creationError : error,
+    );
+  }
+  options.activityLog.write(
+    activityLogEvent(
+      RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
+      { correlationId: runId },
+      { outcome: proven ? "proven" : "unproven" },
+    ),
+  );
+  return proven;
 }
 
 function launchWindowsRelaySupervisor(
@@ -1286,6 +1327,9 @@ function spawnNativeHelper(
     stderr,
     controlInput,
     controlOutput,
+    stopHelper: (): void => {
+      child.kill("SIGKILL");
+    },
     failedToStart: child.pid === undefined,
     onExit: (listener): void => {
       child.once("exit", listener);

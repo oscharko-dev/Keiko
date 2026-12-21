@@ -628,3 +628,27 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
   proofIds: ["runtime.process-guard.unguarded-reap.emitted-line"],
   releaseImpact: "patch",
 });
+
+// A fresh helper checked the original Windows job. It knows nothing about the root exit code.
+export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.confinement.job-reconciled",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.nativeRuntimeProcessBackend.reconcileWindowsJob",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["proven", "unproven"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement"],
+  proofIds: ["runtime.confinement.job-reconciled.emitted-line"],
+  releaseImpact: "patch",
+});

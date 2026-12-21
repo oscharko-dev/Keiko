@@ -54142,7 +54142,7 @@
       "lifecycleTransitions": ["end", "failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["runtime.confinement.spawned"],
-        "state": ["runtime.confinement.stale-grants-swept"],
+        "state": ["runtime.confinement.job-reconciled", "runtime.confinement.stale-grants-swept"],
         "end": ["runtime.confinement.tree-reaped"],
         "failure": ["runtime.confinement.failed"],
         "loss": []
@@ -54150,6 +54150,10 @@
       "causalEdges": [
         {
           "op": "runtime.confinement.failed",
+          "mode": "correlation"
+        },
+        {
+          "op": "runtime.confinement.job-reconciled",
           "mode": "correlation"
         },
         {
@@ -54167,6 +54171,7 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "runtime.confinement.job-reconciled",
         "runtime.confinement.spawned",
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped"
@@ -54230,6 +54235,30 @@
             "causeChain": true
           },
           "proofIds": ["runtime.confinement.failed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.confinement.job-reconciled",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "process-lifecycle",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.confinement.job-reconciled.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

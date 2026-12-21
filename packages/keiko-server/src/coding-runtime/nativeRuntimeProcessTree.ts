@@ -17,6 +17,7 @@ export interface NativeRuntimeHelperProcess {
   readonly stderr: Readable;
   readonly controlInput: Writable;
   readonly controlOutput: Readable;
+  readonly stopHelper?: () => void;
   readonly failedToStart?: boolean | undefined;
   onExit(listener: (code: number | null) => void): void;
   onError(listener: () => void): void;
@@ -137,6 +138,7 @@ export interface NativeRuntimeLaunchSweep {
 
 /** What the supervisor of a tree reports about it, as it reports it. */
 export interface NativeRuntimeTreeObserver {
+  readonly reconcileJob?: (remainingMs: number) => Promise<boolean>;
   readonly launched?: () => void;
   readonly launchSweep?: (sweep: NativeRuntimeLaunchSweep) => void;
   /** The tree's root exit code from the reap proof (#4495); a number, never text. */
@@ -170,6 +172,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private readonly proofWaiters = new Set<(proved: boolean) => void>();
   private responseBytes = Buffer.alloc(0);
   private proved = false;
+  private helperExited = false;
+  private reconciliation?: Promise<boolean>;
   // A launch response arrived: the supervisor created the tree, so no refusal can prove it absent.
   private launched = false;
   private ended = false;
@@ -208,6 +212,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       this.finish(null);
     });
     child.onExit((code) => {
+      this.helperExited = true;
       this.finish(code, true);
     });
     child.onError(() => {
@@ -248,7 +253,33 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     return this.proved;
   }
 
-  public waitForProof(timeoutMs: number): Promise<boolean> {
+  public async waitForProof(timeoutMs: number): Promise<boolean> {
+    const started = performance.now();
+    const proven = await this.waitForNativeProof(timeoutMs);
+    if (proven || !this.canReconcile() || !this.observer.reconcileJob) return proven;
+    const remaining = Math.floor(timeoutMs - (performance.now() - started));
+    if (!Number.isSafeInteger(remaining) || remaining <= 0) return false;
+    this.reconciliation ??= this.observer.reconcileJob(remaining);
+    this.proved = await this.reconciliation;
+    return this.proved;
+  }
+
+  private canReconcile(): boolean {
+    // The LAUNCHED response binds this job to our helper. An error on a live
+    // helper, a refusal, or an incomplete drain is not permission to act on a name.
+    return (
+      this.supervisor === "win32" &&
+      this.launched &&
+      this.helperExited &&
+      !this.draining &&
+      this.child.controlOutput.readableEnded &&
+      this.refusal === undefined &&
+      this.rootExit === undefined &&
+      this.responseBytes.length === 0
+    );
+  }
+
+  private waitForNativeProof(timeoutMs: number): Promise<boolean> {
     if (this.proved) return Promise.resolve(true);
     if ((this.ended && !this.draining) || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
       return Promise.resolve(false);

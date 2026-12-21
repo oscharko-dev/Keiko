@@ -51857,6 +51857,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "runtime.confinement.job-reconciled",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "coding-runtime.nativeRuntimeProcessBackend.reconcileWindowsJob",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["proven", "unproven"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "process-lifecycle",
+    failureClasses: ["runtime-confinement"],
+    proofIds: ["runtime.confinement.job-reconciled.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "runtime.confinement.spawned",
     category: "process",
     owner: "keiko-server",

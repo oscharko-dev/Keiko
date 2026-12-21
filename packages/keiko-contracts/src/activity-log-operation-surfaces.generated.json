@@ -700,6 +700,7 @@
   "runs.apply.settled": "bff",
   "runs.patch.refused": "bff",
   "runtime.confinement.failed": "tools-workflows",
+  "runtime.confinement.job-reconciled": "tools-workflows",
   "runtime.confinement.spawned": "tools-workflows",
   "runtime.confinement.stale-grants-swept": "tools-workflows",
   "runtime.confinement.tree-reaped": "tools-workflows",
