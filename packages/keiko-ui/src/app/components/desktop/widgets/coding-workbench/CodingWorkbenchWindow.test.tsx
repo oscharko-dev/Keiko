@@ -1,6 +1,10 @@
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
-import { loadSavedCodingModel, resetSavedCodingModelForTests } from "./codingModelPreference";
+import {
+  loadSavedCodingModel,
+  rememberCodingModel,
+  resetSavedCodingModelForTests,
+} from "./codingModelPreference";
 import { descriptionStatusSnapshot } from "./_workbenchDescriptionStatusTestSupport";
 import { journeyFixture } from "./_journeyOutcomeTestSupport";
 import {
@@ -8299,6 +8303,65 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(codingModelServer.writes).toEqual([]);
     });
 
+    it("keeps a restored expired choice when a peer changes the saved model", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([
+        MODEL_A,
+        { ...MODEL_B, toolCalling: false, toolCallingVerification: HELD_B.toolCallingVerification },
+      ]);
+      const liveActions = renderNewTask(
+        liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+      );
+      const input = screen.getByLabelText("Task instructions");
+      fireEvent.change(input, { target: { value: "Only on model B" } });
+      act(() => {
+        rememberCodingModel(MODEL_A.id);
+      });
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+      expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeVisible();
+      expect(input).toHaveValue("Only on model B");
+      fireEvent.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(liveActions.start).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+    });
+
+    it("preserves other checkable options while a peer renews the only saved choice", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([UNCONFIRMED, HELD_B]);
+      const liveActions = renderNewTask(
+        liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_B.id }),
+      );
+      fireEvent.click(screen.getByRole("combobox", { name: "Coding model: model-b" }));
+      expect(screen.getByRole("option", { name: MODEL_A.id })).toBeVisible();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(liveActions.adoptModel).not.toHaveBeenCalled();
+    });
+
+    it("restores a saved model being checked by a peer without dispatching a second probe", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([MODEL_A, HELD_B]);
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ selectedModelId: null }),
+        actions: liveActions,
+      });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(liveActions.adoptModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({ selectedModelId: MODEL_B.id }),
+        actions: liveActions,
+      });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).toBeNull();
+      publishCatalog([MODEL_A, MODEL_B]);
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByRole("combobox", { name: "Coding model: model-b" })).toBeVisible();
+      expect(liveActions.adoptModel).toHaveBeenCalledTimes(1);
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(codingModelServer.writes).toEqual([]);
+    });
+
     it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
       const expiresAt =
         Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
@@ -9038,8 +9101,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
   // #3905 AC4: a human choice whose forced tool-call proof lapsed, or was withdrawn because the
   // gateway re-pointed the alias, is not a refused choice. The server renews it by itself and says
-  // so on the models wire; until then the choice stays pending with Start withheld, and a choice
-  // that is NOT being renewed keeps falling back (the pin above).
+  // so on the models wire. The window waits for that check. A saved or previously eligible
+  // choice whose proof expired can also be held for an explicit recheck (#4630).
   describe("a human choice whose tool proof the server is renewing", () => {
     const LAPSED_PROOF = {
       status: "verified" as const,

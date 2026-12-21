@@ -1597,8 +1597,11 @@ export function CodingWorkbenchWindow({
 
   // Eligibility can change while the gateway keeps the same catalog object.
   const saved = useSavedCodingModel();
-  const lapsed = useLapsedCodingChoice(chatCatalog, state.selectedModelId, saved.modelId);
-  const codingModels = offeredCodingModels(chatCatalog, lapsed);
+  const { models: codingModels, heldId } = useCodingModelOffers(
+    chatCatalog,
+    state.selectedModelId,
+    saved.modelId,
+  );
   // Subscribed before the refresh below is requested, so that refresh's own outcome is observed.
   const catalogSettled = useGatewayModelCatalogSettled();
   useEffect(() => requestGatewayModelCatalogRefresh({ check: true }), []);
@@ -1610,7 +1613,7 @@ export function CodingWorkbenchWindow({
     pendingCodingModelIds(chatCatalog),
     saved,
   );
-  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection.human, lapsed?.id);
+  useWorkbenchCatalogEvidence(state, chatCatalog, modelSelection.human, heldId);
   const { research, skills } = useRunChannels(state.run.value);
   // Run attribution is answered from the run's OWN workspace for its whole life, never from the
   // live pointer (#3381 review) — see `useCodingWorkbenchRunWorkspace`.
@@ -1922,30 +1925,46 @@ function electedCodingDefault(models: readonly ModelCapability[]): ModelCapabili
   return electConversationDefault(models, (model) => model.conversationReady);
 }
 
-// A proof expiring in an open window must never move its draft to a different provider.
-// Restore an explicit saved choice after a restart too. Holding it only offers a recheck.
-function useLapsedCodingChoice(
+function canHoldCodingChoice(choice: ModelCapability, known: boolean): boolean {
+  if (choice.conversationReady !== true) return false;
+  if (isCodingWorkbenchProofRenewing(choice)) return true;
+  const end = toolProofDeadline(choice);
+  return (
+    known && end !== undefined && end <= Date.now() && isCodingWorkbenchToolCheckCandidate(choice)
+  );
+}
+
+// Check eligibility before testing for a lapse. A proof expiring during this render must
+// never fall between two independent filters and disappear from both.
+function codingPickerOptions(catalog: ChatSessionCatalog | null): {
+  readonly models: readonly ModelCapability[];
+  readonly eligible: readonly ModelCapability[];
+  readonly options: readonly ModelCapability[];
+} {
+  const models = catalog?.models ?? [];
+  const eligible = models.filter(isCodingWorkbenchModel);
+  const options =
+    eligible.length > 0 ? eligible : models.filter(isCodingWorkbenchToolCheckCandidate);
+  return { models, eligible, options };
+}
+
+// The saved preference seeds a window. A later pick in a peer must never redirect its draft.
+// Only retain a model this window offered or the person chose. A held model cannot start.
+function useCodingModelOffers(
   catalog: ChatSessionCatalog | null,
   selected: string | null,
   saved: string | null,
-): ModelCapability | undefined {
-  const [openedAt] = useState(Date.now);
-  const choice = catalog?.models.find((model) => model.id === (selected ?? saved));
-  if (choice === undefined || !isCodingWorkbenchToolCheckCandidate(choice)) return undefined;
-  const end = toolProofDeadline(choice);
-  if (end === undefined || !Number.isFinite(end) || end > Date.now()) return undefined;
-  return choice.id === saved || end > openedAt ? choice : undefined;
-}
-
-// Keep other unconfirmed models out of the default election when a ready alternative exists.
-function offeredCodingModels(
-  catalog: ChatSessionCatalog | null,
-  lapsed: ModelCapability | undefined,
-): readonly ModelCapability[] {
-  const models = catalog?.models ?? [];
-  const eligible = models.filter(isCodingWorkbenchModel);
-  if (eligible.length === 0) return models.filter(isCodingWorkbenchToolCheckCandidate);
-  return lapsed === undefined ? eligible : [...eligible, lapsed];
+): { readonly models: readonly ModelCapability[]; readonly heldId?: string } {
+  const [windowChoice, setWindowChoice] = useState<string | null>(null);
+  const { models, eligible, options } = codingPickerOptions(catalog);
+  const choice = models.find((model) => model.id === (selected ?? saved));
+  if (choice === undefined) return { models: options };
+  const known = choice.id === saved || choice.id === windowChoice;
+  const ready = eligible.includes(choice);
+  if (!ready && !canHoldCodingChoice(choice, known)) return { models: options };
+  if (selected !== null && windowChoice !== selected) setWindowChoice(selected);
+  if (ready) return { models: options };
+  return { models: options.includes(choice) ? options : [...options, choice], heldId: choice.id };
 }
 
 function useCodingModelSelection(
@@ -2063,13 +2082,13 @@ function workbenchCatalogEvidenceSnapshot(
   selectedId: string | null,
   read: NonNullable<ChatSessionCatalog["modelCatalogRead"]>,
   human: boolean,
-  lapsedId: string | undefined,
+  heldId: string | undefined,
 ): WorkbenchCatalogEvidenceSnapshot {
   const selected = read.capabilities.find((model) => model.id === selectedId);
   const fresh = isUsableSelectedCodingModel(selected);
   const selectionDigest = selectedId === null ? undefined : sha256Hex(selectedId);
   const held =
-    selected !== undefined && !fresh && (selected.id === lapsedId || isOfferedOrRenewing(selected));
+    selected !== undefined && !fresh && (selected.id === heldId || isOfferedOrRenewing(selected));
   const usableModelCount = read.capabilities.filter(isUsableSelectedCodingModel).length;
   const catalogDigest = sha256Hex(JSON.stringify([read.capabilities, usableModelCount]));
   return {
@@ -2123,7 +2142,7 @@ function useWorkbenchCatalogEvidence(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
   human: boolean,
-  lapsedId: string | undefined,
+  heldId: string | undefined,
 ): void {
   const previous = useRef<WorkbenchCatalogEvidenceState | undefined>(undefined);
   const deadline = nextToolProofDeadline(configuredCatalogModels(catalog));
@@ -2131,14 +2150,14 @@ function useWorkbenchCatalogEvidence(
   useEffect(() => {
     const read = catalog?.modelCatalogRead;
     if (state.runtimePreference !== "managed-gateway" || read === undefined) return;
-    const snapshot = workbenchCatalogEvidenceSnapshot(state.selectedModelId, read, human, lapsedId);
+    const snapshot = workbenchCatalogEvidenceSnapshot(state.selectedModelId, read, human, heldId);
     reportWorkbenchCatalogDecision(previous.current, snapshot, read.correlationId);
     previous.current = snapshot.next;
   }, [
     catalog?.modelCatalogRead,
     deadline,
     human,
-    lapsedId,
+    heldId,
     state.runtimePreference,
     state.selectedModelId,
   ]);

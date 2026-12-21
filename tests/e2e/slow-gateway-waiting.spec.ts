@@ -222,9 +222,15 @@ test("shows the same speed gauge at rest in the Coding Workbench composer", asyn
     .getByRole("listbox", { name: "Choose coding repository" })
     .getByText(name, { exact: true })
     .click();
-  await expect(page.getByRole("textbox", { name: "Task instructions" })).toBeVisible();
-  const gauge = page.locator("[data-model-speed]").first();
+  const workbench = page.getByRole("region", { name: "Coding Workbench", exact: true });
+  await expect(workbench.getByRole("textbox", { name: "Task instructions" })).toBeVisible();
+  const gauge = workbench.locator("[data-model-speed]");
   await expect(gauge).toBeVisible();
-  await gauge.getByRole("button").hover();
+  const rest = gauge.getByRole("button", {
+    name: "Model speed. No answer measured yet.",
+    exact: true,
+  });
+  await expect(rest).toBeVisible();
+  await rest.hover();
   await expect(gauge.getByRole("tooltip")).toBeVisible();
 });

@@ -164,6 +164,8 @@ a passive read never starts a tool check. When another model is ready, the picke
 selected model if its proof expired in this window. It also keeps an explicitly saved model
 whose proof expired between visits. Both cases require a fresh check before Start or Retry.
 The person can select a ready alternative. Other expired entries stay out of the picker.
+A saved choice under renewal waits for the existing check. Once a window adopts a model,
+selecting a different one in a peer changes the preference for future windows only.
 The press is recorded as `client.coding-workbench.interaction`
 `tool-check-requested` (no fields). A window left open past the proof's 24 hours judges the proof by
 its own catalog entry: although its source was read while the proof was fresh, it names the lapsed
