@@ -59,8 +59,10 @@ above succeeded and exactly the skipped jobs skipped.
 
 ## After the merge
 
-The squash merge carries the identical tree. The `dev` run reuses the hotfix pull request's
-proof (ADR-0178): the resolver accepts that run on a `dev` push only, names it
+The squash merge carries the identical tree, and the pull request's last head must have a complete
+green CI run before the merge: Keiko 1.7.2 was merged without one, its `dev` run found no proof to
+reuse and ran the full matrix, and the publish waited about 45 minutes for it. The `dev` run reuses
+the hotfix pull request's proof (ADR-0178): the resolver accepts that run on a `dev` push only, names it
 `evidence-lane=hotfix`, and the coverage chain and the browser engines are not measured a
 second time. The dev run therefore takes about 4 minutes, and `release-advance.yml` dispatches the
 publish as soon as the stable tag build is green. The whole-project SonarCloud analysis skips that
