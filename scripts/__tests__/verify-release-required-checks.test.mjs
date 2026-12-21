@@ -16,12 +16,30 @@ import {
   requiredChecksFromBranchProtection,
   awaitsTreeEvidence,
   mergedAsCommit,
+  pullRequestEventCheckRuns,
   resolveWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
 
 // A pull request this commit is the merge of (ADR-0178 D2): only such a pull request is evidence.
 function mergedPull(headSha, sha = "a".repeat(40)) {
   return { head: { sha: headSha }, merged_at: "2026-12-21T13:03:56Z", merge_commit_sha: sha };
+}
+
+/** The check suite of the merged head's `pull_request` run in the tree-evidence fixtures. */
+const PR_SUITE = 5;
+
+function pullRequestRuns(headSha, event = "pull_request") {
+  return { workflow_runs: [{ check_suite_id: PR_SUITE, event, head_sha: headSha }] };
+}
+
+function actionsSuccess(name, suite = PR_SUITE) {
+  return {
+    app: { id: 15368, slug: "github-actions" },
+    check_suite: { id: suite },
+    conclusion: "success",
+    name,
+    status: "completed",
+  };
 }
 
 describe("parseRequiredChecks", () => {
@@ -268,13 +286,77 @@ describe("resolveWithTreeEvidence", () => {
   });
 
   it("lets only the newest run of a check on the head prove it", () => {
-    const older = { ...actions("ci"), completed_at: "2026-12-21T10:00:00Z" };
-    const newer = { ...older, conclusion: "failure", completed_at: "2026-12-21T11:00:00Z" };
+    const older = { ...actions("ci"), started_at: "2026-12-21T10:00:00Z" };
+    const newer = { ...older, conclusion: "failure", started_at: "2026-12-21T11:00:00Z" };
     const analyze = actions("Analyze (javascript-typescript)");
     expect(resolveWithTreeEvidence(waiting(), [older, newer, analyze]).ok).toBe(false);
     expect(resolveWithTreeEvidence(waiting(), [newer, { ...older }, analyze]).ok).toBe(false);
-    const rerun = { ...newer, conclusion: "success", completed_at: "2026-12-21T12:00:00Z" };
+    const rerun = { ...newer, conclusion: "success", started_at: "2026-12-21T12:00:00Z" };
     expect(resolveWithTreeEvidence(waiting(), [older, newer, rerun, analyze]).ok).toBe(true);
+  });
+
+  it("orders attempts by start, so a long older success never outlives a newer failure", () => {
+    // Attempt A starts first and succeeds last; attempt B starts later and fails earlier.
+    const attemptA = {
+      ...actions("ci"),
+      completed_at: "2026-12-21T10:20:00Z",
+      started_at: "2026-12-21T10:00:00Z",
+    };
+    const attemptB = {
+      ...attemptA,
+      completed_at: "2026-12-21T10:10:00Z",
+      conclusion: "failure",
+      started_at: "2026-12-21T10:05:00Z",
+    };
+    const analyze = actions("Analyze (javascript-typescript)");
+    expect(resolveWithTreeEvidence(waiting(), [attemptA, attemptB, analyze]).ok).toBe(false);
+  });
+
+  it("keeps the newest run per name AND app, so another app's run never hides a proof", () => {
+    const proof = { ...actions("ci"), started_at: "2026-12-21T10:00:00Z" };
+    const otherApp = {
+      ...proof,
+      app: { id: 99, slug: "some-app" },
+      conclusion: "failure",
+      started_at: "2026-12-21T11:00:00Z",
+    };
+    const analyze = actions("Analyze (javascript-typescript)");
+    expect(resolveWithTreeEvidence(waiting(), [proof, otherApp, analyze]).ok).toBe(true);
+  });
+
+  it("admits only the jobs of a pull_request run on the merged head", () => {
+    const head = "b".repeat(40);
+    const prRun = actionsSuccess("ci");
+    const dispatchRun = actionsSuccess("ci", 6);
+    const runs = {
+      workflow_runs: [
+        { check_suite_id: PR_SUITE, event: "pull_request", head_sha: head },
+        { check_suite_id: 6, event: "workflow_dispatch", head_sha: head },
+      ],
+    };
+    expect(pullRequestEventCheckRuns([prRun, dispatchRun], runs.workflow_runs, head)).toEqual([
+      prRun,
+    ]);
+    // A dispatch run alone proves nothing, even with the same name and a green conclusion.
+    expect(
+      pullRequestEventCheckRuns(
+        [dispatchRun],
+        pullRequestRuns(head, "workflow_dispatch").workflow_runs,
+        head,
+      ),
+    ).toEqual([]);
+    // A pull_request run on another head, or a non-Actions producer, proves nothing either.
+    expect(
+      pullRequestEventCheckRuns([prRun], pullRequestRuns("c".repeat(40)).workflow_runs, head),
+    ).toEqual([]);
+    expect(
+      pullRequestEventCheckRuns(
+        [{ ...prRun, app: { id: 99, slug: "some-app" } }],
+        runs.workflow_runs,
+        head,
+      ),
+    ).toEqual([]);
+    expect(pullRequestEventCheckRuns([prRun], undefined, head)).toEqual([]);
   });
 
   it("takes evidence only from the pull request merged as this commit", () => {
@@ -423,13 +505,14 @@ describe("tree-identity evidence lookup", () => {
         if (text.includes("/pulls")) {
           return { ok: true, status: 200, json: async () => [mergedPull(HEAD)] };
         }
+        if (text.includes("/actions/runs")) {
+          return { ok: true, status: 200, json: async () => pullRequestRuns(HEAD) };
+        }
         if (text.includes("/check-runs")) {
           return {
             ok: true,
             status: 200,
-            json: async () => ({
-              check_runs: [{ name: "ui", status: "completed", conclusion: "success" }],
-            }),
+            json: async () => ({ check_runs: [actionsSuccess("ui")] }),
           };
         }
         return { ok: true, status: 200, json: async () => ({ commit: { tree: { sha: TREE } } }) };
@@ -491,19 +574,20 @@ describe("tree-identity evidence lookup", () => {
         if (text.includes("/pulls")) {
           return { ok: true, status: 200, json: async () => [mergedPull(HEAD)] };
         }
+        if (text.includes("/actions/runs")) {
+          return { ok: true, status: 200, json: async () => pullRequestRuns(HEAD) };
+        }
         if (text.includes("/check-runs")) {
           return {
             ok: true,
             status: 200,
-            json: async () => ({
-              check_runs: [{ name: "ui", status: "completed", conclusion: "success" }],
-            }),
+            json: async () => ({ check_runs: [actionsSuccess("ui")] }),
           };
         }
         return { ok: true, status: 200, json: async () => ({ commit: { tree: { sha: TREE } } }) };
       };
       const verdict = {
-        failed: [{ name: "ui", source: "check-run", state: "skipped" }],
+        failed: [{ name: "ui", source: "check-run", state: "skipped", appId: 15368 }],
         missing: [],
         ok: false,
         passed: [],
@@ -512,6 +596,39 @@ describe("tree-identity evidence lookup", () => {
       const resolved = await applyTreeEvidence(config, verdict);
       expect(resolved.ok).toBe(true);
       expect(resolved.passed).toContain("ui");
+    });
+
+    // CodeRabbit on #4945: the public evaluation publisher promises every check passed on this
+    // exact commit, so with `skippedOnly` a running or missing check keeps waiting.
+    it("resolves only a skipped check when the caller asks for skippedOnly", async () => {
+      globalThis.fetch = async (url) => {
+        const text = String(url);
+        if (text.includes("/pulls")) {
+          return { ok: true, status: 200, json: async () => [mergedPull(HEAD)] };
+        }
+        if (text.includes("/actions/runs")) {
+          return { ok: true, status: 200, json: async () => pullRequestRuns(HEAD) };
+        }
+        if (text.includes("/check-runs")) {
+          const runs = ["ui", "ci", "Core quality"].map((name) => actionsSuccess(name));
+          return { ok: true, status: 200, json: async () => ({ check_runs: runs }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ commit: { tree: { sha: TREE } } }) };
+      };
+      const verdict = {
+        failed: [{ name: "ui", source: "check-run", state: "skipped", appId: 15368 }],
+        missing: ["Core quality"],
+        ok: false,
+        passed: [],
+        pending: [{ name: "ci", source: "check-run", state: "in_progress", appId: 15368 }],
+      };
+      const strict = await applyTreeEvidence({ ...config, skippedOnly: true }, verdict);
+      expect(strict.passed).toEqual(["ui"]);
+      expect(strict.pending.map((entry) => entry.name)).toEqual(["ci"]);
+      expect(strict.missing).toEqual(["Core quality"]);
+      expect(strict.ok).toBe(false);
+      const release = await applyTreeEvidence(config, verdict);
+      expect(release.ok).toBe(true);
     });
 
     it("leaves a skipped check failing when no identical tree proves it", async () => {
@@ -586,12 +703,16 @@ describe("reuse evidence is bound, not aggregated", () => {
           json: async () => [mergedPull(HEAD_A), mergedPull(HEAD_B)],
         };
       }
+      if (text.includes("/actions/runs")) {
+        const head = text.includes(HEAD_A) ? HEAD_A : HEAD_B;
+        return { ok: true, status: 200, json: async () => pullRequestRuns(head) };
+      }
       if (text.includes("/check-runs")) {
         const name = text.includes(HEAD_A) ? "ui" : "Core quality";
         return {
           ok: true,
           status: 200,
-          json: async () => ({ check_runs: [success(name, 7)] }),
+          json: async () => ({ check_runs: [actionsSuccess(name)] }),
         };
       }
       return { ok: true, status: 200, json: async () => ({ commit: { tree: { sha: TREE } } }) };

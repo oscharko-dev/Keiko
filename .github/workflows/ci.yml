@@ -1643,6 +1643,10 @@ jobs:
           if [ "${#ui[@]}" -gt 0 ]; then
             (cd packages/keiko-ui && node --max-old-space-size=8192 ../../node_modules/eslint/bin/eslint.js --max-warnings=0 --no-warn-ignored -- "${ui[@]}")
           fi
+      # The related tests can include the live Linux isolation proofs (keiko-sandbox); Ubuntu 24.04
+      # blocks the namespace without this setup, the same step the coverage jobs run.
+      - name: Setup Linux sandbox isolation
+        uses: ./.github/actions/setup-sandbox-isolation
       - name: Run the tests related to the changed files
         run: |
           set -euo pipefail

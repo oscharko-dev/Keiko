@@ -42,7 +42,8 @@ A stable release starts from a reviewed, unpublished version already integrated 
    for a successful request.
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
-   continues it, and a fix that needs a new `dev` commit needs a new press. A failed publish is never
+   continues it (a failed tag build is re-run whole, never with "Re-run failed jobs": the npm root
+   and the portable bundle must come from one attempt, and the publisher refuses a mix), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
    retried automatically: press the button again. The only exception is a failed first publish attempt whose
    failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
    advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run

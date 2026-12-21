@@ -241,10 +241,25 @@ describe("isDerivedOnlyEvidenceChange", () => {
     ["a raised budget", perf, evidence("a", 34), evidence("b", 90)],
     ["a new harness", perf, evidence("a", 34), evidence("b", 34, "h2")],
     ["unparsable JSON", perf, evidence("a", 34), "{"],
+    ["a raised nested budget", perf, measured(10, 20, 40), measured(10, 20, 90)],
   ])("refuses %s", (_label, path, base, head) => {
     expect(isDerivedOnlyEvidenceChange(path, base, head)).toBe(false);
   });
+
+  // CodeRabbit on #4945: measured extremes are samples, not limits, so a refresh may move them.
+  it("accepts new measured minima and maxima while the budget below them stays put", () => {
+    expect(isDerivedOnlyEvidenceChange(perf, measured(10, 20, 40), measured(12, 25, 40))).toBe(
+      true,
+    );
+  });
 });
+
+function measured(minimum, maximum, ceiling) {
+  return JSON.stringify({
+    calibration: { aggregates: { coldStart: { maximum, minimum } } },
+    budget: { maximumP95Ms: { coldStart: ceiling } },
+  });
+}
 
 describe("hotfixLaneInputs", () => {
   it("lints and tests changed code that still exists", () => {

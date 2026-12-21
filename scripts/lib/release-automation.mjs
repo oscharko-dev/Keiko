@@ -21,6 +21,7 @@ import {
   parseRequiredChecks,
   awaitsTreeEvidence,
   mergedPullHead,
+  pullRequestEventCheckRuns,
   resolveWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
 import { classifyRunJobs, collectObservation } from "../check-infra-failure-signature.mjs";
@@ -330,17 +331,37 @@ function candidateCheckRuns(runGh, repository, headSha, treeSha) {
  * unreadable step yields no evidence, never a guess.
  */
 export function readTreeIdenticalCheckRuns(runGh, repository, sha) {
+  return treeIdenticalEvidence(runGh, repository, sha).runs;
+}
+
+function treeIdenticalEvidence(runGh, repository, sha) {
+  const none = { headSha: undefined, runs: [] };
   const treeSha = readTreeSha(runGh, repository, sha);
-  if (treeSha === undefined) return [];
+  if (treeSha === undefined) return none;
   const pulls = readGithub(runGh, `repos/${repository}/commits/${sha}/pulls?per_page=${PAGE_SIZE}`);
-  if (pulls.kind !== "found" || !Array.isArray(pulls.value)) return [];
+  if (pulls.kind !== "found" || !Array.isArray(pulls.value)) return none;
   for (const pull of pulls.value) {
     const headSha = mergedPullHead(pull, sha);
     if (headSha === undefined) continue;
     const runs = candidateCheckRuns(runGh, repository, headSha, treeSha);
-    if (runs.length > 0) return runs;
+    if (runs.length > 0) return { headSha, runs };
   }
-  return [];
+  return none;
+}
+
+/**
+ * The tree evidence a required check may be resolved with: only the jobs of a `pull_request` run
+ * on the merged head (ADR-0178 D2), the same filter the publish job's verifier applies.
+ */
+function readPullRequestTreeEvidence(runGh, repository, sha) {
+  const { headSha, runs } = treeIdenticalEvidence(runGh, repository, sha);
+  if (headSha === undefined) return [];
+  const workflowRuns = readGithub(
+    runGh,
+    `repos/${repository}/actions/runs?head_sha=${headSha}&event=pull_request&per_page=${PAGE_SIZE}`,
+  );
+  if (workflowRuns.kind !== "found") return [];
+  return pullRequestEventCheckRuns(runs, workflowRuns.value?.workflow_runs, headSha);
 }
 
 /** The verdict the publish job will reach: evaluated, then a skipped, pending or missing check
@@ -349,7 +370,7 @@ function requiredChecksVerdict(runGh, repository, sha, requiredChecks) {
   const { checkRuns, statuses } = readCommitChecks(runGh, repository, sha);
   const verdict = evaluateRequiredChecks(requiredChecks, checkRuns, statuses);
   if (!awaitsTreeEvidence(verdict)) return verdict;
-  return resolveWithTreeEvidence(verdict, readTreeIdenticalCheckRuns(runGh, repository, sha));
+  return resolveWithTreeEvidence(verdict, readPullRequestTreeEvidence(runGh, repository, sha));
 }
 
 function publishAttemptAfter(releaseRuns, request, tag) {

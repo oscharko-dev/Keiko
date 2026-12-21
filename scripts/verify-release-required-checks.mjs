@@ -218,13 +218,58 @@ export function mergedPullHead(pull, sha) {
     : undefined;
 }
 
+/**
+ * Only GitHub Actions jobs of a `pull_request` run on the merged head are tree evidence (ADR-0178
+ * D2). A `workflow_dispatch` or `push` run on the same head reports the same check names, but some
+ * of its jobs check out another ref (the coverage jobs on dispatch), so it proves nothing about
+ * this tree. A check run is admitted only when its check suite belongs to such a run.
+ * @param {unknown} checkRuns the head's check runs
+ * @param {unknown} workflowRuns the head's workflow runs (`actions/runs?head_sha=…&event=pull_request`)
+ * @param {string} headSha the merged pull request's head
+ */
+export function pullRequestEventCheckRuns(checkRuns, workflowRuns, headSha) {
+  const suites = new Set(
+    (Array.isArray(workflowRuns) ? workflowRuns : [])
+      .filter((run) => run?.event === "pull_request" && run?.head_sha === headSha)
+      .map((run) => run?.check_suite_id)
+      .filter((id) => Number.isSafeInteger(id) && id > 0),
+  );
+  if (suites.size === 0) return [];
+  return (Array.isArray(checkRuns) ? checkRuns : []).filter(
+    (run) => run?.app?.slug === ACTIONS_APP_SLUG && suites.has(run?.check_suite?.id),
+  );
+}
+
+function startedAt(run) {
+  const value = Date.parse(String(run?.started_at ?? run?.created_at ?? ""));
+  return Number.isNaN(value) ? 0 : value;
+}
+
+/** Newer by start, then id: a later attempt supersedes an earlier one however long either ran. */
+function startedLater(run, current) {
+  const delta = startedAt(run) - startedAt(current);
+  return delta === 0 ? Number(run?.id ?? 0) > Number(current?.id ?? 0) : delta > 0;
+}
+
+/** The newest run per check name AND producing app, so another app's run never hides a proof. */
+function latestRunsByNameAndApp(runs) {
+  const latest = new Map();
+  for (const run of runs.map(normalizeSkippedJobName)) {
+    if (typeof run?.name !== "string" || run.name === "") continue;
+    const key = evidenceKey(run.name, run?.app?.id);
+    const current = latest.get(key);
+    if (current === undefined || startedLater(run, current)) latest.set(key, run);
+  }
+  return [...latest.values()];
+}
+
 function treeProofs(treeCheckRuns) {
-  // Only the newest run of each name counts: an older success never outvotes a newer failure of
+  // Only the newest run of each check counts: an older success never outvotes a newer failure of
   // the same check on that head.
   const runs = Array.isArray(treeCheckRuns) ? treeCheckRuns : [];
-  const green = [...latestCheckRunsByName(runs).values()]
-    .filter((run) => run?.status === "completed" && run?.conclusion === "success")
-    .filter((run) => typeof run?.name === "string");
+  const green = latestRunsByNameAndApp(runs).filter(
+    (run) => run?.status === "completed" && run?.conclusion === "success",
+  );
   return {
     // Keyed by name AND producing app id. A check name is not unique across GitHub Apps, so
     // matching on the name alone would let an unrelated app's same-named success rescue a required
@@ -484,9 +529,24 @@ export async function fetchTreeIdenticalCheckRuns({ owner, repo, sha, token }) {
     const headSha = mergedPullHead(pull, sha);
     if (headSha === undefined) continue;
     const runs = await checkRunsForIdenticalTree({ headSha, owner, repo, token, treeSha });
-    if (runs.length > 0) return runs;
+    if (runs.length > 0) return pullRequestEventEvidence({ headSha, owner, repo, runs, token });
   }
   return [];
+}
+
+/** The head's check runs that a `pull_request` run produced; none when that cannot be read. */
+async function pullRequestEventEvidence({ headSha, owner, repo, runs, token }) {
+  try {
+    const payload = await githubJson(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?head_sha=${encodeURIComponent(
+        headSha,
+      )}&event=pull_request&per_page=100`,
+      token,
+    );
+    return pullRequestEventCheckRuns(runs, payload?.workflow_runs, headSha);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -536,6 +596,7 @@ function readRuntimeConfig() {
     pollSeconds,
     repo,
     sha,
+    skippedOnly: process.env.RELEASE_TREE_EVIDENCE === "skipped-only",
     timeoutSeconds,
     token,
   };
@@ -560,6 +621,15 @@ async function verifyRequiredChecks() {
   await waitForRequiredChecks(config, requiredChecks, timeoutAt);
 }
 
+function withHeldChecks(result, pending, missing) {
+  return {
+    ...result,
+    missing,
+    ok: result.failed.length === 0 && missing.length === 0 && pending.length === 0,
+    pending,
+  };
+}
+
 /**
  * A required check that a tree-identical commit already proved green is evidence, not absence
  * (ADR-0178, #4931). A skipped, pending or missing check is resolved this way, only after the trees
@@ -567,8 +637,14 @@ async function verifyRequiredChecks() {
  * @returns {Promise<typeof verdict>}
  */
 export async function applyTreeEvidence(config, verdict) {
-  if (!awaitsTreeEvidence(verdict)) return verdict;
-  const resolved = resolveWithTreeEvidence(verdict, await fetchTreeIdenticalCheckRuns(config));
+  // `skippedOnly`: a caller that promises every check passed on this exact commit lets the tree
+  // resolve only a skipped check; a running or missing one keeps waiting.
+  const eligible = config.skippedOnly ? { ...verdict, missing: [], pending: [] } : verdict;
+  if (!awaitsTreeEvidence(eligible)) return verdict;
+  const partial = resolveWithTreeEvidence(eligible, await fetchTreeIdenticalCheckRuns(config));
+  const resolved = config.skippedOnly
+    ? withHeldChecks(partial, verdict.pending, verdict.missing)
+    : partial;
   for (const name of resolved.passed.filter((entry) => !verdict.passed.includes(entry))) {
     console.log(`release-required-checks: ${name} reused proven evidence from an identical tree.`);
   }

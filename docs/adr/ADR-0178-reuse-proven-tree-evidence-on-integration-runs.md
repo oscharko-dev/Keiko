@@ -245,8 +245,11 @@ in `scripts/verify-release-required-checks.mjs`). A check that is `skipped`, sti
 yet reported on that commit counts as green when the one pull-request head that carries the
 identical tree passed it, produced by the same app; a check not yet reported is matched only to a
 GitHub Actions job. The evidence comes only from the pull request merged as that commit (`merged_at` set,
-`merge_commit_sha` equal to it), and only the newest run of each check name on its head counts, so an
-older success never outvotes a newer failure. A check that ran and failed on the commit before the
+`merge_commit_sha` equal to it), only from the jobs of a `pull_request` run on its head (a
+`workflow_dispatch` run there checks some jobs out at another ref), and only the newest run of each
+check name and app on its head counts, ordered by start, so an older success never outvotes a newer
+failure. The manual public evaluation publisher promises that every check passed on the exact
+commit; it lets the tree resolve only a skipped check (`RELEASE_TREE_EVIDENCE=skipped-only`). A check that ran and failed on the commit before the
 verdict stays failed; one that fails on `dev` after the publish started does not stop it, the same
 as a check that `dev` reused and never ran. Before this, only
 `skipped` was resolved, so the Keiko 1.7.2 publish waited for `dev`'s CodeQL analysis (29 minutes)

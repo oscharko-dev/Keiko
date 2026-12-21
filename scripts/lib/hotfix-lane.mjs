@@ -70,7 +70,10 @@ const ADMITTED_PATHS = [
 // budget, a floor or the harness that measures it.
 const COVERAGE_BASELINE = "docs/qa/package-coverage-baseline.json";
 const PERF_EVIDENCE = /^docs\/release\/[a-z0-9-]+-perf-evidence\.json$/u;
-const GATE_KEY = /budget|threshold|floor|ceiling|limit|harness|minimum|maximum/iu;
+// A key that names a policy value; everything below such a key is policy too. A bare `minimum` or
+// `maximum` is a measured extreme of the samples, not a limit, so it may move; `maximumP95Ms` and the
+// like name a budget and may not.
+const GATE_KEY = /budget|threshold|floor|ceiling|limit|harness|^minimum.|^maximum./iu;
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/u;
 const INTERNAL_RANGE = /^[~^]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const VERSION_MANIFESTS = new Set(["package.json", "package-lock.json"]);
@@ -185,19 +188,23 @@ export function isDerivedOnlyEvidenceChange(path, baseText, headText) {
   } catch {
     return false;
   }
-  const keep = path === COVERAGE_BASELINE ? (key) => key !== "files" : (key) => GATE_KEY.test(key);
-  return isDeepStrictEqual(gateValues(base, keep), gateValues(head, keep));
+  const rule =
+    path === COVERAGE_BASELINE
+      ? { inherits: () => false, keep: (key) => key !== "files" }
+      : { inherits: (key) => GATE_KEY.test(key), keep: (key) => GATE_KEY.test(key) };
+  return isDeepStrictEqual(gateValues(base, rule), gateValues(head, rule));
 }
 
 /** The structure of `value` with every leaf a gate does not read replaced by a marker. */
-function gateValues(value, keep, key = "") {
-  if (Array.isArray(value)) return value.map((entry) => gateValues(entry, keep, key));
+function gateValues(value, rule, key = "", inGate = false) {
+  if (Array.isArray(value)) return value.map((entry) => gateValues(entry, rule, key, inGate));
   if (isRecord(value)) {
+    const below = inGate || rule.inherits(key);
     return Object.fromEntries(
-      Object.entries(value).map(([name, entry]) => [name, gateValues(entry, keep, name)]),
+      Object.entries(value).map(([name, entry]) => [name, gateValues(entry, rule, name, below)]),
     );
   }
-  return keep(key) ? value : "<derived>";
+  return inGate || rule.keep(key) ? value : "<derived>";
 }
 
 /**
