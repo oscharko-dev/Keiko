@@ -13,6 +13,11 @@ import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  resolveWindowsPowerShellExecutable,
+  resolveWindowsSystemBinary,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
+import {
   RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
   RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
 } from "./codingRuntimeActivityOperations.js";
@@ -59,7 +64,7 @@ function probeHelperOnce(
         signal: AbortSignal.any([signal, deadline]),
         maxBuffer: 1024,
         encoding: "utf8",
-        env: { SYSTEMROOT: process.env.SYSTEMROOT ?? "" },
+        env: { SYSTEMROOT: resolveWindowsSystemDirectory() },
       },
       (error, stdout) => {
         resolve(helperProbeOutcome(error, stdout, deadline.aborted));
@@ -112,7 +117,7 @@ export interface UnguardedChildProcess {
 
 /** The operating-system seam of an unguarded tree; tests replace it, production uses Windows. */
 export interface UnguardedProcessHost {
-  spawn(
+  startProcess(
     executable: string,
     args: readonly string[],
     options: { readonly cwd: string; readonly env: Readonly<Record<string, string>> },
@@ -150,7 +155,10 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     private readonly activityLog: ServerLogSink,
   ) {
     this.treeId = `unguarded:${launch.runId}`;
-    this.child = host.spawn(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env });
+    this.child = host.startProcess(launch.executable, launch.args, {
+      cwd: launch.cwd,
+      env: launch.env,
+    });
     this.stdin = this.child.stdin;
     this.stdout = this.child.stdout;
     this.stderr = this.child.stderr;
@@ -340,15 +348,21 @@ const WINDOWS_PROCESS_TABLE_SCRIPT =
 /** Production host: Node child processes, `taskkill`, and the CIM process table. */
 export function windowsUnguardedProcessHost(): UnguardedProcessHost {
   return {
-    spawn: (executable, args, options): UnguardedChildProcess =>
+    startProcess: (executable, args, options): UnguardedChildProcess =>
       spawnUnguardedChild(executable, args, options),
-    killTree: (pid): Promise<void> =>
-      runQuietly(systemTool("taskkill.exe"), ["/PID", String(pid), "/T", "/F"]),
+    killTree: async (pid): Promise<void> => {
+      await runQuietly(resolveWindowsSystemBinary("taskkill.exe"), [
+        "/PID",
+        String(pid),
+        "/T",
+        "/F",
+      ]);
+    },
     killProcess: (pid): void => {
       process.kill(pid, "SIGKILL");
     },
     listProcesses: async (): Promise<readonly UnguardedProcessEntry[] | undefined> => {
-      const output = await runForOutput(systemTool("WindowsPowerShell\\v1.0\\powershell.exe"), [
+      const output = await runForOutput(resolveWindowsPowerShellExecutable(), [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
@@ -405,11 +419,6 @@ function spawnUnguardedChild(
       child.once("error", listener);
     },
   };
-}
-
-// Resolved under the system directory, never through PATH, which the workspace can influence.
-function systemTool(relative: string): string {
-  return `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\${relative}`;
 }
 
 function runQuietly(file: string, args: readonly string[]): Promise<void> {

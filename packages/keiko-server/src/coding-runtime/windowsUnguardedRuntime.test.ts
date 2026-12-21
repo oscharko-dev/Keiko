@@ -102,7 +102,7 @@ function fakeHost(initial: UnguardedProcessEntry[]): FakeOs {
     if (index >= 0) table.splice(index, 1);
   };
   const host: UnguardedProcessHost = {
-    spawn: (executable, args, options) => {
+    startProcess: (executable, args, options) => {
       spawned.push({ executable, args, cwd: options.cwd });
       current = new FakeChild(100);
       return current;
