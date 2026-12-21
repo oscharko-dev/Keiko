@@ -3033,7 +3033,7 @@ describe("CodingWorkbenchWindow", () => {
       openWorkbenchInformation();
       expect(screen.getByText("Runtime verification")).toBeInTheDocument();
       expect(
-        screen.getByText("Unverified evaluation runtime — no platform signature"),
+        screen.getByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).toBeInTheDocument();
       expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
@@ -3092,7 +3092,7 @@ describe("CodingWorkbenchWindow", () => {
       openWorkbenchInformation();
       expect(screen.getByText("Coding runtime unavailable")).toBeInTheDocument();
       expect(
-        screen.queryByText("Unverified evaluation runtime — no platform signature"),
+        screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Platform-verified — signed and notarized runtime"),
@@ -3168,7 +3168,7 @@ describe("CodingWorkbenchWindow", () => {
 
       openWorkbenchInformation();
       expect(
-        screen.queryByText("Unverified evaluation runtime — no platform signature"),
+        screen.queryByText("Unverified evaluation runtime — platform signature unconfirmed"),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText("Platform-verified — signed and notarized runtime"),

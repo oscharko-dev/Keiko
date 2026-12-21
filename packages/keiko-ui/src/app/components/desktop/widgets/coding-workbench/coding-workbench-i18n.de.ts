@@ -821,7 +821,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.runtimeUnavailable":
     "Auf dieser Installation kann kein Coding-Lauf gestartet werden. Du kannst weiterhin einen Workspace binden. Prüfe die Startdiagnose im Aktivitätsprotokoll, bevor du die Installation änderst.",
   "codingWorkbench.setup.runtimeEvaluation":
-    "Diese Installation nutzt eine ungeprüfte Evaluations-Runtime ohne Apple- oder Microsoft-Codesignatur. Keiko prüft die Runtime-Dateien anhand der erwarteten Hashwerte.",
+    "Diese Installation nutzt eine ungeprüfte Evaluations-Runtime. Keiko hat keine Apple- oder Microsoft-Codesignatur bestätigt. Keiko prüft die Runtime-Dateien anhand der erwarteten Hashwerte.",
   "codingWorkbench.readiness.modelSource.label": "Modellquelle",
   "codingWorkbench.readiness.modelSource.select": "Verfügbare Quelle auswählen",
   "codingWorkbench.readiness.workspace.label": "Aufgabenarbeitsbereich",
@@ -832,7 +832,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.readiness.runtime.verified":
     "Plattformgeprüft — signierte und notarisierte Runtime",
   "codingWorkbench.readiness.runtime.evaluation":
-    "Ungeprüfte Evaluations-Runtime — ohne Plattformsignatur",
+    "Ungeprüfte Evaluations-Runtime — Plattformsignatur unbestätigt",
   "codingWorkbench.readiness.runtime.unavailable": "Coding-Runtime nicht verfügbar",
   "codingWorkbench.timeline.details": "Laufdetails",
   "codingWorkbench.activity.group.read": "{count} Dateien gelesen",
@@ -1616,7 +1616,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runtime.notSelected": "Runtime nicht ausgewählt.",
   "codingWorkbench.announcement.runtime.notChecked": "Runtime nicht geprüft.",
   "codingWorkbench.announcement.runtime.evaluation":
-    "Runtime verfügbar als ungeprüfte Evaluations-Runtime. Sie trägt keine Plattformsignatur.",
+    "Runtime verfügbar als ungeprüfte Evaluations-Runtime. Plattformsignatur unbestätigt.",
   "codingWorkbench.announcement.authenticationNotSelected":
     "Abonnementauthentifizierung nicht ausgewählt.",
   "codingWorkbench.announcement.authenticationChecking": "Authentifizierung wird geprüft.",

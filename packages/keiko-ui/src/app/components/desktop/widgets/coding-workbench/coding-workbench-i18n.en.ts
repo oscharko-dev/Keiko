@@ -789,7 +789,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.runtimeUnavailable":
     "Starting a coding run is unavailable on this installation until the coding runtime is active. You can still bind a workspace. Check startup diagnostics in the Activity Log before changing this installation.",
   "codingWorkbench.setup.runtimeEvaluation":
-    "This installation uses an unverified evaluation runtime. It has no Apple or Microsoft code signature. Keiko checks the runtime files against the expected hashes.",
+    "This installation uses an unverified evaluation runtime. No Apple or Microsoft code signature has been confirmed. Keiko checks the runtime files against the expected hashes.",
   "codingWorkbench.readiness.modelSource.label": "Model source",
   "codingWorkbench.readiness.modelSource.select": "Select an available source",
   "codingWorkbench.readiness.workspace.label": "Task workspace",
@@ -799,7 +799,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.readiness.runtime.pending": "Checking coding runtime…",
   "codingWorkbench.readiness.runtime.verified": "Platform-verified — signed and notarized runtime",
   "codingWorkbench.readiness.runtime.evaluation":
-    "Unverified evaluation runtime — no platform signature",
+    "Unverified evaluation runtime — platform signature unconfirmed",
   "codingWorkbench.readiness.runtime.unavailable": "Coding runtime unavailable",
   "codingWorkbench.timeline.details": "Run details",
   "codingWorkbench.activity.group.read": "Read {count} files",
@@ -1562,7 +1562,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.announcement.runtime.notSelected": "Runtime not selected.",
   "codingWorkbench.announcement.runtime.notChecked": "Runtime not checked.",
   "codingWorkbench.announcement.runtime.evaluation":
-    "Runtime available as an unverified evaluation runtime. It carries no platform signature.",
+    "Runtime available as an unverified evaluation runtime. Platform signature unconfirmed.",
   "codingWorkbench.announcement.authenticationNotSelected":
     "Subscription authentication not selected.",
   "codingWorkbench.announcement.authenticationChecking": "Authentication checking.",

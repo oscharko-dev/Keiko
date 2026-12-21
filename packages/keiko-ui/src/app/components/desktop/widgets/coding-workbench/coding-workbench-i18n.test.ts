@@ -181,8 +181,18 @@ describe("Coding Workbench translations", () => {
     for (const message of [en, de]) {
       expect(message).not.toMatch(/Endpoint[ -]Security|release|byte for byte|Byte für Byte/iu);
     }
-    expect(en).toContain("code signature");
-    expect(de).toContain("Codesignatur");
+    expect(en).toContain("No Apple or Microsoft code signature has been confirmed");
+    expect(de).toContain("Keiko hat keine Apple- oder Microsoft-Codesignatur bestätigt");
+    expect(en).toContain("against the expected hashes");
+    expect(de).toContain("anhand der erwarteten Hashwerte");
+  });
+
+  it.each([
+    "codingWorkbench.readiness.runtime.evaluation",
+    "codingWorkbench.announcement.runtime.evaluation",
+  ] as const)("distinguishes missing signature evidence from unsigned files in %s", (key) => {
+    expect(translateCodingWorkbench("en", key)).toMatch(/platform signature unconfirmed/iu);
+    expect(translateCodingWorkbench("de", key)).toMatch(/Plattformsignatur unbestätigt/iu);
   });
 
   // #3878: the timeline shows the model's reasoning now, so its boundary copy says what is shown
