@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "4d8e0863d33c393a4d81673eb7cdad591b47f9585c800ae2b390daff901f8fd9",
+    "catalogDigest": "8624540b74f1b08bb1bb0542eec87b48ecb2fbbc93d03e8de1884c2b4d8adbf4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -7361,7 +7361,8 @@
               "repository-resolved",
               "workspace-activation-requested",
               "runtime-readiness-retry",
-              "start-blocked"
+              "start-blocked",
+              "run-read-superseded"
             ]
           },
           "section": {

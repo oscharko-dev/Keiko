@@ -2615,6 +2615,9 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // The person sent a task and Start was withheld: the closed condition the composer named (#4630).
   // `unclassified` means Start was off with no condition to name, which is a defect. Once per try.
   "start-blocked",
+  // A run status read was bound to a Start or Retry that ended before its answer came, so the
+  // window dropped the answer and read the run again (#4630). Correlated with that request.
+  "run-read-superseded",
 ] as const;
 export type ClientCodingWorkbenchInteractionName =
   (typeof CLIENT_CODING_WORKBENCH_INTERACTIONS)[number];
@@ -2876,6 +2879,7 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
   | { readonly interaction: "start-cancelled" }
+  | { readonly interaction: "run-read-superseded" }
   | { readonly interaction: "tool-check-requested" }
   | { readonly interaction: "history-repository-switched" }
   | { readonly interaction: "event-stream-reconnecting" }
@@ -3005,6 +3009,7 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "agent-selected": { agent: (value) => isSetMember(value, CODING_WORKBENCH_AGENT_KIND_SET) },
   "pending-decision-focused": {},
   "start-cancelled": {},
+  "run-read-superseded": {},
   "tool-check-requested": {},
   "history-repository-switched": {},
   "event-stream-reconnecting": {},

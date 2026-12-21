@@ -918,6 +918,81 @@ describe("useCodingWorkbenchRuntime", () => {
 
   // ADR-0137 D10: a message sent while a turn runs reaches the server as a delivery bound to the
   // running run's revision, and the answer installs the revision-bumped snapshot.
+  // #4630: the status read after an ended Start was still asked for that Start's admission. Its
+  // answer was dropped, the run stayed "loading", and Start stayed off until the page was left.
+  describe("the run read after a Start that ended without a run (#4630)", () => {
+    const idle = (): CodingWorkbenchRuntimeSnapshot =>
+      snapshot({ state: "idle", revision: 0, runId: undefined, pendingPermission: undefined });
+
+    async function startableWindow(): Promise<{
+      readonly view: { readonly result: { readonly current: UseCodingWorkbenchRuntimeResult } };
+      readonly unmount: () => void;
+    }> {
+      installBootstrap(idle());
+      const activeWorkspace = workspace();
+      const view = renderHook(() =>
+        useCodingWorkbenchRuntime({
+          workspace: activeWorkspace,
+          initialRequestedMode: "governed-assist",
+        }),
+      );
+      act(() => view.result.current.actions.setSelectedModel("model-redacted"));
+      await waitFor(() => expect(view.result.current.state.canStart).toBe(true));
+      // An answer that takes a while, as the network's does: React has committed the ended Start.
+      vi.mocked(getCodingWorkbenchRuntimeStatus).mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return idle();
+      });
+      return { view, unmount: view.unmount };
+    }
+
+    it("lets the person start again after the server refused the Start", async () => {
+      const { view, unmount } = await startableWindow();
+      // The refusal arrives outside `act`, as in the browser: the re-read begins before React has
+      // committed the ended Start.
+      vi.mocked(startCodingWorkbenchRuntime).mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        throw new ApiError("CODING_RUNTIME_MODEL_UNAVAILABLE", "The model is not admitted.", 409);
+      });
+      act(() => {
+        void view.result.current.actions.start("task", {
+          projectMemoryEnabled: false,
+          expectedWorkspaceRoot: EXPECTED_ROOT,
+        });
+      });
+      await waitFor(() => {
+        expect(view.result.current.state.mutation.status).toBe("error");
+        expect(view.result.current.state.run.status).toBe("ready");
+      });
+      expect(getCodingWorkbenchRuntimeStatus).toHaveBeenLastCalledWith(expect.any(Number));
+      expect(view.result.current.state.canStart).toBe(true);
+      // The refusal itself stays on screen: the re-read explains the run, not the Start.
+      expect(view.result.current.state.mutation.error?.code).toBe(
+        "CODING_RUNTIME_MODEL_UNAVAILABLE",
+      );
+      unmount();
+    });
+
+    it("lets the person start again after they cancelled the Start", async () => {
+      const { view, unmount } = await startableWindow();
+      const never = deferred<CodingWorkbenchRuntimeSnapshot>();
+      vi.mocked(startCodingWorkbenchRuntime).mockReturnValueOnce(never.promise);
+      act(() => {
+        void view.result.current.actions.start("task", {
+          projectMemoryEnabled: false,
+          expectedWorkspaceRoot: EXPECTED_ROOT,
+        });
+      });
+      await waitFor(() => expect(view.result.current.state.mutation.status).toBe("pending"));
+      act(() => view.result.current.actions.cancelStart());
+      await waitFor(() => expect(view.result.current.state.run.status).toBe("ready"), {
+        timeout: 700,
+      });
+      expect(view.result.current.state.canStart).toBe(true);
+      unmount();
+    });
+  });
+
   describe("prompt inputs (ADR-0137 D10)", () => {
     it("sends a steering message with its references to a running turn and installs the answer", async () => {
       installBootstrap(snapshot({ state: "running", pendingPermission: undefined }));

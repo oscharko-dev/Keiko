@@ -417,17 +417,20 @@ function useRunRefresh(
         do {
           followUp.current = false;
           runSequence.current += 1;
+          const admissionRequestId = pendingCodingWorkbenchAdmission(stateRef.current.mutation);
           admitted =
             await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
               {
                 sequence: runSequence.current,
                 quiet: quietRead.current,
                 workbenchSlot,
-                admissionRequestId: pendingCodingWorkbenchAdmission(stateRef.current.mutation),
+                admissionRequestId,
               },
               runSequence,
               dispatch,
             );
+          if (admitted && admissionEndedDuringRead(admissionRequestId, stateRef.current))
+            followUp.current = true;
         } while (followUp.current);
         return admitted;
       })();
@@ -439,6 +442,21 @@ function useRunRefresh(
     },
     [dispatch, runRefresh, runSequence, stateRef, workbenchSlot],
   );
+}
+
+/**
+ * Whether the admission a status read was bound to ended before its answer came. The reducer drops
+ * such an answer, so nothing would end the "loading" the read began, and Start would stay withheld
+ * after every refused or cancelled Start (#4630): the caller reads the run once more, unbound.
+ */
+function admissionEndedDuringRead(
+  admissionRequestId: string | undefined,
+  state: CodingWorkbenchRuntimeState,
+): boolean {
+  if (admissionRequestId === undefined) return false;
+  if (pendingCodingWorkbenchAdmission(state.mutation) === admissionRequestId) return false;
+  reportCodingWorkbenchInteraction({ interaction: "run-read-superseded" }, admissionRequestId);
+  return true;
 }
 
 // A quiet read is the background re-read when the person returns to the window: its failure is

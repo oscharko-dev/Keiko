@@ -7083,6 +7083,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "workspace-activation-requested",
           "runtime-readiness-retry",
           "start-blocked",
+          "run-read-superseded",
         ],
       },
       section: {
