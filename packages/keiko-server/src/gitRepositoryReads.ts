@@ -690,6 +690,7 @@ export function parseShortstatHistory(stdout: string): readonly GitHistoryEntry[
 
 // An empty repository (no commits yet) makes `git log` exit non-zero; treat that as empty history.
 function isEmptyRepository(result: GitProcessResult): boolean {
+  if (result.timedOut) return false;
   const text = `${result.stdout}\n${result.stderr}`.toLowerCase();
   return (
     text.includes("does not have any commits yet") ||
@@ -861,7 +862,7 @@ export async function readGitHistory(
     };
     const read = await readHistoryPage(repo, options, limit, skip, log);
     if (read.kind === "failed") {
-      if (!read.result.timedOut && isEmptyRepository(read.result)) {
+      if (isEmptyRepository(read.result)) {
         return {
           status: 200,
           body: redacted(deps, availableHistory(repo, [], limit, skip, false)),

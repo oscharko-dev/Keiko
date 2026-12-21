@@ -1734,8 +1734,8 @@ export async function readGitDiff(
       if (runs.some(gitReadTimedOut)) return gitReadTimeout(ctx);
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
-        const reason = classifyFailure(failed);
-        if (reason === "unsafe-repository" || reason === "git-missing") {
+        const reason = unavailableDiffReason(failed);
+        if (reason !== undefined) {
           const body: GitRepositoryDiffResponse = {
             schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
             root: repo.root,
@@ -1955,6 +1955,14 @@ function completeGitReadRunner(observed: GitProcessRunner): GitProcessRunner {
 
 function gitReadTimedOut(result: GitProcessResult): boolean {
   return result.timedOut === true && classifyGitFailure(result) === "timeout";
+}
+
+// Only these process failures have a repository-level unavailable diff response.
+function unavailableDiffReason(
+  result: GitProcessResult,
+): "unsafe-repository" | "git-missing" | undefined {
+  const reason = classifyFailure(result);
+  return reason === "unsafe-repository" || reason === "git-missing" ? reason : undefined;
 }
 
 // Diff and blame cannot represent a failed process as a partial or empty success.

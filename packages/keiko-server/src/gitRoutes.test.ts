@@ -147,9 +147,11 @@ describe("one deadline for a whole Git read (#4795)", () => {
     "refuses partial %s after the deadline even when Git exits zero",
     async (route, handle, command) => {
       const activity = captureActivityLog();
-      const runner = vi.fn<GitProcessRunner>(async (args) => {
-        if (args.includes(command)) return { ...ok(""), timedOut: true, truncated: true };
-        return ok(args.includes("rev-parse") ? `${root}\n` : "");
+      const runner = vi.fn<GitProcessRunner>((args) => {
+        if (args.includes(command)) {
+          return Promise.resolve({ ...ok(""), timedOut: true, truncated: true });
+        }
+        return Promise.resolve(ok(args.includes("rev-parse") ? `${root}\n` : ""));
       });
       const base = deps(runner);
       const result = await handle(
