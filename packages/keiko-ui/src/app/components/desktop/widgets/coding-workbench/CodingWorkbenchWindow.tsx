@@ -1824,6 +1824,7 @@ function useSelectedConversationReadiness(
   return {
     ...state,
     canStart: false,
+    canRetry: false,
     source: pendingSelectedSource(state.source, selected),
   };
 }

@@ -8161,6 +8161,67 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       }
     });
 
+    it("withdraws Retry at proof expiry and restores it only after a fresh check", () => {
+      const deadline =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: deadline - 1000 });
+      try {
+        publishCatalog([MODEL_A]);
+        const liveActions = actions();
+        const state = liveState({
+          canStart: true,
+          canRetry: true,
+          pairing: "paired",
+          selectedModelId: "model-a",
+          run: {
+            status: "ready",
+            error: null,
+            value: snapshot({
+              state: "recovery-required",
+              runId: "run-1",
+              failureCode: "recovery-required",
+              recoveryAcknowledged: true,
+            }),
+          },
+        });
+        runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+        const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        fireEvent.change(screen.getByLabelText("Task instructions"), {
+          target: { value: "Reconcile the previous run." },
+        });
+        const retry = (): HTMLElement =>
+          screen.getByRole("button", { name: "Retry as a fresh run" });
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(retry()).toBeEnabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(retry()).toBeDisabled();
+        fireEvent.click(retry());
+        expect(liveActions.retry).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+        publishCatalog([
+          {
+            ...MODEL_A,
+            toolCallingVerification: {
+              ...MODEL_A.toolCallingVerification!,
+              checkedAt: new Date().toISOString(),
+            },
+          },
+        ]);
+        view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+        expect(retry()).toBeEnabled();
+        fireEvent.click(retry());
+        expect(liveActions.retry).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
       const expiresAt =
         Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
