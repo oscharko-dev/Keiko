@@ -9,6 +9,7 @@
 // Security (AC #4 of #147): displayName and all surfaced strings are basename-only — an absolute
 // filesystem path NEVER crosses this wire nor reaches the UI. No new runtime dependencies.
 
+import { MAX_DOCUMENT_CONTEXT_ENTRIES } from "./attachment-limits";
 import type { ConversationDocumentContextWire } from "@/lib/types";
 import type { I18nTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -20,7 +21,7 @@ import { readAttachmentTextOf, type AttachmentTextFailure } from "../composer/at
 // server silently drops (or vice versa), so these are intentionally duplicated, not approximated.
 export const MAX_DOCUMENT_CONTEXT_TEXT_BYTES = 65_536; // per entry, UTF-8 bytes
 export const MAX_AGGREGATE_DOCUMENT_BYTES = 262_144; // across all entries, UTF-8 bytes
-export const MAX_DOCUMENT_CONTEXT_ENTRIES = 16;
+export { MAX_DOCUMENT_CONTEXT_ENTRIES };
 export const DOCUMENT_TRUNCATION_MARKER = "\n…[truncated]";
 
 // Only text-decodable formats are read client-side; running file.text() on a PDF would yield

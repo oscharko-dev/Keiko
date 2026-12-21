@@ -98,8 +98,12 @@ it("keeps refreshing while any Pod indexes and stops when the final Pod settles"
   act(() => visibility("visible"));
   expect(f.capsules).toHaveBeenCalledTimes(3);
   expect(f.sets).toHaveBeenCalledTimes(3);
-  expect(f.capsules).toHaveBeenLastCalledWith({ includeKnowledgePods: true });
-  expect(f.sets).toHaveBeenLastCalledWith({ includeKnowledgePods: true });
+  const signal = f.capsules.mock.lastCall?.[0]?.signal;
+  expect(signal).toBeInstanceOf(AbortSignal);
+  expect(signal?.aborted).toBe(false);
+  expect(f.capsules).toHaveBeenLastCalledWith({ includeKnowledgePods: true, signal });
+  expect(f.sets).toHaveBeenLastCalledWith({ includeKnowledgePods: true, signal });
+  expect(f.sets.mock.lastCall?.[0]?.signal).toBe(signal);
 });
 
 it("pauses indexing refresh while hidden and catches up immediately when visible", async () => {

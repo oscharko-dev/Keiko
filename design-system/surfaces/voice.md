@@ -8,6 +8,14 @@ The avatar, microphone, waveform and conversation controls lack an equivalent si
 - Playback and realtime dialogue
 - Avatar and aura
 
+## Attachments during spoken questions
+
+Keep the selected files visible and removable during dialogue. Scroll the file list within the
+composer so it cannot hide the controls or the notice. If more than 16 files are selected,
+explain beside the files that the next spoken question will go without them. After the question
+is sent, confirm the omission in a dismissible notice and keep all files selected for retry.
+Restore the normal attachment label as soon as the selection returns to 16 files or fewer.
+
 ## Migration package 2
 
 - [KeikoAvatarScene.module.css](../../packages/keiko-ui/src/app/components/desktop/KeikoAvatarScene.module.css)

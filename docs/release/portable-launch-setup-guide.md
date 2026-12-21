@@ -5,22 +5,24 @@ release trust. Apple and Microsoft platform signatures are optional defense in d
 required for installation or updating. Native smoke or parser tests alone are not proof of the
 complete built-in update.
 
+For the Linux community tier, use the [npm installation guide](../install-with-npm.md).
+The portable download and update journey below applies to Windows and macOS.
+
 ## Primary User Journey
 
 The normal user path is intentionally simple:
 
-1. On Windows, download and open `keiko-windows-x64-setup.exe`. On Linux or macOS, download the
-   matching ZIP for the user's platform and architecture from the public GitHub Release.
-2. On Linux or macOS, extract the ZIP and open the extracted `Keiko` folder.
-3. Open `Keiko` on Linux or `Keiko.app` on macOS. The Windows setup companion installs and launches
-   the same reviewed portable ZIP automatically.
-4. On macOS, approve the one-time Gatekeeper dialog (**System Settings → Privacy & Security → Open
+1. On Windows, download and open `keiko-windows-x64-setup.exe`. On macOS, download the ZIP for
+   Apple silicon or Intel from the public GitHub Release.
+2. On macOS, extract the ZIP and open `Keiko.app`. The Windows setup companion installs and
+   launches the reviewed Windows portable ZIP automatically.
+3. On macOS, approve the one-time Gatekeeper dialog (**System Settings → Privacy & Security → Open
    Anyway**). Application startup does not wait for Endpoint Security activation: an unsigned install
    launches without it (ADR-0163 D9). Only the optional Endpoint Security Coding backend keeps its own
    signing and activation requirements; application startup does not qualify it.
-5. Keiko continues automatically after the required approval and opens its local UI.
-6. Start Keiko afterward from the same app surface, the Linux application menu, Windows search, the
-   Start Menu entry, Finder, or Spotlight.
+4. Keiko continues automatically after the required approval and opens its local UI.
+5. Start Keiko afterward from the same app surface, Windows Search, the Start menu, Finder, or
+   Spotlight.
 
 The primary path does not ask users to install Node.js, install npm, run a package manager, type
 terminal commands, restart by hand, manually verify the running version, or use the browser's
@@ -34,9 +36,9 @@ place without managed setup (ADR-0121 D9).
 
 ## Platform Artifacts
 
-Every stable portable release that advertises portable delivery must provide exactly three
-first-class artifacts. `linux-x64` is no longer released (ADR-0183 D2, #4851); releases before that
-change also carried `keiko-linux-x64.zip`.
+Every stable portable release provides three platform archives and the Windows setup companion.
+Releases before 2026-12-18 also carried `keiko-linux-x64.zip` for `linux-x64`.
+See [ADR-0183 D2](../adr/ADR-0183-linux-desktop-community-tier.md#d2--the-linux-x64-archive-is-no-longer-built-or-published-amended-2026-12-18-4851).
 
 | Platform target | Download asset          | Primary launcher |
 | --------------- | ----------------------- | ---------------- |
@@ -44,33 +46,26 @@ change also carried `keiko-linux-x64.zip`.
 | `macos-arm64`   | `keiko-macos-arm64.zip` | `Keiko.app`      |
 | `macos-x64`     | `keiko-macos-x64.zip`   | `Keiko.app`      |
 
-The release also provides unsigned `keiko-windows-x64-setup.exe` as the companion install surface
-for the Windows ZIP. Its exact bytes are covered by the protected Keiko release manifest signature.
+`keiko-windows-x64-setup.exe` is the companion install surface for the Windows ZIP. The protected
+Keiko release manifest signature covers the exact bytes of the companion, including unsigned builds.
 Users who need the archive-first fallback may still download, extract, and open
 `keiko-windows-x64.zip`; both paths delegate managed installation to the same attested portable
 lifecycle. Reopening setup validates and launches an existing managed installation without
 replacing it. Governed in-app update remains the upgrade path.
 
 For workplaces that may not install anything, every stable `latest` release also carries the
-[standalone folder package](standalone-folder-package.md#download-from-a-release) of each desktop
+[standalone folder package](standalone-folder-package.md#download-from-a-release) of each released
 target (`keiko-<target>.standalone.zip`). It is a download for people, not an update input.
 
 macOS arm64 and macOS x64 have the same release-blocking importance. A release is not
 portable-complete when either macOS architecture is missing or not covered by the same digest,
 provenance, release-trust, and launch/setup verification.
 
-The Linux artifact is production-qualified only when its exact runtime receipt carries a valid
-GitHub OIDC Sigstore bundle and the Linux reference runner proves the namespace-gateway backend.
-Keiko refuses a managed coding-runtime launch when the host cannot create the required unprivileged
-user and network namespaces; it never falls back to unconfined execution.
-
 ### Verifying a downloaded artifact
 
 Every stable release archive and its SBOM (`<platform-target>-sbom.cdx.json`, also published as a
 release asset) carry a GitHub Artifact Attestation in addition to Keiko's bundled Ed25519 release
-trust. Linux's runtime qualification receipt carries a separate protected-workflow OIDC signature.
-An
-operator can verify a downloaded file independently of Keiko's own release tooling with the
+trust. An operator can verify a downloaded file independently with the
 [GitHub CLI](https://cli.github.com/):
 
 ```console
@@ -153,8 +148,7 @@ manifest can update on all supported targets without platform-vendor signing or 
 The npm/Yarn updater remains a developer and compatibility path, not the promoted product journey
 for ordinary portable users.
 
-If a user manually downloads a newer portable ZIP and opens that newer `Keiko`, `Keiko.exe`, or
-`Keiko.app`
+If a user manually downloads a newer portable ZIP and opens that newer `Keiko.exe` or `Keiko.app`
 while an older managed Keiko install is already present, the launcher treats it as a safe manual
 update fallback. Keiko validates that the clicked package is a stable newer version, stops the
 current local Keiko server, keeps an internal previous-install snapshot while swapping the managed
@@ -178,7 +172,7 @@ npm run smoke:portable-launch-setup
 ```
 
 The smoke creates disposable fixtures for `linux-x64`, `windows-x64`, `macos-arm64`, and
-`macos-x64`, launches
+`macos-x64`. It includes the historical Linux layout to cover existing installations. It launches
 through the portable setup seam with `PATH` stripped, verifies managed setup registration, verifies
 that relaunch uses the managed app root, verifies the manually re-downloaded newer package fallback
 stops the old server and swaps to the new managed package for all four targets, validates the

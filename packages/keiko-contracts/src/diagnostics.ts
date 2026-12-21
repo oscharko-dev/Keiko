@@ -449,6 +449,8 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "send-failure-skipped-draft",
   "send-failure-skipped-unproven",
   "send-cancel-requested",
+  "send-cancel-before-dispatch",
+  "voice-attachments-omitted",
   "send-refused-while-running",
   "skill-connection-unavailable",
   "chat-navigation-superseded",
@@ -571,6 +573,17 @@ const HEALTH_DIAGNOSTICS_INVALID_REASON_SET: ReadonlySet<unknown> = new Set(
 );
 
 export const CLIENT_MODULE_LOAD_FAILURES = [
+  "chat-document-context",
+  "chat-attachment-upload",
+  "chat-tool-consent",
+  "chat-buffered-model-status",
+  "chat-error-format",
+  "chat-turn-recovery",
+  "chat-tool-events",
+  "desktop-chat-stream",
+  "desktop-chat-stream-wire",
+  "canonical-voice-queue-delivery",
+  "run-summary-poll",
   "git-sync",
   "git-history",
   "git-read",

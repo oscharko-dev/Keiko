@@ -338,7 +338,7 @@ describe("GatewaySetupDialog", () => {
     expect(dialog).toHaveAttribute("open");
   });
 
-  it("restores focus to the triggering element when the dialog closes", () => {
+  it("restores focus to the triggering element when the dialog closes", async () => {
     const trigger = document.createElement("button");
     trigger.textContent = "Open gateway setup";
     document.body.appendChild(trigger);
@@ -347,7 +347,7 @@ describe("GatewaySetupDialog", () => {
     try {
       const { unmount } = render(<GatewaySetupDialog />);
       unmount();
-      expect(trigger).toHaveFocus();
+      await waitFor(() => expect(trigger).toHaveFocus());
     } finally {
       trigger.remove();
     }

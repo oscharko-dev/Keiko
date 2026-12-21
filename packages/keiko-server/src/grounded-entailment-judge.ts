@@ -1,3 +1,4 @@
+import { withKnowledgeEvidenceEpoch } from "./knowledge-embedding-epoch.js";
 // Gateway-backed entailment judge (Knowledge M1.2 / Issue #2563).
 //
 // The production implementation of the `EntailmentJudge` port defined in grounded-faithfulness.ts.
@@ -186,11 +187,13 @@ export function createGatewayEntailmentJudge(
   deps: UiHandlerDeps,
   modelId: string,
   correlationId?: string,
+  assertEvidenceCurrent?: () => void,
 ): EntailmentJudge | undefined {
   const capability = capabilityFor(deps, modelId);
   if (!isModelCompatible(capability)) return undefined;
   const model = deps.modelPortFactory(modelId);
   if (model === undefined) return undefined;
+  const admittedModel = withKnowledgeEvidenceEpoch(model, assertEvidenceCurrent);
   const profile = MgQI.getQualityIntelligenceTaskProfile(ENTAILMENT_JUDGE_PROFILE_ID);
   return {
     judge: async (
@@ -208,7 +211,7 @@ export function createGatewayEntailmentJudge(
         logContext: { correlationId },
       };
       try {
-        const response = await model.call(request, cancellation.signal);
+        const response = await admittedModel.call(request, cancellation.signal);
         return parseEntailmentVerdict(response.content);
       } catch {
         // Timeout, cancel, transport error, or malformed response — undecidable, never `supported`.

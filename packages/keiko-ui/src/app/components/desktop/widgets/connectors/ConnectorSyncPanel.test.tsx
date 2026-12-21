@@ -130,7 +130,9 @@ describe("ConnectorSyncPanel — cancellation", () => {
       />,
     );
     await addKeyAndStart(user);
-    await user.click(await screen.findByRole("button", { name: "Cancel sync" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel sync" });
+    expect(cancel).toHaveAttribute("data-variant", "ghost");
+    await user.click(cancel);
     expect(vi.mocked(client.cancelSyncJob)).toHaveBeenCalledWith("j1");
     await waitFor(() =>
       expect(screen.getByTestId("acx-sync-badge")).toHaveTextContent("Cancelled"),

@@ -179,10 +179,35 @@ windows.
    existing UiStore; it does not admit a turn or alter the model request. Clearing a sent draft
    keeps its revision tombstone so stale clients cannot resurrect the previous text. Submission
    hides the current composer revision while the private draft waits for admission evidence.
+   Stopping a fresh typed question before dispatch, including during document extraction or
+   while waiting for a browser connection, removes its temporary row and restores its draft
+   unless the person has edited it since. A transport abort after dispatch or a retried turn
+   still needs confirmation against the stored transcript.
    If a response and its immediate lookup are both unavailable, reconnect or focus retries the
    read for the same turn. Only that revision may be cleared or restored. A completed response
    refreshes the transcript from storage, including intervening turns and regenerated messages
    committed in another tab. Newer sends and navigation invalidate a pending refresh.
+   The initial Chat code owns the post-commit read and reconciles the stored turn even when
+   a stale tab cannot load an optional module. After New chat, a successful history read
+   takes precedence over the shorter creation page. Only a read started before creation can
+   omit the new Chat merely because of timing. A later complete list that omits it stays
+   authoritative unless a separate lookup finds it. If the read fails, Chat retains the known
+   conversations for that project and reports the failure separately from any module error.
+   The browser limits its wait for optional code to five seconds. This does not limit a model
+   request or a transcript read. Diagnostics identify the module and correlation without
+   recording conversation content. An unavailable error formatter leaves the local fallback
+   visible. A late result cannot replace a newer notice or reopen a dismissed one.
+   Both send routes reject the whole request before admission when the combined list exceeds
+   16 attachments or when more than 16 document contexts arrive. The draft and staged items
+   stay available for editing. The correlated rejection records only the attachment-limit reason
+   and standard request status fields.
+   For a final Voice transcript whose captured selection exceeds 16 files, the composer
+   discloses the omission and sends the transcript without reading or consuming those files.
+   The staged selection remains available for a later question (ADR-0154 D1).
+   New live messages take the later of wall time and the most recent stored time in their Chat
+   inside the write transaction. The existing row order breaks ties after a clock rollback.
+   A response version cannot move its answer earlier. Explicit historical inserts keep their
+   recorded times. History capture reports only the count of equal-time turn anchors.
    The default Chat list stays ordered by recency. Chat History walks bounded pages in descending
    insertion order, seeking below the last returned row in the project index. Edits to unread
    chats and deletion of that row cannot skip earlier conversations. The client orders the

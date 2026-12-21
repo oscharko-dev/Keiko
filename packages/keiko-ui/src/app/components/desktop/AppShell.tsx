@@ -136,6 +136,8 @@ import {
   OPEN_EDITOR_SETTINGS_EVENT,
   OPEN_MODEL_SETTINGS_EVENT,
 } from "./widgets/panels/settingsPanelEvents";
+import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
+import { useWorkspaceConnectorWindows } from "./connector-windows-context";
 import { WINDOW_LAUNCHER_TYPES, COMMAND_TOOL_TYPES, type Command } from "./workspaceCommands";
 import "./widgets";
 import { localizedWindowTitle, WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
@@ -1753,6 +1755,59 @@ function focusCreatedWindow(id: string): void {
   });
 }
 
+function focusKnowledgeChatComposer(id: string): () => void {
+  const intent = new AbortController();
+  const initialFocus = document.activeElement;
+  const selector = `[data-window-id="${CSS.escape(id)}"]`;
+  let observedFrame = false;
+  let focusedComposer: HTMLElement | null = null;
+  const cancel = (): void => {
+    intent.abort();
+    observer.disconnect();
+  };
+  const focusWhenReady = (): void => {
+    if (intent.signal.aborted) return;
+    const frame = document.querySelector<HTMLElement>(selector);
+    if (frame === null) return;
+    if (!observedFrame) {
+      observer.disconnect();
+      observer.observe(frame, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-top", "hidden"],
+      });
+      observedFrame = true;
+    }
+    const focused = document.activeElement;
+    const expectedFocus = focusedComposer ?? initialFocus;
+    const movedFocus = focused !== expectedFocus && focused !== document.body;
+    if (movedFocus) {
+      cancel();
+      return;
+    }
+    // Connecting the Pod briefly raises its canvas node. Wait for the workspace to raise the Chat.
+    if (frame.dataset.top === "false") return;
+    const composer = frame.querySelector<HTMLElement>("[data-markdown-composer]");
+    if (composer === null || composer === focusedComposer) return;
+    // Connecting the Pod can replace the editor after it received focus. Keep the intent while
+    // the browser falls back to the body, and transfer it to the replacement editor.
+    focusedComposer = composer;
+    composer.focus();
+  };
+  // The Chat window can mount before its lazy composer. Keep the focus transfer scoped to the
+  // opening gesture and yield it at the next interaction.
+  const observer = new MutationObserver(focusWhenReady);
+  const capture = { capture: true, signal: intent.signal };
+  document.addEventListener("pointerdown", cancel, capture);
+  document.addEventListener("keydown", cancel, capture);
+  // Capturing blur here would also see the trigger's blur when focus moves into the Chat.
+  window.addEventListener("blur", cancel, { signal: intent.signal });
+  observer.observe(document.body, { childList: true, subtree: true });
+  requestAnimationFrame(focusWhenReady);
+  return cancel;
+}
+
 function layoutAndViewCommands(
   api: WorkspaceApi,
   theme: "light" | "dark",
@@ -3184,6 +3239,22 @@ function AppShellInner(): ReactNode {
   // "Use in chat" from the Knowledge Pods overview opens a new chat directly, as the New chat
   // dialog does with its default title; the workspace then connects the pod to it. At the
   // parallel-session limit `add` refuses the window and the limit notice explains.
+  const pendingKnowledgeFocus = useRef<{ readonly id: string; readonly cancel: () => void } | null>(
+    null,
+  );
+  useEffect(() => {
+    return (): void => pendingKnowledgeFocus.current?.cancel();
+  }, []);
+  useEffect(() => {
+    const pending = pendingKnowledgeFocus.current;
+    if (
+      pending !== null &&
+      ws.wins?.some((win) => win.id === pending.id && win.minimized !== true) !== true
+    ) {
+      pending.cancel();
+      pendingKnowledgeFocus.current = null;
+    }
+  }, [ws.wins]);
   const openChatForKnowledge = useCallback((): string | null => {
     const cfg = prepareNewWindowCfg(
       "chat",
@@ -3193,7 +3264,9 @@ function AppShellInner(): ReactNode {
       session.creationModelChoice,
     );
     const createdId = ws.api.add("chat", cfg);
-    if (createdId !== null) focusCreatedWindow(createdId);
+    pendingKnowledgeFocus.current?.cancel();
+    pendingKnowledgeFocus.current =
+      createdId === null ? null : { id: createdId, cancel: focusKnowledgeChatComposer(createdId) };
     return createdId;
   }, [session.activeProject?.path, session.creationModelChoice, ws.api]);
   const closeDialog = useCallback((): void => {
@@ -3277,11 +3350,17 @@ function AppShellInner(): ReactNode {
     ],
   );
 
+  const managePods = useWorkspaceConnectorWindows(ws.api.add)?.managePods;
   useEffect(() => {
     const openModelSettings = (): void => openModelSettingsPanel(ws.api);
+    const openModelMigration = (): void => managePods?.(true);
     window.addEventListener(OPEN_MODEL_SETTINGS_EVENT, openModelSettings);
-    return (): void => window.removeEventListener(OPEN_MODEL_SETTINGS_EVENT, openModelSettings);
-  }, [ws.api]);
+    window.addEventListener(OPEN_MODEL_MIGRATION_EVENT, openModelMigration);
+    return (): void => {
+      window.removeEventListener(OPEN_MODEL_SETTINGS_EVENT, openModelSettings);
+      window.removeEventListener(OPEN_MODEL_MIGRATION_EVENT, openModelMigration);
+    };
+  }, [managePods, ws.api]);
 
   const openEditorSettings = useCallback((): void => openEditorSettingsPanel(onTool), [onTool]);
   // Lets the editor's own capturing keydown listener (EditorWidget.tsx) invoke the shell action

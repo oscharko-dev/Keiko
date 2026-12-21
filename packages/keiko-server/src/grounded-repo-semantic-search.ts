@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import {
   type ContentRedactionPolicy,
   type KnowledgeCapsule,
+  type KnowledgeCapsuleId,
   type EmbeddingModelIdentity,
   type KnowledgeSource,
   type RetrievalReference,
@@ -15,6 +16,7 @@ import {
   listCapsuleSources,
   listCapsules,
   embeddingIdentityMatchesCentralModel,
+  logCentralEmbeddingRefusals,
   listRepositoryChunkLineRanges,
   readRepositoryFileFingerprints,
   repositoryContentFingerprint,
@@ -62,6 +64,7 @@ import {
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { reserveGatewaySpendForAttempt } from "./gateway-spend-budget.js";
 import { correlationIdOrUnknown } from "./correlation.js";
+import { processServerLogSink } from "./process-log-sink.js";
 
 const MAX_SEMANTIC_CANDIDATES = 32;
 const SEMANTIC_CANDIDATE_RESULT_MULTIPLIER = 4;
@@ -206,7 +209,6 @@ function matchingRepositorySources(
   store: KnowledgeStore,
   fs: WorkspaceFs,
   repositoryRoot: string,
-  modelId: string,
 ): readonly RepositorySourceMatch[] {
   const expectedRoot = canonicalRoot(fs, repositoryRoot);
   const matches: RepositorySourceMatch[] = [];
@@ -215,7 +217,6 @@ function matchingRepositorySources(
   // collation is host- and ICU-dependent, which would let two machines with identical stores
   // resolve the same repository root to different pods.
   for (const capsule of listCapsules(store)) {
-    if (capsule.embeddingModelIdentity.modelId !== modelId) continue;
     for (const source of listCapsuleSources(store, capsule.id)) {
       if (
         source.scope.kind === "repository" &&
@@ -236,7 +237,6 @@ function resolvedPodForMatch(
   context: RepositoryPodSemanticSearchContext,
   match: RepositorySourceMatch,
 ): ResolvedRepositoryPod | undefined {
-  if (match.capsule.lifecycleState !== "ready") return undefined;
   const fingerprints = readRepositoryFileFingerprints(
     context.store,
     match.capsule.id,
@@ -257,15 +257,40 @@ function resolvedPodForMatch(
   };
 }
 
-function resolveRepositoryPod(
-  context: RepositoryPodSemanticSearchContext | undefined,
+function admittedRepositoryMatches(
+  context: RepositoryPodSemanticSearchContext,
   fs: WorkspaceFs,
-  modelId: string,
+  central: CentralEmbeddingModel,
+  correlationId: string | undefined,
+): readonly RepositorySourceMatch[] {
+  const refused = new Set<KnowledgeCapsuleId>();
+  const matches = matchingRepositorySources(context.store, fs, context.repositoryRoot).filter(
+    ({ capsule }) => {
+      if (capsule.lifecycleState !== "ready") return false;
+      if (embeddingIdentityMatchesCentralModel(capsule.embeddingModelIdentity, central))
+        return true;
+      refused.add(capsule.id);
+      return false;
+    },
+  );
+  logCentralEmbeddingRefusals(
+    context.store._internal.logSink ?? processServerLogSink(),
+    [...refused],
+    { correlationId: correlationIdOrUnknown(correlationId) },
+  );
+  return matches;
+}
+
+function resolveRepositoryPod(
+  options: ConfiguredRepoSemanticSearchOptions,
+  fs: WorkspaceFs,
+  central: CentralEmbeddingModel,
 ): RepositoryPodResolution {
+  const context = options.repositoryPod;
   if (context === undefined) return { kind: "absent" };
   let readFailed = false;
   try {
-    const matches = matchingRepositorySources(context.store, fs, context.repositoryRoot, modelId);
+    const matches = admittedRepositoryMatches(context, fs, central, options.correlationId);
     for (const match of matches) {
       try {
         const pod = resolvedPodForMatch(context, match);
@@ -1246,12 +1271,12 @@ export function configuredRepoSemanticSearchProviderFor(
 ): SemanticSearchProvider | undefined {
   const config = currentGatewayConfig(deps);
   const { provider, central } = repoSemanticEmbeddingModel(config, options);
-  if (provider === undefined) {
+  if (provider === undefined || central === undefined) {
     return undefined;
   }
   const fs = options.fs ?? nodeWorkspaceFs;
   const repositoryPod = observedPodIdentity(
-    resolveRepositoryPod(options.repositoryPod, fs, provider.modelId),
+    resolveRepositoryPod(options, fs, central),
     options.observePodIdentity,
   );
   if (repositoryPod.kind !== "ready") {
