@@ -22,6 +22,11 @@ const BranchIcon = Icons.branch;
 const PlusIcon = Icons.plus;
 const HEADER_ACCENT_ICON_STYLE = { color: "var(--text-accent)" } satisfies CSSProperties;
 
+export interface BranchReadFailure {
+  readonly message: string;
+  readonly timedOut: boolean;
+}
+
 interface BranchSelectorProps {
   readonly branches: readonly GitBranchListEntry[];
   readonly currentBranch: string;
@@ -31,7 +36,7 @@ interface BranchSelectorProps {
   // #3651: a rejected branch-list read used to be mapped to an empty array and disable switching
   // and New branch as though the repository simply had no branches, with no explanation and no
   // way back short of an unrelated repository invalidation or reopening the window.
-  readonly branchesError: string | null;
+  readonly branchesError: BranchReadFailure | null;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
   readonly onCreateBranch: (trigger: HTMLButtonElement) => void;
   /** Why New branch cannot be used right now (an unfinished Git operation); the button says so. */
@@ -167,17 +172,17 @@ export function BranchSelector({
     return (
       <div style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
         <span
-          role="alert"
-          title={branchesError}
+          role={branchesError.timedOut ? "status" : "alert"}
+          title={branchesError.message}
           style={{
             ...SUBTLE_TEXT_STYLE,
-            color: "var(--danger)",
+            color: branchesError.timedOut ? "var(--feedback-warning)" : "var(--danger)",
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
           }}
         >
-          {branchesError}
+          {branchesError.message}
         </span>
         <button type="button" style={SECONDARY_BTN} onClick={onRetryBranches}>
           {t("gitDelivery.action.retry")}

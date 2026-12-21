@@ -16,7 +16,6 @@ import type {
   GitRemotesResponse,
   GitRepositoryState,
   GitRepositoryStatusResponse,
-  GitUnavailableReason,
 } from "@oscharko-dev/keiko-contracts";
 import { GIT_HISTORY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-history";
 import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
@@ -49,7 +48,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
-type UnavailableReason = GitUnavailableReason | "unsafe-repository" | "git-error";
+type UnavailableReason = NonNullable<GitRepositoryStatusResponse["reason"]>;
 
 // Header fields are NUL-separated: git never emits NUL inside an author, subject or ref, so no
 // commit metadata can shift a field, and the same delimiter is what `-z` uses for paths.

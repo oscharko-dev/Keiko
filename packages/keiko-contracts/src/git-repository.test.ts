@@ -198,7 +198,12 @@ describe("changes[].indexStatus / worktreeStatus (KEIKO-0310)", () => {
 
 describe("status response: reason, message, repositoryRoot, branch, changes/maxChanges (KEIKO-0310)", () => {
   it("accepts every declared unavailable reason with a bounded message", () => {
-    for (const reason of ["not-a-repository", "git-missing", "unsafe-repository"] as const) {
+    for (const reason of [
+      "not-a-repository",
+      "git-missing",
+      "unsafe-repository",
+      "timeout",
+    ] as const) {
       expect(
         validateGitRepositoryStatusResponse(
           makeValidStatusResponse({
@@ -266,7 +271,7 @@ describe("status response: reason, message, repositoryRoot, branch, changes/maxC
 
 describe("diff response: reason, repositoryRoot, truncated/maxBytes consistency (KEIKO-0310)", () => {
   it("accepts every declared unavailable reason", () => {
-    for (const reason of ["not-a-repository", "git-missing", "git-error"] as const) {
+    for (const reason of ["not-a-repository", "git-missing", "git-error", "timeout"] as const) {
       expect(
         validateGitRepositoryDiffResponse(
           makeValidDiffResponse({ available: false, diff: "", reason }),

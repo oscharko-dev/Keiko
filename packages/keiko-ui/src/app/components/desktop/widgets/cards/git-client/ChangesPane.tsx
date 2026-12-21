@@ -429,10 +429,12 @@ function ChangesList({
 // #3653: a rejected status read used to render as a plain, dead-end error paragraph with no way
 // to retry. Extracted so `changesListUnavailableState` stays under the repo's line budget.
 function StatusErrorState({
+  timedOut,
   statusError,
   onRetryStatus,
   t,
 }: {
+  readonly timedOut: boolean;
   readonly statusError: string;
   readonly onRetryStatus: () => void;
   readonly t: ReturnType<typeof useOptionalWidgetTranslate>;
@@ -442,7 +444,7 @@ function StatusErrorState({
       className="rv-empty"
       style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}
     >
-      <p role="alert" style={{ margin: 0 }}>
+      <p role={timedOut ? "status" : "alert"} style={{ margin: 0 }}>
         {statusError}
       </p>
       <button
@@ -517,7 +519,14 @@ function changesListUnavailableState(
   t: ReturnType<typeof useOptionalWidgetTranslate>,
 ): ReactNode | null {
   if (statusError !== null) {
-    return <StatusErrorState statusError={statusError} onRetryStatus={onRetryStatus} t={t} />;
+    return (
+      <StatusErrorState
+        timedOut={status?.reason === "timeout"}
+        statusError={statusError}
+        onRetryStatus={onRetryStatus}
+        t={t}
+      />
+    );
   }
   if (statusLoading && status === null) {
     return (

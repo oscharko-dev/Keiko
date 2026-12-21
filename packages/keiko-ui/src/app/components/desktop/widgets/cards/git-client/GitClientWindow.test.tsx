@@ -3492,6 +3492,29 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     ]);
   });
 
+  it.each(["status", "branches", "summary"])(
+    "explains a %s timeout and retries the failed read (FU-1218-66.1)",
+    async (operation) => {
+      const user = userEvent.setup();
+      const timeout = { available: false, state: "unavailable", reason: "timeout" } as const;
+      const client = makeClient();
+      if (operation === "status") {
+        vi.mocked(client.getStatus).mockResolvedValueOnce(makeStatus(timeout));
+      } else if (operation === "branches") {
+        vi.mocked(client.listBranches).mockResolvedValueOnce(makeBranchList(timeout));
+      } else {
+        vi.mocked(client.getSummary).mockResolvedValueOnce(makeSummary(timeout));
+      }
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      const message = "Git took too long, so Keiko stopped.";
+      expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    },
+  );
+
   // PR #3625 review: `git status` (or `for-each-ref`) failing or timing out answers HTTP 200 with
   // `available: false` and `reason: "git-error"` — that used to render only the static "not a Git
   // repository" text, with no Retry at all, indistinguishable from a genuinely non-repository
@@ -3546,41 +3569,48 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
   // The closed reason a resolved-unavailable response gave travels only with a retry-FAILED
   // settlement (never a recovery), and only reaches the log — never rendered text.
-  it("preserves the closed reason when a status retry resolves unavailable again", async () => {
-    const settlements = captureRetrySettlements();
-    const getStatus = vi.fn<GitClientSeam["getStatus"]>(async () =>
-      makeStatus({ available: false, state: "error", reason: "git-error" }),
-    );
-    const client = makeClient({ getStatus });
-    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+  it.each(["git-error", "timeout"] as const)(
+    "preserves the closed diagnostic reason when a status retry returns %s",
+    async (reason) => {
+      const settlements = captureRetrySettlements();
+      const getStatus = vi.fn<GitClientSeam["getStatus"]>(async () =>
+        makeStatus({ available: false, state: "error", reason }),
+      );
+      const client = makeClient({ getStatus });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
-    expect(await screen.findByText("Could not load the repository status.")).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(settlements()).toHaveLength(1));
+      const user = userEvent.setup();
+      const message =
+        reason === "timeout"
+          ? "Git took too long, so Keiko stopped."
+          : "Could not load the repository status.";
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(settlements()).toHaveLength(1));
 
-    expect(settlements()).toEqual([
-      {
-        kind: "other",
-        correlationId: expect.any(String),
-        errorKind: "unavailable",
-        gitClientOperation: {
-          operation: "status-read",
-          outcome: "retry-failed",
-          reason: "git-error",
+      expect(settlements()).toEqual([
+        {
+          kind: "other",
+          correlationId: expect.any(String),
+          errorKind: "unavailable",
+          gitClientOperation: {
+            operation: "status-read",
+            outcome: "retry-failed",
+            reason: "git-error",
+          },
         },
-      },
-    ]);
-    // The retry's request carried the settlement's own id, so the server's lines for that read join
-    // it; the automatic read before it sent none of its own (PR #3625 review).
-    const [settlement] = settlements() as ClientDiagnosticMeta[];
-    expect(getStatus).toHaveBeenLastCalledWith(REPO_A.path, {
-      correlationId: settlement?.correlationId,
-      signal: expect.any(AbortSignal),
-    });
-    expect(getStatus.mock.calls[0]?.[0]).toBe(REPO_A.path);
-    expect(getStatus.mock.calls[0]?.[1]?.correlationId).toBeUndefined();
-  });
+      ]);
+      // The retry's request carried the settlement's own id, so the server's lines for that read join
+      // it; the automatic read before it sent none of its own (PR #3625 review).
+      const [settlement] = settlements() as ClientDiagnosticMeta[];
+      expect(getStatus).toHaveBeenLastCalledWith(REPO_A.path, {
+        correlationId: settlement?.correlationId,
+        signal: expect.any(AbortSignal),
+      });
+      expect(getStatus.mock.calls[0]?.[0]).toBe(REPO_A.path);
+      expect(getStatus.mock.calls[0]?.[1]?.correlationId).toBeUndefined();
+    },
+  );
 
   it("offers no read Retry for a folder that is not a Git repository", async () => {
     const unavailable = {
@@ -3677,6 +3707,35 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       within(question).getByRole("button", { name: "Initialize Git repository" }),
     ).toHaveAttribute("aria-disabled", "false");
   });
+
+  it.each([true, false])(
+    "drops the cancelled initialization error when reopened before settlement is %s (#4905)",
+    async (reopenEarly) => {
+      const user = userEvent.setup();
+      let reject!: (error: Error) => void;
+      const pending = new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+      const client = makeClient({
+        initializeRepository: vi.fn(() => pending),
+        getStatus: vi.fn(async () =>
+          makeStatus({ available: false, state: "unavailable", reason: "not-a-repository" }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+      const action = { name: "Initialize Git repository" };
+      await user.click(await screen.findByRole("button", action));
+      await user.click(within(screen.getByRole("alertdialog")).getByRole("button", action));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      if (reopenEarly) await user.click(screen.getByRole("button", action));
+      await act(async () => reject(new Error("Late failure")));
+      if (!reopenEarly) await user.click(await screen.findByRole("button", action));
+      const question = within(screen.getByRole("alertdialog"));
+      expect(question.queryByRole("alert")).not.toBeInTheDocument();
+      expect(question.getByRole("button", action)).toHaveAttribute("aria-disabled", "false");
+      expect(client.getStatus).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("sends one request while an initialization runs, even after the question was closed", async () => {
     const user = userEvent.setup();

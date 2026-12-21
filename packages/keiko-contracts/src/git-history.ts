@@ -1,16 +1,16 @@
 // Read-only Git commit history wire contract (Issue #1573, Epic #1572).
 // Pure types + validation helpers only: no filesystem, no process, no clock, no crypto.
-// Reuses GitRepositoryState / GitUnavailableReason / GitRepositoryValidation from git-repository.
+// Reuses GitRepositoryState / GitReadUnavailableReason / GitRepositoryValidation from git-repository.
 
 import type {
   GitRepositoryState,
-  GitUnavailableReason,
+  GitReadUnavailableReason,
   GitRepositoryValidation,
 } from "./git-repository.js";
 import {
   GIT_REPOSITORY_STATES,
   isBoundedGitMessage,
-  isGitWireUnavailableReason,
+  isGitReadUnavailableReason,
 } from "./git-repository.js";
 
 export const GIT_HISTORY_SCHEMA_VERSION = "1" as const;
@@ -32,7 +32,7 @@ export interface GitHistoryResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly message?: string | undefined;
   readonly entries: readonly GitHistoryEntry[];
   readonly limit: number;
@@ -147,7 +147,7 @@ function validateHistoryOptionalEnvelope(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
 ): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
+  if (input.reason !== undefined && !isGitReadUnavailableReason(input.reason)) {
     reasons.push("reason invalid");
   }
   if (input.message !== undefined && !isBoundedGitMessage(input.message)) {

@@ -1,17 +1,17 @@
 // Read-only Git repository summary + remotes wire contract (Issue #1573, Epic #1572).
 // Pure types + validation helpers only: no filesystem, no process, no clock, no crypto.
-// Reuses GitRepositoryState / GitUnavailableReason / GitRepositoryValidation from git-repository.
+// Reuses GitRepositoryState / GitReadUnavailableReason / GitRepositoryValidation from git-repository.
 
 import type {
   GitOperationInProgress,
   GitRepositoryState,
-  GitUnavailableReason,
+  GitReadUnavailableReason,
   GitRepositoryValidation,
 } from "./git-repository.js";
 import {
   GIT_REPOSITORY_STATES,
   isBoundedGitMessage,
-  isGitWireUnavailableReason,
+  isGitReadUnavailableReason,
   validateHeadState,
 } from "./git-repository.js";
 
@@ -43,7 +43,7 @@ export interface GitRepositorySummary {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
@@ -71,7 +71,7 @@ export interface GitRemotesResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly remotes: readonly GitRemoteSummary[];
   readonly truncated: boolean;
 }
@@ -211,7 +211,7 @@ function validateWireEnvelopeOptionals(
   reasons: string[],
   options: { readonly checkMessage: boolean },
 ): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
+  if (input.reason !== undefined && !isGitReadUnavailableReason(input.reason)) {
     reasons.push("reason invalid");
   }
   if (options.checkMessage && input.message !== undefined && !isBoundedGitMessage(input.message)) {

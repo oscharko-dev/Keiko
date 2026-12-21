@@ -211,11 +211,11 @@ function genericUnavailable(
   };
 }
 
+// Every unavailable read keeps the process classification, including a deadline
+// spent before Git could start. The typed return keeps new process reasons from
+// silently reaching the client before the read contract can validate them.
 export function classifyFailure(result: GitProcessResult): GitRepositoryStatusResponse["reason"] {
-  const reason = classifyGitFailure(result);
-  // "timeout" is not part of the wire vocabulary; report it as the generic git error while the
-  // precise classification stays available to server-side diagnostics via classifyGitFailure.
-  return reason === "timeout" ? "git-error" : reason;
+  return classifyGitFailure(result);
 }
 
 /**

@@ -843,15 +843,18 @@ function syncViewForDisplay(
   };
 }
 
-// The one unavailable reason a resolved (HTTP 200) read answers that is a FAILED read rather than a
-// structural explanation: `git status`/`for-each-ref` erroring or timing out (the server folds a
-// timeout into this same wire reason — gitRoutes.ts `classifyFailure` — since "timeout" itself is
-// not part of the wire vocabulary). Every other reason (not-a-repository, git-missing,
-// repository-root-outside-root, unsafe-repository, unknown — the last is an unpaired-session
-// authority refusal, gitRoutes.ts `resolveRepository`) is a structural state the changes pane already
-// explains; retrying it would hit the identical refusal (PR #3625 review).
-function isFailedGitRead(reason: GitWireUnavailableReason | undefined): boolean {
-  return reason === "git-error";
+// A timeout or process failure can recover on Retry. Structural refusals (including
+// an unknown session authority) are explained by the changes pane instead.
+function isFailedGitRead(reason: GitRepositoryStatusResponse["reason"]): boolean {
+  return reason === "git-error" || reason === "timeout";
+}
+
+function readFailureKey(
+  response: { readonly available: boolean; readonly reason?: string | undefined },
+  fallback: OptionalWidgetMessageKey,
+): OptionalWidgetMessageKey | null {
+  if (response.available) return null;
+  return response.reason === "timeout" ? "chat.git.reason.timedOut" : fallback;
 }
 
 // A failed branch or summary read shows its own Retry, except while the repository itself is
@@ -1044,19 +1047,22 @@ interface GitReadSpec<T> {
 function safeGitWireUnavailableReason(
   reason: string | undefined,
 ): GitWireUnavailableReason | undefined {
-  return reason !== undefined && isGitWireUnavailableReason(reason) ? reason : undefined;
+  // Retry diagnostics use the existing coarse failure class. The correlated
+  // git.process.failed event records the precise timeout and readDeadlineSpent.
+  if (reason === "timeout") return "git-error";
+  return isGitWireUnavailableReason(reason) ? reason : undefined;
 }
 
 // A status read used to treat every RESOLVED response as success — `for-each-ref`/`git status`
 // erroring or timing out answers HTTP 200 with `available: false`, and that failed read had no
-// reachable Retry at all (PR #3625 review). Only `isFailedGitRead`'s one reason is a failure; every
+// reachable Retry at all (PR #3625 review). Only process failures need a Retry. Every
 // other unavailable reason is still explained by the changes pane itself, never as a failure.
 const STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
   operation: "status-read",
   fetch: (client, path, options) => client.getStatus(path, options),
   failureKey: (response) =>
-    !response.available && isFailedGitRead(response.reason)
-      ? "gitClientWindow.status.loadFailed"
+    isFailedGitRead(response.reason)
+      ? readFailureKey(response, "gitClientWindow.status.loadFailed")
       : null,
   reason: (response) => safeGitWireUnavailableReason(response.reason),
 };
@@ -1064,14 +1070,14 @@ const STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
 const BRANCHES_READ: GitReadSpec<GitBranchListResponse> = {
   operation: "branches-read",
   fetch: (client, path, options) => client.listBranches(path, options),
-  failureKey: (response) => (response.available ? null : "gitClientWindow.branch.loadFailed"),
+  failureKey: (response) => readFailureKey(response, "gitClientWindow.branch.loadFailed"),
   reason: (response) => safeGitWireUnavailableReason(response.reason),
 };
 
 const SUMMARY_READ: GitReadSpec<GitRepositorySummary> = {
   operation: "summary-read",
   fetch: (client, path, options) => client.getSummary(path, options),
-  failureKey: (response) => (response.available ? null : "gitClientWindow.sync.summaryUnavailable"),
+  failureKey: (response) => readFailureKey(response, "gitClientWindow.sync.summaryUnavailable"),
   reason: (response) => safeGitWireUnavailableReason(response.reason),
 };
 
@@ -2615,6 +2621,7 @@ export function GitClientWindow({
     />
   );
 
+  const branchError = readErrorForDisplay(branchesRead.error, activeStatus);
   const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
   return (
     <div ref={workspaceRef} style={WORKSPACE_STYLE} aria-label="Git">
@@ -2638,7 +2645,11 @@ export function GitClientWindow({
         repositorySelectionLocked={lockedToActiveRoot}
         branches={activeBranches}
         branchesLoading={branchesRead.loading}
-        branchesError={readErrorForDisplay(branchesRead.error, activeStatus)}
+        branchesError={
+          branchError === null
+            ? null
+            : { message: branchError, timedOut: branchesRead.response?.reason === "timeout" }
+        }
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
         syncView={syncViewForDisplay(syncView, visibleSummaryError, t, hasActiveConflicts)}

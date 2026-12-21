@@ -78,8 +78,7 @@ export const GIT_UNAVAILABLE_REASONS = [
 ] as const;
 export type GitUnavailableReason = (typeof GIT_UNAVAILABLE_REASONS)[number];
 
-// The wire `reason` shape every git-*.ts response envelope declares: GitUnavailableReason widened
-// with the two failure classes only the route layer can detect (unsafe ownership, a raw git error).
+// Common reasons shared by Git reads, sync and client retry diagnostics.
 export type GitWireUnavailableReason = GitUnavailableReason | "unsafe-repository" | "git-error";
 
 const GIT_WIRE_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set([
@@ -88,11 +87,15 @@ const GIT_WIRE_UNAVAILABLE_REASONS: ReadonlySet<string> = new Set([
   "git-error",
 ]);
 
-// Shared by git-history.ts, git-repository-summary.ts, and git-sync.ts (KEIKO-0310): each of those
-// declares the identical `reason?: GitWireUnavailableReason` field but, until this fix, none of the
-// five validators in this file's territory checked it against the closed union at all.
 export function isGitWireUnavailableReason(value: unknown): value is GitWireUnavailableReason {
   return typeof value === "string" && GIT_WIRE_UNAVAILABLE_REASONS.has(value);
+}
+
+/** Read responses distinguish a spent deadline without widening the sync or diagnostic contract. */
+export type GitReadUnavailableReason = GitWireUnavailableReason | "timeout";
+
+export function isGitReadUnavailableReason(value: unknown): value is GitReadUnavailableReason {
+  return value === "timeout" || isGitWireUnavailableReason(value);
 }
 
 // Shared bound for the free-text `message` field carried by GitHistoryResponse,
@@ -153,7 +156,7 @@ export interface GitRepositoryStatusResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
@@ -195,7 +198,7 @@ export interface GitRepositoryDiffResponse {
   readonly repositoryRoot?: string | undefined;
   readonly state: GitRepositoryState;
   readonly available: boolean;
-  readonly reason?: GitUnavailableReason | "unsafe-repository" | "git-error" | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
   readonly path?: string | undefined;
   readonly scope: GitDiffScope;
   readonly diff: string;
@@ -272,7 +275,7 @@ function validateWireEnvelopeOptionals(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
 ): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
+  if (input.reason !== undefined && !isGitReadUnavailableReason(input.reason)) {
     reasons.push("reason invalid");
   }
   if (input.message !== undefined && !isBoundedGitMessage(input.message)) {
@@ -420,7 +423,7 @@ function validateDiffOptionalEnvelope(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
 ): void {
-  if (input.reason !== undefined && !isGitWireUnavailableReason(input.reason)) {
+  if (input.reason !== undefined && !isGitReadUnavailableReason(input.reason)) {
     reasons.push("reason invalid");
   }
   if (input.repositoryRoot !== undefined && !isString(input.repositoryRoot)) {

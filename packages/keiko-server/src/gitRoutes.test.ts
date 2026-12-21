@@ -243,7 +243,7 @@ describe("one deadline for a whole Git read (#4795)", () => {
 
     expect(runner).not.toHaveBeenCalled();
     expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({ available: false });
+    expect(result.body).toMatchObject({ available: false, reason: "timeout" });
     // The log tells a spent read deadline (Git never started) apart from a Git that hung.
     const failures = activity.withOp("git.process.failed");
     expect(failures.length).toBeGreaterThan(0);
