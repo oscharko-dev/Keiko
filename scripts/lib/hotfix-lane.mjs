@@ -142,8 +142,9 @@ function isWorkspaceLockEntry(key) {
 
 function withoutOwnVersion(entry) {
   if (!isRecord(entry)) return entry;
-  const { version: _version, ...rest } = entry;
-  return withoutInternalPins(rest);
+  const copy = { ...entry };
+  delete copy.version;
+  return withoutInternalPins(copy);
 }
 
 function withoutInternalPins(entry) {

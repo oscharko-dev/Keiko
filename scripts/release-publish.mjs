@@ -1761,16 +1761,21 @@ async function runPortableDownloadSmoke(remoteAssets, expectedAssets) {
     }
     return { expected, url };
   });
+  await runPortableDownloadBatches(downloads);
+}
+
+async function runPortableDownloadBatches(downloads, offset = 0) {
   const parallelDownloads = 3;
-  for (let offset = 0; offset < downloads.length; offset += parallelDownloads) {
-    const results = await Promise.allSettled(
-      downloads
-        .slice(offset, offset + parallelDownloads)
-        .map(({ expected, url }) => smokePortableDownloadUrl(expected, url)),
-    );
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
-  }
+  if (offset >= downloads.length) return;
+  const end = offset + parallelDownloads;
+  const results = await Promise.allSettled(
+    downloads
+      .slice(offset, end)
+      .map(({ expected, url }) => smokePortableDownloadUrl(expected, url)),
+  );
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+  await runPortableDownloadBatches(downloads, end);
 }
 
 // The temporary folder is removed whether the download succeeds or not; the failure itself is

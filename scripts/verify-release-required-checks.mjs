@@ -604,32 +604,30 @@ export async function readRequiredChecksVerdict(config, requiredChecks) {
 }
 
 async function waitForRequiredChecks(config, requiredChecks, timeoutAt) {
-  for (;;) {
-    const result = await readRequiredChecksVerdict(config, requiredChecks);
-
-    if (result.ok) {
-      console.log(
-        `release-required-checks: PASS - ${result.passed.length} required checks succeeded.`,
-      );
-      return;
-    }
-
-    if (result.failed.length > 0) {
-      throw new Error(`Required checks failed: ${formatNamedStates(result.failed)}.`);
-    }
-
-    const missingText = result.missing.length > 0 ? `missing: ${result.missing.join(", ")}` : "";
-    const pendingText =
-      result.pending.length > 0 ? `pending: ${formatNamedStates(result.pending)}` : "";
-    const waitingFor = [pendingText, missingText].filter((entry) => entry.length > 0).join("; ");
-
-    if (Date.now() >= timeoutAt) {
-      throw new Error(`Timed out waiting for required checks (${waitingFor}).`);
-    }
-
-    console.log(`release-required-checks: waiting for ${waitingFor}.`);
-    await sleep(config.pollSeconds * 1000);
+  const result = await readRequiredChecksVerdict(config, requiredChecks);
+  if (result.ok) {
+    console.log(
+      `release-required-checks: PASS - ${result.passed.length} required checks succeeded.`,
+    );
+    return;
   }
+
+  if (result.failed.length > 0) {
+    throw new Error(`Required checks failed: ${formatNamedStates(result.failed)}.`);
+  }
+
+  const missingText = result.missing.length > 0 ? `missing: ${result.missing.join(", ")}` : "";
+  const pendingText =
+    result.pending.length > 0 ? `pending: ${formatNamedStates(result.pending)}` : "";
+  const waitingFor = [pendingText, missingText].filter((entry) => entry.length > 0).join("; ");
+
+  if (Date.now() >= timeoutAt) {
+    throw new Error(`Timed out waiting for required checks (${waitingFor}).`);
+  }
+
+  console.log(`release-required-checks: waiting for ${waitingFor}.`);
+  await sleep(config.pollSeconds * 1000);
+  await waitForRequiredChecks(config, requiredChecks, timeoutAt);
 }
 
 const invokedDirectly =
