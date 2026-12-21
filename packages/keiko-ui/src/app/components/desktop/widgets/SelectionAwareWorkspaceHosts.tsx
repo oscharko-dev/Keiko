@@ -13,7 +13,7 @@ import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
 import { CodingTaskHandoffProvider, type StartCodingTask } from "../codingTaskHandoff";
-import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { reportClientDiagnostic, reportFilesScopeDecision } from "@/lib/client-diagnostics";
 import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
 import {
   chatCreationModelChoiceOf,
@@ -55,6 +55,7 @@ import styles from "./ChatChoiceNotice.module.css";
 import { NATIVE_FIELDSET_RESET_STYLE } from "../native-element-styles";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
 import { effectiveScopes } from "../hooks/workspaceActions";
+import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "../windows/connectionUtils";
 import type { EditorWidgetProps, EditorWidgetWorkspacePatch } from "./cards/EditorWidget";
 import { ManagedTaskWorkspaceUnavailable } from "./cards/ManagedTaskWorkspaceUnavailable";
@@ -2092,6 +2093,36 @@ function editorSessionBaseProps(
   };
 }
 
+// A paired-session recheck can unmount FilesWidget, so its live navigation history cannot
+// detect every worktree switch. Restore the relative selection and its owner as one unit.
+// Explicitly pinned folders may have a different canonical spelling on the server.
+function useFilesSelection(
+  cfg: Record<string, unknown>,
+  root: string | undefined,
+  active: boolean,
+): {
+  readonly resolvedRoot?: string | undefined;
+  readonly activeFilePath?: string | undefined;
+  readonly initialDirectoryPath?: string | undefined;
+} {
+  const resolvedRoot = str(cfg, "resolvedRoot");
+  const configuredRoot = str(cfg, "root");
+  const pinned =
+    str(cfg, "rootBinding") === "coding-repository" &&
+    root === configuredRoot &&
+    !isManagedTaskWorktreePath(resolvedRoot);
+  const replaced = root === undefined || (!pinned && (resolvedRoot ?? configuredRoot) !== root);
+  const activeFilePath = str(cfg, "activeFilePath");
+  const initialDirectoryPath = str(cfg, "activeDirectoryPath");
+  const discarded =
+    replaced && (activeFilePath !== undefined || initialDirectoryPath !== undefined);
+  useEffect(() => {
+    if (active && discarded)
+      reportFilesScopeDecision(newClientCorrelationId(), { decision: "root-replaced" });
+  }, [active, discarded, root]);
+  return replaced ? {} : { resolvedRoot, activeFilePath, initialDirectoryPath };
+}
+
 export function FilesWindowSessionHost({
   cfg,
   ctx,
@@ -2109,6 +2140,9 @@ export function FilesWindowSessionHost({
   // is excluded from the read surface.") instead of naming the real, actionable condition. The
   // deny list and the server's content-free deny reason stay untouched; this only presents them.
   const managedAccess = managedTaskWorkspaceAccess(ctx, root, workspace);
+  const manifest = workspace.manifest;
+  const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
+  const selection = useFilesSelection(cfg, root, managedAccess === null && !hasMultipleRoots);
   if (managedAccess !== null) {
     return (
       <ManagedTaskWorkspaceUnavailable
@@ -2130,8 +2164,6 @@ export function FilesWindowSessionHost({
         : { activeDirectoryPath: activeDirectoryPath ?? undefined }),
     });
   };
-  const manifest = workspace.manifest;
-  const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
   const pinsRepository = hasMultipleRoots || str(cfg, "rootBinding") === "coding-repository";
   const onOpenFile = (
     fileRoot: string,
@@ -2183,9 +2215,7 @@ export function FilesWindowSessionHost({
       ) : null}
       <FilesWidget
         {...(root === undefined ? {} : { root })}
-        resolvedRoot={str(cfg, "resolvedRoot")}
-        activeFilePath={str(cfg, "activeFilePath")}
-        initialDirectoryPath={str(cfg, "activeDirectoryPath")}
+        {...selection}
         onActiveFileChange={onActiveFileChange}
         {...(root === undefined || str(cfg, "rootBinding") === "coding-repository"
           ? { onRootChange }
