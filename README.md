@@ -52,28 +52,28 @@ In the Coding Workbench a person chooses the task and one of three modes.
 | **Supervised workspace** | Routine changes and checks inside the opened folder.          |
 | **Full access**          | File and internet work inside the granted authority.          |
 
-An administrator can cap the highest mode. Keiko checks governed actions against the granted paths, operation and expiry. A grant can include additional read locations. Keep secrets out of project files and prompts. Filters for known credentials cannot identify every sensitive value.
+An administrator can cap the highest mode. Keiko checks governed actions against the granted paths, operation and expiry. A grant can include additional read locations. Keep secrets out of project files and prompts. On macOS, treat startup environment variables as accessible to other processes under the same account. Filters for known credentials cannot identify every sensitive value.
 
 ## OpenCode, bounded
 
 The Coding Workbench runs [OpenCode](https://opencode.ai) with Keiko's tool policy. Process protection depends on the platform and the tools the host permits.
 
-- On macOS, the native shell runs under a Seatbelt profile. Its file writes are limited to the workspace and the run's private area. Keiko uses the system sandbox independently of its optional process supervisor.
+- On macOS, the native shell runs under a Seatbelt profile. The profile limits ordinary file writes to the workspace and the run's private area. Keiko uses the system sandbox independently of its optional process supervisor.
 - Below **Full access**, the macOS profile blocks direct internet connections. Loopback services remain reachable, including local proxies. Keiko can contact the configured model and use authorized tools.
-- On Windows, Keiko uses an AppContainer and Job Object when the supervisor is available. If Windows blocks the supervisor, Keiko can run OpenCode as a child of the signed-in user and track processes for cleanup. The Workbench uses governed tools in both cases.
-- Repository checks require an enforcing backend. Windows can use Docker, Podman or the step supervisor. An unavailable check provides no evidence of a pass.
+- On Windows, Keiko normally uses an AppContainer and a Job Object. If Windows blocks the supervisor at startup, Keiko can start OpenCode under your account and show a notice. **In this fallback, your account's file permissions and the host's network policy apply.** Keiko still checks tool requests and tracks observed child processes for cleanup.
+- Repository checks require an enforcing backend. Windows can use Docker, Podman or the separate step supervisor. If none is available, Keiko leaves the checks unrun. Read each verification result to see which tests ran and passed. The task status alone cannot tell you that.
 - **Ask for approval** is the initial Workbench mode. Workspace edits, shell commands and new task worktrees require approval. The agent can maintain its private plan.
 - The native shell policy reserves direct `git commit`, `git push` and `gh pr create` calls for governed delivery. Scripts can still change local Git history.
 - The macOS profile restricts access to paths including `.env` files (except `.env.example`), SSH keys and AWS and Git credential files. It also restricts Keychain and clipboard services.
 
-Each macOS statement and its test: [the macOS coding boundary](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-runtime/macos-native-boundary.md). The boundary on every platform: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#coding-run-confinement).
+See the [macOS coding boundary](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-runtime/macos-native-boundary.md) for tested configurations and limits. For other platforms, see [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#coding-run-confinement).
 
 ## Trust
 
 The [trust overview](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/README.md) is written for security, data protection and procurement reviewers. Each answer links to its evidence.
 
 - **What is sent where.** Keiko stores workspace state locally. Model requests, connected services and authorized commands can send content off the device. The interface checks for updates automatically. A configured npm registry can receive its own credentials. [What leaves your machine](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/what-leaves-your-machine.md)
-- **What administrators control.** The autonomy ceiling, in-app updates, stricter Chat redaction, proxy settings and trusted certificate authorities. [Administrator controls](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/administrator-controls.md)
+- **What administrators control.** Administrators can set the autonomy ceiling, disable installation of updates from the app and configure stricter Chat redaction, proxies and trusted certificate authorities. [Administrator controls](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/administrator-controls.md)
 - **How updates work.** In-app installation requires confirmation. The portable updater checks the archive against the manifest and requires accepted platform signing evidence or Keiko release trust. npm installations use npm. Security fixes target the latest `1.x` release. [Support and updates](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/support-and-updates.md)
 - **How it is built.** The contribution policy requires signed commits, pull requests and passing required checks for `dev`. Workflows include CodeQL and dependency review. The full CI path produces a software bill of materials. Release workflows generate provenance for desktop assets.
 - **What Keiko is not.** Keiko holds no certification such as ISO 27001, SOC 2 or BSI C5. Open gaps are listed in the trust overview.
