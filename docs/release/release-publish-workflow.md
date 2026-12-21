@@ -12,6 +12,24 @@ entry points and their install instructions. The build neither starts Keiko nor 
 the package. The release owner decides how to bootstrap its first npm publication.
 See the [installation and configuration guide](../standalone-connector-mcp.md).
 
+## Handbook package
+
+The illustrated handbook is a third npm distribution, `@oscharko-dev/keiko-handbook`
+([ADR-0188](../adr/ADR-0188-illustrated-handbook-package.md)). Capture the pictures once per
+version, then build the package:
+
+```bash
+npm run generate:help-screenshots
+npm run package:handbook
+```
+
+The first command needs Docker and the network, see [Help screenshots](../qa/help-screenshots.md).
+The second needs neither. It needs the workspace installation and Playwright's Chromium, and writes
+the package with the HTML pages and the PDFs in English and German to `.keiko/handbook`. The manually
+started workflow [`handbook.yml`](../../.github/workflows/handbook.yml) runs both and keeps the
+package as a run artifact. Neither publishes. The release owner decides on each npm publication; npm
+accepts the requested provenance only from a supported CI run.
+
 ## Operator contract
 
 A stable release starts from a reviewed, unpublished version already integrated into `dev`

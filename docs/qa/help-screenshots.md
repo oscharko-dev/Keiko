@@ -13,6 +13,8 @@ npm run generate:help-screenshots
 Docker must be running. The command builds Keiko inside the pinned gates image
 (`docker/gates/Dockerfile`), captures every figure in English and German and writes them to
 `tests/e2e/help-screenshots/output/`. Git ignores that folder; nothing in it goes into the product.
+`keiko-version.txt` beside the pictures names the Keiko version they show; `npm run package:handbook`
+refuses pictures of another version.
 Always use this command, also on Linux: the fonts and the anti-aliasing of a host would otherwise
 end up in a picture.
 

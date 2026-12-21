@@ -1,0 +1,199 @@
+/* The illustrated handbook (#4711), on screen and as an A4 PDF. Colours, radii and font stacks come
+   from design-system/keiko-tokens.css, which is packaged beside this file. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+.number,
+.edition {
+  font-family: var(--font-mono);
+}
+
+.cover {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  min-height: 60vh;
+  padding: 48px max(24px, calc((100% - 760px) / 2));
+  color: var(--fg);
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.cover h1 {
+  font-size: 40px;
+  line-height: 1.2;
+}
+
+.cover p {
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+}
+
+main {
+  padding: 48px max(24px, calc((100% - 760px) / 2));
+  color: var(--fg);
+  background: white;
+}
+
+.edition,
+.number {
+  color: var(--accent-text);
+  font-size: 13px;
+}
+
+.contents h2,
+.chapter h2 {
+  margin: 4px 0 16px;
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+.contents ol {
+  margin: 0;
+  padding-left: 32px;
+}
+
+.contents li {
+  padding: 6px 0 6px 4px;
+}
+
+.contents a {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.contents span {
+  display: block;
+  color: var(--fg-muted);
+  font-size: 14px;
+}
+
+.chapter {
+  margin-top: 64px;
+}
+
+.lead {
+  font-size: 18px;
+}
+
+.steps {
+  margin: 24px 0;
+  padding-left: 28px;
+}
+
+.steps li {
+  margin-bottom: 20px;
+  padding-left: 4px;
+}
+
+.steps li::marker {
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.steps h3 {
+  font-size: 16px;
+}
+
+.steps img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.note {
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent-solid);
+  background: var(--surface);
+}
+
+@page {
+  size: A4;
+  margin: 20mm 20mm 22mm;
+
+  @bottom-right {
+    content: counter(page);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 9pt;
+  }
+}
+
+@page cover {
+  margin: 0;
+
+  @bottom-right {
+    content: none;
+  }
+}
+
+@media print {
+  body {
+    font-size: 11pt;
+  }
+
+  .cover {
+    page: cover;
+    height: 297mm;
+    padding: 0 25mm;
+  }
+
+  main {
+    padding: 0;
+  }
+
+  .chapter {
+    margin-top: 0;
+    break-before: page;
+  }
+
+  .lead {
+    font-size: 12.5pt;
+  }
+
+  .steps h3 {
+    font-size: 11pt;
+    break-after: avoid;
+  }
+
+  .steps li,
+  .contents li,
+  .note {
+    break-inside: avoid;
+  }
+
+  .steps img {
+    max-height: 105mm;
+    width: auto;
+  }
+}
