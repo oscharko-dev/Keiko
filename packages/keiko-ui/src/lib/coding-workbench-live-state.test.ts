@@ -206,6 +206,38 @@ describe("Coding Workbench live state", () => {
     );
   });
 
+  // #4630: a read bound to a Retry only carries the wait, but it still ends the "loading" it began.
+  // Left loading, a Retry that failed afterwards held Start off until the page was left.
+  it("ends the loading of a run read that was bound to a Retry", () => {
+    const failedRun = snapshot({ runId: "run-a", state: "failed", pendingPermission: undefined });
+    const read = codingWorkbenchRuntimeReducer(readyState(false), {
+      kind: "run-set",
+      snapshot: failedRun,
+    });
+    const pending = codingWorkbenchRuntimeReducer(read, {
+      kind: "mutation-start",
+      mutation: "retry",
+      requestId: "retry-1",
+    });
+    const loading = codingWorkbenchRuntimeReducer(pending, {
+      kind: "resource-loading",
+      resource: "run",
+    });
+    expect(loading.run.status).toBe("loading");
+    const settled = codingWorkbenchRuntimeReducer(loading, {
+      kind: "run-set",
+      admissionRequestId: "retry-1",
+      snapshot: snapshot({ runId: "run-peer", state: "running", pendingPermission: undefined }),
+    });
+    expect(settled.run).toEqual({ status: "ready", value: loading.run.value, error: null });
+    const refused = codingWorkbenchRuntimeReducer(settled, {
+      kind: "mutation-failed",
+      requestId: "retry-1",
+      error: { code: "CODING_RUNTIME_FAILED", message: "refused", retryable: false },
+    });
+    expect(refused.run.status).toBe("ready");
+  });
+
   it("keeps Start disabled until workspace and a startable run snapshot are both ready", () => {
     expect(readyState(true).canStart).toBe(false);
     expect(readyState(false).canStart).toBe(false);

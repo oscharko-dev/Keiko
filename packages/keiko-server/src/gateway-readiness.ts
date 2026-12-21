@@ -2780,22 +2780,23 @@ function reconcileContextWindowReadiness(
 }
 
 // ─── What the Coding Workbench needs, determined by Keiko itself ──────────────────────────────
-// Owner decision for 1.1.1, reversing the passive Workbench read of #3561: what Keiko can
-// determine itself it determines itself, and the operator copies no value and clicks no check.
+// Owner decision for 1.1.1, narrowed on 2026-11-19 (ADR-0171 D2): the operator copies no value, and
+// what Keiko can determine itself it determines itself, once a person asks for it.
 //   - A gateway that declares no token limits leaves the 4,096 setup placeholder in place, and
 //     the Workbench needs 32,000: the long-context probe proves the window.
 //   - The forced tool-call proof expires after 24 h: the tool-calling probe renews it.
 //   - A chat model nobody has proven tool calling for (#3578) has no proof at all: the same probe
 //     asks for the first one, whatever gateway serves it.
-// `runGatewayReadiness` persists both conclusions. This runs when the Workbench reads its profile,
-// for every chat model that claims tool calling — including one whose proof the config loader
-// demoted to `toolCalling: false` after it aged out, which is every such model after a restart the
-// day after setup (`codingWorkbenchModelEligibility`) — and for every chat model that was never
-// proven. The model the Workbench would elect is awaited so the profile it reads already reflects
-// the result; the others finish in the background. It is BOUNDED: one attempt per deployment
-// identity within the six-hour cooldown, so a model that really is short-context, or a gateway
-// that is down, is not probed on every read — and a model whose probe refuted tool calling, or
-// that is no chat model, is never probed from here.
+// `runGatewayReadiness` persists both conclusions. This runs when a person's pick, Start or "Check
+// tool calling" reads the profile with `check=1`; an opening window, a timer or a passive read
+// starts nothing. It is open to every activated chat model that claims tool calling — including one
+// whose proof the config loader demoted to `toolCalling: false` after it aged out, which is every
+// such model after a restart the day after setup (`codingWorkbenchModelEligibility`) — and to every
+// one that was never proven. The caller waits for the model it asked about, so the profile it reads
+// already reflects the result. It is BOUNDED: one attempt per deployment identity within the
+// six-hour cooldown, so a model that really is short-context, or a gateway that is down, is not
+// probed on every request — and a model whose probe refuted tool calling, or that is no chat
+// model, is never probed from here.
 const WORKBENCH_REPROBE_COOLDOWN_MS = 6 * 60 * 60 * 1_000;
 // #3591 (1.1.7): a probe the gateway never answered is not a verdict. It used to hold the six-hour
 // cooldown, so one slow answer at peak load locked the Workbench out with no operator remedy but

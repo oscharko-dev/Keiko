@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import type {
   GitCiCheckCounts,
@@ -12,6 +12,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { useEvidenceClock } from "./_useJourneyClock";
 import common from "./CodingWorkbenchWindow.module.css";
 import styles from "./CodingWorkbenchCiReadiness.module.css";
 
@@ -40,7 +41,7 @@ function CiReadinessCard({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const observation = snapshot.ciReadiness;
-  const now = useObservationClock(observation?.expiresAt);
+  const now = useEvidenceClock(observation && Date.parse(observation.expiresAt));
   const stale = isStale(snapshot, now);
   const state = displayState(observation, stale);
   useEffect(() => {
@@ -78,30 +79,6 @@ function displayState(
 ): ReadinessSnapshot["state"] | "stale" | "unobserved" {
   if (observation === undefined) return "unobserved";
   return stale ? "stale" : observation.state;
-}
-
-function useObservationClock(expiresAt: string | undefined): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    const update = (): void => {
-      setNow(Date.now());
-    };
-    const initial = globalThis.setTimeout(update, 0);
-    const timer = globalThis.setTimeout(
-      update,
-      Math.max(0, Date.parse(expiresAt) - Date.now()) + 1,
-    );
-    document.addEventListener("visibilitychange", update);
-    globalThis.addEventListener("pageshow", update);
-    return (): void => {
-      globalThis.clearTimeout(initial);
-      globalThis.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-      globalThis.removeEventListener("pageshow", update);
-    };
-  }, [expiresAt]);
-  return now;
 }
 
 function ObservationDetails({

@@ -30,6 +30,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { TOOL_CALLING_VERIFICATION_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import type {
@@ -8057,6 +8058,163 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
 
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
+      const expiresAt =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: expiresAt - 1000 });
+      try {
+        publishCatalog([MODEL_A]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        const input = screen.getByLabelText("Task instructions");
+        fireEvent.change(input, { target: { value: "Keep my draft" } });
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+        expect(start).toBeEnabled();
+        expect(
+          screen.queryByRole("button", { name: "Check tool calling" }),
+        ).not.toBeInTheDocument();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.getByRole("button", { name: "Check tool calling" })).toBeEnabled();
+        expect(input).toHaveValue("Keep my draft");
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        fireEvent.click(start);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // #4630: the window stayed open for a day. Its source was read while the proof was fresh, so it
+    // still says available, and nothing re-reads it; the proof then aged out. No check runs, so
+    // "still checking" was untrue, and the one action that renews the proof was missing.
+    it("names the lapsed proof of a window left open and offers the check that renews it", async () => {
+      const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+      const lapsed: ModelCapability = {
+        ...MODEL_A,
+        toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+      };
+      publishCatalog([lapsed]);
+      const liveActions = actions();
+      const state = liveState({ canStart: true, selectedModelId: "model-a" });
+      expect(state.source.value?.available).toBe(true);
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Choose Check tool calling to check it now/u,
+      );
+      expect(screen.queryByText(/still checking this model/u)).not.toBeInTheDocument();
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "Check tool calling" }));
+
+      expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
+    });
+
+    const blockedStarts = (diagnostic: ReturnType<typeof vi.fn>): readonly unknown[] =>
+      diagnostic.mock.calls
+        .map(([, meta]) => meta?.codingWorkbenchInteraction)
+        .filter((report) => report?.interaction === "start-blocked");
+
+    // A new task: the last run is no task's on screen, so the window hides it.
+    function renderNewTask(state: ReturnType<typeof liveState>): ReturnType<typeof actions> {
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const liveActions = actions();
+      runtimeHookMock.mockReturnValue({ state, actions: liveActions });
+      render(
+        <ActiveWorkspaceProvider value={activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t")}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>,
+      );
+      return liveActions;
+    }
+
+    describe("the condition recorded for a withheld Start", () => {
+      const diagnostic = vi.fn();
+      beforeEach(() => {
+        diagnostic.mockReset();
+        setClientDiagnosticWriter(diagnostic);
+      });
+      afterEach(() => resetClientDiagnosticWriter());
+
+      it("records the lapsed proof once the person asked for a Start", async () => {
+        const aged = new Date(Date.now() - 25 * 60 * 60 * 1_000).toISOString();
+        publishCatalog([
+          {
+            ...MODEL_A,
+            toolCallingVerification: { ...MODEL_A.toolCallingVerification!, checkedAt: aged },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }),
+        );
+        const user = userEvent.setup();
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        await user.click(start);
+        expect(blockedStarts(diagnostic)).toEqual([]);
+        await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+        await user.click(start);
+        expect(blockedStarts(diagnostic)).toEqual([
+          { interaction: "start-blocked", startBlocker: "source-unverified" },
+        ]);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      });
+
+      // The hidden run was taken for one that was never read, so a new task without a model said
+      // that Keiko was still checking the run state, and nothing was being checked.
+      it("names the missing model on a new task whose last run is hidden", async () => {
+        publishCatalog([]);
+        const idleRun = { ...liveState({}).run.value, state: "idle" } as never;
+        renderNewTask(
+          liveState({
+            canStart: false,
+            requestedMode: "governed-assist",
+            pairing: "paired",
+            selectedModelId: null,
+            run: { status: "ready", value: idleRun, error: null },
+          }),
+        );
+        const user = userEvent.setup();
+        await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+        await user.click(screen.getByRole("button", { name: "Start coding run" }));
+        expect(screen.getAllByText(/No coding model is selected yet/u).length).toBeGreaterThan(0);
+        expect(screen.queryByText(/still checking the current run state/u)).not.toBeInTheDocument();
+        expect(blockedStarts(diagnostic)).toEqual([
+          { interaction: "start-blocked", startBlocker: "model-selection" },
+        ]);
+      });
+    });
+
+    it("keeps saying that a check runs while the server renews the proof", async () => {
+      publishCatalog([HELD_B]);
+      renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-b" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Task instructions"), "Add a unit test");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(screen.getAllByText(/still checking this model/u).length).toBeGreaterThan(0);
+    });
+
+    it("says so when the check refuted the model's tool calling", () => {
+      publishCatalog([
+        {
+          ...MODEL_A,
+          toolCallingVerification: { ...MODEL_A.toolCallingVerification!, status: "unsupported" },
+        },
+      ]);
+      renderNewTask(liveState({ canStart: true, pairing: "paired", selectedModelId: "model-a" }));
+      expect(screen.getByRole("alert")).toHaveTextContent(/did not confirm a compatible coding/u);
+      expect(screen.queryByRole("button", { name: "Check tool calling" })).not.toBeInTheDocument();
     });
 
     it("offers no check while the source names another reason", () => {

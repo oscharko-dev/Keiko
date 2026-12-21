@@ -17,11 +17,14 @@ import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
 import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
-import type {
-  CodingWorkbenchResourceStatus,
-  CodingWorkbenchClientError,
-  CodingWorkbenchMutationKind,
-  CodingWorkbenchRuntimeState,
+import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
+import {
+  codingWorkbenchStartBlocker,
+  type CodingWorkbenchResourceStatus,
+  type CodingWorkbenchClientError,
+  type CodingWorkbenchMutationKind,
+  type CodingWorkbenchRuntimeState,
+  type CodingWorkbenchStartBlocker,
 } from "@/lib/coding-workbench-live-state";
 
 export function cx(...classes: readonly (string | undefined | false)[]): string {
@@ -818,100 +821,75 @@ export function visibleStatusNotice(
     : null;
 }
 
-type StartReadinessResource = "modelSource" | "workspace" | "runtime" | "run";
+const WORKSPACE_HOLD_KEYS = {
+  "run-starting": "codingWorkbench.repository.holdStarting",
+  "retained-undo": "codingWorkbench.repository.holdUndo",
+  "runtime-slot-held": "codingWorkbench.repository.holdOther",
+  "recovery-unacknowledged": "codingWorkbench.repository.holdRecovery",
+} as const satisfies Record<RestoredWorkspaceRunHold, CodingWorkbenchMessageKey>;
 
-const START_BLOCKED_KEYS: Readonly<Record<StartReadinessResource, CodingWorkbenchMessageKey>> = {
-  modelSource: "codingWorkbench.composer.blocked.modelSource",
-  workspace: "codingWorkbench.composer.blocked.workspace",
-  runtime: "codingWorkbench.composer.blocked.runtime",
-  run: "codingWorkbench.composer.blocked.run",
-};
-
-// `startBlockedReason` calls this only after `visibleAlert` returned null, and `visibleAlert`
-// already reports every `status === "error"` case through `refreshFailureAlert` — so the "error"
-// branch of this helper would be unreachable here. Keep it to two states: ready → null,
-// everything else → the blocked sentence.
-function resourceStartBlocker(
-  resource: StartReadinessResource,
-  status: CodingWorkbenchResourceStatus,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  if (status === "ready") return null;
-  return t(START_BLOCKED_KEYS[resource]);
+export function workspaceHoldNoticeKey(
+  hold: RestoredWorkspaceRunHold,
+): (typeof WORKSPACE_HOLD_KEYS)[RestoredWorkspaceRunHold] {
+  return WORKSPACE_HOLD_KEYS[hold];
 }
 
-function sourceStartBlocker(
+// #4630: one sentence for every condition that withholds Start. The table is closed over the
+// conditions `canStart` is derived from, so a new one does not compile without its sentence.
+// "Still checking" is said only while something is checked; a settled condition names itself and
+// the next step.
+const START_BLOCKED_KEYS = {
+  "action-pending": "codingWorkbench.composer.blocked.busy",
+  "pairing-checking": "codingWorkbench.composer.blocked.pairing",
+  unpaired: "codingWorkbench.composer.blocked.unpaired",
+  "source-checking": "codingWorkbench.composer.blocked.modelSource",
+  "source-read-failed": "codingWorkbench.alert.modelSourceRefreshFailed",
+  "source-unverified": "codingWorkbench.source.unavailableReason.tool-calling-unverified",
+  "source-unavailable": "codingWorkbench.composer.blocked.modelSourceUnavailable",
+  "source-unreachable": "codingWorkbench.composer.blocked.modelSourceUnreachable",
+  "workspace-checking": "codingWorkbench.composer.blocked.workspace",
+  "workspace-read-failed": "codingWorkbench.alert.workspaceRefreshFailed",
+  "workspace-unbound": "codingWorkbench.setupHint.choose-repository.body",
+  "workspace-unhealthy": "codingWorkbench.composer.blocked.workspaceUnhealthy",
+  "workspace-held": "codingWorkbench.repository.holdOther",
+  "runtime-checking": "codingWorkbench.composer.blocked.runtime",
+  "runtime-read-failed": "codingWorkbench.alert.runtimeRefreshFailed",
+  "runtime-unavailable": "codingWorkbench.alert.runtimeUnqualified",
+  "run-checking": "codingWorkbench.composer.blocked.run",
+  "run-read-failed": "codingWorkbench.alert.runRefreshFailed",
+  "run-active": "codingWorkbench.composer.blocked.runActive",
+  "run-decision": "codingWorkbench.composer.blocked.runDecision",
+  "run-recovery": "codingWorkbench.composer.blocked.runRecovery",
+  "model-selection": "codingWorkbench.composer.blocked.modelSelection",
+} as const satisfies Record<CodingWorkbenchStartBlocker, CodingWorkbenchMessageKey>;
+
+// The server's own closed reason, where the condition carries one, is more exact than the table's.
+function namedStartBlockerKey(
   state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  const blocked = resourceStartBlocker("modelSource", state.source.status, t);
-  if (blocked !== null) return blocked;
-  const source = state.source.value;
-  const sourceReady =
-    source?.runtimePreference === state.runtimePreference &&
-    source.available &&
-    !gatewayVerificationContradictsReadiness(source.verification);
-  return sourceReady
-    ? null
-    : (sourceUnavailableReasonText(source, t) ?? t("codingWorkbench.composer.blocked.modelSource"));
+  blocker: CodingWorkbenchStartBlocker,
+): CodingWorkbenchMessageKey | undefined {
+  if (blocker === "source-checking" || blocker === "source-unavailable")
+    return state.source.status === "ready"
+      ? sourceUnavailableReasonKey(state.source.value)
+      : undefined;
+  if (blocker === "runtime-unavailable")
+    return runtimeUnavailableMessageKey(state.runtime.value?.runtimeUnavailableReason);
+  const hold = state.workspace.value?.runHold;
+  return blocker === "workspace-held" && hold !== undefined
+    ? workspaceHoldNoticeKey(hold)
+    : undefined;
 }
 
-function workspaceStartBlocker(
+function startBlockerText(
   state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  const blocked = resourceStartBlocker("workspace", state.workspace.status, t);
-  if (blocked !== null) return blocked;
-  const workspace = state.workspace.value;
-  return workspace?.health === "healthy" && workspace.switching !== true
-    ? null
-    : t("codingWorkbench.composer.blocked.workspace");
-}
-
-function runtimeStartBlocker(
-  state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  const blocked = resourceStartBlocker("runtime", state.runtime.status, t);
-  if (blocked !== null) return blocked;
-  const runtime = state.runtime.value;
-  return runtime?.runtimeAvailable === true && runtime.requestedMode === state.requestedMode
-    ? null
-    : t("codingWorkbench.composer.blocked.runtime");
-}
-
-function runStartBlocker(
-  state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  return resourceStartBlocker("run", state.run.status, t);
-}
-
-// `projectReadiness` withholds Start for a managed-gateway run until a model is selected. Without
-// this step the chain ended in the generic sentence while every resource it names read as ready,
-// so a person whose model proof had lapsed (nothing selected, nothing to check) saw "not ready"
-// with no reason anywhere (#4630).
-function modelSelectionStartBlocker(
-  state: CodingWorkbenchRuntimeState,
-  t: CodingWorkbenchTranslate,
-): string | null {
-  return state.runtimePreference === "managed-gateway" && state.selectedModelId === null
-    ? t("codingWorkbench.composer.blocked.modelSelection")
-    : null;
-}
-
-function readinessStartBlocker(
-  state: CodingWorkbenchRuntimeState,
+  blocker: CodingWorkbenchStartBlocker,
   t: CodingWorkbenchTranslate,
 ): string {
-  return (
-    sourceStartBlocker(state, t) ??
-    workspaceStartBlocker(state, t) ??
-    runtimeStartBlocker(state, t) ??
-    runStartBlocker(state, t) ??
-    modelSelectionStartBlocker(state, t) ??
-    t("codingWorkbench.composer.blocked.notReady")
-  );
+  if (blocker === "workspace-unhealthy")
+    return t(START_BLOCKED_KEYS[blocker], {
+      health: t(`codingWorkbench.info.health.${state.workspace.value?.health ?? "unknown"}`),
+    });
+  return t(namedStartBlockerKey(state, blocker) ?? START_BLOCKED_KEYS[blocker]);
 }
 
 const MODEL_READINESS_KEYS: Readonly<
@@ -1214,12 +1192,13 @@ export function startBlockedReason(
   setup: SetupCondition | null = null,
 ): string | null {
   if (state.canStart) return null;
-  if (state.mutation.status === "pending") return t("codingWorkbench.composer.blocked.busy");
+  const blocker = codingWorkbenchStartBlocker(state);
+  if (blocker === "action-pending") return startBlockerText(state, blocker, t);
   const alert = visibleAlert(state, t, setupVisible, authorityError, modelReadiness, null, setup);
   if (alert !== null) return alert;
   const step = modelSetupStep(setup);
   if (step !== null) return t(`codingWorkbench.setupHint.${step}.body`);
-  if (state.pairing === "unknown") return t("codingWorkbench.composer.blocked.pairing");
-  if (state.pairing === "unpaired") return t("codingWorkbench.composer.blocked.unpaired");
-  return readinessStartBlocker(state, t);
+  return blocker === null
+    ? t("codingWorkbench.composer.blocked.notReady")
+    : startBlockerText(state, blocker, t);
 }

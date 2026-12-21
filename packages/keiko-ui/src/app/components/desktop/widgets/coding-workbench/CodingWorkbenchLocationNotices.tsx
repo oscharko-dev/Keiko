@@ -3,6 +3,7 @@ import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-res
 
 import { RetryMessage } from "./CodingWorkbenchChanges";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { workspaceHoldNoticeKey } from "./codingWorkbenchLabels";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
@@ -68,19 +69,6 @@ export function LocationBindingNotices({
       {t("codingWorkbench.repository.locationBinding")}
     </output>
   );
-}
-
-const WORKSPACE_HOLD_KEYS = {
-  "run-starting": "codingWorkbench.repository.holdStarting",
-  "retained-undo": "codingWorkbench.repository.holdUndo",
-  "runtime-slot-held": "codingWorkbench.repository.holdOther",
-  "recovery-unacknowledged": "codingWorkbench.repository.holdRecovery",
-} as const satisfies Record<RestoredWorkspaceRunHold, Parameters<CodingWorkbenchTranslate>[0]>;
-
-export function workspaceHoldNoticeKey(
-  hold: RestoredWorkspaceRunHold,
-): (typeof WORKSPACE_HOLD_KEYS)[RestoredWorkspaceRunHold] {
-  return WORKSPACE_HOLD_KEYS[hold];
 }
 
 interface WorkspaceHoldNoticeProps {

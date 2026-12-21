@@ -417,17 +417,20 @@ function useRunRefresh(
         do {
           followUp.current = false;
           runSequence.current += 1;
+          const admissionRequestId = pendingCodingWorkbenchAdmission(stateRef.current.mutation);
           admitted =
             await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
               {
                 sequence: runSequence.current,
                 quiet: quietRead.current,
                 workbenchSlot,
-                admissionRequestId: pendingCodingWorkbenchAdmission(stateRef.current.mutation),
+                admissionRequestId,
               },
               runSequence,
               dispatch,
             );
+          if (admitted && admissionEndedDuringRead(admissionRequestId, stateRef.current))
+            followUp.current = true;
         } while (followUp.current);
         return admitted;
       })();
@@ -439,6 +442,21 @@ function useRunRefresh(
     },
     [dispatch, runRefresh, runSequence, stateRef, workbenchSlot],
   );
+}
+
+/**
+ * Whether the admission a status read was bound to ended before its answer came. The reducer drops
+ * such an answer, so nothing would end the "loading" the read began, and Start would stay withheld
+ * after every refused or cancelled Start (#4630): the caller reads the run once more, unbound.
+ */
+function admissionEndedDuringRead(
+  admissionRequestId: string | undefined,
+  state: CodingWorkbenchRuntimeState,
+): boolean {
+  if (admissionRequestId === undefined) return false;
+  if (pendingCodingWorkbenchAdmission(state.mutation) === admissionRequestId) return false;
+  reportCodingWorkbenchInteraction({ interaction: "run-read-superseded" }, admissionRequestId);
+  return true;
 }
 
 // A quiet read is the background re-read when the person returns to the window: its failure is
@@ -572,17 +590,19 @@ function untilPreempted(work: Promise<void>, signal: AbortSignal): Promise<void>
   return Promise.race([work, preempted]);
 }
 
+/** Whether the answer itself was installed; otherwise the run was read again instead. */
 async function applyMutationResult(
   { stateRef, refreshRun, dispatch }: RuntimeMutationQueueInput,
   command: CodingWorkbenchMutationCommand,
   snapshot: CodingWorkbenchRuntimeSnapshot,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   if (mutationResultMatchesCurrentTruth(command, stateRef.current.run.value, snapshot)) {
     dispatch({ kind: "run-set", snapshot });
-    return;
+    return true;
   }
   await untilPreempted(refreshRun(), signal);
+  return false;
 }
 
 async function failMutation(
@@ -669,7 +689,7 @@ async function runMutation(
     context.dispatch({ kind: "mutation-start", mutation: kind, requestId: command.requestId });
     const snapshot = await command.run(signal);
     if (wasPreempted(signal)) return;
-    await applyMutationResult(context, command, snapshot, signal);
+    const installed = await applyMutationResult(context, command, snapshot, signal);
     if (wasPreempted(signal)) return;
     refuseStartWithoutTask(kind, snapshot);
     // The run the response acknowledged, whichever run the re-read above went on to show.
@@ -677,6 +697,9 @@ async function runMutation(
       kind: "mutation-complete",
       ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
     });
+    // A read during a Retry carries only its wait, never the successor, so the run the Retry
+    // started is read once the Retry is over (#4630). Until then the old run offers no Start.
+    if (kind === "retry" && !installed) await untilPreempted(context.refreshRun(), signal);
   } catch (error) {
     reportMutationFailure(error, signal);
     await failMutation(context, error, signal, entry.requestId);

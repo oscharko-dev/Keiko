@@ -588,6 +588,59 @@ describe("useCodingWorkbenchRuntimeResources runtime and run refresh", () => {
     );
   });
 
+  // #4630: the reducer drops an answer bound to an admission that ended meanwhile, so the run is read
+  // once more without it, and the drop leaves its own line under the ended request.
+  it("reads the run once more when the Start its read was bound to ended meanwhile", async () => {
+    const idle = snapshot({ state: "idle", revision: 0 });
+    const base = runtimeState();
+    const pending = {
+      status: "pending",
+      kind: "start",
+      requestId: "start-1",
+      error: null,
+    } as const;
+    const stateRef = { current: { ...base, mutation: pending } as CodingWorkbenchRuntimeState };
+    const dispatch = vi.fn();
+    vi.mocked(getCodingWorkbenchRuntimeStatus)
+      .mockImplementationOnce(() => {
+        stateRef.current = base;
+        return Promise.resolve(idle);
+      })
+      .mockResolvedValueOnce(idle);
+    const view = renderHook(() => useCodingWorkbenchRuntimeResources(stateRef, dispatch));
+
+    await act(() => view.result.current.refreshRun());
+
+    expect(vi.mocked(getCodingWorkbenchRuntimeStatus).mock.calls.map((call) => call[1])).toEqual([
+      "start-1",
+      undefined,
+    ]);
+    expect(dispatch).toHaveBeenLastCalledWith({ kind: "run-set", snapshot: idle });
+    expect(reportClientDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      "[keiko] coding workbench interaction: run-read-superseded",
+      {
+        codingWorkbenchInteraction: { interaction: "run-read-superseded" },
+        correlationId: "start-1",
+      },
+    );
+  });
+
+  it("reads the run once while the Start its read is bound to is still pending", async () => {
+    const pending = {
+      status: "pending",
+      kind: "start",
+      requestId: "start-1",
+      error: null,
+    } as const;
+    vi.mocked(getCodingWorkbenchRuntimeStatus).mockResolvedValue(snapshot());
+    const { resources } = renderResources(runtimeState({ mutation: pending }));
+
+    await act(() => resources.refreshRun());
+
+    expect(getCodingWorkbenchRuntimeStatus).toHaveBeenCalledOnce();
+    expect(reportClientDiagnostic).not.toHaveBeenCalled();
+  });
+
   // #4109: a status read that hit its own deadline is recorded by the API layer with its call kind
   // and deadline; the read adds no second, generic note for the same timeout.
   it("maps a status read that hit its deadline without a second generic note", async () => {
@@ -747,6 +800,29 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     );
     expect(dispatch).not.toHaveBeenCalledWith(
       expect.objectContaining({ kind: "mutation-complete" }),
+    );
+  });
+
+  // #4630: a read during the Retry carries only its wait, so the successor has to be read after it.
+  it("reads the run again after a Retry whose answer the window could not install", async () => {
+    const acknowledged = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+    const { mutations, dispatch, refreshRun, stateRef } = renderMutations(
+      readyRunState(acknowledged, { canRetry: true }),
+    );
+    vi.mocked(retryCodingWorkbenchRuntime).mockImplementationOnce(() => {
+      const moved = { ...acknowledged, revision: acknowledged.revision + 1 };
+      stateRef.current = readyRunState(moved, { canRetry: true });
+      return Promise.resolve(snapshot({ runId: "run-2", state: "running" }));
+    });
+    await act(() =>
+      mutations.retry("try again", { runId: "run-1", expectedWorkspaceRoot: EXPECTED_ROOT }),
+    );
+    expect(refreshRun).toHaveBeenCalledTimes(2);
+    const completed = dispatch.mock.calls.findIndex(([action]) => {
+      return action.kind === "mutation-complete";
+    });
+    expect(refreshRun.mock.invocationCallOrder[1]).toBeGreaterThan(
+      dispatch.mock.invocationCallOrder[completed]!,
     );
   });
 

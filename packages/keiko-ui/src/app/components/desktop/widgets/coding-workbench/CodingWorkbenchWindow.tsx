@@ -13,6 +13,7 @@ import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bf
 import { anyToolStarted, recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
 import type {
   ClientCodingWorkbenchActivationTrigger,
+  ClientCodingWorkbenchStartBlocker,
   ClientModelCatalogEvidence,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
@@ -86,12 +87,14 @@ import {
   isCodingWorkbenchModeWidening,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
+  TOOL_CALLING_VERIFICATION_MAX_AGE_MS,
   electConversationDefault,
   isCodingWorkbenchModel,
   isCodingWorkbenchProofRenewing,
   isCodingWorkbenchToolCheckCandidate,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { useTranslate } from "@/lib/i18n";
+import { useEvidenceClock } from "./_useJourneyClock";
 import { CodingWorkbenchCiReadiness } from "./CodingWorkbenchCiReadiness";
 import {
   CodingWorkbenchDraftDelivery,
@@ -134,6 +137,7 @@ import {
   offeredCodingWorkbenchAgents,
   offeredCodingWorkbenchMcpSelection,
   offeredCodingWorkbenchPodTools,
+  codingWorkbenchStartBlocker,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchClientError,
   type CodingWorkbenchMutationKind,
@@ -141,6 +145,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchWorkspaceProjection,
 } from "@/lib/coding-workbench-live-state";
+import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchQuestions } from "@/lib/useCodingWorkbenchQuestions";
 import { useCodingWorkbenchSafeActivity } from "@/lib/useCodingWorkbenchSafeActivity";
 import { useFollowNewest } from "@/lib/useFollowNewest";
@@ -222,7 +227,6 @@ import {
   LocationBindingNotices,
   WorkspaceHoldNotice,
   locationBlockerKey,
-  workspaceHoldNoticeKey,
 } from "./CodingWorkbenchLocationNotices";
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
@@ -260,6 +264,7 @@ import {
   runFailureFact,
   runStateFact,
   startBlockedReason,
+  workspaceHoldNoticeKey,
   startupMemoryWaitLabel,
   visibleAlertFailure,
   visibleStatusNotice,
@@ -1147,6 +1152,8 @@ function historyRuntimeState(
   return {
     ...state,
     run: { ...state.run, value: null },
+    // Start is still decided against this run, so its reason is read from it too (#4630).
+    hiddenRun: state.run.value,
     stream: { status: "idle", value: null, error: null },
     events: [],
     canRetry: false,
@@ -1580,7 +1587,7 @@ export function CodingWorkbenchWindow({
     runtimeState.run.status,
     actions.readRunQuietly,
   );
-  const state = selectedConversationReadiness(
+  const state = useSelectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
     chatCatalog,
   );
@@ -1772,14 +1779,22 @@ function catalogInconclusive(catalog: ChatSessionCatalog | null, settled: boolea
   return (catalog?.models.length ?? 0) === 0 && !settled;
 }
 
-function selectedConversationReadiness(
+function useSelectedConversationReadiness(
   state: CodingWorkbenchRuntimeState,
   catalog: ChatSessionCatalog | null,
 ): CodingWorkbenchRuntimeState {
-  if (state.runtimePreference !== "managed-gateway" || state.selectedModelId === null) return state;
-  const selected = configuredCatalogModels(catalog).find(
-    (model) => model.id === state.selectedModelId,
+  const managed = state.runtimePreference === "managed-gateway" && state.selectedModelId !== null;
+  const selected = managed
+    ? configuredCatalogModels(catalog).find((model) => model.id === state.selectedModelId)
+    : undefined;
+  const proof = selected?.toolCallingVerification;
+  // The shared contract includes the exact 24-hour boundary.
+  useEvidenceClock(
+    proof?.status === "verified"
+      ? Date.parse(proof.checkedAt) + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1
+      : undefined,
   );
+  if (!managed) return state;
   if (isActivatedUsableCodingModel(selected)) return state;
   return {
     ...state,
@@ -1795,7 +1810,7 @@ function isUsableSelectedCodingModel(selected: ModelCapability | undefined): boo
 }
 
 // What Start needs on top: the model is activated in this process. A model nobody activated is not
-// startable (ADR-0171 D2: activation is manual after every start), whatever the source still says.
+// startable until activation is confirmed or restored (ADR-0171 D2), whatever the source still says.
 function isActivatedUsableCodingModel(selected: ModelCapability | undefined): boolean {
   return isUsableSelectedCodingModel(selected) && selected?.conversationReady === true;
 }
@@ -1810,12 +1825,24 @@ function pendingSelectedSource(
     value: {
       ...source.value,
       available: false,
-      unavailableReason:
-        selected !== undefined && selected.conversationReady !== true
-          ? "conversation-not-ready"
-          : "model-verification-pending",
+      unavailableReason: heldSelectionReason(selected),
     },
   };
+}
+
+// Why the held selection cannot start although the source still says available. A window left open
+// outlives the 24 h of a tool-calling proof, and nothing re-reads its source (#4630): the proof is
+// then lapsed and waits for the person's explicit check, and a model the check refuted says so. Every
+// other model stays "still checking": the server renews its proof, or the catalog and the source
+// disagree about it until the next read.
+function heldSelectionReason(selected: ModelCapability | undefined): string {
+  if (selected === undefined) return "model-verification-pending";
+  if (selected.conversationReady !== true) return "conversation-not-ready";
+  const status = selected.toolCallingVerification?.status;
+  if (status === "unsupported") return "no-tool-calling";
+  return status === "verified" && isCodingWorkbenchToolCheckCandidate(selected)
+    ? "tool-calling-unverified"
+    : "model-verification-pending";
 }
 
 // A model the Workbench would offer, or that it does not offer only while the server renews its
@@ -2619,6 +2646,22 @@ function workbenchStartBlocker(
   return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness, setup);
 }
 
+// The closed condition of `workbenchStartBlocker`, for the Activity Log (#4630).
+function workbenchStartBlockerCode({
+  state,
+  activeWorkspace,
+  locationState,
+  taskBranchMove,
+}: Pick<
+  WorkbenchContentProps,
+  "state" | "activeWorkspace" | "locationState" | "taskBranchMove"
+>): ClientCodingWorkbenchStartBlocker {
+  if (activeWorkspace.runHold !== undefined) return "workspace-held";
+  if (!locationState.ready) return "location-unavailable";
+  if (taskBranchMove !== null) return "task-branch-moved";
+  return codingWorkbenchStartBlocker(state) ?? "unclassified";
+}
+
 // The repository catalog reloads when the selected folder's workspace is found lost or back (#4491).
 function catalogRefreshKeyOf(locationState: WorkbenchExecutionLocationState): string {
   return locationState.unbound ? "unbound" : "bound";
@@ -2928,6 +2971,12 @@ function WorkbenchColumns(
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
+      onStartBlocked={(): void =>
+        reportCodingWorkbenchInteraction({
+          interaction: "start-blocked",
+          startBlocker: workbenchStartBlockerCode(props),
+        })
+      }
       connectors={connectors.menu}
       autonomyMode={confirmedMode(state)}
       autonomyLabel={confirmedModeLabel(state, t)}

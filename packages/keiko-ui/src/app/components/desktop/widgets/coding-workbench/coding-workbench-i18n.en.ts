@@ -560,6 +560,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.workspace": "Keiko is still checking the task workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko is still checking the coding runtime.",
   "codingWorkbench.composer.blocked.run": "Keiko is still checking the current run state.",
+  "codingWorkbench.composer.blocked.modelSourceUnavailable":
+    "The model source cannot be used right now. Check it under Settings > Models.",
+  "codingWorkbench.composer.blocked.modelSourceUnreachable":
+    "Keiko could not reach the model gateway at its last check. Check the connection under Settings > Models.",
+  "codingWorkbench.composer.blocked.workspaceUnhealthy":
+    "The task workspace cannot take a run right now (state: {health}). Check the folder, or choose another repository or folder.",
+  "codingWorkbench.composer.blocked.runActive":
+    "A Coding run is still active. Wait until it ends, or stop it first.",
+  "codingWorkbench.composer.blocked.runDecision":
+    "The current Coding run waits for your decision. Answer its request first.",
+  "codingWorkbench.composer.blocked.runRecovery":
+    "The last Coding run was interrupted. Choose “Acknowledge recovery” first.",
   "codingWorkbench.composer.blocked.modelSelection":
     "No coding model is selected yet. Keiko picks one as soon as a model is ready. If none appears, pick one with Choose coding model or activate a model under Settings > Models first.",
   "codingWorkbench.editorBridge.reconnecting": "Edits are paused: reconnecting the editor bridge.",

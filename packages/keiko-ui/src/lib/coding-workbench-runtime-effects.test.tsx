@@ -141,6 +141,46 @@ describe("useCodingWorkbenchPairingEffect (release-audit F-08/RG-12)", () => {
     warn.mockRestore();
   });
 
+  // #4630: after the machine slept, one failed read left "still checking whether this session is
+  // paired" on screen for good. The read is repeated, bounded, and stops at the first answer.
+  it("reads the pairing again after a failed read and stops once it is answered", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      manifestAccessMock.mockReset();
+      manifestAccessMock
+        .mockRejectedValueOnce(new Error("redacted transport failure"))
+        .mockResolvedValue({ session: "paired", manifests: [] });
+      const dispatch = vi.fn();
+      const { unmount } = renderHook(() => useCodingWorkbenchPairingEffect(dispatch));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "unknown" });
+      await act(() => vi.advanceTimersByTimeAsync(RUNTIME_READINESS_RETRY_DELAYS_MS[0]!));
+      expect(dispatch).toHaveBeenLastCalledWith({ kind: "pairing-set", pairing: "paired" });
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(manifestAccessMock).toHaveBeenCalledTimes(2);
+      unmount();
+
+      manifestAccessMock.mockReset().mockRejectedValue(new Error("redacted transport failure"));
+      const failing = renderHook(() => useCodingWorkbenchPairingEffect(dispatch));
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(manifestAccessMock).toHaveBeenCalledTimes(
+        RUNTIME_READINESS_RETRY_DELAYS_MS.length + 1,
+      );
+      failing.unmount();
+
+      manifestAccessMock.mockClear();
+      const left = renderHook(() => useCodingWorkbenchPairingEffect(dispatch));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      left.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(manifestAccessMock).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   // #2843 review: both cleanup guards. A settled read after unmount must dispatch nothing, or a
   // late answer would revive the pairing dimension of a destroyed workbench.
   it.each(["resolve", "reject"] as const)(
