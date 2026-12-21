@@ -58,11 +58,12 @@ An administrator can cap the highest mode. Keiko checks governed actions against
 
 The Coding Workbench runs [OpenCode](https://opencode.ai) with Keiko's tool policy. Process protection depends on the platform and the tools the host permits.
 
+- With a managed model, macOS offers **Build** and **Plan**. Windows and Linux use **Build** only. The switch is hidden on those platforms. Their tool set includes file edits and verification and has no general shell.
 - On macOS, the native shell runs under a Seatbelt profile. The profile limits ordinary file writes to the workspace and the run's private area. Keiko uses the system sandbox independently of its optional process supervisor.
 - Below **Full access**, the macOS profile blocks direct internet connections. Loopback services remain reachable, including local proxies. Keiko can contact the configured model and use authorized tools.
 - On Windows, Keiko normally uses an AppContainer and a Job Object. If Windows blocks the supervisor at startup, Keiko can start OpenCode under your account and show a notice. **In this fallback, your account's file permissions and the host's network policy apply.** Keiko still checks tool requests and tracks observed child processes for cleanup.
 - Repository checks require an enforcing backend. Windows can use Docker, Podman or the separate step supervisor. If none is available, Keiko leaves the checks unrun. Read each verification result to see which tests ran and passed. The task status alone cannot tell you that.
-- **Ask for approval** is the initial Workbench mode. Workspace edits, shell commands and new task worktrees require approval. The agent can maintain its private plan.
+- **Ask for approval** is the initial Workbench mode. Workspace edits, shell commands and new task worktrees require approval. On macOS, the native agent can maintain its private plan.
 - The native shell policy reserves direct `git commit`, `git push` and `gh pr create` calls for governed delivery. Scripts can still change local Git history.
 - The macOS profile restricts access to paths including `.env` files (except `.env.example`), SSH keys and AWS and Git credential files. It also restricts Keychain and clipboard services.
 
