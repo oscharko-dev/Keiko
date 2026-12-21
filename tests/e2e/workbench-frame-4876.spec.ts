@@ -73,8 +73,13 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await page.keyboard.press("Escape");
   await expect(repositories).toBeHidden();
 
-  await window.getByRole("button", { name: "Changes", exact: true }).click();
-  await expect(window.getByText("Start a run to inspect its workspace changes.")).toBeVisible();
+  const changes = window.getByRole("button", { name: "Changes", exact: true });
+  await changes.click();
+  const review = page.getByRole("dialog", { name: "Changes" });
+  await expect(review.getByText("Start a run to inspect its workspace changes.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(review).toBeHidden();
+  await expect(changes).toBeFocused();
   const [frame, transcript] = await Promise.all([
     window.boundingBox(),
     window.getByRole("log", { name: "Event stream" }).boundingBox(),

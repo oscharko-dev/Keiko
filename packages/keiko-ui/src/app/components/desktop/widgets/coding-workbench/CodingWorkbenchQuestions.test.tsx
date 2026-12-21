@@ -76,6 +76,19 @@ function renderQuestions(result = hookResult()): UseCodingWorkbenchQuestionsResu
 describe("CodingWorkbenchQuestions", () => {
   afterEach(() => vi.clearAllMocks());
 
+  it("submits a single listed choice with its button", async () => {
+    const user = userEvent.setup();
+    const request = requests[0];
+    const result = renderQuestions(
+      hookResult({ questions: [{ ...request, questions: [request.questions[0]] }] }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Proceed/u }));
+
+    expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Proceed"]]);
+    expect(screen.queryByRole("button", { name: "Send answer" })).not.toBeInTheDocument();
+  });
+
   it("renders a labelled section and submits single, multiple, and custom answers", async () => {
     const user = userEvent.setup();
     const result = renderQuestions();
@@ -198,7 +211,7 @@ describe("CodingWorkbenchQuestions", () => {
       }),
     );
 
-    const alert = screen.getByRole("alert");
+    const alert = screen.getByRole("status");
     expect(alert).toHaveTextContent(
       "Rejecting the question was not accepted (CODING_RUNTIME_QUESTION_REVISION). The question is still open — try again.",
     );
@@ -220,7 +233,7 @@ describe("CodingWorkbenchQuestions", () => {
       }),
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("status")).toHaveTextContent(
       "Choose from the listed options for every question. Enter free text only when a Custom option is available. The question is still open (CODING_RUNTIME_QUESTION_ANSWER_REJECTED).",
     );
   });

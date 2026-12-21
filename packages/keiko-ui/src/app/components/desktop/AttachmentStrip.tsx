@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icons } from "./Icons";
+import { ComposerNotice } from "./composer/ComposerShell";
 import composerParts from "./composer/composerParts.module.css";
 import { NATIVE_LIST_KEEP_PADDING_STYLE } from "./native-element-styles";
 import { formatBytes } from "@/lib/format";
@@ -43,7 +44,6 @@ import type { ModelCapability } from "@/lib/types";
 const FileIcon = Icons.file;
 const CloseIcon = Icons.close;
 const PlusIcon = Icons.plus;
-const WarningIcon = Icons.warning;
 
 // ─── Human-readable rejection messages (AC #2) ────────────────────────────────
 
@@ -352,12 +352,7 @@ export function AttachRejectionAlert({ reason, mimeType }: AttachRejectionAlertP
 }
 
 export function AttachRejectionNotice({ children }: { readonly children: ReactNode }): ReactNode {
-  return (
-    <p role="alert" className={composerParts.cmpComposerNotice} data-tone="warning">
-      <WarningIcon size={16} aria-hidden="true" />
-      {children}
-    </p>
-  );
+  return <ComposerNotice tone="warning">{children}</ComposerNotice>;
 }
 
 // ─── SentDocumentsNote (Issue #148) ───────────────────────────────────────────

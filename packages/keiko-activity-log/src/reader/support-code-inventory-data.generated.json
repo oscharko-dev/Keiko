@@ -3373,6 +3373,7 @@
     "keiko-ui/app/components/desktop/modals/PermControl",
     "keiko-ui/app/components/desktop/modals/RelationshipCreateDialog",
     "keiko-ui/app/components/desktop/modals/ViewerDialog",
+    "keiko-ui/app/components/desktop/modals/ViewerFileJump",
     "keiko-ui/app/components/desktop/modals/gatewayConfigParsing",
     "keiko-ui/app/components/desktop/modals/modalFocusRestore",
     "keiko-ui/app/components/desktop/model-speed/ModelSpeedGauge",

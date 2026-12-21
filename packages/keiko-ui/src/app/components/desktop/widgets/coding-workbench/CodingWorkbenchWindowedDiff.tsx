@@ -187,13 +187,7 @@ function useDiffTargets(surface: ClientCodingWorkbenchDiffSurface): DiffTargets 
             ...openFile,
             open: (path, line) => handoff(() => openFile.open(path, line)),
           },
-    commentLine:
-      commentLine === undefined
-        ? undefined
-        : {
-            ...commentLine,
-            comment: (path, side, line) => handoff(() => commentLine.comment(path, side, line)),
-          },
+    commentLine,
   };
 }
 

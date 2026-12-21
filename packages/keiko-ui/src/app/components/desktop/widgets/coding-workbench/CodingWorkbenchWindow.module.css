@@ -682,7 +682,7 @@ output.summary {
   border-radius: var(--radius-control);
   padding: var(--space-2) var(--space-4);
   color: var(--text-secondary);
-  background: var(--surface-inset);
+  background: transparent;
   font-size: var(--text-label);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
@@ -722,7 +722,7 @@ output.summary {
   position: relative;
   z-index: 2;
   display: flex;
-  flex-direction: column-reverse;
+  flex-direction: column;
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
   /* The stream's reading column, inside the stream's gutter (#4586). */
@@ -730,9 +730,20 @@ output.summary {
   min-width: 0;
   min-height: 0;
   max-height: 100%;
-  overflow-y: auto;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   justify-self: center;
   background: transparent;
+}
+
+.cmpDockNotices {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cmpDockNotices[data-decision="true"] {
+  min-block-size: var(--space-10);
 }
 
 .cmpDockContent {
@@ -759,6 +770,7 @@ output.summary {
 }
 
 .cmpTurnSummaryHeader h3,
+.cmpTurnFileCounts,
 .cmpTurnChecks {
   margin: 0;
   font-size: var(--text-label);
@@ -952,10 +964,6 @@ output.summary {
 .authorityControl > .cmpAuthorityTrigger {
   width: auto;
   max-width: none;
-}
-
-.authorityControl[data-full-access="true"] :global(.ksel-trigger) {
-  color: var(--text-accent);
 }
 
 .inlineActions,
@@ -2337,6 +2345,12 @@ details[open] > .cmpCmdSummary {
   align-items: start;
 }
 
+.cmpQuestionChoice {
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+}
+
 .questionOptionText {
   display: flex;
   min-width: 0;
@@ -2351,7 +2365,7 @@ details[open] > .cmpCmdSummary {
   border-inline-start: var(--focus-w) solid var(--border-subtle);
   padding: var(--space-3);
   color: var(--text-primary);
-  background: var(--surface-inset);
+  background: transparent;
   font-size: var(--text-label);
   line-height: var(--leading-normal);
 }
@@ -2402,6 +2416,31 @@ details[open] > .cmpCmdSummary {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+}
+
+.cmpReviewFileJump {
+  display: none;
+}
+
+.cmpReviewFileMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cmpViewedFile {
+  display: inline-flex;
+  flex: none;
+  color: var(--feedback-success);
+}
+
+.cmpReviewFooter {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-block-start: 1px solid var(--border-subtle);
 }
 
 .changesFiles {
@@ -2671,6 +2710,41 @@ details[open] > .cmpCmdSummary {
 
   .cmpChangesResizer {
     display: none;
+  }
+
+  .changesLayout[data-review="true"] .changesFiles {
+    display: none;
+  }
+
+  .cmpReviewFileJump {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-2);
+  }
+
+  .cmpReviewFileJump label {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    gap: var(--space-1);
+    color: var(--text-secondary);
+    font-size: var(--text-caption);
+  }
+
+  .cmpReviewFileJump select,
+  .cmpReviewFileJump button {
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--surface-primary);
+    color: var(--text-primary);
+    font: inherit;
+  }
+
+  .cmpReviewFileJump :is(select, button):focus-visible {
+    outline: var(--focus-w) solid var(--focus-ring);
   }
 
   .changesFileList,

@@ -391,7 +391,6 @@ describe("CodingWorkbenchRunStatus", () => {
     ["model", "Waiting for the model"],
     ["tool", "Running a tool"],
     ["verifier", "Running a verifier"],
-    ["decision", "Waiting for your decision"],
   ] as const)(
     "keeps the %s phase out of the live sentence and shows it beside it",
     (phase, text) => {
@@ -403,6 +402,20 @@ describe("CodingWorkbenchRunStatus", () => {
       expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent(text);
     },
   );
+
+  it("leaves pending decision wording to the decision card", () => {
+    render(
+      <CodingWorkbenchRunStatus
+        state={RUNNING}
+        researchGrant={null}
+        phase="decision"
+        questionPending
+      />,
+    );
+
+    expect(screen.getByTestId("coding-runtime-status")).toHaveAttribute("data-attention", "true");
+    expect(screen.queryByTestId("coding-runtime-phase")).not.toBeInTheDocument();
+  });
 
   it("ticks once a second while the run lives and stops at settlement", () => {
     const { rerender } = render(

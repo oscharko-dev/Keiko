@@ -72,6 +72,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.actionLabel": "Coding History",
   "codingWorkbench.turnSummary.title": "Turn summary",
   "codingWorkbench.turnSummary.review": "Review changes",
+  "codingWorkbench.turnSummary.files.one": "1 changed file · +{additions} −{deletions}",
+  "codingWorkbench.turnSummary.files": "{count} changed files · +{additions} −{deletions}",
   "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
@@ -893,6 +895,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.git_branch": "Create task branch",
   "codingWorkbench.timeline.tool.ci_status": "CI status",
   "codingWorkbench.changes.title": "Changes",
+  "codingWorkbench.changes.filePicker": "Changed files",
+  "codingWorkbench.changes.goToFile": "Go to file",
+  "codingWorkbench.changes.viewed": "Viewed",
+  "codingWorkbench.changes.addReferences": "Add to draft ({count})",
+  "codingWorkbench.changes.clearReferences": "Clear selections",
+  "codingWorkbench.changes.diff.fileRegion": "Diff for {path}",
   "codingWorkbench.changes.idle": "Start a run to inspect its workspace changes.",
   "codingWorkbench.changes.loading": "Loading the latest bounded changes…",
   "codingWorkbench.changes.bindingLost":

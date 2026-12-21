@@ -3019,12 +3019,12 @@ interface SummaryDraft {
   readonly insert: (request: string) => void;
 }
 
-function useDockScroll(decisionVisible: boolean): RefObject<HTMLDivElement | null> {
+function useDockScroll(decisionKey: string): RefObject<HTMLDivElement | null> {
   const dock = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const region = dock.current;
-    if (region !== null) region.scrollTop = decisionVisible ? -region.scrollHeight : 0;
-  }, [decisionVisible]);
+    if (region !== null) region.scrollTop = 0;
+  }, [decisionKey]);
   return dock;
 }
 
@@ -3337,7 +3337,12 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     canWaitForDecision && pendingDecision,
     t("codingWorkbench.attention"),
   );
-  const dock = useDockScroll(pendingDecision);
+  const decisionKey = JSON.stringify([
+    pendingPermissionKey(state),
+    questions.questions[0]?.id,
+    pendingReview?.actionId,
+  ]);
+  const dock = useDockScroll(decisionKey);
   const sessionStreamRef = useRef<HTMLDivElement>(null);
   const freshSessionNoticeId = useId();
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
@@ -3530,6 +3535,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           review={pendingReview !== null}
           questions={questionCount}
           starting={pendingMutation === "start"}
+          decisionKey={decisionKey}
         />
       }
       answeredWithoutTools={answeredWithoutTools(
@@ -3592,6 +3598,11 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
               pairing={state.pairing}
               onClose={props.onClosePanel}
               returnFocus={() => sessionStreamRef.current}
+              addReferences={
+                addLineReference === null
+                  ? null
+                  : (references): void => reviewHandoff(() => addLineReference(references))
+              }
             />
           </WorkbenchReviewHandoff.Provider>
         ) : null}
@@ -3720,8 +3731,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
             t={t}
           />
         </div>
-        <div ref={dock} className={styles.composerDock}>
-          <div className={styles.cmpDockContent}>
+        <div className={styles.composerDock}>
+          <div ref={dock} className={styles.cmpDockNotices} data-decision={pendingDecision}>
             {questionCount > 0 ? (
               <CodingWorkbenchQuestionsSurface
                 result={questions}
@@ -3819,6 +3830,8 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
               busy={state.mutation.status === "pending"}
               onAction={(action, itemId): void => void actions.inboxAction(action, itemId)}
             />
+          </div>
+          <div className={styles.cmpDockContent}>
             {runStatus}
             {summaryDraft.active ? (
               <output className={styles.cmpStreamNotice}>

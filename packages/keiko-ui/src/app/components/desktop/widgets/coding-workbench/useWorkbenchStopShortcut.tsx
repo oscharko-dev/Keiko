@@ -9,6 +9,15 @@ import { isFileChangeTool } from "./codingWorkbenchToolSubject";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchTranscriptFind.module.css";
 
+// The governed editor and shell commands can write. The shell's name says nothing about whether
+// a specific command writes, so a live shell call always asks before Escape stops it.
+const POTENTIALLY_WRITING_TOOLS: ReadonlySet<string> = new Set([
+  "keiko_changeset_edit",
+  "execute",
+  "shell",
+  "bash",
+]);
+
 function isStopShortcut(event: KeyboardEvent<HTMLDivElement>, composerId: string): boolean {
   const { target } = event;
   return (
@@ -48,9 +57,7 @@ export function useWorkbenchStopShortcut({
         ?.tools.some(
           (tool) =>
             tool.state === "running" &&
-            (isFileChangeTool(tool) ||
-              tool.tool === "keiko_changeset_edit" ||
-              tool.tool === "execute"),
+            (isFileChangeTool(tool) || POTENTIALLY_WRITING_TOOLS.has(tool.tool)),
         );
     if (couldBeWriting) setConfirming(runId);
     else onStop();

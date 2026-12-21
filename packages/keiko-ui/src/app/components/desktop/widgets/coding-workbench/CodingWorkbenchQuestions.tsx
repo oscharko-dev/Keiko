@@ -84,6 +84,7 @@ export function CodingWorkbenchQuestionsSurface({
   const t = useCodingWorkbenchTranslate();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const focusedRequestRef = useRef<string | undefined>(undefined);
+  const promptId = useWorkbenchDomId()("coding-workbench-question-prompt");
   const firstRequestId = result.questions[0]?.id;
   const answer = useFocusRestoringAction(result.answer, restoreFocusRef);
   const reject = useFocusRestoringAction(result.reject, restoreFocusRef);
@@ -140,6 +141,7 @@ export function CodingWorkbenchQuestionsSurface({
               request={request}
               busy={busy}
               headingRef={headingRef}
+              headingId={promptId}
               onAnswer={answer}
               onReject={reject}
               t={t}
@@ -180,7 +182,7 @@ function QuestionStatus({
 }): ReactNode {
   if (compact && status === "ready" && failure === null) return null;
   const tone = statusTone(status, count, failure);
-  const alert = failure !== null || tone === "danger";
+  const alert = tone === "danger";
   const Mark = { warning: Icons.warning, danger: Icons.error, neutral: Icons.clock }[tone];
   return (
     <p
@@ -227,6 +229,7 @@ interface QuestionRequestFormProps {
   readonly request: CodingWorkbenchRuntimeQuestionRequest;
   readonly busy: boolean;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
+  readonly headingId: string;
   readonly onAnswer: (id: string, answers: readonly (readonly string[])[]) => Promise<boolean>;
   readonly onReject: (id: string) => Promise<boolean>;
   readonly t: CodingWorkbenchTranslate;
@@ -254,6 +257,7 @@ function QuestionRequestForm({
   request,
   busy,
   headingRef,
+  headingId,
   onAnswer,
   onReject,
   t,
@@ -267,6 +271,11 @@ function QuestionRequestForm({
   );
   const valid = answers.every((answer) => answer.length > 0);
   const singleQuestion = request.questions.length === 1;
+  const firstQuestion = singleQuestion ? request.questions[0] : undefined;
+  const direct = firstQuestion !== undefined && !firstQuestion.multiple && !firstQuestion.custom;
+  const choose = (option: string): void => {
+    if (!busy) void onAnswer(request.id, [[option]]);
+  };
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
     setValidationVisible(!valid);
@@ -277,7 +286,7 @@ function QuestionRequestForm({
     const option = numberedAnswer(event, request);
     if (option === undefined) return;
     event.preventDefault();
-    void onAnswer(request.id, [[option]]);
+    choose(option);
   };
   return (
     // The form scopes shortcuts to its native fields and buttons.
@@ -289,7 +298,7 @@ function QuestionRequestForm({
       data-question-request-id={request.id}
       aria-busy={busy}
     >
-      <h3 ref={headingRef} className={styles.cardTitle} tabIndex={-1}>
+      <h3 ref={headingRef} id={headingId} className={styles.cardTitle} tabIndex={-1}>
         {singleQuestion
           ? request.questions[0]?.question
           : t("codingWorkbench.questions.requestTitle")}
@@ -306,14 +315,17 @@ function QuestionRequestForm({
           disabled={busy}
           setSelections={setSelections}
           setCustomValues={setCustomValues}
+          choose={direct ? choose : undefined}
           t={t}
         />
       ))}
       {validationVisible ? <p role="alert">{t("codingWorkbench.questions.required")}</p> : null}
       <div className={styles.controls}>
-        <button className={styles.button} type="submit" disabled={busy}>
-          {t("codingWorkbench.questions.answer")}
-        </button>
+        {direct ? null : (
+          <button className={styles.button} type="submit" disabled={busy}>
+            {t("codingWorkbench.questions.answer")}
+          </button>
+        )}
         <button
           className={styles.button}
           type="button"
@@ -337,12 +349,54 @@ interface QuestionFieldProps {
   readonly disabled: boolean;
   readonly setSelections: Dispatch<SetStateAction<string[][]>>;
   readonly setCustomValues: Dispatch<SetStateAction<string[]>>;
+  readonly choose: ((label: string) => void) | undefined;
   readonly t: CodingWorkbenchTranslate;
+}
+
+function DirectQuestionChoices({
+  question,
+  disabled,
+  choose,
+}: {
+  readonly question: CodingWorkbenchRuntimeQuestion;
+  readonly disabled: boolean;
+  readonly choose: (label: string) => void;
+}): ReactNode {
+  return (
+    <div className={styles.questionOptions} role="group" aria-label={question.header}>
+      {question.options.map(({ label, description }, index) => (
+        <button
+          key={label}
+          className={`${styles.button} ${styles.cmpQuestionChoice}`}
+          type="button"
+          disabled={disabled}
+          onClick={() => choose(label)}
+        >
+          <span className={styles.questionOptionText}>
+            <strong>
+              {index < 4 ? <kbd aria-hidden="true">{index + 1}</kbd> : null}
+              {label}
+            </strong>
+            <span>{description}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function QuestionField(props: QuestionFieldProps): ReactNode {
   const inputType = props.question.multiple === true ? "checkbox" : "radio";
   const name = useWorkbenchDomId()(`coding-question-${props.requestId}-${String(props.index)}`);
+  if (props.choose !== undefined) {
+    return (
+      <DirectQuestionChoices
+        question={props.question}
+        disabled={props.disabled}
+        choose={props.choose}
+      />
+    );
+  }
   const customId = `${name}-custom`;
   const select = (label: string, checked: boolean): void => {
     props.setSelections((current) =>

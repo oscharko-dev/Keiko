@@ -148,6 +148,22 @@ interface TurnSummaryProps {
   readonly actions: ReactNode;
 }
 
+function TurnFileCounts({
+  revert,
+}: {
+  readonly revert: CodingWorkbenchRuntimeRevertState;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const { fileCount, additions, deletions } = revert;
+  const label =
+    fileCount === 1 ? "codingWorkbench.turnSummary.files.one" : "codingWorkbench.turnSummary.files";
+  return (
+    <p className={styles.cmpTurnFileCounts}>
+      {t(label, { count: fileCount, additions, deletions })}
+    </p>
+  );
+}
+
 export function CodingWorkbenchTurnSummary({
   facts,
   revert,
@@ -165,6 +181,7 @@ export function CodingWorkbenchTurnSummary({
         <h3>{t("codingWorkbench.turnSummary.title")}</h3>
         {durationMs === null ? null : <span>{formatRunDuration(durationMs, t)}</span>}
       </header>
+      {revert !== null && fileChanged ? <TurnFileCounts revert={revert} /> : null}
       {checks.length === 0 ? null : (
         <ul className={styles.cmpTurnChecks}>
           {checks.map((check) => (

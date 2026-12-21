@@ -94,7 +94,11 @@ import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
-const CodingWorkbenchIcon = Icons.codingWorkbench;
+const AUTHORITY_MARKS = {
+  "governed-assist": Icons.codingWorkbench,
+  "supervised-coding": Icons.eye,
+  "autonomous-delivery": Icons.unlock,
+} satisfies Readonly<Record<CodingWorkbenchMode, typeof Icons.codingWorkbench>>;
 const PauseIcon = Icons.pause;
 const FwdIcon = Icons.fwd;
 const ArrowUpIcon = Icons.arrowUp;
@@ -1197,13 +1201,9 @@ function AuthorityControl({ input, t }: ControlProps): ReactNode {
   const confirmed = input.autonomyMode !== null;
   const confirmedModeId = useId();
   const shownMode = input.activeRunMode ?? input.requestedMode;
+  const Mark = AUTHORITY_MARKS[shownMode];
   return (
-    <div
-      className={`cmp-model ${styles.authorityControl}`}
-      {...(confirmed && input.autonomyMode === "autonomous-delivery"
-        ? { "data-full-access": "true" }
-        : {})}
-    >
+    <div className={`cmp-model ${styles.authorityControl}`}>
       <KeikoSelect
         triggerClassName={`cmp-model-select ${styles.cmpAuthorityTrigger}`}
         value={shownMode}
@@ -1218,7 +1218,7 @@ function AuthorityControl({ input, t }: ControlProps): ReactNode {
         showMenuHeader={false}
         showTriggerDescription={false}
         disabled={input.configurationLocked}
-        leadingVisual={<CodingWorkbenchIcon size={14} />}
+        leadingVisual={<Mark size={14} aria-hidden="true" />}
         sections={[
           { options: autonomyOptions(t, (mode) => t(`codingWorkbench.mode.${mode}.short`)) },
         ]}

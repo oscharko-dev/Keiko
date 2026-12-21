@@ -6459,11 +6459,12 @@ describe("CodingWorkbenchWindow", () => {
     expect(timeline).not.toContainElement(questions);
     const composer = screen.getByRole("textbox", { name: "Task instructions" }).closest("form");
     if (composer === null) throw new Error("Missing composer form");
-    expect(questions.parentElement).toContainElement(composer);
+    expect(questions.closest('[data-state="running"]')).toContainElement(composer);
     expect(
       questions.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Proceed/u })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /Proceed/u })).toBeEnabled();
+    expect(answer).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: /Use <img/u })).toHaveFocus();
 
     await user.keyboard("1");
@@ -6527,48 +6528,51 @@ describe("CodingWorkbenchWindow", () => {
     expect(liveActions.stop).not.toHaveBeenCalled();
   });
 
-  it("asks before the Escape shortcut stops an active governed file change", async () => {
-    const user = userEvent.setup();
-    const feed = activityFeed();
-    const turn = feed.turns[0];
-    if (turn === undefined) throw new Error("Missing turn");
-    activityHookMock.mockReturnValue({
-      ...IDLE_ACTIVITY,
-      status: "live",
-      feed: {
-        ...feed,
-        runId: "run-1",
-        turns: [
-          {
-            ...turn,
-            tools: [
-              {
-                callId: "write-1",
-                tool: "keiko_changeset_edit",
-                state: "running",
-                occurredAt: feed.updatedAt,
-              },
-            ],
-          },
-        ],
-      },
-    });
-    const liveActions = renderWorkbench(
-      liveState({
-        run: {
-          status: "ready",
-          value: snapshot({ state: "running", runId: "run-1" }),
-          error: null,
+  it.each(["keiko_changeset_edit", "execute", "shell", "bash"])(
+    "asks before the Escape shortcut stops an active %s call",
+    async (tool) => {
+      const user = userEvent.setup();
+      const feed = activityFeed();
+      const turn = feed.turns[0];
+      if (turn === undefined) throw new Error("Missing turn");
+      activityHookMock.mockReturnValue({
+        ...IDLE_ACTIVITY,
+        status: "live",
+        feed: {
+          ...feed,
+          runId: "run-1",
+          turns: [
+            {
+              ...turn,
+              tools: [
+                {
+                  callId: "write-1",
+                  tool,
+                  state: "running",
+                  occurredAt: feed.updatedAt,
+                },
+              ],
+            },
+          ],
         },
-      }),
-    );
-    screen.getByRole("log").focus();
-    await user.keyboard("{Escape}");
-    expect(liveActions.stop).not.toHaveBeenCalled();
-    const stop = screen.getByRole("dialog", { name: "Stop run" });
-    await user.click(within(stop).getByRole("button", { name: "Stop run" }));
-    expect(liveActions.stop).toHaveBeenCalledOnce();
-  });
+      });
+      const liveActions = renderWorkbench(
+        liveState({
+          run: {
+            status: "ready",
+            value: snapshot({ state: "running", runId: "run-1" }),
+            error: null,
+          },
+        }),
+      );
+      screen.getByRole("log").focus();
+      await user.keyboard("{Escape}");
+      expect(liveActions.stop).not.toHaveBeenCalled();
+      const stop = screen.getByRole("dialog", { name: "Stop run" });
+      await user.click(within(stop).getByRole("button", { name: "Stop run" }));
+      expect(liveActions.stop).toHaveBeenCalledOnce();
+    },
+  );
 
   it("has no serious or critical axe violations in the live ready state", async () => {
     runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });

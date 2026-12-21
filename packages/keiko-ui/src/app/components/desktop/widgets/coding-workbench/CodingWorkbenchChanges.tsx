@@ -2,7 +2,17 @@
 "use client";
 
 import { useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type UIEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  type UIEvent,
+} from "react";
 import type { GitChangedFile } from "@oscharko-dev/keiko-contracts";
 
 import type { UseCodingWorkbenchChangesResult } from "@/lib/useCodingWorkbenchChanges";
@@ -17,6 +27,12 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
+import { ViewerFileJump } from "../../modals/ViewerFileJump";
+import { Button } from "../shared/Button";
+import {
+  CodingWorkbenchLineCommentProvider,
+  type AddLineReference,
+} from "./codingWorkbenchLineComment";
 import { PaneResizer } from "../shared/PaneResizer";
 import {
   CHANGES_SPLIT_LARGE_STEP,
@@ -36,6 +52,28 @@ const DiffIcon = Icons.diff;
 const InfoIcon = Icons.info;
 const ErrorIcon = Icons.error;
 type DiffViewerReturnFocus = () => HTMLElement | null;
+
+function ReviewDraftActions({
+  references,
+  addReferences,
+  clear,
+}: {
+  readonly references: readonly string[];
+  readonly addReferences: AddLineReference;
+  readonly clear: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={styles.cmpReviewFooter}>
+      <Button variant="ghost" onClick={clear}>
+        {t("codingWorkbench.changes.clearReferences")}
+      </Button>
+      <Button onClick={() => addReferences(references.join("\n"))}>
+        {t("codingWorkbench.changes.addReferences", { count: references.length })}
+      </Button>
+    </div>
+  );
+}
 
 // #3610 (W11): "1 changed file", never "1 changed files".
 function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = count): string {
@@ -90,19 +128,34 @@ export function CodingWorkbenchChangesView({
   );
 }
 
+interface CodingWorkbenchReviewProps {
+  readonly onClose: () => void;
+  readonly changes: UseCodingWorkbenchChangesResult;
+  readonly pairing: CodingWorkbenchPairingState;
+  readonly returnFocus: DiffViewerReturnFocus;
+  readonly addReferences?: AddLineReference | null;
+}
+
 export function CodingWorkbenchReview({
   onClose,
   changes,
   pairing,
   returnFocus,
-}: {
-  readonly onClose: () => void;
-  readonly changes: UseCodingWorkbenchChangesResult;
-  readonly pairing: CodingWorkbenchPairingState;
-  readonly returnFocus: DiffViewerReturnFocus;
-}): ReactNode {
+  addReferences,
+}: CodingWorkbenchReviewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const title = t("codingWorkbench.changes.title");
+  const [references, setReferences] = useState<readonly string[]>([]);
+  const collect = (reference: string): void =>
+    setReferences((current) => (current.includes(reference) ? current : [...current, reference]));
+  const footer =
+    references.length > 0 && addReferences ? (
+      <ReviewDraftActions
+        references={references}
+        addReferences={addReferences}
+        clear={() => setReferences([])}
+      />
+    ) : null;
   return (
     <ViewerDialog
       title={title}
@@ -111,6 +164,7 @@ export function CodingWorkbenchReview({
       onClose={onClose}
       returnFocusFallback={returnFocus}
       testId="coding-workbench-review"
+      footer={footer}
     >
       <section
         {...VIEWER_SCROLL_REGION}
@@ -118,13 +172,15 @@ export function CodingWorkbenchReview({
         aria-label={title}
         tabIndex={0}
       >
-        <ChangesContent
-          changes={changes}
-          pairing={pairing}
-          t={t}
-          returnFocus={returnFocus}
-          inReview
-        />
+        <CodingWorkbenchLineCommentProvider value={addReferences ? collect : null}>
+          <ChangesContent
+            changes={changes}
+            pairing={pairing}
+            t={t}
+            returnFocus={returnFocus}
+            inReview
+          />
+        </CodingWorkbenchLineCommentProvider>
       </section>
     </ViewerDialog>
   );
@@ -276,44 +332,54 @@ function ReadyChanges({
   );
 }
 
-/**
- * The changed files list and the selected diff side by side, split by a divider the person drags or
- * moves with the arrow keys (#4869). Both panes stretch to one row, so the section has one bottom
- * edge; a narrow Workbench stacks them and hides the divider.
- */
-function ChangesLayout({
-  changes,
-  t,
-  returnFocus,
-  inReview,
-}: {
+interface ChangesLayoutProps {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
   readonly returnFocus: DiffViewerReturnFocus;
   readonly inReview: boolean | undefined;
-}): ReactNode {
+}
+
+/**
+ * The changed files list and the selected diff share a resizable row. At narrow widths the
+ * panes stack and the divider is hidden.
+ */
+function ChangesLayout(props: ChangesLayoutProps): ReactNode {
+  const { changes, t, returnFocus, inReview } = props;
   const wid = useWorkbenchDomId();
   const split = useChangesSplit(useWorkbenchSlot());
   const filesId = wid("coding-workbench-changed-files-pane");
+  const { diff, viewed, selectPath } = useReviewFileNavigation(changes, inReview === true);
   return (
     <div
       className={styles.changesLayout}
+      data-review={inReview}
       style={{ [CHANGES_SPLIT_PROPERTY]: `${String(split.share)}%` } as CSSProperties}
     >
-      <ChangedFileList changes={changes} t={t} id={filesId} />
-      <PaneResizer
-        orientation="vertical"
-        className={styles.cmpChangesResizer}
+      {inReview ? (
+        <ViewerFileJump
+          key={changes.selectedPath}
+          files={changes.files}
+          activeIndex={changes.files.findIndex((file) => file.path === changes.selectedPath)}
+          className={styles.cmpReviewFileJump}
+          label={t("codingWorkbench.changes.filePicker")}
+          submitLabel={t("codingWorkbench.changes.goToFile")}
+          onJump={(index): void => {
+            const file = changes.files[index];
+            if (file !== undefined) selectPath(file.path);
+          }}
+        />
+      ) : null}
+      <ChangedFileList
+        changes={changes}
+        t={t}
+        id={filesId}
+        viewed={viewed}
+        selectPath={selectPath}
+      />
+      <ChangesPaneDivider
+        split={split}
+        filesId={filesId}
         label={t("codingWorkbench.changes.resize")}
-        value={split.share}
-        min={CHANGES_SPLIT_MIN}
-        max={CHANGES_SPLIT_MAX}
-        step={CHANGES_SPLIT_STEP}
-        largeStep={CHANGES_SPLIT_LARGE_STEP}
-        controls={filesId}
-        onDragMove={split.onDragMove}
-        onDragEnd={split.onDragEnd}
-        onStep={split.onStep}
       />
       <SelectedDiff
         key={changes.selectedPath}
@@ -321,9 +387,71 @@ function ChangesLayout({
         t={t}
         returnFocus={returnFocus}
         inReview={inReview}
+        regionRef={diff}
       />
     </div>
   );
+}
+
+function ChangesPaneDivider({
+  split,
+  filesId,
+  label,
+}: {
+  readonly split: ReturnType<typeof useChangesSplit>;
+  readonly filesId: string;
+  readonly label: string;
+}): ReactNode {
+  return (
+    <PaneResizer
+      orientation="vertical"
+      className={styles.cmpChangesResizer}
+      label={label}
+      value={split.share}
+      min={CHANGES_SPLIT_MIN}
+      max={CHANGES_SPLIT_MAX}
+      step={CHANGES_SPLIT_STEP}
+      largeStep={CHANGES_SPLIT_LARGE_STEP}
+      controls={filesId}
+      onDragMove={split.onDragMove}
+      onDragEnd={split.onDragEnd}
+      onStep={split.onStep}
+    />
+  );
+}
+
+function useReviewFileNavigation(
+  changes: UseCodingWorkbenchChangesResult,
+  active: boolean,
+): {
+  readonly diff: RefObject<HTMLElement | null>;
+  readonly viewed: ReadonlySet<string>;
+  readonly selectPath: (path: string) => void;
+} {
+  const diff = useRef<HTMLElement>(null);
+  const [viewed, setViewed] = useState<ReadonlySet<string>>(() => new Set());
+  const [request, setRequest] = useState<string | null>(null);
+  const { selectedPath, diffStatus } = changes;
+  useEffect(() => {
+    if (!active || selectedPath === null || diffStatus !== "ready") return;
+    setViewed((previous) =>
+      previous.has(selectedPath) ? previous : new Set([...previous, selectedPath]),
+    );
+  }, [active, selectedPath, diffStatus]);
+  useLayoutEffect(() => {
+    if (request === null || request !== selectedPath) return;
+    diff.current?.focus({ preventScroll: true });
+    diff.current?.scrollIntoView?.({ block: "nearest" });
+    setRequest(null);
+  }, [request, selectedPath]);
+  return {
+    diff,
+    viewed,
+    selectPath: (path): void => {
+      if (active) setRequest(path);
+      changes.selectPath(path);
+    },
+  };
 }
 
 interface FileWindow {
@@ -347,15 +475,16 @@ function useFileWindow(files: readonly GitChangedFile[]): FileWindow {
   return { virtual, start, visible, end: start + visible.length, onScroll };
 }
 
-function ChangedFileList({
-  changes,
-  t,
-  id,
-}: {
+interface ChangedFileListProps {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
   readonly id: string;
-}): ReactNode {
+  readonly viewed: ReadonlySet<string>;
+  readonly selectPath: (path: string) => void;
+}
+
+function ChangedFileList(props: ChangedFileListProps): ReactNode {
+  const { changes, t, id, viewed, selectPath } = props;
   const wid = useWorkbenchDomId();
   const window = useFileWindow(changes.files);
   return (
@@ -379,7 +508,14 @@ function ChangedFileList({
           <FileSpacer size={window.start * ROW_HEIGHT} />
         ) : null}
         {window.visible.map((file) => (
-          <ChangedFileButton key={file.path} file={file} changes={changes} t={t} />
+          <ChangedFileButton
+            key={file.path}
+            file={file}
+            changes={changes}
+            t={t}
+            viewed={viewed.has(file.path)}
+            selectPath={selectPath}
+          />
         ))}
         {window.virtual && window.end < changes.files.length ? (
           <FileSpacer size={(changes.files.length - window.end) * ROW_HEIGHT} />
@@ -397,10 +533,14 @@ function ChangedFileButton({
   file,
   changes,
   t,
+  viewed,
+  selectPath,
 }: {
   readonly file: GitChangedFile;
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
+  readonly viewed: boolean;
+  readonly selectPath: (path: string) => void;
 }): ReactNode {
   const selected = changes.selectedPath === file.path;
   return (
@@ -409,12 +549,20 @@ function ChangedFileButton({
         className={styles.changesFileButton}
         type="button"
         aria-pressed={selected}
-        onClick={() => changes.selectPath(file.path)}
+        onClick={() => selectPath(file.path)}
       >
         <span className={styles.changesPath} title={file.path}>
           {file.path}
         </span>
-        <span className={styles.changesFileState}>{changedFileState(file, t)}</span>
+        <span className={styles.cmpReviewFileMeta}>
+          <span className={styles.changesFileState}>{changedFileState(file, t)}</span>
+          {viewed ? (
+            <span className={styles.cmpViewedFile} title={t("codingWorkbench.changes.viewed")}>
+              <Icons.check size={14} aria-hidden="true" />
+              <span className="sr-only">{t("codingWorkbench.changes.viewed")}</span>
+            </span>
+          ) : null}
+        </span>
       </button>
     </li>
   );
@@ -443,17 +591,16 @@ export function diffLabels(t: CodingWorkbenchTranslate): DiffViewLabels {
   };
 }
 
-function SelectedDiff({
-  changes,
-  t,
-  returnFocus,
-  inReview,
-}: {
+interface SelectedDiffProps {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
   readonly returnFocus: DiffViewerReturnFocus;
   readonly inReview: boolean | undefined;
-}): ReactNode {
+  readonly regionRef: RefObject<HTMLElement | null>;
+}
+
+function SelectedDiff(props: SelectedDiffProps): ReactNode {
+  const { changes, t, returnFocus, inReview, regionRef } = props;
   const labels = useMemo(() => diffLabels(t), [t]);
   const [viewerOpen, setViewerOpen] = useState(false);
   const path = changes.selectedPath;
@@ -462,6 +609,10 @@ function SelectedDiff({
     path !== null &&
     changes.diffStatus === "ready" &&
     changes.diff?.files.length === 1;
+  const regionLabel =
+    inReview && path !== null
+      ? t("codingWorkbench.changes.diff.fileRegion", { path })
+      : t("codingWorkbench.changes.diff.region");
   return (
     <div className={styles.changesDiffPane}>
       <div className={styles.cmpDiffHeader}>
@@ -474,8 +625,9 @@ function SelectedDiff({
         ) : null}
       </div>
       <section
+        ref={regionRef}
         className={`${styles.changesDiff} review`}
-        aria-label={t("codingWorkbench.changes.diff.region")}
+        aria-label={regionLabel}
         tabIndex={0}
       >
         <DiffContent changes={changes} labels={labels} t={t} />

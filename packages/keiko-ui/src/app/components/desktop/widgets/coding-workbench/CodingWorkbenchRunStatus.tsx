@@ -385,7 +385,7 @@ export function CodingWorkbenchRunStatus({
   const t = useCodingWorkbenchTranslate();
   const awaits = { review: awaitingApproval, answer: questionPending };
   const presentation = runStatusPresentation({ state, phase, awaits }, starting);
-  const shownPhase = phase === "decision" && !presentation["data-attention"] ? null : phase;
+  const shownPhase = phase === "decision" ? null : phase;
   const summary = { state, researchGrant, phase: shownPhase, awaits };
   const duration = { state, starting, showSettledDuration, t };
   // A new turn's start never shows the previous run's duration beside "Starting".

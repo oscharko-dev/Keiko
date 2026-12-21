@@ -160,7 +160,7 @@ function ReviewPanelWithComposer({
   addReference,
 }: {
   readonly changesClient: CodingWorkbenchChangesClient;
-  readonly addReference: () => void;
+  readonly addReference: (references: string) => void;
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const locked = useModalInteractionLockState();
@@ -181,23 +181,22 @@ function ReviewPanelWithComposer({
       </button>
       <textarea aria-label="Task instructions" />
       {open ? (
-        <CodingWorkbenchLineCommentProvider value={addReference}>
-          <WorkbenchReviewHandoff.Provider value={handoff}>
-            <CodingWorkbenchReview
-              changes={changes}
-              pairing="paired"
-              onClose={close}
-              returnFocus={() => null}
-            />
-          </WorkbenchReviewHandoff.Provider>
-        </CodingWorkbenchLineCommentProvider>
+        <WorkbenchReviewHandoff.Provider value={handoff}>
+          <CodingWorkbenchReview
+            changes={changes}
+            pairing="paired"
+            onClose={close}
+            returnFocus={() => null}
+            addReferences={(references) => handoff(() => addReference(references))}
+          />
+        </WorkbenchReviewHandoff.Provider>
       ) : null}
     </div>
   );
 }
 
 it("releases the workspace before handing a reviewed line to the composer", async () => {
-  const addReference = vi.fn(() => {
+  const addReference = vi.fn((_references: string) => {
     expect(screen.getByTestId("workspace")).not.toHaveAttribute("inert");
     screen.getByRole("textbox", { name: "Task instructions" }).focus();
   });
@@ -208,9 +207,33 @@ it("releases the workspace before handing a reviewed line to the composer", asyn
   const review = screen.getByRole("dialog", { name: "Changes" });
   expect(screen.getByTestId("workspace")).toHaveAttribute("inert");
   fireEvent.click(await within(review).findByRole("button", { name: /Comment on line 1 of/u }));
+  expect(addReference).not.toHaveBeenCalled();
+  fireEvent.click(within(review).getByRole("button", { name: "Add to draft (1)" }));
   await waitFor(() => expect(addReference).toHaveBeenCalledOnce());
   expect(review).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Task instructions" })).toHaveFocus();
+});
+
+it("jumps from the compact file selector to a named diff, keeping viewed markers", async () => {
+  const changesClient = client({
+    getStatus: vi.fn(async () => status([changedFile(0), changedFile(1)])),
+  });
+  render(<ReviewPanelWithComposer changesClient={changesClient} addReference={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const review = within(screen.getByRole("dialog", { name: "Changes" }));
+  const picker = await review.findByRole("combobox", { name: "Changed files" });
+  await review.findByText("Viewed");
+  fireEvent.change(picker, { target: { value: "1" } });
+  expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toBeVisible();
+  fireEvent.click(review.getByRole("button", { name: "Go to file" }));
+  await waitFor(() =>
+    expect(review.getByRole("region", { name: "Diff for src/file-001.ts" })).toHaveFocus(),
+  );
+  await waitFor(() => expect(review.getAllByText("Viewed")).toHaveLength(2));
+  fireEvent.click(review.getByRole("button", { name: /src\/file-000\.ts/u }));
+  await waitFor(() =>
+    expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toHaveFocus(),
+  );
 });
 
 async function expandChanges(): Promise<void> {

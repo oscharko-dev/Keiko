@@ -77,6 +77,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.actionLabel": "Verlauf (Coding History)",
   "codingWorkbench.turnSummary.title": "Zusammenfassung",
   "codingWorkbench.turnSummary.review": "Änderungen prüfen",
+  "codingWorkbench.turnSummary.files.one": "1 geänderte Datei · +{additions} −{deletions}",
+  "codingWorkbench.turnSummary.files": "{count} geänderte Dateien · +{additions} −{deletions}",
   "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
@@ -931,6 +933,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.git_branch": "Aufgaben-Branch anlegen",
   "codingWorkbench.timeline.tool.ci_status": "CI-Status",
   "codingWorkbench.changes.title": "Änderungen",
+  "codingWorkbench.changes.filePicker": "Geänderte Dateien",
+  "codingWorkbench.changes.goToFile": "Zur Datei",
+  "codingWorkbench.changes.viewed": "Angesehen",
+  "codingWorkbench.changes.addReferences": "Zum Entwurf hinzufügen ({count})",
+  "codingWorkbench.changes.clearReferences": "Auswahl leeren",
+  "codingWorkbench.changes.diff.fileRegion": "Diff für {path}",
   "codingWorkbench.changes.idle": "Starte einen Lauf, um seine Workspace-Änderungen zu prüfen.",
   "codingWorkbench.changes.loading": "Neueste begrenzte Änderungen werden geladen…",
   "codingWorkbench.changes.bindingLost":

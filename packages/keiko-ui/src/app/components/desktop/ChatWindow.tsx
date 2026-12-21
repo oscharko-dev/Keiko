@@ -226,7 +226,12 @@ import { ConnectedScopePill } from "./ConnectedScopePill";
 import { ConnectorScopePill } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
-import { COMPOSER_WRAP_CLASS, ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
+import {
+  COMPOSER_WRAP_CLASS,
+  ComposerNotice,
+  ComposerShell,
+  composerEnterSubmits,
+} from "./composer/ComposerShell";
 import { MarkdownComposer } from "./composer/MarkdownComposer";
 import type { ComposerInputHandle, ComposerKeyEvent } from "./composer/composer-editor-types";
 import {
@@ -2555,15 +2560,11 @@ function ModelCheckNotice({ model }: { readonly model: ModelCapability | undefin
   if (model === undefined) return null;
   if (model.conversationCheckPending === true)
     return (
-      <output className={composerParts.cmpComposerNotice}>
-        {t("chat.model.checking", { model: model.id })}
-      </output>
+      <ComposerNotice tone="hint">{t("chat.model.checking", { model: model.id })}</ComposerNotice>
     );
   if (model.conversationReady !== false) return null;
   return (
-    <output className={composerParts.cmpComposerNotice} data-state="danger">
-      {t("chat.model.notReady", { model: model.id })}
-    </output>
+    <ComposerNotice tone="error">{t("chat.model.notReady", { model: model.id })}</ComposerNotice>
   );
 }
 
@@ -2576,11 +2577,7 @@ function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): R
   if (model === undefined) return null;
   if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
     return null;
-  return (
-    <output className={composerParts.cmpComposerNotice} data-state="failed">
-      {t("chat.connectors.githubModelUnavailable")}
-    </output>
-  );
+  return <ComposerNotice tone="hint">{t("chat.connectors.githubModelUnavailable")}</ComposerNotice>;
 }
 
 // What the composer's controls have to say stands in one line each under the input, never in the
