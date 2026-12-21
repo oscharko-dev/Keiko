@@ -32,11 +32,8 @@ import type {
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { CODING_WORKBENCH_PROMPT_REFERENCES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { reportTaskSubmission } from "./codingWorkbenchTaskSubmission";
-import {
-  WorkbenchAttachButton,
-  WorkbenchAttachmentIntake,
-  WorkbenchAttachmentNotice,
-} from "./CodingWorkbenchAttachments";
+import { WorkbenchAttachButton, WorkbenchAttachmentNotice } from "./CodingWorkbenchAttachments";
+import { AttachDropZone, AttachmentStrip } from "../../AttachmentStrip";
 import {
   useCodingWorkbenchAttachments,
   type WorkbenchAttachments,
@@ -887,9 +884,10 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         }
         onKeyDown={controller.onKeyDown}
         onPasteFiles={controller.attachments.enabled ? controller.attachments.add : undefined}
-        aboveInput={<FileReferences controller={controller} t={t} />}
+        aboveInput={<ComposerPickers controller={controller} t={t} />}
         belowInput={
           <>
+            <FileReferenceChips picker={controller.picker} t={t} />
             <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
             {showFollowUpHelp ? (
               <ComposerNotice tone="hint" id={followUpHelpId}>
@@ -914,14 +912,23 @@ interface ComposerViewProps extends ControlProps {
   readonly controller: TaskComposerController;
 }
 
-function FileReferences({ controller, t }: Pick<ComposerViewProps, "controller" | "t">): ReactNode {
+function ComposerPickers({
+  controller,
+  t,
+}: Pick<ComposerViewProps, "controller" | "t">): ReactNode {
   return (
     <>
       <SlashCommandPopover menu={controller.menu} t={t} />
       <SkillMentionPopover menu={controller.skillMenu} t={t} />
       <FileReferencePopover picker={controller.picker} t={t} />
-      <FileReferenceChips picker={controller.picker} t={t} />
-      <WorkbenchAttachmentIntake attachments={controller.attachments} />
+      <AttachDropZone
+        enabled={controller.attachments.enabled}
+        onFiles={controller.attachments.add}
+      />
+      <AttachmentStrip
+        attachments={controller.attachments.attachments}
+        onRemove={controller.attachments.remove}
+      />
     </>
   );
 }

@@ -102,6 +102,19 @@ describe("Workbench turn summary", () => {
     });
   });
 
+  it("keeps a settlement check warning alongside an earlier pass in the same turn", () => {
+    const snapshot = {
+      ...baseSnapshot,
+      failureCode: "verification-not-evidenced",
+      verificationGap: "check-not-started",
+    } as const;
+    const { checks } = turnFacts(snapshot, [verification(latestAt, 2, true)], feed);
+    expect(checks).toMatchObject([
+      { verifierId: "typecheck", passed: 1, unchecked: 0 },
+      { key: "settlement", passed: 0, unchecked: 1 },
+    ]);
+  });
+
   it("counts a measured unrun check once and keeps a separate preflight refusal", () => {
     const turn = feed.turns.at(-1);
     if (turn === undefined) throw new Error("Missing test turn.");
@@ -129,7 +142,15 @@ describe("Workbench turn summary", () => {
         },
       ],
     };
-    const { checks } = turnFacts(baseSnapshot, [verification(endedAt, 2, false)], current);
+    const { checks } = turnFacts(
+      {
+        ...baseSnapshot,
+        failureCode: "verification-not-evidenced",
+        verificationGap: "check-not-started",
+      },
+      [verification(endedAt, 2, false)],
+      current,
+    );
     expect(checks).toMatchObject([
       { verifierId: "typecheck", unchecked: 1, failed: 0 },
       { key: "tool-refused", reason: "waiting-for-trust", unchecked: 1 },

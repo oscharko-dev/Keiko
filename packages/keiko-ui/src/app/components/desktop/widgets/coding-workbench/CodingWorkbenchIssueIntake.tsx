@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useGitHubIssueReaderAuthorization } from "../../hooks/useGitHubIssueReaderAuthorization";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { issueIntakeNoticeTones, workbenchNoticeMarks } from "./codingWorkbenchNotice";
 import type { IssueIntakeState } from "./useCodingWorkbenchIssueIntake";
 import styles from "./CodingWorkbenchIssueIntake.module.css";
 import workbenchStyles from "./CodingWorkbenchWindow.module.css";
@@ -22,12 +23,6 @@ export function CodingWorkbenchIssueIntake({
   readonly repositoryPath: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  // Several Workbenches are open at once: the alert id is this Workbench's own (#4681).
-  const alertId = useWorkbenchDomId()(ALERT_ID);
-  const alert = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (state.kind === "failed") alert.current?.focus();
-  }, [state]);
   if (state.kind === "empty") return null;
   if (state.kind === "loading")
     return (
@@ -38,19 +33,42 @@ export function CodingWorkbenchIssueIntake({
         </button>
       </div>
     );
+  return <IssueIntakeFailure state={state} onRetry={onRetry} repositoryPath={repositoryPath} />;
+}
+
+function IssueIntakeFailure({
+  state,
+  onRetry,
+  repositoryPath,
+}: {
+  readonly state: Extract<IssueIntakeState, { readonly kind: "failed" }>;
+  readonly onRetry: () => void;
+  readonly repositoryPath: string;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  // Several Workbenches can be open at once, each with its own focused notice.
+  const alertId = useWorkbenchDomId()(ALERT_ID);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => alert.current?.focus(), [state]);
+  const tone = issueIntakeNoticeTones[state.failure];
+  const Mark = workbenchNoticeMarks[tone];
   return (
     <div className={styles["cmp-issue-feedback"]}>
       <p
         id={alertId}
         ref={alert}
-        role="alert"
+        role={tone === "error" ? "alert" : "status"}
         tabIndex={-1}
         className={styles["cmp-issue-alert"]}
+        data-tone={tone}
         data-failure={state.failure}
         data-testid="coding-workbench-issue-alert"
       >
-        {t(`codingWorkbench.issue.error.${state.failure}`)}
-        <IssueSupportId correlationId={state.correlationId} />
+        <Mark size={16} aria-hidden="true" />
+        <span>
+          {t(`codingWorkbench.issue.error.${state.failure}`)}
+          <IssueSupportId correlationId={state.correlationId} />
+        </span>
       </p>
       <button type="button" className={workbenchStyles.button} onClick={onRetry}>
         {t("codingWorkbench.issue.retry")}
@@ -72,6 +90,28 @@ function IssueSupportId({
     <span className={styles["cmp-issue-support"]}>
       {t("codingWorkbench.issue.supportId", { correlationId })}
     </span>
+  );
+}
+
+function IssueGrantError({
+  failure,
+}: {
+  readonly failure: "hydrate" | "persist" | "conflict" | "unknown-repository";
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const tone =
+    failure === "conflict" ? "warning" : failure === "unknown-repository" ? "hint" : "error";
+  const Mark = workbenchNoticeMarks[tone];
+  return (
+    <p
+      className={styles["cmp-issue-alert"]}
+      data-tone={tone}
+      role={tone === "error" ? "alert" : "status"}
+      data-testid="coding-workbench-issue-grant-error"
+    >
+      <Mark size={16} aria-hidden="true" />
+      {t(`codingWorkbench.githubAccess.error.${failure}`)}
+    </p>
   );
 }
 
@@ -97,15 +137,7 @@ function GitHubIssueAccessGrant({
       >
         {t("codingWorkbench.issue.enableAccess")}
       </button>
-      {grant.error === null ? null : (
-        <p
-          className={styles["cmp-issue-alert"]}
-          role="alert"
-          data-testid="coding-workbench-issue-grant-error"
-        >
-          {t(`codingWorkbench.githubAccess.error.${grant.error}`)}
-        </p>
-      )}
+      {grant.error === null ? null : <IssueGrantError failure={grant.error} />}
     </div>
   );
 }

@@ -365,6 +365,7 @@ describe("AC #2 — unsupported and oversized files rejected", () => {
     // Test the alert component directly — it is the sole source of rejection announcements.
     render(<AttachRejectionAlert reason="unsupported-type" mimeType="image/svg+xml" />);
     const alert = screen.getByRole("alert");
+    expect(alert).toHaveAttribute("data-tone", "warning");
     expect(alert.textContent).toContain("cannot be attached");
     expect(alert.textContent).toContain("image/svg+xml");
   });
@@ -382,7 +383,7 @@ describe("AC #3 — pending attachment removal", () => {
     api.resetModelRequestCache();
   });
 
-  it("renders a remove button for each pending attachment", () => {
+  it("renders removable pending attachments above the chat draft", () => {
     const attachment: PendingAttachment = {
       id: "att-1",
       kind: "document",
@@ -395,7 +396,11 @@ describe("AC #3 — pending attachment removal", () => {
 
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Remove attachment README.md" })).toBeInTheDocument();
+    const attachmentButton = screen.getByRole("button", { name: "Remove attachment README.md" });
+    const draft = screen.getByRole("textbox", { name: "Chat message" });
+    expect(
+      attachmentButton.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("calls removePendingAttachment with the attachment id when remove button clicked", async () => {

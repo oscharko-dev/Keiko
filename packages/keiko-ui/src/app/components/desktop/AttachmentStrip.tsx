@@ -6,7 +6,7 @@
 //   - AttachButton    : the add-attachment button in the composer bar
 //   - AttachDropZone  : drag-and-drop surface above the textarea
 //   - AttachmentChip  : one chip per pending attachment (thumbnail + name + remove)
-//   - AttachmentStrip : the horizontal chip row rendered below the textarea
+//   - AttachmentStrip : the accepted file chips above the draft
 //
 // Server-side enforcement is deferred to issue #149.
 // NEVER store or display File.path / webkitRelativePath (AC #4).
@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icons } from "./Icons";
+import composerParts from "./composer/composerParts.module.css";
 import { NATIVE_LIST_KEEP_PADDING_STYLE } from "./native-element-styles";
 import { formatBytes } from "@/lib/format";
 
@@ -42,6 +43,7 @@ import type { ModelCapability } from "@/lib/types";
 const FileIcon = Icons.file;
 const CloseIcon = Icons.close;
 const PlusIcon = Icons.plus;
+const WarningIcon = Icons.warning;
 
 // ─── Human-readable rejection messages (AC #2) ────────────────────────────────
 
@@ -169,7 +171,7 @@ export function AttachmentStrip({ attachments, onRemove }: AttachmentStripProps)
     // block margin but leaves the padding alone, so .attach-strip's own `padding: 4px 2px`
     // still applies.
     <ul
-      className="attach-strip"
+      className={`attach-strip ${composerParts.cmpComposerAttachments ?? ""}`}
       style={NATIVE_LIST_KEEP_PADDING_STYLE}
       aria-label={t("attachment.pending")}
     >
@@ -336,22 +338,25 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
 interface AttachRejectionAlertProps {
   readonly reason: AttachmentRejectionReason | undefined;
   readonly mimeType?: string | undefined;
-  /** A composer's shared notice class; without it the alert keeps its standalone card look. */
-  readonly className?: string | undefined;
 }
 
-export function AttachRejectionAlert({
-  reason,
-  mimeType,
-  className,
-}: AttachRejectionAlertProps): ReactNode {
+export function AttachRejectionAlert({ reason, mimeType }: AttachRejectionAlertProps): ReactNode {
   const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   if (reason === undefined) return null;
   return (
-    <div role="alert" className={className ?? "attach-rejection-alert"} data-state="danger">
+    <AttachRejectionNotice>
       {rejectionMessageFor(reason, t, optionalT, mimeType)}
-    </div>
+    </AttachRejectionNotice>
+  );
+}
+
+export function AttachRejectionNotice({ children }: { readonly children: ReactNode }): ReactNode {
+  return (
+    <p role="alert" className={composerParts.cmpComposerNotice} data-tone="warning">
+      <WarningIcon size={16} aria-hidden="true" />
+      {children}
+    </p>
   );
 }
 

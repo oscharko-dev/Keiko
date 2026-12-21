@@ -70,10 +70,12 @@ test.describe("refused Retry", () => {
       await instructions.fill("Retry safely");
       await page.getByRole("button", { name: "Retry as a fresh run" }).click();
 
-      const alert = fixture.workbench.getByRole("alert").filter({ hasText: refusal.sentence });
-      await expect(alert).toBeVisible();
-      await expect(alert).toContainText(refusal.code);
-      await expect(alert).not.toContainText("Pods menu");
+      const notice = fixture.workbench.locator('output[data-tone="warning"]').filter({
+        hasText: refusal.sentence,
+      });
+      await expect(notice).toBeVisible();
+      await expect(notice).toContainText(refusal.code);
+      await expect(notice).not.toContainText("Pods menu");
       await expect(fixture.workbench).toHaveAttribute("data-state", "recovery-required");
       await expect(instructions).toHaveValue("Retry safely");
       const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;

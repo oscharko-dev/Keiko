@@ -34,7 +34,7 @@ import {
   runStatusAnnouncement,
   startBlockedReason,
   visibleAlert,
-  visibleAlertFailure,
+  visibleWorkbenchNotice,
   runtimeUnavailableMessageKey,
 } from "./codingWorkbenchLabels";
 import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
@@ -1129,11 +1129,17 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       ...state,
       runtime: { ...state.runtime, status: "error" as const, error: resourceError },
     };
-    expect(visibleAlertFailure(concurrent)).toBe(state.mutation.error);
+    expect(visibleWorkbenchNotice(concurrent, tv, false)?.failure).toBe(state.mutation.error);
     expect(
-      visibleAlertFailure({ ...concurrent, mutation: { ...state.mutation, error: null } }),
+      visibleWorkbenchNotice(
+        { ...concurrent, mutation: { ...state.mutation, error: null } },
+        tv,
+        false,
+      )?.failure,
     ).toBe(resourceError);
-    expect(visibleAlertFailure(createInitialCodingWorkbenchRuntimeState())).toBeNull();
+    expect(
+      visibleWorkbenchNotice(createInitialCodingWorkbenchRuntimeState(), tv, false),
+    ).toBeNull();
   });
 
   it("names the machine error code for any failed mutation", () => {
@@ -1149,10 +1155,10 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   it("shows no runtime-failure alert for the authority refusal of an unpaired window", () => {
     const unpaired = { ...failedMutationState("ui-correlation-9"), pairing: "unpaired" as const };
     expect(visibleAlert(unpaired, tv, false)).toBeNull();
-    expect(visibleAlertFailure(unpaired)).toBeNull();
+    expect(visibleWorkbenchNotice(unpaired, tv, false)).toBeNull();
     const paired = { ...unpaired, pairing: "paired" as const };
     expect(visibleAlert(paired, tv, false)).toContain("CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED");
-    expect(visibleAlertFailure(paired)).not.toBeNull();
+    expect(visibleWorkbenchNotice(paired, tv, false)?.failure).toBe(paired.mutation.error);
   });
 
   it("also keeps a refused read of an unpaired window out of the alerts", () => {

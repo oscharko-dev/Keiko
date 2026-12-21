@@ -128,20 +128,25 @@ describe("coding task import action", () => {
   });
 
   it.each([
-    ["CODING_HISTORY_IMPORT_INVALID", "This file is not a coding task export"],
-    ["CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION", "newer Keiko version"],
-    ["CODING_HISTORY_IMPORT_TOO_LARGE", "too large to import"],
-    ["CODING_HISTORY_IMPORT_EMPTY", "no conversation to import"],
-    ["CODING_HISTORY_IMPORT_NO_WORKSPACE", "Open a workspace first"],
-    ["INTERNAL", "could not be imported"],
-  ])("explains the refusal %s and reports it", async (code, text) => {
+    ["CODING_HISTORY_IMPORT_INVALID", "This file is not a coding task export", "warning"],
+    ["CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION", "newer Keiko version", "warning"],
+    ["CODING_HISTORY_IMPORT_TOO_LARGE", "too large to import", "warning"],
+    ["CODING_HISTORY_IMPORT_EMPTY", "no conversation to import", "warning"],
+    ["CODING_HISTORY_IMPORT_NO_WORKSPACE", "Open a workspace first", "hint"],
+    ["INTERNAL", "could not be imported", "error"],
+  ])("explains the refusal %s and reports it", async (code, text, tone) => {
     const failure = new ApiError(code, "refused", 400);
     failure.correlationId = "import-correlation";
     vi.mocked(importCodingTask).mockRejectedValue(failure);
     const onOpen = vi.fn();
     render(<CodingHistoryPanel onOpen={onOpen} onNew={vi.fn()} />);
     pick([file]);
-    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    const notice = await screen.findByText(text, {
+      exact: false,
+      selector: `[data-tone="${tone}"]`,
+    });
+    expect(notice).toBeVisible();
+    expect(notice).toHaveAttribute("role", tone === "error" ? "alert" : "status");
     expect(onOpen).not.toHaveBeenCalled();
     expect(reportClientDiagnostic).toHaveBeenCalledWith(
       expect.stringContaining("coding task import failed"),

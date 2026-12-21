@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ClientCodingWorkbenchDiffSurface } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { GitEditorDiffFile } from "@oscharko-dev/keiko-contracts";
 
@@ -16,6 +24,7 @@ import {
 } from "../cards/shared/diffView";
 import { useCodingWorkbenchLineComment } from "./codingWorkbenchLineComment";
 import { useCodingWorkbenchOpenFile } from "./codingWorkbenchOpenFile";
+import { WorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import {
   DIFF_WINDOW_PAGE_ROWS,
   diffFileMetrics,
@@ -166,9 +175,25 @@ function useReportWindowed(
 
 /** Where a diff's file headers and changed line numbers lead on this surface. */
 function useDiffTargets(surface: ClientCodingWorkbenchDiffSurface): DiffTargets {
+  const handoff = useContext(WorkbenchReviewHandoff);
+  const openFile = useCodingWorkbenchOpenFile(surface);
+  const commentLine = useCodingWorkbenchLineComment(surface);
+  if (handoff === null) return { openFile, commentLine };
   return {
-    openFile: useCodingWorkbenchOpenFile(surface),
-    commentLine: useCodingWorkbenchLineComment(surface),
+    openFile:
+      openFile === undefined
+        ? undefined
+        : {
+            ...openFile,
+            open: (path, line) => handoff(() => openFile.open(path, line)),
+          },
+    commentLine:
+      commentLine === undefined
+        ? undefined
+        : {
+            ...commentLine,
+            comment: (path, side, line) => handoff(() => commentLine.comment(path, side, line)),
+          },
   };
 }
 

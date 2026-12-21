@@ -1,0 +1,93 @@
+.cmpFind {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.cmpFindInput {
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.cmpFindInput:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+}
+
+.cmpFind p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.cmpShortcutList {
+  margin: 0;
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cmpShortcutList > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.cmpShortcutList dd {
+  margin: 0;
+}
+
+.cmpCurrentRequest {
+  inline-size: min(100%, var(--workbench-column));
+  align-self: center;
+  max-block-size: 30%;
+  overflow: auto;
+  padding: var(--space-2) var(--space-5);
+  border-block-end: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+
+.cmpCurrentRequest summary {
+  list-style-position: inside;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cmpCurrentRequest:focus-within {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
+.cmpCurrentRequest[open] .cmpRequestPreview {
+  display: none;
+}
+
+.cmpCurrentRequest > p {
+  max-inline-size: 72ch;
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpStopConfirmation {
+  padding: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.cmpStopConfirmation p {
+  flex-basis: 100%;
+  margin: 0;
+}

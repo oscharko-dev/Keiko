@@ -97,6 +97,16 @@ div:global(.cmp-box):not([data-voice-aura="on"]):has(
   text-overflow: ellipsis;
 }
 
+/* Keep wrapped attachments from pushing the action row out of either composer. */
+.cmpComposerAttachments {
+  min-inline-size: 0;
+  max-block-size: var(
+    --composer-attachments-max,
+    calc(var(--space-10) + var(--space-10) + var(--space-8))
+  );
+  overflow-y: auto;
+}
+
 /* One quiet line under the input for anything the composer has to say: a model check, a refused
    send, a skill that needs a connection. It stays separate from the control bar. */
 .cmpComposerNotice {

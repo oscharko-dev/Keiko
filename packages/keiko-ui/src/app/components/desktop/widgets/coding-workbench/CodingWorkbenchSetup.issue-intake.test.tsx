@@ -384,14 +384,14 @@ describe("Coding Workbench prompt issue intake", () => {
   });
 
   it.each([
-    "invalid-reference",
-    "repository-mismatch",
-    "auth-required",
-    "issue-unavailable",
-    "clone-failed",
-    "authority-denied",
-    "cancelled",
-  ] as const)("surfaces %s and never starts or redirects", async (failure) => {
+    ["invalid-reference", "warning"],
+    ["repository-mismatch", "warning"],
+    ["auth-required", "warning"],
+    ["issue-unavailable", "error"],
+    ["clone-failed", "error"],
+    ["authority-denied", "info"],
+    ["cancelled", "hint"],
+  ] as const)("surfaces %s as %s and never starts or redirects", async (failure, tone) => {
     previewMock.mockRejectedValue(refusal(failure));
     const { runtimeActions, onOpenGit } = renderWorkbench(
       workspaceApi(boundWorkspace("generic-task")),
@@ -399,6 +399,8 @@ describe("Coding Workbench prompt issue intake", () => {
     await sendPrompt();
     const alert = await screen.findByTestId("coding-workbench-issue-alert");
     expect(alert).toHaveAttribute("data-failure", failure);
+    expect(alert).toHaveAttribute("data-tone", tone);
+    expect(alert).toHaveAttribute("role", tone === "error" ? "alert" : "status");
     expect(alert).toHaveFocus();
     expect(alert).not.toHaveTextContent("sensitive server detail");
     expect(runtimeActions.start).not.toHaveBeenCalled();
@@ -465,9 +467,9 @@ describe("Coding Workbench prompt issue intake", () => {
       },
     });
     expect(screen.queryByRole("dialog", { name: "Coding Workbench information" })).toBeNull();
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: "Open Coding Workbench information" }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Task actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Information" }));
     const information = screen.getByRole("dialog", { name: "Coding Workbench information" });
     expect(information).toHaveTextContent("GitHub issue");
     expect(information).toHaveTextContent("Issue #42");

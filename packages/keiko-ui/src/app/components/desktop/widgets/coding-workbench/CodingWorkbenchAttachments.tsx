@@ -2,27 +2,12 @@
 
 import type { ReactNode } from "react";
 import type { ModelCapability } from "@/lib/types";
-import { AttachButton, AttachDropZone, AttachmentStrip } from "../../AttachmentStrip";
-import { ComposerNotice } from "../../composer/ComposerShell";
+import { AttachButton, AttachRejectionNotice } from "../../AttachmentStrip";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { WorkbenchAttachments } from "./useCodingWorkbenchAttachments";
 
 // The Workbench reuses the chat's attachment parts (the button, the drop zone and the chip strip),
 // so a file is added the same way in both composers, and both take every file (2026-11-29).
-
-/** The drop target and accepted files above the draft. */
-export function WorkbenchAttachmentIntake({
-  attachments,
-}: {
-  readonly attachments: WorkbenchAttachments;
-}): ReactNode {
-  return (
-    <>
-      <AttachDropZone enabled={attachments.enabled} onFiles={attachments.add} />
-      <AttachmentStrip attachments={attachments.attachments} onRemove={attachments.remove} />
-    </>
-  );
-}
 
 export function WorkbenchAttachmentNotice({
   attachments,
@@ -33,9 +18,9 @@ export function WorkbenchAttachmentNotice({
 }): ReactNode {
   if (attachments.rejection === undefined) return null;
   return (
-    <ComposerNotice tone="warning">
+    <AttachRejectionNotice>
       {t(`codingWorkbench.attach.rejected.${attachments.rejection}`)}
-    </ComposerNotice>
+    </AttachRejectionNotice>
   );
 }
 

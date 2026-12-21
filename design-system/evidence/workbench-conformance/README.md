@@ -2,6 +2,8 @@
 
 Reference for [PR #4923](https://github.com/oscharko-dev/Keiko/pull/4923). The design source is [PR #4922 as merged into `dev` at `b26006576`](https://github.com/oscharko-dev/Keiko/tree/b260065762cbaea011c62412579183db7354aad2/design-system). This design tree is byte-identical to the original reviewed reference at `c6dc63566`. The product was built with the repository's static UI builder.
 
+These are the historical comparison sheets from before the frame completion pass. The [approved Workbench frame](../../coding-workbench-frame.html) governs the current change. The installed-package proof accompanies the coordinator handoff.
+
 Each sheet pairs the archived reference and the running product at **390 × 844** and **1440 × 900**, in light and dark, with English and German product copy. The 11 sheets contain 88 comparison pairs. Each reference keeps its original pixels and is labelled with its anchor and what the anchor actually covers. EN reference captures are reused next to DE product captures. Open a sheet at full size to read the narrow controls and transcript text.
 
 | Surface                   | Spec anchor                                                                                                                                                                                                                                                                                                                  | Status                                                                                                                                                                                                          | Fix commit                            |
@@ -43,4 +45,4 @@ Each sheet pairs the archived reference and the running product at **390 × 844*
 - `dev` brings the 1.7.1 version display and bilingual startup-memory wait copy from [#4929](https://github.com/oscharko-dev/Keiko/pull/4929). The existing polite status row presents the revised copy. The normal Workbench states retain their layout, spacing and severity semantics.
 - The post-rebase keyboard pass exposed a focus loss when the repository catalog refreshed or a new binding temporarily locked the selection controls. The repository menu keeps the add actions available during an empty catalog read. Temporary binding and branch refreshes use the shared busy state, close stale menus and preserve keyboard focus. Active-run locks still disable selection.
 - The source review carried forward all design gaps above. Chat attachment placement and caption parity remain in the Task 2 adapter and [PR #4928](https://github.com/oscharko-dev/Keiko/pull/4928).
-- GitHub CI for [PR #4923](https://github.com/oscharko-dev/Keiko/pull/4923) remains paused by the owner. The push awaits explicit approval after #4928 merges.
+- PR #4923 delivery goes through the coordinator.

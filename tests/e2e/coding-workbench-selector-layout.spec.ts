@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
@@ -121,7 +122,10 @@ for (const mode of MODES) {
       "data-activity-state",
       "unavailable",
     );
-    await expect(log.getByRole("note").filter({ hasText: mode.skillsUnavailable })).toBeVisible();
+    await selectWorkbenchAction(fixture.workbench, "information", mode.locale);
+    await expect(
+      fixture.workbench.getByRole("note").filter({ hasText: mode.skillsUnavailable }),
+    ).toBeVisible();
     await expect(log.getByRole("note").filter({ hasText: mode.mcpUnavailable })).toBeVisible();
     await expect(
       log.getByText(mode.locale === "en" ? "Changes" : "Änderungen", { exact: true }),
@@ -133,9 +137,7 @@ for (const mode of MODES) {
     await expect(details).toHaveAttribute("open", "");
     await expect(log).toBeInViewport({ ratio: 1 });
     expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(48);
-    // #4586: the readiness control sits in the run status line under the stream, so the stream is
-    // no longer the next tab stop after it. The stream stays a tab stop of its own; focus it and
-    // prove the keyboard scrolling of the bounded pane with readiness expanded.
+    await page.keyboard.press("Escape");
     await expect(log).toHaveAttribute("tabindex", "0");
     await log.focus();
     await expect(log).toBeFocused();

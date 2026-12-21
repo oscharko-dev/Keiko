@@ -124,9 +124,11 @@ describe("attaching images to a Workbench prompt", () => {
   it("shows a pasted screenshot as a chip and sends its bytes with the task", async () => {
     const { taskActions } = renderComposer();
     await paste([png()]);
-    await waitFor(() => {
-      expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("image.png");
-    });
+    const chips = await screen.findByRole("list", { name: /attach/i });
+    expect(chips).toHaveTextContent("image.png");
+    expect(
+      chips.compareDocumentPosition(textbox()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     fireEvent.submit(textbox().closest("form")!);
     expect(taskActions.onStart).toHaveBeenCalledWith("What does this screenshot show?", {
       references: [
@@ -255,9 +257,9 @@ describe("attaching images to a Workbench prompt", () => {
   it("names why a file was not added, and keeps the ones that fit", async () => {
     renderComposer();
     await paste([png("ok.png"), new File([new Uint8Array([0, 1, 2])], "blob.bin")]);
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("No text could be read from this file");
-    });
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveAttribute("data-tone", "warning");
+    expect(notice).toHaveTextContent("No text could be read from this file");
     expect(screen.getByRole("list", { name: /attach/i })).toHaveTextContent("ok.png");
     expect(readTextMock).toHaveBeenCalledTimes(1);
   });

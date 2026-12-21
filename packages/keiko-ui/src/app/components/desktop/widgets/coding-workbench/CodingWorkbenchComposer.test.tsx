@@ -730,9 +730,11 @@ describe("Coding Workbench composer", () => {
     const start = screen.getByRole("button", { name: "Start coding run" });
     await user.click(start);
 
-    const notice = screen.getByRole("alert");
-    expect(notice).toHaveTextContent("This browser session is not paired.");
-    expect(start).toHaveAttribute("aria-describedby", notice.id);
+    const notice = screen
+      .getByText("This browser session is not paired.")
+      .closest('[role="status"]');
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(start).toHaveAttribute("aria-describedby", notice?.id);
     expect(actions.onStart).not.toHaveBeenCalled();
   });
 
@@ -749,9 +751,13 @@ describe("Coding Workbench composer", () => {
       key: "Enter",
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "This paused run is waiting for a required decision.",
-    );
+    expect(
+      screen
+        .getByText(
+          "This paused run is waiting for a required decision. Use the decision action shown above.",
+        )
+        .closest('[role="status"]'),
+    ).toHaveAttribute("data-tone", "hint");
     expect(actions.onSend).not.toHaveBeenCalled();
   });
 

@@ -44,6 +44,14 @@ function project(path: string, available = true): ProjectWithAvailability {
   };
 }
 
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 function branchList(names: readonly string[], current = names[0]): unknown {
   return {
     schemaVersion: "1",
@@ -110,7 +118,7 @@ it("keeps Escape focus on the repository trigger across a short readiness lock",
 
 it("keeps the empty repository menu operable during a catalog refresh", async () => {
   const user = userEvent.setup();
-  const refresh = Promise.withResolvers<ProjectWithAvailability[]>();
+  const refresh = deferred<ProjectWithAvailability[]>();
   selectableRepositories.mockResolvedValueOnce([]).mockReturnValueOnce(refresh.promise);
   renderSelector({ root: null });
   const trigger = screen.getByRole("combobox", { name: "Choose coding repository" });
@@ -146,7 +154,7 @@ it.each(["Choose coding branch", "Work in"])(
 
 it("closes a branch menu and retains focus while reloading the same repository", async () => {
   const user = userEvent.setup();
-  const refresh = Promise.withResolvers<unknown>();
+  const refresh = deferred<unknown>();
   const root = "/repos/plain-folder";
   selectableRepositories.mockResolvedValue([project(root)]);
   listBranches

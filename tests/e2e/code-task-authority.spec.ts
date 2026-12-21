@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // Issue #2386 — Code Task real-authority journey: the browser drives the mounted question / pause /
 // resume / follow-up surfaces against the REAL coding runtime composition. The webServer entry
 // (tests/e2e/servers/coding-runtime-2386-server.mts) boots the real buildUiHandlerDeps/createUiServer
@@ -114,7 +115,7 @@ async function requestAutonomyMode(page: Page, label: RegExp): Promise<void> {
 }
 
 async function expectEffectiveMode(page: Page, mode: string): Promise<void> {
-  await workbench(page).getByRole("button", { name: "Open Coding Workbench information" }).click();
+  await selectWorkbenchAction(workbench(page), "information");
   await expect(workbench(page).locator("[data-mode]")).toHaveAttribute("data-mode", mode);
   await page.keyboard.press("Escape");
 }
@@ -522,7 +523,6 @@ async function proveLiveActivityTimeline(
   runId: string,
 ): Promise<void> {
   await awaitRequiredQuestion(page);
-  await workbench(page).getByRole("button", { name: "Run details" }).click();
   await expandCompletedActivity(timeline);
   if (realBinaryJourney) {
     await proveRepositorySearchConsumption(timeline);

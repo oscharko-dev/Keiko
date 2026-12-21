@@ -11,6 +11,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { anyToolStarted, recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
+import { useReportWorkbenchAttention } from "../../context/WsContext";
 import type {
   ClientCodingWorkbenchActivationTrigger,
   ClientModelCatalogEvidence,
@@ -32,6 +33,17 @@ import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSes
 import { usePromptDeliveryNotice } from "./usePromptDeliveryNotice";
 import { useActiveRunConflictNotice } from "./useActiveRunConflictNotice";
 import { CodingTaskSessionBar, CodingTaskTranscript } from "./CodingTaskSessionBar";
+import {
+  useWorkbenchFrameActions,
+  useWorkbenchMenuActions,
+  activateDecisionKey,
+  WorkbenchCurrentRequest,
+  WorkbenchShortcuts,
+  type FramePanel,
+} from "./CodingWorkbenchFrameActions";
+import { TranscriptFind, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
+import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
+import { WorkbenchReviewHandoff, useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
@@ -212,6 +224,7 @@ import {
 } from "./CodingWorkbenchSetup";
 import {
   CodingWorkbenchChangesView,
+  CodingWorkbenchReview,
   diffLabels,
   RetryMessage,
   type RetryMessageProps,
@@ -264,7 +277,7 @@ import {
   runStateFact,
   startBlockedReason,
   startupMemoryWaitLabel,
-  visibleAlertFailure,
+  type WorkbenchAlertNotice,
   workbenchRuntimeDisabled,
   visibleStatusNotice,
 } from "./codingWorkbenchLabels";
@@ -275,6 +288,7 @@ import { Icons } from "../../Icons";
 import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
+  ReadinessDetails,
 } from "./CodingWorkbenchRunStatus";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
 import { feedRowKeys, JumpToLatest } from "./CodingWorkbenchJumpToLatest";
@@ -2167,7 +2181,7 @@ interface WorkbenchContentProps {
   readonly taskSeedWaiting: CodingWorkbenchTaskSeedNotice;
   readonly retryHandoffRunStatus: (() => Promise<boolean>) | undefined;
   readonly focusRef: RefObject<HTMLHeadingElement | null>;
-  readonly alert: string | null;
+  readonly alert: WorkbenchAlertNotice | null;
   /** The not-activated / failed-check fact about the Workbench's model, and the in-place action. */
   readonly modelReadiness: WorkbenchModelReadiness | null;
   /** Whether a missing model or repository is a setup step or a failure (#4848). */
@@ -2194,26 +2208,13 @@ interface WorkbenchContentProps {
   readonly taskBranchMove: TaskBranchMove | null;
 }
 
-function WorkbenchAlert({
-  message,
-  failure,
-}: {
-  readonly message: string | null;
-  readonly failure: CodingWorkbenchClientError | null;
-}): ReactNode {
-  if (message === null) return null;
-  const report = workbenchFailureReport(failure);
-  if (failure?.code === "CODING_RUNTIME_INVALID_INTENT") {
+function WorkbenchAlert({ notice }: { readonly notice: WorkbenchAlertNotice | null }): ReactNode {
+  if (notice === null) return null;
+  const { message, tone, failure } = notice;
+  const report = workbenchFailureReport(failure ?? null);
+  if (tone !== "error") {
     return (
-      <WorkbenchNotice tone="warning">
-        {message}
-        {report}
-      </WorkbenchNotice>
-    );
-  }
-  if (failure?.code === "CODING_RUNTIME_EDITS_BLOCKED") {
-    return (
-      <WorkbenchNotice tone="info">
+      <WorkbenchNotice tone={tone}>
         {message}
         {report}
       </WorkbenchNotice>
@@ -2221,7 +2222,7 @@ function WorkbenchAlert({
   }
   const Mark = Icons.error;
   return (
-    <p className={styles.alert} role="alert">
+    <p className={styles.alert} data-tone="error" role="alert">
       <Mark size={16} aria-hidden="true" />
       {message}
       {report}
@@ -2230,6 +2231,7 @@ function WorkbenchAlert({
 }
 
 const NOTICE_MARKS = {
+  hint: Icons.info,
   info: Icons.info,
   waiting: Icons.clock,
   warning: Icons.warning,
@@ -2431,7 +2433,9 @@ function TaskSeedWaitingNotice({
       {t("codingWorkbench.composer.taskSeedWaiting")}
     </WorkbenchNotice>
   ) : (
-    <WorkbenchAlert message={t("codingWorkbench.composer.taskSeedUnread")} failure={null} />
+    <WorkbenchAlert
+      notice={{ message: t("codingWorkbench.composer.taskSeedUnread"), tone: "error" }}
+    />
   );
 }
 
@@ -2606,45 +2610,96 @@ function EditorBridgeUnavailableNotice({ visible }: { readonly visible: boolean 
 
 // The two props this level owns are named; the rest belong to `WorkbenchColumns` and pass
 // through as one rest object, so a new column prop is not restated on this hop at all.
+type WorkbenchColumnsInput = Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
+
 function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchContentProps): ReactNode {
-  const { state } = columns;
+  const { state, repositoryRoot, selectedBranch, history } = columns;
   const t = useCodingWorkbenchTranslate();
   const shell = useRef<HTMLElement>(null);
-  const [changesRequest, setChangesRequest] = useState(0);
-  const reviewChanges = (): void => setChangesRequest((request) => request + 1);
+  const bound = repositoryRoot !== null;
+  const scope = JSON.stringify([repositoryRoot, selectedBranch, history.detail?.task.id]);
+  const frame = useWorkbenchFrameActions(scope, bound);
+  const reviewChanges = (): void => frame.open("review");
   const setupStep = modelSetupStep(columns.setup);
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
+      {/* Shortcuts bubble from controls inside this named Workbench region. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <section
         ref={shell}
         className={styles.shell}
         aria-label={workbenchLabel}
         data-state={state.run.value?.state ?? "idle"}
+        onKeyDown={frame.onKeyDown}
       >
         <h2 className="sr-only">{workbenchLabel}</h2>
         <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
           <WorkbenchHeader
             columns={columns}
-            onChanges={columns.repositoryRoot === null ? undefined : reviewChanges}
+            onChanges={bound ? reviewChanges : undefined}
+            openPanel={frame.open}
+            schedules={{ open: frame.panel === "schedules", onClose: frame.close }}
           />
-          <div className={styles.body}>
-            <WorkbenchAlert message={alert} failure={visibleAlertFailure(state)} />
-            <WorkbenchColumns
-              {...columns}
-              notices={
-                <WorkbenchNotices
-                  columns={columns}
-                  setupStep={setupStep}
-                  onChooseRepository={(): void => openRepositoryPicker(shell, t)}
-                />
-              }
-              changesRequest={changesRequest}
-              onReviewChanges={reviewChanges}
-            />
-          </div>
+          {frame.panel === "shortcuts" ? <WorkbenchShortcuts onClose={frame.close} /> : null}
+          <WorkbenchFrameBody
+            frame={frame}
+            columns={columns}
+            alert={alert}
+            notices={
+              <WorkbenchNotices
+                columns={columns}
+                setupStep={setupStep}
+                onChooseRepository={() => openRepositoryPicker(shell, t)}
+              />
+            }
+            onReviewChanges={reviewChanges}
+          />
         </CodingWorkbenchPairingHold>
       </section>
     </WorkbenchModelSetupStepContext.Provider>
+  );
+}
+
+function WorkbenchFrameBody({
+  frame,
+  columns,
+  alert,
+  notices,
+  onReviewChanges,
+}: {
+  readonly frame: ReturnType<typeof useWorkbenchFrameActions>;
+  readonly columns: WorkbenchColumnsInput;
+  readonly alert: WorkbenchContentProps["alert"];
+  readonly notices: ReactNode;
+  readonly onReviewChanges: () => void;
+}): ReactNode {
+  return (
+    <div className={styles.body}>
+      {frame.panel === "find" ? (
+        <TranscriptFind
+          input={frame.searchInput}
+          value={frame.search}
+          onChange={frame.setSearch}
+          onClose={frame.closeFind}
+        />
+      ) : null}
+      <WorkbenchAlert notice={alert} />
+      <TranscriptQuery.Provider value={frame.search.trim().toLocaleLowerCase()}>
+        <WorkbenchColumns
+          {...columns}
+          notices={notices}
+          reviewOpen={frame.panel === "review"}
+          technicalOpen={frame.panel === "technical"}
+          inbox={{
+            open: frame.panel === "inbox",
+            onOpen: () => frame.open("inbox"),
+            onClose: frame.close,
+          }}
+          onClosePanel={frame.close}
+          onReviewChanges={onReviewChanges}
+        />
+      </TranscriptQuery.Provider>
+    </div>
   );
 }
 
@@ -2693,32 +2748,25 @@ function WorkbenchNotices({
   );
 }
 
-function WorkbenchHeader({
-  columns,
-  onChanges,
-}: {
-  readonly columns: Omit<WorkbenchContentProps, "alert" | "workbenchLabel">;
+interface WorkbenchHeaderMenuProps {
+  readonly columns: WorkbenchColumnsInput;
   readonly onChanges: (() => void) | undefined;
+  readonly openPanel: (panel: FramePanel) => void;
+}
+
+function WorkbenchHeader({
+  schedules,
+  ...menu
+}: WorkbenchHeaderMenuProps & {
+  readonly schedules: { readonly open: boolean; readonly onClose: () => void };
 }): ReactNode {
-  const { repositoryRoot, runIsActive, runWorkspace, state, activeWorkspace } = columns;
-  // A schedule's wake may have started a run here; reading it is background work, so a failed read
-  // never shows a refresh error the person did not ask for (U-14), and it says whether it read.
-  const followWakeRun = columns.actions.readRunQuietly;
+  const { columns } = menu;
+  const { runIsActive, runWorkspace, state, activeWorkspace } = columns;
+  const taskId = columns.history.detail?.task.id;
   return (
     <header className={styles["cmp-workbench-header"]}>
       <div className={styles.cmpHeaderRow}>
-        <SessionContextBar
-          state={state}
-          workspace={sessionWorkspaceProjection(state, runWorkspace)}
-          repositoryRoot={repositoryRoot}
-          runIsActive={runIsActive}
-        />
-        <CodingTaskSessionBar
-          session={columns.history}
-          active={runIsActive}
-          onHistory={columns.onOpenHistory}
-          onChanges={onChanges}
-        />
+        <WorkbenchHeaderMenu {...menu} />
         <NewWorkbenchButton onOpen={columns.onOpenWorkbench} />
       </div>
       <CodingWorkbenchTrustAffordance
@@ -2727,11 +2775,64 @@ function WorkbenchHeader({
         pauseReason={state.run.value?.pauseReason}
       />
       <CodingWorkbenchSchedules
-        taskId={columns.history.detail?.task.id}
+        key={taskId}
+        taskId={taskId}
         runActive={runIsActive}
-        onWakeMayHaveRun={followWakeRun}
+        onWakeMayHaveRun={columns.actions.readRunQuietly}
+        panel={schedules}
       />
     </header>
+  );
+}
+
+function WorkbenchHeaderMenu({
+  columns,
+  onChanges,
+  openPanel,
+}: WorkbenchHeaderMenuProps): ReactNode {
+  const { repositoryRoot, runIsActive, runWorkspace, state, history, skills } = columns;
+  const t = useCodingWorkbenchTranslate();
+  const menu = useWorkbenchMenuActions(openPanel, {
+    bound: repositoryRoot !== null,
+    hasEvents: state.events.length > 0,
+    hasTask: history.detail !== null,
+    canQueue:
+      state.run.value?.state === "running" && offeredCodingWorkbenchPromptInputs(state).delivery,
+  });
+  return (
+    <SessionContextBar
+      state={state}
+      workspace={sessionWorkspaceProjection(state, runWorkspace)}
+      repositoryRoot={repositoryRoot}
+      runIsActive={runIsActive}
+      disclosures={
+        <>
+          <ReadinessDetails state={state} t={t} />
+          <ApprovedSkillsDisclosure
+            status={skills.status}
+            skills={skills.skills ?? undefined}
+            retry={skills.retry}
+          />
+        </>
+      }
+      renderTrigger={(openInfo) => (
+        <CodingTaskSessionBar
+          session={history}
+          active={runIsActive}
+          onHistory={columns.onOpenHistory}
+          onChanges={onChanges}
+          menuActions={[
+            {
+              key: "information",
+              label: t("codingWorkbench.info.label"),
+              icon: <Icons.info size={16} />,
+              onSelect: openInfo,
+            },
+            ...menu,
+          ]}
+        />
+      )}
+    />
   );
 }
 
@@ -2967,10 +3068,11 @@ function useAddLineReference(
   composerHandle: RefObject<ComposerHandle | null>,
   draftOwned: boolean,
 ): AddLineReference | null {
-  const latest = useRef({ taskIntent, onTaskIntentChange });
-  latest.current = { taskIntent, onTaskIntentChange };
+  const latest = useRef({ taskIntent, onTaskIntentChange, draftOwned });
+  latest.current = { taskIntent, onTaskIntentChange, draftOwned };
   const add = useCallback(
     (reference: string): void => {
+      if (latest.current.draftOwned) return;
       const { taskIntent: draft, onTaskIntentChange: change } = latest.current;
       change(`${seededDraft(draft, reference)} `);
       composerHandle.current?.focus();
@@ -3066,7 +3168,10 @@ function latestRuntimeEventSequence(events: CodingWorkbenchRuntimeState["events"
 
 type WorkbenchColumnsProps = Omit<WorkbenchContentProps, "alert" | "workbenchLabel"> & {
   readonly notices: ReactNode;
-  readonly changesRequest: number;
+  readonly reviewOpen: boolean;
+  readonly technicalOpen: boolean;
+  readonly inbox: NonNullable<ComponentProps<typeof CodingWorkbenchInboxPanel>["panel"]>;
+  readonly onClosePanel: () => void;
   readonly onReviewChanges: () => void;
 };
 
@@ -3141,7 +3246,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   } = props;
   const {
     research,
-    skills,
     codingModels,
     onSelectedModelChange,
     authority,
@@ -3227,14 +3331,23 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   const canWaitForDecision = runCanAwaitDecision(state.run.value?.state);
   const pendingReview = canWaitForDecision ? editorBridge.pendingReview : null;
   const questionCount = canWaitForDecision ? questions.questions.length : 0;
-  const dock = useDockScroll(
-    runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null,
+  const pendingDecision =
+    runPendingPermission(state) !== undefined || questionCount > 0 || pendingReview !== null;
+  useReportWorkbenchAttention(
+    canWaitForDecision && pendingDecision,
+    t("codingWorkbench.attention"),
   );
+  const dock = useDockScroll(pendingDecision);
   const sessionStreamRef = useRef<HTMLDivElement>(null);
   const freshSessionNoticeId = useId();
   const freshSessionNotice = useRef<HTMLParagraphElement>(null);
   const runId = state.run.value?.runId;
   const shownTaskId = history.detail?.task.id;
+  const reviewHandoff = useWorkbenchReviewHandoff(
+    JSON.stringify([runId, shownTaskId, repositoryRoot, selectedBranch]),
+    props.reviewOpen,
+    props.onClosePanel,
+  );
   const {
     onScroll: onStreamScroll,
     regionRef: streamRegionRef,
@@ -3301,6 +3414,14 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     resumeMode: resume.mode,
   });
   const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
+  const stop = useWorkbenchStopShortcut({
+    runId:
+      runIsActive && state.run.value?.state !== "stopping" && pendingMutation !== "stop"
+        ? runId
+        : undefined,
+    feed: activity.status === "live" ? activity.feed : null,
+    onStop: taskActions.composer.onStop,
+  });
   const taskComposer = (
     <TaskStartSection
       workspaceControls={renderWorkbenchRepositoryControls(props, runIsActive, "composer")}
@@ -3402,6 +3523,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       questionPending={questionCount > 0}
       starting={pendingMutation === "start"}
       showSettledDuration={facts.durationMs === null}
+      showReadiness={false}
       action={
         <CodingWorkbenchProgress
           state={state.run.value?.state}
@@ -3459,8 +3581,22 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
   });
   return (
     <CodingWorkbenchLineCommentProvider value={addLineReference}>
-      <div className={styles.session}>
+      {/* Keyboard events from the transcript and composer stay in this session. */}
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+      <div className={styles.session} onKeyDown={stop.onKeyDown}>
+        {stop.confirmation}
+        {props.reviewOpen ? (
+          <WorkbenchReviewHandoff.Provider value={reviewHandoff}>
+            <CodingWorkbenchReview
+              changes={journeyChanges}
+              pairing={state.pairing}
+              onClose={props.onClosePanel}
+              returnFocus={() => sessionStreamRef.current}
+            />
+          </WorkbenchReviewHandoff.Provider>
+        ) : null}
         <div className={styles.cmpSessionContent}>
+          {runIsActive ? <WorkbenchCurrentRequest feed={activity.feed} /> : null}
           <div
             ref={streamRegionRef}
             className={styles.sessionStream}
@@ -3471,7 +3607,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
             tabIndex={0}
           >
             {props.notices}
-            {showWelcome && props.changesRequest === 0 ? (
+            {showWelcome ? (
               <WorkbenchWelcome />
             ) : (
               <>
@@ -3524,11 +3660,6 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                     if (research.grant !== null) void actions.revokeResearchGrant(research.grant);
                   }}
                 />
-                <ApprovedSkillsDisclosure
-                  status={skills.status}
-                  skills={skills.skills ?? undefined}
-                  retry={skills.retry}
-                />
                 <CodingWorkbenchMcpServers
                   runId={state.run.value?.runId}
                   revision={state.run.value?.revision}
@@ -3542,6 +3673,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                   generating={generatingRunState(state.run.value?.state)}
                   modelHeld={state.run.value?.state === "paused"}
                   hideFirstStepWait={phase === "decision" || phase === "gateway"}
+                  technical={{ open: props.technicalOpen, onClose: props.onClosePanel }}
                   events={timeline.events}
                   activity={timeline.activity}
                   questions={questions}
@@ -3567,22 +3699,26 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                     {...summaryActions}
                     actions={undo}
                   />
-                  <CodingWorkbenchChangesView
-                    changes={journeyChanges}
-                    pairing={state.pairing}
-                    openRequest={props.changesRequest}
-                    focusFallback={() => sessionStreamRef.current}
-                  />
+                  {props.reviewOpen ? null : (
+                    <CodingWorkbenchChangesView
+                      changes={journeyChanges}
+                      pairing={state.pairing}
+                      focusFallback={() => sessionStreamRef.current}
+                    />
+                  )}
                 </div>
-                <JumpToLatest
-                  paused={followPaused}
-                  rowKeys={feedRowKeys(activity.feed)}
-                  onJump={followNewest}
-                  t={t}
-                />
               </>
             )}
           </div>
+          <JumpToLatest
+            paused={followPaused}
+            rowKeys={feedRowKeys(activity.feed)}
+            onJump={() => {
+              followNewest();
+              sessionStreamRef.current?.focus({ preventScroll: true });
+            }}
+            t={t}
+          />
         </div>
         <div ref={dock} className={styles.composerDock}>
           <div className={styles.cmpDockContent}>
@@ -3674,6 +3810,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
               />
             </div>
             <CodingWorkbenchInboxPanel
+              panel={props.inbox}
               runId={runId}
               running={state.run.value?.state === "running"}
               offered={offeredCodingWorkbenchPromptInputs(state).delivery}
@@ -3964,12 +4101,16 @@ function SessionContextBar({
   workspace,
   repositoryRoot,
   runIsActive,
+  renderTrigger,
+  disclosures,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
   /** The workspace this session is about: the RUN's while one is live, else the live binding's. */
   readonly workspace: CodingWorkbenchWorkspaceProjection | null;
   readonly repositoryRoot: string | null;
   readonly runIsActive: boolean;
+  readonly renderTrigger: (openInfo: () => void) => ReactNode;
+  readonly disclosures: ReactNode;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const catalog = useOptionalChatSessionCatalog();
@@ -3994,6 +4135,8 @@ function SessionContextBar({
       facts={facts}
       contextUsage={state.run.value?.contextUsage}
       runtimeVersion={state.runtime.value?.runtimeVersion}
+      renderTrigger={renderTrigger}
+      disclosures={disclosures}
     />
   );
 }
@@ -4131,6 +4274,24 @@ function followAfter<A extends readonly unknown[]>(
   };
 }
 
+function DecisionSection({
+  labelledBy,
+  children,
+}: {
+  readonly labelledBy: string;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <WorkbenchSection
+      labelledBy={labelledBy}
+      className={cx(styles.card, styles.permission)}
+      onKeyDown={activateDecisionKey}
+    >
+      {children}
+    </WorkbenchSection>
+  );
+}
+
 function PermissionPrompt({
   state,
   research,
@@ -4158,7 +4319,7 @@ function PermissionPrompt({
   // Less is more (#3907, owner): the card leads with what the agent wants to do and the decision.
   // Every bounded policy fact stays one click away in the collapsed details, never off the card.
   return (
-    <WorkbenchSection labelledBy="permission-title" className={cx(styles.card, styles.permission)}>
+    <DecisionSection labelledBy="permission-title">
       <PanelTitle eyebrow={approvalEyebrow(request, t)} id="permission-title" focusable>
         {approvalTitle(request, native ? approvalReview.review : null, branchOf(approvalReview), t)}
       </PanelTitle>
@@ -4180,7 +4341,7 @@ function PermissionPrompt({
         t={t}
       />
       <ApprovalDetails request={request} native={native} t={t} />
-    </WorkbenchSection>
+    </DecisionSection>
   );
 }
 
@@ -4367,27 +4528,44 @@ function ApprovalDecisionControls({
         </output>
       )}
       <div className={styles.controls}>
-        <button
-          className={styles.button}
-          type="button"
+        <WorkbenchDecisionButton
+          shortcut="1"
           disabled={busy || !evidenceBound}
           aria-busy={busy}
-          {...(evidenceBound ? {} : { "aria-describedby": noteId })}
+          aria-describedby={evidenceBound ? undefined : noteId}
           onClick={() => onDecision("approved")}
         >
           {approve}
-        </button>
-        <button
-          className={styles.button}
-          type="button"
+        </WorkbenchDecisionButton>
+        <WorkbenchDecisionButton
+          shortcut="2"
           disabled={busy}
           aria-busy={busy}
           onClick={() => onDecision("denied")}
         >
           {deny}
-        </button>
+        </WorkbenchDecisionButton>
       </div>
     </>
+  );
+}
+
+function WorkbenchDecisionButton({
+  shortcut,
+  children,
+  ...props
+}: ComponentProps<"button"> & { readonly shortcut: "1" | "2" }): ReactNode {
+  return (
+    <button
+      {...props}
+      className={styles.button}
+      type="button"
+      aria-keyshortcuts={shortcut}
+      data-decision-key={shortcut}
+    >
+      <kbd aria-hidden="true">{shortcut}</kbd>
+      {children}
+    </button>
   );
 }
 
@@ -4414,10 +4592,7 @@ export function ChangesetReviewPanel({
   const failureCode = review.deliveryFailure?.code;
   const ErrorMark = Icons.error;
   return (
-    <WorkbenchSection
-      labelledBy="changeset-review-title"
-      className={cx(styles.card, styles.permission)}
-    >
+    <DecisionSection labelledBy="changeset-review-title">
       <PanelTitle
         eyebrow={t("codingWorkbench.changesetReview.eyebrow")}
         id="changeset-review-title"
@@ -4459,16 +4634,27 @@ export function ChangesetReviewPanel({
             className={styles.button}
             type="button"
             disabled={review.deciding}
+            data-decision-key="1"
+            aria-keyshortcuts="1"
             onClick={onApprove}
           >
+            <kbd aria-hidden="true">1</kbd>
             {t("codingWorkbench.changesetReview.approve")}
           </button>
         )}
-        <button className={styles.button} type="button" disabled={review.deciding} onClick={onDeny}>
+        <button
+          className={styles.button}
+          type="button"
+          disabled={review.deciding}
+          data-decision-key="2"
+          aria-keyshortcuts="2"
+          onClick={onDeny}
+        >
+          <kbd aria-hidden="true">2</kbd>
           {t("codingWorkbench.changesetReview.deny")}
         </button>
       </div>
-    </WorkbenchSection>
+    </DecisionSection>
   );
 }
 
@@ -4919,6 +5105,7 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
   return (
     <section className={cx(styles.card, styles.recovery)} aria-labelledby={titleId}>
       <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id={titleId}>
+        <RecoveryMark size={16} aria-hidden="true" />
         {t(title)}
       </PanelTitle>
       <RecoveryButtons
@@ -4949,6 +5136,8 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
     </section>
   );
 }
+
+const RecoveryMark = Icons.warning;
 
 function RecoveryPanelFooter({
   toolStarted,

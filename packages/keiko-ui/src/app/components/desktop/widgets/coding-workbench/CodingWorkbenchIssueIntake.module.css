@@ -5,19 +5,9 @@
   align-items: center;
 }
 .cmp-issue-alert {
-  display: block;
-  margin: 0;
-  border-inline-start: 3px solid var(--feedback-danger);
-  border-radius: var(--radius-control);
-  padding: var(--space-3) var(--space-4);
-  color: var(--text-primary);
-  background: var(--feedback-danger-surface);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-}
-.cmp-issue-alert:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  composes: cmpNotice from "./CodingWorkbenchNotice.module.css";
+  --notice-padding: var(--space-3) var(--space-4);
+  --notice-text: var(--text-primary);
 }
 .cmp-issue-support {
   display: block;
@@ -33,13 +23,6 @@
 .cmp-issue-feedback {
   display: grid;
   gap: var(--space-2);
-}
-@media (forced-colors: active) {
-  .cmp-issue-alert {
-    border-color: CanvasText;
-    color: CanvasText;
-    background: Canvas;
-  }
 }
 .cmp-issue-hint {
   display: block;

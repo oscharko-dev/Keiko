@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -733,8 +734,10 @@ test("#3385 @coding-issue-intake prompt-resolved issue: refusal, managed workspa
   // the retired flow's composer chip, no surface names the issue after a reload any more; what
   // must still hold is that the SAME run survived the reload, never duplicated.
   expect((await snapshot(page)).runId).toBe(activeRun.runId);
-  const information = page.getByRole("button", { name: "Open Coding Workbench information" });
-  await information.click();
+  await selectWorkbenchAction(
+    page.locator(`section.window[data-window-id="${WINDOW_ID}"]`),
+    "information",
+  );
   const dialog = page.getByRole("dialog", { name: "Coding Workbench information" });
   await expect(dialog).toBeVisible();
   await expect(dialog).not.toContainText("Issue intake fixture");

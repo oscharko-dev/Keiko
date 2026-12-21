@@ -2,15 +2,7 @@
 "use client";
 
 import { useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type UIEvent,
-} from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type UIEvent } from "react";
 import type { GitChangedFile } from "@oscharko-dev/keiko-contracts";
 
 import type { UseCodingWorkbenchChangesResult } from "@/lib/useCodingWorkbenchChanges";
@@ -65,33 +57,18 @@ function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = co
 export function CodingWorkbenchChangesView({
   changes,
   pairing,
-  openRequest = 0,
   focusFallback,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
-  readonly openRequest?: number | undefined;
   readonly focusFallback?: DiffViewerReturnFocus;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const disclosure = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const details = disclosure.current;
-    if (openRequest === 0 || details === null) return;
-    details.open = true;
-    details.scrollIntoView?.({ block: "nearest" });
-    details.querySelector("summary")?.focus({ preventScroll: true });
-  }, [openRequest]);
-  if (openRequest === 0 && (changes.status === "idle" || changes.status === "loading")) return null;
+  if (changes.status === "idle" || changes.status === "loading") return null;
   // #4586 (owner): no "0 changed files" card that opens to say nothing. A revision without changes
   // shows no card; the run's status line and answer say what the run did.
-  if (
-    openRequest === 0 &&
-    changes.status === "ready" &&
-    changes.files.length === 0 &&
-    !changes.truncated
-  )
-    return null;
+  if (changes.status === "ready" && changes.files.length === 0 && !changes.truncated) return null;
   const returnFocus = (): HTMLElement | null =>
     disclosure.current?.querySelector("summary") ?? focusFallback?.() ?? null;
   return (
@@ -113,6 +90,46 @@ export function CodingWorkbenchChangesView({
   );
 }
 
+export function CodingWorkbenchReview({
+  onClose,
+  changes,
+  pairing,
+  returnFocus,
+}: {
+  readonly onClose: () => void;
+  readonly changes: UseCodingWorkbenchChangesResult;
+  readonly pairing: CodingWorkbenchPairingState;
+  readonly returnFocus: DiffViewerReturnFocus;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const title = t("codingWorkbench.changes.title");
+  return (
+    <ViewerDialog
+      title={title}
+      icon={<DiffIcon size={16} aria-hidden="true" />}
+      closeLabel={t("codingWorkbench.changes.diff.close")}
+      onClose={onClose}
+      returnFocusFallback={returnFocus}
+      testId="coding-workbench-review"
+    >
+      <section
+        {...VIEWER_SCROLL_REGION}
+        className={styles.cmpReviewViewerBody}
+        aria-label={title}
+        tabIndex={0}
+      >
+        <ChangesContent
+          changes={changes}
+          pairing={pairing}
+          t={t}
+          returnFocus={returnFocus}
+          inReview
+        />
+      </section>
+    </ViewerDialog>
+  );
+}
+
 const UNPAIRED_CAUSES: ReadonlySet<UseCodingWorkbenchChangesResult["status"]> = new Set([
   "binding-lost",
   "unavailable",
@@ -123,11 +140,13 @@ function ChangesContent({
   pairing,
   t,
   returnFocus,
+  inReview,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly pairing: CodingWorkbenchPairingState;
   readonly t: CodingWorkbenchTranslate;
   readonly returnFocus: DiffViewerReturnFocus;
+  readonly inReview?: boolean | undefined;
 }): ReactNode {
   if (changes.status === "idle") return <ChangesMessage text={t("codingWorkbench.changes.idle")} />;
   if (changes.status === "loading") {
@@ -162,7 +181,7 @@ function ChangesContent({
       />
     );
   }
-  return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} />;
+  return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} inReview={inReview} />;
 }
 
 function ChangesMessage({
@@ -231,10 +250,12 @@ function ReadyChanges({
   changes,
   t,
   returnFocus,
+  inReview,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
   readonly returnFocus: DiffViewerReturnFocus;
+  readonly inReview: boolean | undefined;
 }): ReactNode {
   return (
     <>
@@ -249,7 +270,7 @@ function ReadyChanges({
       {changes.files.length === 0 ? (
         <ChangesMessage text={t("codingWorkbench.changes.empty")} />
       ) : (
-        <ChangesLayout changes={changes} t={t} returnFocus={returnFocus} />
+        <ChangesLayout changes={changes} t={t} returnFocus={returnFocus} inReview={inReview} />
       )}
     </>
   );
@@ -264,10 +285,12 @@ function ChangesLayout({
   changes,
   t,
   returnFocus,
+  inReview,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
   readonly returnFocus: DiffViewerReturnFocus;
+  readonly inReview: boolean | undefined;
 }): ReactNode {
   const wid = useWorkbenchDomId();
   const split = useChangesSplit(useWorkbenchSlot());
@@ -292,7 +315,13 @@ function ChangesLayout({
         onDragEnd={split.onDragEnd}
         onStep={split.onStep}
       />
-      <SelectedDiff key={changes.selectedPath} changes={changes} t={t} returnFocus={returnFocus} />
+      <SelectedDiff
+        key={changes.selectedPath}
+        changes={changes}
+        t={t}
+        returnFocus={returnFocus}
+        inReview={inReview}
+      />
     </div>
   );
 }
@@ -418,16 +447,21 @@ function SelectedDiff({
   changes,
   t,
   returnFocus,
+  inReview,
 }: {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
   readonly returnFocus: DiffViewerReturnFocus;
+  readonly inReview: boolean | undefined;
 }): ReactNode {
   const labels = useMemo(() => diffLabels(t), [t]);
   const [viewerOpen, setViewerOpen] = useState(false);
   const path = changes.selectedPath;
   const canOpen =
-    path !== null && changes.diffStatus === "ready" && changes.diff?.files.length === 1;
+    !inReview &&
+    path !== null &&
+    changes.diffStatus === "ready" &&
+    changes.diff?.files.length === 1;
   return (
     <div className={styles.changesDiffPane}>
       <div className={styles.cmpDiffHeader}>

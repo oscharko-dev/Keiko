@@ -562,8 +562,16 @@ function renderWorkbench(
 }
 
 function openWorkbenchInformation(): HTMLElement {
-  fireEvent.click(screen.getByRole("button", { name: "Open Coding Workbench information" }));
+  fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Information" }));
   return screen.getByRole("dialog", { name: "Coding Workbench information" });
+}
+
+function workbenchReadiness(): HTMLElement {
+  const panel =
+    screen.queryByRole("dialog", { name: "Coding Workbench information" }) ??
+    openWorkbenchInformation();
+  return within(panel).getByTestId("coding-runtime-readiness");
 }
 
 // The run status sentence is the one live region that speaks for the run: polite and atomic.
@@ -2548,29 +2556,32 @@ describe("CodingWorkbenchWindow", () => {
     // The bootstrap setup section is absent once a workspace is bound, so this is the only place
     // left that can explain why the start control is disabled — and it must not repeat the setup
     // copy, which invites binding a workspace that is already bound.
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    const notice = screen.getByText(/Starting a coding run stays unavailable/u, {
+      selector: 'output[data-tone="hint"]',
+    });
+    expect(notice).toHaveTextContent(
       "Starting a coding run stays unavailable until this installation's coding runtime is confirmed active.",
     );
     // An unknown prerequisite does not establish the platform, package or repair command.
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Check startup diagnostics in the Activity Log",
-    );
-    expect(screen.getByRole("alert")).not.toHaveTextContent(/npm install|darwin|Windows|Mac/u);
+    expect(notice).toHaveTextContent("Check startup diagnostics in the Activity Log");
+    expect(notice).not.toHaveTextContent(/npm install|darwin|Windows|Mac/u);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/You can bind a workspace now/u)).not.toBeInTheDocument();
   });
 
   it.each([
-    ["payload-missing", "Files required by the coding runtime are missing"],
-    ["payload-tampered", "could not verify the integrity of its coding runtime files"],
-    ["runtime-disabled", "disabled in this installation's configuration"],
-    ["gateway-service-unqualified", "only a release-qualified Keiko package can use"],
-    ["npm-runtime-package-missing", "This Keiko was installed with npm"],
-    ["managed-runtime-package-missing", "This Keiko folder brings no coding runtime"],
-    ["portable-runtime-unverified", "could not verify its bundled coding runtime"],
-    ["managed-runtime-unverified", "Your administrator can provide a fresh Keiko package"],
+    ["payload-missing", "Files required by the coding runtime are missing", "error"],
+    ["payload-tampered", "could not verify the integrity of its coding runtime files", "error"],
+    ["runtime-disabled", "disabled in this installation's configuration", "info"],
+    ["gateway-service-unqualified", "only a release-qualified Keiko package can use", "hint"],
+    ["npm-runtime-package-missing", "This Keiko was installed with npm", "hint"],
+    ["managed-runtime-package-missing", "This Keiko folder brings no coding runtime", "hint"],
+    ["portable-runtime-unverified", "could not verify its bundled coding runtime", "error"],
+    ["managed-runtime-unverified", "Your administrator can provide a fresh Keiko package", "error"],
+    ["install-volume-unverified", "Windows answered too slowly", "hint"],
   ] as const)(
     "keeps Start refused and shows the actual runtime prerequisite: %s",
-    (reason, explanation) => {
+    (reason, explanation, tone) => {
       const state = liveState();
       const controls = renderWorkbench(
         liveState({
@@ -2590,14 +2601,13 @@ describe("CodingWorkbenchWindow", () => {
           },
         }),
       );
-      if (reason === "runtime-disabled") {
-        expect(screen.getByText(explanation, { exact: false }).closest("output")).toBeVisible();
-        expect(screen.queryByRole("alert")).toBeNull();
-      } else {
-        const alert = screen.getByRole("alert");
-        expect(alert).toHaveTextContent(explanation);
-        expect(alert).not.toHaveTextContent(/npm install|darwin|Mac/u);
-      }
+      const notice = screen.getByText(explanation, {
+        exact: false,
+        selector: `[data-tone="${tone}"]`,
+      });
+      expect(notice).toBeVisible();
+      expect(notice).not.toHaveTextContent(/npm install|darwin|Mac/u);
+      expect(screen.queryByRole("alert")).toBe(tone === "error" ? notice : null);
       const start = screen.getByRole("button", { name: "Start coding run" });
       expect(start).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(start);
@@ -2823,7 +2833,7 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(/^Running$/u);
     expect(screen.getByTestId("coding-runtime-elapsed")).toHaveTextContent(/^Elapsed /u);
     expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent("Running a verifier");
-    const readiness = screen.getByTestId("coding-runtime-readiness");
+    const readiness = workbenchReadiness();
     expect(readiness).toHaveTextContent("Model source ready.");
     expect(readiness).toHaveTextContent("Workspace ready.");
     expect(readiness.closest("details")).not.toHaveAttribute("open");
@@ -2885,7 +2895,7 @@ describe("CodingWorkbenchWindow", () => {
       expectPoliteAtomicStatus(announcement);
       expect(announcement).toHaveTextContent(/^Not ready to start\. Runtime unavailable\.$/u);
       expect(announcement).not.toHaveTextContent(/Model source ready|Workspace ready/u);
-      const readiness = screen.getByTestId("coding-runtime-readiness");
+      const readiness = workbenchReadiness();
       expect(readiness).toHaveTextContent("Runtime unavailable.");
       expect(readiness).toHaveTextContent("Model source ready.");
       expect(readiness.closest("details")).not.toHaveAttribute("open");
@@ -3019,8 +3029,10 @@ describe("CodingWorkbenchWindow", () => {
       ]);
 
       expect(document.querySelector('[data-event-tone="attention"]')).toBeNull();
-      await userEvent.setup().click(screen.getByRole("button", { name: "Run details" }));
-      const rows = screen.getByRole("list", { name: "Coding run event timeline" });
+      fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Technical events" }));
+      const dialog = screen.getByRole("dialog", { name: "Technical events" });
+      const rows = within(dialog).getByRole("list", { name: "Coding run event timeline" });
       expect(rows).toHaveTextContent("Model gateway unavailable, retrying");
       expect(rows).toHaveTextContent("Model gateway answered again");
     });
@@ -3053,7 +3065,7 @@ describe("CodingWorkbenchWindow", () => {
     it("never renders the plain Ready to start label over an evaluation runtime", (): void => {
       renderWorkbench(evaluationState({ run: { status: "ready", value: null, error: null } }));
 
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
+      expect(workbenchReadiness()).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
       );
       expect(screen.getByTestId("coding-runtime-status")).not.toHaveTextContent(
@@ -3065,7 +3077,7 @@ describe("CodingWorkbenchWindow", () => {
       renderWorkbench(evaluationState());
 
       expect(document.querySelector('[data-assurance="evaluation"]')).toBeNull();
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
+      expect(workbenchReadiness()).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
       );
     });
@@ -3078,7 +3090,7 @@ describe("CodingWorkbenchWindow", () => {
       expect(
         screen.getByText("Unverified evaluation runtime — no platform signature"),
       ).toBeInTheDocument();
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
+      expect(workbenchReadiness()).toHaveTextContent(
         "Runtime available as an unverified evaluation runtime",
       );
     });
@@ -3100,7 +3112,7 @@ describe("CodingWorkbenchWindow", () => {
     it("keeps a platform-qualified runtime rendering exactly as before", (): void => {
       renderWorkbench(liveState({ run: { status: "ready", value: null, error: null } }));
 
-      expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent("Runtime ready");
+      expect(workbenchReadiness()).toHaveTextContent("Runtime ready");
       expect(document.querySelector('[data-assurance="evaluation"]')).toBeNull();
       openWorkbenchInformation();
       expect(
@@ -3393,9 +3405,7 @@ describe("CodingWorkbenchWindow", () => {
         },
       }),
     );
-    expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
-      "Workspace unavailable",
-    );
+    expect(workbenchReadiness()).toHaveTextContent("Workspace unavailable");
     openWorkbenchInformation();
     expect(screen.getByText("task-1 · issue/2257 · changed outside Keiko")).toBeInTheDocument();
   });
@@ -6382,22 +6392,18 @@ describe("CodingWorkbenchWindow", () => {
     expect(announcement).toHaveAttribute("role", "status");
     expect(announcement).toHaveAttribute("aria-live", "polite");
     expect(announcement).toHaveAttribute("aria-atomic", "true");
-    expect(screen.getByTestId("coding-runtime-readiness")).toHaveTextContent(
-      "Authentication setup plan unavailable.",
-    );
+    expect(workbenchReadiness()).toHaveTextContent("Authentication setup plan unavailable.");
   });
 
   it("virtualizes a 1,000-event timeline to at most 96 rendered event rows", async () => {
     const events = Array.from({ length: 1_000 }, (_, index) => event(index + 1));
     runtimeHookMock.mockReturnValue({ state: liveState({ events }), actions: actions() });
-    const { container } = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Run details" }));
+    render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Technical events" }));
 
-    expect(
-      container.querySelectorAll(
-        'ol[aria-label="Coding run event timeline"] > li:not([aria-hidden])',
-      ),
-    ).toHaveLength(96);
+    const dialog = screen.getByRole("dialog", { name: "Technical events" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(96);
   });
 
   it("renders authenticated activity and a separate, safely escaped question above the composer", async () => {
@@ -6460,10 +6466,108 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.getByRole("radio", { name: /Proceed/u })).not.toBeChecked();
     expect(screen.getByRole("heading", { name: /Use <img/u })).toHaveFocus();
 
-    await user.click(screen.getByRole("radio", { name: /Proceed/u }));
-    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    await user.keyboard("1");
     expect(answer).toHaveBeenCalledWith("question-1", [["Proceed"]]);
     expect(screen.getByRole("heading", { name: "Activity" })).toHaveFocus();
+  });
+
+  it("finds a loaded message and returns to the composer when Find closes", async () => {
+    const user = userEvent.setup();
+    activityHookMock.mockReturnValue({
+      status: "live",
+      feed: activityFeed(),
+      errorCode: null,
+      retry: vi.fn(),
+    } satisfies UseCodingWorkbenchSafeActivityResult);
+    renderWorkbench(liveState());
+    const composer = screen.getByRole("textbox", { name: "Task instructions" });
+    composer.focus();
+    await user.keyboard("{Control>}f{/Control}");
+    const find = screen.getByRole("searchbox", { name: "Find in transcript" });
+    expect(find).toHaveFocus();
+    await user.type(find, "REVIEW THE REPOSITORY");
+    const list = screen.getByRole("list", { name: "Coding run event timeline" });
+    expect(list).toHaveTextContent("Review the repository");
+    expect(list).not.toHaveTextContent("Current plan");
+    await user.keyboard("{Escape}");
+    expect(find).not.toBeInTheDocument();
+    expect(composer).toHaveFocus();
+    expect(list).toHaveTextContent("Current plan");
+  });
+
+  it("opens Review above the frame and restores focus without opening an inline changes disclosure", async () => {
+    const user = userEvent.setup();
+    renderWorkbench(liveState());
+    const change = screen.getByRole("button", { name: "Changes" });
+    change.focus();
+    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+    const review = screen.getByRole("dialog", { name: "Changes" });
+    expect(review).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(review).not.toBeInTheDocument();
+    await waitFor(() => expect(change).toHaveFocus());
+    expect(screen.queryByText("Changes", { selector: "summary" })).not.toBeInTheDocument();
+  });
+
+  it("uses Escape to dismiss Information without stopping an active run", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "running", runId: "run-1" }),
+          error: null,
+        },
+      }),
+    );
+    const info = openWorkbenchInformation();
+    expect(info).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(info).not.toBeInTheDocument();
+    expect(liveActions.stop).not.toHaveBeenCalled();
+  });
+
+  it("asks before the Escape shortcut stops an active governed file change", async () => {
+    const user = userEvent.setup();
+    const feed = activityFeed();
+    const turn = feed.turns[0];
+    if (turn === undefined) throw new Error("Missing turn");
+    activityHookMock.mockReturnValue({
+      ...IDLE_ACTIVITY,
+      status: "live",
+      feed: {
+        ...feed,
+        runId: "run-1",
+        turns: [
+          {
+            ...turn,
+            tools: [
+              {
+                callId: "write-1",
+                tool: "keiko_changeset_edit",
+                state: "running",
+                occurredAt: feed.updatedAt,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const liveActions = renderWorkbench(
+      liveState({
+        run: {
+          status: "ready",
+          value: snapshot({ state: "running", runId: "run-1" }),
+          error: null,
+        },
+      }),
+    );
+    screen.getByRole("log").focus();
+    await user.keyboard("{Escape}");
+    expect(liveActions.stop).not.toHaveBeenCalled();
+    const stop = screen.getByRole("dialog", { name: "Stop run" });
+    await user.click(within(stop).getByRole("button", { name: "Stop run" }));
+    expect(liveActions.stop).toHaveBeenCalledOnce();
   });
 
   it("has no serious or critical axe violations in the live ready state", async () => {
@@ -7884,7 +7988,8 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
       activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
     );
 
-    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    const information = openWorkbenchInformation();
+    await userEvent.click(within(information).getByRole("button", { name: "Try again" }));
 
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -7905,7 +8010,9 @@ describe("CodingWorkbenchWindow approved-skills channel state (#3417)", () => {
       activeWorkspaceWithBinding("/repos/keiko-checkout", "/repos/keiko-checkout"),
     );
 
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(
+      within(openWorkbenchInformation()).queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -8119,9 +8226,12 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         actions: liveActions,
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /Choose Check tool calling to check it now/u,
-      );
+      expect(
+        screen.getByText(/Choose Check tool calling to check it now/u, {
+          selector: 'output[data-tone="hint"]',
+        }),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent("model-a");
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
 
@@ -8261,11 +8371,16 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
     });
 
-    it("keeps the red alert for a deployment policy that disables the source", () => {
+    it("explains a source disabled by policy as information", () => {
       publishCatalog([FRESH]);
       renderFirstStart("deployment-policy-disabled", { root: "/repo" });
 
-      expect(screen.getByRole("alert")).toHaveTextContent(/deployment policy disables/u);
+      expect(
+        screen.getByText(/deployment policy disables/u, {
+          selector: 'output[data-tone="info"]',
+        }),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
     });
   });
@@ -8536,7 +8651,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
     });
 
-    it("keeps the generic alert when no configured chat model exists to activate", () => {
+    it("keeps the generic activation hint when no configured chat model exists to activate", () => {
       publishCatalog([]);
       runtimeHookMock.mockReturnValue({
         state: liveState({ canStart: false, selectedModelId: null, source: notReadySource() }),
@@ -8544,7 +8659,12 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
       expect(screen.queryByRole("button", { name: /^Activate / })).not.toBeInTheDocument();
-      expect(screen.getByRole("alert")).toHaveTextContent(/not activated or did not pass/u);
+      expect(
+        screen.getByText(/not activated or did not pass/u, {
+          selector: 'output[data-tone="hint"]',
+        }),
+      ).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("offers the activation for a held selection that nobody activated", () => {
@@ -9611,6 +9731,12 @@ describe("messages waiting for the running turn (S07)", () => {
     inboxHookMock.mockReturnValue({ status: "ready", items, retry: vi.fn() });
   }
 
+  function openInbox(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Inbox" }));
+    return screen.getByRole("dialog", { name: "Inbox" });
+  }
+
   it("reads the inbox of the live run with its revision and the signal that the turn took a message", () => {
     renderWorkbench(runningState());
 
@@ -9671,27 +9797,34 @@ describe("messages waiting for the running turn (S07)", () => {
     },
   );
 
-  it("lists the waiting messages above the composer with their delivery", () => {
+  it("shows a composer notice and lists queued messages with their delivery in the Inbox", () => {
     waiting([STEERED, QUEUED]);
     renderWorkbench(runningState());
 
-    const region = screen.getByRole("region", { name: "Messages waiting for this task" });
+    const notice = screen.getByRole("button", {
+      name: "2 messages are waiting for the running task.",
+    });
+    expect(
+      notice.compareDocumentPosition(screen.getByRole("textbox")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const region = within(openInbox()).getByRole("region", {
+      name: "Messages waiting for this task",
+    });
     const rows = within(region).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Use the new logger");
     expect(rows[1]).toHaveTextContent("Queued");
-    expect(
-      region.compareDocumentPosition(screen.getByRole("textbox")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it("cancels a waiting message through the window's one mutation queue", async () => {
     const user = userEvent.setup();
     waiting([STEERED, QUEUED]);
     const liveActions = renderWorkbench(runningState());
-
-    await user.click(screen.getByRole("button", { name: "Cancel message: Then update the docs" }));
+    const inbox = openInbox();
+    await user.click(
+      within(inbox).getByRole("button", { name: "Cancel message: Then update the docs" }),
+    );
 
     expect(liveActions.inboxAction).toHaveBeenCalledExactlyOnceWith("cancel", QUEUED.itemId);
   });
@@ -9700,8 +9833,8 @@ describe("messages waiting for the running turn (S07)", () => {
     const user = userEvent.setup();
     waiting([STEERED, QUEUED]);
     const liveActions = renderWorkbench(runningState());
-
-    await user.click(screen.getByRole("button", { name: "Send now: Then update the docs" }));
+    const inbox = openInbox();
+    await user.click(within(inbox).getByRole("button", { name: "Send now: Then update the docs" }));
 
     expect(liveActions.inboxAction).toHaveBeenCalledExactlyOnceWith("promote", QUEUED.itemId);
   });
@@ -9715,7 +9848,9 @@ describe("messages waiting for the running turn (S07)", () => {
       }),
     );
 
-    const region = screen.getByRole("region", { name: "Messages waiting for this task" });
+    const region = within(openInbox()).getByRole("region", {
+      name: "Messages waiting for this task",
+    });
     for (const button of within(region).getAllByRole("button")) expect(button).toBeDisabled();
   });
 
@@ -9725,11 +9860,13 @@ describe("messages waiting for the running turn (S07)", () => {
     inboxHookMock.mockReturnValue({ status: "error", items: [], retry });
     renderWorkbench(runningState());
 
-    const region = screen.getByRole("region", { name: "Messages waiting for this task" });
+    const region = within(openInbox()).getByRole("region", {
+      name: "Messages waiting for this task",
+    });
     expect(within(region).getByRole("alert")).toHaveTextContent(
       "The waiting messages could not be read.",
     );
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(within(region).getByRole("button", { name: "Retry" }));
 
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -9745,6 +9882,8 @@ describe("messages waiting for the running turn (S07)", () => {
           <CodingWorkbenchWindow selectedRoot="/repo" />
         </I18nProvider>,
       );
+      fireEvent.click(screen.getByRole("button", { name: "Aufgabenaktionen" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Posteingang" }));
       expect(
         screen.getByRole("region", { name: "Nachrichten, die auf diese Aufgabe warten" }),
       ).toBeInTheDocument();
@@ -10437,6 +10576,7 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 
   it("shows the one pairing state and holds every secondary notice", (): void => {
     renderRun("unpaired");
+    openWorkbenchInformation();
 
     expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
       "Workbench is not paired. Open Keiko from the launcher.",
@@ -10457,6 +10597,7 @@ describe("CodingWorkbenchWindow unpaired notice hold (#3880)", () => {
 
   it("shows each notice of a paired window that cannot read its channels", (): void => {
     renderRun("paired");
+    openWorkbenchInformation();
 
     for (const notice of SECONDARY_NOTICES) {
       expect(screen.getAllByText(notice).length).toBeGreaterThan(0);

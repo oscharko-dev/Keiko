@@ -11,6 +11,7 @@ import type {
   CodingSafeActivityToolText,
 } from "@oscharko-dev/keiko-contracts";
 import { codingSafeActivityStateFailureOrigin } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { Icons } from "../../Icons";
 
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { completeDiffText } from "./codingWorkbenchToolSubject";
@@ -427,7 +428,9 @@ function CommandOutputFooter({
   );
 }
 
-/** The error message a failed shell call handed the agent, set apart as the error it is. */
+const CommandMessageMark = Icons.info;
+
+/** The message a command handed the agent. The run status separately reports terminal failure. */
 export function CommandError({
   text,
   t,
@@ -440,6 +443,7 @@ export function CommandError({
   return (
     <figure className={styles.cmpCmdError} aria-labelledby={captionId}>
       <figcaption id={captionId} className={styles.cmpCmdErrorLabel}>
+        <CommandMessageMark size={16} aria-hidden="true" />
         {t("codingWorkbench.activity.commandRow.error")}
       </figcaption>
       <pre className={styles.cmpCmdOutputText} translate="no">

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   GitChangedFile,
@@ -22,7 +22,9 @@ import {
   type CodingWorkbenchChangesClient,
   type UseCodingWorkbenchChangesInput,
 } from "@/lib/useCodingWorkbenchChanges";
-import { CodingWorkbenchChangesView } from "./CodingWorkbenchChanges";
+import { CodingWorkbenchChangesView, CodingWorkbenchReview } from "./CodingWorkbenchChanges";
+import { useModalInteractionLockState } from "../../hooks/useModalInteractionLock";
+import { WorkbenchReviewHandoff, useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { resetRememberedChangesSplits } from "./useChangesSplit";
@@ -153,6 +155,64 @@ function renderChanges(
   );
 }
 
+function ReviewPanelWithComposer({
+  changesClient,
+  addReference,
+}: {
+  readonly changesClient: CodingWorkbenchChangesClient;
+  readonly addReference: () => void;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  const locked = useModalInteractionLockState();
+  const close = (): void => setOpen(false);
+  const handoff = useWorkbenchReviewHandoff(ROOT, open, close);
+  const changes = useCodingWorkbenchChanges({
+    root: ROOT,
+    runRoot: ROOT,
+    runId: "run-2482",
+    changeSignal: null,
+    bindingPending: false,
+    client: changesClient,
+  });
+  return (
+    <div inert={locked} data-testid="workspace">
+      <button type="button" onClick={() => setOpen(true)}>
+        Review changes
+      </button>
+      <textarea aria-label="Task instructions" />
+      {open ? (
+        <CodingWorkbenchLineCommentProvider value={addReference}>
+          <WorkbenchReviewHandoff.Provider value={handoff}>
+            <CodingWorkbenchReview
+              changes={changes}
+              pairing="paired"
+              onClose={close}
+              returnFocus={() => null}
+            />
+          </WorkbenchReviewHandoff.Provider>
+        </CodingWorkbenchLineCommentProvider>
+      ) : null}
+    </div>
+  );
+}
+
+it("releases the workspace before handing a reviewed line to the composer", async () => {
+  const addReference = vi.fn(() => {
+    expect(screen.getByTestId("workspace")).not.toHaveAttribute("inert");
+    screen.getByRole("textbox", { name: "Task instructions" }).focus();
+  });
+  render(<ReviewPanelWithComposer changesClient={client()} addReference={addReference} />);
+  const trigger = screen.getByRole("button", { name: "Review changes" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const review = screen.getByRole("dialog", { name: "Changes" });
+  expect(screen.getByTestId("workspace")).toHaveAttribute("inert");
+  fireEvent.click(await within(review).findByRole("button", { name: /Comment on line 1 of/u }));
+  await waitFor(() => expect(addReference).toHaveBeenCalledOnce());
+  expect(review).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Task instructions" })).toHaveFocus();
+});
+
 async function expandChanges(): Promise<void> {
   const summary = await screen.findByText(/^(?:\d+ changed files?|Showing \d+ of .*|Changes)$/u, {
     selector: "summary",
@@ -254,7 +314,7 @@ describe("CodingWorkbenchChanges", () => {
     trigger.focus();
     fireEvent.click(trigger);
     const viewer = screen.getByRole("dialog", { name: "src/file-000.ts" });
-    await waitFor(() => expect(viewer).toContainElement(document.activeElement));
+    await waitFor(() => expect(viewer.contains(document.activeElement)).toBe(true));
 
     view.rerender(
       <ChangesPanel

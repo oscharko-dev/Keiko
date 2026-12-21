@@ -43,11 +43,13 @@ function useInformationPopover(): {
   readonly rootRef: RefObject<HTMLDivElement | null>;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly toggle: () => void;
+  readonly openFromMenu: () => void;
   readonly close: () => void;
 } {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLElement | null>(null);
   const close = useCallback((): void => setOpen(false), []);
   useEffect(() => {
     if (!open) return undefined;
@@ -58,8 +60,9 @@ function useInformationPopover(): {
     // the trigger instead of dropping to the page (the codebase's popover pattern, GEN-UI-FOCUS-011).
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      event.preventDefault();
       close();
-      triggerRef.current?.focus();
+      (triggerRef.current ?? menuTrigger.current)?.focus();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -68,7 +71,19 @@ function useInformationPopover(): {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [close, open]);
-  return { open, rootRef, triggerRef, toggle: () => setOpen((value) => !value), close };
+  const openFromMenu = (): void => {
+    const active = document.activeElement;
+    menuTrigger.current = active instanceof HTMLElement ? active : null;
+    setOpen(true);
+  };
+  return {
+    open,
+    rootRef,
+    triggerRef,
+    toggle: () => setOpen((value) => !value),
+    openFromMenu,
+    close,
+  };
 }
 
 function InformationFacts({
@@ -317,36 +332,64 @@ interface InfoPanelProps {
   readonly contextUsage?: CodingWorkbenchContextUsage | undefined;
   /** The activated runtime's version facts, as readiness reports them (#3904 AC4). */
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
+  readonly renderTrigger?: ((open: () => void) => ReactNode) | undefined;
+  readonly disclosures?: ReactNode;
 }
 
 export function CodingWorkbenchInfoPanel(props: InfoPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const popover = useInformationPopover();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const menuMode = props.renderTrigger !== undefined;
+  useEffect(() => {
+    if (menuMode && popover.open) dialog.current?.focus();
+  }, [menuMode, popover.open]);
   return (
-    <div ref={popover.rootRef} className={styles.cmpInfoBar}>
-      <button
-        ref={popover.triggerRef}
-        type="button"
-        className={styles.cmpInfoTrigger}
-        aria-label={t("codingWorkbench.info.open")}
-        title={t("codingWorkbench.info.label")}
-        aria-expanded={popover.open}
-        aria-haspopup="dialog"
-        onClick={popover.toggle}
-      >
-        {/* #3907 (owner: less is more): the header's left edge is an icon, like its right one. */}
-        <InfoIcon size={16} />
-      </button>
+    <div
+      ref={popover.rootRef}
+      className={styles.cmpInfoBar}
+      data-task-actions={menuMode || undefined}
+    >
+      {props.renderTrigger?.(popover.openFromMenu) ?? <InformationTrigger popover={popover} />}
       {popover.open ? (
-        <dialog open aria-label={t("codingWorkbench.info.title")} className={styles.cmpInfoPopover}>
+        <dialog
+          ref={dialog}
+          open
+          tabIndex={-1}
+          aria-label={t("codingWorkbench.info.title")}
+          className={styles.cmpInfoPopover}
+        >
           <header className={styles.cmpInfoHeader}>
             <h3>{t("codingWorkbench.info.label")}</h3>
           </header>
           <InformationFacts facts={props.facts.filter((fact) => fact.primary)} />
           <InformationDetails {...props} />
+          {props.disclosures}
         </dialog>
       ) : null}
     </div>
+  );
+}
+
+function InformationTrigger({
+  popover,
+}: {
+  readonly popover: ReturnType<typeof useInformationPopover>;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <button
+      ref={popover.triggerRef}
+      type="button"
+      className={styles.cmpInfoTrigger}
+      aria-label={t("codingWorkbench.info.open")}
+      title={t("codingWorkbench.info.label")}
+      aria-expanded={popover.open}
+      aria-haspopup="dialog"
+      onClick={popover.toggle}
+    >
+      <InfoIcon size={16} />
+    </button>
   );
 }
 

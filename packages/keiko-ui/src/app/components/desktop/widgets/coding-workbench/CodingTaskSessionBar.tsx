@@ -1,6 +1,6 @@
 "use client";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { CodingTaskSession } from "./useCodingTaskSession";
 import { transcriptShows, type ShownRun } from "./codingWorkbenchRestoredRun";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
@@ -8,8 +8,10 @@ import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import { JiraChatTools } from "../../JiraChatTools";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { Icons } from "../../Icons";
+import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { matchesTranscript, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
 import { fetchCodingTask } from "@/lib/coding-history-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { correlationIdOf } from "@/lib/client-error-summary";
@@ -27,6 +29,7 @@ interface SessionBarProps {
   readonly active: boolean;
   readonly onHistory: () => void;
   readonly onChanges?: (() => void) | undefined;
+  readonly menuActions?: readonly ActionsMenuItem[] | undefined;
 }
 
 // A fork the person asked for holds the other fork actions; an imported task's implicit one does not.
@@ -152,13 +155,17 @@ function sessionActions(
     run: (): void => void session.newTask(),
     disabled: locked || session.newTaskBlockedByRecovery === true,
   };
-  // A task that could not be read has nothing to fork, continue or complete: the way out is Coding
-  // History or a new task.
-  if (session.detail === null) return [changes, history, created];
+  return [changes, history, created];
+}
+
+function taskMenuActions(
+  session: CodingTaskSession,
+  active: boolean,
+  t: ReturnType<typeof useCodingWorkbenchTranslate>,
+): readonly ActionsMenuItem[] {
+  if (session.detail === null) return [];
+  const locked = active || session.pending;
   return [
-    changes,
-    history,
-    created,
     {
       label: t("codingWorkbench.history.fork"),
       icon: Icons.branch,
@@ -167,14 +174,31 @@ function sessionActions(
       },
       disabled: locked || session.fork !== null,
     },
-    ...continueActions(session, locked, t),
     ...finishActions(session, locked, t),
-  ];
+    ...continueActions(session, locked, t),
+  ].map(({ label, icon: Icon, run, disabled }) => ({
+    key: label,
+    label,
+    icon: <Icon size={16} aria-hidden="true" />,
+    onSelect: run,
+    disabled,
+  }));
 }
 
-function TaskSessionActions({ session, active, onHistory, onChanges }: SessionBarProps): ReactNode {
+function TaskSessionActions({
+  session,
+  active,
+  onHistory,
+  onChanges,
+  menuActions = [],
+}: SessionBarProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const actions = sessionActions(session, active, onHistory, onChanges, t);
+  const items = [
+    ...menuActions.slice(0, 1),
+    ...taskMenuActions(session, active, t),
+    ...menuActions.slice(1),
+  ];
   return (
     <div className={styles.cmpSessionActions}>
       {actions.map(({ label, caption, icon: Icon, run, disabled }) => (
@@ -192,6 +216,9 @@ function TaskSessionActions({ session, active, onHistory, onChanges }: SessionBa
           {caption}
         </button>
       ))}
+      {items.length > 0 ? (
+        <ActionsMenu label={t("codingWorkbench.history.taskMenu")} items={items} disabled={false} />
+      ) : null}
     </div>
   );
 }
@@ -425,6 +452,15 @@ function transcriptMessageVisible(
   return transcriptShows(shownRun, message) || (message.toolTranscript?.exchanges.length ?? 0) > 0;
 }
 
+interface TranscriptMessagesProps {
+  readonly taskId: string;
+  readonly messages: readonly TranscriptMessage[];
+  readonly shownRun: ShownRun | undefined;
+  readonly before: string | undefined;
+  readonly truncated: boolean;
+  readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
+}
+
 function TranscriptMessages({
   taskId,
   messages,
@@ -432,18 +468,16 @@ function TranscriptMessages({
   before,
   truncated,
   onFork,
-}: {
-  readonly taskId: string;
-  readonly messages: readonly TranscriptMessage[];
-  readonly shownRun: ShownRun | undefined;
-  readonly before: string | undefined;
-  readonly truncated: boolean;
-  readonly onFork?: ((message: TranscriptMessage) => void) | undefined;
-}): ReactNode {
+}: TranscriptMessagesProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const query = useContext(TranscriptQuery);
   const earlier = useEarlierTranscript(taskId, { messages, before });
   const [windowSize, setWindowSize] = useState(TRANSCRIPT_WINDOW_MESSAGES);
-  const visible = earlier.messages.filter((message) => transcriptMessageVisible(shownRun, message));
+  const visible = earlier.messages.filter((message) =>
+    query === ""
+      ? transcriptMessageVisible(shownRun, message)
+      : transcriptShows(shownRun, message) && matchesTranscript(message.content, query),
+  );
   const hidden = Math.max(0, visible.length - windowSize);
   const showEarlier = (): void => {
     if (hidden > 0) setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
@@ -452,13 +486,16 @@ function TranscriptMessages({
         if (loaded) setWindowSize((size) => size + TRANSCRIPT_WINDOW_MESSAGES);
       });
   };
-  if (visible.length === 0 && earlier.before === undefined) return null;
+  const searchMiss = query !== "" && visible.length === 0;
+  if (visible.length === 0 && earlier.before === undefined && !(searchMiss && messages.length > 0))
+    return null;
   return (
     <section className={styles.cmpTranscript} aria-label={t("codingWorkbench.history.transcript")}>
       {truncated && before === undefined ? (
         <output>{t("codingWorkbench.history.truncated")}</output>
       ) : null}
       <EarlierMessagesControl earlier={earlier} hidden={hidden} showEarlier={showEarlier} t={t} />
+      {searchMiss ? <p role="status">{t("codingWorkbench.find.noMatches")}</p> : null}
       {visible.slice(hidden).map((message) => (
         <TranscriptMessageCard
           key={message.id}

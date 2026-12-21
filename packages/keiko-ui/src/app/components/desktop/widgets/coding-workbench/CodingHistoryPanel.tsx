@@ -19,8 +19,10 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
+import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
 import { repositoryName } from "./CodingWorkbenchRepositorySelector";
 import styles from "./CodingHistory.module.css";
+import noticeStyles from "./CodingWorkbenchNotice.module.css";
 import type { WindowRenderContext } from "../../windows/WindowsRegistry";
 
 function historyError(error: unknown): void {
@@ -175,19 +177,39 @@ type ImportState =
   | { readonly kind: "idle" }
   | { readonly kind: "busy" }
   | { readonly kind: "partial"; readonly count: number }
-  | { readonly kind: "failed"; readonly message: CodingWorkbenchMessageKey };
+  | { readonly kind: "failed"; readonly notice: HistoryNoticeCopy };
 
-const IMPORT_FAILURES: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
-  CODING_HISTORY_IMPORT_INVALID: "codingWorkbench.history.importInvalid",
-  CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION: "codingWorkbench.history.importUnsupported",
-  CODING_HISTORY_IMPORT_TOO_LARGE: "codingWorkbench.history.importTooLarge",
-  CODING_HISTORY_IMPORT_EMPTY: "codingWorkbench.history.importEmpty",
-  CODING_HISTORY_IMPORT_NO_WORKSPACE: "codingWorkbench.history.importNoWorkspace",
-};
+interface HistoryNoticeCopy {
+  readonly message: CodingWorkbenchMessageKey;
+  readonly tone: "error" | "warning" | "hint";
+}
 
-function importFailure(error: unknown): CodingWorkbenchMessageKey {
-  const known = error instanceof ApiError ? IMPORT_FAILURES[error.code] : undefined;
-  return known ?? "codingWorkbench.history.importError";
+const IMPORT_REFUSALS: ReadonlyMap<string, HistoryNoticeCopy> = new Map([
+  [
+    "CODING_HISTORY_IMPORT_INVALID",
+    { message: "codingWorkbench.history.importInvalid", tone: "warning" },
+  ],
+  [
+    "CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION",
+    { message: "codingWorkbench.history.importUnsupported", tone: "warning" },
+  ],
+  [
+    "CODING_HISTORY_IMPORT_TOO_LARGE",
+    { message: "codingWorkbench.history.importTooLarge", tone: "warning" },
+  ],
+  [
+    "CODING_HISTORY_IMPORT_EMPTY",
+    { message: "codingWorkbench.history.importEmpty", tone: "warning" },
+  ],
+  [
+    "CODING_HISTORY_IMPORT_NO_WORKSPACE",
+    { message: "codingWorkbench.history.importNoWorkspace", tone: "hint" },
+  ],
+]);
+
+function importFailure(error: unknown): HistoryNoticeCopy {
+  const refusal = error instanceof ApiError ? IMPORT_REFUSALS.get(error.code) : undefined;
+  return refusal ?? { message: "codingWorkbench.history.importError", tone: "error" };
 }
 
 // The person picks a saved task on their device; the local server stores it as a new task of the
@@ -209,7 +231,7 @@ function useTaskImport(
         onOpen(result.task);
       } catch (cause) {
         importError(cause);
-        setState({ kind: "failed", message: importFailure(cause) });
+        setState({ kind: "failed", notice: importFailure(cause) });
       }
     },
     [onOpen],
@@ -268,8 +290,23 @@ function ImportStatus({ state }: { readonly state: ImportState }): ReactNode {
   if (state.kind === "busy") return <output>{t("codingWorkbench.history.importing")}</output>;
   if (state.kind === "partial")
     return <output>{t("codingWorkbench.history.importPartial", { count: state.count })}</output>;
-  if (state.kind === "failed") return <p role="alert">{t(state.message)}</p>;
+  if (state.kind === "failed") return <HistoryNotice {...state.notice} />;
   return null;
+}
+
+function HistoryNotice({ message, tone }: HistoryNoticeCopy): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const Mark = workbenchNoticeMarks[tone];
+  return (
+    <p
+      className={noticeStyles.cmpNotice}
+      data-tone={tone}
+      role={tone === "error" ? "alert" : "status"}
+    >
+      <Mark size={16} aria-hidden="true" />
+      {t(message)}
+    </p>
+  );
 }
 
 function HistoryFilters({
@@ -297,7 +334,9 @@ function HistoryFilters({
           </button>
         ))}
       </fieldset>
-      {history.error ? <p role="alert">{t("codingWorkbench.history.listError")}</p> : null}
+      {history.error ? (
+        <HistoryNotice message="codingWorkbench.history.listError" tone="error" />
+      ) : null}
       {history.loading ? <output>{t("codingWorkbench.history.listLoading")}</output> : null}
       <button
         className={`${styles.cmpSecondary} ${styles.cmpRefresh}`}
@@ -397,7 +436,7 @@ function ExportTask({ task }: { readonly task: CodingHistoryTask }): ReactNode {
         ))}
       </div>
       {busy ? <output>{t("codingWorkbench.history.exporting")}</output> : null}
-      {error ? <p role="alert">{t("codingWorkbench.history.exportError")}</p> : null}
+      {error ? <HistoryNotice message="codingWorkbench.history.exportError" tone="error" /> : null}
     </>
   );
 }
@@ -461,7 +500,7 @@ function RenameTask({ task }: { readonly task: CodingHistoryTask }): ReactNode {
           {t("codingWorkbench.history.rename")}
         </button>
       )}
-      {error ? <p role="alert">{t("codingWorkbench.history.renameError")}</p> : null}
+      {error ? <HistoryNotice message="codingWorkbench.history.renameError" tone="error" /> : null}
     </>
   );
 }

@@ -3392,21 +3392,6 @@ function ComposerStatusRow({
   );
 }
 
-function ChatAttachmentStrip({
-  attachments,
-  onRemove,
-}: {
-  readonly attachments: readonly PendingAttachment[];
-  readonly onRemove: (id: string) => void;
-}): ReactNode {
-  if (attachments.length === 0) return null;
-  return (
-    <div className={styles.cmpAttachmentStrip}>
-      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
-    </div>
-  );
-}
-
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the voice-dialogue overlay: the announced
 // headline live region (only while the aura is active) and the Voice Dialogue control layer
 // (only while available), each independently gated.
@@ -3432,7 +3417,7 @@ function VoiceDialogAttachments({
           ? voiceAttachmentNotice(locale, "staged")
           : t("attachment.voiceStaged")}
       </p>
-      <ChatAttachmentStrip attachments={attachments} onRemove={onRemove} />
+      <AttachmentStrip attachments={attachments} onRemove={onRemove} />
     </div>
   );
 }
@@ -4401,7 +4386,15 @@ function ComposerCoreImpl({
             />
           }
           // Keep editing the next draft while the preceding answer streams.
-          aboveInput={<AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />}
+          aboveInput={
+            <>
+              <AttachDropZone enabled={attachEnabled} onFiles={handleFiles} />
+              <AttachmentStrip
+                attachments={pendingAttachments}
+                onRemove={removePendingAttachment}
+              />
+            </>
+          }
           // A pasted screenshot or file joins the attachments like a dropped one.
           onPasteFiles={attachEnabled ? handleFiles : undefined}
           belowInput={
@@ -4426,11 +4419,6 @@ function ComposerCoreImpl({
                 references={repositoryReferences}
                 onRemove={removeRepositoryReference}
               />
-              {/* Chip strip below the textarea, above the composer bar (AC #3) */}
-              <ChatAttachmentStrip
-                attachments={pendingAttachments}
-                onRemove={removePendingAttachment}
-              />
               <ComposerControlNotices
                 session={session}
                 selectedModelCapability={selectedModelCapability}
@@ -4438,7 +4426,6 @@ function ComposerCoreImpl({
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
               <AttachRejectionAlert
                 {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
-                className={composerParts.cmpComposerNotice}
               />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation

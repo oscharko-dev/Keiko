@@ -1809,10 +1809,10 @@ Please also check empty values.</textarea>
             the person must see. The target shows it as a warning row: what was not checked, that
             the change is therefore not verified, why, and what to do (Check again, Details with the
             reason and the next step). The turn summary and the closing sentence never call such a
-            turn verified. Red stays for a failed command the run could not recover from, a refused
-            action and lost data; it follows
-            <a href="messages.html">Messages &amp; Feedback</a>. In every test lab a check that did
-            not run fails the run.
+            turn verified. Use red for a run that failed, lost data or a security risk. A policy
+            refusal explains the boundary and any action available to the person, following
+            <a href="messages.html#mapping">Messages &amp; Feedback</a>. In every test lab a check
+            that did not run fails the run.
           </p>
         </div>
         <div class="wf-approval wf-spec-columns" id="wf-approval-errors">
@@ -1884,12 +1884,12 @@ Please also check empty values.</textarea>
             <tr>
               <td>Run failed (model error, crash)</td>
               <td>Status names the cause in words; Retry; the summary keeps what changed</td>
-              <td>Red</td>
+              <td>Red icon and thin rule</td>
             </tr>
             <tr>
               <td>Keiko refused an action (policy)</td>
               <td>Row with the governance reason and what the person can change</td>
-              <td>Red</td>
+              <td>Info for an enforced boundary; amber when the person can act</td>
             </tr>
             <tr>
               <td>First open while the checkout is read</td>

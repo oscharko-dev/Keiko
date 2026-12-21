@@ -1,10 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
+import { Button } from "../shared/Button";
 import type { CodingWorkbenchRuntimeInboxAction } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { useCodingWorkbenchInbox } from "@/lib/useCodingWorkbenchInbox";
 import { CodingWorkbenchInbox } from "./CodingWorkbenchInbox";
+import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import styles from "./CodingWorkbenchInbox.module.css";
 
 export interface CodingWorkbenchInboxPanelProps {
   readonly runId: string | undefined;
@@ -18,6 +22,11 @@ export interface CodingWorkbenchInboxPanelProps {
   /** A runtime mutation is in flight: the controls wait instead of racing it. */
   readonly busy: boolean;
   readonly onAction: (action: CodingWorkbenchRuntimeInboxAction, itemId: string) => void;
+  readonly panel?: {
+    readonly open: boolean;
+    readonly onOpen: () => void;
+    readonly onClose: () => void;
+  };
 }
 
 /**
@@ -33,6 +42,7 @@ export function CodingWorkbenchInboxPanel({
   deliveredSignal,
   busy,
   onAction,
+  panel,
 }: CodingWorkbenchInboxPanelProps): ReactNode {
   const inbox = useCodingWorkbenchInbox({
     runId,
@@ -41,7 +51,7 @@ export function CodingWorkbenchInboxPanel({
     revision,
     deliveredSignal,
   });
-  return (
+  const contents = (
     <CodingWorkbenchInbox
       status={inbox.status}
       items={inbox.items}
@@ -50,5 +60,60 @@ export function CodingWorkbenchInboxPanel({
       onSendNow={(itemId): void => onAction("promote", itemId)}
       onRetry={inbox.retry}
     />
+  );
+  if (panel === undefined) return contents;
+  return (
+    <InboxView panel={panel} inbox={inbox} available={running && offered}>
+      {contents}
+    </InboxView>
+  );
+}
+
+interface InboxViewProps {
+  readonly panel: NonNullable<CodingWorkbenchInboxPanelProps["panel"]>;
+  readonly inbox: ReturnType<typeof useCodingWorkbenchInbox>;
+  readonly available: boolean;
+  readonly children: ReactNode;
+}
+
+function InboxView({ panel, inbox, available, children }: InboxViewProps): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const count = inbox.items.length;
+  const hasUpdate = inbox.status === "error" || count > 0;
+  const text =
+    inbox.status === "error"
+      ? t("codingWorkbench.inbox.error")
+      : t(count === 1 ? "codingWorkbench.inbox.summary.one" : "codingWorkbench.inbox.summary", {
+          count,
+        });
+  const emptyLabel =
+    inbox.status === "ready"
+      ? "codingWorkbench.inbox.empty"
+      : available
+        ? "codingWorkbench.inbox.loading"
+        : "codingWorkbench.inbox.inactive";
+  return (
+    <>
+      {hasUpdate ? (
+        <Button variant="ghost" size="sm" onClick={panel.onOpen}>
+          {text}
+        </Button>
+      ) : null}
+      {panel.open ? (
+        <CodingWorkbenchReadPanel
+          title={t("codingWorkbench.inbox.title")}
+          closeLabel={t("codingWorkbench.inbox.close")}
+          onClose={panel.onClose}
+        >
+          {hasUpdate ? (
+            children
+          ) : (
+            <p role="status" className={styles.cmpInboxSummary}>
+              {t(emptyLabel)}
+            </p>
+          )}
+        </CodingWorkbenchReadPanel>
+      ) : null}
+    </>
   );
 }

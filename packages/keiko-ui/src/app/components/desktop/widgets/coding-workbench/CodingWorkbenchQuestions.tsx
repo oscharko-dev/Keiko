@@ -8,6 +8,7 @@ import {
   useState,
   type ChangeEvent,
   type Dispatch,
+  type KeyboardEvent,
   type SubmitEvent,
   type ReactNode,
   type RefObject,
@@ -34,6 +35,7 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { actionFailureAlert } from "./codingWorkbenchLabels";
+import { unmodifiedDecisionKey } from "./CodingWorkbenchFrameActions";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const TERMINAL_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
@@ -98,6 +100,7 @@ export function CodingWorkbenchQuestionsSurface({
   // question open, and re-submitting it is the whole point of keeping it on screen — deriving
   // `busy` from `status !== "ready"` disabled every control the operator needed.
   const busy = result.status === "submitting" || result.status === "loading";
+  const showIntro = variant === "standalone" || firstRequestId === undefined;
   return (
     <section
       className={variant === "inline" ? styles.questionInline : styles.card}
@@ -105,15 +108,20 @@ export function CodingWorkbenchQuestionsSurface({
       data-testid="coding-workbench-questions"
       data-question-state={result.status}
     >
-      <PanelTitle
-        eyebrow={t("codingWorkbench.questions.eyebrow")}
-        id="coding-workbench-questions-title"
-        focusable
-      >
-        {t("codingWorkbench.questions.title")}
-      </PanelTitle>
-      <p className={styles.helpText}>{t("codingWorkbench.questions.help")}</p>
+      {showIntro ? (
+        <>
+          <PanelTitle
+            eyebrow={t("codingWorkbench.questions.eyebrow")}
+            id="coding-workbench-questions-title"
+            focusable
+          >
+            {t("codingWorkbench.questions.title")}
+          </PanelTitle>
+          <p className={styles.helpText}>{t("codingWorkbench.questions.help")}</p>
+        </>
+      ) : null}
       <QuestionStatus
+        compact={!showIntro}
         status={result.status}
         count={result.questions.length}
         failure={result.mutationFailure}
@@ -158,20 +166,22 @@ function useFocusRestoringAction<T extends readonly unknown[]>(
 }
 
 function QuestionStatus({
+  compact,
   status,
   count,
   failure,
   t,
 }: {
+  readonly compact: boolean;
   readonly status: CodingWorkbenchQuestionsStatus;
   readonly count: number;
   readonly failure: CodingWorkbenchQuestionMutationFailure | null;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const alert = failure !== null || status === "offline" || status === "error";
-  const tone = statusTone(alert, status, count);
-  let Mark = tone === "warning" ? Icons.warning : Icons.clock;
-  if (alert) Mark = Icons.error;
+  if (compact && status === "ready" && failure === null) return null;
+  const tone = statusTone(status, count, failure);
+  const alert = failure !== null || tone === "danger";
+  const Mark = { warning: Icons.warning, danger: Icons.error, neutral: Icons.clock }[tone];
   return (
     <p
       className={styles.questionStatus}
@@ -222,6 +232,24 @@ interface QuestionRequestFormProps {
   readonly t: CodingWorkbenchTranslate;
 }
 
+function numberedAnswer(
+  event: KeyboardEvent<HTMLFormElement>,
+  request: CodingWorkbenchRuntimeQuestionRequest,
+): string | undefined {
+  const target = event.target;
+  if (
+    !unmodifiedDecisionKey(event) ||
+    (target instanceof HTMLElement &&
+      target.closest("input:not([type=radio]), textarea, [contenteditable=true]"))
+  )
+    return undefined;
+  const question = request.questions.length === 1 ? request.questions[0] : undefined;
+  if (question === undefined || question.multiple === true) {
+    return undefined;
+  }
+  return question.options[Number(event.key) - 1]?.label;
+}
+
 function QuestionRequestForm({
   request,
   busy,
@@ -244,10 +272,20 @@ function QuestionRequestForm({
     setValidationVisible(!valid);
     if (valid && !busy) void onAnswer(request.id, answers);
   };
+  const onKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
+    if (busy) return;
+    const option = numberedAnswer(event, request);
+    if (option === undefined) return;
+    event.preventDefault();
+    void onAnswer(request.id, [[option]]);
+  };
   return (
+    // The form scopes shortcuts to its native fields and buttons.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <form
       className={styles.questionRequest}
       onSubmit={submit}
+      onKeyDown={onKeyDown}
       data-question-request-id={request.id}
       aria-busy={busy}
     >
@@ -322,7 +360,7 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
   };
   return (
     <fieldset className={styles.questionFieldset} data-question-index={props.index}>
-      <legend>{props.question.header}</legend>
+      <legend className={props.showPrompt ? undefined : "sr-only"}>{props.question.header}</legend>
       {props.showPrompt ? <p className={styles.questionPrompt}>{props.question.question}</p> : null}
       {props.question.multiple === true ? (
         <p className={styles.helpText}>{props.t("codingWorkbench.questions.multipleHint")}</p>
@@ -345,7 +383,12 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
               data-question-option={optionIndex}
             />
             <span className={styles.questionOptionText}>
-              <strong>{option.label}</strong>
+              <strong>
+                {!props.showPrompt && inputType === "radio" && optionIndex < 4 ? (
+                  <kbd aria-hidden="true">{optionIndex + 1}</kbd>
+                ) : null}
+                {option.label}
+              </strong>
               <span>{option.description}</span>
             </span>
           </label>
@@ -381,11 +424,17 @@ function updateSelections(
   return replaceAt(current, index, next);
 }
 
-function statusTone(alert: boolean, status: CodingWorkbenchQuestionsStatus, count: number): string {
-  if (alert) return "danger";
+function statusTone(
+  status: CodingWorkbenchQuestionsStatus,
+  count: number,
+  failure: CodingWorkbenchQuestionMutationFailure | null,
+): "warning" | "danger" | "neutral" {
+  if (status === "stale" || failure?.code === "CODING_RUNTIME_QUESTION_ANSWER_REJECTED")
+    return "warning";
+  if (failure !== null || status === "offline" || status === "error") return "danger";
   // "unpaired" is the honest re-pair state (#2478): visible as a warning, but not an alert — the
   // run keeps working and only question content is withheld until a new session is paired.
-  if (status === "stale" || status === "unpaired") return "warning";
+  if (status === "unpaired") return "warning";
   return status === "ready" && count > 0 ? "warning" : "neutral";
 }
 

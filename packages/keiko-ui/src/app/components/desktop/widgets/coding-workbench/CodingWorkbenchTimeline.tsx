@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type SyntheticEvent,
   type RefCallback,
@@ -56,6 +57,7 @@ import { useLocale, type Locale } from "@/lib/i18n";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { AnswerCopyButton, type AnswerCopyButtonLabels } from "../../AnswerCopyButton";
 import { SupportReportButton } from "../../SupportReportButton";
+import { CodingWorkbenchReadPanel } from "./CodingWorkbenchReadPanel";
 import { SafeMarkdownBoundary } from "../../SafeMarkdown";
 import {
   useCodingWorkbenchTranslate,
@@ -73,6 +75,7 @@ import {
   verificationDidNotStart,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
+import { matchesTranscript, TranscriptQuery } from "./CodingWorkbenchTranscriptFind";
 import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { Icons } from "../../Icons";
@@ -230,6 +233,7 @@ type TimelineItem =
 
 export interface CodingWorkbenchTimelineProps {
   readonly active?: boolean;
+  readonly technical?: { readonly open: boolean; readonly onClose: () => void };
   /**
    * True while the run's model may still be producing text: the run is starting, running or
    * paused, not waiting for a decision or stopping. A paused run stays generating because pausing
@@ -425,15 +429,31 @@ function useTimelineView(
   readonly toolDetails: ReturnType<typeof useToolDetailsView>;
 } {
   const allItems = useTimelineItems(run.events, run.activity, run.generating, run.active);
-  const items = useShownItems(allItems, showEvents);
+  const query = useDeferredValue(useContext(TranscriptQuery));
+  const modelTexts = useModelTextsView(run.activity);
+  const shown = useShownItems(allItems, showEvents);
+  const items = useMemo(
+    () =>
+      query === ""
+        ? shown
+        : shown.filter((item) => timelineMessageMatches(item, modelTexts, query)),
+    [shown, query, modelTexts],
+  );
   return {
     allItems,
     items,
     timeline: useTimelineWindow(items),
     attention: useShownActivityAttention(run.activity),
-    modelTexts: useModelTextsView(run.activity),
+    modelTexts,
     toolDetails: useToolDetailsView(run.activity.feed?.runId),
   };
+}
+
+function timelineMessageMatches(item: TimelineItem, texts: ModelTextsView, query: string): boolean {
+  if (item.kind !== "message") return false;
+  const held = item.runId === texts.runId ? texts.answers.get(item.message.messageId) : undefined;
+  const source = item.message.segments.map((segment) => segment.text).join("");
+  return matchesTranscript(held?.text ?? source, query);
 }
 
 // The heading the run's focus returns to: the window's own when it passes one, else this timeline's.
@@ -455,6 +475,7 @@ export function Timeline({
   pausedForTrust = false,
   modelHeld = false,
   hideFirstStepWait,
+  technical,
 }: CodingWorkbenchTimelineProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const titleRef = useTitleRef(focusRef);
@@ -475,23 +496,75 @@ export function Timeline({
       <WorkbenchSection labelledBy="timeline-title" className={styles.cmpConversation}>
         <TimelineHeading titleRef={titleRef} t={t} />
         <ActivityStatus activity={activity} attention={attention} t={t} />
-        <RunDetailsToggle
+        <TimelineDetails
+          technical={technical}
+          allItems={allItems}
           visible={events.length > 0}
           expanded={showEvents}
           onToggle={() => setShowEvents(!showEvents)}
-          t={t}
         />
         <QuestionSummary questions={questions} />
-        {items.length > 0 ? <TimelineList items={items} timeline={timeline} t={t} /> : null}
+        <TimelineMessages allItems={allItems} items={items} timeline={timeline} t={t} />
         <RunModelProgress
-          activity={activity}
-          events={events}
+          {...{ activity, events, t }}
           generating={generating && !modelHeld}
           hideWait={hideFirstStepWait}
-          t={t}
         />
       </WorkbenchSection>
     </TimelineContexts>
+  );
+}
+
+function TimelineMessages({
+  allItems,
+  items,
+  timeline,
+  t,
+}: TimelineListProps & { readonly allItems: readonly TimelineItem[] }): ReactNode {
+  const query = useDeferredValue(useContext(TranscriptQuery));
+  if (items.length > 0) return <TimelineList items={items} timeline={timeline} t={t} />;
+  const hasMessages = allItems.some((item) => item.kind === "message");
+  return query !== "" && hasMessages ? (
+    <p role="status">{t("codingWorkbench.find.noMatches")}</p>
+  ) : null;
+}
+
+function TimelineDetails({
+  technical,
+  allItems,
+  ...toggle
+}: Omit<ComponentProps<typeof RunDetailsToggle>, "t"> & {
+  readonly technical: CodingWorkbenchTimelineProps["technical"];
+  readonly allItems: readonly TimelineItem[];
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (technical === undefined) return <RunDetailsToggle {...toggle} t={t} />;
+  return technical.open ? (
+    <TechnicalEventsViewer allItems={allItems} onClose={technical.onClose} t={t} />
+  ) : null;
+}
+
+function TechnicalEventsViewer({
+  allItems,
+  onClose,
+  t,
+}: {
+  readonly allItems: readonly TimelineItem[];
+  readonly onClose: () => void;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const title = t("codingWorkbench.timeline.technicalEvents");
+  const items = useMemo(() => allItems.filter((item) => item.kind === "event"), [allItems]);
+  const timeline = useTimelineWindow(items);
+  return (
+    <CodingWorkbenchReadPanel
+      title={title}
+      closeLabel={t("codingWorkbench.timeline.closeTechnicalEvents")}
+      onClose={onClose}
+      log
+    >
+      <TimelineList items={items} timeline={timeline} t={t} />
+    </CodingWorkbenchReadPanel>
   );
 }
 

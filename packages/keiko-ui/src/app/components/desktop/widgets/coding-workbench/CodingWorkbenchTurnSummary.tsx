@@ -12,6 +12,7 @@ import type {
   CodingSafeActivityVerificationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { isVerificationKind } from "@oscharko-dev/keiko-contracts/runtime/editor-verification";
+import { Icons } from "../../Icons";
 import {
   formatRunDuration,
   runSettledAt,
@@ -106,9 +107,10 @@ export function turnFacts(
   );
   const beginning = turnBeginning(feed, events, last.startedAt);
   const checks = measuredChecks(measured, last.tools);
+  const hasUncheckedEvidence = checks.some(({ unchecked }) => unchecked > 0);
   return {
     durationMs: measuredDuration(beginning, end),
-    checks: checks.length > 0 ? checks : incompleteFacts(snapshot).checks,
+    checks: hasUncheckedEvidence ? checks : [...checks, ...incompleteFacts(snapshot).checks],
   };
 }
 
@@ -196,13 +198,14 @@ function TurnCheck({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const { passed, failed, unchecked, verifierId } = check;
-  let tone = unchecked > 0 ? "warning" : "success";
-  if (failed > 0) tone = "failure";
+  const tone = failed > 0 ? "failure" : unchecked > 0 ? "warning" : "success";
   if (tone === "warning" && passed === 0) {
     return <UncheckedTurnCheck check={check} onRequestCheck={onRequestCheck} />;
   }
+  const Mark = { warning: Icons.warning, success: Icons.check, failure: Icons.error }[tone];
   return (
     <li data-tone={tone}>
+      <Mark size={16} aria-hidden="true" />
       {verifierId === undefined ? null : (
         <span>{t(`codingWorkbench.verification.verifier.${verifierId}`)}</span>
       )}
@@ -223,6 +226,7 @@ function UncheckedTurnCheck({
   const { verifierId } = check;
   return (
     <li data-tone="warning">
+      <Icons.warning size={16} aria-hidden="true" />
       <span>
         {verifierId === undefined
           ? t("codingWorkbench.verification.incomplete")

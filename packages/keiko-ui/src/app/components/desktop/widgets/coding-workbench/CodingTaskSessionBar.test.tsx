@@ -744,12 +744,18 @@ describe.each(["en", "de"] as const)("stored Coding Jira results in %s", (locale
 
 // S03 (#3904): forking is the person's own request, from a settled task or from one of its user
 // messages. Nothing offers it while a run is active, and it never changes the task it forks.
+function taskAction(name: string): HTMLElement {
+  const button = screen.getByRole("button", { name: "Task actions" });
+  if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  return screen.getByRole("menuitem", { name });
+}
+
 describe("forking from the task chrome", () => {
   it("forks the loaded task as it ended", () => {
     const forked = sessionWith([historyMessage("m-1", "run-6", "Earlier request")]);
     render(<CodingTaskSessionBar session={forked} active={false} onHistory={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Fork task" }));
+    fireEvent.click(taskAction("Fork task"));
 
     expect(forked.beginFork).toHaveBeenCalledOnce();
     expect(forked.beginFork).toHaveBeenCalledWith();
@@ -766,7 +772,7 @@ describe("forking from the task chrome", () => {
   ])("cannot fork while %s", (_name, current, active) => {
     render(<CodingTaskSessionBar session={current} active={active} onHistory={vi.fn()} />);
 
-    expect(screen.getByRole("button", { name: "Fork task" })).toBeDisabled();
+    expect(taskAction("Fork task")).toHaveAttribute("aria-disabled", "true");
   });
 
   // #3903 AC4: a workspace provisioned from the task's own is offered for the task to continue in.
@@ -777,11 +783,11 @@ describe("forking from the task chrome", () => {
       <CodingTaskSessionBar session={offered} active={false} onHistory={vi.fn()} />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Continue in “feature-x”" }));
+    fireEvent.click(taskAction("Continue in “feature-x”"));
 
     expect(offered.continueIn).toHaveBeenCalledWith(target);
     rerender(<CodingTaskSessionBar session={offered} active onHistory={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Continue in “feature-x”" })).toBeDisabled();
+    expect(taskAction("Continue in “feature-x”")).toHaveAttribute("aria-disabled", "true");
   });
 
   // #3904 AC4: an imported task's implicit fork does not hold continuing it in another workspace.
@@ -796,11 +802,11 @@ describe("forking from the task chrome", () => {
       <CodingTaskSessionBar session={imported} active={false} onHistory={vi.fn()} />,
     );
 
-    expect(screen.getByRole("button", { name: "Fork task" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Continue in “feature-x”" })).toBeEnabled();
+    expect(taskAction("Fork task")).toHaveAttribute("aria-disabled", "true");
+    expect(taskAction("Continue in “feature-x”")).not.toHaveAttribute("aria-disabled");
     const requested = { ...imported, fork: { taskId: "task-7", title: "t" } };
     rerender(<CodingTaskSessionBar session={requested} active={false} onHistory={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Continue in “feature-x”" })).toBeDisabled();
+    expect(taskAction("Continue in “feature-x”")).toHaveAttribute("aria-disabled", "true");
   });
 
   // A completed task opened from Coding History is complete already; New task still leaves it.
@@ -814,13 +820,13 @@ describe("forking from the task chrome", () => {
     const { rerender } = render(
       <CodingTaskSessionBar session={open} active={false} onHistory={vi.fn()} />,
     );
-    expect(screen.getByRole("button", { name: "Complete task" })).toBeEnabled();
+    expect(taskAction("Complete task")).not.toHaveAttribute("aria-disabled");
 
     rerender(<CodingTaskSessionBar session={done} active={false} onHistory={vi.fn()} />);
 
-    expect(screen.queryByRole("button", { name: "Complete task" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Complete task" })).toBeNull();
     expect(screen.getByRole("button", { name: "New task" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Fork task" })).toBeEnabled();
+    expect(taskAction("Fork task")).not.toHaveAttribute("aria-disabled");
   });
 
   it("offers a fork before each user message, and only to a caller that can fork", () => {
@@ -919,7 +925,8 @@ describe("keyboard focus after Complete task and New task", () => {
 
   it.each(["Complete task", "New task"])("moves focus to the composer after %s", async (name) => {
     render(<Harness fails={false} />);
-    const button = screen.getByRole("button", { name });
+    const button =
+      name === "Complete task" ? taskAction(name) : screen.getByRole("button", { name });
     button.focus();
     fireEvent.click(button);
     await waitFor(() => {
@@ -970,7 +977,7 @@ describe("keyboard focus after Complete task and New task", () => {
 
   it("keeps focus on a visible control when Complete task failed", async () => {
     render(<Harness fails />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task" }));
+    fireEvent.click(taskAction("Complete task"));
     const retry = await screen.findByRole("button", { name: "Try again" });
     await waitFor(() => {
       expect(document.activeElement).toBe(retry);
@@ -1007,7 +1014,7 @@ describe("a successful Try again", () => {
       );
     }
     render(<Retrying />);
-    fireEvent.click(screen.getByRole("button", { name: "Complete task" }));
+    fireEvent.click(taskAction("Complete task"));
     const retry = await screen.findByRole("button", { name: "Try again" });
     await waitFor(() => {
       expect(document.activeElement).toBe(retry);
@@ -1032,8 +1039,8 @@ describe("a failed task read", () => {
     expect(failed.newTask).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(failed.retry).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "Fork task" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Complete task" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Fork task" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Complete task" })).toBeNull();
   });
 });
 

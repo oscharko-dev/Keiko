@@ -213,7 +213,7 @@ function NativeRetry({
   );
 }
 
-function ReadinessDetails({
+export function ReadinessDetails({
   state,
   t,
 }: {
@@ -288,6 +288,7 @@ export interface CodingWorkbenchRunStatusProps {
   /** The way to an open decision, beside the sentence that names it. */
   readonly action?: ReactNode;
   readonly showSettledDuration?: boolean;
+  readonly showReadiness?: boolean;
 }
 
 type RunStatusPresentationInput = Pick<CodingWorkbenchRunStatusProps, "state" | "phase"> & {
@@ -379,6 +380,7 @@ export function CodingWorkbenchRunStatus({
   starting = false,
   action = null,
   showSettledDuration,
+  showReadiness = true,
 }: CodingWorkbenchRunStatusProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const awaits = { review: awaitingApproval, answer: questionPending };
@@ -399,6 +401,29 @@ export function CodingWorkbenchRunStatus({
         <NativeRetry state={state} t={t} />
       </p>
       {action}
+      <RunStatusNotes
+        state={state}
+        t={t}
+        answeredWithoutTools={answeredWithoutTools}
+        showReadiness={showReadiness}
+      />
+    </div>
+  );
+}
+
+function RunStatusNotes({
+  state,
+  t,
+  answeredWithoutTools,
+  showReadiness,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly t: CodingWorkbenchTranslate;
+  readonly answeredWithoutTools: boolean;
+  readonly showReadiness: boolean;
+}): ReactNode {
+  return (
+    <>
       {answeredWithoutTools ? (
         <p className={styles.cmpRunStatusNote} data-testid="coding-runtime-answered-without-tools">
           {t("codingWorkbench.runStatus.answeredWithoutTools")}
@@ -406,8 +431,8 @@ export function CodingWorkbenchRunStatus({
       ) : null}
       <StopCauseNote state={state} t={t} />
       <VerificationGapDetailNote state={state} t={t} />
-      <ReadinessDetails state={state} t={t} />
-    </div>
+      {showReadiness ? <ReadinessDetails state={state} t={t} /> : null}
+    </>
   );
 }
 

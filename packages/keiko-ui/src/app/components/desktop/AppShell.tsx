@@ -42,7 +42,7 @@ import { ChatSessionProvider } from "./context/ChatSessionContext";
 import { ActiveWorkspaceProvider } from "./context/ActiveWorkspaceContext";
 import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { useActiveWorkspaceState } from "./hooks/useActiveWorkspaceState";
-import { WsContext, type WsContextValue } from "./context/WsContext";
+import { useWorkbenchAttentionRegistry, WsContext, type WsContextValue } from "./context/WsContext";
 import { Header, type HeaderStatusTone, type HeaderWorkspaceZoom } from "./Header";
 import { RightRail } from "./RightRail";
 import { Workspace } from "./Workspace";
@@ -3159,7 +3159,11 @@ function AppShellInner(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature covers id/type/minimized/max/z and workspaceLinkRevision covers cfg — every field Footer renders; geometry-only frames must keep the array identity
     [chromeWindowsSignature, workspaceLinkRevision],
   );
-  const wsContextValue: WsContextValue = useMemo(() => ({ active, winCount }), [active, winCount]);
+  const { workbenchAttention, registerWorkbenchAttention } = useWorkbenchAttentionRegistry();
+  const wsContextValue: WsContextValue = useMemo(
+    () => ({ active, winCount, registerWorkbenchAttention }),
+    [active, winCount, registerWorkbenchAttention],
+  );
   const openCommands = useCallback((): void => {
     setCommandPaletteOpener(focusedModalOpener());
     setCommandPaletteOpen(true);
@@ -3527,6 +3531,7 @@ function AppShellInner(): ReactNode {
                             onOpenFiles={onOpenFiles}
                             chatCount={railCounts.chat}
                             workbenchCount={railCounts.coding}
+                            workbenchAttention={workbenchAttention}
                             theme={theme}
                             onToggleTheme={toggleTheme}
                           />
