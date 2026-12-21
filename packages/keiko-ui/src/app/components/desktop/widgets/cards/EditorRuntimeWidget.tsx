@@ -198,6 +198,7 @@ import type {
   LanguageServiceCapabilities,
 } from "../../../../../lib/types";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
+import { helpTarget } from "../../help/helpTarget";
 import { Icons } from "../../Icons";
 import conflictStyles from "./EditorConflicts.module.css";
 import runtimeStyles from "./EditorRuntimeWidget.module.css";
@@ -5026,7 +5027,12 @@ function EditorRuntimeWidget({
     <div className={`ed-toolbar-actions ${runtimeStyles.cmpToolbar}`}>
       {toolbarExtras}
       {hasTarget && saveStatus === "conflict" ? (
-        <button type="button" className={runtimeStyles.cmpPrimaryAction} onClick={requestReload}>
+        <button
+          type="button"
+          className={runtimeStyles.cmpPrimaryAction}
+          onClick={requestReload}
+          {...helpTarget("editor.actions.reload")}
+        >
           {optionalT("editor.actions.reload")}
         </button>
       ) : null}
@@ -5037,6 +5043,7 @@ function EditorRuntimeWidget({
             className={runtimeStyles.cmpPrimaryAction}
             onClick={handleSaveClick}
             aria-disabled={saveUnavailable}
+            {...helpTarget("editor.ui.save")}
           >
             {saveButtonLabel}
           </button>

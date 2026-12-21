@@ -1,5 +1,6 @@
 "use client";
 
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 import { NATIVE_FIELDSET_RESET_STYLE } from "../../components/desktop/native-element-styles";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
@@ -74,6 +75,7 @@ function PinToggleButton({
       aria-busy={busy === current}
       onClick={pinned ? onUnpin : onPin}
       aria-label={label}
+      {...helpTarget("memoria.actions.pin")}
     >
       {t(pinned ? "memoria.actions.unpin" : "memoria.actions.pin")}
     </button>
@@ -195,6 +197,7 @@ export function MemoryActions({
             aria-disabled={correctBlocked}
             onClick={handleOpenCorrect}
             aria-label={t("memoria.actions.correctLabel")}
+            {...helpTarget("memoria.actions.correct")}
           >
             {t("memoria.actions.correct")}
           </button>
@@ -215,6 +218,7 @@ export function MemoryActions({
         aria-busy={busy === "delete"}
         onClick={handleDelete}
         aria-label={t("memoria.actions.deleteLabel")}
+        {...helpTarget("memoria.deleteRecord")}
       >
         {t("memoria.deleteRecord")}
       </button>

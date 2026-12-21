@@ -17,6 +17,7 @@ import {
   type CodingWorkbenchTranslate,
 } from "../coding-workbench/coding-workbench-i18n";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
+import { helpTarget } from "../../help/helpTarget";
 import styles from "./AutonomySettings.module.css";
 import intakeStyles from "../coding-workbench/CodingWorkbenchIssueIntake.module.css";
 
@@ -224,7 +225,9 @@ export function AutonomySettings({ root }: { readonly root?: string | undefined 
     <section className={styles.root} aria-labelledby="settings-autonomy-title">
       <header className={styles.header}>
         <div>
-          <h2 id="settings-autonomy-title">{t("settings.autonomy.title")}</h2>
+          <h2 id="settings-autonomy-title" {...helpTarget("settings.autonomy.title")}>
+            {t("settings.autonomy.title")}
+          </h2>
           <p>{t("settings.autonomy.description")}</p>
         </div>
         {policy.effectiveMode === null ? null : (

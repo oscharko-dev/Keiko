@@ -63,6 +63,7 @@ describe("coding task import action", () => {
     const { container } = render(<CodingHistoryPanel onOpen={vi.fn()} onNew={vi.fn()} />);
     const action = screen.getByRole("button", { name: "Import task" });
     expect(action).toHaveAttribute("title", expect.stringContaining("stays on this computer"));
+    expect(action).toHaveAttribute("data-help-target", "codingWorkbench.history.import");
     expect(screen.getByLabelText("Coding task file")).toHaveAttribute(
       "accept",
       ".json,application/json",

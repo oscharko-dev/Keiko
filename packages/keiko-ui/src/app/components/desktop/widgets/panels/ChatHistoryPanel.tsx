@@ -20,6 +20,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../Icons";
+import { helpTarget } from "../../help/helpTarget";
 import { useChatSessionActions, useChatSessionCatalog } from "../../context/ChatSessionContext";
 import { availableProjectPath, notifyChatUpsert } from "../../hooks/useChatSession";
 import { effectiveLocalKnowledgeScopes, effectiveScopes } from "../../hooks/workspaceActions";
@@ -302,6 +303,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         className="lk-btn lk-btn-primary"
         disabled={busy}
         aria-label={t("chat.history.action.save", { title: chat.title })}
+        {...helpTarget("common.save")}
         onClick={() => void commitRename(chat)}
       >
         {t("common.save")}
@@ -328,6 +330,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         className="lk-btn lk-btn-primary"
         disabled={busy}
         aria-label={t("chat.history.action.restore", { title: chat.title })}
+        {...helpTarget("chat.history.action.restoreLabel")}
         onClick={() => void restoreChat(chat)}
       >
         <RestoreIcon size={14} />
@@ -338,6 +341,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         className="lk-btn lk-btn-ghost"
         disabled={busy}
         aria-label={t("chat.history.action.rename", { title: chat.title })}
+        {...helpTarget("chat.history.action.renameLabel")}
         onClick={() => startRename(chat)}
       >
         {t("chat.history.action.renameLabel")}
@@ -362,6 +366,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
         className="lk-btn lk-btn-ghost"
         disabled={rowBusy}
         aria-label={t("chat.history.action.rename", { title: chat.title })}
+        {...helpTarget("chat.history.action.renameLabel")}
         onClick={() => startRename(chat)}
       >
         {t("chat.history.action.renameLabel")}
@@ -408,6 +413,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           type="button"
           className="lk-btn lk-btn-primary"
           disabled={session.loading || busy}
+          {...helpTarget("chatHistoryPanel.ui.new")}
           onClick={() => void createNew()}
         >
           <NewChatIcon size={15} />
@@ -426,6 +432,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           }}
           placeholder={tUi("chatHistoryPanel.ui.search")}
           aria-label={tUi("chatHistoryPanel.ui.searchChatHistory")}
+          {...helpTarget("chatHistoryPanel.ui.search")}
         />
       </label>
       <div
@@ -448,6 +455,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           // Roving tabindex: only the selected tab is a Tab stop; arrows move the rest.
           tabIndex={view === "active" ? 0 : -1}
           className="chat-history-tab"
+          {...helpTarget("chat.history.tab.active")}
           onClick={() => {
             setView("active");
             selection.clear();
@@ -464,6 +472,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
           aria-controls={panelId}
           tabIndex={view === "deleted" ? 0 : -1}
           className="chat-history-tab"
+          {...helpTarget("chat.history.tab.deleted")}
           onClick={() => {
             setView("deleted");
             selection.clear();

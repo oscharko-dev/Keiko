@@ -201,6 +201,10 @@ describe("GovernedPullRequestCard", () => {
       />,
     );
     fillForm();
+    expect(screen.getByRole("button", { name: "Preview" })).toHaveAttribute(
+      "data-help-target",
+      "governedDelivery.ui.preview",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gpr-readiness")).toBeInTheDocument();
     const panel = screen.getByTestId("gpr-readiness");

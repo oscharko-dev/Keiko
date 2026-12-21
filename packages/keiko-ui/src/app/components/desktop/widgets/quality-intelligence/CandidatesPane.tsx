@@ -18,6 +18,7 @@ import { isTerminalReviewState } from "@oscharko-dev/keiko-contracts/runtime/qua
 import { useQiTranslate as useTranslate } from "./qi-i18n";
 import { CandidateEditForm } from "./CandidateEditForm";
 import { NATIVE_FIELDSET_RESET_STYLE } from "../../native-element-styles";
+import { helpTarget } from "../../help/helpTarget";
 import {
   CandidateQualityVerdictNote,
   ReviewBadge,
@@ -184,6 +185,7 @@ function GovernedActionButton({
   pressed,
   disabled,
   describedBy,
+  help,
   onActivate,
 }: {
   readonly className: string;
@@ -191,12 +193,15 @@ function GovernedActionButton({
   readonly pressed?: boolean | undefined;
   readonly disabled: boolean;
   readonly describedBy?: string | undefined;
+  /** The guide target this button carries, when a help step names it (#4710). */
+  readonly help?: ReturnType<typeof helpTarget> | undefined;
   readonly onActivate: () => void;
 }): ReactNode {
   return (
     <button
       type="button"
       className={className}
+      {...help}
       {...(pressed !== undefined ? { "aria-pressed": pressed } : {})}
       aria-disabled={disabled || undefined}
       aria-describedby={disabled ? describedBy : undefined}
@@ -306,6 +311,7 @@ function ReviewControls({
           label={isSaving("reopen") ? t("common.saving") : t("qi.review.reopen")}
           disabled={disabled || reviewBusy}
           describedBy={disabled ? describedBy : undefined}
+          help={helpTarget("qi.review.reopen")}
           onActivate={() => {
             onReview(candidateId, "reopen");
           }}

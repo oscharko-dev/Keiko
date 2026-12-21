@@ -137,6 +137,11 @@ describe("ExportBar — adapter select options", () => {
   it("renders a select for choosing the export adapter", () => {
     render(<ExportBar runId="run-001" />);
     expect(screen.getByRole("combobox", { name: /adapter|format|export/i })).toBeInTheDocument();
+    // The section's title is what a guide step marks for "Under Export" (#4710).
+    expect(screen.getByText("Export", { selector: "p" })).toHaveAttribute(
+      "data-help-target",
+      "qi.export.title",
+    );
   });
 
   it.each(["csv", "json", "spreadsheet-safe-csv"])(
@@ -168,6 +173,10 @@ describe("ExportBar — button label by adapter type", () => {
     await selectExportAdapter(user, "csv");
     expect(screen.getByRole("button", { name: /download/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /preview/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download" })).toHaveAttribute(
+      "data-help-target",
+      "qi.export.download",
+    );
   });
 
   it("shows a 'Download' button when 'json' adapter is selected", async () => {
@@ -190,6 +199,11 @@ describe("ExportBar — button label by adapter type", () => {
     await selectExportAdapter(user, "jira-issues");
     expect(screen.getByRole("button", { name: /preview/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
+    // One button, two labels: it keeps the target of its Download label (#4710).
+    expect(screen.getByRole("button", { name: "Preview" })).toHaveAttribute(
+      "data-help-target",
+      "qi.export.download",
+    );
   });
 
   it.each(["qtest", "xray", "polarion"])(
@@ -786,6 +800,10 @@ describe("ExportBar — approvedOnly scope control (Issue #282 A11y-3)", () => {
     render(<ExportBar runId="run-001" />);
     // csv is the default local adapter.
     expect(screen.getByRole("checkbox", { name: /approved only/i })).toBeInTheDocument();
+    // A guide step marks the labelled box around the checkbox (#4710).
+    expect(
+      screen.getByRole("checkbox", { name: "Approved only" }).closest("label"),
+    ).toHaveAttribute("data-help-target", "qi.export.approvedOnly");
   });
 
   it("defaults the 'Approved only' checkbox to checked (deliverable-safe scope)", () => {

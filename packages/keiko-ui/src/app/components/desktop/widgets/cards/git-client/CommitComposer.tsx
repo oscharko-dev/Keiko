@@ -34,6 +34,7 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
+import { helpTarget } from "../../../help/helpTarget";
 import { Icons } from "../../../Icons";
 import { repositoryOfCommitDraftRevision } from "./commitDraftRevision";
 import type { GitMutationOutcome } from "./git-client-seam";
@@ -200,6 +201,7 @@ function CommitFlowActions({
           style={{ ...FLOW_ACTION_STYLE, ...disabledStyle(!hasRepository) }}
           disabled={!hasRepository}
           onClick={onCreatePullRequest}
+          {...helpTarget("commitComposer.action.createPullRequest")}
         >
           <span style={{ color: "var(--fg-dim)" }}>
             <PullRequestIcon size={16} />
@@ -213,6 +215,7 @@ function CommitFlowActions({
           style={{ ...FLOW_ACTION_STYLE, ...disabledStyle(!hasRepository) }}
           disabled={!hasRepository}
           onClick={onMerge}
+          {...helpTarget("commitComposer.action.merge")}
         >
           <span style={{ color: "var(--fg-dim)" }}>
             <MergeIcon size={16} />
@@ -547,6 +550,7 @@ function GenerateCommitDraftAction({
         disabled={disabled}
         aria-busy={draftGeneration.busy}
         onClick={draftGeneration.generate}
+        {...helpTarget("commitComposer.action.generateDraft")}
       >
         <SparkIcon size={15} />
         {draftGeneration.busy
@@ -975,6 +979,7 @@ function CommitMessageFields(props: CommitMessageFieldsProps): ReactNode {
         aria-describedby={state.policyBlocked && !state.protectedBranchBlocked ? previewId : hintId}
         onChange={(event) => onSummaryChange(event.target.value)}
         placeholder={t("commitComposer.field.summaryPlaceholder")}
+        {...helpTarget("commitComposer.field.summary")}
       />
       {state.protectedBranchBlocked ? (
         <CommitGateNotice

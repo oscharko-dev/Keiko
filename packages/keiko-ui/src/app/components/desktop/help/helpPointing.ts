@@ -41,7 +41,7 @@ export interface PointingRequest {
 
 export interface PointingResult {
   readonly outcome: ClientWindowHelpPointOutcome;
-  /** The controls to mark: every one that is on screen, covered or not. */
+  /** The controls to mark: one per target that is on screen, covered or not. */
   readonly elements: readonly Element[];
 }
 
@@ -70,24 +70,11 @@ function explainedBy(frame: HTMLElement, home: WindowType): boolean {
   return type !== undefined && (type === home || helpTopicForWindow(type) === home);
 }
 
-/**
- * The window a target of `home` is looked for in: the one the guide was opened from when it is of
- * that kind and still shown, otherwise the frontmost one. Null when none is shown.
- */
-function homeWindow(
-  root: ParentNode,
-  home: WindowType,
-  sourceWindowId: string | null,
-): Element | null {
-  const shown = [...root.querySelectorAll<HTMLElement>(WINDOW_SELECTOR)].filter(
-    (frame) => !frame.hidden && explainedBy(frame, home),
-  );
-  const source = shown.find((frame) => frame.dataset.windowId === sourceWindowId);
-  if (source !== undefined) return source;
-  return shown.reduce<HTMLElement | null>(
-    (front, frame) => (front === null || stackOrder(frame) > stackOrder(front) ? frame : front),
-    null,
-  );
+/** The shown windows that the guide of `home` explains, the frontmost first. */
+function shownWindows(root: ParentNode, home: WindowType): readonly HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(WINDOW_SELECTOR)]
+    .filter((frame) => !frame.hidden && explainedBy(frame, home))
+    .sort((a, b) => stackOrder(b) - stackOrder(a));
 }
 
 /** The elements below `root` that carry `target`. The id is compared, never put into a selector. */
@@ -95,6 +82,29 @@ function carriers(root: ParentNode, target: HelpStepTarget): readonly Element[] 
   return [...root.querySelectorAll(`[${HELP_TARGET_ATTRIBUTE}]`)].filter(
     (element) => element.getAttribute(HELP_TARGET_ATTRIBUTE) === target.target,
   );
+}
+
+/**
+ * The elements carrying `target` in the windows of its home. The window the guide was opened from
+ * comes first, otherwise the frontmost one. When that window does not carry the control, a window
+ * of another kind that the same guide explains may: a pull request window next to the Git window.
+ * A second window of the same kind never stands in, because the person asked from the first.
+ */
+function carriersAtHome(
+  shown: readonly HTMLElement[],
+  target: HelpStepTarget,
+  sourceWindowId: string | null,
+): readonly Element[] {
+  const first = shown.find((frame) => frame.dataset.windowId === sourceWindowId) ?? shown[0];
+  if (first === undefined) return [];
+  const own = carriers(first, target);
+  if (own.length > 0) return own;
+  for (const frame of shown) {
+    if (frame.dataset.windowType === first.dataset.windowType) continue;
+    const related = carriers(frame, target);
+    if (related.length > 0) return related;
+  }
+  return [];
 }
 
 /** The elements carrying `target` where it lives, or null when no window that could carry it is shown. */
@@ -105,12 +115,15 @@ function candidates(
 ): readonly Element[] | null {
   if (target.home === "shell")
     return carriers(root, target).filter((element) => element.closest(WINDOW_SELECTOR) === null);
+  const shown = shownWindows(root, target.home);
+  if (shown.length === 0) return null;
   // Only the guide's own window was the one the person asked from; another kind has no source.
   const sourceWindowId = target.home === request.topic ? request.sourceWindowId : null;
-  const frame = homeWindow(root, target.home, sourceWindowId);
-  return frame === null ? null : carriers(frame, target);
+  return carriersAtHome(shown, target, sourceWindowId);
 }
 
+// A control repeated in every row of a list carries one target many times. Keiko points at one of
+// them, the first that is in view, so a step marks one example and not the whole list.
 function resolveTarget(
   root: ParentNode,
   target: HelpStepTarget,
@@ -119,10 +132,13 @@ function resolveTarget(
 ): PointingResult {
   const found = candidates(root, target, request);
   if (found === null) return { outcome: "no-window", elements: [] };
-  const elements = found.filter((element) => probe.isRendered(element));
-  if (elements.length === 0) return { outcome: "not-visible", elements };
-  const inView = elements.some((element) => !probe.isCovered(element));
-  return { outcome: inView ? "shown" : "covered", elements };
+  const rendered = found.filter((element) => probe.isRendered(element));
+  const inView = rendered.find((element) => !probe.isCovered(element));
+  if (inView !== undefined) return { outcome: "shown", elements: [inView] };
+  const first = rendered[0];
+  return first === undefined
+    ? { outcome: "not-visible", elements: [] }
+    : { outcome: "covered", elements: [first] };
 }
 
 /** Finds the controls of one guide step below `root` and says what became of pointing at them. */

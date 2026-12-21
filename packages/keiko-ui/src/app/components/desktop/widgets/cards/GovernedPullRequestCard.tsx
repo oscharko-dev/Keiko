@@ -47,6 +47,7 @@ import {
 // this card is already behind the `next/dynamic({ ssr: false })` boundary in widgets/index.tsx.
 import { PR_DESCRIPTION_LANGUAGES } from "@oscharko-dev/keiko-contracts/runtime/pr-description";
 
+import { helpTarget } from "../../help/helpTarget";
 import { Icons } from "../../Icons";
 import {
   GovernedDeliveryOutcome,
@@ -1517,7 +1518,13 @@ function PrFormActionButtons({
   const tUi = useTranslate();
   return (
     <div style={ROW_STYLE}>
-      <button type="button" style={GHOST_BTN} disabled={busy || !canPreview} onClick={onPreview}>
+      <button
+        type="button"
+        style={GHOST_BTN}
+        disabled={busy || !canPreview}
+        onClick={onPreview}
+        {...helpTarget("governedDelivery.ui.preview")}
+      >
         {tUi("governedDelivery.ui.preview")}
       </button>
       <button

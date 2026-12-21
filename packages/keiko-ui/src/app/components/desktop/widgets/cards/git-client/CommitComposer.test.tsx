@@ -100,6 +100,10 @@ describe("CommitComposer — commit gate", () => {
     renderComposer({ preview: makePreview(), previewDraft: "feat: do the thing" });
     const button = screen.getByRole("button", { name: /^Commit/ });
     expect(button).toBeDisabled();
+    expect(screen.getByLabelText("Summary")).toHaveAttribute(
+      "data-help-target",
+      "commitComposer.field.summary",
+    );
 
     await user.type(screen.getByLabelText("Summary"), "feat: do the thing");
     expect(button).toBeEnabled();
@@ -291,6 +295,10 @@ describe("CommitComposer — preview and outcomes", () => {
 
     try {
       expect(screen.getByLabelText("Summary")).toHaveValue("");
+      expect(screen.getByRole("button", { name: "Generate with Keiko" })).toHaveAttribute(
+        "data-help-target",
+        "commitComposer.action.generateDraft",
+      );
       await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
       await waitFor(() =>
         expect(screen.getByLabelText("Summary")).toHaveValue("chore: update staged changes"),
@@ -1012,6 +1020,14 @@ describe("CommitComposer — commit action", () => {
 
     expect(screen.getByRole("button", { name: "Create pull request" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Merge…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create pull request" })).toHaveAttribute(
+      "data-help-target",
+      "commitComposer.action.createPullRequest",
+    );
+    expect(screen.getByRole("button", { name: "Merge…" })).toHaveAttribute(
+      "data-help-target",
+      "commitComposer.action.merge",
+    );
     expect(screen.getByText("Select a repository to commit.")).toBeInTheDocument();
   });
 });

@@ -21,6 +21,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { repositoryName } from "./CodingWorkbenchRepositorySelector";
 import styles from "./CodingHistory.module.css";
+import { helpTarget } from "../../help/helpTarget";
 import type { WindowRenderContext } from "../../windows/WindowsRegistry";
 
 function historyError(error: unknown): void {
@@ -125,6 +126,7 @@ export function CodingHistoryPanel({
         onChange={(event) => setQuery(event.target.value)}
         aria-label={t("codingWorkbench.history.search")}
         placeholder={t("codingWorkbench.history.search")}
+        {...helpTarget("codingWorkbench.history.search")}
       />
       <HistoryFilters
         history={history}
@@ -187,6 +189,9 @@ function useTaskImport(
   return [state, run];
 }
 
+// The New task button a guide step marks (#4710); a constant keeps the button on one line.
+const NEW_TASK_TARGET = helpTarget("codingWorkbench.history.new");
+
 function HistoryHeader({
   onOpen,
   onNew,
@@ -207,11 +212,12 @@ function HistoryHeader({
             type="button"
             title={t("codingWorkbench.history.importHint")}
             disabled={state.kind === "busy"}
+            {...helpTarget("codingWorkbench.history.import")}
             onClick={() => picker.current?.click()}
           >
             {t("codingWorkbench.history.import")}
           </button>
-          <button className={styles.cmpPrimary} type="button" onClick={onNew}>
+          <button className={styles.cmpPrimary} type="button" {...NEW_TASK_TARGET} onClick={onNew}>
             {t("codingWorkbench.history.new")}
           </button>
         </div>
@@ -242,6 +248,12 @@ function ImportStatus({ state }: { readonly state: ImportState }): ReactNode {
   return null;
 }
 
+// The control a guide step marks for each status filter (#4710).
+const FILTER_HELP_TARGETS = {
+  active: helpTarget("codingWorkbench.history.active"),
+  completed: helpTarget("codingWorkbench.history.completed"),
+} as const;
+
 function HistoryFilters({
   history,
   status,
@@ -262,6 +274,7 @@ function HistoryFilters({
             key={value}
             type="button"
             aria-pressed={status === value}
+            {...FILTER_HELP_TARGETS[value]}
             onClick={() => setStatus(value)}
           >
             {t(`codingWorkbench.history.${value}`)}{" "}
@@ -333,8 +346,16 @@ function UpdatedAt({ updatedAt }: { readonly updatedAt: number }): ReactNode {
 }
 
 const EXPORT_FORMATS = [
-  { format: "json", label: "codingWorkbench.history.exportJson" },
-  { format: "markdown", label: "codingWorkbench.history.exportMarkdown" },
+  {
+    format: "json",
+    label: "codingWorkbench.history.exportJson",
+    anchor: helpTarget("codingWorkbench.history.exportJson"),
+  },
+  {
+    format: "markdown",
+    label: "codingWorkbench.history.exportMarkdown",
+    anchor: helpTarget("codingWorkbench.history.exportMarkdown"),
+  },
 ] as const;
 
 // The human asks for the file; it is built by the local server, redacted, and saved through the
@@ -358,13 +379,14 @@ function ExportTask({ task }: { readonly task: CodingHistoryTask }): ReactNode {
   return (
     <>
       <div className={styles.cmpExport}>
-        {EXPORT_FORMATS.map(({ format, label }) => (
+        {EXPORT_FORMATS.map(({ format, label, anchor }) => (
           <button
             key={format}
             className={styles.cmpSecondary}
             type="button"
             title={t("codingWorkbench.history.exportHint")}
             disabled={busy}
+            {...anchor}
             onClick={() => void run(format)}
           >
             {t(label)}

@@ -7,6 +7,7 @@ import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { pinMemory, unpinMemory } from "@/lib/memory-api";
 import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import { helpTarget } from "../../components/desktop/help/helpTarget";
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 
 interface MemoryProfileProps {
@@ -82,6 +83,7 @@ function ProfileEntry({ entry, onOpenDetail, busy, onToggle }: ProfileEntryProps
         type="button"
         className="lk-btn lk-btn-ghost"
         data-profile-pin
+        {...helpTarget("memoria.actions.pin")}
         aria-label={t(pinned ? "memoria.actions.unpinEntry" : "memoria.actions.pinEntry", {
           entry: text.slice(0, 60),
         })}
@@ -145,7 +147,9 @@ export function MemoryProfile({
   if (entries.length === 0 && error === null) return null;
   return (
     <section className="mc-section" aria-label={t("memoria.profileTitle")}>
-      <h2 className="lk-section-head">{t("memoria.profileTitle")}</h2>
+      <h2 className="lk-section-head" {...helpTarget("memoria.profileTitle")}>
+        {t("memoria.profileTitle")}
+      </h2>
       <p className="auto-when">{t("memoria.profileChatBudget")}</p>
       <ul className="mc-list" ref={listRef}>
         {entries.map((entry) => (

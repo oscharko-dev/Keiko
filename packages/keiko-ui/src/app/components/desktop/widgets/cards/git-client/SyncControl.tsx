@@ -8,6 +8,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { GitRepositorySummary, GitRepositorySummaryRemote } from "@/lib/types";
+import { helpTarget } from "../../../help/helpTarget";
 import { Icons } from "../../../Icons";
 import { PRIMARY_BTN, SECONDARY_BTN, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
 import type { SyncOutcomeView } from "./sync-outcome";
@@ -242,6 +243,7 @@ export function SyncControl({
         })}
         aria-describedby={descriptionId}
         onClick={onRun}
+        {...helpTarget("gitClientWindow.sync.push")}
       >
         <ResetIcon size={12} /> {busy ? "Syncing" : view.label}
       </button>

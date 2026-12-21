@@ -14,6 +14,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { unreadableLocation } from "../../../windows/listedRegistration";
+import { helpTarget } from "../../../help/helpTarget";
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import {
@@ -238,10 +239,20 @@ export function ConnectPanel({
         <p style={CONNECT_SUBTITLE_STYLE}>{t("gitClientWindow.ui.connectHint")}</p>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 22 }}>
-          <button type="button" style={PRIMARY_BTN} onClick={onConnect}>
+          <button
+            type="button"
+            style={PRIMARY_BTN}
+            onClick={onConnect}
+            {...helpTarget("gitClientWindow.ui.connectRepo")}
+          >
             <FolderIcon size={16} /> {t("gitClientWindow.ui.connectRepo")}
           </button>
-          <button type="button" style={SECONDARY_BTN} onClick={onClone}>
+          <button
+            type="button"
+            style={SECONDARY_BTN}
+            onClick={onClone}
+            {...helpTarget("gitClientWindow.ui.cloneFromUrl")}
+          >
             <LinkIcon size={15} /> {t("gitClientWindow.ui.cloneFromUrl")}
           </button>
         </div>

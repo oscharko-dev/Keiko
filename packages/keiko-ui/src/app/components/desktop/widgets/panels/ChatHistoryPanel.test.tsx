@@ -182,6 +182,10 @@ describe("ChatHistoryPanel", () => {
     );
     // A click during the session bootstrap created nothing and reported a false "no model" error.
     expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "New" })).toHaveAttribute(
+      "data-help-target",
+      "chatHistoryPanel.ui.new",
+    );
 
     view.rerender(
       <ChatSessionProvider value={makeSession({ loading: false, openNewChat })}>
@@ -342,6 +346,10 @@ describe("ChatHistoryPanel", () => {
     renderPanel(makeSession({ chats: [chat], replaceChat }));
 
     await user.click(screen.getByRole("tab", { name: /deleted/i }));
+    expect(screen.getByRole("button", { name: /restore/i })).toHaveAttribute(
+      "data-help-target",
+      "chat.history.action.restoreLabel",
+    );
     await user.click(screen.getByRole("button", { name: /restore/i }));
 
     await waitFor(() => expect(updateChat).toHaveBeenCalledWith("chat-1", { status: "open" }));
@@ -481,6 +489,10 @@ describe("ChatHistoryPanel", () => {
       makeSession({ chats: [makeChat(), makeChat({ id: "chat-2", title: "Bug hunt" })] }),
     );
     await user.click(screen.getByRole("checkbox", { name: "Select all displayed chats" }));
+    expect(screen.getByRole("textbox", { name: "Search chat history" })).toHaveAttribute(
+      "data-help-target",
+      "chatHistoryPanel.ui.search",
+    );
     await user.type(screen.getByRole("textbox", { name: "Search chat history" }), "Bug");
     expect(screen.getByRole("button", { name: "Delete selected (0)" })).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: "Select all displayed chats" }));
@@ -609,6 +621,10 @@ describe("ChatHistoryPanel", () => {
     const input = screen.getByDisplayValue("Old title");
     await user.clear(input);
     await user.type(input, "New title");
+    expect(screen.getByRole("button", { name: /^Save\b/ })).toHaveAttribute(
+      "data-help-target",
+      "common.save",
+    );
     await user.click(screen.getByRole("button", { name: /^Save\b/ }));
 
     await waitFor(() => expect(updateChat).toHaveBeenCalledWith("chat-1", { title: "New title" }));
@@ -620,6 +636,14 @@ describe("ChatHistoryPanel", () => {
     renderPanel();
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: /active/i })).toHaveAttribute(
+      "data-help-target",
+      "chat.history.tab.active",
+    );
+    expect(screen.getByRole("tab", { name: /deleted/i })).toHaveAttribute(
+      "data-help-target",
+      "chat.history.tab.deleted",
+    );
     const panelId = tabs[0]?.getAttribute("aria-controls");
     expect(panelId).toBeTruthy();
     // Both tabs control the same panel (single panel, switching content).
@@ -783,6 +807,9 @@ describe("ChatHistoryPanel", () => {
     const deleteButtons = screen
       .getAllByRole("article")
       .flatMap((row) => within(row).getAllByRole("button", { name: /^Delete\b/ }));
+    for (const renameButton of renameButtons) {
+      expect(renameButton).toHaveAttribute("data-help-target", "chat.history.action.renameLabel");
+    }
     const renameNames = renameButtons.map((btn) => btn.getAttribute("aria-label"));
     const deleteNames = deleteButtons.map((btn) => btn.getAttribute("aria-label"));
     expect(new Set(renameNames).size).toBe(renameNames.length);
@@ -803,6 +830,10 @@ describe("ChatHistoryPanel", () => {
     renderPanel(makeSession({ chats: [chat] }));
 
     await user.click(screen.getByRole("tab", { name: /deleted/i }));
+    expect(screen.getByRole("button", { name: /^Rename\b/ })).toHaveAttribute(
+      "data-help-target",
+      "chat.history.action.renameLabel",
+    );
     await user.click(screen.getByRole("button", { name: /^Rename\b/ }));
 
     expect(screen.getByDisplayValue("Sprint triage")).toBeInTheDocument();
