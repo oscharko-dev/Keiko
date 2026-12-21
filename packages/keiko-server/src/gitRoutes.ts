@@ -1262,11 +1262,15 @@ function normalizeNoIndexDiff(
   sourceTruncated: boolean,
   abortSignal: AbortSignal | undefined,
 ): GitProcessResult {
+  // The snapshot is outside the checkout, but Git still reads the host's line-ending policy.
+  // Exit 1 with a conversion warning is a real diff. A partial failed read is never a preview.
   const expectedDifference =
-    (result.exitCode === 1 || result.truncated) &&
+    (result.exitCode === 1 || isCapTerminatedTruncation(result)) &&
+    result.refusal === undefined &&
+    result.aborted !== true &&
     result.timedOut !== true &&
     abortSignal?.aborted !== true &&
-    result.stderr.length === 0 &&
+    stderrHoldsOnlyGitWarnings(result.stderr) &&
     result.stdout.startsWith("diff --git ");
   return expectedDifference
     ? { ...result, exitCode: 0, truncated: result.truncated || sourceTruncated }

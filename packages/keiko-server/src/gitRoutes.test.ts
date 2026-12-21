@@ -1671,6 +1671,70 @@ describe("GET /api/git/diff", () => {
 });
 
 describe("GET /api/git/diff/structured", () => {
+  it.each(["raw", "structured"])(
+    "renders an untracked LF file with the Windows Git conversion warning (%s)",
+    async (view) => {
+      await runRealGit(["init", "--quiet"]);
+      await writeFile(join(root, "notes.txt"), "added\n", "utf8");
+      const runner: GitProcessRunner = async (args, options) => {
+        if (!args.includes("--no-index")) return defaultGitProcessRunner(args, options);
+        const result = await defaultGitProcessRunner(
+          ["-c", "core.autocrlf=true", ...args],
+          options,
+        );
+        expect(result).toMatchObject({
+          exitCode: 1,
+          stderr: expect.stringMatching(/^warning: .*CRLF/mu),
+        });
+        return result;
+      };
+      const path = `root=${encodeURIComponent(root)}&path=notes.txt`;
+      if (view === "structured") {
+        const response = await handleGitStructuredDiff(
+          ctx(`/api/git/diff/structured?${path}&scope=unstaged`),
+          deps(runner),
+        );
+        expect(response.status).toBe(200);
+        expect(response.body).toMatchObject({ files: [{ status: "added", addedLines: 1 }] });
+      } else {
+        const response = await handleGitDiff(ctx(`/api/git/diff?${path}&scope=all`), deps(runner), {
+          runner,
+          maxDiffBytes: 4096,
+          maxStatusBytes: 4096,
+          maxChanges: 10,
+        });
+        expect(response.status).toBe(200);
+        expect(response.body).toHaveProperty("diff", expect.stringContaining("+added"));
+      }
+    },
+  );
+
+  it.each([
+    { stderr: "warning: conversion\nfatal: missing" },
+    { exitCode: 128, truncated: true },
+    { aborted: true },
+    { timedOut: true },
+    { stdout: "malformed" },
+  ])("rejects unsuccessful no-index output with %o", async (failure) => {
+    await writeFile(join(root, "notes.txt"), "added\n", "utf8");
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(ok("notes.txt\0"))
+      .mockResolvedValueOnce({
+        ...ok("diff --git a/notes.txt b/notes.txt\n"),
+        exitCode: 1,
+        ...failure,
+      });
+    const result = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree&path=notes.txt`),
+      deps(runner),
+    );
+    expect(runner.mock.calls.at(-1)?.[0]).toContain("--no-index");
+    expect(result.status).toBe(500);
+  });
+
   it("renders an untracked text file as a complete added-file diff", async (): Promise<void> => {
     await runRealGit(["init", "--quiet"]);
     await writeFile(join(root, "notes.txt"), "first line\nsecond line\n", "utf8");
