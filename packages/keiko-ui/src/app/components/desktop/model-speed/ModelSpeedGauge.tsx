@@ -216,7 +216,7 @@ function useGaugeTipPosition(
     if (anchor === null || tip === null || reading === null) return;
     let frame = 0;
     let previous = "";
-    const gap = parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
+    const gap = Number.parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
     const update = (): void => {
       const height = reading.scrollHeight + tip.offsetHeight - tip.clientHeight;
       const position = viewportOverlayPosition({
