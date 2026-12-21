@@ -2581,6 +2581,32 @@ export function FilesWidget({
       />
     ) : null;
 
+  const renderMutationButtons = (): ReactNode => {
+    if (!mutationsEnabled) return null;
+    return (
+      <>
+        <button
+          className="files-refresh"
+          type="button"
+          onClick={() => startNewEntry("new-file", currentDirectoryPath)}
+          title={t("filesWidget.newFile")}
+          aria-label={t("filesWidget.newFile")}
+        >
+          <FileGlyphIcon size={13} />
+        </button>
+        <button
+          className="files-refresh"
+          type="button"
+          onClick={() => startNewEntry("new-folder", currentDirectoryPath)}
+          title={t("filesWidget.newFolder")}
+          aria-label={t("filesWidget.newFolder")}
+        >
+          <FolderIcon size={13} />
+        </button>
+      </>
+    );
+  };
+
   const renderRootBar = (): ReactNode => (
     <FilesRootBar
       showNavigation={presentation === "directory"}
@@ -2596,7 +2622,18 @@ export function FilesWidget({
       onOpen={openRoot}
       onUp={goUp}
       onRoot={() => goToDirectory(null)}
-    />
+    >
+      {renderMutationButtons()}
+      <button
+        className="files-refresh"
+        type="button"
+        onClick={refreshCurrentDirectory}
+        title={t("filesWidget.refresh")}
+        aria-label={t("filesWidget.refresh")}
+      >
+        <ResetIcon size={13} />
+      </button>
+    </FilesRootBar>
   );
 
   const renderGitSummary = (): ReactNode => {
@@ -2645,34 +2682,6 @@ export function FilesWidget({
           </button>
         ) : null}
       </output>
-    );
-  };
-
-  const renderMutationButtons = (): ReactNode => {
-    if (!mutationsEnabled) return null;
-    return (
-      <>
-        <button
-          className="files-refresh"
-          style={{ right: 62 }}
-          type="button"
-          onClick={() => startNewEntry("new-file", currentDirectoryPath)}
-          title={t("filesWidget.newFile")}
-          aria-label={t("filesWidget.newFile")}
-        >
-          <FileGlyphIcon size={13} />
-        </button>
-        <button
-          className="files-refresh"
-          style={{ right: 34 }}
-          type="button"
-          onClick={() => startNewEntry("new-folder", currentDirectoryPath)}
-          title={t("filesWidget.newFolder")}
-          aria-label={t("filesWidget.newFolder")}
-        >
-          <FolderIcon size={13} />
-        </button>
-      </>
     );
   };
 
@@ -2900,16 +2909,6 @@ export function FilesWidget({
           {tGit("git.decorationsIncomplete", { count: gitStatusState.status.maxChanges })}
         </output>
       ) : null}
-      <button
-        className="files-refresh"
-        type="button"
-        onClick={refreshCurrentDirectory}
-        title={t("filesWidget.refresh")}
-        aria-label={t("filesWidget.refresh")}
-      >
-        <ResetIcon size={13} />
-      </button>
-      {renderMutationButtons()}
       {(presentation !== "project" || expanded.has("")) &&
       hasUnreadableVisibleLink(currentDirectoryPath ?? "") ? (
         <span id={unreadableReasonId} className={presentationStyles.cmpScreenReaderOnly}>
