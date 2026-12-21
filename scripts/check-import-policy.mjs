@@ -201,6 +201,10 @@ const CODING_RUNTIME_NETWORK_CAPABILITY_FILES = new Set([
 //                                           process seam.
 //   * `secureWorkspaceTextReadPlatformNode.ts` — `execFile` for platform code-identity inspection.
 //   * `windowsPortableAuthenticode.ts`    — `execFile`/`spawnSync` for Windows Authenticode checks.
+//   * `windowsUnguardedRuntime.ts`        — the Windows runtime tree started when the supervisor is
+//                                           blocked (#4931): the helper probe, the plain child
+//                                           (`shell: false`, `windowsHide`), `taskkill` and the
+//                                           process table, all through trusted System32 paths.
 //   * `opencodeFunctionalHarness/_support.ts` — the test-only harness above; spawns the real
 //                                           sidecar under test.
 const CODING_RUNTIME_PROCESS_CAPABILITY_FILES = new Set([
@@ -210,6 +214,7 @@ const CODING_RUNTIME_PROCESS_CAPABILITY_FILES = new Set([
   `${CODING_RUNTIME_ROOT}secureWorkspaceTextReadNodeProcess.ts`,
   `${CODING_RUNTIME_ROOT}secureWorkspaceTextReadPlatformNode.ts`,
   `${CODING_RUNTIME_ROOT}windowsPortableAuthenticode.ts`,
+  `${CODING_RUNTIME_ROOT}windowsUnguardedRuntime.ts`,
   // Reads macOS memory pressure with one fixed sysctl key; no input reaches the command.
   `${CODING_RUNTIME_ROOT}hostMemoryPressure.ts`,
   `${CODING_RUNTIME_ROOT}opencodeFunctionalHarness/_support.ts`,

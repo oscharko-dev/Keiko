@@ -91,6 +91,12 @@ Pending and failed source intents retain the existing send-admission hold; the s
 validates the captured source identity before admission and persistence. The per-item completion promise is used only to bind canonical TTS to
 the matching assistant message.
 
+The handoff captures the staged files with the turn. If that selection exceeds the combined
+16-file limit, the Voice strip explains that the files will stay staged. Chat submits the final
+transcript on the ordinary buffered path without document extraction, file descriptors or an
+image request. The completion notice confirms which material stayed behind. This preserves the
+accepted transcript and leaves the selection intact for a later question (ADR-0114 D5).
+
 The browser-side Voice handoff FIFO is not the only concurrency boundary. At the BFF, every canonical
 turn runs through one store-bound serializer lane keyed by `chatId`. Buffered desktop sends, SSE desktop
 streams, and grounded asks share that lane across routes and concurrent clients. Admission, the prompt

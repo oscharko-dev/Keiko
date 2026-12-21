@@ -2,6 +2,7 @@
 // owners import it without loading the retrieval view and its server dependencies.
 
 import type { RetrievalReference } from "@oscharko-dev/keiko-contracts";
+import type { KnowledgeEmbeddingEpoch } from "./knowledge-embedding-epoch.js";
 
 /** A runaway guard, not a ration: healthy follow-up search never comes near it. */
 export const KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX = 24;
@@ -17,6 +18,7 @@ export interface KnowledgeRetrievalTurn {
   /** Searches admitted and still running; they count against the budget until they settle. */
   inFlight: number;
   emptyStreak: number;
+  embeddingEpoch: KnowledgeEmbeddingEpoch | undefined;
   readonly seen: Set<string>;
   /**
    * The count of references the turn's grounded prompts may number (all candidates, not only the
@@ -45,11 +47,20 @@ export function createKnowledgeRetrievalTurn(): KnowledgeRetrievalTurn {
     searches: 0,
     inFlight: 0,
     emptyStreak: 0,
+    embeddingEpoch: undefined,
     seen: new Set(),
     citationBase: undefined,
     citable: [],
     delivered: new Map(),
   };
+}
+
+export function bindTurnEmbeddingEpoch(
+  turn: KnowledgeRetrievalTurn,
+  epoch: KnowledgeEmbeddingEpoch,
+): KnowledgeEmbeddingEpoch {
+  turn.embeddingEpoch ??= epoch;
+  return turn.embeddingEpoch;
 }
 
 /**
@@ -71,6 +82,8 @@ export function citationNumberFor(
 
 /** What a grounded answer reads from its tool turn to cite follow-up search passages. */
 export interface KnowledgeCitationReadout {
+  /** Pins the initial grounded retrieval and native tool follow-ups to the same epoch. */
+  readonly bindEmbeddingEpoch?: (epoch: KnowledgeEmbeddingEpoch) => KnowledgeEmbeddingEpoch;
   /** Numbers follow-up passages after `count` prompt references; the first call wins. */
   readonly open: (count: number) => void;
   /** The count passages are numbered after; undefined until a prompt opened the turn. */
@@ -81,6 +94,7 @@ export interface KnowledgeCitationReadout {
 
 export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): KnowledgeCitationReadout {
   return {
+    bindEmbeddingEpoch: (epoch): KnowledgeEmbeddingEpoch => bindTurnEmbeddingEpoch(turn, epoch),
     open: (count): void => {
       turn.citationBase ??= count;
     },

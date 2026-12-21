@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 import type { ReactNode } from "react";
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
@@ -42,10 +44,10 @@ function LivePodWorkspaceAction({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
-    <button
+    <Button
       type="button"
       aria-label={ariaLabel}
-      className={primary ? "lk-btn lk-btn-primary" : "lk-btn lk-btn-ghost"}
+      variant={primary ? "primary" : "ghost"}
       disabled={disabled}
       draggable={!disabled}
       title={t(
@@ -68,6 +70,6 @@ function LivePodWorkspaceAction({
       }}
     >
       {t("chat.jira.addToWorkspace")}
-    </button>
+    </Button>
   );
 }

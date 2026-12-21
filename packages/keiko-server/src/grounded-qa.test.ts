@@ -5480,6 +5480,7 @@ describe("handleGroundedAsk", () => {
     });
     const seeded = await seedCapsuleWithVectors(knowledgeStore, {
       capsuleId: "cap-local",
+      chunkingOptions: { maxTokens: 128, minTokens: 0, overlapTokens: 0 },
     });
     updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
     knowledgeStore.close();
@@ -5503,13 +5504,32 @@ describe("handleGroundedAsk", () => {
     const verify = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
     });
-    const auditKinds = verify._internal.db
-      .prepare(
-        "SELECT kind FROM capsule_audit_events WHERE capsule_id = :c ORDER BY occurred_at ASC, kind ASC",
-      )
-      .all({ c: seeded.capsuleId }) as unknown as readonly { readonly kind: string }[];
-    verify.close();
-    expect(auditKinds.map((row) => row.kind)).toEqual([]);
+    try {
+      const audit = verify._internal.db
+        .prepare(
+          "SELECT kind, details_json FROM capsule_audit_events WHERE capsule_id = :c ORDER BY kind ASC",
+        )
+        .all({ c: seeded.capsuleId }) as unknown as readonly {
+        readonly kind: string;
+        readonly details_json: string;
+      }[];
+      const passage = {
+        sourceIds: [seeded.sourceId],
+        chunkIds: [expect.stringMatching(/^[a-f0-9]{16}$/u) as unknown],
+        referenceCount: 1,
+      };
+      expect(
+        audit.map(({ kind, details_json }) => ({
+          kind,
+          details: JSON.parse(details_json) as unknown,
+        })),
+      ).toEqual([
+        { kind: "answer-context-assembled", details: { ...passage, citationCount: 1 } },
+        { kind: "retrieval-performed", details: { ...passage, noEvidence: false } },
+      ]);
+    } finally {
+      verify.close();
+    }
   });
 
   it("maps ClarificationNeededError to an actionable 400 clarification response", async () => {

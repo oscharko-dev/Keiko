@@ -83,6 +83,14 @@ import type {
 } from "./runtimeProcessSupervisor.js";
 
 import {
+  probeWindowsHelperLaunch,
+  recordProcessGuardUnavailable,
+  windowsUnguardedProcessHost,
+  WindowsUnguardedRuntimeTree,
+  type HelperLaunchProbe,
+  type UnguardedProcessHost,
+} from "./windowsUnguardedRuntime.js";
+import {
   prepareWindowsHelperCopyCustody,
   windowsHelperCopyCustody,
   type WindowsHelperCopyCustody,
@@ -122,6 +130,10 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly activityLog?: ServerLogSink | undefined;
   readonly probeAvailability?: (() => BackendAvailability) | undefined;
   readonly resolveGitExecutable?: (() => AttestedDarwinGitExecutable) | undefined;
+  /** Windows: can the verified supervisor copy start at all? Test seam (#4931). */
+  readonly probeHelperLaunch?: HelperLaunchProbe | undefined;
+  /** Windows: the host of a tree run without the supervisor. Test seam (#4931). */
+  readonly unguardedProcessHost?: UnguardedProcessHost | undefined;
 }
 
 interface ValidatedBackendOptions {
@@ -137,6 +149,8 @@ interface ValidatedBackendOptions {
   readonly activityLog: ServerLogSink;
   readonly probeAvailability: () => BackendAvailability;
   readonly resolveGitExecutable: () => AttestedDarwinGitExecutable;
+  readonly probeHelperLaunch: HelperLaunchProbe;
+  readonly unguardedProcessHost: UnguardedProcessHost | undefined;
 }
 
 export function createNativeRuntimeProcessBackend(
@@ -184,6 +198,11 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
               correlationId: request.runId,
             });
       prepared = preparedNativeHelper(copy, request.runId, admission);
+      const unguarded = await this.unguardedFallback(request, copy, admission);
+      if (unguarded !== undefined) {
+        prepared.discard();
+        return unguarded;
+      }
       return this.spawnConfined(request, sandbox, prepared);
     } catch (error) {
       prepared?.discard();
@@ -191,6 +210,35 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       throw error;
     }
   };
+
+  // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
+  // run. When the verified copy cannot start, the runtime runs as a plain child process guarded by
+  // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
+  private async unguardedFallback(
+    request: RuntimeSupervisorLaunchRequest,
+    copy: VerifiedHelperExecutionCopy | undefined,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<WindowsUnguardedRuntimeTree | undefined> {
+    if (copy === undefined) return undefined;
+    const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
+    admission.signal.throwIfAborted();
+    if (outcome === "started") return undefined;
+    recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
+    const paths = validateLaunchPacketRequest(request, {
+      ...this.options,
+      safeRealFile,
+      safeRealDirectory,
+      pathIsContained,
+      invalidRequest,
+    });
+    admission.signal.throwIfAborted();
+    admission.beforeSpawn();
+    return WindowsUnguardedRuntimeTree.start(
+      { runId: request.runId, args: request.args, env: request.env, ...paths },
+      this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
+      this.options.activityLog,
+    );
+  }
 
   private spawnConfined(
     request: RuntimeSupervisorLaunchRequest,
@@ -248,6 +296,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   }
 
   public signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {
+    if (tree instanceof WindowsUnguardedRuntimeTree) {
+      tree.terminate();
+      return;
+    }
     // The portable GUI helper cannot assume that a shared Windows console exists, so both
     // shutdown modes terminate the contained Job Object; the distinction is retained in the
     // protocol for a future qualified cooperative-shutdown implementation.
@@ -255,10 +307,12 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   }
 
   public waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean> {
+    if (tree instanceof WindowsUnguardedRuntimeTree) return tree.waitForProof(timeoutMs);
     return nativeTree(tree).waitForProof(timeoutMs);
   }
 
   public reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean> {
+    if (tree instanceof WindowsUnguardedRuntimeTree) return tree.reconcile();
     return Promise.resolve(nativeTree(tree).hasReapProof());
   }
 }
@@ -384,6 +438,14 @@ function effectiveLaunchPacket(
       );
 }
 
+const startedHelperProbe: HelperLaunchProbe = () => Promise.resolve("started");
+
+// A test that injects its own helper spawn has no real helper to probe: its fake answers.
+function helperLaunchProbe(options: NativeRuntimeProcessBackendOptions): HelperLaunchProbe {
+  if (options.probeHelperLaunch !== undefined) return options.probeHelperLaunch;
+  return options.spawnHelper === undefined ? probeWindowsHelperLaunch : startedHelperProbe;
+}
+
 function validateBackendOptions(
   options: NativeRuntimeProcessBackendOptions,
 ): ValidatedBackendOptions {
@@ -413,6 +475,8 @@ function validateBackendOptions(
     activityLog: options.activityLog ?? processServerLogSink(),
     probeAvailability: options.probeAvailability ?? probeBackends,
     resolveGitExecutable: options.resolveGitExecutable ?? resolveDarwinGitExecutable,
+    probeHelperLaunch: helperLaunchProbe(options),
+    unguardedProcessHost: options.unguardedProcessHost,
     ...(gatewayConfinement === undefined ? {} : { gatewayConfinement }),
   };
 }

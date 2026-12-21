@@ -166,6 +166,118 @@ test("ordinary Chat restores a pending approval and completed receipt without du
   expect(counts().confirmations).toBe(before.confirmations + 1);
 });
 
+async function startCloudSync(page: Page, card: Locator, jql: string): Promise<string> {
+  await card.getByLabel("JQL filter (optional)", { exact: true }).fill(jql);
+  const accepted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/sync-jobs"),
+  );
+  await card.getByRole("button", { name: "Start sync", exact: true }).click();
+  const result = await accepted;
+  expect(result.status()).toBe(202);
+  expect(result.request().postDataJSON()).toEqual({ projectKeys: ["KEIKO"], jql });
+  const body = (await result.json()) as { readonly capsuleId: string };
+  return body.capsuleId;
+}
+
+test("Jira Cloud selects scope, completes sync and cancels an active run in Connectors", async ({
+  page,
+}) => {
+  await openJiraChat(page, "approval");
+  await page.goto("/atlassian-connectors");
+  const cloud = page.getByTestId("acx-connector").filter({ hasText: "Jira Cloud sync fixture" });
+  await cloud.getByRole("button", { name: "Manage", exact: true }).click();
+  await cloud.getByLabel("Jira project keys", { exact: true }).fill("KEIKO");
+  await cloud.getByRole("button", { name: "Add key", exact: true }).click();
+
+  const synced = await startCloudSync(page, cloud, "status = Open");
+  await expect(cloud.getByTestId("acx-sync-badge")).toHaveText("Succeeded");
+  await expect(cloud.getByTestId("acx-sync-changes")).toBeVisible();
+  const detail = await api(page, `/api/local-knowledge/capsules/${encodeURIComponent(synced)}`);
+  expect(detail.body).toMatchObject({
+    capsule: { id: synced, lifecycleState: "ready" },
+    health: { documentCount: 1, failedDocuments: 0 },
+  });
+
+  const cancelled = await startCloudSync(page, cloud, "status = Closed");
+  await expect(cloud.getByTestId("acx-sync-badge")).toHaveText("Running");
+  const cancel = cloud.getByRole("button", { name: "Cancel sync", exact: true });
+  await expect(cancel).toHaveAttribute("data-variant", "ghost");
+  await cancel.click();
+  await expect(cloud.getByTestId("acx-sync-badge")).toHaveText("Cancelled");
+  const stopped = await api(page, `/api/local-knowledge/capsules/${encodeURIComponent(cancelled)}`);
+  expect(stopped.body).toMatchObject({ health: { documentCount: 0 } });
+});
+
+const GITHUB_POD_NAME = "GitHub documentation fixture";
+const GITHUB_PODS_PATH = "/api/github-connectors/pods";
+const GITHUB_CONNECTIONS_PATH = "/api/github-connectors/connections";
+
+async function createFixtureGitHubPod(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
+  await page.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^GitHub\b/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect GitHub" });
+  const form = dialog.getByRole("form", { name: "Create GitHub Pod" });
+  await form.getByLabel("Name", { exact: true }).fill(GITHUB_POD_NAME);
+  await form.getByText("Which token do I create?", { exact: true }).click();
+  await expect(form.getByText("Pull requests: Read-only", { exact: true })).toBeVisible();
+  await form.getByText("Which token do I create?", { exact: true }).click();
+  await expect(form.getByLabel("Address", { exact: true })).toHaveValue("https://github.com");
+  const token = form.getByLabel("Access token", { exact: true });
+  await expect(token).toHaveAttribute("type", "password");
+  await token.fill("synthetic-github-browser-original");
+  await form.getByRole("button", { name: "Verify connection", exact: true }).click();
+  await form.getByRole("checkbox", { name: "keiko-fixture/guide", exact: true }).check();
+  await form.getByRole("button", { name: "Create GitHub Pod", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const row = page.getByTestId("github-pod").filter({ hasText: GITHUB_POD_NAME });
+  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(row.getByText("keiko-fixture/guide", { exact: true })).toBeVisible();
+  return row;
+}
+
+async function githubPodAction(page: Page, row: Locator, action: string): Promise<void> {
+  await row.getByRole("button", { name: `More actions: ${GITHUB_POD_NAME}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
+test("GitHub Pod verifies, changes repositories and token, and retires its last connection", async ({
+  page,
+}) => {
+  await openJiraChat(page, "approval");
+  const row = await createFixtureGitHubPod(page);
+  await githubPodAction(page, row, "Edit GitHub Pod");
+  const form = page.getByRole("form", { name: "Edit GitHub Pod" });
+  await form.getByRole("checkbox", { name: "keiko-fixture/samples", exact: true }).check();
+  await form.getByRole("button", { name: "Save GitHub Pod", exact: true }).click();
+  await expect(
+    row.getByText("keiko-fixture/guide, keiko-fixture/samples", { exact: true }),
+  ).toBeVisible();
+  await githubPodAction(page, row, "Replace token");
+  await row
+    .getByLabel("New access token", { exact: true })
+    .fill("synthetic-github-browser-replacement");
+  await row.getByRole("button", { name: "Save token", exact: true }).click();
+  await expect(row.getByText("GitHub connection verified.", { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await api(page, GITHUB_CONNECTIONS_PATH)).body)
+    .toMatchObject({ connections: [{ accountLogin: "keiko-fixture-user" }] });
+
+  const remove = row.getByRole("button", { name: `Delete ${GITHUB_POD_NAME}`, exact: true });
+  await remove.click();
+  const confirm = row.getByRole("alertdialog", { name: /^Remove this GitHub Pod\?/u });
+  await expect(confirm.getByRole("button", { name: "Keep Pod", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await remove.click();
+  await confirm.getByRole("button", { name: "Remove Pod", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect((await api(page, GITHUB_PODS_PATH)).body).toMatchObject({ pods: [] });
+  expect((await api(page, GITHUB_CONNECTIONS_PATH)).body).toMatchObject({ connections: [] });
+});
+
 test("Stop revokes a restored pending approval and permits a fresh read without writing", async ({
   page,
 }) => {

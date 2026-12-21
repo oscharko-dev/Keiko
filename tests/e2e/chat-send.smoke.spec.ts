@@ -1,3 +1,4 @@
+import { directStreamSlotNames } from "../../packages/keiko-ui/src/lib/browser-stream-slots.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -51,7 +52,7 @@ interface ChatResponse {
 }
 
 function createProjectFixture(): string {
-  const root = mkdtempSync(join(tmpdir(), "keiko-e2e-chatsend-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-chatsend-")));
   tempProjects.push(root);
   mkdirSync(join(root, "docs"), { recursive: true });
   writeFileSync(join(root, "README.md"), "# Keiko chat-send smoke fixture\n", "utf8");
@@ -110,9 +111,19 @@ async function seedChatWindow(page: Page, chat: ChatResponse["chat"]): Promise<v
   );
 }
 
-test.afterEach(() => {
+// This server outlives the browser context. Retire the registered project before removing
+// its directory so the next New Chat cannot open a missing workspace.
+test.afterEach(async ({ request }): Promise<void> => {
   for (const root of tempProjects.splice(0)) {
-    rmSync(root, { recursive: true, force: true });
+    try {
+      const removed = await request.delete("/api/projects", {
+        params: { path: root },
+        headers: { ...MUTATION_HEADERS, "Content-Type": "application/json" },
+      });
+      expect(removed.status(), await removed.text()).toBe(204);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 
@@ -120,7 +131,7 @@ async function connectedReadMetadataChat(request: APIRequestContext): Promise<{
   readonly chat: ChatResponse["chat"];
   readonly projectPath: string;
 }> {
-  const projectPath = realpathSync(createProjectFixture());
+  const projectPath = createProjectFixture();
   mkdirSync(join(projectPath, "src"));
   writeFileSync(
     join(projectPath, "src/read.ts"),
@@ -272,6 +283,71 @@ test("sends a chat message and streams a persisted assistant reply @smoke", asyn
   await page.goto("/");
   const reopened = page.getByRole("region", { name: "Chat — E2E chat send" });
   await expect(reopened.getByText(new RegExp(REPLY_MARKER))).toBeVisible({ timeout: 30_000 });
+});
+
+// Hold all real origin slots from another tab, so the Chat never reaches the provider until
+// the tab closes. No sleep or provider delay decides which side of admission Stop reaches.
+async function occupyStreamSlots(page: Page): Promise<Page> {
+  const holder = await page.context().newPage();
+  await holder.goto("/api/health");
+  await holder.evaluate(async (slots) => {
+    const hold = (name: string): Promise<void> =>
+      new Promise<void>((ready, reject) => {
+        void navigator.locks
+          .request(name, () => {
+            ready();
+            return new Promise<void>(() => undefined);
+          })
+          .catch(reject);
+      });
+    await Promise.all(slots.map(hold));
+  }, directStreamSlotNames());
+  await page.bringToFront();
+  return holder;
+}
+
+test("Stop returns a queued Chat question to the saved draft and leaves no transcript row @smoke", async ({
+  page,
+  request,
+}) => {
+  const holder = await occupyStreamSlots(page);
+  const fixture = await openFixtureComposer(page, request);
+  const composer = page.getByRole("textbox", { name: "Chat message" });
+  const send = page.getByRole("button", { name: "Send message" });
+  const first = "First question waiting for a connection";
+  const draftUrl = "/api/chats/" + fixture.chat.id + "/draft";
+  let sent = 0;
+  page.on("request", (outgoing) => {
+    if (outgoing.url().endsWith("/api/desktop/chat/stream")) sent += 1;
+  });
+  await composer.fill(first);
+  await expect
+    .poll(async () => ((await (await request.get(draftUrl)).json()) as { text: string }).text)
+    .toBe(first);
+  await send.click();
+  await expect(page.getByRole("log").getByText(first, { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(async (slots) => {
+        const { pending } = await navigator.locks.query();
+        return slots.every((name) => pending?.some((lock) => lock.name === name));
+      }, directStreamSlotNames()),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "Cancel response", exact: true }).click();
+  await expect(page.getByRole("log").getByText(first, { exact: true })).toHaveCount(0);
+  await expect(composer).toHaveText(first);
+  await holder.close();
+  expect(sent).toBe(0);
+  await page.reload();
+  await expect(composer).toHaveText(first);
+  const next = "Now send a different question";
+  await composer.fill(next);
+  await send.click();
+  await expectStoredPrompt(request, fixture, next);
+  await expect(page.getByText(new RegExp(REPLY_MARKER))).toBeVisible();
+  await expect(page.getByRole("log").getByText(first, { exact: true })).toHaveCount(0);
+  expect(sent).toBe(1);
 });
 
 test("preserves typed SQL, globs, arithmetic and inline code in the persisted prompt @smoke", async ({

@@ -1,15 +1,37 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
-import { fetchEvidenceManifest, fetchRunReport, patchChatMessage } from "@/lib/api";
+import type { Chat, ChatMessage, ModelCapability, ProjectWithAvailability } from "@/lib/types";
+import {
+  fetchEvidenceManifest,
+  fetchRunReport,
+  patchChatMessage,
+  fetchModels,
+  fetchChatMessages,
+  sendDesktopChat,
+  sendDesktopChatStream,
+} from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { prepareCanonicalVoiceHasher } from "./canonical-voice-hasher";
-import { useChatSession } from "./useChatSession";
+import {
+  clearChatSessionBootstrapCacheForTests,
+  clearCanonicalVoicePageOutboxForTests,
+  useChatSession,
+} from "./useChatSession";
 
 const summaryModule = vi.hoisted(() => ({ loads: 0 }));
 vi.mock("@/lib/run-summary", () => {
   summaryModule.loads += 1;
   throw new TypeError("SYNTHETIC_MODULE_LOAD_DETAIL");
+});
+
+vi.mock("@/lib/chat-tool-events", () => {
+  throw new TypeError("SYNTHETIC_TOOL_LOAD_DETAIL");
+});
+vi.mock("./canonical-voice-queue-delivery", () => {
+  throw new TypeError("SYNTHETIC_DELIVERY_LOAD_DETAIL");
+});
+vi.mock("../format-error", () => {
+  throw new TypeError("SYNTHETIC_FORMAT_LOAD_DETAIL");
 });
 
 const project: ProjectWithAvailability = {
@@ -23,6 +45,7 @@ const project: ProjectWithAvailability = {
 const chat: Chat = {
   id: "synthetic-chat",
   projectPath: project.path,
+  groundingScopeIdentity: "gsi-v1:" + "a".repeat(64),
   title: "Synthetic chat",
   selectedModel: "synthetic-model",
   branchLabel: undefined,
@@ -54,6 +77,8 @@ vi.mock("@/lib/api", async (original) => ({
   fetchRunReport: vi.fn(),
   fetchEvidenceManifest: vi.fn(),
   patchChatMessage: vi.fn(),
+  sendDesktopChat: vi.fn(),
+  sendDesktopChatStream: vi.fn(),
 }));
 vi.mock("@/lib/client-diagnostics", async (original) => ({
   ...(await original<typeof import("@/lib/client-diagnostics")>()),
@@ -81,14 +106,21 @@ vi.mock("@/lib/memory-session-api", () => ({
 beforeAll(async () => {
   await prepareCanonicalVoiceHasher();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearCanonicalVoicePageOutboxForTests();
+  clearChatSessionBootstrapCacheForTests();
+  vi.clearAllMocks();
+});
 
 it("parks run-summary polling with body-free evidence when its module cannot load", async () => {
   const hook = renderHook(() => useChatSession({ autoCreate: false }));
   await waitFor(() =>
     expect(reportClientDiagnostic).toHaveBeenCalledWith("Run summary formatting could not load.", {
-      correlationId: undefined,
-      errorKind: "unknown",
+      kind: "other",
+      moduleLoadFailure: "run-summary-poll",
+      correlationId: expect.any(String),
+      errorKind: "unavailable",
       errorEvidence: { errorClass: "Error", frames: [], causeChain: ["TypeError"] },
     }),
   );
@@ -102,4 +134,84 @@ it("parks run-summary polling with body-free evidence when its module cannot loa
   expect(JSON.stringify(vi.mocked(reportClientDiagnostic).mock.calls)).not.toContain(
     "SYNTHETIC_MODULE_LOAD_DETAIL",
   );
+});
+
+const model: ModelCapability = {
+  id: "synthetic-model",
+  kind: "chat",
+  conversationReady: true,
+  contextWindow: 16_000,
+  maxOutputTokens: 2_000,
+  toolCalling: false,
+  structuredOutput: false,
+  streaming: true,
+  supportsImageInput: false,
+  supportsDocumentInput: false,
+  workflowEligible: false,
+  costClass: "medium",
+  latencyClass: "standard",
+  throughputHint: "test",
+  preferredUseCases: [],
+  knownLimitations: [],
+};
+
+function setupModel(): void {
+  vi.mocked(fetchModels).mockResolvedValueOnce({ models: [model] });
+  vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [] });
+}
+
+function expectModuleFailure(moduleLoadFailure: string, correlationId?: string): void {
+  expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
+    moduleLoadFailure,
+    correlationId: correlationId ?? expect.any(String),
+    kind: "other",
+    errorKind: "unavailable",
+    errorEvidence: expect.objectContaining({ errorClass: "Error" }),
+  });
+  expect(JSON.stringify(vi.mocked(reportClientDiagnostic).mock.calls)).not.toMatch(
+    /SYNTHETIC_[A-Z]+_LOAD_DETAIL|Synthetic question/u,
+  );
+}
+
+it("refuses a stream before dispatch and keeps the private draft if tool events are unavailable", async () => {
+  setupModel();
+  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  act(() => result.current.setDraft("Synthetic question"));
+  await act(async () => {
+    await result.current.sendMessage({ correlationId: "synthetic-tools" });
+  });
+  await waitFor(() => expect(result.current.error).toBe("Something went wrong. Try again."));
+  expect(result.current.draft).toBe("Synthetic question");
+  expect(result.current.sendStatus).toBe("failed");
+  expect(sendDesktopChatStream).not.toHaveBeenCalled();
+  expect(sendDesktopChat).not.toHaveBeenCalled();
+  expectModuleFailure("chat-tool-events", "synthetic-tools");
+  expectModuleFailure("chat-error-format");
+});
+
+it("keeps the first spoken turn queued until explicit action when its delivery module fails", async () => {
+  setupModel();
+  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  act(() => {
+    void result.current.enqueueCanonicalVoiceTurn?.({
+      text: "Synthetic question",
+      clientTurnId: "synthetic-turn",
+      correlationId: "synthetic-delivery",
+      target: { chat, modelId: model.id },
+    });
+  });
+  await waitFor(() => expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(true));
+  expect(sendDesktopChat).not.toHaveBeenCalled();
+  expectModuleFailure("canonical-voice-queue-delivery", "synthetic-delivery");
+  act(() => result.current.retryPendingCanonicalVoiceTurn?.());
+  await waitFor(() => expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(true));
+  expect(
+    vi
+      .mocked(reportClientDiagnostic)
+      .mock.calls.filter(
+        ([, meta]) => meta?.moduleLoadFailure === "canonical-voice-queue-delivery",
+      ),
+  ).toHaveLength(1);
 });

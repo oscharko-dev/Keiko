@@ -1,11 +1,12 @@
 "use client";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT } from "@/app/local-knowledge/connector-drag";
 import type { WorkspaceApi } from "./hooks/useWorkspace.types";
 
 /** Opens the central management windows behind the connector menu's "Manage" links. */
 export interface ConnectorWindows {
   readonly manageServers: () => void;
-  readonly managePods: () => void;
+  readonly managePods: (showOverview?: boolean) => void;
 }
 
 const ConnectorWindowsContext = createContext<ConnectorWindows | undefined>(undefined);
@@ -38,8 +39,11 @@ export function useWorkspaceConnectorWindows(
             manageServers: (): void => {
               add("settings", { initialTab: "mcp" });
             },
-            managePods: (): void => {
+            managePods: (showOverview): void => {
               add("localKnowledge");
+              if (showOverview === true && typeof window !== "undefined") {
+                window.dispatchEvent(new Event(LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT));
+              }
             },
           },
     [add],

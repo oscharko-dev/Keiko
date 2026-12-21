@@ -158,7 +158,7 @@ const CHAT_SEND_REJECTED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["readiness", "generation", "grounding-scope"],
+      values: ["readiness", "generation", "grounding-scope", "attachment-limit"],
     },
   },
   proofIds: ["chat.send.rejected.reason"],
@@ -437,6 +437,20 @@ export function logChatCreationOpenedEvent(
       CHAT_CREATION_OPENED_OPERATION,
       { correlationId: correlationIdOrUnknown(correlationId) },
       { ...model, readinessObservation, completeness: "complete", loss: "none" },
+    ),
+  );
+}
+
+export function logChatAttachmentLimit(correlationId: string | undefined): void {
+  getServerLogger().warn(
+    activityLogEvent(
+      CHAT_SEND_REJECTED_OPERATION,
+      {
+        correlationId: correlationIdOrUnknown(correlationId),
+        status: 400,
+        errorKind: "invalid-request",
+      },
+      { reason: "attachment-limit", modelKind: "unknown", completeness: "complete", loss: "none" },
     ),
   );
 }

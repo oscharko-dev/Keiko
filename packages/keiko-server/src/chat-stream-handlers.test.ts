@@ -2929,6 +2929,85 @@ describe("desktop chat SSE streaming handler", () => {
     expect(JSON.stringify(sink.events)).not.toContain("private user turn");
   });
 
+  it.each(["buffered", "streamed"] as const)(
+    "rejects a mixed attachment overflow before %s admission without consuming the image",
+    async (transport) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const chatId = seedChat();
+      const gateway = streamingModel("Must not dispatch");
+      const buffered = vi.spyOn(gateway.model, "call");
+      const handlers = { buffered: handleSendDesktopChat, streamed: handleSendDesktopChatStream };
+      const documents = Array.from({ length: 16 }, (_, index) => ({
+        kind: "document",
+        mimeType: "text/plain",
+        sizeBytes: 2,
+        id: `document-${String(index)}`,
+      }));
+      const image = { kind: "image", mimeType: "image/png", sizeBytes: 10, id: "private-image" };
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "private question",
+        clientTurnId: "mixed-overflow",
+        attachments: [...documents, image],
+        attachmentIntent: "deliver-images-to-selected-model",
+      });
+      const result = await handlers[transport](
+        { ...routeContext(req, captureResWithEvents().res), correlationId: "corr-mixed-limit" },
+        deps(gateway.model),
+      );
+      expect(result).toMatchObject({ status: 400, body: { error: { code: "BAD_REQUEST" } } });
+      expect(store.listMessages(chatId)).toHaveLength(0);
+      expect(buffered).not.toHaveBeenCalled();
+      expect(gateway.calls.count).toBe(0);
+      expect(sink.events).toContainEqual(
+        expect.objectContaining({
+          op: "chat.send.rejected",
+          correlationId: "corr-mixed-limit",
+          errorKind: "invalid-request",
+          extra: expect.objectContaining({ reason: "attachment-limit" }) as unknown,
+        }),
+      );
+      expect(JSON.stringify(sink.events)).not.toMatch(/private question|private-image/u);
+    },
+  );
+
+  it.each(["buffered", "streamed"] as const)(
+    "applies the attachment count at the %s request boundary, including context-only requests",
+    async (transport) => {
+      const chatId = seedChat();
+      const gateway = streamingModel("Accepted at the limit");
+      const handlers = { buffered: handleSendDesktopChat, streamed: handleSendDesktopChatStream };
+      const documents = Array.from({ length: 16 }, (_, index) => ({
+        kind: "document",
+        mimeType: "text/plain",
+        sizeBytes: 2,
+        extractedBytes: 2,
+        id: `document-${String(index)}`,
+        displayName: "note.txt",
+        text: "ok",
+        truncated: false,
+      }));
+      const body = { chatId, projectPath: projectDir, content: "Question" };
+      const send = (
+        payload: Record<string, unknown>,
+      ): ReturnType<typeof handleSendDesktopChatStream> =>
+        handlers[transport](
+          routeContext(makeReq({ ...body, ...payload }), captureResWithEvents().res),
+          deps(gateway.model),
+        );
+      expect(await send({ documentContext: [...documents, documents[0]] })).toMatchObject({
+        status: 400,
+        body: { error: { code: "BAD_REQUEST" } },
+      });
+      expect(store.listMessages(chatId)).toHaveLength(0);
+      await send({ attachments: documents, documentContext: documents });
+      expect(store.listMessages(chatId)).toHaveLength(2);
+      expect(store.listMessages(chatId)[0]?.documentContext).toHaveLength(16);
+    },
+  );
+
   it("logs regeneration rejected by the admission-time readiness observation", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -4549,45 +4628,51 @@ describe("desktop chat SSE streaming handler", () => {
     ]);
   });
 
-  it("rejects regeneration when the target assistant changes during the provider call", async () => {
-    const chatId = seedChat();
-    seedMessage(chatId, "user", "original question");
-    seedMessage(chatId, "assistant", "original answer");
-    const assistant = store.listMessages(chatId).at(-1);
-    if (assistant === undefined) throw new Error("missing assistant fixture");
-    const response = deferred<NormalizedResponse>();
-    const started = deferred<undefined>();
-    const model: ModelPort = {
-      call(): Promise<NormalizedResponse> {
-        started.resolve(undefined);
-        return response.promise;
-      },
-    };
-    const outcome = handleRegenerateDesktopChat(
-      routeContext(
-        makeReq({
-          chatId,
-          projectPath: projectDir,
-          assistantMessageId: assistant.id,
-        }),
-        captureRes().res,
-      ),
-      deps(model),
-    );
-    await started.promise;
+  it.each([
+    ["parallel edit", 1],
+    ["original answer", 0],
+  ] as const)(
+    "rejects regeneration when the target assistant changes during the provider call (%s)",
+    async (replacement, delta) => {
+      const chatId = seedChat();
+      seedMessage(chatId, "user", "original question");
+      seedMessage(chatId, "assistant", "original answer");
+      const assistant = store.listMessages(chatId).at(-1);
+      if (assistant === undefined) throw new Error("missing assistant fixture");
+      const response = deferred<NormalizedResponse>();
+      const started = deferred<undefined>();
+      const model: ModelPort = {
+        call(): Promise<NormalizedResponse> {
+          started.resolve(undefined);
+          return response.promise;
+        },
+      };
+      const outcome = handleRegenerateDesktopChat(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            assistantMessageId: assistant.id,
+          }),
+          captureRes().res,
+        ),
+        deps(model),
+      );
+      await started.promise;
 
-    store.createAssistantResponseVersion(assistant.id, "parallel edit", assistant.timestamp + 1);
-    response.resolve(normalizedResponse("stale regenerated answer"));
+      store.createAssistantResponseVersion(assistant.id, replacement, assistant.timestamp + delta);
+      response.resolve(normalizedResponse("stale regenerated answer"));
 
-    await expect(outcome).resolves.toMatchObject({
-      status: 409,
-      body: { error: { code: "NOT_APPLIABLE" } },
-    });
-    expect(store.listMessages(chatId).map((message) => message.content)).toEqual([
-      "original question",
-      "parallel edit",
-    ]);
-  });
+      await expect(outcome).resolves.toMatchObject({
+        status: 409,
+        body: { error: { code: "NOT_APPLIABLE" } },
+      });
+      expect(store.listMessages(chatId).map((message) => message.content)).toEqual([
+        "original question",
+        replacement,
+      ]);
+    },
+  );
 
   it("rejects regeneration of grounded metadata after the chat scope is detached", async () => {
     const chatId = seedChat();

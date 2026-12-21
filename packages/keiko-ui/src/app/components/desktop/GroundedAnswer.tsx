@@ -56,6 +56,13 @@ import type {
 import type { HtmlManualCitationCheckResult } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { checkHtmlManualCitation } from "@/lib/local-knowledge-api";
 import activityBadgeStyles from "./GroundedAnswer.module.css";
+import { useConnectorWindows } from "./connector-windows-context";
+import {
+  groundedReindexAction,
+  groundedReindexNotice,
+  groundedReindexOverflow,
+} from "./grounded-retrieval-i18n";
+import { Button } from "./widgets/shared/Button";
 import {
   ConnectedEvidenceInspection,
   ConnectedRetrievalNotice,
@@ -776,6 +783,7 @@ const ACTIVITY_REASON_LABELS: Record<KnowledgePodRetrievalActivityReasonCode, Me
   "no-scope": "grounded.activity.reason.no-scope",
   "no-vectors": "grounded.activity.reason.no-vectors",
   "incompatible-embedding-identity": "grounded.activity.reason.incompatible-embedding-identity",
+  "reindex-required": "grounded.activity.reason.incompatible-embedding-identity",
   "dense-scan-too-large": "grounded.activity.reason.dense-scan-too-large",
   "below-min-score": "grounded.activity.reason.below-min-score",
   "answer-grounding-rejected": "grounded.activity.reason.answer-grounding-rejected",
@@ -795,6 +803,36 @@ const ACTIVITY_REASON_LABELS: Record<KnowledgePodRetrievalActivityReasonCode, Me
 };
 
 type RetrievalActivityPod = KnowledgePodRetrievalActivity["pods"][number];
+
+function podNeedsReindex(pod: RetrievalActivityPod): boolean {
+  return pod.reasonCodes.includes("reindex-required");
+}
+
+function reindexPodNames(answer: GroundedAnswer): readonly string[] {
+  if (answer.groundingKind === "connected-context") return [];
+  return answer.retrievalActivity?.pods.filter(podNeedsReindex).map((pod) => pod.displayName) ?? [];
+}
+
+function KnowledgePodReindexNotice({ answer }: { readonly answer: GroundedAnswer }): ReactNode {
+  const locale = useLocale();
+  const windows = useConnectorWindows();
+  const names = reindexPodNames(answer);
+  if (answer.groundingKind === "connected-context" || names.length === 0) return null;
+  const omittedCount = answer.retrievalActivity?.summary.omittedReindexRequiredCount ?? 0;
+  const notice = groundedReindexNotice(locale, names);
+  return (
+    <div role="note" className={`grounded-meta ${activityBadgeStyles.cmpReindexNotice}`}>
+      <p>
+        {omittedCount > 0 ? `${notice} ${groundedReindexOverflow(locale, omittedCount)}` : notice}
+      </p>
+      {windows === undefined ? null : (
+        <Button size="sm" onClick={() => windows.managePods(true)}>
+          {groundedReindexAction(locale)}
+        </Button>
+      )}
+    </div>
+  );
+}
 
 function activityEvidenceCounts(
   referenceCount: number,
@@ -897,7 +935,10 @@ function KnowledgePodRetrievalActivityPanel({
       >
         {visiblePods.map((pod) => (
           <li key={`${pod.podKind}-${pod.podId}`} className={activityBadgeStyles.activityListItem}>
-            <span className="grounded-evidence-summary-badge" data-activity-state={pod.state}>
+            <span
+              className="grounded-evidence-summary-badge"
+              data-activity-state={podNeedsReindex(pod) ? "reindex-required" : pod.state}
+            >
               {t(ACTIVITY_STATE_LABELS[pod.state])}
             </span>{" "}
             {activityPodLine(pod, t)}
@@ -1796,13 +1837,29 @@ function citationWarnings(markers: readonly GroundedUncertainty[], t: I18nTransl
 // answers, a truncated answer, and silent reranker degradation. Returns [] when the answer is
 // fully grounded. Every line is localised by marker KIND, never taken from the server's English
 // claim text.
+function needsGenericNoEvidenceWarning(
+  answer: GroundedAnswer,
+  markerHasNoEvidence: boolean,
+): boolean {
+  const hasNamedRefusal =
+    answer.groundingKind === "local-knowledge" &&
+    answer.noEvidenceReason === "incompatible-embedding-identity" &&
+    reindexPodNames(answer).length > 0;
+  return (
+    !hasNamedRefusal &&
+    (markerHasNoEvidence || (answer.groundingKind === "local-knowledge" && answer.noEvidence))
+  );
+}
+
 function groundedSummaryWarnings(answer: GroundedAnswer, t: I18nTranslate): readonly string[] {
   const warnings: string[] = [];
   const markers = answer.uncertainty;
-  const noEvidence =
-    markers.some((m) => m.kind === "no-evidence") ||
-    (answer.groundingKind === "local-knowledge" && answer.noEvidence);
-  if (noEvidence) {
+  if (
+    needsGenericNoEvidenceWarning(
+      answer,
+      markers.some((m) => m.kind === "no-evidence"),
+    )
+  ) {
     warnings.push(t("grounded.warning.noEvidence"));
   }
   warnings.push(...citationWarnings(markers, t));
@@ -2014,6 +2071,7 @@ export function GroundedAnswer({
     return (
       <div className="grounded-answer">
         <GroundedAnswerWarnings answer={answer} />
+        <KnowledgePodReindexNotice answer={answer} />
         <GroundedEvidenceDisclosure
           title={t("grounded.title.knowledge")}
           summary={knowledgeEvidenceSummary(citations, contextPack, t)}
@@ -2036,6 +2094,7 @@ export function GroundedAnswer({
     return (
       <div className="grounded-answer">
         <GroundedAnswerWarnings answer={answer} />
+        <KnowledgePodReindexNotice answer={answer} />
         <ConnectedRetrievalNotice contextPack={answer.contextPack.folder} />
         <GroundedEvidenceDisclosure
           reportInspection

@@ -14,7 +14,7 @@ import {
   setClientDiagnosticWriter,
   type ClientDiagnosticWriter,
 } from "@/lib/client-diagnostics";
-import type { CapsuleDetail } from "@/lib/local-knowledge-api";
+import type { CapsuleDetail, fetchCapsuleDetail } from "@/lib/local-knowledge-api";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 
 function capsuleId(): KnowledgeCapsuleId {
@@ -28,6 +28,30 @@ function indexingDetail(): CapsuleDetail {
     capsule: { lifecycleState: "indexing" },
     indexingJobs: [{ status: "running" }],
   } as unknown as CapsuleDetail;
+}
+
+function readyDetail(): CapsuleDetail {
+  const detail = indexingDetail();
+  return {
+    ...detail,
+    capsule: { ...detail.capsule, id: capsuleId(), lifecycleState: "ready" },
+    sources: [],
+    indexingJobs: [],
+  };
+}
+
+function deferredDetail(): {
+  readonly promise: Promise<CapsuleDetail>;
+  readonly resolve: (detail: CapsuleDetail) => void;
+  readonly reject: (error: Error) => void;
+} {
+  let resolve!: (detail: CapsuleDetail) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<CapsuleDetail>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 function setHidden(hidden: boolean): void {
@@ -65,6 +89,43 @@ describe("Knowledge Pod selection evidence", () => {
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("PRIVATE detail unavailable");
   });
 
+  it("records the source refresh and its retry on separate body-free correlations", async () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const base = indexingDetail();
+    const detail: CapsuleDetail = {
+      ...base,
+      capsule: { ...base.capsule, id: capsuleId(), lifecycleState: "ready" },
+      indexingJobs: [],
+    };
+    const fetchImpl = vi
+      .fn<() => Promise<CapsuleDetail>>()
+      .mockResolvedValueOnce(detail)
+      .mockRejectedValueOnce(new Error("PRIVATE source refresh failed"))
+      .mockResolvedValueOnce({ ...detail });
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.loadStatus).toBe("ready"));
+
+    diagnostic.mockClear();
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.refreshError).not.toBeNull());
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.refreshError).toBeNull());
+
+    const [first, failed, second, applied] = diagnostic.mock.calls.map(([, meta]) => meta);
+    expect(diagnostic).toHaveBeenCalledTimes(4);
+    expect(first?.stageReport).toMatchObject({
+      stage: "knowledge pod selection",
+      phase: "started",
+    });
+    expect(failed?.stageReport).toMatchObject({ phase: "settled", navigationOutcome: "failed" });
+    expect(failed?.correlationId).toBe(first?.correlationId);
+    expect(second?.correlationId).not.toBe(first?.correlationId);
+    expect(applied?.stageReport).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
+    expect(applied?.correlationId).toBe(second?.correlationId);
+    expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("PRIVATE source refresh failed");
+  });
+
   it("settles selection only after its actual detail request resolves", async () => {
     const diagnostic = vi.fn<ClientDiagnosticWriter>();
     setClientDiagnosticWriter(diagnostic);
@@ -99,7 +160,118 @@ describe("Knowledge Pod selection evidence", () => {
 });
 
 describe("useCapsuleDetail scope ownership", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    resetClientDiagnosticWriter();
+  });
+
+  it("publishes only the newer same-Pod refresh and records the late snapshot as stale", async () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const initial = readyDetail();
+    const newerDetail: CapsuleDetail = {
+      ...initial,
+      sources: [
+        {
+          sourceId: "new-source",
+          displayName: "Added documents",
+          scope: { kind: "folder", rootPath: "/synthetic/docs", recursive: false },
+          indexedCount: 1,
+          failedCount: 0,
+          skippedCount: 0,
+        },
+      ],
+    };
+    const earlier = deferredDetail();
+    const later = deferredDetail();
+    const fetchImpl = vi
+      .fn<typeof fetchCapsuleDetail>()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(earlier.promise)
+      .mockReturnValueOnce(later.promise);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.data).toBe(initial));
+
+    diagnostic.mockClear();
+    act(() => {
+      result.current.refresh();
+      result.current.refresh();
+    });
+    await act(async () => later.resolve(newerDetail));
+    expect(result.current.data?.sources).toEqual(newerDetail.sources);
+    await act(async () => earlier.resolve(readyDetail()));
+    expect(result.current.data?.sources).toEqual(newerDetail.sources);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Knowledge Pod selection settled.",
+      expect.objectContaining({
+        stageReport: expect.objectContaining({ navigationOutcome: "stale" }),
+      }),
+    );
+  });
+
+  it("keeps the active reload pending when a superseded request fails", async () => {
+    const initial = readyDetail();
+    const earlier = deferredDetail();
+    const later = deferredDetail();
+    const fetchImpl = vi
+      .fn<typeof fetchCapsuleDetail>()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(earlier.promise)
+      .mockReturnValueOnce(later.promise);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.loadStatus).toBe("ready"));
+
+    act(() => {
+      result.current.reload();
+      result.current.reload();
+    });
+    await act(async () => earlier.reject(new Error("Earlier request failed")));
+    expect(result.current.loadStatus).toBe("loading");
+    expect(result.current.loadError).toBeNull();
+    await act(async () => later.resolve(initial));
+    expect(result.current.loadStatus).toBe("ready");
+  });
+
+  it("preserves a completed mutation when a read from before the mutation returns", async () => {
+    const initial = readyDetail();
+    const olderRead = deferredDetail();
+    const fetchImpl = vi
+      .fn<typeof fetchCapsuleDetail>()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(olderRead.promise);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.data).toBe(initial));
+
+    const saved = readyDetail();
+    act(() => {
+      result.current.refresh();
+      const finish = result.current.beginReplacement();
+      expect(finish(saved)).toBe(true);
+    });
+    expect(result.current.data).toBe(saved);
+    await act(async () => olderRead.resolve(initial));
+    expect(result.current.data).toBe(saved);
+  });
+
+  it("preserves the latest mutation snapshot and refuses a superseded receipt", async () => {
+    const initial = readyDetail();
+    const earlier = deferredDetail();
+    const later = deferredDetail();
+    const fetchImpl = vi.fn<typeof fetchCapsuleDetail>().mockResolvedValue(initial);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.data).toBe(initial));
+
+    const finishEarlier = earlier.promise.then(result.current.beginReplacement());
+    const finishLater = later.promise.then(result.current.beginReplacement());
+    const saved = readyDetail();
+    await act(async () => {
+      later.resolve(saved);
+      await expect(finishLater).resolves.toBe(true);
+      earlier.resolve(readyDetail());
+      await expect(finishEarlier).resolves.toBe(false);
+    });
+    expect(result.current.data).toBe(saved);
+  });
 
   it.each([false, true])(
     "ignores a previous selection's late mutation result, including a return to the same pod: %s",
@@ -120,7 +292,7 @@ describe("useCapsuleDetail scope ownership", () => {
         initialProps: { id: firstId },
       });
       await waitFor(() => expect(result.current.data).toBe(firstDetail));
-      const previousSave = result.current.replaceData;
+      const previousSave = result.current.beginReplacement();
       rerender({ id: secondId });
       await waitFor(() => expect(result.current.data).toBe(secondDetail));
       if (returnToFirst) {
@@ -130,10 +302,10 @@ describe("useCapsuleDetail scope ownership", () => {
       const current = result.current.data;
       act(() => previousSave(detailFor(firstId)));
       expect(result.current.data).toBe(current);
-      act(() => result.current.replaceData(detailFor(returnToFirst ? secondId : firstId)));
+      act(() => result.current.beginReplacement()(detailFor(returnToFirst ? secondId : firstId)));
       expect(result.current.data).toBe(current);
       const updated = detailFor(returnToFirst ? firstId : secondId);
-      act(() => result.current.replaceData(updated));
+      act(() => result.current.beginReplacement()(updated));
       expect(result.current.data).toBe(updated);
     },
   );
@@ -178,6 +350,25 @@ describe("useCapsuleDetail poll visibility gate (GEN-PERF-RENDER-005)", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("does not start a background poll while an interactive refresh is pending", async () => {
+    const initial = indexingDetail();
+    const refresh = deferredDetail();
+    const fetchImpl = vi
+      .fn<typeof fetchCapsuleDetail>()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(refresh.promise);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => result.current.refresh());
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await act(async () => refresh.reject(new Error("Current refresh failed")));
+    expect(result.current.refreshError).not.toBeNull();
   });
 
   it("stops polling while hidden and does one immediate catch-up on return to visible", async () => {

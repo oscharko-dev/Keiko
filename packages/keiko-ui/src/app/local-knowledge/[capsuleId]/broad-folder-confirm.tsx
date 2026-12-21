@@ -9,8 +9,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { LocalKnowledgeSourceConfirmation } from "@oscharko-dev/keiko-contracts";
 import { Icons } from "@/app/components/desktop/Icons";
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import type { I18nTranslate } from "../local-knowledge-i18n";
-import podRowStyles from "../pod-row.module.css";
 
 const FolderIcon = Icons.folder;
 
@@ -75,34 +76,26 @@ function BroadFolderQuestion(
   }, [confirmation]);
   const title = broadFolderTitle(folderNameOf(props.folderPath), confirmation, t);
   return (
-    <section className={podRowStyles.cmpMsg} aria-label={title} data-docs-wide="true">
-      <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <FolderIcon size={16} />
-      </span>
-      <div className={podRowStyles.cmpMsgBody}>
-        <p className={podRowStyles.cmpMsgTitle}>{title}</p>
-        <p className={podRowStyles.cmpMsgText}>{broadFolderText(confirmation, t)}</p>
-        <div className={podRowStyles.cmpMsgActions}>
-          <button
-            ref={cancelRef}
-            type="button"
-            className="lk-btn lk-btn-ghost"
-            disabled={props.busy}
-            onClick={props.onCancel}
-          >
+    <InlineMessage
+      title={title}
+      body={broadFolderText(confirmation, t)}
+      icon={<FolderIcon size={16} />}
+      data-docs-wide="true"
+      actions={
+        <>
+          <Button ref={cancelRef} variant="ghost" disabled={props.busy} onClick={props.onCancel}>
             {t("common.cancel")}
-          </button>
-          <button
-            type="button"
-            className="lk-btn lk-btn-ghost"
+          </Button>
+          <Button
+            variant="ghost"
             disabled={props.busy}
             aria-busy={props.busy}
             onClick={props.onConfirm}
           >
             {t("localKnowledge.add.broad.confirm")}
-          </button>
-        </div>
-      </div>
-    </section>
+          </Button>
+        </>
+      }
+    />
   );
 }

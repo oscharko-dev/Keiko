@@ -146,6 +146,7 @@ CI is the final arbiter, never your test loop. The independent review before eve
 npm run typecheck
 npm run lint             # zero warnings, packages + root + keiko-ui
 npm run format:check
+npm run verify:generated # catalogs, inventories, counts; the pre-push hook and CI run it too
 # once at the end
 npm test
 npm run arch:check

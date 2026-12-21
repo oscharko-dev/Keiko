@@ -2090,6 +2090,23 @@ function parseRerankerConfig(
   return config;
 }
 
+function parseRerankerSelection(
+  raw: Record<string, unknown>,
+  env: EnvSource,
+  egress: OutboundHttpEgressConfig | undefined,
+  options: ParseGatewayConfigOptions,
+): Pick<GatewayConfig, "reranker" | "rerankerDisabled"> {
+  if (raw.rerankerDisabled === true) {
+    if (raw.reranker !== undefined)
+      throw new ConfigInvalidError("A disabled reranker cannot also be configured.");
+    return { rerankerDisabled: true };
+  }
+  if (raw.rerankerDisabled !== undefined)
+    throw new ConfigInvalidError("rerankerDisabled must be true when set.");
+  const reranker = parseRerankerConfig(raw, env, egress, options);
+  return reranker === undefined ? {} : { reranker };
+}
+
 // The central embedding model must name a configured provider; a dangling id would silently fall
 // back to another model and re-point every pod, so it fails the configuration instead (#4821).
 function parseRetrievalModelsConfig(
@@ -2453,7 +2470,7 @@ function buildGatewayConfig(
     providers,
   );
   const grounding = parseGroundingLimits(raw);
-  const reranker = parseRerankerConfig(raw, env, egress, options);
+  const rerankerSelection = parseRerankerSelection(raw, env, egress, options);
   const figma = parseFigmaConnectorConfig(raw);
   const branding = parseGatewayBrandingConfig(raw);
   const groundedAnswers = parseGroundedAnswersConfig(raw);
@@ -2466,7 +2483,7 @@ function buildGatewayConfig(
     ...codingSwitches(raw),
     ...(capabilities.length === 0 ? {} : { capabilities }),
     ...(grounding !== undefined ? { grounding } : {}),
-    ...(reranker !== undefined ? { reranker } : {}),
+    ...rerankerSelection,
     ...parseRetrievalModelsConfig(raw, providers),
     ...(egress !== undefined ? { egress } : {}),
     ...(figma !== undefined ? { figma } : {}),

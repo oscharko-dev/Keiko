@@ -2183,7 +2183,7 @@ function staleBaselineProblem(file, findings, allowed) {
   const present = new Set(findings.map((finding) => finding.text));
   const stale = Array.from(allowed).filter((text) => !present.has(text));
   if (stale.length === 0) return null;
-  return `${LITERAL_BASELINE} still lists ${String(stale.length)} literal(s) for ${file} that no longer exist (${stale.map((text) => JSON.stringify(text)).join(", ")}). The ledger only shrinks: regenerate it with \`npm run check:ui-i18n -- --write-baseline\`.`;
+  return `${LITERAL_BASELINE} still lists ${String(stale.length)} literal(s) for ${file} that no longer exist (${stale.map((text) => JSON.stringify(text)).join(", ")}). The ledger only shrinks: prune it with \`npm run check:ui-i18n -- --prune-baseline\` (or \`npm run fix:generated\`).`;
 }
 
 export function untranslatedLiteralProblems(repoRoot, uiFiles, baseline) {
@@ -2334,17 +2334,49 @@ const LITERAL_BASELINE_COMMENT =
   "silence a new one. For a literal that is genuinely not user-facing, mark the source line " +
   "`// i18n-exempt: <reason>` instead, so the claim is visible in the diff.";
 
-function writeBaselineMode(repoRoot) {
-  const files = buildLiteralBaseline(repoRoot);
-  const literalCount = Object.values(files).reduce((total, list) => total + list.length, 0);
+function literalCountOf(files) {
+  return Object.values(files).reduce((total, list) => total + list.length, 0);
+}
+
+function writeLiteralBaseline(repoRoot, files) {
   writeFileSync(
     resolve(repoRoot, LITERAL_BASELINE),
     `${JSON.stringify({ $comment: LITERAL_BASELINE_COMMENT, files }, null, 2)}\n`,
     "utf8",
   );
+}
+
+function writeBaselineMode(repoRoot) {
+  const files = buildLiteralBaseline(repoRoot);
+  writeLiteralBaseline(repoRoot, files);
   console.log(
-    `check:ui-i18n baseline written - ${String(Object.keys(files).length)} file(s), ${String(literalCount)} literal(s).`,
+    `check:ui-i18n baseline written - ${String(Object.keys(files).length)} file(s), ${String(literalCountOf(files))} literal(s).`,
   );
+}
+
+/**
+ * The shrink-only half of `--write-baseline`: every recorded literal that its file no longer holds
+ * leaves the ledger, and a file with none left leaves it too. Nothing is ever added, so a pruned
+ * ledger can only tolerate less than before; a new literal still fails the gate. Only the
+ * intersection of `recorded` and `current` survives, in the recorded order.
+ */
+export function pruneLiteralBaseline(recorded, current) {
+  const pruned = {};
+  for (const [file, literals] of Object.entries(recorded)) {
+    const present = new Set(current[file] ?? []);
+    const kept = literals.filter((text) => present.has(text));
+    if (kept.length > 0) pruned[file] = kept;
+  }
+  return pruned;
+}
+
+function pruneBaselineMode(repoRoot) {
+  const recorded = readLiteralBaseline(repoRoot);
+  const pruned = pruneLiteralBaseline(recorded, buildLiteralBaseline(repoRoot));
+  const before = literalCountOf(recorded);
+  const after = literalCountOf(pruned);
+  if (after !== before) writeLiteralBaseline(repoRoot, pruned);
+  console.log(`check:ui-i18n baseline pruned: ${String(before)} -> ${String(after)} literal(s).`);
 }
 
 // The whole-repository evaluation: every tracked UI production source measured against the ledger.
@@ -2383,6 +2415,10 @@ function main() {
   try {
     if (flags.has("--write-baseline")) {
       writeBaselineMode(repoRoot);
+      return;
+    }
+    if (flags.has("--prune-baseline")) {
+      pruneBaselineMode(repoRoot);
       return;
     }
     result = flags.has("--all")

@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 // A GitHub Pod is created like a Jira Pod: label, base URL and token in one form. The token is
 // write-only. It rides one verification request and is cleared from component state before that
 // request starts; the saved connection is then selected for the repository choice.
@@ -180,14 +182,9 @@ export function UnusedConnectionRemoval({
   return (
     <>
       <div className="acx-actions">
-        <button
-          type="button"
-          className="lk-btn lk-btn-ghost"
-          disabled={disabled || busy}
-          onClick={remove}
-        >
+        <Button type="button" variant="ghost" disabled={disabled || busy} onClick={remove}>
           {t("githubPods.removeUnusedConnection")}
-        </button>
+        </Button>
       </div>
       {failed ? (
         <p className="acx-error" role="alert">

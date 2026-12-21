@@ -1,5 +1,5 @@
 import { act, render, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import {
   dispatchUseInChat,
   type LocalKnowledgeConnectorDragPayload,
@@ -35,15 +35,23 @@ function withWorkspace(): () => void {
 }
 
 function setup(ports: Partial<KnowledgeUseInChatPorts> = {}): {
-  readonly connect: ReturnType<typeof vi.fn>;
+  readonly connect: Mock<KnowledgeUseInChatPorts["connect"]>;
   readonly openChat: ReturnType<typeof vi.fn>;
   readonly placeNode: ReturnType<typeof vi.fn>;
-  readonly rerender: (wins: readonly AppWindow[]) => void;
+  readonly rerender: (wins: readonly AppWindow[] | null, live?: readonly AppWindow[]) => void;
 } {
-  const connect = vi.fn();
+  const connect = vi.fn<KnowledgeUseInChatPorts["connect"]>();
   const openChat = vi.fn(() => "chat-1");
   const placeNode = vi.fn(() => "node-1");
-  const initial: KnowledgeUseInChatPorts = { wins: [], connect, openChat, placeNode, ...ports };
+  let liveWindowIds: readonly string[] = [];
+  const initial: KnowledgeUseInChatPorts = {
+    wins: [],
+    currentWindowStack: () => liveWindowIds,
+    connect,
+    openChat,
+    placeNode,
+    ...ports,
+  };
   const hook = renderHook((props: KnowledgeUseInChatPorts) => useKnowledgeUseInChat(props), {
     initialProps: initial,
   });
@@ -51,7 +59,10 @@ function setup(ports: Partial<KnowledgeUseInChatPorts> = {}): {
     connect,
     openChat,
     placeNode,
-    rerender: (wins) => hook.rerender({ ...initial, wins }),
+    rerender: (wins, live = wins ?? []): void => {
+      liveWindowIds = live.map((win) => win.id);
+      hook.rerender({ ...initial, wins });
+    },
   };
 }
 
@@ -73,10 +84,67 @@ describe("useKnowledgeUseInChat", () => {
       rerender([win("chat-1", "chat"), win("node-1", "connector")]);
       expect(connect).not.toHaveBeenCalled();
       rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
-      expect(connect).toHaveBeenCalledExactlyOnceWith("node-1", "chat-1");
+      expect(connect).toHaveBeenCalledExactlyOnceWith("node-1", "chat-1", expect.any(Function));
       // Settled once: a later change of the windows binds nothing again.
       rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector", { x: 1 })]);
       expect(connect).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("binds both admitted Chats when the newer conversation becomes ready first", () => {
+    const cleanup = withWorkspace();
+    try {
+      const { connect, openChat, placeNode, rerender } = setup();
+      openChat.mockReturnValueOnce("chat-1").mockReturnValueOnce("chat-2");
+      placeNode.mockReturnValueOnce("node-1").mockReturnValueOnce("node-2");
+      const firstNode = win("node-1", "connector");
+      const secondNode = win("node-2", "connector");
+      const firstChat = win("chat-1", "chat", { chatId: "c-1" });
+      const secondChat = win("chat-2", "chat", { chatId: "c-2" });
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([win("chat-1", "chat"), firstNode]);
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([win("chat-1", "chat"), firstNode, secondChat, secondNode]);
+      expect(connect.mock.calls.map(([node, chat]) => [node, chat])).toEqual([
+        ["node-2", "chat-2"],
+      ]);
+      rerender([firstChat, firstNode, secondChat, secondNode]);
+      expect(connect.mock.calls.map(([node, chat]) => [node, chat])).toEqual([
+        ["node-2", "chat-2"],
+        ["node-1", "chat-1"],
+      ]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("gives a delayed binding focus only while its opening gesture is current", () => {
+    const cleanup = withWorkspace();
+    try {
+      const { connect, openChat, placeNode, rerender } = setup();
+      openChat.mockReturnValueOnce("chat-1").mockReturnValueOnce("chat-2");
+      placeNode.mockReturnValueOnce("node-1").mockReturnValueOnce("node-2");
+      const firstChat = win("chat-1", "chat", { chatId: "c-1" });
+      const firstNode = win("node-1", "connector");
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([firstChat, firstNode]);
+      const mayFocusFirst = connect.mock.calls[0]?.[2];
+      expect(mayFocusFirst?.()).toBe(true);
+
+      act(() => dispatchUseInChat(PAYLOAD));
+      expect(mayFocusFirst?.()).toBe(false);
+      rerender([
+        firstChat,
+        firstNode,
+        win("chat-2", "chat", { chatId: "c-2" }),
+        win("node-2", "connector"),
+      ]);
+      const mayFocusSecond = connect.mock.calls[1]?.[2];
+      expect(mayFocusSecond?.()).toBe(true);
+      act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" })));
+      expect(mayFocusSecond?.()).toBe(false);
     } finally {
       cleanup();
     }
@@ -91,6 +159,24 @@ describe("useKnowledgeUseInChat", () => {
       });
       expect(placeNode).not.toHaveBeenCalled();
       expect(connect).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("settles an admitted Chat when a later gesture is refused, without taking focus", () => {
+    const cleanup = withWorkspace();
+    try {
+      const { connect, openChat, placeNode, rerender } = setup();
+      openChat.mockReturnValueOnce("chat-1").mockReturnValueOnce(null);
+      act(() => {
+        dispatchUseInChat(PAYLOAD);
+        dispatchUseInChat(PAYLOAD);
+      });
+      expect(placeNode).toHaveBeenCalledTimes(1);
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(connect).toHaveBeenCalledExactlyOnceWith("node-1", "chat-1", expect.any(Function));
+      expect(connect.mock.calls[0]?.[2]?.()).toBe(false);
     } finally {
       cleanup();
     }
@@ -136,6 +222,61 @@ describe("useKnowledgeUseInChat", () => {
       cleanup();
     }
   });
+
+  it("retires the admitted pair if it disappears before its first render", () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const cleanup = withWorkspace();
+    try {
+      const { connect, rerender } = setup();
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([]);
+      expect(diagnostic).toHaveBeenCalledWith(
+        "Knowledge Pod use in chat ended: a window was closed first.",
+        expect.objectContaining({ correlationId: expect.any(String) }),
+      );
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("waits for the Chat render when both admitted windows are live already", () => {
+    const cleanup = withWorkspace();
+    try {
+      const { connect, rerender } = setup();
+      const chat = win("chat-1", "chat", { chatId: "c-1" });
+      const node = win("node-1", "connector");
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([], [chat, node]);
+      expect(connect).not.toHaveBeenCalled();
+      rerender([chat, node]);
+      expect(connect).toHaveBeenCalledExactlyOnceWith("node-1", "chat-1", expect.any(Function));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("discards pending handoffs when the workspace resets", () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const cleanup = withWorkspace();
+    try {
+      const { connect, rerender } = setup();
+      act(() => dispatchUseInChat(PAYLOAD));
+      rerender([win("chat-1", "chat"), win("node-1", "connector")]);
+      rerender(null);
+      expect(diagnostic).toHaveBeenCalledWith(
+        "Knowledge Pod use in chat ended: the workspace was reset.",
+        expect.objectContaining({ correlationId: expect.any(String) }),
+      );
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe("KnowledgeUseInChatBridge", () => {
@@ -144,7 +285,13 @@ describe("KnowledgeUseInChatBridge", () => {
     const connect = vi.fn();
     const openChat = vi.fn(() => "chat-1");
     const placeNode = vi.fn(() => "node-1");
-    const ports: KnowledgeUseInChatPorts = { wins: [], connect, openChat, placeNode };
+    const ports: KnowledgeUseInChatPorts = {
+      wins: [],
+      currentWindowStack: undefined,
+      connect,
+      openChat,
+      placeNode,
+    };
     const view = render(<KnowledgeUseInChatBridge {...ports} />);
     expect(view.container.childElementCount).toBe(0);
     act(() => {
@@ -158,7 +305,7 @@ describe("KnowledgeUseInChatBridge", () => {
         wins={[win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]}
       />,
     );
-    expect(connect).toHaveBeenCalledWith("node-1", "chat-1");
+    expect(connect).toHaveBeenCalledWith("node-1", "chat-1", expect.any(Function));
     view.unmount();
     cleanup();
   });

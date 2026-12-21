@@ -1,6 +1,13 @@
 "use client";
 
 import { reportClientDiagnostic } from "./client-diagnostics";
+import {
+  PERSISTENT_STREAM_CONNECTION_CEILING,
+  directStreamSlotNames,
+  persistentStreamSlotName,
+} from "./browser-stream-slots";
+
+export { PERSISTENT_STREAM_CONNECTION_CEILING };
 
 type CapacityListener = (backgroundStreamsSuspended: boolean) => void;
 
@@ -35,16 +42,6 @@ export function reserveInteractiveBrowserStreamCapacity(): () => void {
   };
 }
 
-// A browser allows six HTTP/1.1 connections per origin. Persistent streams may hold four of them;
-// the other two stay free so a finite read (a run status read, readiness, a snapshot) never queues
-// behind streams until its own deadline expires (U-37). The reservation covers the EventSource and
-// fetch-event streams admitted here, and every streaming Chat turn (`sendDesktopChatStream`): a turn
-// takes a slot like any other stream, so concurrent Chats and Workbenches never take the two
-// reserved connections and a Stop or an approval never waits for a turn to end (#4681). A turn
-// beyond the ceiling waits for a slot and says so. The ceiling is enforced at admission by an
-// origin-wide Web Locks pool shared by every document of the origin: the shared event-source pool
-// and every direct stream take a lease before they open a connection.
-export const PERSISTENT_STREAM_CONNECTION_CEILING = 4;
 // What the shared pool may hold when nothing else is open.
 const SHARED_STREAM_CONNECTIONS = 3;
 // Direct streams and the shared pool draw from the same lock names, so together they never exceed
@@ -811,7 +808,7 @@ async function leastContendedSlot(locks: LockManager, names: readonly string[]):
       return count(left) - count(right);
     })[0] ??
     names[0] ??
-    "keiko:persistent-stream:0"
+    persistentStreamSlotName(0)
   );
 }
 
@@ -822,13 +819,10 @@ function yieldableSlotName(name: string): boolean {
 // The shared pool rotates over its own slots. A direct stream probes from the top, so it takes the
 // slot only direct streams use first and leaves the shared pool as many slots as possible.
 function leaseSlotNames(directSlots: number | undefined): string[] {
-  const slotName = (index: number): string => `keiko:persistent-stream:${String(index)}`;
-  if (directSlots !== undefined) {
-    return Array.from({ length: directSlots }, (_, offset) => slotName(directSlots - 1 - offset));
-  }
+  if (directSlots !== undefined) return directStreamSlotNames(directSlots);
   const start = nextPersistentSlot++ % PERSISTENT_STREAM_SLOTS;
   return Array.from({ length: PERSISTENT_STREAM_SLOTS }, (_, offset) =>
-    slotName((start + offset) % PERSISTENT_STREAM_SLOTS),
+    persistentStreamSlotName((start + offset) % PERSISTENT_STREAM_SLOTS),
   );
 }
 

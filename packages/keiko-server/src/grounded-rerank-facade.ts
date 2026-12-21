@@ -110,6 +110,7 @@ export interface RerankSelectionInput<T> {
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly assertEvidenceCurrent?: (() => void) | undefined;
   readonly policy?: RerankSelectionPolicy | undefined;
   readonly applyScore?: ((candidate: T, result: RerankResult) => T) | undefined;
   readonly fallbackMode: RerankFallbackMode;
@@ -140,6 +141,7 @@ interface MaterializedRerankInput {
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly assertEvidenceCurrent?: (() => void) | undefined;
   readonly gatewayConfig?: GatewayConfig | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -286,6 +288,7 @@ function buildRerankRequest(
     ...(egress === undefined ? {} : { egress }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    assertEvidenceCurrent: input.assertEvidenceCurrent,
     // Wired so a failing reranker leaves `http.gateway.fetch.failed` / TLS-trust lines in the
     // Activity Log instead of counting them as `port-unwired` loss.
     log: input.deps.activityLog ?? processServerLogSink(),
@@ -387,13 +390,16 @@ async function configuredSelection<T>(
     query: input.query,
     documents: providerCandidates.map(input.documentFor),
     topN: input.topN,
-    ...(input.signal === undefined ? {} : { signal: input.signal }),
-    ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    signal: input.signal,
+    timeoutMs: input.timeoutMs,
+    fetchImpl: input.fetchImpl,
     correlationId: input.correlationId,
     gatewayConfig,
+    assertEvidenceCurrent: input.assertEvidenceCurrent,
   };
+  input.assertEvidenceCurrent?.();
   const transport = await requestRerankTransport(requestInput, reranker);
+  input.assertEvidenceCurrent?.();
   if (transport.outcome?.ok !== true) {
     const kind = transport.outcome?.kind ?? transport.thrownKind ?? "transport";
     return {
