@@ -2330,9 +2330,9 @@ function catalogRequirementProblems(repoRoot, changedFileSet, i18nRelevantFiles)
 const LITERAL_BASELINE_COMMENT =
   "Ratcheted ledger of pre-existing untranslated user-facing literals in the Keiko UI, one entry per " +
   "file (see scripts/check-ui-i18n-guard.mjs). A literal listed here is known debt the check:ui-i18n " +
-  "gate tolerates; ANY literal not listed fails the gate. The ledger only shrinks - regenerate it with " +
-  "`npm run check:ui-i18n -- --write-baseline` after removing literals, and never add an entry to " +
-  "silence a new one. For a literal that is genuinely not user-facing, mark the source line " +
+  "gate tolerates. ANY literal not listed fails the gate. The ledger only shrinks. Run " +
+  "`npm run check:ui-i18n:baseline` after removing literals and review the regenerated ledger. " +
+  "Never add an entry to silence a new literal. For a literal that is genuinely not user-facing, mark the source line " +
   "`// i18n-exempt: <reason>` instead, so the claim is visible in the diff.";
 
 async function writeBaselineMode(repoRoot) {
