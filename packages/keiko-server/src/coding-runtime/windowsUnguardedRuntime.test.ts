@@ -42,6 +42,8 @@ import {
   type UnguardedChildProcess,
   type UnguardedProcessEntry,
   type UnguardedProcessHost,
+  windowsUnguardedProcessHost,
+  WindowsUnguardedRuntimeTree,
 } from "./windowsUnguardedRuntime.js";
 
 const roots: string[] = [];
@@ -465,5 +467,66 @@ describe("the process table", () => {
     expect(descendantsOf(100, table, new Map([[250, "x"]])).map((entry) => entry.pid)).toEqual([
       200, 400, 300,
     ]);
+  });
+});
+
+describe("the unguarded tree's root exit", () => {
+  it("waits for a root that exits only after the tree kill returned", async () => {
+    const child = new FakeChild(100);
+    const table: UnguardedProcessEntry[] = [{ pid: 100, parentPid: 1, createdAt: "t100" }];
+    const host: UnguardedProcessHost = {
+      startProcess: () => child,
+      // The kill returns before Windows reports the root's exit, as taskkill does.
+      killTree: () => {
+        table.splice(0);
+        setImmediate(() => child.emit("exit", 1));
+        return Promise.resolve();
+      },
+      killProcess: () => Promise.resolve(),
+      listProcesses: () => Promise.resolve([...table]),
+    };
+    const tree = WindowsUnguardedRuntimeTree.start(
+      { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
+      host,
+      createBufferedServerLogSink(),
+    );
+    await vi.waitFor(() => {
+      expect(table).toHaveLength(1);
+    });
+    await expect(tree.waitForProof(10_000)).resolves.toBe(true);
+  });
+});
+
+describe("the production process host", () => {
+  it("starts a real child process with its pipes and reports its exit code", async () => {
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-unguarded-host-")));
+    roots.push(workspace);
+    const child = windowsUnguardedProcessHost().startProcess(
+      process.execPath,
+      ["-e", "process.exit(3)"],
+      { cwd: workspace, env: {} },
+    );
+    expect(child.pid).toBeTypeOf("number");
+    const code = await new Promise<number | null>((resolve) => {
+      child.onExit(resolve);
+    });
+    expect(code).toBe(3);
+  });
+
+  it("rejects the kill of a process that has already ended", async () => {
+    const host = windowsUnguardedProcessHost();
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-unguarded-host-")));
+    roots.push(workspace);
+    const child = host.startProcess(process.execPath, ["-e", "process.exit(0)"], {
+      cwd: workspace,
+      env: {},
+    });
+    await new Promise<void>((resolve) => {
+      child.onExit(() => {
+        resolve();
+      });
+    });
+    if (child.pid === undefined) throw new Error("expected a process id");
+    await expect(host.killProcess(child.pid)).rejects.toThrow();
   });
 });
