@@ -19,7 +19,11 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
-import { artifactServerCommand, artifactUnderTest } from "./support/artifact-under-test.js";
+import {
+  artifactServerCommand,
+  artifactUnderTest,
+  assertArtifactShell,
+} from "./support/artifact-under-test.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { devServerEnv } from "./support/dev-server-env.js";
@@ -237,7 +241,7 @@ async function availableBffPort(): Promise<number> {
   return port;
 }
 
-function launchClockBff(stateDir: string, modelPort: number, publicPort: number): ChildProcess {
+function prepareClockConfig(stateDir: string, modelPort: number): string {
   const runtimeConfigPath = join(stateDir, "keiko.e2e.config.json");
   const runtime = JSON.parse(readFileSync("tests/e2e/fixtures/keiko.e2e.config.json", "utf8")) as {
     providers: { baseUrl: string }[];
@@ -248,21 +252,28 @@ function launchClockBff(stateDir: string, modelPort: number, publicPort: number)
   // The shared Chat model's 8K context is below the Workbench's 32K input minimum.
   for (const model of runtime.capabilities) model.contextWindow = 131_072;
   writeFileSync(runtimeConfigPath, JSON.stringify(runtime), { mode: 0o600 });
+  return runtimeConfigPath;
+}
+
+function launchClockBff(stateDir: string, modelPort: number, publicPort: number): ChildProcess {
+  const runtimeConfigPath = prepareClockConfig(stateDir, modelPort);
   const artifact = artifactUnderTest();
   const launcherSecret = FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET;
   const common = { publicPort, stateDir, runtimeConfigPath };
-  const env =
+  const installed =
     artifact === undefined
-      ? {
-          ...devServerEnv({ ...common, bffPort: publicPort, nextPort: publicPort }),
-          KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: launcherSecret,
-          KEIKO_DEV_UI_STATIC_ROOT: join(process.cwd(), "dist", "ui", "static"),
-        }
-      : artifactServerCommand({ ...common, artifact, launcherSecret }).env;
+      ? undefined
+      : artifactServerCommand({ ...common, artifact, launcherSecret });
+  const env = installed?.env ?? {
+    ...devServerEnv({ ...common, bffPort: publicPort, nextPort: publicPort }),
+    KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: launcherSecret,
+    KEIKO_DEV_UI_STATIC_ROOT: join(process.cwd(), "dist", "ui", "static"),
+  };
   const clock = join(process.cwd(), "tests/e2e/support/workbench-proof-clock.mjs");
   const args =
     artifact === undefined ? [] : ["ui", "--host", "127.0.0.1", "--port", String(publicPort)];
   return fork(artifact?.bin ?? "scripts/dev-bff.mjs", args, {
+    cwd: installed?.cwd ?? process.cwd(),
     env: {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
@@ -339,7 +350,8 @@ async function renewInOpenWorkbench(
   first: number,
   probes: { count: number },
 ): Promise<void> {
-  await page.clock.setFixedTime(first + DAY_MS - FIVE_MINUTES_MS);
+  const boundary = first + DAY_MS;
+  await page.clock.install({ time: boundary - FIVE_MINUTES_MS });
   const fixture = await installLiveCodingWorkbenchRuntime(page);
   // The smoke harness supplies the repository and native runner. Pairing, model selection,
   // verification and the source profile must all use the dedicated BFF, including every reread.
@@ -354,20 +366,34 @@ async function renewInOpenWorkbench(
   await expect(start).toBeEnabled();
   const initial = probes.count;
   expect(initial).toBeGreaterThan(0);
-  const after = first + DAY_MS + FIVE_MINUTES_MS;
+  // The proof remains valid through the full day. Drain pending timers up to that instant,
+  // then run the first expired millisecond without input, focus changes or a catalog refresh.
+  await setBffTime(child, boundary);
+  await page.clock.pauseAt(boundary);
+  const current = await page.request.get(`${PROFILE}?modelId=${CHAT_MODEL_ID}`);
+  expect(await current.json()).toMatchObject({ status: "available", verification: "verified" });
+  await expect(start).toBeEnabled();
+  const after = boundary + 1;
   await setBffTime(child, after);
-  await page.clock.setFixedTime(after);
+  await page.clock.runFor(1);
   // Independent HTTP read, never passed to the tab. Its source is still the formerly ready one.
   const expired = await page.request.get(`${PROFILE}?modelId=${CHAT_MODEL_ID}`);
   expect(await expired.json()).toMatchObject({
     status: "unavailable",
     reason: "tool-calling-unverified",
   });
-  await draft.fill("Read the test file.");
   await expect(start).toBeDisabled();
   const check = page.getByRole("button", { name: "Check tool calling" });
   await expect(check).toBeVisible();
-  await expect(fixture.workbench.getByText(/Choose Check tool calling/u)).toBeVisible();
+  const reason = fixture.workbench
+    .getByRole("alert")
+    .filter({ hasText: /Choose Check tool calling/u });
+  await expect(reason).toBeVisible();
+  await expect(draft).toHaveValue("Read the test file");
+  await page.clock.resume();
+  await draft.fill("Read the test file.");
+  await expect(start).toBeDisabled();
+  await expect(check).toBeVisible();
   expect(probes.count).toBe(initial);
   const rechecked = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -417,6 +443,7 @@ test("uf-4630 when time advances past tool check expiry I can recheck and start 
     await waitForBff(child, port);
     const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
     try {
+      await assertArtifactShell(context.request);
       const first = await verifyModel(context, origin, child);
       await renewInOpenWorkbench(await context.newPage(), child, first, probes);
     } finally {

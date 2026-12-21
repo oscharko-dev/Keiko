@@ -138,6 +138,7 @@ function keikoWebServer(): WebServer {
     });
     return {
       ...common,
+      cwd: server.cwd,
       command: `${prepare} && ${server.command}`,
       env: { ...HERMETIC_OUTBOUND_ENV, ...server.env },
     };
