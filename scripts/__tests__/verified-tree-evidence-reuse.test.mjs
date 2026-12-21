@@ -68,6 +68,8 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   TREE_EVIDENCE_RUN_ID: "",
   TREE_EVIDENCE_HEAD_SHA: "",
   TREE_EVIDENCE_TREE_SHA: "",
+  HOTFIX_LANE: "false",
+  HOTFIX_LANE_RESULT: "skipped",
 });
 
 /** A fully populated reuse claim: tree proven, every gated job skipped by the guard. */
@@ -169,19 +171,25 @@ const COND_OR_UNREUSED_DEV_PUSH = (scope = "") =>
  * contradictory or weakened expression (`false && <guard>`, or an added `||` escape hatch), so
  * every condition is compared whole, including its job-specific clauses.
  */
+// docs/qa/hotfix-lane.md: an admitted hotfix, and the dev push of its merge, skip exactly the
+// coverage chain and the Firefox and WebKit smokes. The clause is appended last, so it can only
+// narrow when these jobs run; it never adds an escape from the guard.
+const WITHOUT_HOTFIX = (condition) =>
+  condition.replace(/ \}\}$/u, " && needs.verified-tree.outputs.hotfix-lane != 'true' }}");
+
 const EXPECTED_CONDITIONS = Object.freeze({
   "semantic-duplication": COND(),
   "core-quality": COND(),
   "sonar-rules-engine": COND(),
-  "coverage-packages": COND_OR_UNREUSED_DEV_PUSH(WITH_NEW_PACKAGES),
-  "coverage-ui": COND_OR_UNREUSED_DEV_PUSH(`${WITH_SELECTED_UI} && ${WITH_NEW_UI}`),
-  "coverage-scripts": COND_OR_UNREUSED_DEV_PUSH(WITH_SELECTED_SCRIPTS),
-  "coverage-sonar": COND_OR_DEV_PUSH(),
+  "coverage-packages": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(WITH_NEW_PACKAGES)),
+  "coverage-ui": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(`${WITH_SELECTED_UI} && ${WITH_NEW_UI}`)),
+  "coverage-scripts": WITHOUT_HOTFIX(COND_OR_UNREUSED_DEV_PUSH(WITH_SELECTED_SCRIPTS)),
+  "coverage-sonar": WITHOUT_HOTFIX(COND_OR_DEV_PUSH()),
   "build-scan-sbom-smoke": COND(EDITOR_CLAUSE),
   "cross-platform-smoke": COND(DOC_ONLY_CLAUSE),
   "portable-secure-read": COND(DOC_ONLY_CLAUSE),
-  "firefox-smoke": COND(EDITOR_CLAUSE),
-  "webkit-smoke": COND(EDITOR_CLAUSE),
+  "firefox-smoke": WITHOUT_HOTFIX(COND(EDITOR_CLAUSE)),
+  "webkit-smoke": WITHOUT_HOTFIX(COND(EDITOR_CLAUSE)),
   ui: COND(),
 });
 

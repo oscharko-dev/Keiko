@@ -32,8 +32,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  analyze:
-    name: Whole-project SonarCloud analysis of dev
+  coverage:
+    name: Find the coverage the CI run merged
     # Only a green CI run of a `dev` push or dispatch in this repository, and only while that run's
     # head is still the commit this workflow checks out.
     if: >-
@@ -42,6 +42,36 @@ jobs:
       && github.event.workflow_run.head_branch == 'dev'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      present: ${{ steps.find.outputs.present }}
+    steps:
+      # docs/qa/hotfix-lane.md: the dev push of a hotfix merge reuses its pull request's proof and
+      # measures no coverage, so it has nothing to analyze. The next dev push carries the change.
+      # Any other green run without the artifact still reaches the analysis below and fails there.
+      - name: Find the merged coverage artifact
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}/artifacts?name=sonar-dev-coverage" --jq '.total_count')"
+          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Coverage and SonarCloud" and .conclusion == "skipped")] | length')"
+          if [ "$count" = "0" ] && [ "$jobs" = "1" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "CI run ${CI_RUN_ID} reused a hotfix proof and merged no coverage; nothing to analyze."
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  analyze:
+    name: Whole-project SonarCloud analysis of dev
+    needs: coverage
+    if: ${{ needs.coverage.outputs.present == 'true' }}
     runs-on: ubuntu-latest
     # A full hosted scan measured 18 to 37 minutes (2026-11-30 to 2026-12-18). Each attempt is bounded
     # at 45 minutes; ADR-0139 D6 permits three attempts with 30/60-second backoff, so 150 minutes

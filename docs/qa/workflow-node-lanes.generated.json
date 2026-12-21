@@ -11,6 +11,7 @@
     ".github/workflows/ci.yml:coverage-ui",
     ".github/workflows/ci.yml:cross-platform-smoke",
     ".github/workflows/ci.yml:firefox-smoke",
+    ".github/workflows/ci.yml:hotfix-lane",
     ".github/workflows/ci.yml:portable-secure-read",
     ".github/workflows/ci.yml:secret-scan",
     ".github/workflows/ci.yml:semantic-duplication",
@@ -63,7 +64,7 @@
     ".github/workflows/windows-step-node.yml:verify"
   ],
   "governedRuntimePins": {
-    ".github/workflows/ci.yml": 16,
+    ".github/workflows/ci.yml": 17,
     ".github/workflows/e2e-extended.yml": 2,
     ".github/workflows/release.yml": 5,
     ".github/workflows/portable-assets.yml": 4,

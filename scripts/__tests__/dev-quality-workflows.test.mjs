@@ -534,7 +534,14 @@ describe("dev quality workflows", () => {
     });
     expect(sonarDevWorkflow.permissions).toEqual({});
     const job = sonarDevWorkflow.jobs.analyze;
-    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
+    const gate = sonarDevWorkflow.jobs.coverage;
+    // docs/qa/hotfix-lane.md: the dev push of a hotfix merge measured no coverage; the analysis
+    // waits for the next dev push instead of failing on a missing artifact.
+    expect(job.needs).toBe("coverage");
+    expect(job.if).toBe("${{ needs.coverage.outputs.present == 'true' }}");
+    expect(gate.permissions).toEqual({ actions: "read" });
+    expect(gate.steps[0].run).toContain('.conclusion == "skipped"');
+    expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual([
       "github.event.workflow_run.conclusion == 'success'",
       "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
       "github.event.workflow_run.head_branch == 'dev'",
@@ -940,7 +947,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
+      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");
