@@ -139,10 +139,13 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
     expect(release.on).toStrictEqual({ workflow_dispatch: null });
     expect(release.jobs.publish.needs).toStrictEqual([
       "authorize",
-      "stage-npm-root",
       "qualify-customer-shape",
       "native-boundary",
-      "qualify-npm-runtime",
+    ]);
+    // #4931: the stable tag build that authorize names stages and qualifies the npm root.
+    expect(portable.jobs["qualify-npm-runtime"].needs).toStrictEqual([
+      "release-inputs",
+      "stage-npm-root",
     ]);
   });
 });

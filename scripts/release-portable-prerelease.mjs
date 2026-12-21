@@ -499,6 +499,12 @@ function assertStagingJobsSucceeded(runId) {
   if (failed.length > 0) {
     fail(`staging jobs failed: ${failed.map((job) => job.name).join(", ")}`);
   }
+  // The secure-read adversarial harness runs beside staging, not inside it (#4931), so a staged
+  // target no longer implies that its harness passed: each target's harness must succeed too.
+  const harness = jobs.filter((job) => job.name.startsWith("Secure-read adversarial harness"));
+  if (harness.length !== 3 || harness.some((job) => job.conclusion !== "success")) {
+    fail("the secure-read adversarial harness did not pass on every target — refusing to publish.");
+  }
 }
 
 function downloadAssets(runId) {
@@ -1054,6 +1060,10 @@ function requiredChecksEnvironment(commitSha, repository, branch) {
     RELEASE_BASE_BRANCH: branch,
     RELEASE_REQUIRED_CHECKS: JSON.stringify(releaseRequiredChecks()),
     RELEASE_SHA: commitSha,
+    // A public evaluation release promises that every required check passed on this exact commit:
+    // only a skipped check may be resolved by the identical tree, never a running or missing one
+    // (ADR-0178 D8 covers the npm release path only).
+    RELEASE_TREE_EVIDENCE: "skipped-only",
   };
 }
 
