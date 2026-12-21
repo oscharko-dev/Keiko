@@ -1,19 +1,12 @@
 import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
+import { allStepGroups, readWorkflowNodeLanes, stepGroups } from "../lib/workflow-node-lanes.mjs";
 
 // Anchor test for `docs/runtime-toolchain.md`'s claim that every GitHub Actions Node setup is
 // followed by the governed toolchain check. That claim was hand-maintained across 26 setup steps in
@@ -30,47 +23,9 @@ import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..", "..");
 const WORKFLOW_DIR = join(repoRoot, ".github", "workflows");
-const ACTION_DIR = join(repoRoot, ".github", "actions");
 const GATE_SCRIPT = "check-runtime-toolchain.mjs";
 const SETUP_NODE = "actions/setup-node@";
 
-function collectYaml(directory, accumulator = []) {
-  let entries;
-  try {
-    entries = readdirSync(directory);
-  } catch {
-    return accumulator;
-  }
-  for (const entry of entries) {
-    const path = join(directory, entry);
-    if (statSync(path).isDirectory()) {
-      collectYaml(path, accumulator);
-      continue;
-    }
-    if (/\.ya?ml$/u.test(entry)) accumulator.push(path);
-  }
-  return accumulator;
-}
-
-// A workflow's steps live under `jobs.<id>.steps`; a composite action's under `runs.steps`. Both
-// shapes are collected so a Node setup hidden in a composite action cannot escape the rule.
-function stepGroups(document, label) {
-  const groups = [];
-  for (const [jobId, job] of Object.entries(document?.jobs ?? {})) {
-    if (Array.isArray(job?.steps)) groups.push({ label: `${label}:${jobId}`, steps: job.steps });
-  }
-  if (Array.isArray(document?.runs?.steps)) {
-    groups.push({ label: `${label}:runs`, steps: document.runs.steps });
-  }
-  return groups;
-}
-
-// Every occurrence is kept, not just the first. Collapsing to one index per kind is what let a
-// second `setup-node` added AFTER the gate satisfy an assertion about "every" setup.
-// A mention is not an execution. `# node scripts/check-runtime-toolchain.mjs --exact` in a comment,
-// or an `echo` that names it, satisfied the old substring test and made a job look gated while the
-// runtime it selected was never verified — the same defect as counting a `uses:` pin that appears
-// only in a YAML comment. Only a non-comment line that actually invokes the script counts.
 function runsGate(script) {
   return script
     .split("\n")
@@ -96,16 +51,7 @@ function classify(steps) {
   return { setupNode, gates, installs };
 }
 
-function allGroups() {
-  const groups = [];
-  for (const path of [...collectYaml(WORKFLOW_DIR), ...collectYaml(ACTION_DIR)]) {
-    const label = relative(repoRoot, path).split(sep).join("/");
-    groups.push(...stepGroups(parse(readFileSync(path, "utf8")), label));
-  }
-  return groups;
-}
-
-const groups = allGroups();
+const groups = allStepGroups(repoRoot);
 const withSetupNode = groups.filter((group) => classify(group.steps).setupNode.length > 0);
 
 const fixture = (...lines) => stepGroups(parse(lines.join("\n")), "fixture.yml");
@@ -232,50 +178,17 @@ describe("workflow Node toolchain parity", () => {
 
   it("finds the Node setup steps at all, so a parsing regression cannot pass this file vacuously", () => {
     // Without this, a YAML shape change that made `stepGroups` return nothing would turn every
-    // assertion below into a loop over an empty array and report success.
-    // The exact count is intentional: a workflow disappearing is as relevant as an unreviewed
-    // workflow appearing. Issue #3403 retired six credential-bound Apple/Microsoft signing lanes
-    // and added three Linux runtime qualification lanes; ADR-0177 added the dev release-rehearsal
-    // readiness lane and the standing release-alignment lane, and ADR-0177 D8 the release-candidate
-    // plan and tag lanes. Epic #3495 (#3498) retired the wait-for-checks release-verify lane.
-    // Issue #3519 keeps Windows inside the existing cross-platform job as a dynamic matrix leg.
-    // ADR-0177 D9 replaces the stable build's read-only publish-handoff lane with release.yml's
-    // request and authorize lanes and release-advance.yml's event-driven start lane: the owner's
-    // release-button run authorizes the commit, so the automation's github-actions[bot] dispatch
-    // carries out an existing human decision instead of making one. The customer-shape release
-    // qualification lane added for #3591 brings the setup-node total to 32; its independent
-    // macOS 15 pull-request replay brings the total to 33; the Windows gateway proof adds one.
-    // The four-target portable secure-read matrix adds one pinned setup-node definition.
-    // The isolated Firefox smoke matrix adds one more governed setup definition. The owner-dispatched
-    // coding-runtime package publisher (#3898 AC8, coding-runtime-publish.yml) adds one more.
-    // The owner-dispatched published-install matrix on Windows x64 and Intel macOS (#4068 W3)
-    // adds one more.
-    // The sole Node 26 baseline retires one duplicate compatibility-job setup.
-    // The owner-dispatched npm folder lane (ADR-0121 D9) adds three: its native-hardware qualify
-    // matrix and the publisher's prepare and publish jobs. The pipe-relay supervisor build and
-    // proof of ADR-0043 D21 (windows-gateway-confinement.yml relay-confinement) adds one. The
-    // weekly gate health report (ci-health.yml, quality-gate hardening plan P6) adds one. The
-    // nightly test-stability lane (P3) adds two: its unit-shard matrix and its smoke job. WebKit's
-    // isolated smoke matrix (P5), split out of the ui job, adds one. The npm folder publisher's
-    // reserve-tag job (#4503), which alone holds the release-tag App token, adds one. The macOS 15
-    // coding acceptance with a password-protected repository (#4530, repository-relay in
-    // coding-workbench-customer-shape.yml) adds one. The macOS native boundary lane (#4521,
-    // macos-native-boundary.yml) adds one. The macOS delivery forms as a standard account (#4520,
-    // standard-account-forms in npm-folder-qualify.yml) adds one. The patched step Node.js (#4492,
-    // windows-step-node.yml) adds two: its build and its verify job. The whole-tree SonarJS check
-    // after a rule engine change (#4667, sonar-rules-engine in ci.yml) adds one. The weekly OpenCode
-    // release watch (#4679, opencode-release-watch.yml) adds two: its read-only report job and its
-    // default-branch publish job, the only one that holds issues: write. The coding-runtime
-    // publisher's verify job (#4698 review), which runs a signed version's shipping build without
-    // the publish job's OIDC token, adds one. The native npm runtime admission matrix (#4707)
-    // and the credential-free root tarball stager each add one, as does the Windows native
-    // toolchain canary. The native OpenCode update qualification before owner signing adds one.
-    // #4851 retires the three Linux portable release jobs and adds the release-inputs job.
-    // The whole-project dev SonarCloud analysis, moved out of CI's coverage-sonar job (#4812,
-    // sonar-dev-analysis.yml), adds one.
-    // The test selector on the base checkout in change-scope (#4900) adds one.
-    // The Windows governed-checks lane without a container runtime (#4878) adds one.
-    expect(withSetupNode).toHaveLength(60);
+    // assertion below into a loop over an empty array and report success. The lanes are pinned by
+    // name, not by a hand-kept total: docs/qa/workflow-node-lanes.generated.json lists every job
+    // that runs setup-node, so a workflow disappearing is as visible as an unreviewed one
+    // appearing, and `npm run verify:generated` fails until the inventory is regenerated.
+    const recorded = readWorkflowNodeLanes(repoRoot).setupNodeLanes;
+    expect(recorded.length).toBeGreaterThan(0);
+    expect(
+      withSetupNode
+        .map((group) => group.label)
+        .sort((left, right) => left.localeCompare(right, "en-US")),
+    ).toEqual(recorded);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {

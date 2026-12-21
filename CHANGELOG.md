@@ -5,6 +5,25 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.7.2
+
+### Fixed
+
+- Chats with Knowledge Pods, Jira, GitHub or MCP sources keep answering however many questions you
+  ask. Before, after about 64 questions since its start Keiko refused every further one with "Chat tool access
+  is not authorized for this turn" for eight hours or until a restart; many Coding Workbench runs
+  in one session could hit the same limit. #4931
+- The Coding Workbench no longer stays blocked after an interrupted run: the model check runs again
+  for new runs in every Workbench window. #4931
+- On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding
+  Workbench runs start again. When Keiko's process supervisor cannot start, the run continues as a
+  normal process without the operating system's isolation: Windows does not confine its network or
+  files, and Keiko's own controls (the run's network settings, the workspace write guard, and the
+  command approvals of the chosen mode) remain. At the end Keiko tries to stop the whole process
+  tree with Windows' own tools and records whether it could confirm that every process it tracked
+  has stopped. The run's evidence and the Activity Log record
+  that the process guard was unavailable. #4931
+
 ## 1.7.1
 
 ### Fixed

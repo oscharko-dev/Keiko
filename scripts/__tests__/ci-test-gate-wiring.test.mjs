@@ -4,6 +4,13 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
+import {
+  GOVERNED_RUNTIME_WORKFLOWS,
+  governedPinCounts,
+  governedRuntimePins,
+  readWorkflowNodeLanes,
+} from "../lib/workflow-node-lanes.mjs";
+
 // GEN-SYNTH-COVERAGE-003 / GEN-TEST-E2E-001 / GEN-TEST-RELEASE-GATE-*: the audit's core meta-finding
 // is "the CI/release gate estate is green but load-bearing in the wrong places" — required proof
 // suites were defined in package.json yet wired into NO workflow, and the largest UI surface is
@@ -80,37 +87,8 @@ const uiManifest = JSON.parse(
   readFileSync(resolve(repoRoot, "packages/keiko-ui/package.json"), "utf8"),
 );
 const extendedE2e = readFileSync(resolve(repoRoot, ".github/workflows/e2e-extended.yml"), "utf8");
-const releaseWorkflow = readFileSync(resolve(repoRoot, ".github/workflows/release.yml"), "utf8");
-const mutationSecurityWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/mutation-security.yml"),
-  "utf8",
-);
-const portableAssetsWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/portable-assets.yml"),
-  "utf8",
-);
-const releaseCandidateWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/release-candidate.yml"),
-  "utf8",
-);
-const releaseAlignmentWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/release-alignment.yml"),
-  "utf8",
-);
-const releaseAdvanceWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/release-advance.yml"),
-  "utf8",
-);
 const secretScanningQueueWorkflow = readFileSync(
   resolve(repoRoot, ".github/workflows/secret-scanning-queue.yml"),
-  "utf8",
-);
-const nightlyPerfEvidenceWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/nightly-perf-evidence.yml"),
-  "utf8",
-);
-const codeTaskRealBinaryWorkflow = readFileSync(
-  resolve(repoRoot, ".github/workflows/code-task-real-binary.yml"),
   "utf8",
 );
 const htmlManualReleaseEvidence = readFileSync(
@@ -241,6 +219,8 @@ const REQUIRED_CI_COMMANDS = [
   "npm run check:update-ui-evidence",
   // Version-drift governance (Step 06, RB-15).
   "npm run check:version-consistency",
+  // Every value derived from the tree is regenerated and must be current (docs/qa/generated-values.md).
+  "npm run verify:generated",
   // Dependency-placement hygiene (Step 11, GEN-SYNTH-COVERAGE-005 / GEN-PKG-DEPENDENCY-001/003/004):
   // the dependency verifier the general audit never completed — no @types/* in runtime deps, engines
   // floors present, build-tool script imports declared at root.
@@ -528,53 +508,30 @@ describe("CI test/gate wiring guard", () => {
   });
 
   it("pins every Node workflow lane to the governed Node.js and npm toolchain", () => {
-    const runtimeWorkflows = [
-      ci,
-      extendedE2e,
-      releaseWorkflow,
-      portableAssetsWorkflow,
-      releaseCandidateWorkflow,
-      releaseAdvanceWorkflow,
-      mutationSecurityWorkflow,
-      secretScanningQueueWorkflow,
-      releaseAlignmentWorkflow,
-      nightlyPerfEvidenceWorkflow,
-      codeTaskRealBinaryWorkflow,
-    ].join("\n");
-    const fixedPins = runtimeWorkflows.match(/node-version: "26\.13\.1"/gu) ?? [];
-    const basePins =
-      runtimeWorkflows.match(/node-version: \$\{\{ steps\.base-runtime\.outputs\.node \}\}/gu) ??
-      [];
-    expect(basePins).toHaveLength(1);
-    const nodeSetupCount = fixedPins.length + basePins.length;
-    const verificationCount =
-      runtimeWorkflows.match(/node scripts\/check-runtime-toolchain\.mjs --exact/gu)?.length ?? 0;
-    // This inventory covers every workflow that selects Node. Issue #3403 retired the six
-    // credential-bound Apple/Microsoft production-signing lanes; Issue #3451 adds three Linux
-    // staging/qualification lanes; ADR-0177 adds the dev release-rehearsal readiness lane and the
-    // standing release-alignment lane; ADR-0177 D8 adds the release-candidate plan and tag lanes and
-    // the stable build's publish-request lane. Epic #3495 (#3498) retired the wait-for-checks
-    // release-verify lane. Issue #3519 keeps Windows in the full cross-platform matrix while making
-    // that matrix omit only the Windows leg for positively classified non-Windows PRs. ADR-0177 D9
-    // replaces the stable build's publish-handoff lane with release.yml's request and authorize lanes
-    // and release-advance.yml's event-driven start lane.
-    // The load-bearing pairing below proves every lane verifies the governed toolchain, while the
-    // exact counts make a removed or unreviewed new lane fail.
-    // ADR-0178 adds one Node lane: `verified-tree`, the resolver that answers whether this exact
-    // tree was already proven green. It sets up Node 26 and verifies the governed toolchain like
-    // every other lane, so `verificationCount === nodeSetupCount` below still holds.
-    // Issue #3594 adds the required customer-shape qualification job to the release workflow.
-    // It uses the same pinned Node 26 setup and toolchain verification before staging the package.
-    // The portable secure-read matrix adds one governed Node 26 lane for all four native targets.
-    // Firefox's isolated smoke matrix retains its own pinned setup and verification.
-    // WebKit's isolated smoke matrix, split out of the ui job (quality-gate plan P5), adds one more.
-    // The Node 26-only baseline retires the duplicate compatibility matrix.
-    // `sonar-rules-engine` (#4667) adds one lane for the whole-tree SonarJS check after a rule
-    // engine change, with the same pinned setup and verification.
-    // The tagged release stages its one npm root tarball on a separate Ubuntu job.
-    // #4851 retires the three Linux release lanes and adds one release-inputs lane that keeps the
-    // stable tag's authority and approval checks they carried.
-    expect(nodeSetupCount).toBe(35);
+    const texts = GOVERNED_RUNTIME_WORKFLOWS.map((path) =>
+      readFileSync(resolve(repoRoot, path), "utf8"),
+    );
+    const runtimeWorkflows = texts.join("\n");
+    const counts = texts.map((text) => governedPinCounts(text));
+    // Independent of the generated inventory: every governed workflow keeps at least one Node setup
+    // and verifies each one, so a workflow that loses both its setup and its check fails here even
+    // after the inventory is regenerated.
+    for (const [index, entry] of counts.entries()) {
+      const pins = entry.fixedPins + entry.basePins;
+      expect(pins, GOVERNED_RUNTIME_WORKFLOWS[index]).toBeGreaterThan(0);
+      expect(entry.verifications, GOVERNED_RUNTIME_WORKFLOWS[index]).toBe(pins);
+    }
+    const total = (field) => counts.reduce((sum, entry) => sum + entry[field], 0);
+    expect(total("basePins")).toBe(1);
+    const nodeSetupCount = total("fixedPins") + total("basePins");
+    const verificationCount = total("verifications");
+    // The pins are recorded per workflow in docs/qa/workflow-node-lanes.generated.json instead of a
+    // hand-kept total: a lane appearing or disappearing changes that file by workflow name, and
+    // `npm run verify:generated` fails until it is regenerated and reviewed.
+    const recordedPins = readWorkflowNodeLanes(repoRoot).governedRuntimePins;
+    expect(governedRuntimePins(repoRoot)).toEqual(recordedPins);
+    expect(nodeSetupCount).toBe(Object.values(recordedPins).reduce((sum, pins) => sum + pins, 0));
+    expect(nodeSetupCount).toBeGreaterThan(0);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");

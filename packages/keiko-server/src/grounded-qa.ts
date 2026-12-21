@@ -3772,6 +3772,7 @@ async function executeGroundedAsk(
       return executeGroundedAskInTurn(frozen, deps, runner, multiSource, hybrid);
     },
     generation,
+    prepared.correlationId,
   );
   return groundedTurnResult(result, prepared, deps);
 }

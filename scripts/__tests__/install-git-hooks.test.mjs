@@ -140,14 +140,22 @@ function git(cwd, args) {
   return result.stdout.trim();
 }
 
-// An isolated checkout carrying the real hook and a fake scanner that records each run and exits
-// with FAKE_SCAN_STATUS.
+// An isolated checkout carrying the real hook, a fake verify:generated that records each run and
+// exits with FAKE_VERIFY_STATUS, and a fake scanner that records each run and exits with
+// FAKE_SCAN_STATUS.
 function hookCheckout(scratch) {
   isolateGitConfig(scratch);
   const checkout = join(scratch, "checkout");
   mkdirSync(join(checkout, ".githooks"), { recursive: true });
   mkdirSync(join(checkout, "docker/gates"), { recursive: true });
+  mkdirSync(join(checkout, "scripts"), { recursive: true });
   git(scratch, ["init", "-q", checkout]);
+  writeFileSync(
+    join(checkout, "scripts/fix-gate-drift.mjs"),
+    'import { appendFileSync } from "node:fs";\n' +
+      'appendFileSync(process.env.FAKE_SCAN_MARKER, `verified ${process.argv.slice(2).join(" ")}\\n`);\n' +
+      'process.exitCode = Number(process.env.FAKE_VERIFY_STATUS ?? "0");\n',
+  );
   copyFileSync(hookPath, join(checkout, ".githooks/pre-push"));
   writeFileSync(
     join(checkout, "docker/gates/run-sonar.sh"),
@@ -159,17 +167,26 @@ function hookCheckout(scratch) {
   return { checkout, head: git(checkout, ["rev-parse", "HEAD"]), marker: join(scratch, "scans") };
 }
 
-function runHook({ checkout, marker }, input, scanStatus = "0") {
+function runHook({ checkout, marker }, input, scanStatus = "0", verifyStatus = "0") {
   const result = spawnSync("bash", [join(checkout, ".githooks/pre-push"), "origin", "x"], {
     cwd: checkout,
     input,
     encoding: "utf8",
-    env: { ...process.env, FAKE_SCAN_MARKER: marker, FAKE_SCAN_STATUS: scanStatus },
+    env: {
+      ...process.env,
+      FAKE_SCAN_MARKER: marker,
+      FAKE_SCAN_STATUS: scanStatus,
+      FAKE_VERIFY_STATUS: verifyStatus,
+    },
   });
-  const scans = existsSync(marker)
-    ? readFileSync(marker, "utf8").split("\n").filter(Boolean).length
-    : 0;
-  return { status: result.status, stderr: result.stderr, scans };
+  const runs = existsSync(marker) ? readFileSync(marker, "utf8").split("\n").filter(Boolean) : [];
+  return {
+    status: result.status,
+    stderr: result.stderr,
+    scans: runs.filter((run) => run === "scanned").length,
+    verifications: runs.filter((run) => run.startsWith("verified")),
+    order: runs,
+  };
 }
 
 function withHookCheckout(test) {
@@ -186,6 +203,7 @@ describe(".githooks/pre-push", () => {
     expect(statSync(hookPath).mode & 0o111).not.toBe(0);
     const hook = readFileSync(hookPath, "utf8");
     expect(hook).toContain('"${repo_root}/docker/gates/run-sonar.sh"');
+    expect(hook).toContain("node scripts/fix-gate-drift.mjs --verify");
     // The changed-file scope, never `--all`: the whole-project scan is the post-merge dev analysis.
     expect(hook).not.toContain("--all");
     expect(hook).toContain("set -euo pipefail");
@@ -194,14 +212,29 @@ describe(".githooks/pre-push", () => {
   it("lets a push that only deletes remote refs through without a scan", () => {
     withHookCheckout((fixture) => {
       const result = runHook(fixture, `(delete) ${ZERO_SHA} refs/heads/old ${"a".repeat(40)}\n`);
-      expect(result).toMatchObject({ status: 0, scans: 0 });
+      expect(result).toMatchObject({ status: 0, scans: 0, verifications: [] });
     });
   });
 
   it("permits a commit-bearing push when the scan passes", () => {
     withHookCheckout((fixture) => {
       const line = `refs/heads/feat ${fixture.head} refs/heads/feat ${ZERO_SHA}\n`;
-      expect(runHook(fixture, line, "0")).toMatchObject({ status: 0, scans: 1 });
+      expect(runHook(fixture, line, "0")).toMatchObject({
+        status: 0,
+        scans: 1,
+        order: ["verified --verify", "scanned"],
+      });
+    });
+  });
+
+  it("rejects the push when a generated or derived file is stale, before scanning", () => {
+    withHookCheckout((fixture) => {
+      const line = `refs/heads/feat ${fixture.head} refs/heads/feat ${ZERO_SHA}\n`;
+      const result = runHook(fixture, line, "0", "1");
+      expect(result).toMatchObject({ status: 1, scans: 0, verifications: ["verified --verify"] });
+      expect(result.stderr).toContain(
+        "pre-push: FAIL - commit the regenerated files above, or fix the failed repair",
+      );
     });
   });
 

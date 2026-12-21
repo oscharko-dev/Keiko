@@ -1383,6 +1383,7 @@ describe("parallel Coding Workbench slots", () => {
           state: "recovery-required",
         });
         expect(boundWorkspaceInUse()).toBe(true);
+        expect(after.hasLiveCodingRun?.()).toBe(false);
         expect(after.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({
           runId: "run-recovering",
           cause: "recovery-unacknowledged",
@@ -1399,6 +1400,9 @@ describe("parallel Coding Workbench slots", () => {
         });
         expect(boundWorkspaceInUse()).toBe(false);
         expect(after.workbenchWorkspaceHold?.(workspaceId)).toBeUndefined();
+        // An interrupted run executes nothing, acknowledged or not: it never withholds the model
+        // readiness check, which would otherwise stay "being checked" until a successor starts.
+        expect(after.hasLiveCodingRun?.()).toBe(false);
       } finally {
         await closeUiTestServer(server);
       }

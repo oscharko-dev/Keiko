@@ -5975,6 +5975,82 @@
         "reviewedAt": "2026-12-20",
         "rationale": "On 2026-12-20 the repository owner ordered an immediate hotfix after the 1.7.0 night test: a single Coding Workbench run waited without end for free memory on a 128 GB Mac (#4905 comment 7892531739). Both changes since v1.7.0 are fix commits (this fix and #4924), so the release policy derives a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-21-keiko-1.7.2-chat-tool-authority-release",
+      "packageVersion": "1.7.2",
+      "releaseTag": "v1.7.2",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Chats with Knowledge Pods and other connected sources keep answering after many questions. Before, after about 64 questions in one Keiko session every further question was refused as not authorized for eight hours or until a restart.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Fixed: Chats with Knowledge Pods, Jira, GitHub or MCP sources keep answering however many questions you ask. Before, after about 64 questions since its start Keiko refused every further one with \"Chat tool access is not authorized for this turn\" for eight hours or until a restart; many Coding Workbench runs in one session could hit the same limit. #4931",
+        "Fixed: The Coding Workbench no longer stays blocked after an interrupted run: the model check runs again for new runs in every Workbench window. #4931",
+        "Fixed: On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding Workbench runs start again. When Keiko's process supervisor cannot start, the run continues as a normal process without the operating system's isolation: Windows does not confine its network or files, and Keiko's own controls (the run's network settings, the workspace write guard, and the command approvals of the chosen mode) remain. At the end Keiko tries to stop the whole process tree with Windows' own tools and records whether it could confirm that every process it tracked has stopped. The run's evidence and the Activity Log record that the process guard was unavailable. #4931"
+      ],
+      "review": {
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#7903415271",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-21",
+        "rationale": "On 2026-12-21 the repository owner approved hotfix 1.7.2 for the defect reported in #4931 comment 7903415271: every Chat tool turn kept its authority until it expired 480 minutes later, so after 64 turns in one process every further turn was refused with 403; Coding runs shared the class. At 09:21 the owner added two Coding Workbench defects reported on 1.7.1 for the same hotfix (#4931 comments 7906718749 and 7907262382): an interrupted run withheld the model check installation-wide, and Windows application control that blocks the supervisor copy blocked every run; the owner decided that such a run proceeds without the supervisor, guarded by Keiko's own controls. Since v1.7.1, dev also carries #4922 (feat(site)), which changes only the website sources, design-system evidence and test configuration, and this PR carries feat(qa) tooling for generated values (hooks, CI, scripts, docs); neither changes anything in the published packages; by the release policy's content rule the release is therefore a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
+      }
     }
   ]
 }

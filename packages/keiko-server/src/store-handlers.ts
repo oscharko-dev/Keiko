@@ -1863,7 +1863,14 @@ export async function handleUpdateChat(
         patch.expectedGroundingScopeIdentity === undefined
       )
         return apply();
-      const result = await runSerializedChatTurn(deps, id, cancellation.signal, apply);
+      const result = await runSerializedChatTurn(
+        deps,
+        id,
+        cancellation.signal,
+        apply,
+        undefined,
+        ctx.correlationId,
+      );
       return result === CHAT_TURN_WAIT_CANCELLED
         ? { status: 499, body: errorBody("REQUEST_CANCELLED", "Request was cancelled.") }
         : result;
@@ -2019,18 +2026,25 @@ export async function handleDeleteChat(
       const body = await readJsonObject(ctx.req, ctx.correlationId);
       const projectPath = requireChatPurgeConfirmation(body, id);
       if (!chatBelongsToProject(deps, projectPath, id)) return notFoundResult("Chat not found.");
-      const result = await runSerializedChatTurn(deps, id, cancellation.signal, (): RouteResult => {
-        // Encrypted image custody is purged before the SQLite chat row. A vault that cannot be
-        // listed leaves the chat intact, so the UI can retry rather than orphaning content-bearing
-        // blobs; a single record that cannot be read names no chat and stays, counted (#4667).
-        const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
-        deps.store.deleteChat(id);
-        recordChatDeletion(ctx, purge?.unreadable ?? 0);
-        revokeJiraChatAccess(deps, id, ctx.correlationId);
-        clearGroundedContextIndexesForConversation(id);
-        clearGroundedTurnsForConversation(id);
-        return { status: 204, body: null };
-      });
+      const result = await runSerializedChatTurn(
+        deps,
+        id,
+        cancellation.signal,
+        (): RouteResult => {
+          // Encrypted image custody is purged before the SQLite chat row. A vault that cannot be
+          // listed leaves the chat intact, so the UI can retry rather than orphaning content-bearing
+          // blobs; a single record that cannot be read names no chat and stays, counted (#4667).
+          const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
+          deps.store.deleteChat(id);
+          recordChatDeletion(ctx, purge?.unreadable ?? 0);
+          revokeJiraChatAccess(deps, id, ctx.correlationId);
+          clearGroundedContextIndexesForConversation(id);
+          clearGroundedTurnsForConversation(id);
+          return { status: 204, body: null };
+        },
+        undefined,
+        ctx.correlationId,
+      );
       return result === CHAT_TURN_WAIT_CANCELLED
         ? { status: 499, body: errorBody("REQUEST_CANCELLED", "Request was cancelled.") }
         : result;
@@ -2390,6 +2404,8 @@ export async function handleCompactChatContext(
             ),
           };
         },
+        undefined,
+        ctx.correlationId,
       );
       return result === CHAT_TURN_WAIT_CANCELLED
         ? { status: 499, body: errorBody("REQUEST_CANCELLED", "Request was cancelled.") }

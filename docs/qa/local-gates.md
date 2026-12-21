@@ -48,17 +48,22 @@ other.
 
 ## Repairing drift in one command
 
-When a drift gate fails because a generated artifact no longer matches the tree (the op catalog
-after moved lines, the support-code inventory, the tool catalog, a shifted zizmor anchor, a register
-entry that may now shrink), run:
+When a value derived from the tree is stale (the op catalog after moved lines, the support-code
+inventory, the tool catalog, a shifted zizmor anchor, a coverage source count after a new file, the
+workflow Node lane inventory after a new job, a ledger entry that may now shrink), run:
 
 ```bash
-node scripts/fix-gate-drift.mjs
+npm run fix:generated      # node scripts/fix-gate-drift.mjs
 ```
 
-It rebuilds the packages the generators read, runs every repair, and lists the files each one
-changed. Review and commit them like any other edit. It never writes a baseline or an approval pin,
-so a gate it does not repair is a finding to fix at its source.
+It rebuilds the packages the generators read, runs every repair, formats what they changed, runs
+the freshness checks for evidence only a re-measurement can renew, and lists the files each repair
+changed. Review and commit them like any other edit. It never records a measurement, a new ratchet
+entry or an approval pin, so a gate it does not repair is a finding to fix at its source.
+
+`npm run verify:generated` runs the same and fails when any file changed. It runs in the pre-push
+hook, in CI (Core quality) and inside `npm run set-version`.
+[`generated-values.md`](generated-values.md) lists every such value, its generator and its check.
 
 ## Pinned toolchain for a local `npm test`
 
