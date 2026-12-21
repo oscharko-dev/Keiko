@@ -4431,6 +4431,7 @@ export async function handleSendDesktopChat(
         return persistCurrentDesktopChat(ctx, deps, current, cancellation);
       },
       cancellation.controller,
+      ctx.correlationId,
     );
     return interruptedChatResponse(result, cancellation.signal, deps, ctx);
   } finally {
@@ -5154,6 +5155,7 @@ export async function handleRegenerateDesktopChat(
             );
       },
       cancellation.controller,
+      ctx.correlationId,
     );
     return interruptedChatResponse(result, cancellation.signal, deps, ctx);
   } finally {

@@ -10657,6 +10657,8 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "editor.verification.windows-step-refused",
         "editor.verification.windows-step-supervisor",
         "runtime.confinement.unavailable",
+        "runtime.process-guard.unavailable",
+        "runtime.process-guard.unguarded-reap",
       ],
       end: [],
       failure: [],
@@ -10668,6 +10670,8 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "editor.verification.windows-step-refused",
       "editor.verification.windows-step-supervisor",
       "runtime.confinement.unavailable",
+      "runtime.process-guard.unavailable",
+      "runtime.process-guard.unguarded-reap",
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
@@ -10676,6 +10680,8 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "editor.verification.windows-step-refused",
       "editor.verification.windows-step-supervisor",
       "runtime.confinement.unavailable",
+      "runtime.process-guard.unavailable",
+      "runtime.process-guard.unguarded-reap",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
@@ -10684,6 +10690,8 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "editor.verification.windows-step-refused",
       "editor.verification.windows-step-supervisor",
       "runtime.confinement.unavailable",
+      "runtime.process-guard.unavailable",
+      "runtime.process-guard.unguarded-reap",
     ],
     requiredEvidenceClasses: [
       "closed-enum",

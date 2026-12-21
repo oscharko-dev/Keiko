@@ -1,0 +1,528 @@
+// #4931 (ADR-0043 D21): application control blocks the per-run supervisor copy on corporate Windows.
+// The run must still start, as a plain child process, end its whole tree, and say in its evidence
+// and the Activity Log that the process guard was unavailable.
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  createRuntimeGatewayConfinement,
+  planWindowsGatewayRuntimeSandbox,
+} from "@oscharko-dev/keiko-sandbox";
+
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import {
+  createBufferedServerLogSink,
+  type BufferedServerLogSink,
+} from "../../../../tests/support/buffered-server-log.js";
+import {
+  createNativeRuntimeProcessBackend,
+  type NativeRuntimeHelperProcess,
+} from "./nativeRuntimeProcessBackend.js";
+import {
+  createRuntimeProcessSupervisor,
+  type RuntimeProcessBackend,
+  type RuntimeProcessSupervisor,
+  type RuntimeSupervisorLaunchRequest,
+} from "./runtimeProcessSupervisor.js";
+import {
+  descendantsOf,
+  helperProbeOutcome,
+  parseProcessTable,
+  type HelperLaunchProbeOutcome,
+  type UnguardedChildProcess,
+  type UnguardedProcessEntry,
+  type UnguardedProcessHost,
+  windowsUnguardedProcessHost,
+  WindowsUnguardedRuntimeTree,
+} from "./windowsUnguardedRuntime.js";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+class FakeHelper extends EventEmitter implements NativeRuntimeHelperProcess {
+  public readonly stdin = new PassThrough();
+  public readonly stdout = new PassThrough();
+  public readonly stderr = new PassThrough();
+  public readonly controlInput = new PassThrough();
+  public readonly controlOutput = new PassThrough();
+  public onExit(listener: (code: number | null) => void): void {
+    this.once("exit", listener);
+  }
+  public onError(listener: () => void): void {
+    this.once("error", listener);
+  }
+}
+
+class FakeChild extends EventEmitter implements UnguardedChildProcess {
+  public readonly stdin = new PassThrough();
+  public readonly stdout = new PassThrough();
+  public readonly stderr = new PassThrough();
+  public constructor(public readonly pid: number | undefined) {
+    super();
+  }
+  public onExit(listener: (code: number | null) => void): void {
+    this.once("exit", listener);
+  }
+  public onError(listener: () => void): void {
+    this.once("error", listener);
+  }
+}
+
+/** A process table the fake operating system changes as kills arrive. */
+interface FakeOs {
+  host: UnguardedProcessHost;
+  child: () => FakeChild;
+  table: UnguardedProcessEntry[];
+  spawned: { executable: string; args: readonly string[]; cwd: string }[];
+  killed: number[];
+  listings: () => number;
+  /** Replaces the listing; the default reads the live fake table. */
+  setListing: (listing: (call: number) => readonly UnguardedProcessEntry[] | undefined) => void;
+}
+
+function fakeHost(initial: UnguardedProcessEntry[]): FakeOs {
+  const table = [...initial];
+  const spawned: { executable: string; args: readonly string[]; cwd: string }[] = [];
+  const killed: number[] = [];
+  let current: FakeChild | undefined;
+  let calls = 0;
+  let listing = (_call: number): readonly UnguardedProcessEntry[] | undefined => [...table];
+  const remove = (pid: number): void => {
+    const index = table.findIndex((entry) => entry.pid === pid);
+    if (index >= 0) table.splice(index, 1);
+  };
+  const host: UnguardedProcessHost = {
+    startProcess: (executable, args, options) => {
+      spawned.push({ executable, args, cwd: options.cwd });
+      current = new FakeChild(100);
+      return current;
+    },
+    killTree: (pid) => {
+      // taskkill /T ends the root and the children it can still see; the grandchild 300 had been
+      // reparented away and survives, so only the sweep can end it.
+      remove(pid);
+      remove(200);
+      current?.emit("exit", 1);
+      return Promise.resolve();
+    },
+    killProcess: (pid) => {
+      killed.push(pid);
+      remove(pid);
+      return Promise.resolve();
+    },
+    listProcesses: () => {
+      calls += 1;
+      return Promise.resolve(listing(calls));
+    },
+  };
+  return {
+    host,
+    table,
+    spawned,
+    killed,
+    child: () => current ?? new FakeChild(undefined),
+    listings: () => calls,
+    setListing: (next): void => {
+      calls = 0;
+      listing = next;
+    },
+  };
+}
+
+function fixture(): { helper: string; runtime: string; workspace: string } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-unguarded-")));
+  roots.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const workspace = join(root, "workspace");
+  for (const path of [runtimeRoot, workspace]) mkdirSync(path);
+  const helper = join(root, "keiko-runtime-supervisor.exe");
+  const runtime = join(runtimeRoot, "opencode.exe");
+  writeFileSync(helper, "helper");
+  writeFileSync(runtime, "runtime");
+  return { helper, runtime, workspace };
+}
+
+function launch(runtime: string, workspace: string): RuntimeSupervisorLaunchRequest {
+  return {
+    runId: "run-4931",
+    recoveryHandle: "c".repeat(32),
+    treeBindingId: "a".repeat(64),
+    executable: runtime,
+    args: ["serve"],
+    cwd: workspace,
+    env: { KEIKO_RUNTIME_MODE: "managed" },
+    qualification: {
+      platform: "win32",
+      arch: "x64",
+      backend: "windows-job-object",
+      releaseReceipt: `sha256:${"b".repeat(64)}`,
+    },
+    launchProfile: {
+      upstreamEditAuthority: false,
+      upstreamShellAuthority: false,
+      upstreamGitAuthority: false,
+      upstreamDeliveryAuthority: false,
+      upstreamConnectorAuthority: false,
+      upstreamBrowserAuthority: false,
+      unrestrictedNetworkAuthority: false,
+    },
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    authorityEnvelopeDigest: "b".repeat(64),
+    egressPolicy: { kind: "loopback-only", reviewedEgressReceipt: `sha256:${"b".repeat(64)}` },
+  };
+}
+
+interface WindowsSetup {
+  paths: { helper: string; runtime: string; workspace: string };
+  request: RuntimeSupervisorLaunchRequest;
+  activityLog: BufferedServerLogSink & ServerLogSink;
+  spawnHelper: ReturnType<typeof vi.fn>;
+  backend: RuntimeProcessBackend;
+  supervisor: RuntimeProcessSupervisor;
+}
+
+function proofOf(setup: WindowsSetup, op: string): { line: string; level: string | undefined } {
+  const event = setup.activityLog.events.find((record) => record.op === op);
+  if (event === undefined) throw new Error(`expected ${op}`);
+  return { line: formatActivityLogProofLine(event), level: event.level };
+}
+
+function windowsSetup(
+  outcome: HelperLaunchProbeOutcome,
+  host?: UnguardedProcessHost,
+): WindowsSetup {
+  const paths = fixture();
+  const request = launch(paths.runtime, paths.workspace);
+  const activityLog = createBufferedServerLogSink();
+  const spawnHelper = vi.fn(() => new FakeHelper());
+  const probeHelperLaunch = vi.fn(() => Promise.resolve(outcome));
+  const backend = createNativeRuntimeProcessBackend({
+    helperPath: paths.helper,
+    useWindowsRelayConfinement: true,
+    expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+    runtimeRoots: [dirname(paths.runtime)],
+    workspaceRoot: paths.workspace,
+    gatewayConfinement: createRuntimeGatewayConfinement({
+      gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+      runId: request.runId,
+      treeBindingId: request.treeBindingId,
+      envelopeDigest: "b".repeat(64),
+      runtimeArtifactDigest: "c".repeat(64),
+      modelProfileDigest: "d".repeat(64),
+    }),
+    activityLog,
+    spawnHelper,
+    probeHelperLaunch,
+    unguardedProcessHost: host,
+  });
+  const supervisor = createRuntimeProcessSupervisor({
+    backend,
+    qualifications: [request.qualification],
+    planSandbox: planWindowsGatewayRuntimeSandbox,
+  });
+  expect(probeHelperLaunch).not.toHaveBeenCalled();
+  return { paths, request, activityLog, spawnHelper, backend, supervisor };
+}
+
+const admission = { signal: new AbortController().signal, beforeSpawn: (): void => undefined };
+
+describe("a Windows run whose supervisor is blocked", () => {
+  it("starts the runtime as a plain child process and records the missing guard", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "t100" },
+      { pid: 200, parentPid: 100, createdAt: "t200" },
+      { pid: 300, parentPid: 200, createdAt: "t300" },
+    ]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    expect(setup.spawnHelper).not.toHaveBeenCalled();
+    expect(os.spawned).toEqual([
+      { executable: setup.paths.runtime, args: ["serve"], cwd: setup.paths.workspace },
+    ]);
+    expect(result.sandboxAttestation.isolation).toBe("process-guard-unavailable");
+    const guard = proofOf(setup, "runtime.process-guard.unavailable");
+    expect(guard.level).toBe("warn");
+    expect(
+      expectActivityLogProof("runtime.process-guard.unavailable.emitted-line", guard.line),
+    ).toMatchObject({ correlationId: "run-4931", reason: "spawn-refused" });
+    expect(JSON.stringify(setup.activityLog.events)).not.toContain(setup.paths.workspace);
+    const output: string[] = [];
+    result.tree.stdout.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+    os.child().stdout.write("listening on http://127.0.0.1:4096\n");
+    await vi.waitFor(() => {
+      expect(output.join("")).toContain("listening");
+    });
+  });
+
+  it("ends the root with the tree kill and sweeps a descendant the kill missed", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "t100" },
+      { pid: 200, parentPid: 100, createdAt: "t200" },
+      { pid: 300, parentPid: 200, createdAt: "t300" },
+      // An unrelated process that reuses nothing of the tree: never touched.
+      { pid: 900, parentPid: 1, createdAt: "t900" },
+    ]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    const exits: (number | null)[] = [];
+    result.tree.onTreeExit((code) => exits.push(code));
+    setup.backend.signalTree(result.tree, "graceful");
+    await expect(setup.backend.waitForCompleteTreeExit(result.tree, 10_000)).resolves.toBe(true);
+    expect(exits).toEqual([1]);
+    expect(os.killed).toEqual([300]);
+    expect(os.table.map((entry) => entry.pid)).toEqual([900]);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    const reaped = proofOf(setup, "runtime.process-guard.unguarded-reap").line;
+    expect(
+      expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", reaped),
+    ).toMatchObject({
+      correlationId: "run-4931",
+      outcome: "proven",
+      trackedDescendantCount: 2,
+      killedDescendantCount: 1,
+    });
+  });
+
+  it("never kills a reused process id whose creation time differs", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "t100" },
+      { pid: 300, parentPid: 100, createdAt: "t300" },
+    ]);
+    const setup = windowsSetup("probe-timeout", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    // Pid 300 is tracked at the reap's first listing, then ends and the id is reused.
+    os.setListing((call) => {
+      if (call === 2) {
+        os.table.splice(0, os.table.length, { pid: 300, parentPid: 1, createdAt: "reused" });
+      }
+      return [...os.table];
+    });
+    setup.backend.signalTree(result.tree, "force");
+    await expect(setup.backend.waitForCompleteTreeExit(result.tree, 10_000)).resolves.toBe(true);
+    expect(os.killed).toEqual([]);
+    expect(os.table).toEqual([{ pid: 300, parentPid: 1, createdAt: "reused" }]);
+  });
+
+  it("calls the tree unproven when the process table cannot be read", async () => {
+    const os = fakeHost([
+      { pid: 100, parentPid: 1, createdAt: "t100" },
+      { pid: 200, parentPid: 100, createdAt: "t200" },
+    ]);
+    const setup = windowsSetup("probe-failed", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    os.setListing((call) => (call === 1 ? [...os.table] : undefined));
+    setup.backend.signalTree(result.tree, "force");
+    await expect(setup.backend.waitForCompleteTreeExit(result.tree, 10_000)).resolves.toBe(false);
+    const reap = proofOf(setup, "runtime.process-guard.unguarded-reap");
+    expect(reap.level).toBe("warn");
+    expect(
+      expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", reap.line),
+    ).toMatchObject({ outcome: "unproven" });
+  });
+
+  it("survives a pipe error and still ends the tree with the reap", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "t100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    const exits: (number | null)[] = [];
+    result.tree.onTreeExit((code) => exits.push(code));
+    result.tree.stdin?.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    // A pipe error proves nothing about the root: it still runs until the reap ends it.
+    expect(exits).toEqual([]);
+    setup.backend.signalTree(result.tree, "force");
+    await expect(setup.backend.waitForCompleteTreeExit(result.tree, 10_000)).resolves.toBe(true);
+    expect(exits).toEqual([1]);
+  });
+
+  it("never sweeps a process that reused the ended root's id, nor its children", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "t100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    await vi.waitFor(() => {
+      expect(os.listings()).toBeGreaterThan(0);
+    });
+    // The root ends on its own; a new process takes its id and starts a child of its own.
+    os.child().emit("exit", 0);
+    os.table.splice(
+      0,
+      os.table.length,
+      { pid: 100, parentPid: 1, createdAt: "later" },
+      { pid: 700, parentPid: 100, createdAt: "later-child" },
+    );
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    expect(os.killed).toEqual([]);
+    expect(os.table).toHaveLength(2);
+  });
+
+  it("never calls a tree proven whose process table was never readable", async () => {
+    const os = fakeHost([]);
+    os.setListing(() => undefined);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    os.child().emit("exit", 0);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    expect(os.killed).toEqual([]);
+    // Once the table is readable again, a later reconciliation may prove the end.
+    os.setListing(() => []);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+  });
+
+  it("retries an unproven reap and keeps a proven one", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "t100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    await vi.waitFor(() => {
+      expect(os.listings()).toBeGreaterThan(0);
+    });
+    os.child().emit("exit", 0);
+    os.setListing(() => undefined);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    os.setListing(() => []);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    os.setListing(() => undefined);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+  });
+
+  it("keeps the confined path when the supervisor starts", async () => {
+    const os = fakeHost([]);
+    const setup = windowsSetup("started", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    expect(result?.ok).toBe(true);
+    if (result?.ok !== true) return;
+    expect(setup.spawnHelper).toHaveBeenCalledOnce();
+    expect(os.spawned).toEqual([]);
+    expect(result.sandboxAttestation.isolation).toBeUndefined();
+    expect(
+      setup.activityLog.events.some((event) => event.op === "runtime.process-guard.unavailable"),
+    ).toBe(false);
+  });
+
+  it("starts nothing when admission closes after the probe", async () => {
+    const os = fakeHost([]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const refused = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+      signal: new AbortController().signal,
+      beforeSpawn: (): never => {
+        throw new Error("test-admission-closed");
+      },
+    });
+    expect(refused?.ok).toBe(false);
+    expect(os.spawned).toEqual([]);
+    expect(setup.spawnHelper).not.toHaveBeenCalled();
+  });
+});
+
+describe("the helper launch probe", () => {
+  it("names a refused process creation, a failed run, a timeout and a wrong answer", () => {
+    const refused = Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
+    const exited = Object.assign(new Error("exit 1"), { code: 1 });
+    expect(helperProbeOutcome(refused, "", false)).toBe("spawn-refused");
+    expect(helperProbeOutcome(exited, "", false)).toBe("probe-failed");
+    expect(helperProbeOutcome(null, "", true)).toBe("probe-timeout");
+    expect(helperProbeOutcome(null, "something else", false)).toBe("probe-mismatch");
+    expect(
+      helperProbeOutcome(null, '{"schemaVersion":1,"ownedStdio":"windows-job"}\r\n', false),
+    ).toBe("started");
+  });
+});
+
+describe("the process table", () => {
+  it("parses id, parent and creation time and skips malformed lines", () => {
+    expect(parseProcessTable("100 1 133\r\nbad\n200 100 134\n300 x 1\n")).toEqual([
+      { pid: 100, parentPid: 1, createdAt: "133" },
+      { pid: 200, parentPid: 100, createdAt: "134" },
+    ]);
+  });
+
+  it("finds every descendant of the root, also through a known parent", () => {
+    const table = [
+      { pid: 100, parentPid: 1, createdAt: "a" },
+      { pid: 300, parentPid: 200, createdAt: "c" },
+      { pid: 200, parentPid: 100, createdAt: "b" },
+      { pid: 400, parentPid: 250, createdAt: "d" },
+      { pid: 500, parentPid: 1, createdAt: "e" },
+    ];
+    expect(descendantsOf(100, table, new Map()).map((entry) => entry.pid)).toEqual([200, 300]);
+    expect(descendantsOf(100, table, new Map([[250, "x"]])).map((entry) => entry.pid)).toEqual([
+      200, 400, 300,
+    ]);
+  });
+});
+
+describe("the unguarded tree's root exit", () => {
+  it("waits for a root that exits only after the tree kill returned", async () => {
+    const child = new FakeChild(100);
+    const table: UnguardedProcessEntry[] = [{ pid: 100, parentPid: 1, createdAt: "t100" }];
+    const host: UnguardedProcessHost = {
+      startProcess: () => child,
+      // The kill returns before Windows reports the root's exit, as taskkill does.
+      killTree: () => {
+        table.splice(0);
+        setImmediate(() => child.emit("exit", 1));
+        return Promise.resolve();
+      },
+      killProcess: () => Promise.resolve(),
+      listProcesses: () => Promise.resolve([...table]),
+    };
+    const tree = WindowsUnguardedRuntimeTree.start(
+      { runId: "run-4931", executable: "opencode.exe", args: [], cwd: "workspace", env: {} },
+      host,
+      createBufferedServerLogSink(),
+    );
+    await vi.waitFor(() => {
+      expect(table).toHaveLength(1);
+    });
+    await expect(tree.waitForProof(10_000)).resolves.toBe(true);
+  });
+});
+
+describe("the production process host", () => {
+  it("starts a real child process with its pipes and reports its exit code", async () => {
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-unguarded-host-")));
+    roots.push(workspace);
+    const child = windowsUnguardedProcessHost().startProcess(
+      process.execPath,
+      ["-e", "process.exit(3)"],
+      { cwd: workspace, env: {} },
+    );
+    expect(child.pid).toBeTypeOf("number");
+    const code = await new Promise<number | null>((resolve) => {
+      child.onExit(resolve);
+    });
+    expect(code).toBe(3);
+  });
+
+  it("rejects the kill of a process that has already ended", async () => {
+    // A spy stands in for the operating system, so no released process id is ever signalled.
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    });
+    try {
+      await expect(windowsUnguardedProcessHost().killProcess(4931)).rejects.toThrow("ESRCH");
+      expect(kill).toHaveBeenCalledWith(4931, "SIGKILL");
+    } finally {
+      kill.mockRestore();
+    }
+  });
+});

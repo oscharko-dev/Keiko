@@ -39,6 +39,11 @@ const SOURCE_SUFFIXES = [".mjs", ".js", ".ts", ".tsx", ".mts", ".cts"];
  */
 const WORKFLOW_GATES = Object.freeze([
   {
+    command: "npm run verify:generated",
+    why: "the Node lane inventory (docs/qa/workflow-node-lanes.generated.json) names every setup-node job",
+    repair: "npm run fix:generated",
+  },
+  {
     command: "npm run check:zizmor-anchors",
     why: "LINE-NUMBER anchors in .github/zizmor.yml; ANY inserted line shifts them",
     repair: "npm run check:zizmor-anchors -- --fix",

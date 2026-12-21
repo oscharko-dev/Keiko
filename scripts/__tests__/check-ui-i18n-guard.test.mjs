@@ -17,6 +17,7 @@ import {
   I18N_EXEMPT_MIN_REASON,
   isTranslatableCopy,
   isUiProductionSource,
+  pruneLiteralBaseline,
   LITERAL_BASELINE,
   untranslatedLiteralsInLine,
   untranslatedLiteralsInSource,
@@ -2765,4 +2766,23 @@ test("hasNewI18nSignature: a key missing from the EN/DE intersection stays new e
   ).toBe(true);
   expect(hasNewI18nSignature(['  {t("../../etc/passwd")}'], [], known)).toBe(true);
   expect(hasNewI18nSignature(['  {t("<script>alert(1)</script>")}'], [], known)).toBe(true);
+});
+
+test("pruning the literal ledger only drops literals and files that are gone, never adds one", () => {
+  const recorded = {
+    "a.tsx": ["Gone", "Kept"],
+    "b.tsx": ["Only gone"],
+    "c.tsx": ["Still here"],
+  };
+  const current = {
+    "a.tsx": ["Kept", "New in a"],
+    "c.tsx": ["Still here"],
+    "d.tsx": ["New file literal"],
+  };
+  expect(pruneLiteralBaseline(recorded, current)).toEqual({
+    "a.tsx": ["Kept"],
+    "c.tsx": ["Still here"],
+  });
+  expect(pruneLiteralBaseline(recorded, recorded)).toEqual(recorded);
+  expect(pruneLiteralBaseline({}, current)).toEqual({});
 });

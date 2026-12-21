@@ -1,22 +1,34 @@
 #!/usr/bin/env node
-// One command that repairs every drift gate whose expected state is derived from the tree
-// (quality-gate hardening plan 2026-11-21, P4): `node scripts/fix-gate-drift.mjs`.
+// One command that repairs every value derived from the tree (quality-gate hardening plan
+// 2026-11-21, P4), and its verifying twin:
 //
-// Each repair below regenerates an artifact from its deterministic source, or shrinks a register
-// that may only shrink. None of them writes a baseline, so none can bless a regression: coverage,
-// i18n and performance baselines, pinned evidence digests and reviewed risk acceptances stay
-// out of this list on purpose, and so does anything that needs a browser or another platform.
-// The command prints every file each repair changed, so the result is reviewed like any other
-// edit before it is committed.
+//   npm run fix:generated     # node scripts/fix-gate-drift.mjs: regenerate, then review and commit
+//   npm run verify:generated  # the same repairs, then FAIL when any of them changed a file
+//
+// `verify:generated` runs in the pre-push hook, in CI (Core quality) and inside `npm run
+// set-version`, so a stale catalog, inventory or count fails before a CI round is spent on it.
+// docs/qa/generated-values.md lists every value of this kind, its generator and its check.
+//
+// Each repair regenerates an artifact from its deterministic source, re-derives a count from the
+// tree, or shrinks a register that may only shrink. None of them records a measurement or a new
+// ratchet entry, so none can bless a regression: coverage percentages, i18n literals and
+// duplicates a change introduces, performance baselines, pinned evidence digests and reviewed risk
+// acceptances stay out of this list on purpose, and so does anything that needs a browser or
+// another platform. Evidence that only a re-measurement can renew is CHECKED instead (FRESHNESS_
+// CHECKS), so a stale record is named here and not one CI round later. The command prints every
+// file each repair changed, so the result is reviewed like any other edit before it is committed.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
+
+const COVERAGE_BASELINE = "docs/qa/package-coverage-baseline.json";
 
 /**
  * The repairs, in order, each a repository script run with this Node.js binary. The generators read
@@ -50,6 +62,85 @@ export const DRIFT_REPAIRS = Object.freeze([
     script: "scripts/check-error-observability.mjs",
     args: ["--prune-register"],
   },
+  {
+    // Only each package's `files` count is re-derived from the coverage run's own globs; every
+    // measured percentage and floor stays as recorded.
+    label: "coverage baseline source counts (derived, no measurement)",
+    script: "scripts/check-package-coverage.mjs",
+    args: [
+      "--baseline",
+      COVERAGE_BASELINE,
+      "--write-baseline",
+      COVERAGE_BASELINE,
+      "--refresh-source-inventory",
+    ],
+  },
+  {
+    label: "Jira operation summaries",
+    script: "scripts/generate-jira-operation-summaries.mjs",
+    args: [],
+  },
+  {
+    label: "GitHub API accounting ledger",
+    script: "scripts/testing/github-chat-lab/openapi-inventory.mjs",
+    args: ["--write-ledger"],
+  },
+  { label: "design-system audit palette", script: "design-system/audit-palette.js", args: [] },
+  {
+    label: "workflow Node lane inventory",
+    script: "scripts/generate-workflow-node-lanes.mjs",
+    args: [],
+  },
+  {
+    label: "UI i18n literal ledger (shrink only)",
+    script: "scripts/check-ui-i18n-guard.mjs",
+    args: ["--prune-baseline"],
+  },
+  {
+    label: "semantic duplication baseline (shrink only)",
+    script: "scripts/check-semantic-duplication.mjs",
+    args: ["--prune-baseline"],
+  },
+]);
+
+/**
+ * Values tied to the tree that no deterministic generator can renew: a version moved by
+ * `npm run set-version`, a hand-curated index, or evidence that only a re-measurement on its
+ * reference environment can refresh. They are checked after the repairs, offline and in seconds,
+ * so a stale one fails here with its own gate's message.
+ */
+export const FRESHNESS_CHECKS = Object.freeze([
+  { label: "version consistency", script: "scripts/check-version-consistency.mjs", args: [] },
+  { label: "ADR index", script: "scripts/check-adr-index.mjs", args: [] },
+  {
+    label: "workflow branch lists",
+    script: "scripts/check-workflow-branch-parity.mjs",
+    args: [],
+  },
+  {
+    label: "release-required workflow names",
+    script: "scripts/check-release-required-workflow-names.mjs",
+    args: [],
+  },
+  { label: "end-to-end suite wiring", script: "scripts/check-e2e-suite-wiring.mjs", args: [] },
+  { label: "Jira API inventory", script: "scripts/check-jira-api-inventory.mjs", args: [] },
+  {
+    label: "GitHub API inventory",
+    script: "scripts/testing/github-chat-lab/openapi-inventory.mjs",
+    args: ["--check-offline"],
+  },
+  {
+    label: "golden Lastenheft",
+    script: "scripts/generate-lastenheft-golden.mjs",
+    args: ["--check"],
+  },
+  { label: "Lift icon parity", script: "scripts/check-lift-icon-parity.mjs", args: [] },
+  {
+    label: "updater UI evidence source digests",
+    script: "scripts/check-update-ui-evidence.mjs",
+    args: [],
+  },
+  { label: "performance evidence digests", script: "scripts/perf-evidence-gate.mjs", args: [] },
 ]);
 
 /**
@@ -126,34 +217,91 @@ export function runRepairs({ repairs, run, status, log }) {
   return failed;
 }
 
+/** Runs each freshness check and returns the labels of those that failed. */
+export function runChecks({ checks, run, log }) {
+  const failed = [];
+  for (const check of checks) {
+    log(`fix-gate-drift: check ${check.label}`);
+    if (run(check) !== 0) failed.push(check.label);
+  }
+  return failed;
+}
+
 /**
- * Runs the repairs and returns the exit code. `root`, `git`, `spawn`, `repairs`, `log` and `error`
- * are seams for the in-process tests; the command line uses this checkout, the trusted Git binary,
- * `spawnSync`, DRIFT_REPAIRS and the console.
+ * Formats the files the repairs changed with the repository's Prettier, so a generator that writes
+ * plain JSON never leaves `format:check` red. Paths Prettier ignores or cannot parse stay as they are.
  */
-export function main({
-  root = resolve(dirname(fileURLToPath(import.meta.url)), ".."),
-  // Resolved through the trusted-root helper rather than PATH (javascript:S4036), and every repair
-  // runs with this process's own Node.js binary.
-  git = resolveHostExecutable("git"),
-  spawn = spawnSync,
-  repairs = DRIFT_REPAIRS,
-  log = console.log,
-  error = console.error,
-} = {}) {
-  const failed = runRepairs({
-    repairs,
-    run: ({ script, args }) =>
-      spawn(process.execPath, [script, ...args], { cwd: root, stdio: "inherit" }).status ?? 1,
-    status: () => gitStatus(root, git, spawn),
-    log,
-  });
+export function formatChanged({ root, paths, spawn }) {
+  const present = paths.filter((path) => existsSync(join(root, path)));
+  if (present.length === 0) return 0;
+  const prettier = join(
+    dirname(createRequire(import.meta.url).resolve("prettier/package.json")),
+    "bin",
+    "prettier.cjs",
+  );
+  const args = [prettier, "--write", "--ignore-unknown", "--log-level", "warn", ...present];
+  return spawn(process.execPath, args, { cwd: root, stdio: "inherit" }).status ?? 1;
+}
+
+function failureSummary(repairFailures, checkFailures) {
+  return [...repairFailures, ...checkFailures.map((label) => `check ${label}`)];
+}
+
+function reportVerification(changed, { log, error }) {
+  if (changed.length === 0) {
+    log("verify:generated: PASS — every generated and derived file is current");
+    return 0;
+  }
+  for (const path of changed) error(`verify:generated:   stale ${path}`);
+  error(
+    `verify:generated: FAIL — ${String(changed.length)} file(s) were stale and are now regenerated ` +
+      "in the working tree; review and commit them (or run npm run fix:generated).",
+  );
+  return 1;
+}
+
+const DEFAULT_SEAMS = Object.freeze({
+  repairs: DRIFT_REPAIRS,
+  checks: FRESHNESS_CHECKS,
+  format: formatChanged,
+  spawn: spawnSync,
+});
+
+/**
+ * Runs the repairs, formats what they changed, runs the freshness checks and returns the exit code.
+ * With `--verify`, a file the run changed fails it as well. `argv`, `root`, `git`, `spawn`,
+ * `repairs`, `checks`, `format`, `log` and `error` are seams for the in-process tests; the command
+ * line uses its own arguments, this checkout, the trusted Git binary (resolved through the
+ * trusted-root helper rather than PATH, javascript:S4036), `spawnSync`, DRIFT_REPAIRS,
+ * FRESHNESS_CHECKS, Prettier and the console. Every repair runs with this process's Node.js binary.
+ */
+export function main(options = {}) {
+  const { argv, root, spawn, repairs, checks, format, log, error } = {
+    argv: process.argv.slice(2),
+    root: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+    log: console.log,
+    error: console.error,
+    ...DEFAULT_SEAMS,
+    ...options,
+  };
+  const git = options.git ?? resolveHostExecutable("git");
+  const verify = argv.includes("--verify");
+  const run = ({ script, args }) =>
+    spawn(process.execPath, [script, ...args], { cwd: root, stdio: "inherit" }).status ?? 1;
+  const status = () => gitStatus(root, git, spawn);
+  const start = status();
+  const repairFailures = runRepairs({ repairs, run, status, log });
+  if (format({ root, paths: newlyChanged(start, status()), spawn }) !== 0) {
+    repairFailures.push("formatting the regenerated files");
+  }
+  const failed = failureSummary(repairFailures, runChecks({ checks, run, log }));
+  const outcome = verify ? reportVerification(newlyChanged(start, status()), { log, error }) : 0;
   if (failed.length > 0) {
     error(`fix-gate-drift: FAIL — ${failed.join(", ")}`);
     return 1;
   }
-  log("fix-gate-drift: PASS — review the changed files, then commit them");
-  return 0;
+  if (!verify) log("fix-gate-drift: PASS — review the changed files, then commit them");
+  return outcome;
 }
 
 if (isMainModule(import.meta.url)) process.exitCode = main();

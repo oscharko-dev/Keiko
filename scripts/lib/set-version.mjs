@@ -150,8 +150,9 @@ function runStep(spawn, root, label, executable, args) {
 }
 
 /**
- * Writes the version into every manifest, pin and constant under `root`, refreshes the lockfile
- * and the support registry history, and proves the result with check-version-consistency.
+ * Writes the version into every manifest, pin and constant under `root`, refreshes the lockfile,
+ * the support registry history and every generated or derived file, and proves the result with
+ * check-version-consistency.
  *
  * @param listWorkspaceDirs  (packagesDir) => absolute workspace directories
  * @param readOptionalText   (path) => text, or undefined when the file does not exist
@@ -197,11 +198,11 @@ export function applySetVersion({
   runStep(spawn, root, "the support registry history", "node", [
     "scripts/generate-support-registry-history.mjs",
   ]);
-  // The same bump ships the code inventory of every supported older release; without it a support
-  // report from the previous release loses its server frames after the update (1.7.0 cut).
-  runStep(spawn, root, "the support code inventory", "node", [
-    "scripts/generate-support-code-inventory.mjs",
-  ]);
+  // The same bump regenerates every value derived from the tree (`npm run fix:generated`), among
+  // them the code inventory of every supported older release, without which a support report from
+  // the previous release loses its server frames after the update (1.7.0 cut). It also runs the
+  // freshness checks, so a release cut never carries a stale catalog, inventory or count.
+  runStep(spawn, root, "the generated and derived files", "node", ["scripts/fix-gate-drift.mjs"]);
   runStep(spawn, root, "the version consistency check", "node", [
     "scripts/check-version-consistency.mjs",
   ]);
