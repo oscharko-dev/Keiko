@@ -1170,11 +1170,10 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     // A Python repository read "add the script" as an order and gained a package.json the task
     // forbade (AC3 lab T19, #3907); the shell command is the verification that already counts.
     VERIFICATION_NOT_RUN: `Not every verification step ran; where the detail names a step, it says why. A missing script means package.json defines no script for that verifier, or the repository has no package.json at all: choose a verifier the repository defines, or run the repository's own command for that check in your shell (for example python3 -m unittest or pytest), where its result counts as that verification. Never add a package.json or a script only to satisfy this verifier. A step to run in your own shell cannot run in the isolated verifier on this host: run the repository's own command for that check (its package script, or the tool itself) in your shell, where its result counts as that verification. ${SHELL_VERIFICATION_STATUS_RULE} Dependencies that did not install, a policy denial or a cancellation are blockers to report. Do not retry the same verifier unchanged.`,
-    // Keiko 1.5.3 Windows lab: a host with no enforcing isolation backend answered "denied by policy",
-    // and the model kept asking for a shell the profile does not have. The cause is the computer's,
-    // not the model's or the policy's: no number of retries or other verifiers changes it.
+    // This profile has no shell. Even a verified step supervisor can be refused at launch.
+    // The result alone cannot identify the host policy or establish that a runner is missing.
     VERIFICATION_ISOLATION_UNAVAILABLE:
-      "Verification could not run because this computer has no isolation Keiko can run project commands in safely: no running container runtime (Docker or Podman), and on Windows no verified Keiko runtime supervisor. This is not a failing check and no policy denied it. Do not retry verification, do not try another verifier and do not look for another way to run the command. Tell the person that the change is applied but not verified, and that they can start a container runtime (or, on Windows, repair the Keiko installation) and verify again, or check the change themselves.",
+      "A protected runner was unavailable or could not start. Do not retry verification, switch verifiers or look for another way to run the command. Tell the person which checks did not run and which changes remain unverified. They can verify again when an approved runner such as Docker, Podman or the Windows step supervisor is available.",
     // #4271 lab (T39): a verifier with no step for the package it resolved answered a bare code,
     // and the model gave up instead of running the build tool the repository already uses.
     // A step that ran into a limit settled neither red nor green: its result says what to do next.
@@ -1236,8 +1235,7 @@ const NOT_RUN_WORDS: Readonly<Record<VerificationNotRunReason, string>> = {
   "dependencies-unavailable": "dependencies did not install",
   "native-shell-required":
     "the isolated verifier cannot install dependencies for this host; run this check in your own shell",
-  "isolation-unavailable":
-    "this computer has no isolation for project commands (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor), so Keiko cannot run them safely here",
+  "isolation-unavailable": "the verifier could not run this check in a protected environment",
   denied: "denied by policy",
   cancelled: "cancelled",
   skipped: "skipped",
@@ -1283,12 +1281,8 @@ function verificationNotRunDetail(
 const SHELL_DEPENDENCIES_INSTALLED =
   "Keiko has now installed this project's npm dependencies for your shell, without install scripts: run the project's check in your shell again, where its result counts as the verification. Do not replace, remove or reimplement a dependency to make the check pass.";
 
-// The isolated verifier has no isolation backend on this host. A run that reaches the model as
-// VERIFICATION_NOT_RUN has a shell of its own (the port names a shell-less run
-// VERIFICATION_ISOLATION_UNAVAILABLE instead), and there the same check still counts: the model is
-// told to run it in that shell, as for a step the verifier cannot install for.
-const ISOLATION_UNAVAILABLE_WITH_SHELL =
-  "the isolated verifier has no isolation on this computer (no running container runtime such as Docker or Podman, and on Windows no verified Keiko runtime supervisor); run this check in your own shell";
+// Only the native profile can carry this check in its own confined shell.
+const ISOLATION_UNAVAILABLE_WITH_SHELL = `${NOT_RUN_WORDS["isolation-unavailable"]}, so run this check in your own shell`;
 
 function notRunWords(reason: VerificationNotRunReason, shell: boolean): string {
   return shell && reason === "isolation-unavailable"
