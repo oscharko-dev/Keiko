@@ -194,6 +194,32 @@ afterEach(() => {
 });
 
 describe("EditorRuntimeWidget Git gutter", () => {
+  it("delivers a new same-file debug line after outline navigation and accepts the next outline jump", async () => {
+    const view = await renderEditor();
+    const props = { windowId: "git-gutter", root: "/repo", file: "src/app.ts" };
+    const outline = {
+      id: "outline:1",
+      file: props.file,
+      range: { start: { line: 2, column: 0 }, end: { line: 2, column: 1 } },
+    };
+    view.rerender(<EditorRuntimeWidget {...props} outlineRevealRequest={outline} />);
+    expect(surface.props?.revealRequest?.id).toBe("outline:1");
+    const frame = { revealLineStart: 5, revealLineEnd: 5, revealRequestId: "debug:2" };
+    view.rerender(<EditorRuntimeWidget {...props} outlineRevealRequest={outline} {...frame} />);
+    expect(surface.props?.revealRequest).toMatchObject({
+      id: "debug:2",
+      range: { start: { line: 4, column: 0 } },
+    });
+    view.rerender(
+      <EditorRuntimeWidget
+        {...props}
+        outlineRevealRequest={{ ...outline, id: "outline:3" }}
+        {...frame}
+      />,
+    );
+    expect(surface.props?.revealRequest?.id).toBe("outline:3");
+  });
+
   it("opens the active file diff in the root-bound internal Git Client", async () => {
     const onOpenGitDiff = vi.fn();
     vi.mocked(fetchFilesContent).mockResolvedValue(fileResponse());

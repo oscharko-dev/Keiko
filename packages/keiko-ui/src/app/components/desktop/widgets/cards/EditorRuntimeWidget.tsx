@@ -1648,6 +1648,32 @@ function editorLoadErrorMessage(
     : state.message;
 }
 
+type SurfaceReveal = EditorSurfaceProps["revealRequest"];
+
+// The sources retain their last requests across renders. Only a new request can take
+// the cursor from a more recent jump, regardless of which control issued that jump.
+function useLatestSurfaceReveal(
+  target: string | null,
+  ...requests: readonly SurfaceReveal[]
+): SurfaceReveal {
+  const ids = requests.map((request) => request?.id);
+  const [last, setLast] = useState(() => ({
+    target,
+    ids,
+    selected: requests.find((request) => request !== undefined)?.id,
+  }));
+  const changedTarget = last.target !== target;
+  if (!changedTarget && ids.every((id, index) => id === last.ids[index])) {
+    return requests.find((request) => request?.id === last.selected);
+  }
+  const fresh = requests.find(
+    (request, index) => request !== undefined && (changedTarget || request.id !== last.ids[index]),
+  );
+  const current = fresh ?? requests.find((request) => request?.id === last.selected);
+  setLast({ target, ids, selected: current?.id });
+  return current;
+}
+
 function EditorRuntimeWidget({
   windowId,
   sessionActive = true,
@@ -1986,7 +2012,7 @@ function EditorRuntimeWidget({
   // Issue #1205: live cursor and diagnostic-count state backing the unified status bar.
   const [cursor, setCursor] = useState<EditorPosition | null>(null);
   const [callHierarchyRevealRequest, setCallHierarchyRevealRequest] = useState<
-    { readonly id: string; readonly range: EditorRange } | undefined
+    EditorOutlineRevealRequest | undefined
   >(undefined);
   const callHierarchyRevealSeqRef = useRef(0);
   const [diagnosticsSummary, setDiagnosticsSummary] = useState<EditorDiagnosticsSummary | null>(
@@ -2124,6 +2150,7 @@ function EditorRuntimeWidget({
     setOutlineSymbols([]);
     setOutlineLoading(false);
     setSymbolRevealRequest(undefined);
+    setCallHierarchyRevealRequest(undefined);
     symbolCacheRef.current = null;
     // Switching the active file leaves any per-file recovery-compare view or pending reload
     // confirmation; both are scoped to the file that opened them.
@@ -3540,6 +3567,7 @@ function EditorRuntimeWidget({
       if (location.path === file) {
         callHierarchyRevealSeqRef.current += 1;
         setCallHierarchyRevealRequest({
+          file: location.path,
           id: `call-hierarchy:${String(callHierarchyRevealSeqRef.current)}`,
           range: location.range,
         });
@@ -4420,7 +4448,6 @@ function EditorRuntimeWidget({
     setRenameReview(null);
   }, []);
 
-  // Manual navigation reveal requests retain outline and call hierarchy priority.
   const buildLineRevealRequest = (): EditorSurfaceProps["revealRequest"] => {
     if (revealLineStart === undefined) return undefined;
     const end = definedOr(revealLineEnd, revealLineStart);
@@ -4438,14 +4465,13 @@ function EditorRuntimeWidget({
       },
     };
   };
-  const lineRevealRequest = buildLineRevealRequest();
-  const chooseOutlineRevealRequest = (): EditorSurfaceProps["revealRequest"] =>
-    outlineRevealRequest?.file === file ? outlineRevealRequest : symbolRevealRequest;
-  const outlineSelectionRequest = chooseOutlineRevealRequest();
-  const buildSurfaceRevealRequest = (): EditorSurfaceProps["revealRequest"] => {
-    return callHierarchyRevealRequest ?? outlineSelectionRequest ?? lineRevealRequest;
-  };
-  const surfaceRevealRequest = buildSurfaceRevealRequest();
+  const surfaceRevealRequest = useLatestSurfaceReveal(
+    editorSessionKeyOrNull(root, file),
+    buildLineRevealRequest(),
+    outlineRevealRequest?.file === file ? outlineRevealRequest : undefined,
+    symbolRevealRequest?.file === file ? symbolRevealRequest : undefined,
+    callHierarchyRevealRequest?.file === file ? callHierarchyRevealRequest : undefined,
+  );
   const callHierarchyLabels = {
     title: optionalT("editor.callHierarchy.title"),
     incoming: optionalT("editor.callHierarchy.incoming"),
