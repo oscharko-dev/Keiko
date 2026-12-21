@@ -25,23 +25,26 @@ function git(cwd, ...args) {
   });
 }
 
-function changedFiles(cwd, base, candidate) {
+/** Every change of the candidate against the base, with its status, refusing special files. */
+export function changedEntries(cwd, base, candidate) {
   const records = git(cwd, "diff", "--raw", "--no-renames", "-z", base, candidate, "--").split(
     "\0",
   );
   if (records.pop() !== "" || records.length % 2 !== 0) throw new Error("Invalid Git diff");
-  const paths = [];
+  const entries = [];
   for (let index = 0; index < records.length; index += 2) {
-    if (
-      !/^:(?:000000|100644|100755) (?:000000|100644|100755) [a-f0-9]+ [a-f0-9]+ [AMD]$/u.test(
+    const match =
+      /^:(?:000000|100644|100755) (?:000000|100644|100755) [a-f0-9]+ [a-f0-9]+ ([AMD])$/u.exec(
         records[index],
-      )
-    ) {
-      throw new Error("Change includes a special file");
-    }
-    paths.push(records[index + 1]);
+      );
+    if (match === null) throw new Error("Change includes a special file");
+    entries.push({ status: match[1], path: records[index + 1] });
   }
-  return paths;
+  return entries;
+}
+
+function changedFiles(cwd, base, candidate) {
+  return changedEntries(cwd, base, candidate).map(({ path }) => path);
 }
 
 function verifyCandidate(env, cwd) {

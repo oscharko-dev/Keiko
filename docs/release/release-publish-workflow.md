@@ -42,7 +42,8 @@ A stable release starts from a reviewed, unpublished version already integrated 
    for a successful request.
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
-   continues it, and a fix that needs a new `dev` commit needs a new press. A failed publish is never
+   continues it (a failed tag build is re-run whole, never with "Re-run failed jobs": the npm root
+   and the portable bundle must come from one attempt, and the publisher refuses a mix), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
    retried automatically: press the button again. The only exception is a failed first publish attempt whose
    failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
    advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run
@@ -1088,10 +1089,12 @@ while holding the reservation and refuses an older release or an unverifiable ve
 changing GitHub Release assets, the registry, or deployments.
 
 Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
-`KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
-`npm-root-release-<attempt>` artifact ID. Look up both IDs in GitHub Actions. The publisher checks the
-workflow, tag, commit, authorization, successful staging attempt, the customer-shape and macOS native
-boundary results, and the three effective native job attempts. Each artifact is bound to the attempt
+`KEIKO_PORTABLE_ASSETS_RUN_ID` to the successful stable tag build its `authorize` job named. Look up
+both IDs in GitHub Actions. Since #4931 the stable tag build stages and natively qualifies the npm
+root, and the publisher finds its newest `npm-root-release-<attempt>` artifact there. It checks
+both runs' workflow, tag and commit, the tag build's success, stable-tag validation and successful
+staging attempt, the release run's authorization, the customer-shape and macOS native boundary
+results, and the three effective native job attempts. Each artifact is bound to the attempt
 in which its job executed: after "Re-run failed jobs" the copied successful jobs of the new attempt
 point back to that execution. It downloads the root tarball and its matching receipts by immutable artifact ID and checks
 the GitHub archive digests, exact package bytes, and runtime identities. It checks the run attempt
@@ -1108,7 +1111,7 @@ image, not a release image, so a publish from it needs three things added in the
   as non-root and `/usr/local/bin` is read-only).
 - **Credentials and the allowlist, forwarded explicitly**: the Compose service declares none, so
   pass `-e GH_TOKEN -e NPM_TOKEN -e KEIKO_RELEASE_OWNER_GITHUB_LOGINS` from the operator's shell,
-  together with `-e KEIKO_NPM_RELEASE_RUN_ID -e KEIKO_NPM_PRODUCT_ARTIFACT_ID`.
+  together with `-e KEIKO_NPM_RELEASE_RUN_ID` and the `KEIKO_PORTABLE_ASSETS_*` values.
 - **A container-local clone of the tag**, not the bind-mounted checkout: `git clone --depth 1
 --branch v<version>` into a path under `/tmp`, then `npm ci` and `npm run provision:usearch`
   there. A checkout mounted from a git worktree carries a `.git` _file_ pointing at a main

@@ -37,6 +37,8 @@ import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
+import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lane.mjs";
+
 /** Jobs whose verdict this run reuses. A candidate that skipped one of them is not evidence. */
 export const REUSED_JOB_NAMES = Object.freeze([
   "Semantic duplication",
@@ -78,7 +80,7 @@ const METADATA_ONLY_CHANGES = new Set(["title", "body"]);
 const SHA = /^[0-9a-f]{40}$/u;
 
 /** @typedef {{ verified: false, reason: string }} NotVerified */
-/** @typedef {{ verified: true, runId: number, headSha: string, treeSha: string }} Verified */
+/** @typedef {{ verified: true, runId: number, headSha: string, treeSha: string, lane?: "full" | "hotfix" }} Verified */
 
 /**
  * Read a required environment variable, failing closed when it is absent or blank.
@@ -271,10 +273,46 @@ export async function candidateProvedEveryReusedJob(
   );
   if (!everyPrefixedJobPassed) return false;
   if (missing.length === 0) return true;
+  if (separateDevCoverage && provedAsHotfix(succeeded, missing)) return true;
   if (!separateDevCoverage || !missing.every(isOptionalScopedCoverageJob)) return false;
   // An identical scoped tree proved its non-coverage checks. On a dev push the coverage
   // chain still checks for every full artifact and measures the full input if any are absent.
   return runRecordedArtifact(repo, runId, "ci-skipped-tests-v1", token);
+}
+
+/**
+ * Whether the proving run was an admitted hotfix: its Hotfix lane job ran and succeeded.
+ * @param {string} repo
+ * @param {number} runId
+ * @param {string} token
+ * @returns {Promise<boolean>}
+ */
+export async function runProvedHotfixLane(repo, runId, token) {
+  const payload = await api(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
+  const jobs = /** @type {{ jobs?: unknown }} */ (payload).jobs;
+  return (
+    Array.isArray(jobs) &&
+    jobs.some(
+      (job) =>
+        /** @type {{ name?: unknown }} */ (job).name === HOTFIX_LANE_JOB_NAME &&
+        /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success",
+    )
+  );
+}
+
+/**
+ * docs/qa/hotfix-lane.md: an admitted hotfix proved itself with the Hotfix lane job instead of the
+ * coverage and browser-engine jobs. Only a dev push accepts that run; its verdict carries
+ * `evidence-lane=hotfix`, so the merged tree is not measured a second time before the release.
+ * @param {Set<unknown>} succeeded
+ * @param {string[]} missing
+ * @returns {boolean}
+ */
+function provedAsHotfix(succeeded, missing) {
+  return (
+    succeeded.has(HOTFIX_LANE_JOB_NAME) &&
+    missing.every((name) => HOTFIX_SKIPPED_JOB_NAMES.includes(name))
+  );
 }
 
 function isOptionalScopedCoverageJob(name) {
@@ -460,6 +498,20 @@ export async function resolveEvidence() {
     };
   }
   const separateDevCoverage = eventName === "push" && process.env.GITHUB_REF === "refs/heads/dev";
+  return provenIntegration(repo, pull, workflowFile, token, separateDevCoverage, integrationTree);
+}
+
+/**
+ * The verdict once the trees matched: the green pull-request run that proved them, and its lane.
+ * @param {string} repo
+ * @param {{ number: number, headSha: string }} pull
+ * @param {string} workflowFile
+ * @param {string} token
+ * @param {boolean} separateDevCoverage
+ * @param {string} treeSha
+ * @returns {Promise<Verified | NotVerified>}
+ */
+async function provenIntegration(repo, pull, workflowFile, token, separateDevCoverage, treeSha) {
   const green = await resolveGreenPullRequestRun(
     repo,
     pull.headSha,
@@ -475,7 +527,20 @@ export async function resolveEvidence() {
       reason: `pull request #${pull.number} head ${pull.headSha} has no complete green CI run`,
     };
   }
-  return { verified: true, runId: green.runId, headSha: pull.headSha, treeSha: integrationTree };
+  const lane = await evidenceLane(repo, green.runId, token, separateDevCoverage);
+  return { verified: true, runId: green.runId, headSha: pull.headSha, treeSha, lane };
+}
+
+/**
+ * The lane of the proving run: `hotfix` only on a dev push whose evidence is an admitted hotfix.
+ * @param {string} repo
+ * @param {number} runId
+ * @param {string} token
+ * @param {boolean} devPush
+ * @returns {Promise<"full" | "hotfix">}
+ */
+async function evidenceLane(repo, runId, token, devPush) {
+  return devPush && (await runProvedHotfixLane(repo, runId, token)) ? "hotfix" : "full";
 }
 
 /**
@@ -491,8 +556,15 @@ export async function publish(evidence) {
         `evidence-run-id=${evidence.runId}`,
         `evidence-head-sha=${evidence.headSha}`,
         `evidence-tree-sha=${evidence.treeSha}`,
+        `evidence-lane=${evidence.lane ?? "full"}`,
       ]
-    : ["tree-verified=false", "evidence-run-id=", "evidence-head-sha=", "evidence-tree-sha="];
+    : [
+        "tree-verified=false",
+        "evidence-run-id=",
+        "evidence-head-sha=",
+        "evidence-tree-sha=",
+        "evidence-lane=",
+      ];
   if (typeof outputPath === "string" && outputPath !== "") {
     await appendFile(outputPath, `${lines.join("\n")}\n`, "utf8");
   }
