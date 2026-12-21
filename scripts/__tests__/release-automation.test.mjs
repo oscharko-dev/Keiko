@@ -473,8 +473,11 @@ describe("runReleaseAdvance", () => {
   });
 
   it("dispatches nothing while a required check is still running", () => {
+    // #4931: a running check first looks for the tree-identical pull-request proof; without one
+    // the advance keeps waiting.
     const github = fakeGithub({
       [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), checkRun("ui", null, "in_progress")] }),
+      [`repos/${REPO}/commits/${SHA}`]: NOT_FOUND,
     });
     const result = runReleaseAdvance({ env: ENV, runGh: github.runGh, runNpm: NPM_MISSING });
     expect(result.line).toBe(`Release ${TAG}: wait, waiting for ui.`);
@@ -514,6 +517,29 @@ describe("runReleaseAdvance", () => {
         `Release ${TAG}: publish started, ${TAG} at ${SHA} is built and green.`,
       );
       expect(github.calls.at(-1)).toContain(`ref=${TAG}`);
+    });
+
+    // #4931: the publish does not wait for a dev run of a gate the pull request passed on the tree.
+    it("starts the publish while the dev run of a proven gate is still running or not reported", () => {
+      const running = { ...checkRun("ui", null, "in_progress"), app: APP };
+      for (const checks of [[checkRun("ci"), running], [checkRun("ci")]]) {
+        const github = reusedEvidence({
+          [CHECKS_PATH]: ok({ check_runs: checks }),
+          [HEAD_CHECKS]: ok({
+            check_runs: [{ ...proven, app: { ...APP, slug: "github-actions" } }],
+          }),
+        });
+        expect(advance(github)).toContain("publish started");
+      }
+    });
+
+    it("keeps waiting for a running gate the identical tree did not prove", () => {
+      const running = { ...checkRun("ui", null, "in_progress"), app: APP };
+      const github = reusedEvidence({
+        [CHECKS_PATH]: ok({ check_runs: [checkRun("ci"), running] }),
+        [HEAD_CHECKS]: ok({ check_runs: [{ ...proven, conclusion: "cancelled" }] }),
+      });
+      expect(advance(github)).toBe(`Release ${TAG}: wait, waiting for ui.`);
     });
 
     it("finds the evidence on a later page of the head's check runs", () => {

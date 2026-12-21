@@ -19,7 +19,8 @@ import {
   CHECK_RUN_PAGE_SIZE,
   evaluateRequiredChecks,
   parseRequiredChecks,
-  resolveSkippedWithTreeEvidence,
+  awaitsTreeEvidence,
+  resolveWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
 import { classifyRunJobs, collectObservation } from "../check-infra-failure-signature.mjs";
 import { readFound, readGithub } from "./github-api.mjs";
@@ -345,11 +346,8 @@ export function readTreeIdenticalCheckRuns(runGh, repository, sha) {
 function requiredChecksVerdict(runGh, repository, sha, requiredChecks) {
   const { checkRuns, statuses } = readCommitChecks(runGh, repository, sha);
   const verdict = evaluateRequiredChecks(requiredChecks, checkRuns, statuses);
-  if (!verdict.failed.some((entry) => entry.state === "skipped")) return verdict;
-  return resolveSkippedWithTreeEvidence(
-    verdict,
-    readTreeIdenticalCheckRuns(runGh, repository, sha),
-  );
+  if (!awaitsTreeEvidence(verdict)) return verdict;
+  return resolveWithTreeEvidence(verdict, readTreeIdenticalCheckRuns(runGh, repository, sha));
 }
 
 function publishAttemptAfter(releaseRuns, request, tag) {
