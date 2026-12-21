@@ -8418,7 +8418,10 @@ function productionRuntimeResolver(
   const envelopeBounds = configuredRuntimeEnvelopeBounds(args.options.env);
   // The Coding Workbench runs the original OpenCode service with its native tools (#3897); the
   // mapped `direct`/`code-mode` profiles remain selectable only through this server-owned value.
-  const readiness = createOpenCodeGatewayReadinessRegistry(productionOpenCodeToolProfile());
+  const readiness = createOpenCodeGatewayReadinessRegistry(
+    productionOpenCodeToolProfile(),
+    args.runtimeConfig,
+  );
   const resolution = resolveProductionRuntimePorts(args, runtimeEvidence, readiness, {
     workspaceLifecycle,
     envelopeBounds,

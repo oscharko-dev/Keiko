@@ -32,6 +32,7 @@ import {
   ResponseRedactionError,
   ReasoningHistoryUnavailableError,
   resolveCodingSafeSidecarGatewayProfile,
+  toolCallingConfigurationFingerprint,
   type GatewayCallRequest,
   type GatewayConfig,
   type GatewayRequest,
@@ -11580,6 +11581,193 @@ describe("configuration-bound chat serving for new coding tasks", () => {
       deps.gatewayConfig,
     );
   }
+
+  const firstProofMs = Date.parse("2026-09-11T00:00:00.000Z");
+  const admittedMs = firstProofMs + TOOL_CALLING_VERIFICATION_MAX_AGE_MS - 300_000;
+  const recheckedMs = firstProofMs + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1;
+  const primary = "azure-coding-model";
+  const alternate = "small-coding-model";
+
+  function provenModel(
+    served: ModelProviderConfig,
+    checkedAtMs: number,
+    status: "verified" | "unsupported" = "verified",
+  ): ModelCapability {
+    return capability({
+      id: served.modelId,
+      toolCalling: status === "verified",
+      toolCallingVerification: {
+        status,
+        checkedAt: new Date(checkedAtMs).toISOString(),
+        configurationFingerprint: toolCallingConfigurationFingerprint(served),
+        probe: "gateway-tool-calling-v1",
+      },
+    });
+  }
+
+  function renewedCatalog(
+    changed = provider(),
+    proof = provenModel(changed, recheckedMs),
+  ): GatewayConfig {
+    const secondary = provider({ modelId: alternate });
+    return {
+      ...configValue(changed, proof),
+      providers: [changed, secondary],
+      capabilities: [proof, provenModel(secondary, recheckedMs)],
+    };
+  }
+
+  function admittedProofRoute(): {
+    readonly ask: (model?: string) => Promise<RouteResult | typeof STREAMING>;
+    readonly dispatched: string[];
+    readonly readiness: ReturnType<typeof createOpenCodeGatewayReadinessRegistry>;
+    readonly deps: UiHandlerDeps;
+    readonly publish: (config: GatewayConfig) => void;
+  } {
+    vi.useFakeTimers({ toFake: ["Date"], now: admittedMs });
+    const providers = [provider(), provider({ modelId: alternate })];
+    let active: GatewayConfig = {
+      ...configValue(provider(), capability()),
+      providers,
+      capabilities: providers.map((entry) => provenModel(entry, firstProofMs)),
+    };
+    const holder = { ...freshServingHolder(active), current: (): GatewayConfig => active };
+    const readiness = createOpenCodeGatewayReadinessRegistry("native", holder);
+    const dispatched: string[] = [];
+    const deps = {
+      ...runtimeGatewayDeps(
+        () => ({
+          ok: true,
+          binding: { runId: "run-tool-proof", modelProfileId: primary },
+          issuedAtMs: admittedMs,
+        }),
+        () =>
+          (request: GatewayRequest): Promise<NormalizedResponse> => {
+            dispatched.push(request.modelId);
+            return Promise.resolve(assistantResponse(request.modelId));
+          },
+        readiness,
+      ),
+      gatewayConfig: holder,
+    };
+    expect(liveAdmission(deps)).toEqual({ profileId: primary });
+    readiness.bindContinuationRoute("run-tool-proof", undefined);
+    return {
+      deps,
+      dispatched,
+      readiness,
+      publish: (config): void => {
+        active = config;
+      },
+      ask: (model = "coding") =>
+        handleCodingSidecarGatewayChatCompletions(
+          authenticatedContext({
+            model,
+            messages: [{ role: "user", content: "continue" }],
+            tools: modelVisibleTools(),
+          }),
+          deps,
+        ),
+    };
+  }
+
+  it.each(["coding", alternate])(
+    "keeps the admitted tool proof through a fresh recheck for %s",
+    async (model) => {
+      const route = admittedProofRoute();
+      const log = captureServerLog("info");
+      const source = model === "coding" ? primary : alternate;
+      const generation = route.deps.gatewayConfig?.generation();
+      expect(await route.ask(model)).toMatchObject({ status: 200 });
+      vi.setSystemTime(recheckedMs);
+      expect(() => liveAdmission(route.deps)).toThrow(
+        expect.objectContaining({
+          failureCode: "model-unavailable",
+          reason: "tool-calling-unverified",
+        }) as Error,
+      );
+      expect(await route.ask(model)).toMatchObject({ status: 200 });
+      route.publish(
+        model === "coding"
+          ? renewedCatalog()
+          : renewedCatalog(provider(), provenModel(provider(), firstProofMs)),
+      );
+      expect(route.deps.gatewayConfig?.generation()).toBe(generation);
+      expect(await route.ask(model)).toMatchObject({ status: 200 });
+      expect(route.dispatched).toEqual([source, source, source]);
+      const validated = log.events.filter(
+        (entry) => entry.op === "coding-sidecar.gateway.request-validated",
+      );
+      expect(validated).toHaveLength(3);
+      expect(validated.at(-1)?.extra).toMatchObject({ completeness: "complete", loss: "none" });
+      expect(JSON.stringify(log.events)).not.toContain(provider().apiKey);
+    },
+  );
+
+  it("uses the admitted tool proof through a manual recheck before expiry", async () => {
+    const route = admittedProofRoute();
+    vi.setSystemTime(admittedMs + 1);
+    route.publish(renewedCatalog(provider(), provenModel(provider(), admittedMs + 1)));
+    expect(await route.ask()).toMatchObject({ status: 200 });
+    expect(route.dispatched).toEqual([primary]);
+  });
+
+  it("refuses a different native agent deployment for the admitted tool proof", async () => {
+    const route = admittedProofRoute();
+    vi.setSystemTime(recheckedMs);
+    const replacement = provider({ modelId: alternate, deploymentIdentitySha256: "f".repeat(64) });
+    route.publish({
+      ...renewedCatalog(),
+      providers: [provider(), replacement],
+      capabilities: [provenModel(provider(), firstProofMs), provenModel(replacement, recheckedMs)],
+    });
+    expect(await route.ask(alternate)).toMatchObject({
+      status: 400,
+      body: { error: { code: "INVALID_MODEL" } },
+    });
+    expect(route.dispatched).toEqual([]);
+  });
+
+  it.each([
+    "future",
+    "expired",
+    "unsupported",
+    "deployment",
+    "fingerprint",
+    "generation",
+    "cleared",
+  ])("keeps the admitted tool proof closed on %s replacement", async (change) => {
+    const route = admittedProofRoute();
+    vi.setSystemTime(recheckedMs);
+    const other = provider({ deploymentIdentitySha256: "f".repeat(64) });
+    route.publish(renewedCatalog());
+    if (change === "future")
+      route.publish(renewedCatalog(provider(), provenModel(provider(), recheckedMs + 1)));
+    if (change === "expired")
+      vi.setSystemTime(recheckedMs + TOOL_CALLING_VERIFICATION_MAX_AGE_MS + 1);
+    if (change === "unsupported")
+      route.publish(
+        renewedCatalog(provider(), provenModel(provider(), recheckedMs, "unsupported")),
+      );
+    if (change === "deployment") route.publish(renewedCatalog(other));
+    if (change === "fingerprint")
+      route.publish(renewedCatalog(provider(), provenModel(other, recheckedMs)));
+    if (change === "generation") {
+      const rotated = renewedCatalog(provider({ apiKey: "test-rotated" }));
+      route.publish(rotated);
+      route.deps.gatewayConfig?.set(rotated, true);
+      route.deps.gatewayConfig?.recordVerifiedCapability(
+        primary,
+        { conversationReady: true },
+        new Date(recheckedMs).toISOString(),
+        route.deps.gatewayConfig.generation(),
+      );
+      route.readiness.bindContinuationRoute("run-tool-proof", undefined);
+    }
+    if (change === "cleared") route.readiness.clear("run-tool-proof");
+    expect(await route.ask()).toMatchObject({ status: 503 });
+    expect(route.dispatched).toEqual([]);
+  });
 
   // #4492 finding 8: with models configured but none activated the Workbench said "Choose Check
   // tool calling" while it hides that button until an activated model is chosen.

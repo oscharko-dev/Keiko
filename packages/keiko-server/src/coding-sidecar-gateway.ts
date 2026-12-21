@@ -46,6 +46,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   findConfiguredCapability,
   resolveCodingSafeSidecarGatewayProfile,
+  toolCallingConfigurationFingerprint,
   ProviderResponseInvalidError,
   ReasoningHistoryUnavailableError,
   ResponseRedactionError,
@@ -60,6 +61,7 @@ import {
   type NormalizedToolCall,
   type NormalizedResponse,
   type ToolDefinition,
+  type ToolCallingVerification,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelTokenAccounting } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayRouteDeadlineMs } from "./gateway-route-deadline.js";
@@ -104,6 +106,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   MODEL_REASONING_EFFORTS,
+  codingWorkbenchModelEligibility,
+  isToolCallingVerificationFresh,
   validateGatewaySamplingParameters,
   type GatewayEmptyAnswerEvidence,
   type GatewayOutputRepairOutcome,
@@ -1234,6 +1238,13 @@ export interface OpenCodeGatewayReadinessRegistry {
   /** Captured from the server's launch geometry, including an explicitly ordinary route. */
   readonly bindContinuationRoute: (runId: string, digest: string | undefined) => void;
   readonly matchesContinuationRoute: (runId: string, digest: string | undefined) => boolean;
+  /** Only a deployment eligible at launch can renew its tool proof for an admitted run. */
+  readonly matchesToolRecheck?: (
+    runId: string,
+    modelId: string,
+    holder: RuntimeGatewayConfig,
+    admittedAtMs: number,
+  ) => boolean;
   readonly bindMappedMcpTools?: (
     runId: string,
     serverAliases: readonly (readonly string[])[],
@@ -1267,6 +1278,8 @@ function pendingChallengeWait(
   armed: Set<string>,
   waiters: Map<string, (result: boolean) => void>,
 ): Promise<boolean> {
+  waiters.get(runId)?.(false);
+  armed.add(runId);
   return new Promise((resolve) => {
     const settle = (result: boolean): void => {
       signal.removeEventListener("abort", abort);
@@ -1282,26 +1295,85 @@ function pendingChallengeWait(
   });
 }
 
-function continuationRouteBinding(): {
+interface LaunchToolProofs {
+  readonly generation: number;
+  readonly proofs: ReadonlyMap<string, ToolCallingVerification>;
+}
+
+// The runtime and its native agents can use different models. Keep only the eligible deployments'
+// content-free proofs alongside the run's route. A credential change advances the holder generation.
+function launchToolProofs(holder: RuntimeGatewayConfig | undefined): LaunchToolProofs | undefined {
+  const config = holder?.current();
+  if (holder === undefined || config === undefined) return undefined;
+  const proofs = new Map<string, ToolCallingVerification>();
+  const nowMs = Date.now();
+  for (const provider of config.providers) {
+    const model = findConfiguredCapability(config, provider.modelId);
+    if (model === undefined || codingWorkbenchModelEligibility(model, { nowMs }) !== "eligible")
+      continue;
+    const proof = model.toolCallingVerification;
+    if (proof?.configurationFingerprint === toolCallingConfigurationFingerprint(provider))
+      proofs.set(provider.modelId, { ...proof });
+  }
+  return { generation: holder.generation(), proofs };
+}
+
+function matchesToolRecheck(
+  launch: LaunchToolProofs,
+  holder: RuntimeGatewayConfig,
+  modelId: string,
+  admittedAtMs: number,
+): boolean {
+  if (launch.generation !== holder.generation()) return false;
+  const original = launch.proofs.get(modelId);
+  const config = holder.current();
+  if (config === undefined || original === undefined) return false;
+  const provider = config.providers.find((item) => item.modelId === modelId);
+  const current = findConfiguredCapability(config, modelId)?.toolCallingVerification;
+  return (
+    provider !== undefined &&
+    isToolCallingVerificationFresh(original, { nowMs: admittedAtMs }) &&
+    current?.configurationFingerprint === original.configurationFingerprint &&
+    current.configurationFingerprint === toolCallingConfigurationFingerprint(provider) &&
+    Date.parse(current.checkedAt) > admittedAtMs
+  );
+}
+
+function continuationRouteBinding(holder: RuntimeGatewayConfig | undefined): {
   readonly methods: Pick<
     OpenCodeGatewayReadinessRegistry,
-    "bindContinuationRoute" | "matchesContinuationRoute"
+    "bindContinuationRoute" | "matchesContinuationRoute" | "matchesToolRecheck"
   >;
   readonly clear: (runId: string) => void;
 } {
-  const continuationRoutes = new Map<string, string | undefined>();
+  const continuationRoutes = new Map<
+    string,
+    {
+      readonly digest: string | undefined;
+      readonly tools: LaunchToolProofs | undefined;
+    }
+  >();
   return {
     methods: {
       bindContinuationRoute: (runId, digest): void => {
         if (
           (digest !== undefined && !/^[a-f0-9]{64}$/u.test(digest)) ||
-          (continuationRoutes.has(runId) && continuationRoutes.get(runId) !== digest)
+          (continuationRoutes.has(runId) && continuationRoutes.get(runId)?.digest !== digest)
         )
           throw new TypeError("Native model continuation route cannot be rebound.");
-        continuationRoutes.set(runId, digest);
+        if (!continuationRoutes.has(runId))
+          continuationRoutes.set(runId, { digest, tools: launchToolProofs(holder) });
       },
       matchesContinuationRoute: (runId, digest): boolean =>
-        continuationRoutes.get(runId) === digest,
+        continuationRoutes.get(runId)?.digest === digest,
+      matchesToolRecheck: (runId, modelId, current, admittedAtMs): boolean => {
+        const tools = continuationRoutes.get(runId)?.tools;
+        return (
+          current === holder &&
+          tools !== undefined &&
+          matchesToolRecheck(tools, current, modelId, admittedAtMs)
+        );
+      },
     },
     clear: (runId): void => {
       continuationRoutes.delete(runId);
@@ -1373,12 +1445,13 @@ function mappedMcpBinding(
 function gatewayRunBindings(
   profile: OpenCodeToolProfile,
   isChallengeArmed: (runId: string) => boolean,
+  holder: RuntimeGatewayConfig | undefined,
 ): {
   readonly methods: ReturnType<typeof continuationRouteBinding>["methods"] &
     ReturnType<typeof mappedMcpBinding>["methods"];
   readonly clear: (runId: string) => void;
 } {
-  const routes = continuationRouteBinding();
+  const routes = continuationRouteBinding(holder);
   const mcp = mappedMcpBinding(profile, isChallengeArmed);
   return {
     methods: { ...routes.methods, ...mcp.methods },
@@ -1391,13 +1464,14 @@ function gatewayRunBindings(
 
 export function createOpenCodeGatewayReadinessRegistry(
   toolProfile: OpenCodeToolProfile = "direct",
+  holder?: RuntimeGatewayConfig,
 ): OpenCodeGatewayReadinessRegistry {
   openCodeVisibleToolNames(toolProfile);
   const observed = new Set<string>();
   const armed = new Set<string>();
   const adoptionGapDiagnosed = new Set<string>();
   const waiters = new Map<string, (result: boolean) => void>();
-  const bindings = gatewayRunBindings(toolProfile, (runId) => armed.has(runId));
+  const bindings = gatewayRunBindings(toolProfile, (runId) => armed.has(runId), holder);
   const verifyObserved = (runId: string): void => {
     observed.add(runId);
     waiters.get(runId)?.(true);
@@ -1415,8 +1489,6 @@ export function createOpenCodeGatewayReadinessRegistry(
     waitForObservedRequest: (runId, signal): Promise<boolean> => {
       if (observed.has(runId)) return Promise.resolve(true);
       if (signal.aborted) return Promise.resolve(false);
-      waiters.get(runId)?.(false);
-      armed.add(runId);
       return pendingChallengeWait(runId, signal, armed, waiters);
     },
     refuseChallenge: (runId): void => {
@@ -3718,17 +3790,32 @@ function authenticateGatewayRequest(
   };
 }
 
-// The profile an authenticated request is served under: its run's model, with the tool-calling proof
-// judged as of the run's admission (F73).
+// An admitted run keeps its proof through ordinary aging (F73). A successful recheck replaces
+// the sole catalog entry with a timestamp after admission. Only for that same bound deployment
+// may the complete profile be checked again against the real clock.
 function resolveAuthenticatedGatewayProfile(
   deps: UiHandlerDeps,
   authentication: AuthenticatedGatewayRequest,
+  modelId: string | undefined,
 ): ResolvedGatewayProfile {
-  return resolveGatewayProfile(
-    deps,
-    gatewayProfileModelIdForAuthentication(authentication),
-    authentication.admittedAtMs,
-  );
+  const { admittedAtMs, runId } = authentication;
+  const profile = resolveGatewayProfile(deps, modelId, admittedAtMs);
+  if (
+    !authentication.runtimeAuthenticated ||
+    admittedAtMs === undefined ||
+    modelId === undefined ||
+    profile.result.status !== "unavailable" ||
+    profile.result.reason !== "tool-calling-unverified" ||
+    deps.gatewayConfig === undefined ||
+    !gatewayReadinessRegistry(deps)?.matchesToolRecheck?.(
+      runId,
+      modelId,
+      deps.gatewayConfig,
+      admittedAtMs,
+    )
+  )
+    return profile;
+  return resolveGatewayProfile(deps, modelId);
 }
 
 function gatewayProfileModelIdForAuthentication(
@@ -6509,7 +6596,11 @@ function admitGatewayRoute(
 ): RouteResult | GatewayRouteAdmission {
   const authentication = authenticateGatewayRequest(ctx, deps);
   if (isRouteResult(authentication)) return authentication;
-  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
+  const runProfile = resolveAuthenticatedGatewayProfile(
+    deps,
+    authentication,
+    gatewayProfileModelIdForAuthentication(authentication),
+  );
   if (!isAvailableGatewayProfile(runProfile))
     return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
   const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
@@ -6686,7 +6777,7 @@ function agentModelProfile(
   const model = parsed.model;
   if (model === undefined || model === OPENCODE_RUNTIME_MODEL_ALIAS) return resolved;
   if ((gatewayReadinessRegistry(deps)?.toolProfile ?? "direct") !== "native") return resolved;
-  const routed = resolveGatewayProfile(deps, model, authentication.admittedAtMs);
+  const routed = resolveAuthenticatedGatewayProfile(deps, authentication, model);
   // The run's own model keeps the run's alias: its upstream id is never a runtime model name.
   if (!isAvailableGatewayProfile(routed) || routed.result.modelAlias === resolved.result.modelAlias)
     return resolved;
