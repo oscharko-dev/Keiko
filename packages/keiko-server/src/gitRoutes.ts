@@ -225,8 +225,7 @@ export function classifyFailure(result: GitProcessResult): GitRepositoryStatusRe
  * `correlationId` is REQUIRED rather than optional-with-a-default: a handler that forgot to thread
  * it would otherwise log a whole request's git failures under `UNKNOWN_CORRELATION_ID` and break
  * the join an operator reconstructs the defect with — silently, and only visibly in production.
- * `RouteContext.correlationId` is itself optional (test fixtures omit it), so `undefined` is
- * accepted and falls back at the emitting site; what cannot happen is a call site not passing it.
+ * The emitter handles `undefined` when test fixtures omit `RouteContext.correlationId`.
  */
 // eslint-disable-next-line complexity
 export function optionsWithDefaults(
@@ -235,12 +234,13 @@ export function optionsWithDefaults(
 ): NormalizedGitRouteOptions {
   const runner = options?.runner ?? defaultGitProcessRunner;
   const readDeadlineMs = options?.readDeadlineMs;
+  const observed = observedGitRunner(
+    readDeadlineMs === undefined ? runner : deadlineBoundGitRunner(runner, readDeadlineMs),
+    options?.activityLog ?? processServerLogSink(),
+    correlationId,
+  );
   return {
-    runner: observedGitRunner(
-      readDeadlineMs === undefined ? runner : deadlineBoundGitRunner(runner, readDeadlineMs),
-      options?.activityLog ?? processServerLogSink(),
-      correlationId,
-    ),
+    runner: readDeadlineMs === undefined ? observed : completeGitReadRunner(observed),
     runnerIdentity: runner,
     maxStatusBytes: options?.maxStatusBytes ?? DEFAULT_STATUS_MAX_BYTES,
     maxDiffBytes: options?.maxDiffBytes ?? DEFAULT_DIFF_MAX_BYTES,
@@ -1731,7 +1731,7 @@ export async function readGitDiff(
           : [await runDiff(repo, options, scope === "staged", path, bounds)];
       const cancelledAfterRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
       if (cancelledAfterRead !== undefined) return cancelledAfterRead;
-      if (runs.some((result) => result.timedOut)) return gitReadTimeout(ctx);
+      if (runs.some(gitReadTimedOut)) return gitReadTimeout(ctx);
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = classifyFailure(failed);
@@ -1943,6 +1943,20 @@ function structuredDiffBody(
   };
 }
 
+// The deadline can fire while Git is closing. Keep the actual exit code in the
+// Activity Log, then reject incomplete output before any HTTP read parses it.
+function completeGitReadRunner(observed: GitProcessRunner): GitProcessRunner {
+  return async (args, options): Promise<GitProcessResult> => {
+    const result = await observed(args, options);
+    if (result.exitCode !== 0 || !gitReadTimedOut(result)) return result;
+    return { ...result, exitCode: null, stdout: "" };
+  };
+}
+
+function gitReadTimedOut(result: GitProcessResult): boolean {
+  return result.timedOut === true && classifyGitFailure(result) === "timeout";
+}
+
 // Diff and blame cannot represent a failed process as a partial or empty success.
 function gitReadTimeout(ctx: Pick<RouteContext, "correlationId">): RouteResult {
   return {
@@ -1982,7 +1996,7 @@ export async function handleGitStructuredDiff(
       const result = await runDiff(repo, options, scope === "staged", path, {
         maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
       });
-      if (result.timedOut) return gitReadTimeout(ctx);
+      if (gitReadTimedOut(result)) return gitReadTimeout(ctx);
       if (result.exitCode !== 0) {
         if (isUnavailableReadFailure(result)) {
           return {
@@ -2090,7 +2104,7 @@ export async function readGitBlame(
     }
     await assertContainedGitPath(repo, request.path);
     const result = await runBlame(repo, options, request);
-    if (result.timedOut) return gitReadTimeout(ctx);
+    if (gitReadTimedOut(result)) return gitReadTimeout(ctx);
     if (result.exitCode !== 0) {
       if (isUnavailableReadFailure(result)) {
         return { status: 200, body: redacted(deps, unavailableBlame(request)) };
