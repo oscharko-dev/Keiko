@@ -39,19 +39,22 @@
   outline-offset: 2px;
 }
 
-.cmpSpeed[data-level="fast"] {
+.cmpSpeed[data-level="fast"],
+.cmpSpeedTip[data-level="fast"] {
   --speed: var(--feedback-success);
   --speed-fill: 82;
   --speed-turn: 77deg;
 }
 
-.cmpSpeed[data-level="moderate"] {
+.cmpSpeed[data-level="moderate"],
+.cmpSpeedTip[data-level="moderate"] {
   --speed: var(--feedback-warning);
   --speed-fill: 50;
   --speed-turn: 0deg;
 }
 
-.cmpSpeed[data-level="slow"] {
+.cmpSpeed[data-level="slow"],
+.cmpSpeedTip[data-level="slow"] {
   --speed: var(--feedback-danger);
   --speed-fill: 22;
   --speed-turn: -67deg;
@@ -85,10 +88,8 @@
 }
 
 .cmpSpeedTip {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  z-index: 20;
+  position: fixed;
+  z-index: var(--z-tooltip);
   display: grid;
   gap: 2px;
   width: max-content;
@@ -105,11 +106,6 @@
   line-height: 1.45;
   text-align: left;
   white-space: normal;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--dur-fast),
-    visibility var(--dur-fast);
 }
 
 /* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
@@ -117,14 +113,11 @@
   content: "";
   position: absolute;
   inset: 100% 0 auto;
-  height: 8px;
+  height: var(--space-4);
 }
 
-.cmpSpeed:hover:not([data-dismissed]) .cmpSpeedTip,
-.cmpSpeed:has(.cmpSpeedFace:focus-visible):not([data-dismissed]) .cmpSpeedTip,
-.cmpSpeed[data-open] .cmpSpeedTip {
-  opacity: 1;
-  visibility: visible;
+.cmpSpeedTip[data-side="below"]::after {
+  inset: auto 0 100%;
 }
 
 .cmpSpeedTipTitle {
@@ -165,8 +158,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cmpSpeed,
   .cmpSpeedFill,
-  .cmpSpeedNeedle,
-  .cmpSpeedTip {
+  .cmpSpeedNeedle {
     transition: none;
   }
 }

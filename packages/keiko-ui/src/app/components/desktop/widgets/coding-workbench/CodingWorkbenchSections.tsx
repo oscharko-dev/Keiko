@@ -1054,7 +1054,7 @@ function ComposerConfigurationControls({
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
-    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
+    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS} ${styles.cmpComposerConfiguration}`}>
       {leading}
       <CodingModelControl input={input} t={t} />
       <ModelSpeedGauge />

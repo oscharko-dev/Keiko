@@ -1,6 +1,17 @@
 "use client";
 
-import { useId, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
 import { useLocale } from "@/lib/i18n";
 import {
   formatFirstTokenTime,
@@ -15,6 +26,7 @@ import {
 import { useModelSpeedGaugeSnapshot } from "./ModelSpeedReadingContext";
 import { useModelSpeedThresholds } from "./ModelSpeedThresholdsContext";
 import type { ModelSpeedReading } from "./modelSpeedReading";
+import { viewportOverlayPosition, type OverlayPosition } from "../viewport-overlay";
 import styles from "./ModelSpeedGauge.module.css";
 
 // The dial is the Lift `gauge` glyph (design-system/lift-icons.jsx): an open arc from 150° to 390°
@@ -129,11 +141,13 @@ function restCopy(
 interface SpeedDisclosure {
   readonly open: boolean;
   readonly dismissed: boolean;
+  readonly showTip: boolean;
+  readonly onMouseEnter: () => void;
+  readonly onMouseLeave: () => void;
   readonly handlers: {
     readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
     readonly onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void;
-    readonly onMouseEnter: () => void;
-    readonly onFocus: () => void;
+    readonly onFocus: (event: FocusEvent<HTMLButtonElement>) => void;
     readonly onBlur: () => void;
   };
 }
@@ -144,12 +158,17 @@ interface SpeedDisclosure {
 function useSpeedDisclosure(): SpeedDisclosure {
   const [dismissed, setDismissed] = useState(false);
   const [tapped, setTapped] = useState(false);
-  const rearm = (): void => {
-    setDismissed(false);
-  };
+  const [hovered, setHovered] = useState(false);
+  const [keyboardFocused, setKeyboardFocused] = useState(false);
   return {
     open: tapped && !dismissed,
     dismissed,
+    showTip: !dismissed && (tapped || hovered || keyboardFocused),
+    onMouseEnter: (): void => {
+      setHovered(true);
+      setDismissed(false);
+    },
+    onMouseLeave: (): void => setHovered(false),
     handlers: {
       onKeyDown: (event): void => {
         if (event.key !== "Escape") return;
@@ -158,17 +177,90 @@ function useSpeedDisclosure(): SpeedDisclosure {
       },
       onPointerUp: (event): void => {
         if (event.pointerType === "mouse") return;
-        rearm();
+        setDismissed(false);
         setTapped((was) => !was);
       },
-      onMouseEnter: rearm,
-      onFocus: rearm,
+      onFocus: (event): void => {
+        setKeyboardFocused(event.currentTarget.matches(":focus-visible"));
+        setDismissed(false);
+      },
       onBlur: (): void => {
-        rearm();
+        setKeyboardFocused(false);
+        setDismissed(false);
         setTapped(false);
       },
     },
   };
+}
+
+function useGaugeTipPosition(
+  trigger: RefObject<HTMLButtonElement | null>,
+  panel: RefObject<HTMLSpanElement | null>,
+): OverlayPosition | undefined {
+  const [position, setPosition] = useState<OverlayPosition>();
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const tip = panel.current;
+    if (anchor === null || tip === null) return;
+    const update = (): void => {
+      const gap = parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
+      setPosition(
+        viewportOverlayPosition({
+          anchor: anchor.getBoundingClientRect(),
+          width: tip.offsetWidth,
+          height: tip.offsetHeight,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          gap,
+          preferUp: true,
+        }),
+      );
+    };
+    update();
+    const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    resize?.observe(tip);
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return (): void => {
+      resize?.disconnect();
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [panel, trigger]);
+  return position;
+}
+
+function GaugeTip({
+  id,
+  level,
+  trigger,
+  children,
+}: {
+  readonly id: string;
+  readonly level: ModelSpeedLevel | undefined;
+  readonly trigger: RefObject<HTMLButtonElement | null>;
+  readonly children: ReactNode;
+}): ReactNode {
+  const panel = useRef<HTMLSpanElement>(null);
+  const position = useGaugeTipPosition(trigger, panel);
+  return createPortal(
+    <span
+      ref={panel}
+      id={id}
+      role="tooltip"
+      className={styles.cmpSpeedTip}
+      data-level={level}
+      data-side={position?.openUp === false ? "below" : "above"}
+      style={{
+        left: position?.left,
+        top: position?.top,
+        visibility: position ? undefined : "hidden",
+      }}
+    >
+      {children}
+    </span>,
+    trigger.current?.closest("dialog[open]") ?? document.body,
+  );
 }
 
 /**
@@ -188,6 +280,7 @@ export function ModelSpeedGauge(): ReactNode {
     live === undefined ? restCopy(last, bounds, locale, t) : liveCopy(live, bounds, locale, t);
   const level: ModelSpeedLevel | undefined = live?.level;
   const disclosure = useSpeedDisclosure();
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <span
       className={styles.cmpSpeed}
@@ -195,9 +288,12 @@ export function ModelSpeedGauge(): ReactNode {
       data-level={level}
       data-open={disclosure.open ? "" : undefined}
       data-dismissed={disclosure.dismissed ? "" : undefined}
+      onMouseEnter={disclosure.onMouseEnter}
+      onMouseLeave={disclosure.onMouseLeave}
     >
       <button
         type="button"
+        ref={trigger}
         className={styles.cmpSpeedFace}
         aria-label={copy.label}
         aria-describedby={tipId}
@@ -205,9 +301,15 @@ export function ModelSpeedGauge(): ReactNode {
       >
         <Dial />
       </button>
-      <span id={tipId} role="tooltip" className={styles.cmpSpeedTip}>
-        {copy.details}
-      </span>
+      {disclosure.showTip ? (
+        <GaugeTip id={tipId} level={level} trigger={trigger}>
+          {copy.details}
+        </GaugeTip>
+      ) : (
+        <span id={tipId} role="tooltip" hidden>
+          {copy.details}
+        </span>
+      )}
     </span>
   );
 }

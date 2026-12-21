@@ -2,6 +2,7 @@ import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { expectComposerControlsToFit } from "./support/chat-composer.js";
 import {
   RUN_CHANNEL_READS,
@@ -91,6 +92,51 @@ test("active Workbench composer actions fit beside its context controls @smoke",
   await expect(stop).toBeVisible();
   await expectComposerControlsToFit(composer);
   await stop.click({ trial: true });
+  fixture.assertValidRequests();
+});
+
+test("the short Workbench keeps the draft and Stop above the workspace edge @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 490 });
+  await page.addInitScript(() => localStorage.setItem("keiko.locale", "en"));
+  const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+  await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`, (route) =>
+    route.fulfill({ json: { session: "active", questions: [] } }),
+  );
+  await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/mcp`, (route) =>
+    route.fulfill({ json: { session: "active" } }),
+  );
+  await fixture.open();
+
+  const draft = fixture.workbench.getByRole("textbox", { name: "Task instructions" });
+  const longDraft = "Keep the whole document for the next turn.\n".repeat(30);
+  await draft.fill(longDraft);
+  await expect(draft).toHaveValue(longDraft);
+  await expect(draft).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() => draft.evaluate((node) => node.scrollHeight > node.clientHeight))
+    .toBe(true);
+
+  const stop = fixture.workbench.getByRole("button", { name: "Stop run", exact: true });
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  const target = await stop.boundingBox();
+  if (target === null) throw new Error("Missing Stop button geometry.");
+  const hit = await stop.evaluate(
+    (node, box) =>
+      node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+    target,
+  );
+  expect(hit).toBe(true);
+
+  const speed = fixture.workbench.getByRole("button", { name: /^Model speed/u });
+  await speed.hover();
+  const tip = page.getByRole("tooltip").filter({ hasText: "No answer measured yet." });
+  await expect(tip).toBeInViewport({ ratio: 1 });
+  await tip.hover();
+  await expect(tip).toBeVisible();
+  await speed.press("Escape");
+  await expect(tip).toBeHidden();
   fixture.assertValidRequests();
 });
 

@@ -6,7 +6,7 @@ import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wi
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { canConnect, snapMap } from "../windows/connectionUtils";
 import type { SnapZone } from "../windows/connectionUtils";
-import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { WINDOW_FRAME_BORDER_PX, WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { isWindowTypeOffered } from "../windows/interfaceOffer";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { clampWorkspaceGroupOrigin } from "../windowRecovery";
@@ -480,10 +480,12 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   if (identity === null) return { id: null, windows: args.list, refusal: "type-limit" };
   const { id, cfg } = identity;
   const bounds = { x, y, w, h };
+  // The full Workbench can use a compact canvas even below its floating resize minimum.
+  const compact = WIN_TYPES.coding.tiny;
   const firstWorkbench =
     args.type === "coding" &&
-    args.vp.w >= args.defaultMinW &&
-    args.vp.h >= args.defaultMinH &&
+    args.vp.w - WINDOW_FRAME_BORDER_PX >= compact.w &&
+    args.vp.h - WINDOW_FRAME_BORDER_PX >= compact.h &&
     !args.list.some(({ type }) => type === "coding");
   const geometry = firstWorkbench ? maximizedGeometry(bounds, args.vp) : { ...bounds, max: false };
   const window: AppWindow = {

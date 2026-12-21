@@ -2696,9 +2696,25 @@ fieldset.questionOptions {
 
 @container (max-width: 720px) {
   .session {
-    /* A wrapped composer needs more room at narrow widths. Leave a readable stream and keep the
-       controls bottom-aligned while the status above them changes. */
-    grid-template-rows: minmax(3rem, 1fr) fit-content(max(50%, calc(100% - var(--space-16))));
+    /* Reserve the status, draft and action rows before growing the wrapped configuration or
+       transcript. A short frame scrolls the configuration chips and the notices independently. */
+    --workbench-wrapped-room: calc(100cqh - 3 * var(--space-16));
+    --workbench-stream-min: clamp(
+      var(--space-10),
+      var(--workbench-wrapped-room, var(--space-10)),
+      var(--space-16)
+    );
+    grid-template-rows:
+      minmax(var(--space-10), 1fr)
+      fit-content(max(50%, calc(100% - var(--workbench-stream-min, var(--space-16)))));
+  }
+
+  .cmpComposerConfiguration {
+    max-block-size: max(
+      var(--control-height),
+      var(--workbench-wrapped-room, var(--control-height))
+    );
+    overflow-y: auto;
   }
 
   .runtimeControls > span {

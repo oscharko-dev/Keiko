@@ -284,6 +284,8 @@ export interface WindowTypeDef {
 }
 
 export const CHAT_MINI_W = 430;
+// The window is a border box, so the content needs two more pixels in each axis.
+export const WINDOW_FRAME_BORDER_PX = 2;
 // The compact node a Knowledge Pod becomes when it is dragged onto the canvas (Workspace.tsx). The
 // connector window's "too small" threshold must sit below it: the node used to be created at this
 // size and immediately rendered "Zu klein für Knowledge Pod" (customer screenshots, 1.1.11-1.1.13).

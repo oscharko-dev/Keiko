@@ -1863,6 +1863,19 @@ describe("makeMutations.add — visible initial geometry", () => {
     });
   });
 
+  it.each([
+    { w: 332, h: 380 },
+    { w: WIN_TYPES.coding.tiny.w + 2, h: WIN_TYPES.coding.tiny.h + 2 },
+  ])("fills a $w × $h canvas and preserves the floating restore minimum", (size) => {
+    const viewport = { x: 16, y: 20, ...size };
+    const created = allocate("coding", viewport);
+    expect(created).toMatchObject({
+      ...viewport,
+      max: true,
+      prev: WIN_TYPES.coding.min,
+    });
+  });
+
   it.each(["toggle", "editor"] as const)(
     "keeps %s allocation inside the same reduced work area",
     (entry) => {
@@ -1876,9 +1889,13 @@ describe("makeMutations.add — visible initial geometry", () => {
     },
   );
 
-  it("preserves usable type minima when the workspace is smaller", () => {
-    const created = allocate("coding", { x: 0, y: 0, w: 200, h: 160 });
-    expect(created).toMatchObject({ w: WIN_TYPES.coding.min.w, h: WIN_TYPES.coding.min.h });
+  it.each([
+    { w: 200, h: 160 },
+    { w: WIN_TYPES.coding.tiny.w, h: 380 },
+    { w: 332, h: WIN_TYPES.coding.tiny.h },
+  ])("uses the floating minimum when $w × $h cannot show the Workbench", (size) => {
+    const created = allocate("coding", { x: 0, y: 0, ...size });
+    expect(created).toMatchObject({ ...WIN_TYPES.coding.min, max: false });
   });
 });
 
