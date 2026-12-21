@@ -514,19 +514,15 @@ describe("the production process host", () => {
   });
 
   it("rejects the kill of a process that has already ended", async () => {
-    const host = windowsUnguardedProcessHost();
-    const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-unguarded-host-")));
-    roots.push(workspace);
-    const child = host.startProcess(process.execPath, ["-e", "process.exit(0)"], {
-      cwd: workspace,
-      env: {},
+    // A spy stands in for the operating system, so no released process id is ever signalled.
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
     });
-    await new Promise<void>((resolve) => {
-      child.onExit(() => {
-        resolve();
-      });
-    });
-    if (child.pid === undefined) throw new Error("expected a process id");
-    await expect(host.killProcess(child.pid)).rejects.toThrow();
+    try {
+      await expect(windowsUnguardedProcessHost().killProcess(4931)).rejects.toThrow("ESRCH");
+      expect(kill).toHaveBeenCalledWith(4931, "SIGKILL");
+    } finally {
+      kill.mockRestore();
+    }
   });
 });
