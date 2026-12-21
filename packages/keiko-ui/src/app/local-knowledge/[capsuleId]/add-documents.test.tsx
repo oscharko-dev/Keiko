@@ -275,7 +275,7 @@ describe("AddDocuments — no system dialog: path entry", () => {
     renderAdd({ empty: true });
     // The same card as with a system dialog: the primary button and what it adds (#create).
     const add = await addButton();
-    expect(add).toHaveClass("lk-btn-primary");
+    expect(add).toHaveAttribute("data-variant", "primary");
     expect(add).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText(t("localKnowledge.add.empty.pick"))).toBeVisible();
     expect(screen.queryByLabelText(/folder or file/i)).toBeNull();
@@ -408,7 +408,7 @@ describe("AddDocuments — the empty pod", () => {
     renderAdd({ empty: true });
     expect(screen.getByText(t("localKnowledge.add.empty.title"))).toBeVisible();
     expect(screen.getByText(/up to 1\.0 GB per file/u)).toBeVisible();
-    expect(await addButton()).toHaveClass("lk-btn-primary");
+    expect(await addButton()).toHaveAttribute("data-variant", "primary");
   });
 
   it("stays unavailable while another run owns the pod", async () => {

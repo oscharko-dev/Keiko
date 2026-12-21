@@ -6,9 +6,9 @@ Accepted (Issue #1946, 2026-07-05); amended for the Windows setup companion (Iss
 2026-08-04); construction surface replaced by a Keiko-owned native bootstrap (Issue #2992,
 2026-08-29); platform-neutral release trust adopted for unsigned native delivery (Epic #3403,
 2026-09-10); amended with the production-qualified Linux x64 archive (Issue #3451, 2026-09-10);
-D8 amended by the `dev` release rehearsal of ADR-0177 (2026-09-14). The `linux-x64` archive is a
-community-tier asset without a parity commitment for new operating-system features
-([ADR-0183](ADR-0183-linux-desktop-community-tier.md), 2026-11-12). D9 adds the standalone folder
+D8 amended by the `dev` release rehearsal of ADR-0177 (2026-09-14). Linux has been a community
+tier since 2026-11-12 and moved to npm distribution on 2026-12-18
+([ADR-0183](ADR-0183-linux-desktop-community-tier.md), #4851). D9 adds the standalone folder
 package, an in-place delivery form of the same payload (2026-11-17), and the npm folder package,
 which carries the payload's Node.js runtime and installs Keiko into the folder from an npm
 registry at the first start (2026-11-18). From 2026-11-18 every stable `latest` release also carries the
@@ -57,9 +57,8 @@ Out of scope:
 
 Keiko will ship the portable-managed product as governed GitHub Release Assets.
 
-Each production stable release will expose exactly four platform-target archive assets:
+Each production stable release exposes three platform-target archives:
 
-- `linux-x64`
 - `windows-x64`
 - `macos-arm64`
 - `macos-x64`
@@ -77,16 +76,14 @@ Stable `latest` releases also carry the standalone folder packages of D9 (`keiko
 They are downloads for people, not update inputs, and their names stay outside the archive name
 pattern that updaters read.
 
-The four platform targets are release-blocking as a set, and the Windows setup companion is
-release-blocking for `windows-x64`. A stable release is not portable-complete when a required
-archive or companion is missing, digest-mismatched, provenance-invalid, or lacks valid Keiko
-release trust.
+Portable completeness requires all three platform archives and the Windows setup companion with
+matching digests, valid provenance and valid Keiko release trust.
 
 **Where completeness is decided (amended 2026-08-09, issue #2802).** Release-blocking is answered
 against the published release, not against a publish input. Before npm learns the `latest`
 dist-tag, `scripts/release-publish.mjs` verifies that the production GitHub Release actually carries
-all five
-downloads and fails closed otherwise. The earlier formulation demanded a qualified asset *manifest*
+all three archives and the Windows setup companion and fails closed otherwise.
+The earlier formulation demanded a qualified asset *manifest*
 as an input to the publish job, which is strictly weaker — a well-formed manifest proves nothing
 about whether the upload landed — and it was unsatisfiable for the release the owner had scoped,
 so it refused every stable release the project could build. Assets that ARE handed in still pass
@@ -1114,20 +1111,19 @@ authenticity criteria.
 
 ### D8 — Release archives and SBOMs carry independently verifiable GitHub Artifact Attestations
 
-Each of the four portable release archives and its per-target SBOM additionally carries a GitHub
+Each portable release archive and its per-target SBOM additionally carries a GitHub
 Artifact Attestation: a build-provenance attestation over the archive, an SBOM attestation binding
 the archive to its `evidence/sbom.cdx.json` as that attestation's predicate, and a separate
 build-provenance attestation over the SBOM document itself so the SBOM file has its own attestation
 subject and is independently verifiable (`gh attestation verify <sbom-file>`) without requiring the
-archive. All four are generated with GitHub's keyless, Sigstore-backed `actions/attest` action
+archive. The assembly job generates these with GitHub's keyless, Sigstore-backed `actions/attest` action
 using an assembly-job-scoped `id-token: write` permission. No release-signing key is exposed to that
-job. Linux runtime qualification uses a separate, environment-scoped OIDC grant; Windows and macOS
-do not require a native signing credential.
+job. Windows and macOS native signing is optional.
 
 Attestation generation runs once, in the `assemble` job of `.github/workflows/portable-assets.yml`,
-strictly after `validatePortableReleaseSet` has proven the reviewed bundle contains exactly four
-mutually consistent, release-trust-required targets and the fresh Linux qualification job has
-succeeded. A missing, mismatched, or integrity-invalid target fails that gate before any attestation
+after `validatePortableReleaseSet` has proven the reviewed bundle contains the three mutually
+consistent, release-trust-required targets and the Windows setup companion. On stable tags the
+protected `release-inputs` job must also succeed. A missing, mismatched, or integrity-invalid target fails that gate before any attestation
 step runs; there is no path that attests an incomplete release set. The `ci` workflow's root,
 per-workspace, and UI CycloneDX SBOMs receive the
 same treatment as build-provenance attestations of the SBOM documents themselves, scoped to `push`
@@ -1136,8 +1132,7 @@ not accumulate attestations for commits that never ship. A `workflow_dispatch` r
 `unverified-staging` by default and, when the run explicitly requests the ADR-0163 D9 evaluation
 build, `evaluation-unqualified` instead. Neither dispatch mode is attested or can reach `assemble`.
 Stable-tag builds also report unsigned native status honestly, but additionally declare
-`releaseTrustRequired`; Linux additionally requires its OIDC-attested runtime qualification. Only
-that stable path can be assembled and passed to the protected publisher. ADR-0177 runs the same
+`releaseTrustRequired`. Only the stable-tag bundle can pass to the protected publisher. ADR-0177 runs the same
 `assemble` job, attestations included, as a rehearsal on every `dev` push whose version is approved:
 those attestations name `refs/heads/dev`, the bundle is uploaded as `portable-rehearsal-assets`,
 which the release resolver refuses, and the publisher verifies the setup companion's attestation
@@ -1431,7 +1426,7 @@ form on Windows reports Coding as unavailable; on macOS npm installs the coding 
 the computer.
 
 **Release assets.** Every stable `latest` release carries the generic standalone folder package of each
-desktop target beside the four archives, as `keiko-<target>.standalone.zip` with its `.sha256`
+released desktop target beside its archive, as `keiko-<target>.standalone.zip` with its `.sha256`
 file. The stable-tag workflow builds them in its assemble job from the archives it has just
 assembled (`scripts/build-folder-release-assets.mjs`), checks each archive against its checksum
 evidence and attests the packages' build provenance with the archives. They carry no

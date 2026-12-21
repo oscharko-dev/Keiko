@@ -148,7 +148,8 @@ export interface WorkspaceApi {
   ) => void;
   readonly updateConnGitChangeScope?:
     ((connId: string, scope: ChatGitChangeScope) => void) | undefined;
-  readonly connect: (a: string, b: string) => void;
+  /** A programmatic gesture can yield target focus while its binding is in flight. */
+  readonly connect: (a: string, b: string, shouldFocus?: () => boolean) => void;
   readonly linkedFilesRoot: (id: string) => string | null;
   readonly linkedFilesContext: (id: string) => FilesWindowContext | null;
   readonly linkedAllFilesRoots: (id: string) => readonly string[];

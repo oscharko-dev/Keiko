@@ -275,10 +275,26 @@ The owner decided that every Knowledge Pod question is answered with ONE central
 (#4821). Cross-space dense-lane fusion therefore no longer combines pods indexed with different
 models: when the caller names the central model (`centralEmbeddingModel`, which every server
 Knowledge Pod retrieval path passes), a pod of any other model is refused as a whole, keyword lane
-included, and reported `identity-incompatible`. Lane-local fusion remains for the one admitted
-embedding space. Callers that name no central model (offline evaluation) keep the earlier
+included, and reported `identity-incompatible`. The retrieval activity names refused pods via
+evidence-safe labels and provides the route to re-indexing in the Knowledge Pods overview. The guard
+records one `search.central-embedding-refused` warning under the search correlation for each otherwise
+reachable pod whose index model differs. It carries a `capsuleIdDigest`, the closed refusal reason
+`index-model-mismatch` and the query's total `refusedPodCount`. Lane-local fusion remains for the
+one admitted embedding space. Callers that name no central model (offline evaluation) keep the earlier
 per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
 model (#4821)").
+
+Each cutover advances an epoch in the same store transaction as the active model and indexes.
+A grounded Chat pins the epoch and active identity across its initial Pod retrieval and
+`knowledge.documents` follow-ups. The retrieve tool checks the same epoch for every scope group
+and again before it publishes passages. If a cutover interrupts hybrid acquisition, Keiko can
+repeat the connector reads under the new epoch while keeping independent folder results. After
+acquisition, each answer, citation judgment and reranker batch checks the epoch at physical
+dispatch, including retries. The canonical turn checks the epoch again before enriching the answer
+with memory and immediately before making the assistant message visible. A change discards the
+staged answer and citations, even if a second cutover has returned to the original model.
+Retrieval and model-use audit lines record work that already occurred. A new question starts with
+the current indexes.
 
 The central model is the store's **active** model, recorded when the store is first asked (its
 pods' most common model, or the configured one while it holds no pods). A changed configuration

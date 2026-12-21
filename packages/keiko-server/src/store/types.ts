@@ -294,7 +294,7 @@ export interface UiStore {
     readonly chatId: string;
     readonly bytes: number;
   };
-  readonly createMessage: (msg: NewChatMessage) => ChatMessage;
+  readonly createMessage: (msg: NewChatMessage, source?: "live-turn") => ChatMessage;
   readonly createMessages: (messages: readonly NewChatMessage[]) => readonly ChatMessage[];
   readonly createTurnAssistant: (
     userMessageId: string,

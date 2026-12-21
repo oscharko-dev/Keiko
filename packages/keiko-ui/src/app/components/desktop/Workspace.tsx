@@ -1546,6 +1546,7 @@ export function Workspace({
         <WorkspaceMarqueeOverlay marquee={marquee} />
         <KnowledgeUseInChatBridge
           wins={wins}
+          currentWindowStack={api.currentWindowStack}
           connect={api.connect}
           openChat={onOpenChatForKnowledge}
           placeNode={placeKnowledgeNode}

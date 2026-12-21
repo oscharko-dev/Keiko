@@ -1,7 +1,7 @@
 // Issue #197 — state management hook for the connector graph, split out to keep
 // connector-graph.tsx under 400 LOC and each function under 50 LOC.
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import type { KnowledgeCapsuleId, CapsuleSetId } from "@oscharko-dev/keiko-contracts";
 import { createVisibilityPoller } from "@/lib/visibility-poller";
@@ -27,7 +27,6 @@ import { formatError, isRunPausedByPerson } from "./format-error";
 import type {
   ConnectorGraphProps,
   ConnectorGraphState,
-  CapsuleListEntry,
   CapsuleActionResponse,
   LoadStatus,
   RowActionKind,
@@ -40,18 +39,8 @@ function emptyCapsuleSets(): ReturnType<typeof fetchCapsuleSets> {
 function useIndexingRefresh(active: boolean, reload: (background: boolean) => Promise<void>): void {
   useEffect(() => {
     if (!active) return;
-    let pending = false;
-    const pull = async (): Promise<void> => {
-      if (pending) return;
-      pending = true;
-      try {
-        await reload(true);
-      } finally {
-        pending = false;
-      }
-    };
     const poller = createVisibilityPoller((): void => {
-      void pull();
+      void reload(true);
     }, 2_000);
     poller.start();
     document.addEventListener("visibilitychange", poller.sync);
@@ -62,69 +51,74 @@ function useIndexingRefresh(active: boolean, reload: (background: boolean) => Pr
   }, [active, reload]);
 }
 
+type Catalog = Pick<ConnectorGraphState, "capsules" | "capsuleSets">;
+
+async function readCatalog(
+  fetchPods: typeof fetchCapsules,
+  fetchSets: typeof fetchCapsuleSets,
+  signal: AbortSignal,
+): Promise<Catalog> {
+  const options = { includeKnowledgePods: true, signal };
+  const [pods, sets] = await Promise.all([fetchPods(options), fetchSets(options)]);
+  return {
+    capsules: capsulesForKnowledgePodUi(pods),
+    capsuleSets: capsuleSetsForKnowledgePodUi(sets),
+  };
+}
+
 function useCapsuleLoader(
   fetchCapsulesImpl: typeof fetchCapsules,
   fetchCapsuleSetsImpl: typeof fetchCapsuleSets,
-): {
-  capsules: readonly CapsuleListEntry[];
-  capsuleSets: ConnectorGraphState["capsuleSets"];
-  loadStatus: LoadStatus;
-  loadError: string | null;
-  reload: () => void;
-} {
-  const [capsules, setCapsules] = useState<readonly CapsuleListEntry[]>([]);
-  const [capsuleSets, setCapsuleSets] = useState<ConnectorGraphState["capsuleSets"]>([]);
+): Catalog & Pick<ConnectorGraphState, "loadStatus" | "loadError" | "reload"> {
+  const [catalog, setCatalog] = useState<Catalog>({ capsules: [], capsuleSets: [] });
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const active = useRef<AbortController | null>(null);
 
   const reload = useCallback(
     async (background = false): Promise<void> => {
-      // A list already on screen stays while the next snapshot is in flight (after a delete, a
-      // create or a poll): only the first load, or one after a failure, shows "loading".
+      // A poll can wait for the next tick. A person's request supersedes any older snapshot.
+      if (background && active.current !== null) return;
+      active.current?.abort();
+      const controller = new AbortController();
+      active.current = controller;
+      // Keep the list mounted across reads so a row keeps its focus.
       if (!background) setLoadStatus((current) => (current === "ready" ? current : "loading"));
       setLoadError(null);
       try {
-        const [capsuleResponse, capsuleSetResponse] = await Promise.all([
-          fetchCapsulesImpl({ includeKnowledgePods: true }),
-          fetchCapsuleSetsImpl({ includeKnowledgePods: true }),
-        ]);
-        setCapsules(capsulesForKnowledgePodUi(capsuleResponse));
-        setCapsuleSets(capsuleSetsForKnowledgePodUi(capsuleSetResponse));
+        const next = await readCatalog(fetchCapsulesImpl, fetchCapsuleSetsImpl, controller.signal);
+        if (controller.signal.aborted) return;
+        setCatalog(next);
         setLoadStatus("ready");
       } catch (error) {
-        reportClientDiagnostic("Knowledge Pod catalog load failed.", {
-          correlationId: correlationIdOf(error),
-          errorKind: bffRequestErrorKind(error),
-          errorEvidence: clientErrorEvidence(error),
-        });
+        if (controller.signal.aborted) return;
+        reportPodFailure("catalog load", error);
         setLoadError(formatError(error));
         setLoadStatus("error");
+      } finally {
+        if (active.current === controller) active.current = null;
       }
     },
     [fetchCapsulesImpl, fetchCapsuleSetsImpl],
   );
 
-  useEffect(() => {
+  const triggerReload = useCallback((): void => {
     void reload();
   }, [reload]);
-  // Interrupted pods also read "indexing"; the refresh keeps running for them so a Continue shows.
+  useEffect(() => {
+    triggerReload();
+    return (): void => active.current?.abort();
+  }, [triggerReload]);
+  // Interrupted pods also read "indexing". Keep polling so a Continue action can appear.
   useIndexingRefresh(
-    capsules.some((capsule) => capsule.lifecycleState === "indexing"),
+    catalog.capsules.some((capsule) => capsule.lifecycleState === "indexing"),
     reload,
   );
-
-  // Wrap the async callback in a void-returning function so that callers typed
-  // as `() => void` (button onClick, useConnectorGraph return) never receive a
-  // Promise — satisfying @typescript-eslint/no-misused-promises.
-  function triggerReload(): void {
-    void reload();
-  }
-
-  return { capsules, capsuleSets, loadStatus, loadError, reload: triggerReload };
+  return { ...catalog, loadStatus, loadError, reload: triggerReload };
 }
 
-// A failed row action is shown on the page and recorded body-free under its correlation id.
-function reportRowActionFailure(what: string, error: unknown): void {
+// The page displays the failure and records it body-free under its correlation id.
+function reportPodFailure(what: string, error: unknown): void {
   reportClientDiagnostic(`Knowledge Pod ${what} failed.`, {
     correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
     errorKind: bffRequestErrorKind(error),
@@ -185,7 +179,7 @@ function useCapsuleActions(
         reload();
         return;
       }
-      reportRowActionFailure(`row action ${kind}`, error);
+      reportPodFailure(`row action ${kind}`, error);
       setActionError(formatError(error));
     } finally {
       setActionBusy(null);
@@ -213,7 +207,7 @@ function useCapsuleActions(
     impls.resumeCapsuleImpl(id, resumeJobId).then(reload, (error: unknown) => {
       reload();
       if (isRunPausedByPerson(error)) return;
-      reportRowActionFailure("row action continue", error);
+      reportPodFailure("row action continue", error);
       setActionError(formatError(error));
     });
     reload();
@@ -276,7 +270,7 @@ function useCapsuleSetActions(
       await deleteCapsuleSetImpl(id);
       reload();
     } catch (error) {
-      reportRowActionFailure("collection delete", error);
+      reportPodFailure("collection delete", error);
       setCapsuleSetActionError(formatError(error));
     } finally {
       setCapsuleSetActionBusy(null);

@@ -6,7 +6,6 @@ import {
   buildUiHandlerDeps,
   createUiServer,
   buildCspHeader,
-  extractInlineScriptHashes,
 } from "../../../packages/keiko-server/dist/index.js";
 import {
   createFileServerLogSink,
@@ -16,12 +15,15 @@ import {
 import {
   parseGatewayConfig,
   createDefaultChatCapability,
+  createDefaultEmbeddingCapability,
   toolCallingConfigurationFingerprint,
 } from "../../../packages/keiko-model-gateway/dist/index.js";
 import { probeGatewayToolCalling } from "../../../packages/keiko-server/dist/gateway-tool-calling-probe.js";
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "../../../packages/keiko-server/dist/coding-app-session/launcherSessionPairingPort.js";
 import { startJiraChatTransports } from "./jira-chat-4081-transport.mjs";
 import { seedBacklogPod, saveBacklogTemplates } from "./jira-chat-4081-backlog.mjs";
+import { attachGitHubFixture } from "./jira-chat-4081-github.mjs";
+import { attachCloudSyncFixture, cloudEmbeddingId } from "./jira-chat-4081-cloud-sync.mjs";
 
 const directory = process.env.KEIKO_E2E_JIRA_STATE;
 if (!directory) throw new TypeError("KEIKO_E2E_JIRA_STATE is required");
@@ -39,16 +41,19 @@ const providers = [modelId, unavailableModelId].map((id) => ({
   retryBaseDelayMs: 1,
 }));
 const raw = {
-  providers,
-  capabilities: providers.map((provider) => ({
-    ...createDefaultChatCapability(provider.modelId),
-    streaming: true,
-    toolCalling: true,
-    structuredOutput: true,
-    supportsResponseFormat: true,
-    contextWindow: 131072,
-    maxOutputTokens: 2048,
-  })),
+  providers: [...providers, { ...providers[0], modelId: cloudEmbeddingId }],
+  capabilities: [
+    ...providers.map((provider) => ({
+      ...createDefaultChatCapability(provider.modelId),
+      streaming: true,
+      toolCalling: true,
+      structuredOutput: true,
+      supportsResponseFormat: true,
+      contextWindow: 131072,
+      maxOutputTokens: 2048,
+    })),
+    createDefaultEmbeddingCapability(cloudEmbeddingId),
+  ],
   egress: { caBundlePath: transport.caPath },
 };
 const verdict = await probeGatewayToolCalling(parseGatewayConfig(raw), providers[0]);
@@ -93,6 +98,8 @@ const deps = buildUiHandlerDeps({
   },
   activityLog: log,
 });
+attachGitHubFixture(deps, configPath, log);
+attachCloudSyncFixture(deps);
 Object.defineProperty(deps, "chatToolTurnBudget", {
   enumerable: true,
   get: () =>
@@ -182,8 +189,9 @@ writeFileSync(
   }),
   { mode: 0o600 },
 );
-const staticRoot = fileURLToPath(new URL("../../../packages/keiko-ui/out/", import.meta.url));
-const hashes = extractInlineScriptHashes([readFileSync(join(staticRoot, "index.html"), "utf8")]);
+const staticRoot = fileURLToPath(new URL("../../../dist/ui/static/", import.meta.url));
+const hashesPath = fileURLToPath(new URL("../../../dist/ui/csp-hashes.json", import.meta.url));
+const hashes = JSON.parse(readFileSync(hashesPath, "utf8"));
 const server = createUiServer({ port, handlerDeps: deps, staticRoot, csp: buildCspHeader(hashes) });
 await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
 let stopping = false;

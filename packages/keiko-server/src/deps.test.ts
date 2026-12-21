@@ -5,6 +5,10 @@ import {
 import { JIRA_DEFAULT_CATALOG_TOOLS } from "./atlassian/jiraChatCatalogRuntime.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   chmodSync,
@@ -101,10 +105,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { TASK_WORKSPACE_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import {
+  createDefaultEmbeddingCapability,
   parseGatewayConfig,
   toolCallingConfigurationFingerprint,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ServerLogEvent } from "./observability/index.js";
+import { modelIdEvidence } from "./observability/model-id-evidence.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import { DatabaseSync } from "node:sqlite";
 import { buildCspHeader } from "./csp.js";
@@ -4266,6 +4272,122 @@ describe("runtime gateway accepted source and active inventory", () => {
       })),
     });
   }
+
+  function retrievalInventoryConfig(): GatewayConfig {
+    const config = inventoryConfig();
+    return parseGatewayConfig({
+      ...config,
+      providers: [
+        ...config.providers,
+        ...["vectors-primary", "vectors-secondary"].map((modelId) => ({
+          modelId,
+          baseUrl: "https://inventory.example.invalid/v1",
+          apiKey: "synthetic-inventory-credential",
+          capability: createDefaultEmbeddingCapability(modelId),
+        })),
+      ],
+      reranker: {
+        modelId: "previous-rank-engine",
+        baseUrl: "https://ranking.example.invalid/v1",
+        apiKey: "synthetic-rank-credential",
+      },
+    });
+  }
+
+  it("records central model changes only for the published configuration", async () => {
+    const log = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: log, level: "info" }));
+    const deps = inventoryDeps();
+    const initial = retrievalInventoryConfig();
+    const holder = deps.gatewayConfig;
+    if (holder?.replaceConfigured === undefined || initial.reranker === undefined)
+      throw new TypeError("Expected a gateway and reranker.");
+    const changed: GatewayConfig = {
+      ...initial,
+      retrieval: { embeddingModelId: "vectors-secondary" },
+      reranker: { ...initial.reranker, modelId: "next-rank-engine" },
+    };
+
+    try {
+      holder.set(initial, true, "retrieval-initial");
+      holder.replaceConfigured(changed, "retrieval-edited");
+      holder.set({ ...changed }, true, "retrieval-resaved");
+
+      const events = log.events.filter(
+        (event) =>
+          event.op === "gateway.retrieval.model-changed" &&
+          event.correlationId !== "retrieval-initial",
+      );
+      expect(events).toHaveLength(2);
+      expect(events).toMatchObject([
+        {
+          correlationId: "retrieval-edited",
+          extra: {
+            role: "embedding",
+            previousModelIdDigest: modelIdEvidence("vectors-primary").modelIdDigest,
+            nextModelIdDigest: modelIdEvidence("vectors-secondary").modelIdDigest,
+          },
+        },
+        {
+          correlationId: "retrieval-edited",
+          extra: {
+            role: "reranker",
+            previousModelIdDigest: modelIdEvidence("previous-rank-engine").modelIdDigest,
+            nextModelIdDigest: modelIdEvidence("next-rank-engine").modelIdDigest,
+          },
+        },
+      ]);
+      for (const event of events) {
+        expectActivityLogProof(
+          "gateway.retrieval.model-changed.line",
+          formatActivityLogProofLine(event),
+        );
+      }
+      expect(JSON.stringify(events)).not.toMatch(
+        /vectors-|rank-engine|example\.invalid|credential/u,
+      );
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("records a central fallback when the catalog removes its prior embedding", async () => {
+    const log = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: log, level: "info" }));
+    const deps = inventoryDeps();
+    const initial = retrievalInventoryConfig();
+    const holder = deps.gatewayConfig;
+    if (holder?.replaceCatalog === undefined) throw new TypeError("Expected a gateway catalog.");
+    try {
+      holder.set(initial, true, "retrieval-initial");
+      const generation = holder.generation();
+      const revised = {
+        ...initial,
+        providers: initial.providers.filter(({ modelId }) => modelId !== "vectors-primary"),
+      };
+      expect(holder.replaceCatalog(revised, generation, "retrieval-catalog")).toBe(true);
+      expect(holder.replaceCatalog(initial, generation, "retrieval-stale")).toBe(false);
+
+      expect(
+        log.events.filter(
+          (event) =>
+            event.op === "gateway.retrieval.model-changed" &&
+            event.correlationId !== "retrieval-initial",
+        ),
+      ).toMatchObject([
+        {
+          correlationId: "retrieval-catalog",
+          extra: {
+            role: "embedding",
+            previousModelIdDigest: modelIdEvidence("vectors-primary").modelIdDigest,
+            nextModelIdDigest: modelIdEvidence("vectors-secondary").modelIdDigest,
+          },
+        },
+      ]);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
 
   it("binds transient Chat failure metadata to the current connection without readiness", async () => {
     const deps = inventoryDeps();

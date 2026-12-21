@@ -1269,7 +1269,8 @@ describe("strict LiteLLM field twin", () => {
           // The relevant document is second, so an engine that returns input order fails the
           // probe instead of passing it (PR #3678 review).
           documents: ["unrelated beta", "alpha readiness match"],
-          top_n: 1,
+          // Compare both scores so a coincidentally correct first result cannot pass.
+          top_n: 2,
         });
         // It is a retrieval reranker, never a chat or embedding provider.
         const providerIds = config?.providers.map((provider) => provider.modelId) ?? [];

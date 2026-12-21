@@ -26,11 +26,16 @@ import {
   type KnowledgeDocumentSnapshot,
 } from "./knowledge-document-source.js";
 import {
+  bindTurnEmbeddingEpoch,
   citationNumberFor,
   createKnowledgeRetrievalTurn,
   KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX,
   type KnowledgeRetrievalTurn,
 } from "./knowledge-retrieval-turn.js";
+import {
+  assertKnowledgeEmbeddingEpoch,
+  type KnowledgeEmbeddingEpoch,
+} from "./knowledge-embedding-epoch.js";
 import {
   knowledgeToolFailure,
   type KnowledgeToolEnvironment,
@@ -229,6 +234,8 @@ interface SearchInput {
   readonly store: KnowledgeStore;
   readonly vectorIndex: VectorIndexOptions | undefined;
   readonly query: string;
+  readonly epoch: KnowledgeEmbeddingEpoch;
+  readonly adapter: OpenAIEmbeddingAdapter;
 }
 
 export interface GroupSearch {
@@ -242,10 +249,8 @@ async function searchGroups(
   input: SearchInput,
 ): Promise<GroupSearch> {
   const { deps, context } = environment;
-  const { centralEmbeddingModelOption, createEmbeddingAdapter } = await groundedAnswerModule();
-  const created = createEmbeddingAdapter(deps);
-  // Without an embedding model the keyword lane still answers; dense search reports itself failed.
-  const adapter = "status" in created ? NO_EMBEDDINGS : created;
+  assertKnowledgeEmbeddingEpoch(deps, input.store, input.epoch);
+  const { adapter } = input;
   const outcomes: SearchOutcome[] = [];
   for (const group of scopeGroups(environment)) {
     outcomes.push(
@@ -262,10 +267,11 @@ async function searchGroups(
           signal: context.signal,
           ...(input.vectorIndex === undefined ? {} : { vectorIndex: input.vectorIndex }),
           logContext: { correlationId: context.correlationId },
-          ...centralEmbeddingModelOption(deps, input.store),
+          ...input.epoch.searchOptions,
         },
       ),
     );
+    assertKnowledgeEmbeddingEpoch(deps, input.store, input.epoch);
   }
   return { outcomes, denseConfigured: adapter !== NO_EMBEDDINGS };
 }
@@ -368,17 +374,37 @@ export function recordDeliveredPassages(
   }
 }
 
+async function searchForTurn(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  query: string,
+): Promise<GroupSearch & { readonly epoch: KnowledgeEmbeddingEpoch }> {
+  const { deps, store, vectorIndex } = environment;
+  const { captureScopedKnowledgeEmbeddingEpoch, createEmbeddingAdapter } =
+    await groundedAnswerModule();
+  const epoch =
+    turn.embeddingEpoch ??
+    bindTurnEmbeddingEpoch(turn, captureScopedKnowledgeEmbeddingEpoch(deps, store));
+  const created = createEmbeddingAdapter(deps);
+  // Keep the keyword lane available when there is no configured embedding adapter.
+  const adapter = "status" in created ? NO_EMBEDDINGS : created;
+  const result = await searchGroups(environment, {
+    store,
+    vectorIndex,
+    query: environment.redact(query),
+    epoch,
+    adapter,
+  });
+  assertKnowledgeEmbeddingEpoch(deps, store, epoch);
+  return { ...result, epoch };
+}
+
 async function settledRetrieve(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   query: string,
 ): Promise<KnowledgeToolRead> {
-  // The model's words may carry turn context; they reach the embedding model only redacted.
-  const search = await searchGroups(environment, {
-    store: environment.store,
-    vectorIndex: environment.vectorIndex,
-    query: environment.redact(query),
-  });
+  const search = await searchForTurn(environment, turn, query);
   const { outcomes } = search;
   if (refusedForReindex(outcomes)) return knowledgeToolFailure("pods-need-reindex");
   // A failed search is not a search without evidence: it neither counts nor ends the searching.
@@ -405,6 +431,9 @@ async function settledRetrieve(
       remainingSearches: remaining,
       nextStep: nextStep(turn, items.length, fresh, remaining),
       items,
+    },
+    assertEvidenceCurrent: (): void => {
+      assertKnowledgeEmbeddingEpoch(environment.deps, environment.store, search.epoch);
     },
     // The turn counts the search and its passages only once the result reached the model.
     confirmModelOperation: (): void => {

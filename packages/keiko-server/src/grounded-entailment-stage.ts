@@ -132,9 +132,11 @@ export interface EntailmentStage {
   ) => Promise<readonly UncertaintyMarker[]>;
 }
 
-export interface EntailmentStageObservability {
+export interface EntailmentStageContext {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly correlationId?: string | undefined;
+  /** The source owner revalidates evidence before every judge request. */
+  readonly assertEvidenceCurrent?: (() => void) | undefined;
 }
 
 // The stage's own observability once the correlation id has been settled. Keeping `correlationId`
@@ -341,7 +343,7 @@ export function createEntailmentStage(
   deps: UiHandlerDeps,
   capsules: readonly KnowledgeCapsule[],
   modelId: string,
-  observability: EntailmentStageObservability = {},
+  context: EntailmentStageContext = {},
   signal?: AbortSignal,
   options: EntailmentOptions = entailmentOptionsFor(deps),
 ): EntailmentStage | undefined {
@@ -352,8 +354,13 @@ export function createEntailmentStage(
   // to pair with it (the folder orchestrator never sees an answer id), which silently disabled the
   // operator diagnostic this stage promises. Mint one per stage — the stage's lifetime is exactly
   // one grounded ask — matching the workspace-index provider's convention for the same situation.
-  const correlated = correlatedEntailmentObservability(observability);
-  const judge = createGatewayEntailmentJudge(deps, modelId, correlated.correlationId);
+  const correlated = correlatedEntailmentObservability(context);
+  const judge = createGatewayEntailmentJudge(
+    deps,
+    modelId,
+    correlated.correlationId,
+    context.assertEvidenceCurrent,
+  );
   if (judge === undefined) {
     // KEIKO-0359: report WHY the stage is inert. Going inert used to be completely silent, so a
     // model whose capability metadata Gateway Setup never enriched looked identical to a model
@@ -409,11 +416,11 @@ interface EntailmentEvaluationRuntime {
 }
 
 function correlatedEntailmentObservability(
-  observability: EntailmentStageObservability,
+  context: EntailmentStageContext,
 ): CorrelatedEntailmentObservability {
   return {
-    ...observability,
-    correlationId: observability.correlationId ?? randomUUID(),
+    diagnostics: context.diagnostics,
+    correlationId: context.correlationId ?? randomUUID(),
   };
 }
 

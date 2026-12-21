@@ -219,7 +219,7 @@ it("shows only owned Live Pods in the Hub without sync or legacy approvals", asy
   expect(useInChat).toBeVisible();
   // The quiet next step is the shared secondary button of every pod row, never the primary one.
   expect(useInChat).toHaveClass(podRowStyles.cmpNext ?? "cmpNext");
-  expect(useInChat).not.toHaveClass("lk-btn-primary");
+  expect(useInChat).toHaveAttribute("data-variant", "default");
   expect(within(card).getByRole("button", { name: "Delete Live Jira" })).toBeEnabled();
   const jiraLogo = within(card).getByRole("img", { name: "Jira" });
   expect(jiraLogo).toHaveAttribute("src", "/assets/brands/jira.svg?v=ad20a139");
@@ -280,7 +280,8 @@ it("renders the live Jira Pods as one Knowledge Pods page section", async () => 
   const create = screen.getByRole("button", { name: "Create Jira Pod" });
   expect(heading).toBeVisible();
   expect(heading).toHaveClass("lk-title");
-  expect(create).toHaveClass("lk-btn-primary", "lk-btn-lg");
+  expect(create).toHaveAttribute("data-variant", "primary");
+  expect(create).toHaveAttribute("data-size", "md");
   expect(create.parentElement).toBe(heading.parentElement);
   expect(
     create.compareDocumentPosition(screen.getByText("No Jira Pods yet.")) &

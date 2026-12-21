@@ -55,6 +55,7 @@ import type { FollowUpSearchPorts } from "./follow-up-search.js";
 export interface GroundedAnswerDependencies {
   readonly retrieval: RetrievalDependencies;
   readonly answerGenerator: AnswerGenerator;
+  readonly observeRetrieval?: ((result: RetrievalResult) => void) | undefined;
   readonly referenceReranker?: ReferenceReranker | undefined;
   readonly citationFaithfulness?: CitationFaithfulnessOptions | undefined;
   // Prompt-only follow-up search (#4799): the model may ask for up to `maxSearches` further
@@ -146,6 +147,16 @@ function buildRetrievalDependencies(deps: GroundedAnswerDependencies): Retrieval
   };
 }
 
+async function retrieveGroundingEvidence(
+  deps: GroundedAnswerDependencies,
+  retrieval: RetrievalDependencies,
+  query: ConversationGroundedQuery,
+): Promise<RetrievalResult> {
+  const result = await runLocalKnowledgeRetrieval(retrieval, buildRetrievalQuery(query));
+  deps.observeRetrieval?.(result);
+  return result;
+}
+
 function buildRetrievalQuery(query: ConversationGroundedQuery): RetrievalQuery {
   return {
     text: query.text,
@@ -230,10 +241,7 @@ async function firstAnswer(
       maxSearches: offered.maxSearches,
       generate: (input) => deps.answerGenerator.generate(input),
       search: (text) =>
-        runLocalKnowledgeRetrieval(
-          retrieval,
-          buildRetrievalQuery({ ...query, text: offered.redactQuery(text) }),
-        ),
+        retrieveGroundingEvidence(deps, retrieval, { ...query, text: offered.redactQuery(text) }),
       aborted: () => deps.signal?.aborted === true,
       ...promptReferencesPort(deps.answerGenerator),
     },
@@ -346,10 +354,7 @@ export async function runGroundedAnswer(
   deps: GroundedAnswerDependencies,
   query: ConversationGroundedQuery,
 ): Promise<ConversationGroundedAnswer> {
-  const retrieval = await runLocalKnowledgeRetrieval(
-    buildRetrievalDependencies(deps),
-    buildRetrievalQuery(query),
-  );
+  const retrieval = await retrieveGroundingEvidence(deps, buildRetrievalDependencies(deps), query);
 
   // Without evidence the model is asked only when something else may answer: governed personal
   // context, or Keiko's own labelled assessment.

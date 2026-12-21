@@ -1,0 +1,63 @@
+/* Setup hints and warnings use a neutral card. A failure also tints the card. */
+.cmpMessage {
+  --cmp-message-accent: var(--text-tertiary);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-primary);
+}
+
+.cmpMessage[data-tone="warn"] {
+  --cmp-message-accent: var(--feedback-warning);
+}
+
+.cmpMessage[data-tone="danger"] {
+  --cmp-message-accent: var(--feedback-danger);
+  border-color: color-mix(in srgb, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--feedback-danger) 7%, var(--surface-primary));
+}
+
+.cmpMessage[data-tone="danger"] .cmpIcon {
+  background: color-mix(in srgb, var(--feedback-danger) 14%, var(--surface-primary));
+}
+
+.cmpIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--space-9);
+  block-size: var(--space-9);
+  border-radius: var(--radius-control);
+  background: color-mix(in oklch, var(--cmp-message-accent, var(--text-tertiary)) 15%, transparent);
+  color: var(--cmp-message-accent, var(--text-tertiary));
+}
+
+.cmpBody {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cmpTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.cmpText {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+  line-height: 1.5;
+}
+
+.cmpActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}

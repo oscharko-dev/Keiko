@@ -435,6 +435,101 @@ function completeTurn(
   expect(store.completeChatTurn(chatId, id, user.content, answer.id).kind).toBe("completed");
 }
 
+it("retains live turn order across clock rollback, regeneration, gateway capture and reopen", () => {
+  const f = fixture(true);
+  completeTurn(
+    f.store,
+    f.chatId,
+    "first",
+    f.draft("user", "Gold", 300),
+    f.draft("assistant", "G", 310),
+  );
+  completeTurn(
+    f.store,
+    f.chatId,
+    "second",
+    f.draft("user", "Blue", 180),
+    f.draft("assistant", "B", 181),
+  );
+  const reopened = f.reopen();
+  const expected = ["Gold", "G", "Blue", "B"];
+  const list = reopened.listMessages(f.chatId, 4);
+  expect(list.map((row) => row.content)).toEqual(expected);
+  const latest = list.at(-1);
+  if (!latest) throw new Error("Missing assistant");
+  reopened.createAssistantResponseVersion(latest.id, "B2", 150);
+  const store = f.reopen();
+  const question = store.admitChatTurn("third", f.draft("user", "Last?", 420));
+  if (question.kind !== "admitted") throw new Error("Missing admission");
+  const history = captureChatHistory(
+    store,
+    f.chatId,
+    question.userMessage.id,
+    deriveContextProfile({
+      maxInputTokens: 4096,
+      reservedOutputTokens: 512,
+      safetyMarginTokens: 0,
+    }),
+    [],
+  );
+  const finalOrder = ["Gold", "G", "Blue", "B2", "Last?"];
+  expect(store.listMessages(f.chatId, 5).map((row) => row.content)).toEqual(finalOrder);
+  expect(history.history.slice(-5).map((row) => row.content)).toEqual(finalOrder);
+  expect(store.listGatewayMessages(f.chatId, "", 2).map((row) => row.content)).toEqual([
+    "Blue",
+    "B2",
+  ]);
+});
+
+it("keeps live non-ledger sends in order and reports equal-time anchors without message bodies", () => {
+  const f = fixture();
+  const sink = createBufferedServerLogSink();
+  setServerLogger(createServerLogger({ sink, level: "info" }));
+  const user = f.store.createMessage(f.draft("user", "private Gold", 300), "live-turn");
+  f.store.createTurnAssistant(user.id, f.draft("assistant", "G", 275));
+  const later = f.store.createMessage(f.draft("user", "private Blue", 180), "live-turn");
+  f.store.createTurnAssistant(later.id, f.draft("assistant", "B", 165));
+  const profile = deriveContextProfile({
+    maxInputTokens: 4096,
+    reservedOutputTokens: 512,
+    safetyMarginTokens: 0,
+  });
+  const result = captureChatHistory(f.store, f.chatId, "", profile, [], undefined, {
+    correlationId: "corr-live-clock",
+  });
+  expect(result.history.slice(-4).map((row) => row.content)).toEqual([
+    "private Gold",
+    "G",
+    "private Blue",
+    "B",
+  ]);
+  expect(sink.events).toContainEqual(
+    expect.objectContaining({
+      op: "chat.continuity.capture",
+      correlationId: "corr-live-clock",
+      extra: expect.objectContaining({ timestampTies: 1 }) as unknown,
+    }),
+  );
+  expect(JSON.stringify(sink.events)).not.toContain("private Gold");
+});
+
+it("invalidates a saved prefix on late completion after a rollback between admissions", () => {
+  const f = fixture();
+  const slow = f.store.admitChatTurn("slow", f.draft("user", "Gold", 300));
+  if (slow.kind !== "admitted") throw new Error("Missing admission");
+  completeTurn(
+    f.store,
+    f.chatId,
+    "fast",
+    f.draft("user", "Blue", 180),
+    f.draft("assistant", "B", 181),
+  );
+  const revision = f.store.chatHistoryRevision(f.chatId);
+  const answer = f.store.createTurnAssistant(slow.userMessage.id, f.draft("assistant", "G", 350));
+  expect(f.store.completeChatTurn(f.chatId, "slow", "Gold", answer.id).kind).toBe("completed");
+  expect(f.store.chatHistoryRevision(f.chatId)).toBeGreaterThan(revision);
+});
+
 it("invalidates the saved prefix when an earlier pending turn becomes eligible after later turns", () => {
   const f = fixture();
   const slowUser = f.draft("user", "The earlier task has a separate decision.", 200);
