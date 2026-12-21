@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "550876fd5ceb133edd9ecaaee6ccdbe19347605cd8b94abc4cc71251a30d9b1b",
+    "catalogDigest": "67938216d89098769d4d9f10afa46392281dccd84bd092a79f7009110c39e341",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4479,6 +4479,7 @@
               "resolve",
               "reserve",
               "revoke",
+              "release",
               "current-state",
               "action-policy",
               "read-grant",
@@ -4577,7 +4578,8 @@
               "generation-changed",
               "mode-changed",
               "authority-unavailable",
-              "authority-denied"
+              "authority-denied",
+              "capacity-reached"
             ]
           },
           "actorDigest": {
@@ -4641,8 +4643,8 @@
           "chat.tool-authority.operation.write-approval"
         ],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/editor/chatAuthorityActivity.ts:50",
-        "emitterSites": ["packages/keiko-server/src/editor/chatAuthorityActivity.ts:265"]
+        "registrationSite": "packages/keiko-server/src/editor/chatAuthorityActivity.ts:52",
+        "emitterSites": ["packages/keiko-server/src/editor/chatAuthorityActivity.ts:269"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -146020,7 +146022,7 @@
     {
       "op": "chat.tool-authority.operation",
       "category": "security",
-      "site": "packages/keiko-server/src/editor/chatAuthorityActivity.ts:53",
+      "site": "packages/keiko-server/src/editor/chatAuthorityActivity.ts:55",
       "package": "keiko-server"
     },
     {
@@ -149264,7 +149266,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3966",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3967",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

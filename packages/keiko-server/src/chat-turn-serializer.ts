@@ -2,6 +2,7 @@ import type { Chat, UpdateChatPatch, UiStore } from "./store/index.js";
 import { deriveChatGroundingScopeIdentity } from "./store/chat-grounding-scope-identity.js";
 import { logChatScopeUpdate } from "./chat-scope-update-log.js";
 import { AbortRaceError, raceAbort } from "./abort-race.js";
+import type { EditorAgentAuthorityRegistry } from "./editor/agentAuthorityRegistry.js";
 
 export const CHAT_TURN_WAIT_CANCELLED = Symbol("chat-turn-wait-cancelled");
 /** Only the credential owner can select this interruption; no mutable state is re-read. */
@@ -27,6 +28,9 @@ export interface ChatTurnSerializer {
 interface ChatTurnSerializationDeps {
   readonly store: UiStore;
   readonly chatTurnSerializer?: ChatTurnSerializer | undefined;
+  /** Releases the settled turn's Chat authority (#4931). */
+  readonly agentAuthorityRegistry?:
+    Pick<EditorAgentAuthorityRegistry, "releaseChatAuthorities"> | undefined;
 }
 
 function waitForPredecessor(predecessor: Promise<void>, signal: AbortSignal): Promise<boolean> {
@@ -239,6 +243,7 @@ export async function runSerializedChatTurn<T>(
   signal: AbortSignal,
   operation: () => T | Promise<T>,
   generation?: AbortController,
+  correlationId?: string,
 ): Promise<T | typeof CHAT_TURN_WAIT_CANCELLED> {
   const release = beginChatForeground(deps.store);
   const turn = { started: false };
@@ -247,6 +252,9 @@ export async function runSerializedChatTurn<T>(
     try {
       return await operation();
     } finally {
+      // Operations on one Chat are serialized and this one has settled, so no turn of this Chat can
+      // still act: its authority leaves the registry now, not 480 minutes later (#4931).
+      deps.agentAuthorityRegistry?.releaseChatAuthorities(chatId, correlationId);
       release();
     }
   };

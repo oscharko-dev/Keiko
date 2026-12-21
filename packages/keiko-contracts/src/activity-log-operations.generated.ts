@@ -4319,6 +4319,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "resolve",
           "reserve",
           "revoke",
+          "release",
           "current-state",
           "action-policy",
           "read-grant",
@@ -4418,6 +4419,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "mode-changed",
           "authority-unavailable",
           "authority-denied",
+          "capacity-reached",
         ],
       },
       actorDigest: {

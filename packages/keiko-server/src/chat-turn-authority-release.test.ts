@@ -1,0 +1,262 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { chatAuthorityFixture } from "./editor/chatAuthority.test-support.js";
+import {
+  EDITOR_AGENT_AUTHORITY_MAX_RECORDS,
+  EditorAgentAuthorityRegistry,
+  editorAgentWorkspaceRootDigest,
+} from "./editor/agentAuthorityRegistry.js";
+import {
+  CHAT_TURN_WAIT_CANCELLED,
+  createChatTurnSerializer,
+  runSerializedChatTurn,
+} from "./chat-turn-serializer.js";
+import { createInMemoryUiStore } from "./store/index.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import {
+  CODING_WORKBENCH_ACTION_CLASSES,
+  CODING_WORKBENCH_SCHEMA_VERSION,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import type { CodingWorkbenchAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
+
+// #4931: every Chat turn retained its authority until the envelope expired (480 minutes), so the
+// 65th Pod question of a process was refused with 403 for eight hours. A settled turn now releases
+// its authority; the bound still holds for turns and runs that are live at the same time.
+
+const NOW = "2026-07-09T12:00:00.000Z";
+const CEILING = "autonomous-delivery";
+
+function deps(registry: EditorAgentAuthorityRegistry): {
+  readonly store: ReturnType<typeof createInMemoryUiStore>;
+  readonly chatTurnSerializer: ReturnType<typeof createChatTurnSerializer>;
+  readonly agentAuthorityRegistry: EditorAgentAuthorityRegistry;
+} {
+  return {
+    store: createInMemoryUiStore(),
+    chatTurnSerializer: createChatTurnSerializer(),
+    agentAuthorityRegistry: registry,
+  };
+}
+
+function chatTurnAuthority(chatId: string, turn: number): ReturnType<typeof chatAuthorityFixture> {
+  const base = chatAuthorityFixture();
+  return chatAuthorityFixture({
+    runId: `chat-turn-${chatId}-${String(turn)}`,
+    subject: { ...base.subject, chatId },
+  });
+}
+
+function codingEnvelope(runId: string): CodingWorkbenchAuthorityEnvelope {
+  return {
+    schemaVersion: CODING_WORKBENCH_SCHEMA_VERSION,
+    runId,
+    localUser: "local-operator",
+    taskRefs: ["issue-4931"],
+    workspace: {
+      workspaceId: "workspace-1",
+      rootLabel: "workspace",
+      rootDigest: editorAgentWorkspaceRootDigest("/repo"),
+    },
+    branch: {
+      baseRef: "dev",
+      headRef: "local-workspace",
+      allowDetachedHead: false,
+      allowedPrefixes: ["local-"],
+    },
+    requestedMode: CEILING,
+    deploymentCeiling: CEILING,
+    effectiveMode: CEILING,
+    runtimeSource: "keiko-sidecar",
+    actionClasses: CODING_WORKBENCH_ACTION_CLASSES,
+    connectorScopes: [],
+    modelProfile: {
+      profileId: "profile-1",
+      source: "keiko-model-gateway",
+      supportsStreaming: true,
+      supportsToolCalling: true,
+    },
+    commandPolicy: {
+      mode: "governed",
+      allow: [],
+      deny: [],
+      maxCommandTimeoutMs: 60_000,
+      requirePerCommandApproval: false,
+    },
+    networkPolicy: { mode: "deny-all", allowLoopback: false, connectorScopes: [] },
+    gates: ["human-approval", "branch-allowlist"],
+    budget: { maxRuntimeMs: 60_000, maxToolCalls: 20, maxPatchBytes: 65_536 },
+    expiresAt: "2026-07-09T13:00:00.000Z",
+    approvalProofDigest: "a".repeat(64),
+  };
+}
+
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+afterEach(() => {
+  resetServerLogger();
+});
+
+describe("a settled Chat turn releases its authority (#4931)", () => {
+  it("authorizes 200 sequential turns of one Chat in one process", async () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const turnDeps = deps(registry);
+    const signal = new AbortController().signal;
+    for (let turn = 0; turn < 200; turn++) {
+      const result = await runSerializedChatTurn(turnDeps, "chat-1", signal, () =>
+        registry.registerChat(chatTurnAuthority("chat-1", turn), CEILING, NOW),
+      );
+      expect(result).toMatchObject({ ok: true });
+    }
+  });
+
+  it("authorizes 200 sequential source-set turns across Chats in one process", async () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const turnDeps = deps(registry);
+    const signal = new AbortController().signal;
+    for (let turn = 0; turn < 200; turn++) {
+      const chatId = `chat-${String(turn % 7)}`;
+      const result = await runSerializedChatTurn(turnDeps, chatId, signal, () =>
+        registry.registerChatSources([chatTurnAuthority(chatId, turn)], CEILING, NOW),
+      );
+      expect(result).toMatchObject({ ok: true });
+    }
+  });
+
+  it("releases when the turn fails and when its caller stopped waiting", async () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const turnDeps = deps(registry);
+    const failing = runSerializedChatTurn(turnDeps, "chat-1", new AbortController().signal, () => {
+      registry.registerChat(chatTurnAuthority("chat-1", 1), CEILING, NOW);
+      throw new Error("model failed");
+    });
+    await expect(failing).rejects.toThrow("model failed");
+    expect(registry.releaseChatAuthorities("chat-1")).toBe(0);
+
+    const caller = new AbortController();
+    const work = deferred();
+    const cancelled = runSerializedChatTurn(turnDeps, "chat-1", caller.signal, async () => {
+      registry.registerChat(chatTurnAuthority("chat-1", 2), CEILING, NOW);
+      await work.promise;
+    });
+    await Promise.resolve();
+    caller.abort();
+    await expect(cancelled).resolves.toBe(CHAT_TURN_WAIT_CANCELLED);
+    // The operation still runs, so its authority still holds; it leaves once the work settles.
+    const queued = runSerializedChatTurn(turnDeps, "chat-1", new AbortController().signal, () =>
+      registry.releaseChatAuthorities("chat-1"),
+    );
+    work.resolve();
+    // The release in the queued operation found nothing: the settled turn had already released.
+    await expect(queued).resolves.toBe(0);
+  });
+
+  it("still refuses a turn when the live bound is reached, and admits it once one settles", async () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const turnDeps = deps(registry);
+    const signal = new AbortController().signal;
+    const hold = deferred();
+    const started: Promise<unknown>[] = [];
+    const live = Array.from({ length: EDITOR_AGENT_AUTHORITY_MAX_RECORDS }, (_, index) => {
+      const admitted = deferred();
+      started.push(admitted.promise);
+      return runSerializedChatTurn(turnDeps, `chat-${String(index)}`, signal, async () => {
+        const registered = registry.registerChat(
+          chatTurnAuthority(`chat-${String(index)}`, 0),
+          CEILING,
+          NOW,
+        );
+        admitted.resolve();
+        await hold.promise;
+        return registered;
+      });
+    });
+    await Promise.all(started);
+    expect(registry.registerChat(chatTurnAuthority("chat-over-bound", 0), CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    hold.resolve();
+    for (const turn of await Promise.all(live)) expect(turn).toMatchObject({ ok: true });
+    expect(
+      registry.registerChat(chatTurnAuthority("chat-over-bound", 0), CEILING, NOW),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("logs the release and tells a refusal at the bound apart", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const registry = new EditorAgentAuthorityRegistry();
+    await runSerializedChatTurn(
+      deps(registry),
+      "chat-1",
+      new AbortController().signal,
+      () =>
+        registry.registerChat(chatTurnAuthority("chat-1", 0), CEILING, NOW, "turn-correlation-1"),
+      undefined,
+      "turn-correlation-1",
+    );
+    const release = sink.events.find(
+      (event) => event.op === "chat.tool-authority.operation" && event.extra?.phase === "release",
+    );
+    expect(release).toMatchObject({
+      correlationId: "turn-correlation-1",
+      extra: { affectedCount: 1 },
+    });
+
+    for (let index = 0; index < EDITOR_AGENT_AUTHORITY_MAX_RECORDS; index++)
+      registry.registerChat(chatTurnAuthority(`chat-${String(index)}`, 9), CEILING, NOW);
+    registry.registerChat(
+      chatTurnAuthority("chat-over-bound", 9),
+      CEILING,
+      NOW,
+      "over-bound-correlation",
+    );
+    const refused = sink.events.find((event) => event.correlationId === "over-bound-correlation");
+    expect(refused?.extra).toMatchObject({
+      phase: "register",
+      outcome: "invalid",
+      readiness: "capacity-reached",
+    });
+  });
+});
+
+describe("a revoked Coding run holds no live capacity (#4931)", () => {
+  it("admits 200 sequential Coding runs that each end with revoke", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    for (let run = 0; run < 200; run++) {
+      const registered = registry.register(codingEnvelope(`run-${String(run)}`), CEILING, NOW);
+      expect(registered.ok).toBe(true);
+      if (registered.ok) registry.revoke(registered.authorityRef);
+    }
+  });
+
+  it("keeps refusing over the live bound and keeps a recent revocation answerable", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const first = registry.register(codingEnvelope("run-900"), CEILING, NOW);
+    if (!first.ok) throw new Error("expected registration");
+    registry.revoke(first.authorityRef);
+    for (let run = 0; run < EDITOR_AGENT_AUTHORITY_MAX_RECORDS; run++)
+      expect(registry.register(codingEnvelope(`run-${String(1000 + run)}`), CEILING, NOW).ok).toBe(
+        true,
+      );
+    expect(registry.register(codingEnvelope("run-2000"), CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(registry.resolve(first.authorityRef, "/repo", CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "revoked",
+    });
+    expect(registry.register(codingEnvelope("run-900"), CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "revoked",
+    });
+  });
+});

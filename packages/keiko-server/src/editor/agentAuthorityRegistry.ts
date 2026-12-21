@@ -26,7 +26,14 @@ import { validateCodingWorkbenchAuthorityEnvelope } from "@oscharko-dev/keiko-co
 
 import { recordChatAuthorityResult } from "./chatAuthorityActivity.js";
 
+/** Live (unrevoked, unexpired) authorities: the bound on turns and runs that can act at once. */
 export const EDITOR_AGENT_AUTHORITY_MAX_RECORDS = 64;
+/**
+ * Revoked Coding authorities kept so a late call is told "revoked" and the same envelope cannot be
+ * registered again. They hold no capacity; past this bound the oldest is forgotten, and a late call
+ * for it then fails closed as "invalid" (#4931).
+ */
+export const EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS = 256;
 export type EditorAgentAuthorityFailureReason =
   "invalid" | "expired" | "budget-exceeded" | "revoked";
 
@@ -131,6 +138,27 @@ export function editorAgentAuthorizedConnectorScopes(
   return authorized.length === 0 ? undefined : authorized;
 }
 
+/**
+ * The registry's own refusal at the live bound. Callers still see the closed "invalid"; only the
+ * Activity Log tells it apart, as readiness `capacity-reached` (#4931).
+ */
+const AT_CAPACITY: { readonly ok: false; readonly reason: "invalid" } = Object.freeze({
+  ok: false,
+  reason: "invalid",
+});
+const INVALID: { readonly ok: false; readonly reason: "invalid" } = Object.freeze({
+  ok: false,
+  reason: "invalid",
+});
+
+function withoutCapacityMarker<T>(result: T): T | typeof INVALID {
+  return result === AT_CAPACITY ? INVALID : result;
+}
+
+function capacityEvidence(result: unknown): { readonly readiness?: "capacity-reached" } {
+  return result === AT_CAPACITY ? { readiness: "capacity-reached" } : {};
+}
+
 function expired(nowIso: string, expiresAt: string): boolean {
   const now = Date.parse(nowIso);
   const expiry = Date.parse(expiresAt);
@@ -172,7 +200,9 @@ export class EditorAgentAuthorityRegistry {
     if (!parsed.ok || parsed.value.deploymentCeiling !== deploymentCeiling) {
       return { ok: false, reason: "invalid" };
     }
-    return this.retain({ kind: "coding", ...initialRecord(parsed.value, nowIso) }, nowIso);
+    return withoutCapacityMarker(
+      this.retain({ kind: "coding", ...initialRecord(parsed.value, nowIso) }, nowIso),
+    );
   }
 
   private retain(
@@ -187,8 +217,7 @@ export class EditorAgentAuthorityRegistry {
       return existing.revoked ? { ok: false, reason: "revoked" } : { ok: true, authorityRef };
     }
     this.evictInactive(nowIso);
-    if (this.records.size >= EDITOR_AGENT_AUTHORITY_MAX_RECORDS)
-      return { ok: false, reason: "invalid" };
+    if (this.liveCount() >= EDITOR_AGENT_AUTHORITY_MAX_RECORDS) return AT_CAPACITY;
     this.records.set(key, record);
     return { ok: true, authorityRef };
   }
@@ -214,12 +243,14 @@ export class EditorAgentAuthorityRegistry {
       );
     }
     const record = { kind: "chat", ...initialRecord(chatSnapshot(parsed.value), nowIso) } as const;
+    const retained = this.retainChat(record, nowIso);
     return recordChatAuthorityResult(
       "register",
-      this.retainChat(record, nowIso),
+      withoutCapacityMarker(retained),
       {
         subject: record.envelope.subject,
         authorityDigest: record.digest,
+        ...capacityEvidence(retained),
       },
       correlationId,
     );
@@ -233,10 +264,11 @@ export class EditorAgentAuthorityRegistry {
     correlationId?: string,
   ): ChatToolAuthorityRegistrations {
     const records = chatSourceRecords(values, deploymentCeiling, nowIso);
-    const result =
+    const retained =
       records === undefined
         ? ({ ok: false, reason: "invalid" } as const)
         : this.retainChatSources(records, nowIso);
+    const result = withoutCapacityMarker(retained);
     for (const record of records ?? [undefined])
       recordChatAuthorityResult(
         "register",
@@ -246,6 +278,7 @@ export class EditorAgentAuthorityRegistry {
             ? {}
             : { subject: record.envelope.subject, authorityDigest: record.digest }),
           affectedCount: result.ok ? (records?.length ?? 0) : 0,
+          ...capacityEvidence(retained),
         },
         correlationId,
       );
@@ -276,8 +309,8 @@ export class EditorAgentAuthorityRegistry {
       if (existing.some((record) => record.revoked)) return { ok: false, reason: "revoked" };
     } else {
       this.evictInactive(nowIso);
-      if (this.records.size + records.length > EDITOR_AGENT_AUTHORITY_MAX_RECORDS)
-        return { ok: false, reason: "invalid" };
+      if (this.liveCount() + records.length > EDITOR_AGENT_AUTHORITY_MAX_RECORDS)
+        return AT_CAPACITY;
       for (const record of records) {
         const reference = { runId: record.envelope.runId, envelopeDigest: record.digest };
         this.records.set(recordKey(reference), { ...record, usage: first.usage });
@@ -379,6 +412,28 @@ export class EditorAgentAuthorityRegistry {
       { chatId, affectedCount: count },
       correlationId,
     );
+    return count;
+  }
+
+  /**
+   * Releases every Chat authority of a Chat once its serialized turn has settled (success, failure
+   * or cancellation): a settled turn can no longer act, so its authority must not hold capacity
+   * until it expires (#4931). A later turn of the same message mints afresh against current facts.
+   */
+  public releaseChatAuthorities(chatId: string, correlationId?: string): number {
+    let count = 0;
+    for (const [key, record] of this.records) {
+      if (record.kind !== "chat" || record.envelope.subject.chatId !== chatId) continue;
+      this.records.delete(key);
+      count++;
+    }
+    if (count > 0)
+      recordChatAuthorityResult(
+        "release",
+        { ok: true },
+        { chatId, affectedCount: count },
+        correlationId,
+      );
     return count;
   }
 
@@ -748,11 +803,24 @@ export class EditorAgentAuthorityRegistry {
     );
   }
 
+  private liveCount(): number {
+    let live = 0;
+    for (const record of this.records.values()) if (!record.revoked) live++;
+    return live;
+  }
+
   private evictInactive(nowIso: string): void {
+    let revoked = 0;
     for (const [key, record] of this.records) {
-      if (expired(nowIso, record.envelope.expiresAt)) {
-        this.records.delete(key);
-      }
+      if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
+      else if (record.revoked) revoked++;
+    }
+    // Map order is registration order, so the oldest revoked authority is forgotten first.
+    for (const [key, record] of this.records) {
+      if (revoked <= EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS) break;
+      if (!record.revoked) continue;
+      this.records.delete(key);
+      revoked--;
     }
   }
 }

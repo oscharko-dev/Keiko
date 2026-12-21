@@ -1384,6 +1384,7 @@ async function runGitChangeDescriptionStream(
         );
       },
       controller,
+      ctx.correlationId,
     );
     return gitChangeDescriptionOutcome(ctx, deps, hold, result, controller.signal);
   } catch (error) {
@@ -1506,6 +1507,7 @@ function runQueuedDesktopChatStream(
       );
     },
     controller,
+    ctx.correlationId,
   );
 }
 
