@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MemoriaViva · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="memory.css" />
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <h1>What Keiko knows about you</h1>
+        <p class="lead">
+          MemoriaViva shows what Keiko remembers, where it learned it and how to change or remove
+          it.
+        </p>
+        <p class="key">2.0 design proposal · Fictional data · Reload to reset the examples.</p>
+      </header>
+
+      <nav class="row jump" aria-label="On this page">
+        <a href="#view">Memory view</a>
+        <a href="#conversation">In a conversation</a>
+        <a href="#activity">Activity Log</a>
+        <a href="#rules">Design rules</a>
+      </nav>
+
+      <section id="view" class="stack" aria-labelledby="view-title">
+        <div class="row apart">
+          <h2 id="view-title">Memory view</h2>
+          <div class="row">
+            <label for="memory-scenario">Preview state</label>
+            <span class="c-select">
+              <select id="memory-scenario">
+                <option value="ready">Saved memories</option>
+                <option value="first">First run</option>
+                <option value="empty">Empty space</option>
+                <option value="loading">Loading</option>
+                <option value="offline">Offline</option>
+                <option value="error">List unavailable</option>
+                <option value="learning">Learning now</option>
+                <option value="retry">Learning interrupted</option>
+                <option value="policy">Disabled by admin</option>
+              </select>
+              <span class="ico chev" data-licon="chevron" aria-hidden="true"></span>
+            </span>
+          </div>
+        </div>
+
+        <section class="box stack mem-window" aria-label="MemoriaViva example">
+          <div class="row apart">
+            <h3>MemoriaViva</h3>
+            <div class="row" id="memory-data-actions">
+              <button type="button" class="c-btn" id="memory-export">Export space as JSON</button>
+              <button type="button" class="c-btn" id="memory-clear">Forget everything</button>
+            </div>
+          </div>
+
+          <section class="mem-policy compact-stack" aria-labelledby="memory-policy-title">
+            <div class="row">
+              <span class="mark" data-licon="shield" aria-hidden="true"></span>
+              <strong id="memory-policy-title">Organisation policy</strong>
+              <span class="key">Managed by your admin</span>
+            </div>
+            <dl class="mem-policy-fields">
+              <div>
+                <dt>Memory</dt>
+                <dd id="memory-policy-value">Allowed with your consent</dd>
+              </div>
+              <div>
+                <dt>Retention</dt>
+                <dd>180 days</dd>
+              </div>
+              <div>
+                <dt>Kinds allowed</dt>
+                <dd id="memory-policy-kinds">
+                  Preferences, personal facts, projects and work habits
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <div class="mem-learning compact-stack">
+            <div class="row apart">
+              <div class="compact-stack">
+                <p class="hint" id="memory-learning-state">
+                  <span class="mark" aria-hidden="true"></span><span></span>
+                </p>
+                <p class="key" id="memory-learning-help"></p>
+              </div>
+              <div class="row" id="memory-learning-actions">
+                <button type="button" class="c-btn" id="memory-toggle"></button>
+                <button type="button" class="c-btn" id="memory-off">Turn off memory</button>
+              </div>
+            </div>
+            <div class="row" id="memory-learning-result" hidden>
+              <p class="hint">
+                <span class="mark" data-licon="info" aria-hidden="true"></span>
+                <span id="memory-learning-message"></span>
+              </p>
+              <button type="button" class="c-btn" id="memory-learning-retry" hidden>
+                Retry learning
+              </button>
+              <button type="button" class="c-btn" id="memory-complete" hidden>
+                Finish example
+              </button>
+            </div>
+          </div>
+
+          <div id="memory-browser" class="stack">
+            <div class="mem-filters" id="memory-filters">
+              <div class="compact-stack">
+                <label for="memory-scope">Space</label>
+                <span class="c-select">
+                  <select id="memory-scope">
+                    <option value="personal">Personal</option>
+                    <option value="planning">Project · Q4 planning</option>
+                    <option value="fieldwork">Project · Field research</option>
+                  </select>
+                  <span class="ico chev" data-licon="chevron" aria-hidden="true"></span>
+                </span>
+              </div>
+              <div class="compact-stack">
+                <label for="memory-search">Search memories</label>
+                <input
+                  id="memory-search"
+                  class="c-field"
+                  type="search"
+                  placeholder="Search current statements"
+                />
+              </div>
+            </div>
+            <div class="row apart" id="memory-list-toolbar">
+              <div class="row">
+                <label class="mem-check" id="memory-select-visible">
+                  <input type="checkbox" id="memory-select-all" />
+                  <span>Select results</span>
+                </label>
+                <output class="key" id="memory-count"></output>
+              </div>
+              <label class="mem-check">
+                <input type="checkbox" id="memory-keep-undo" />
+                <span>Keep Undo available</span>
+              </label>
+            </div>
+            <div id="memory-selection" class="row mem-selection" hidden>
+              <span id="memory-selected"></span>
+              <button type="button" class="c-btn" id="memory-forget-selected">
+                Forget selected
+              </button>
+              <button type="button" class="c-btn" id="memory-deselect">Clear selection</button>
+            </div>
+
+            <div id="memory-state" class="mem-state compact-stack" hidden>
+              <p class="hint"><span class="mark" aria-hidden="true"></span><span></span></p>
+              <p id="memory-state-detail"></p>
+              <button type="button" class="c-btn" id="memory-recover"></button>
+            </div>
+            <div id="memory-undo" class="row mem-undo" hidden>
+              <span class="mark" data-licon="info" aria-hidden="true"></span>
+              <output id="memory-undo-text">
+                <span id="memory-undo-message"></span>
+                <span id="memory-undo-expiry">
+                  Undo stays available for 10 seconds after you leave this action.
+                </span>
+              </output>
+              <button
+                type="button"
+                class="c-btn"
+                id="memory-undo-action"
+                aria-describedby="memory-undo-text"
+              >
+                Undo
+              </button>
+              <button type="button" class="c-btn" id="memory-undo-dismiss">Done</button>
+            </div>
+            <div id="memory-groups" class="stack"></div>
+          </div>
+
+          <output class="key" id="memory-announcement" aria-atomic="true"></output>
+        </section>
+      </section>
+
+      <section id="conversation" class="stack" aria-labelledby="conversation-title">
+        <h2 id="conversation-title">In a conversation</h2>
+        <p>
+          Choose <strong>Memory used</strong> to see which memory informed a past answer. The
+          composer controls future learning from this conversation.
+        </p>
+        <div class="pair">
+          <div class="box stack">
+            <h3>Chat</h3>
+            <div class="mem-answer compact-stack" id="memory-answer">
+              <p id="memory-answer-text">
+                Here are the three decisions and the next step for each.
+              </p>
+              <button
+                type="button"
+                class="c-btn mem-marker"
+                id="memory-used"
+                aria-haspopup="dialog"
+              >
+                <span class="ico" data-licon="memory" aria-hidden="true"></span>Memory used
+              </button>
+            </div>
+            <div data-memory-composer="Chat"></div>
+          </div>
+          <div class="box stack">
+            <h3>Coding Workbench</h3>
+            <p class="key">The same controls and placement apply in a coding conversation.</p>
+            <div data-memory-composer="Coding Workbench"></div>
+          </div>
+        </div>
+        <p class="key">
+          Both examples start with permission to learn. Sending a sample draft stays on this page.
+        </p>
+      </section>
+
+      <section id="activity" class="stack" aria-labelledby="activity-title">
+        <h2 id="activity-title">Activity Log</h2>
+        <p>
+          Learn, edit and forget each record an operation and its outcome. Neither the memory
+          statement nor its source appears in the log.
+        </p>
+        <div class="box compact-stack mem-log">
+          <ol id="memory-log" aria-label="Example activity"></ol>
+        </div>
+      </section>
+
+      <section id="rules" class="stack" aria-labelledby="rules-title">
+        <h2 id="rules-title">Design rules</h2>
+        <div class="pair">
+          <div class="box compact-stack">
+            <h3>Current value and evidence</h3>
+            <p>
+              Show one current statement with its date and source. Wrap at narrow widths without
+              hiding either. Expansion keeps the user’s exact words in a labelled quotation and
+              Keiko’s wording in a separate field. If the source is missing or inaccessible, say so
+              and keep edit and removal reachable. Hide old values behind a labelled history. Search
+              and recall use current values only. A value marked wrong leaves the active list and
+              recall immediately. A correction starts from the user’s new wording.
+            </p>
+          </div>
+          <div class="box compact-stack">
+            <h3>Consent and scope</h3>
+            <p>
+              Start with learning and recall off. Memory requires installation consent, organisation
+              policy and the applicable conversation permission. Pausing stops new learning while
+              previously allowed recall can continue. Turning memory off stops both and keeps saved
+              data available for authorised management. The conversation chip withdraws permission
+              to learn from this conversation, including pending work. Previously saved entries stay
+              visible for review and removal. Scope changes never move or share a memory.
+            </p>
+          </div>
+          <div class="box compact-stack">
+            <h3>Forgetting and export</h3>
+            <p>
+              Forget removes the entry from recall immediately. Confirm that it will not be learned
+              again only when durable suppression is confirmed. Never restore forgotten content from
+              an old answer, quote, import or learning retry. Undo restores one group of changes and
+              remains available while it has focus or the user keeps it open. Export current
+              statements and minimal provenance from the selected scope. Keep quotes and history out
+              of the default export. Confirm a permanent wipe with the exact scope and count before
+              submitting it.
+            </p>
+          </div>
+          <div class="box compact-stack">
+            <h3>Policy and recovery</h3>
+            <p>
+              Read the effective cap and allowed kinds from policy. Show a read-only notice and
+              prevent any bypass through chat or retry. While access is uncertain, display no
+              excerpts, stale list or export. Offline and interrupted learning use a quiet reason
+              and a recovery action. Use green to confirm active learning, amber when an action is
+              needed and red only for a real list failure. Keep the surface neutral.
+            </p>
+          </div>
+          <div class="box compact-stack">
+            <h3>Keyboard and magnification</h3>
+            <p>
+              Use labelled native controls, separate disclosure and selection, and visible focus in
+              both palettes. Keep controls at least 24 by 24 CSS pixels, with 44 by 44 CSS pixels on
+              touch. After removal, move focus to Undo or the list controls. Dialogs contain focus,
+              close on Escape and return it to the invoker. Announce results without reading quotes
+              or countdowns aloud. Support reflow, forced colours and reduced motion. Verify against
+              <a href="https://www.w3.org/TR/WCAG22/">WCAG 2.2 AA</a>.
+            </p>
+          </div>
+          <div class="box compact-stack">
+            <h3>Operational evidence</h3>
+            <p>
+              Write only the operation, outcome, timestamp and approved counts to the Activity Log.
+              Never include a quote, statement, conversation title, search text, project label or
+              account name. Show a provenance marker only when the answer used a memory. If access
+              is lost later, the marker shows that its source is unavailable.
+            </p>
+          </div>
+        </div>
+        <p class="key">
+          Adoption and policy choices are recorded in
+          <a href="DECISIONS.md">Decisions for adoption</a>. The interface remains hidden pending
+          separate release approval.
+        </p>
+      </section>
+
+      <dialog
+        id="memory-edit"
+        aria-labelledby="memory-edit-title"
+        aria-describedby="memory-edit-help"
+      >
+        <form method="dialog" class="stack" id="memory-edit-form">
+          <h2 id="memory-edit-title">Edit memory</h2>
+          <p id="memory-edit-help">
+            The previous value moves to history. Only the new statement can be used in answers.
+          </p>
+          <div class="compact-stack">
+            <label for="memory-edit-value">Current statement</label>
+            <textarea
+              class="c-field"
+              id="memory-edit-value"
+              rows="3"
+              maxlength="240"
+              required
+            ></textarea>
+          </div>
+          <output class="hint todo" id="memory-edit-error" for="memory-edit-value" hidden>
+            <span class="mark" data-licon="alert" aria-hidden="true"></span>
+            <span>Enter a statement before saving.</span>
+          </output>
+          <div class="row">
+            <button type="button" class="c-btn" data-dialog-cancel>Cancel</button>
+            <button type="submit" class="c-btn c-btn--primary">Save memory</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog
+        id="memory-confirm"
+        aria-labelledby="memory-confirm-title"
+        aria-describedby="memory-confirm-help memory-confirm-effect"
+      >
+        <form method="dialog" class="stack" id="memory-confirm-form">
+          <h2 id="memory-confirm-title">Forget selected memories?</h2>
+          <p id="memory-confirm-help"></p>
+          <p id="memory-confirm-effect"></p>
+          <div class="row">
+            <button type="button" class="c-btn" data-dialog-cancel autofocus>Cancel</button>
+            <button type="submit" class="c-btn" id="memory-confirm-action"></button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="memory-provenance" aria-labelledby="memory-provenance-title">
+        <div class="stack">
+          <h2 id="memory-provenance-title">Memory used in this answer</h2>
+          <p id="memory-provenance-value"></p>
+          <p id="memory-provenance-source"></p>
+          <button type="button" class="c-btn" data-dialog-cancel autofocus>Close</button>
+        </div>
+      </dialog>
+
+      <dialog id="models" aria-labelledby="model-title">
+        <form method="dialog" class="stack">
+          <h3 id="model-title">Choose a model</h3>
+          <button class="c-btn" value="local">Local model</button>
+          <button class="c-btn" value="long">
+            Local model with a long display name for repository checks
+          </button>
+          <button class="c-btn" value="clear">Clear selection</button>
+          <button class="c-btn" value="">Cancel</button>
+        </form>
+      </dialog>
+
+      <template id="memory-entry">
+        <li class="mem-entry compact-stack">
+          <div class="mem-entry-row">
+            <label class="mem-check mem-row-check"
+              ><input type="checkbox" /><span class="mem-sr">Select memory</span></label
+            >
+            <button type="button" class="mem-disclosure" aria-expanded="false">
+              <span class="ico" data-licon="chevronR" data-size="16" aria-hidden="true"></span>
+              <span class="mem-statement"></span>
+              <span class="mem-origin"></span>
+            </button>
+          </div>
+          <div class="mem-detail compact-stack" hidden>
+            <p class="key mem-current"></p>
+            <div class="mem-evidence compact-stack">
+              <strong>Your words</strong>
+              <blockquote></blockquote>
+              <p class="key mem-quote-source"></p>
+            </div>
+            <details class="mem-history" hidden>
+              <summary>Previous values</summary>
+              <ol></ol>
+            </details>
+            <div class="row">
+              <button type="button" class="c-btn" data-memory-action="edit">Edit</button>
+              <button type="button" class="c-btn" data-memory-action="forget">Forget</button>
+              <button type="button" class="c-btn" data-memory-action="wrong">Mark as wrong</button>
+            </div>
+            <p class="key">
+              Forgetting or marking this wrong removes it from use. Keiko will not learn it again.
+            </p>
+          </div>
+        </li>
+      </template>
+
+      <template id="memory-composer">
+        <form class="c-composer" aria-label="Chat draft">
+          <div class="c-chip cmp-attachment" hidden>
+            <span>notes.txt · Text · 1 KB · Ready</span>
+            <button class="c-iconbtn" type="button" aria-label="Remove notes.txt">
+              <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+            </button>
+          </div>
+          <textarea aria-label="Message" rows="2" placeholder="Describe the next step"></textarea>
+          <div class="c-composer-bar">
+            <div class="cmp-context">
+              <button class="c-iconbtn" type="button" aria-label="Attach">
+                <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+              </button>
+              <button
+                class="c-pill cmpModelChip"
+                type="button"
+                aria-haspopup="dialog"
+                title="Local model"
+              >
+                <svg
+                  class="ico"
+                  aria-hidden="true"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                  <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                ><span class="cmp-name">Local model</span>
+              </button>
+            </div>
+            <button class="c-pill cmpModelChip mem-privacy" type="button" aria-pressed="false">
+              <span class="ico" data-licon="lock" data-size="14" aria-hidden="true"></span>
+              <span class="cmp-name">Don’t remember this conversation</span>
+            </button>
+            <div class="cmp-actions">
+              <button class="c-iconbtn" type="button" aria-label="Dictate">
+                <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+              </button>
+              <button class="c-composer-send" type="submit" aria-label="Send" disabled>
+                <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+          <output class="hint"
+            ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+            ><span>Enter sends. Shift + Enter starts a line.</span></output
+          >
+          <div role="alert" class="hint failed">
+            <span aria-hidden="true" class="mark"></span><span></span>
+          </div>
+        </form>
+      </template>
+    </main>
+    <script src="theme-control.js"></script>
+    <script src="reference.js"></script>
+    <script src="memory.js"></script>
+    <script src="composer-example.js"></script>
+  </body>
+</html>

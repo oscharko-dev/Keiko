@@ -53,6 +53,7 @@
           "Setup and recovery",
           "flows connect browser launcher restart retry gateway first launch models",
         ],
+        ["memory.html", "Memory &middot; Proposal", "memoriaviva evidence consent forget"],
         ["git-window.html", "Git Window", "commit staging diff"],
         ["coding-workbench.html", "Coding Workbench", "terminal diff files run test"],
         ["settings-models.html", "Settings &middot; Models", "providers gateway"],
