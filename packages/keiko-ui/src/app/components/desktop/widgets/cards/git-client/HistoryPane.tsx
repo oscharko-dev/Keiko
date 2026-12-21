@@ -1,5 +1,7 @@
 "use client";
 
+import { isGitReadTimeout } from "@/lib/http";
+import { GitReadTimeout } from "./git-client-ui";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useRef } from "react";
@@ -30,7 +32,8 @@ interface HistoryPaneProps {
   readonly loading: boolean;
   readonly error: string | null;
   readonly loadingMore: boolean;
-  readonly loadMoreError: string | null;
+  readonly loadMoreError: "timeout" | "failed" | null;
+  readonly onRetry: () => void;
   // #3650: the server clamps `skip` to a bounded ceiling; once a Load-more request comes back
   // clamped there, the same final page repeats forever and `history.truncated` cannot say so on
   // its own (a full page is a legitimate signal that more commits exist beyond it).
@@ -67,6 +70,7 @@ export function HistoryPane({
   loadMoreError,
   limitReached,
   onLoadMore,
+  onRetry,
   selectedSha,
   onSelect,
 }: HistoryPaneProps): ReactNode {
@@ -118,6 +122,7 @@ export function HistoryPane({
       </div>
     );
   }
+  if (isGitReadTimeout(history)) return <GitReadTimeout onRetry={onRetry} />;
   if (!history.available) {
     return (
       <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
@@ -220,11 +225,14 @@ export function HistoryPane({
       >
         {history.truncated && !limitReached ? (
           <>
-            {loadMoreError === null ? null : (
+            {loadMoreError === "timeout" ? (
+              <span role="status">{t("chat.git.reason.timedOut")}</span>
+            ) : null}
+            {loadMoreError === "failed" ? (
               <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--danger)", margin: 0 }}>
-                {loadMoreError}
+                {t("gitClientWindow.history.loadMoreFailed")}
               </p>
-            )}
+            ) : null}
             <button
               type="button"
               style={{ ...SECONDARY_BTN, minWidth: 150 }}

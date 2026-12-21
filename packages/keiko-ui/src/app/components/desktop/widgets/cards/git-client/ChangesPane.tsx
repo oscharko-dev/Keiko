@@ -113,7 +113,8 @@ interface ChangesPaneProps {
   readonly historyLoading: boolean;
   readonly historyError: string | null;
   readonly historyLoadingMore: boolean;
-  readonly historyLoadMoreError: string | null;
+  readonly historyLoadMoreError: "timeout" | "failed" | null;
+  readonly onRetryHistory: () => void;
   // #3650: the server bounds how far history can page; once a Load-more request comes back
   // clamped to that ceiling, further clicks would only replay the same final page forever.
   readonly historyLimitReached: boolean;
@@ -151,6 +152,7 @@ export function ChangesPane({
   historyError,
   historyLoadingMore,
   historyLoadMoreError,
+  onRetryHistory,
   historyLimitReached,
   onLoadMoreHistory,
   selectedCommitSha,
@@ -265,6 +267,7 @@ export function ChangesPane({
           loadMoreError={historyLoadMoreError}
           limitReached={historyLimitReached}
           onLoadMore={onLoadMoreHistory}
+          onRetry={onRetryHistory}
           selectedSha={selectedCommitSha}
           onSelect={onSelectCommit}
         />

@@ -225,6 +225,26 @@ describe("one deadline for a whole Git read (#4795)", () => {
     }
   });
 
+  it.each([
+    ["structured diff", handleGitStructuredDiff, "/api/git/diff/structured?scope=unstaged&"],
+    ["blame", handleGitBlame, "/api/git/blame?path=app.ts&startLine=1&maxLines=1&"],
+  ] as const)(
+    "never returns an empty %s when repository resolution times out",
+    async (_name, handle, path) => {
+      const runner = vi.fn<GitProcessRunner>();
+      const result = await handle(
+        ctx(`${path}root=${encodeURIComponent(root)}`, "membership-timeout"),
+        deps(runner),
+        { runner, readDeadlineMs: 0 },
+      );
+      expect(runner).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        status: 504,
+        body: { error: { code: "GIT_READ_TIMEOUT", correlationId: "membership-timeout" } },
+      });
+    },
+  );
+
   it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
     const activity = captureActivityLog();
@@ -1622,6 +1642,11 @@ describe("GET /api/git/diff", () => {
       );
 
       expect(response.status).not.toBe(200);
+      if (result.timedOut)
+        expect(response).toMatchObject({
+          status: 504,
+          body: { error: { code: "GIT_READ_TIMEOUT" } },
+        });
     },
   );
 
@@ -2299,8 +2324,13 @@ describe("GET /api/git/diff/structured", () => {
       );
 
       expect(result).toMatchObject({
-        status: 500,
-        body: { error: { code: "GIT_DIFF_FAILED", correlationId: "cid-diff-operational" } },
+        status: failure.timedOut ? 504 : 500,
+        body: {
+          error: {
+            code: failure.timedOut ? "GIT_READ_TIMEOUT" : "GIT_DIFF_FAILED",
+            correlationId: "cid-diff-operational",
+          },
+        },
       });
       expect(JSON.stringify(result.body)).not.toContain("private/repository");
     },
@@ -2522,8 +2552,13 @@ describe("GET /api/git/blame", () => {
       );
 
       expect(result).toMatchObject({
-        status: 500,
-        body: { error: { code: "GIT_BLAME_FAILED", correlationId: "cid-blame-operational" } },
+        status: failure.timedOut ? 504 : 500,
+        body: {
+          error: {
+            code: failure.timedOut ? "GIT_READ_TIMEOUT" : "GIT_BLAME_FAILED",
+            correlationId: "cid-blame-operational",
+          },
+        },
       });
       expect(JSON.stringify(result.body)).not.toContain("private/repository");
     },

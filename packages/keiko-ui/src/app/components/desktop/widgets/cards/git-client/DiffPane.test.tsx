@@ -2,6 +2,7 @@
 // Covers the staged/worktree scope toggle and the empty / loading / error / truncated / binary /
 // no-diff states the issue requires the diff surface to represent clearly.
 
+import { ApiError } from "@/lib/api";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
@@ -155,6 +156,21 @@ describe("DiffPane — states", () => {
 
     expect(await screen.findByText("Loading diff…")).toBeInTheDocument();
     act(() => resolve(makeDiffResponse()));
+  });
+
+  it("retries a timed-out structured diff for the selected file and scope", async () => {
+    const getStructuredDiff = vi
+      .fn<GitClientSeam["getStructuredDiff"]>()
+      .mockRejectedValueOnce(new ApiError("GIT_READ_TIMEOUT", "server detail", 504))
+      .mockResolvedValueOnce(makeDiffResponse());
+    renderPane({ client: makeSeam({ getStructuredDiff }) });
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveAttribute(
+      "role",
+      "status",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No diff content for this change.")).toBeInTheDocument();
+    expect(getStructuredDiff.mock.calls[1]).toEqual(getStructuredDiff.mock.calls[0]);
   });
 
   it("shows an error state when the diff request rejects", async () => {

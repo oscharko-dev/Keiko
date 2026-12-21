@@ -3837,6 +3837,49 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     );
   });
 
+  it("keeps the Pull outcome beside a timed-out summary and retries the read only", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      getSummary: vi
+        .fn<GitClientSeam["getSummary"]>()
+        .mockResolvedValueOnce(makeSummary({ behind: 2 }))
+        .mockResolvedValueOnce(
+          makeSummary({ available: false, state: "unavailable", reason: "timeout" }),
+        )
+        .mockResolvedValue(makeSummary()),
+      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+        makeSyncPreview(input.operation, { behind: 2 }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
+    await user.click(screen.getByRole("button", { name: "Pull changes" }));
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: /Pull: succeeded/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(client.getSummary).toHaveBeenCalledTimes(3);
+    expect(client.syncExecute).toHaveBeenCalledOnce();
+  });
+
+  it("distinguishes a timed-out remotes read from an empty remote list", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    vi.mocked(client.getRemotes).mockResolvedValueOnce({
+      schemaVersion: "1",
+      root: REPO_A.path,
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+      remotes: [],
+      truncated: false,
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(client.getRemotes).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument();
+  });
+
   it("pulls a behind branch through sync preview before execute", async () => {
     const user = userEvent.setup();
     const client = makeClient({
@@ -5136,6 +5179,39 @@ describe("GitClientWindow — changed-files list and diff selection", () => {
 });
 
 describe("GitClientWindow — internal commit landing", () => {
+  it("preserves the requested commit and page cursor across Git history timeouts", async () => {
+    const user = userEvent.setup();
+    const timeout = makeHistory({
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+      entries: [],
+    });
+    const getHistory = vi
+      .fn<GitClientSeam["getHistory"]>()
+      .mockResolvedValueOnce(timeout)
+      .mockResolvedValueOnce(makeHistory({ truncated: true }))
+      .mockResolvedValueOnce(timeout)
+      .mockResolvedValueOnce(makeHistoryPage(2, 1, { skip: 2, truncated: false }));
+    render(
+      <GitClientWindow
+        projectId={REPO_A.path}
+        initialCommit={"b".repeat(40)}
+        client={makeClient({ getHistory })}
+      />,
+    );
+    const message = "Git took too long, so Keiko stopped.";
+    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more commits" }));
+    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    await user.click(screen.getByRole("button", { name: "Retry loading commits" }));
+    expect(getHistory.mock.calls[3]).toEqual(getHistory.mock.calls[2]);
+    expect(screen.getByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /commit 2/ })).toBeInTheDocument();
+  });
+
   it("selects a validated blame commit in bounded history", async () => {
     const client = makeClient({ getHistory: vi.fn(async () => makeHistory()) });
     render(

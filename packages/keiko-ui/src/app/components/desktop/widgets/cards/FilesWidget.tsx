@@ -62,6 +62,7 @@ import {
 import { FilesRootBar } from "./FilesRootBar";
 import { SupportReportButton } from "../../SupportReportButton";
 import { correlationIdOf } from "@/lib/client-error-summary";
+import { isGitReadTimeout } from "@/lib/http";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
 import { useFilesNavigation } from "./useFilesNavigation";
@@ -224,12 +225,14 @@ function directoryReadState(
 }
 
 interface GitStatusState {
+  readonly timedOut?: boolean;
   readonly loading: boolean;
   readonly status: GitRepositoryStatusResponse | null;
   readonly error: string | null;
 }
 
 interface GitDiffState {
+  readonly retryPath?: string | undefined;
   readonly path: string;
   readonly loading: boolean;
   readonly response: GitRepositoryDiffResponse | null;
@@ -269,18 +272,25 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
     pending.current = controller;
     setDiff({ path, loading: true, response: null, error: null });
 
-    const settle = (response: GitRepositoryDiffResponse | null, error: string | null): void => {
+    const settle = (response: GitRepositoryDiffResponse | null, error: unknown): void => {
       if (pending.current !== controller) {
         reportFilesScopeDecision(correlationId, { decision: "request-superseded" });
         return;
       }
       pending.current = null;
-      setDiff({ path, loading: false, response, error });
+      const timedOut = isGitReadTimeout(response ?? error);
+      setDiff({
+        path,
+        loading: false,
+        response: timedOut ? null : response,
+        error: timedOut || response !== null ? null : errorMessage(error, t),
+        retryPath: timedOut ? gitPath : undefined,
+      });
     };
 
     void fetchGitDiff({ root, path: gitPath }, { correlationId, signal: controller.signal }).then(
       (response) => settle(response, null),
-      (error: unknown) => settle(null, errorMessage(error, t)),
+      (error: unknown) => settle(null, error),
     );
     return true;
   };
@@ -592,6 +602,7 @@ function handleMenuNavKey(container: HTMLElement, event: ReactKeyboardEvent): vo
 
 function gitStatusSummary(state: GitStatusState, t: I18nTranslate): string | null {
   if (state.loading && state.status === null) return t("filesWidget.gitStatus.loading");
+  if (state.timedOut) return t("chat.git.reason.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
   const status = state.status;
   if (status === null) return null;
@@ -1341,7 +1352,12 @@ export function FilesWidget({
     void readSharedGitStatus(gitStatusTargetRoot)
       .then((status) => {
         if (!cancelled) {
-          setGitStatusState({ loading: false, status, error: null });
+          setGitStatusState({
+            loading: false,
+            status,
+            error: null,
+            timedOut: isGitReadTimeout(status),
+          });
         }
       })
       .catch((error: unknown) => {
@@ -1349,6 +1365,7 @@ export function FilesWidget({
           setGitStatusState({
             loading: false,
             status: null,
+            timedOut: isGitReadTimeout(error),
             error: errorMessage(error, t),
           });
         }
@@ -2472,6 +2489,7 @@ export function FilesWidget({
 
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
+    const retryPath = state.retryPath;
     return (
       <ViewerDialog
         title={pathTail(state.path)}
@@ -2492,6 +2510,18 @@ export function FilesWidget({
             <span>{state.error}</span>
           </div>
         ) : null}
+        {retryPath === undefined ? null : (
+          <div className="fpv-state">
+            <span role="status">{t("chat.git.reason.timedOut")}</span>
+            <button
+              type="button"
+              className="files-retry"
+              onClick={() => openGitDiff(state.path, retryPath)}
+            >
+              {t("gitDelivery.action.retry")}
+            </button>
+          </div>
+        )}
         {state.response?.truncated === true ? (
           <div className="fpv-banner">
             {t("filesWidget.diff.truncated", {
@@ -2597,6 +2627,11 @@ export function FilesWidget({
         >
           {gitSummary ?? "\u00a0"}
         </span>
+        {gitStatusState.timedOut ? (
+          <button type="button" className="files-retry" onClick={invalidateGitStatus}>
+            {t("gitDelivery.action.retry")}
+          </button>
+        ) : null}
         {canOpenGitDelivery ? (
           <button
             className="files-root-up"

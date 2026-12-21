@@ -268,6 +268,20 @@ export function isDeniedError(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 403 && error.code === "DENIED";
 }
 
+/** A Git deadline can arrive in an unavailable read, a correlated HTTP failure,
+ * or the browser's own deadline while waiting for the server. */
+export function isGitReadTimeout(value: unknown): boolean {
+  if (value instanceof DOMException) return value.name === "TimeoutError";
+  if (typeof value !== "object" || value === null) return false;
+  if ("code" in value && value.code === "GIT_READ_TIMEOUT") return true;
+  return (
+    "available" in value &&
+    value.available === false &&
+    "reason" in value &&
+    value.reason === "timeout"
+  );
+}
+
 // Only a safe read may run twice. A denied write may have started before it was refused (a
 // multi-file write hitting EACCES), so replaying it could apply part of it again.
 function isReplayableRead(init: RequestInit | undefined): boolean {
@@ -289,6 +303,7 @@ const HTTP_STATUS_ERROR_KINDS: Readonly<Record<number, ActivityLogErrorKind>> = 
 // previously accepted generic aliases readable in stored errors. This map never parses prose.
 const BFF_CODE_ERROR_KINDS: ReadonlyMap<string, ActivityLogErrorKind> = new Map([
   ["GATEWAY_TIMEOUT", "timeout"],
+  ["GIT_READ_TIMEOUT", "timeout"],
   ["DESKTOP_CHAT_STREAM_STALLED", "timeout"],
   ["REQUEST_CANCELLED", "cancelled"],
   ["GROUNDING_SCOPE_CHANGED", "conflict"],
@@ -331,6 +346,7 @@ function apiErrorKind(error: ApiError): ActivityLogErrorKind {
   // The local app session is valid; a revoked Jira credential invalidated this turn's binding.
   // Its 409 must retain the same authentication classification after serialization.
   if (error.code === "JIRA_AUTHENTICATION_FAILED") return bffCodeErrorKind(error.code);
+  if (error.status === 504 && isGitReadTimeout(error)) return "timeout";
   const exact = HTTP_STATUS_ERROR_KINDS[error.status];
   if (exact !== undefined) return exact;
   if (error.status >= 500) return "unavailable";

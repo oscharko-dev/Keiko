@@ -15,7 +15,7 @@ import type { ReactNode } from "react";
 import { Icons } from "../../../Icons";
 import { STATUS_LABEL, violationLabel } from "./git-client-seam";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { PREVIEW_STYLE, SUBTLE_TEXT_STYLE } from "./git-client-styles";
+import { PREVIEW_STYLE, SECONDARY_BTN, SUBTLE_TEXT_STYLE } from "./git-client-styles";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const InfoIcon = Icons.info;
@@ -45,6 +45,33 @@ function toneColor(tone: PillTone): string {
     case "neutral":
       return "var(--fg-muted)";
   }
+}
+
+export function GitReadTimeout({
+  onRetry,
+  label,
+}: {
+  readonly onRetry: () => void;
+  readonly label?: string | undefined;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <div
+      style={{
+        ...SUBTLE_TEXT_STYLE,
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 8,
+      }}
+    >
+      {label === undefined ? null : <span>{label}</span>}
+      <span role="status">{t("chat.git.reason.timedOut")}</span>
+      <button type="button" style={SECONDARY_BTN} onClick={onRetry}>
+        {t("gitDelivery.action.retry")}
+      </button>
+    </div>
+  );
 }
 
 export function StatusPill({

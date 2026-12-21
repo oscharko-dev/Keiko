@@ -876,7 +876,7 @@ function unavailableBranchList(repo: GitRepositoryStatusResponse): GitBranchList
 // they are pure success shapes. Membership failures are projected before these handlers run. If an
 // admitted repository subsequently fails Git's unsafe-ownership check, the correct representation
 // is a schema-valid zero-value response rather than a GitRepositoryStatusResponse. Operational
-// failures such as a missing Git binary or timeout remain correlated 500s so the UI cannot mistake
+// failures such as a missing Git binary or timeout remain correlated errors so the UI cannot mistake
 // an incomplete read for a clean result.
 function unavailableStructuredDiff(scope: GitEditorDiffScope): GitEditorDiffResponse {
   return {
@@ -1721,7 +1721,6 @@ export async function readGitDiff(
         return { status: 200, body: redacted(deps, body) };
       }
       await assertOptionalContainedGitPath(repo, path);
-
       const bounds = ctx.exactDiffPath === true ? { exactPath: true as const } : undefined;
       const runs =
         scope === "all"
@@ -1732,6 +1731,7 @@ export async function readGitDiff(
           : [await runDiff(repo, options, scope === "staged", path, bounds)];
       const cancelledAfterRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
       if (cancelledAfterRead !== undefined) return cancelledAfterRead;
+      if (runs.some((result) => result.timedOut)) return gitReadTimeout(ctx);
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = classifyFailure(failed);
@@ -1943,6 +1943,18 @@ function structuredDiffBody(
   };
 }
 
+// Diff and blame cannot represent a failed process as a partial or empty success.
+function gitReadTimeout(ctx: Pick<RouteContext, "correlationId">): RouteResult {
+  return {
+    status: 504,
+    body: errorBody(
+      "GIT_READ_TIMEOUT",
+      "The Git read timed out.",
+      ctx.correlationId ?? randomUUID(),
+    ),
+  };
+}
+
 export async function handleGitStructuredDiff(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -1960,6 +1972,7 @@ export async function handleGitStructuredDiff(
       );
       const repo = await repository;
       if ("available" in repo) {
+        if (repo.reason === "timeout") return gitReadTimeout(ctx);
         return {
           status: 200,
           body: redacted(deps, unavailableStructuredDiff(scope)),
@@ -1969,6 +1982,7 @@ export async function handleGitStructuredDiff(
       const result = await runDiff(repo, options, scope === "staged", path, {
         maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
       });
+      if (result.timedOut) return gitReadTimeout(ctx);
       if (result.exitCode !== 0) {
         if (isUnavailableReadFailure(result)) {
           return {
@@ -2071,10 +2085,12 @@ export async function readGitBlame(
     const request = parseBlameRequest(ctx);
     const repo = await ctx.resolve(options);
     if ("available" in repo) {
+      if (repo.reason === "timeout") return gitReadTimeout(ctx);
       return { status: 200, body: redacted(deps, unavailableBlame(request)) };
     }
     await assertContainedGitPath(repo, request.path);
     const result = await runBlame(repo, options, request);
+    if (result.timedOut) return gitReadTimeout(ctx);
     if (result.exitCode !== 0) {
       if (isUnavailableReadFailure(result)) {
         return { status: 200, body: redacted(deps, unavailableBlame(request)) };

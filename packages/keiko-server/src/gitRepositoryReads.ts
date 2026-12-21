@@ -861,7 +861,7 @@ export async function readGitHistory(
     };
     const read = await readHistoryPage(repo, options, limit, skip, log);
     if (read.kind === "failed") {
-      if (isEmptyRepository(read.result)) {
+      if (!read.result.timedOut && isEmptyRepository(read.result)) {
         return {
           status: 200,
           body: redacted(deps, availableHistory(repo, [], limit, skip, false)),

@@ -216,6 +216,7 @@ export function SyncControl({
   // A settled-but-failed outcome is a failure, not a status: it must not be announced with role=status
   // and must not be painted in the neutral colour just because the request itself did not throw.
   const failed = error !== null || outcome?.failed === true;
+  const message = error ?? outcome?.message ?? view.description;
   return (
     <div
       style={{
@@ -269,10 +270,13 @@ export function SyncControl({
           font: "500 11.5px var(--font-ui)",
           color: failed ? "var(--danger)" : "var(--fg-muted)",
         }}
-        title={error ?? outcome?.message ?? view.description}
+        title={message}
       >
-        {error ?? outcome?.message ?? view.description}
+        {message}
       </span>
+      {summaryError !== null && summaryError !== message ? (
+        <span role="status">{summaryError}</span>
+      ) : null}
       {summaryError !== null ? (
         <button type="button" style={SECONDARY_BTN} onClick={onRetrySummary}>
           {t("gitDelivery.action.retry")}

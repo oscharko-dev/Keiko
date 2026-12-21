@@ -24,7 +24,7 @@ import type {
 import type { GitBranchListEntry, GitBranchListResponse } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
-import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
+import { bffRequestErrorKind, isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type {
@@ -75,7 +75,7 @@ import {
   useRepositoryStatusRefresh,
 } from "./useRepositoryStatusRefresh";
 import type { GitClientSeam, GitMutationOutcome } from "./git-client-seam";
-import { hasRepositoryConflicts, MutationOutcome } from "./git-client-ui";
+import { GitReadTimeout, hasRepositoryConflicts, MutationOutcome } from "./git-client-ui";
 import {
   reportGitClientOperationDiagnostic,
   reportGitClientRetryAttempt,
@@ -854,7 +854,7 @@ function readFailureKey(
   fallback: OptionalWidgetMessageKey,
 ): OptionalWidgetMessageKey | null {
   if (response.available) return null;
-  return response.reason === "timeout" ? "chat.git.reason.timedOut" : fallback;
+  return isGitReadTimeout(response) ? "chat.git.reason.timedOut" : fallback;
 }
 
 // A failed branch or summary read shows its own Retry, except while the repository itself is
@@ -1526,13 +1526,18 @@ export function GitClientWindow({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [remotes, setRemotes] = useState<readonly GitRemoteSummary[]>([]);
   const [remotesProjectKey, setRemotesProjectKey] = useState<string | null>(null);
+  const [remotesTimeoutRoot, setRemotesTimeoutRoot] = useState<string | null>(null);
+  const [remotesRevision, setRemotesRevision] = useState(0);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [history, setHistory] = useState<GitHistoryResponse | null>(null);
   const [historyProjectKey, setHistoryProjectKey] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyNextSkip, setHistoryNextSkip] = useState(0);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
-  const [historyLoadMoreError, setHistoryLoadMoreError] = useState<string | null>(null);
+  const [historyLoadMoreError, setHistoryLoadMoreError] = useState<"timeout" | "failed" | null>(
+    null,
+  );
   // #3650: set once a Load-more request comes back clamped to the server's bounded skip ceiling
   // (gitRepositoryReads.ts HISTORY_SKIP_MAX) — the same final page would otherwise repeat forever
   // with `truncated` legitimately still `true` (a full page always is, further down or not).
@@ -1764,6 +1769,7 @@ export function GitClientWindow({
   // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
   // summary remains alias-only so sync state never needs URL metadata.
   useEffect(() => {
+    setRemotesTimeoutRoot(null);
     if (selectedPath === null) {
       setRemotes([]);
       setRemotesProjectKey(null);
@@ -1773,6 +1779,7 @@ export function GitClientWindow({
     void client.getRemotes(selectedPath).then(
       (res) => {
         if (cancelled) return;
+        if (isGitReadTimeout(res)) setRemotesTimeoutRoot(selectedPath);
         setRemotes(res.available ? res.remotes : []);
         setRemotesProjectKey(selectedPath);
       },
@@ -1785,7 +1792,7 @@ export function GitClientWindow({
     return () => {
       cancelled = true;
     };
-  }, [client, redemptions, selectedPath]);
+  }, [client, redemptions, remotesRevision, selectedPath]);
 
   // History loads independently from status; selecting the first commit gives the detail pane a
   // deterministic populated state while preserving user selection when it still exists.
@@ -1824,6 +1831,7 @@ export function GitClientWindow({
         setHistory(res);
         setHistoryProjectKey(selectedPath);
         setHistoryLoading(false);
+        if (!res.available) return;
         setHistoryNextSkip(res.entries.length);
         const commitLandingKey =
           initialCommit === undefined ? null : `${selectedPath}\u0000${initialCommit}`;
@@ -1856,7 +1864,16 @@ export function GitClientWindow({
         historyRequestSequenceRef.current += 1;
       }
     };
-  }, [client, initialCommit, optionalT, redemptions, selectedPath, statusRevision, tab]);
+  }, [
+    client,
+    historyRevision,
+    initialCommit,
+    optionalT,
+    redemptions,
+    selectedPath,
+    statusRevision,
+    tab,
+  ]);
 
   const loadMoreHistory = useCallback((): void => {
     if (
@@ -1877,7 +1894,7 @@ export function GitClientWindow({
         if (historyRequestSequenceRef.current !== requestSequence) return;
         if (!page.available) {
           setHistoryLoadingMore(false);
-          setHistoryLoadMoreError(optionalT("gitClientWindow.history.loadMoreFailed"));
+          setHistoryLoadMoreError(isGitReadTimeout(page) ? "timeout" : "failed");
           return;
         }
         // #3650: the server clamps `skip` to its bounded ceiling (gitRepositoryReads.ts
@@ -1897,18 +1914,10 @@ export function GitClientWindow({
       () => {
         if (historyRequestSequenceRef.current !== requestSequence) return;
         setHistoryLoadingMore(false);
-        setHistoryLoadMoreError(optionalT("gitClientWindow.history.loadMoreFailed"));
+        setHistoryLoadMoreError("failed");
       },
     );
-  }, [
-    client,
-    history,
-    historyLimitReached,
-    historyLoadingMore,
-    historyNextSkip,
-    optionalT,
-    selectedPath,
-  ]);
+  }, [client, history, historyLimitReached, historyLoadingMore, historyNextSkip, selectedPath]);
 
   const refreshStatus = useCallback((): void => {
     setStatusRevision((revision): number => revision + 1);
@@ -2648,7 +2657,7 @@ export function GitClientWindow({
         branchesError={
           branchError === null
             ? null
-            : { message: branchError, timedOut: branchesRead.response?.reason === "timeout" }
+            : { message: branchError, timedOut: isGitReadTimeout(branchesRead.response) }
         }
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
@@ -2668,6 +2677,12 @@ export function GitClientWindow({
         onConnectToChat={() => setConnectToChatOpen(true)}
         onAddRepository={() => openRepositoryDialog("open")}
       />
+      {selectedPath !== null && remotesTimeoutRoot === selectedPath ? (
+        <GitReadTimeout
+          label={optionalT("chat.processing.gitRemotes")}
+          onRetry={() => setRemotesRevision((value) => value + 1)}
+        />
+      ) : null}
       {/* A rejected branch switch must never render as silent success: the New Branch dialog
           shows its own copy of this outcome while it is open (the create-then-switch chain runs
           under the same flow), so this banner is suppressed then to avoid showing the same
@@ -2729,6 +2744,7 @@ export function GitClientWindow({
                 historyLoadMoreError={historyLoadMoreError}
                 historyLimitReached={historyLimitReached}
                 onLoadMoreHistory={loadMoreHistory}
+                onRetryHistory={() => setHistoryRevision((value) => value + 1)}
                 selectedCommitSha={selectedCommitSha}
                 onSelectCommit={(entry) => setSelectedCommitSha(entry.sha)}
                 commitComposer={useCommitWorkspace ? null : commitComposer}
