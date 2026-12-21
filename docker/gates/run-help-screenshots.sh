@@ -28,6 +28,9 @@ export KEIKO_HELP_SCREENSHOT_DIR="$output"
 step "capture the help screenshots" \
   npx --ignore-scripts playwright test --config tests/e2e/help-screenshots/playwright.config.ts
 
+# The handbook names the Keiko version its pictures show (#4711).
+node --print 'require("./package.json").version' > "$output/keiko-version.txt"
+
 # Only a complete run replaces the images, and it replaces all of them: no older image survives.
 target=/repo/tests/e2e/help-screenshots/output
 rm -rf "$target"
