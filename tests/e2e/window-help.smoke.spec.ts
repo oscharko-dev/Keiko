@@ -27,7 +27,12 @@ interface Overlap {
   readonly control: string;
 }
 
-async function seedHelpWindows(page: Page): Promise<void> {
+type HelpWindow = (typeof HELP_WINDOWS)[number];
+
+async function seedHelpWindows(
+  page: Page,
+  windows: readonly HelpWindow[] = HELP_WINDOWS,
+): Promise<void> {
   await page.addInitScript(
     ({ argument: windows, storageKeys }) => {
       window.localStorage.setItem(
@@ -48,7 +53,7 @@ async function seedHelpWindows(page: Page): Promise<void> {
       );
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, HELP_WINDOWS),
+    await workspaceStorageArgs(page, windows),
   );
 }
 
@@ -480,6 +485,22 @@ async function openFilesOrb(page: Page): Promise<{ guide: Locator; panel: Locato
   return { guide, panel: page.getByRole("dialog", { name: /^Keiko reads: / }) };
 }
 
+// The voice cases read what the page reports. A Files window on this repository also watches the
+// traces Playwright writes into it, and its reports use up the page's budget for diagnostics.
+async function openKnowledgeOrb(page: Page): Promise<{ guide: Locator; panel: Locator }> {
+  const id = "e2e-help-knowledge";
+  await seedHelpWindows(
+    page,
+    HELP_WINDOWS.filter((win) => win.id === id),
+  );
+  await page.goto("/");
+  await expect(helpButton(page, id)).toBeVisible({ timeout: 30_000 });
+  await helpButton(page, id).press("Enter");
+  const guide = page.getByRole("region", { name: /^Help · Local Knowledge/ });
+  await orbButton(guide).press("Enter");
+  return { guide, panel: page.getByRole("dialog", { name: /^Keiko reads: / }) };
+}
+
 interface AskedQuestion {
   readonly question: string;
   readonly topic: string;
@@ -649,10 +670,18 @@ async function askAloud(page: Page, panel: Locator): Promise<void> {
   });
   // Hearing the person holds the reading; only then does silence start the pause.
   await expect(panel.getByRole("button", { name: "Continue reading" })).toBeVisible();
-  await page.evaluate(() => {
-    window.__micLevel = 0;
-  });
-  await expect(pause).toHaveAttribute("data-pausing", "true");
+  // The pause lasts 1.2 s, less than a slow poll may skip, so the page itself says that it began.
+  await pause.evaluate(
+    (bar) =>
+      new Promise<void>((resolve) => {
+        new MutationObserver((_changes, observer) => {
+          if (bar.getAttribute("data-pausing") !== "true") return;
+          observer.disconnect();
+          resolve();
+        }).observe(bar, { attributes: true, attributeFilter: ["data-pausing"] });
+        window.__micLevel = 0;
+      }),
+  );
 }
 
 // What the orb offers follows the gateway for each half on its own: speech output decides whether
@@ -667,7 +696,7 @@ for (const { state, speaks, listens } of [
     page,
   }) => {
     const traffic = await mockVoice(page, speaks, listens);
-    const { guide, panel } = await openFilesOrb(page);
+    const { guide, panel } = await openKnowledgeOrb(page);
     const microphone = panel.getByRole("button", { name: "Talk to Keiko" });
     await expect(page.locator("[data-orb-state]")).toHaveAttribute("data-orb-state", "reading");
     await expect(panel.getByRole("textbox", { name: "Question about this guide" })).toBeEnabled();
@@ -715,7 +744,7 @@ test("window help @smoke — a refused microphone leaves the Keiko orb its text 
 }) => {
   await mockVoice(page, true, true);
   await page.addInitScript(fakeDictationMediaInit("deny"));
-  const { panel } = await openFilesOrb(page);
+  const { panel } = await openKnowledgeOrb(page);
   await panel.getByRole("button", { name: "Talk to Keiko" }).press("Enter");
   await expect(panel.getByRole("alert")).toContainText("Keiko may not use the microphone.");
   const field = panel.getByRole("textbox", { name: "Question about this guide" });
