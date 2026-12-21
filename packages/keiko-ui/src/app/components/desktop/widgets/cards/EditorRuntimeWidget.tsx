@@ -1654,8 +1654,12 @@ type SurfaceReveal = EditorSurfaceProps["revealRequest"];
 // the cursor from a more recent jump, regardless of which control issued that jump.
 function useLatestSurfaceReveal(
   target: string | null,
-  ...requests: readonly SurfaceReveal[]
+  file: string | undefined,
+  line: SurfaceReveal,
+  ...jumps: readonly (EditorOutlineRevealRequest | undefined)[]
 ): SurfaceReveal {
+  // Retain a slot per source so switching files cannot make an old jump look new.
+  const requests = [line, ...jumps.map((jump) => (jump?.file === file ? jump : undefined))];
   const ids = requests.map((request) => request?.id);
   const [last, setLast] = useState(() => ({
     target,
@@ -4515,10 +4519,11 @@ function EditorRuntimeWidget({
   };
   const surfaceRevealRequest = useLatestSurfaceReveal(
     editorSessionKeyOrNull(root, file),
+    file,
     buildLineRevealRequest(),
-    outlineRevealRequest?.file === file ? outlineRevealRequest : undefined,
-    symbolRevealRequest?.file === file ? symbolRevealRequest : undefined,
-    callHierarchyRevealRequest?.file === file ? callHierarchyRevealRequest : undefined,
+    outlineRevealRequest,
+    symbolRevealRequest,
+    callHierarchyRevealRequest,
   );
   const callHierarchyLabels = {
     title: optionalT("editor.callHierarchy.title"),
