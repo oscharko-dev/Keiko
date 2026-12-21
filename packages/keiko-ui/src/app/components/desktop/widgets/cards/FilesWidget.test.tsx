@@ -1307,10 +1307,7 @@ describe("FilesWidget", () => {
       .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
     render(<FilesWidget root="/diff-repo" />);
     await userEvent.click(await findDiffButton("first.ts"));
-    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveAttribute(
-      "role",
-      "status",
-    );
+    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveRole("status");
     await userEvent.click(
       within(screen.getByTestId("files-diff-viewer")).getByRole("button", { name: "Retry" }),
     );

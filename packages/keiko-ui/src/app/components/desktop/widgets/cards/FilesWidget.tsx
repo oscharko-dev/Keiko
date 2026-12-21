@@ -2516,7 +2516,7 @@ export function FilesWidget({
         ) : null}
         {retryPath === undefined ? null : (
           <div className="fpv-state">
-            <span role="status">{tGit("git.diff.timedOut")}</span>
+            <output>{tGit("git.diff.timedOut")}</output>
             <button
               type="button"
               className="files-retry"

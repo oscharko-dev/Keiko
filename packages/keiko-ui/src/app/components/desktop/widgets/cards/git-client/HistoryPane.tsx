@@ -62,6 +62,19 @@ function loadMoreLabel(
   return t("gitClientWindow.history.retryLoadMore");
 }
 
+function historyPageNotice(
+  error: HistoryPaneProps["loadMoreError"],
+  t: OptionalWidgetTranslate,
+): ReactNode {
+  if (error === null) return null;
+  if (error === "timeout") return <output>{t("chat.git.reason.timedOut")}</output>;
+  return (
+    <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--danger)", margin: 0 }}>
+      {t("gitClientWindow.history.loadMoreFailed")}
+    </p>
+  );
+}
+
 export function HistoryPane({
   history,
   loading,
@@ -225,14 +238,7 @@ export function HistoryPane({
       >
         {history.truncated && !limitReached ? (
           <>
-            {loadMoreError === "timeout" ? (
-              <span role="status">{t("chat.git.reason.timedOut")}</span>
-            ) : null}
-            {loadMoreError === "failed" ? (
-              <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--danger)", margin: 0 }}>
-                {t("gitClientWindow.history.loadMoreFailed")}
-              </p>
-            ) : null}
+            {historyPageNotice(loadMoreError, t)}
             <button
               type="button"
               style={{ ...SECONDARY_BTN, minWidth: 150 }}

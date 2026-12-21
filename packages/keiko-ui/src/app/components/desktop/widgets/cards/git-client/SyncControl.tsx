@@ -274,9 +274,7 @@ export function SyncControl({
       >
         {message}
       </span>
-      {summaryError !== null && summaryError !== message ? (
-        <span role="status">{summaryError}</span>
-      ) : null}
+      {summaryError !== null && summaryError !== message ? <output>{summaryError}</output> : null}
       {summaryError !== null ? (
         <button type="button" style={SECONDARY_BTN} onClick={onRetrySummary}>
           {t("gitDelivery.action.retry")}

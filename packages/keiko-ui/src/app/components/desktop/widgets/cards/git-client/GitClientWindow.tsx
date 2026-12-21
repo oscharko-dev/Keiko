@@ -83,6 +83,7 @@ import {
 import { GovernedMergeCard } from "../GovernedMergeCard";
 import { GovernedPullRequestCard } from "../GovernedPullRequestCard";
 import { Icons } from "../../../Icons";
+import type { BranchReadFailure } from "./BranchSelector";
 import { RepositoryToolbar } from "./RepositoryToolbar";
 import { ConnectPanel, RepositoryErrorNotice } from "./ConnectPanel";
 import { ConnectToChatDialog } from "./ConnectToChatDialog";
@@ -870,6 +871,14 @@ function readErrorForDisplay(
   return isFailedGitRead(status.reason) ? error : null;
 }
 
+function branchFailureForDisplay(
+  read: GitReadState<GitBranchListResponse>,
+  status: GitRepositoryStatusResponse | null,
+): BranchReadFailure | null {
+  const message = readErrorForDisplay(read.error, status);
+  return message === null ? null : { message, timedOut: isGitReadTimeout(read.response) };
+}
+
 function sidebarMaxWidth(bodyWidth: number): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, bodyWidth - RIGHT_PANE_MIN_WIDTH));
 }
@@ -962,7 +971,11 @@ function repositoryRootForMutation(
   statusProjectKey: string | null,
   selectedPath: string | null,
 ): string | undefined {
-  if (statusProjectKey !== selectedPath || status?.available !== true) return undefined;
+  return statusProjectKey === selectedPath ? availableRepositoryRoot(status) : undefined;
+}
+
+function availableRepositoryRoot(status: GitRepositoryStatusResponse | null): string | undefined {
+  if (status?.available !== true) return undefined;
   return status.repositoryRoot ?? status.root;
 }
 
@@ -2471,10 +2484,7 @@ export function GitClientWindow({
 
   const runSync = useGitSyncAction({
     client,
-    repositoryRoot:
-      activeStatus?.available === true
-        ? (activeStatus.repositoryRoot ?? activeStatus.root)
-        : undefined,
+    repositoryRoot: availableRepositoryRoot(activeStatus),
     selectedPath,
     syncView,
     sequenceRef: syncSeqRef,
@@ -2630,7 +2640,6 @@ export function GitClientWindow({
     />
   );
 
-  const branchError = readErrorForDisplay(branchesRead.error, activeStatus);
   const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
   return (
     <div ref={workspaceRef} style={WORKSPACE_STYLE} aria-label="Git">
@@ -2654,11 +2663,7 @@ export function GitClientWindow({
         repositorySelectionLocked={lockedToActiveRoot}
         branches={activeBranches}
         branchesLoading={branchesRead.loading}
-        branchesError={
-          branchError === null
-            ? null
-            : { message: branchError, timedOut: isGitReadTimeout(branchesRead.response) }
-        }
+        branchesError={branchFailureForDisplay(branchesRead, activeStatus)}
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
         syncView={syncViewForDisplay(syncView, visibleSummaryError, t, hasActiveConflicts)}

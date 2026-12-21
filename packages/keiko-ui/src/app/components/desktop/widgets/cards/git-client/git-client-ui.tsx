@@ -66,7 +66,7 @@ export function GitReadTimeout({
       }}
     >
       {label === undefined ? null : <span>{label}</span>}
-      <span role="status">{t("chat.git.reason.timedOut")}</span>
+      <output>{t("chat.git.reason.timedOut")}</output>
       <button type="button" style={SECONDARY_BTN} onClick={onRetry}>
         {t("gitDelivery.action.retry")}
       </button>

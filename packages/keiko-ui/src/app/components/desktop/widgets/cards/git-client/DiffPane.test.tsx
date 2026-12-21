@@ -164,10 +164,7 @@ describe("DiffPane — states", () => {
       .mockRejectedValueOnce(new ApiError("GIT_READ_TIMEOUT", "server detail", 504))
       .mockResolvedValueOnce(makeDiffResponse());
     renderPane({ client: makeSeam({ getStructuredDiff }) });
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveAttribute(
-      "role",
-      "status",
-    );
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No diff content for this change.")).toBeInTheDocument();
     expect(getStructuredDiff.mock.calls[1]).toEqual(getStructuredDiff.mock.calls[0]);

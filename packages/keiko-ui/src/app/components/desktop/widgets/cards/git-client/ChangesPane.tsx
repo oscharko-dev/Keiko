@@ -445,9 +445,9 @@ function StatusErrorState({
       className="rv-empty"
       style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}
     >
-      <p role={timedOut ? "status" : "alert"} style={{ margin: 0 }}>
+      <output role={timedOut ? undefined : "alert"} style={{ margin: 0 }}>
         {statusError}
-      </p>
+      </output>
       <button
         type="button"
         style={{ ...SECONDARY_BTN, alignSelf: "flex-start" }}

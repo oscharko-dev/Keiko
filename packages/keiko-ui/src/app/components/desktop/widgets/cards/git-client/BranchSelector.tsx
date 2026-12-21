@@ -171,8 +171,8 @@ export function BranchSelector({
   if (branchesError !== null) {
     return (
       <div style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <span
-          role={branchesError.timedOut ? "status" : "alert"}
+        <output
+          role={branchesError.timedOut ? undefined : "alert"}
           title={branchesError.message}
           style={{
             ...SUBTLE_TEXT_STYLE,
@@ -183,7 +183,7 @@ export function BranchSelector({
           }}
         >
           {branchesError.message}
-        </span>
+        </output>
         <button type="button" style={SECONDARY_BTN} onClick={onRetryBranches}>
           {t("gitDelivery.action.retry")}
         </button>

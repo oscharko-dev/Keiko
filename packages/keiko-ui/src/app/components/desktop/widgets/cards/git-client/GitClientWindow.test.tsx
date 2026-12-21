@@ -3508,7 +3508,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
       const message = "Git took too long, so Keiko stopped.";
-      expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+      expect(await screen.findByText(message)).toHaveRole("status");
       await user.click(screen.getByRole("button", { name: "Retry" }));
       await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
       expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
@@ -5201,11 +5201,11 @@ describe("GitClientWindow — internal commit landing", () => {
       />,
     );
     const message = "Git took too long, so Keiko stopped.";
-    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    expect(await screen.findByText(message)).toHaveRole("status");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Load more commits" }));
-    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    expect(await screen.findByText(message)).toHaveRole("status");
     await user.click(screen.getByRole("button", { name: "Retry loading commits" }));
     expect(getHistory.mock.calls[3]).toEqual(getHistory.mock.calls[2]);
     expect(screen.getByRole("heading", { name: "fix: repair sync" })).toBeInTheDocument();
