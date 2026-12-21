@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chatAuthorityFixture } from "./editor/chatAuthority.test-support.js";
 import {
   EDITOR_AGENT_AUTHORITY_MAX_RECORDS,
-  EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS,
+  EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS,
   EditorAgentAuthorityRegistry,
   editorAgentWorkspaceRootDigest,
 } from "./editor/agentAuthorityRegistry.js";
@@ -140,22 +140,101 @@ describe("a settled Chat turn releases its authority (#4931)", () => {
     await expect(failing).rejects.toThrow("model failed");
     expect(registry.releaseChatAuthorities("chat-1")).toBe(0);
 
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const releases = (): number =>
+      sink.events.filter(
+        (event) => event.op === "chat.tool-authority.operation" && event.extra?.phase === "release",
+      ).length;
     const caller = new AbortController();
+    const registered = deferred();
     const work = deferred();
     const cancelled = runSerializedChatTurn(turnDeps, "chat-1", caller.signal, async () => {
       registry.registerChat(chatTurnAuthority("chat-1", 2), CEILING, NOW);
+      registered.resolve();
       await work.promise;
     });
-    await Promise.resolve();
+    await registered.promise;
     caller.abort();
     await expect(cancelled).resolves.toBe(CHAT_TURN_WAIT_CANCELLED);
-    // The operation still runs, so its authority still holds; it leaves once the work settles.
+    // The caller stopped waiting, but the operation still runs: its authority still holds.
+    expect(releases()).toBe(0);
     const queued = runSerializedChatTurn(turnDeps, "chat-1", new AbortController().signal, () =>
       registry.releaseChatAuthorities("chat-1"),
     );
     work.resolve();
-    // The release in the queued operation found nothing: the settled turn had already released.
+    // The settled turn released its own authority before the queued operation could run.
     await expect(queued).resolves.toBe(0);
+    expect(releases()).toBe(1);
+  });
+
+  it("forgets the oldest settled turn, not a new one, past the inactive bound", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    for (let turn = 0; turn < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS + 10; turn++) {
+      expect(registry.registerChat(chatTurnAuthority("chat-1", turn), CEILING, NOW).ok).toBe(true);
+      expect(registry.releaseChatAuthorities("chat-1")).toBe(1);
+    }
+  });
+
+  it("lets a settled turn's retry wait for a live slot instead of exceeding the bound", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const settled = chatTurnAuthority("chat-settled", 0);
+    expect(registry.registerChat(settled, CEILING, NOW).ok).toBe(true);
+    registry.releaseChatAuthorities("chat-settled");
+    for (let index = 0; index < EDITOR_AGENT_AUTHORITY_MAX_RECORDS; index++)
+      registry.registerChat(chatTurnAuthority(`chat-${String(index)}`, 0), CEILING, NOW);
+    expect(registry.registerChat(settled, CEILING, NOW)).toEqual({ ok: false, reason: "invalid" });
+    registry.releaseChatAuthorities("chat-0");
+    expect(registry.registerChat(settled, CEILING, NOW)).toMatchObject({ ok: true });
+  });
+
+  it("keeps a revocation and the spent budget of a settled turn for its retry", async () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const turnDeps = deps(registry);
+    const signal = new AbortController().signal;
+    const limited = {
+      ...chatTurnAuthority("chat-1", 1),
+      budget: { maxRuntimeMs: 60_000, maxToolCalls: 1, maxPatchBytes: 0 },
+    };
+    const first = await runSerializedChatTurn(turnDeps, "chat-1", signal, () => {
+      const result = registry.registerChat(limited, CEILING, NOW);
+      if (!result.ok) throw new Error("expected registration");
+      expect(
+        registry.reserveForChat(
+          result.authorityRef,
+          limited.subject,
+          CEILING,
+          { toolCalls: 1, patchBytes: 0 },
+          NOW,
+        ).ok,
+      ).toBe(true);
+      return result.authorityRef;
+    });
+    if (first === CHAT_TURN_WAIT_CANCELLED) throw new Error("expected a settled turn");
+    // A retry of the same accepted message resumes the budget it already spent.
+    await runSerializedChatTurn(turnDeps, "chat-1", signal, () => {
+      expect(registry.registerChat(limited, CEILING, NOW)).toMatchObject({ ok: true });
+      expect(
+        registry.reserveForChat(
+          first,
+          limited.subject,
+          CEILING,
+          { toolCalls: 1, patchBytes: 0 },
+          NOW,
+        ),
+      ).toEqual({ ok: false, reason: "budget-exceeded" });
+    });
+
+    const revokedTurn = chatTurnAuthority("chat-2", 1);
+    await runSerializedChatTurn(turnDeps, "chat-2", signal, () => {
+      expect(registry.registerChat(revokedTurn, CEILING, NOW)).toMatchObject({ ok: true });
+      registry.revokeChatAuthorities("chat-2");
+    });
+    // Settlement never forgets a revocation.
+    expect(registry.registerChat(revokedTurn, CEILING, NOW)).toEqual({
+      ok: false,
+      reason: "revoked",
+    });
   });
 
   it("still refuses a turn when the live bound is reached, and admits it once one settles", async () => {
@@ -266,7 +345,7 @@ describe("a revoked Coding run holds no live capacity (#4931)", () => {
     const oldest = registry.register(codingEnvelope("run-0"), CEILING, NOW);
     if (!oldest.ok) throw new Error("expected registration");
     registry.revoke(oldest.authorityRef);
-    for (let run = 1; run < EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS; run++) {
+    for (let run = 1; run < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS; run++) {
       const registered = registry.register(codingEnvelope(`run-${String(run)}`), CEILING, NOW);
       if (!registered.ok) throw new Error("expected registration");
       registry.revoke(registered.authorityRef);

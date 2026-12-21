@@ -29,12 +29,13 @@ import { recordChatAuthorityResult } from "./chatAuthorityActivity.js";
 /** Live (unrevoked, unexpired) authorities: the bound on turns and runs that can act at once. */
 export const EDITOR_AGENT_AUTHORITY_MAX_RECORDS = 64;
 /**
- * Revoked authorities are kept until they expire, so a late call is told "revoked" and the same
- * envelope can never register again. They hold no live capacity. This separate bound only guards
- * memory against a runaway loop; reaching it refuses new registrations (fail closed) instead of
- * forgetting a revocation (#4931).
+ * Inactive authorities hold no live capacity and are kept until they expire. A revoked one keeps
+ * answering "revoked" and can never register again; a settled Chat turn keeps its cumulative usage,
+ * so a retry of the same accepted message resumes its budget instead of starting a fresh one. This
+ * bound only guards memory against a runaway loop: past it the oldest settled turn is forgotten
+ * first, and a revocation is never forgotten - new registrations are refused instead (#4931).
  */
-export const EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS = 4096;
+export const EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS = 4096;
 export type EditorAgentAuthorityFailureReason =
   "invalid" | "expired" | "budget-exceeded" | "revoked";
 
@@ -76,6 +77,8 @@ interface RetainedAuthorityRecord<T extends AuthorityEnvelope = AuthorityEnvelop
   readonly registeredAtMs: number;
   readonly usage: AuthorityUsage;
   revoked: boolean;
+  /** A Chat turn whose serialized operation settled: it holds no live capacity, keeps its usage. */
+  settled: boolean;
 }
 
 interface ChatAuthorityRecord extends RetainedAuthorityRecord<ChatToolAuthorityEnvelope> {
@@ -215,7 +218,8 @@ export class EditorAgentAuthorityRegistry {
     const key = recordKey(authorityRef);
     const existing = this.records.get(key);
     if (existing !== undefined) {
-      return existing.revoked ? { ok: false, reason: "revoked" } : { ok: true, authorityRef };
+      if (existing.revoked) return { ok: false, reason: "revoked" };
+      return this.reactivate([existing]) ? { ok: true, authorityRef } : AT_CAPACITY;
     }
     this.evictInactive(nowIso);
     if (!this.admits(1)) return AT_CAPACITY;
@@ -308,6 +312,7 @@ export class EditorAgentAuthorityRegistry {
       )
         return { ok: false, reason: "invalid" };
       if (existing.some((record) => record.revoked)) return { ok: false, reason: "revoked" };
+      if (!this.reactivate(existing)) return AT_CAPACITY;
     } else {
       this.evictInactive(nowIso);
       if (!this.admits(records.length)) return AT_CAPACITY;
@@ -422,9 +427,10 @@ export class EditorAgentAuthorityRegistry {
    */
   public releaseChatAuthorities(chatId: string, correlationId?: string): number {
     let count = 0;
-    for (const [key, record] of this.records) {
+    for (const record of this.records.values()) {
       if (record.kind !== "chat" || record.envelope.subject.chatId !== chatId) continue;
-      this.records.delete(key);
+      if (record.revoked || record.settled) continue;
+      record.settled = true;
       count++;
     }
     if (count > 0)
@@ -805,7 +811,7 @@ export class EditorAgentAuthorityRegistry {
 
   private liveCount(): number {
     let live = 0;
-    for (const record of this.records.values()) if (!record.revoked) live++;
+    for (const record of this.records.values()) if (!record.revoked && !record.settled) live++;
     return live;
   }
 
@@ -813,6 +819,30 @@ export class EditorAgentAuthorityRegistry {
     for (const [key, record] of this.records) {
       if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
     }
+    let inactive = this.records.size - this.liveCount();
+    // Map order is registration order: the oldest settled turn is forgotten first, never a revocation.
+    // A turn's source set is forgotten whole, so its retry never meets a partial set.
+    for (const record of this.records.values()) {
+      if (inactive < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS) break;
+      if (record.revoked || !record.settled) continue;
+      inactive -= this.forgetSettledRun(record.envelope.runId);
+    }
+  }
+
+  private forgetSettledRun(runId: string): number {
+    const run = Array.from(this.records).filter(([, record]) => record.envelope.runId === runId);
+    if (run.some(([, record]) => record.revoked || !record.settled)) return 0;
+    for (const [key] of run) this.records.delete(key);
+    return run.length;
+  }
+
+  /** A retry of a settled turn takes its live slot again, with the usage it already spent. */
+  private reactivate(records: readonly RetainedAuthorityRecord[]): boolean {
+    const settled = records.filter((record) => record.settled);
+    if (settled.length === 0) return true;
+    if (this.liveCount() + settled.length > EDITOR_AGENT_AUTHORITY_MAX_RECORDS) return false;
+    for (const record of settled) record.settled = false;
+    return true;
   }
 
   /** Whether `additional` new authorities fit both the live and the revoked bound. */
@@ -820,7 +850,7 @@ export class EditorAgentAuthorityRegistry {
     const live = this.liveCount();
     return (
       live + additional <= EDITOR_AGENT_AUTHORITY_MAX_RECORDS &&
-      this.records.size - live < EDITOR_AGENT_AUTHORITY_MAX_REVOKED_RECORDS
+      this.records.size - live < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS
     );
   }
 }
@@ -835,6 +865,7 @@ function initialRecord<T extends AuthorityEnvelope>(
     registeredAtMs: Date.parse(nowIso),
     usage: { toolCalls: 0, patchBytes: 0 },
     revoked: false,
+    settled: false,
   };
 }
 
