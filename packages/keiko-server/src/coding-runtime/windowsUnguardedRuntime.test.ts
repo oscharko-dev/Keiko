@@ -36,6 +36,7 @@ import {
 } from "./runtimeProcessSupervisor.js";
 import {
   descendantsOf,
+  createWindowsHelperLaunchProbe,
   helperProbeOutcome,
   parseProcessTable,
   type HelperLaunchProbeOutcome,
@@ -444,6 +445,39 @@ describe("the helper launch probe", () => {
     expect(
       helperProbeOutcome(null, '{"schemaVersion":1,"ownedStdio":"windows-job"}\r\n', false),
     ).toBe("started");
+  });
+});
+
+describe("the helper launch probe under application control", () => {
+  // 1.7.2 field report (Windows VM, AppLocker deny rule on the supervisor): Node's execFile throws
+  // `spawn UNKNOWN` synchronously and never calls back. The probe rejected, the fallback never
+  // started, and every Workbench run ended as spawn-failed five seconds after its start.
+  it("names a synchronous refusal to create the process spawn-refused", async () => {
+    let calls = 0;
+    const probe = createWindowsHelperLaunchProbe(() => {
+      calls += 1;
+      throw Object.assign(new Error("spawn UNKNOWN"), {
+        code: "UNKNOWN",
+        errno: -4094,
+        syscall: "spawn",
+      });
+    });
+    await expect(
+      probe("C:\\helper\\keiko-runtime-supervisor.exe", new AbortController().signal),
+    ).resolves.toBe("spawn-refused");
+    expect(calls).toBe(1);
+  });
+
+  it("asks once more after a synchronous failure that is not a refusal", async () => {
+    let calls = 0;
+    const probe = createWindowsHelperLaunchProbe(() => {
+      calls += 1;
+      throw new TypeError("not a refusal");
+    });
+    await expect(
+      probe("C:\\helper\\keiko-runtime-supervisor.exe", new AbortController().signal),
+    ).resolves.toBe("probe-failed");
+    expect(calls).toBe(2);
   });
 });
 

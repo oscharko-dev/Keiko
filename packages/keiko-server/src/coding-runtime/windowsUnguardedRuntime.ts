@@ -7,7 +7,7 @@
 // while it ran, matched by process id AND creation time so a reused id is never killed. The run's
 // evidence names the missing guard; the probe below is the one place that decides it.
 
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -38,23 +38,29 @@ const HELPER_PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
 const DESCENDANT_POLL_MS = 10_000;
 const ROOT_EXIT_GRACE_MS = 5_000;
 
+/** The probe over a given `execFile`; production passes Node's own, tests a refusing one. */
+export function createWindowsHelperLaunchProbe(run: ExecFileUtf8): HelperLaunchProbe {
+  return async (helperPath, signal) => {
+    // A refusal to create the process is application control; anything else may be transient (a
+    // slow scan, a busy host), so it is asked once more before the run goes without the guard.
+    const first = await probeHelperOnce(helperPath, signal, run);
+    if (first === "started" || first === "spawn-refused") return first;
+    signal.throwIfAborted();
+    return probeHelperOnce(helperPath, signal, run);
+  };
+}
+
 /** Runs the verified helper copy once in its harmless probe mode: can Windows start it at all? */
-export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal) => {
-  // A refusal to create the process is application control; anything else may be transient (a
-  // slow scan, a busy host), so it is asked once more before the run goes without the guard.
-  const first = await probeHelperOnce(helperPath, signal);
-  if (first === "started" || first === "spawn-refused") return first;
-  signal.throwIfAborted();
-  return probeHelperOnce(helperPath, signal);
-};
+export const probeWindowsHelperLaunch: HelperLaunchProbe = createWindowsHelperLaunchProbe(execFile);
 
 function probeHelperOnce(
   helperPath: string,
   signal: AbortSignal,
+  run: ExecFileUtf8,
 ): Promise<HelperLaunchProbeOutcome> {
   const deadline = AbortSignal.timeout(HELPER_PROBE_TIMEOUT_MS);
   return new Promise((resolve) => {
-    execFile(
+    execFileSettled(
       helperPath,
       ["--probe-stdio-owner"],
       {
@@ -69,8 +75,41 @@ function probeHelperOnce(
       (error, stdout) => {
         resolve(helperProbeOutcome(error, stdout, deadline.aborted));
       },
+      run,
     );
   });
+}
+
+type ExecFileCallback = (
+  error: (Error & { readonly code?: unknown }) | null,
+  stdout: string,
+) => void;
+export type ExecFileUtf8 = (
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptionsWithStringEncoding,
+  callback: ExecFileCallback,
+) => unknown;
+
+/**
+ * Runs `execFile` so that every failure reaches `callback`. Node throws synchronously, without
+ * calling back, when Windows refuses to create the process at all (application control such as
+ * AppLocker answers `spawn UNKNOWN`, errno -4094). Thrown inside a promise executor that refusal
+ * rejected the probe instead of naming it `spawn-refused`, so the run failed where the fallback
+ * should have started it (1.7.2 field report). The throw is handed to the callback as the error it is.
+ */
+export function execFileSettled(
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptionsWithStringEncoding,
+  callback: ExecFileCallback,
+  run: ExecFileUtf8,
+): void {
+  try {
+    run(file, args, options, callback);
+  } catch (error) {
+    callback(error instanceof Error ? error : new Error(String(error)), "");
+  }
 }
 
 export function helperProbeOutcome(
@@ -441,13 +480,20 @@ function runQuietly(file: string, args: readonly string[]): Promise<void> {
 
 function runForOutput(file: string, args: readonly string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(
+    execFileSettled(
       file,
       args,
-      { windowsHide: true, shell: false, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+      {
+        windowsHide: true,
+        shell: false,
+        timeout: 30_000,
+        maxBuffer: 16 * 1024 * 1024,
+        encoding: "utf8",
+      },
       (error, stdout) => {
         resolve(error === null ? stdout : undefined);
       },
+      execFile,
     );
   });
 }
