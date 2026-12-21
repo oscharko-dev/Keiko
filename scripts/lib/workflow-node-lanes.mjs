@@ -34,10 +34,8 @@ export const GOVERNED_RUNTIME_WORKFLOWS = Object.freeze([
   ".github/workflows/code-task-real-binary.yml",
 ]);
 
-const FIXED_PIN = new RegExp(
-  `node-version: "${EXPECTED_NODE_BASELINE.replaceAll(".", String.raw`\.`)}"`,
-  "gu",
-);
+const ESCAPED_NODE_BASELINE = EXPECTED_NODE_BASELINE.replaceAll(".", String.raw`\.`);
+const FIXED_PIN = new RegExp(`node-version: "${ESCAPED_NODE_BASELINE}"`, "gu");
 const BASE_PIN = /node-version: \$\{\{ steps\.base-runtime\.outputs\.node \}\}/gu;
 const TOOLCHAIN_VERIFICATION = /node scripts\/check-runtime-toolchain\.mjs --exact/gu;
 
