@@ -58,7 +58,7 @@ An administrator can cap the highest mode. Keiko checks governed actions against
 
 The Coding Workbench runs [OpenCode](https://opencode.ai) with Keiko's tool policy. Process protection depends on the platform and the tools the host permits.
 
-- With a managed model, macOS offers **Build** and **Plan**. Windows and Linux use **Build** only. The switch is hidden on those platforms. Their tool set includes file edits and verification and has no general shell.
+- With a managed model, macOS offers **Build** and **Plan**. Windows offers **Build** only and hides the switch. It supports governed file edits and has no general shell. The same tool profile applies where a Linux coding runtime is available.
 - On macOS, the native shell runs under a Seatbelt profile. The profile limits ordinary file writes to the workspace and the run's private area. Keiko uses the system sandbox independently of its optional process supervisor.
 - Below **Full access**, the macOS profile blocks direct internet connections. Loopback services remain reachable, including local proxies. Keiko can contact the configured model and use authorized tools.
 - On Windows, Keiko normally uses an AppContainer and a Job Object. If Windows blocks the supervisor at startup, Keiko can start OpenCode under your account and show a notice. **In this fallback, your account's file permissions and the host's network policy apply.** Keiko still checks tool requests and tracks observed child processes for cleanup.

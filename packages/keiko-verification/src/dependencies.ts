@@ -99,7 +99,7 @@ export const DEPENDENCY_INSTALL_ARGS: readonly string[] = Object.freeze([
 /**
  * npm's default registry: the one origin a lockfile entry may be fetched from when the person has
  * not configured another. The child's HOME is ephemeral and a project `.npmrc` admits only
- * script-restricting flags, so no repository-controlled configuration can name another.
+ * script restrictions or an opt-out when no root lockfile exists. It cannot change the registry.
  */
 export const DEPENDENCY_APPROVED_REGISTRY = "https://registry.npmjs.org/";
 

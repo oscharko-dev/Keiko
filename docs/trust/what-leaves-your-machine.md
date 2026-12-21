@@ -32,8 +32,8 @@ The three modes decide whether an agent may use the internet
 ([ADR-0129](../adr/ADR-0129-product-wide-authority-and-autonomy-model.md)):
 
 - **Ask for approval** and **Supervised workspace** disable native web tools
-  (`webfetch`, `websearch`). The macOS sandbox and Windows AppContainer restrict direct internet
-  access from the shell. As in every mode, Keiko's research tool can
+  (`webfetch`, `websearch`). On macOS, Seatbelt restricts direct internet access from the native
+  shell. As in every mode, Keiko's research tool can
   fetch a public web page for the run under a grant a person approved (table above). Keiko's own
   connector, relay and delivery calls in the table above still go out.
   On macOS the shell can still reach services that other programs offer on this computer's
@@ -42,8 +42,9 @@ The three modes decide whether an agent may use the internet
 - **Full access** allows internet use inside the validated Authority Envelope without asking.
   Keiko's server performs web fetches, web searches and remote MCP calls for the run. On macOS the
   run's shell can also reach the internet directly.
-- A Windows AppContainer uses Keiko's local routes. When Windows blocks the supervisor, the
-  standard child process uses the host's network policy. This distinction applies in every mode.
+- The Windows Workbench offers no general shell. The AppContainer uses Keiko's local routes.
+  When Windows blocks the supervisor at startup, a standard child process follows the host's
+  network policy. This distinction applies in every mode.
 
 Keiko checks tool permissions in every mode. For the operating-system controls in each path, see
 [Security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) for each platform.
@@ -51,9 +52,11 @@ Keiko checks tool permissions in every mode. For the operating-system controls i
 ## What Keiko keeps from leaving
 
 - The coding runtime (OpenCode) starts with its model catalogue download, free models, session
-  sharing, project configuration and self-update switched off
+  sharing, automatic project configuration loading and self-update switched off
   ([launch profile](../../packages/keiko-server/src/coding-runtime/opencodeLaunchProfile.ts)).
-  Its requests to models go through Keiko's model gateway.
+  Keiko separately validates selected settings such as instructions and formatters before a
+  native run ([configuration reader](../../packages/keiko-server/src/coding-runtime/opencodeConfigDocuments.ts)).
+  Model requests go through Keiko's model gateway.
 - Search and vector tools (ripgrep, USearch) ship with Keiko and are verified when it is built.
   Keiko does not download them while it runs ([runtime toolchain](../runtime-toolchain.md)).
 - The browser interface loads nothing from a content delivery network. Its content security policy

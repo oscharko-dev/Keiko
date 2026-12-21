@@ -382,9 +382,11 @@ execution-root write restriction and network policy.
 A network-disabled Seatbelt step in a checkout with a local `.git` directory may need
 `git ls-files` to validate tracked files. When the policy admits an unpinned `PATH`,
 Keiko checks the Apple Git executable in Command Line Tools or Xcode and grants the
-selected file a literal read rule. The step uses that executable directly, with global
-and system Git configuration, prompts and optional locks disabled. Git metadata stays
-write-protected. A linked checkout, absent executable or failed attestation adds no grant.
+selected file a literal read rule. The step prepends its directory to the inherited search
+path and sets Git defaults that disable global and system configuration, prompts and optional
+locks. npm scripts still search package-local binaries first and can change their environment.
+The profile keeps Git metadata write-protected. A linked checkout, absent executable or failed
+attestation adds no grant.
 
 The Docker fallback resolves only the selected local engine endpoint before spawning: a canonical
 Unix socket outside the execution root, or a Windows named pipe under the local `npipe:////./pipe/` namespace (including Docker Desktop's Linux engine). Remote or
