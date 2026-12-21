@@ -1512,3 +1512,10 @@ The optional message catalogs gained the five texts of the "Show in Keiko" butto
 The nine Chromium cases passed in 2.1 minutes in the Linux gates image with Node 26.13.1. The three
 records were renewed from a clean clone of `7fac825ef`. The committed captures were kept; the
 change does not touch the update window.
+
+## The pause before Keiko answers — 2026-12-21 (#4655)
+
+`api.ts` joins a transcription to its spoken turn, and the optional message catalogs gained the four
+texts of "Answer after a pause". The nine Chromium cases passed in 2.3 minutes in the Linux gates
+image with Node 26.13.1. The three records were renewed from a clean clone of `0c0b8ba5e`. The
+committed captures were kept; the change does not touch the update window.
