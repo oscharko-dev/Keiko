@@ -8234,6 +8234,71 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       }
     });
 
+    it("keeps a draft on its model when the proof expires beside a ready alternative", () => {
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const deadline =
+        Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +
+        TOOL_CALLING_VERIFICATION_MAX_AGE_MS;
+      vi.useFakeTimers({ now: deadline });
+      try {
+        publishCatalog([
+          MODEL_A,
+          {
+            ...MODEL_B,
+            toolCallingVerification: {
+              ...MODEL_B.toolCallingVerification!,
+              checkedAt: new Date(deadline).toISOString(),
+            },
+          },
+        ]);
+        const liveActions = renderNewTask(
+          liveState({ canStart: true, pairing: "paired", selectedModelId: MODEL_A.id }),
+        );
+        const input = screen.getByLabelText("Task instructions");
+        fireEvent.change(input, { target: { value: "Only on model A" } });
+        const start = screen.getByRole("button", { name: "Start coding run" });
+        expect(start).toBeEnabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(liveActions.adoptModel).not.toHaveBeenCalled();
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+        expect(start).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(start);
+        expect(liveActions.start).not.toHaveBeenCalled();
+        expect(input).toHaveValue("Only on model A");
+        const held = diagnostic.mock.calls
+          .map(([, meta]) => meta?.stageReport?.modelCatalog)
+          .filter((report) => report?.outcome === "held");
+        expect(held).toEqual([
+          expect.objectContaining({ selectionDigest: sha256Hex(MODEL_A.id), usableModelCount: 1 }),
+        ]);
+        const picker = screen.getByRole("combobox", { name: "Coding model: model-a" });
+        fireEvent.click(picker);
+        expect(screen.getByRole("option", { name: MODEL_B.id })).toBeVisible();
+        fireEvent.keyDown(picker, { key: "Escape" });
+        fireEvent.click(screen.getByRole("button", { name: "Check tool calling" }));
+        expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith(MODEL_A.id);
+        expect(liveActions.start).not.toHaveBeenCalled();
+      } finally {
+        resetClientDiagnosticWriter();
+        vi.useRealTimers();
+      }
+    });
+
+    it("restores a saved lapsed choice for recheck even beside a ready alternative", async () => {
+      await serverChoice(MODEL_B.id);
+      publishCatalog([
+        MODEL_A,
+        { ...MODEL_B, toolCalling: false, toolCallingVerification: HELD_B.toolCallingVerification },
+      ]);
+      const liveActions = renderWorkbench(liveState({ selectedModelId: null }));
+      expect(liveActions.adoptModel).toHaveBeenCalledExactlyOnceWith(MODEL_B.id);
+      expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      expect(codingModelServer.writes).toEqual([]);
+    });
+
     it("withdraws Start on the first expired millisecond without a keystroke or an unsolicited check", () => {
       const expiresAt =
         Date.parse(MODEL_A.toolCallingVerification!.checkedAt) +

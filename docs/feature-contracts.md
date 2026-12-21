@@ -241,6 +241,10 @@ Workbench profile describes the model chosen in its picker (`modelId`) and its o
 verification, rather than the gateway-wide state. `model-verification-pending` means that a check of
 that model is already running; a tracked model nobody activated is `conversation-not-ready`;
 `tool-calling-unverified` records an unknown tool capability without dispatching a probe.
+If the selected model's proof expires in an open Workbench, the draft keeps that model even
+when another provider is available. The same applies to a saved choice after a restart.
+Start and Retry remain unavailable until the person selects a ready alternative or renews
+the proof with **Check tool calling**. The Activity Log records the held choice by digest.
 See [ADR-0171](adr/ADR-0171-gateway-readiness-capability-reconciliation.md).
 
 The tool-calling check runs in two steps (#4351, owner decision 2026-11-13): first as production works, the

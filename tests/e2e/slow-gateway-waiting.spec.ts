@@ -1,6 +1,6 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
@@ -26,16 +26,21 @@ test.afterEach(() => {
   for (const root of tempProjects.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
-  const projectPath = mkdtempSync(join(tmpdir(), "keiko-e2e-slow-gateway-"));
+async function registerProject(request: APIRequestContext, name: string): Promise<string> {
+  const projectPath = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-slow-gateway-")));
   tempProjects.push(projectPath);
   mkdirSync(join(projectPath, "docs"), { recursive: true });
   writeFileSync(join(projectPath, "README.md"), "# Slow gateway fixture\n", "utf8");
   const project = await request.post("/api/projects", {
     headers: MUTATION_HEADERS,
-    data: { path: projectPath, name: "Slow gateway E2E" },
+    data: { path: projectPath, name },
   });
   expect(project.ok(), await project.text()).toBe(true);
+  return projectPath;
+}
+
+async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
+  const projectPath = await registerProject(request, "Slow gateway E2E");
   const created = await request.post("/api/chats", {
     headers: MUTATION_HEADERS,
     data: { projectPath, title, selectedModel: E2E_CHAT_MODEL_ID },
@@ -202,10 +207,22 @@ test("says at once that Keiko keeps trying while the gateway is overloaded", asy
 
 // The Coding Workbench composer carries the same quiet gauge right of its model chip, grey at rest,
 // with its explanation on hover (owner decision 2026-12-18, one look for Chat and Workbench).
-test("shows the same speed gauge at rest in the Coding Workbench composer", async ({ page }) => {
+test("shows the same speed gauge at rest in the Coding Workbench composer", async ({
+  page,
+  request,
+}) => {
+  const name = "Workbench speed gauge";
+  await registerProject(request, name);
   await page.goto("/");
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible();
+  // An unbound window shows Code setup. The composer belongs to the chosen repository.
+  await page.getByRole("combobox", { name: "Choose coding repository" }).click();
+  await page
+    .getByRole("listbox", { name: "Choose coding repository" })
+    .getByText(name, { exact: true })
+    .click();
+  await expect(page.getByRole("textbox", { name: "Task instructions" })).toBeVisible();
   const gauge = page.locator("[data-model-speed]").first();
   await expect(gauge).toBeVisible();
   await gauge.getByRole("button").hover();
