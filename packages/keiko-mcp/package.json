@@ -25,8 +25,8 @@
     "node": ">=26.13.1 <27"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@oscharko-dev/keiko-contracts": "1.7.1",
     "@oscharko-dev/keiko-security": "1.7.1",
     "cross-spawn": "7.1.2"
