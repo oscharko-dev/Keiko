@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { format, resolveConfig } from "prettier";
 import ts from "typescript";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 
@@ -2334,14 +2335,13 @@ const LITERAL_BASELINE_COMMENT =
   "silence a new one. For a literal that is genuinely not user-facing, mark the source line " +
   "`// i18n-exempt: <reason>` instead, so the claim is visible in the diff.";
 
-function writeBaselineMode(repoRoot) {
+async function writeBaselineMode(repoRoot) {
   const files = buildLiteralBaseline(repoRoot);
   const literalCount = Object.values(files).reduce((total, list) => total + list.length, 0);
-  writeFileSync(
-    resolve(repoRoot, LITERAL_BASELINE),
-    `${JSON.stringify({ $comment: LITERAL_BASELINE_COMMENT, files }, null, 2)}\n`,
-    "utf8",
-  );
+  const filepath = resolve(repoRoot, LITERAL_BASELINE);
+  const config = await resolveConfig(filepath);
+  const baseline = JSON.stringify({ $comment: LITERAL_BASELINE_COMMENT, files }, null, 2);
+  writeFileSync(filepath, await format(baseline, { ...config, filepath }), "utf8");
   console.log(
     `check:ui-i18n baseline written - ${String(Object.keys(files).length)} file(s), ${String(literalCount)} literal(s).`,
   );
@@ -2376,13 +2376,13 @@ function reportFailure(result) {
   }
 }
 
-function main() {
+async function main() {
   const repoRoot = process.cwd();
   const flags = new Set(process.argv.slice(2));
   let result;
   try {
     if (flags.has("--write-baseline")) {
-      writeBaselineMode(repoRoot);
+      await writeBaselineMode(repoRoot);
       return;
     }
     result = flags.has("--all")
@@ -2408,5 +2408,5 @@ function main() {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main();
+  await main();
 }

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { URL } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { expect, test } from "vitest";
 
 import {
@@ -1177,6 +1177,23 @@ async function withGitFixture(callback) {
     await rm(repoRoot, { recursive: true, force: true });
   }
 }
+
+test("writes the i18n baseline in the repository's Prettier format", async () => {
+  await withGitFixture(async (repoRoot) => {
+    await writeRepoFile(repoRoot, ".prettierrc.json", '{"printWidth":100}\n');
+    await writeRepoFile(repoRoot, UI_FILE, "export const Example = () => <p>Legacy title</p>;\n");
+    const guard = fileURLToPath(new URL("../check-ui-i18n-guard.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [guard, "--write-baseline"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+
+    expect(run.status, run.stderr).toBe(0);
+    const baseline = await readFile(join(repoRoot, LITERAL_BASELINE), "utf8");
+    expect(JSON.parse(baseline).files).toEqual({ [UI_FILE]: ["Legacy title"] });
+    expect(baseline).toContain(`"${UI_FILE}": ["Legacy title"]`);
+  });
+});
 
 test("passes a pure refactor of an already-translated file with no new user-facing text", async () => {
   const result = await withGitFixture(async (repoRoot, run) => {
