@@ -15,8 +15,14 @@ import {
   readRequiredChecksVerdict,
   requiredChecksFromBranchProtection,
   awaitsTreeEvidence,
+  mergedAsCommit,
   resolveWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
+
+// A pull request this commit is the merge of (ADR-0178 D2): only such a pull request is evidence.
+function mergedPull(headSha, sha = "a".repeat(40)) {
+  return { head: { sha: headSha }, merged_at: "2026-12-21T13:03:56Z", merge_commit_sha: sha };
+}
 
 describe("parseRequiredChecks", () => {
   it("accepts JSON, comma, and newline lists", () => {
@@ -261,6 +267,30 @@ describe("resolveWithTreeEvidence", () => {
     }
   });
 
+  it("lets only the newest run of a check on the head prove it", () => {
+    const older = { ...actions("ci"), completed_at: "2026-12-21T10:00:00Z" };
+    const newer = { ...older, conclusion: "failure", completed_at: "2026-12-21T11:00:00Z" };
+    const analyze = actions("Analyze (javascript-typescript)");
+    expect(resolveWithTreeEvidence(waiting(), [older, newer, analyze]).ok).toBe(false);
+    expect(resolveWithTreeEvidence(waiting(), [newer, { ...older }, analyze]).ok).toBe(false);
+    const rerun = { ...newer, conclusion: "success", completed_at: "2026-12-21T12:00:00Z" };
+    expect(resolveWithTreeEvidence(waiting(), [older, newer, rerun, analyze]).ok).toBe(true);
+  });
+
+  it("takes evidence only from the pull request merged as this commit", () => {
+    const sha = "a".repeat(40);
+    expect(mergedAsCommit(mergedPull("b".repeat(40)), sha)).toBe(true);
+    for (const pull of [
+      { ...mergedPull("b".repeat(40)), merged_at: null },
+      { ...mergedPull("b".repeat(40)), merged_at: "" },
+      { ...mergedPull("b".repeat(40)), merge_commit_sha: "c".repeat(40) },
+      { head: { sha: "b".repeat(40) } },
+      undefined,
+    ]) {
+      expect(mergedAsCommit(pull, sha)).toBe(false);
+    }
+  });
+
   it("asks for tree evidence only when something is skipped, pending or missing", () => {
     expect(awaitsTreeEvidence(waiting())).toBe(true);
     expect(awaitsTreeEvidence({ ...waiting(), pending: [] })).toBe(true);
@@ -391,7 +421,7 @@ describe("tree-identity evidence lookup", () => {
       globalThis.fetch = async (url) => {
         const text = String(url);
         if (text.includes("/pulls")) {
-          return { ok: true, status: 200, json: async () => [{ head: { sha: HEAD } }] };
+          return { ok: true, status: 200, json: async () => [mergedPull(HEAD)] };
         }
         if (text.includes("/check-runs")) {
           return {
@@ -459,7 +489,7 @@ describe("tree-identity evidence lookup", () => {
       globalThis.fetch = async (url) => {
         const text = String(url);
         if (text.includes("/pulls")) {
-          return { ok: true, status: 200, json: async () => [{ head: { sha: HEAD } }] };
+          return { ok: true, status: 200, json: async () => [mergedPull(HEAD)] };
         }
         if (text.includes("/check-runs")) {
           return {
@@ -553,7 +583,7 @@ describe("reuse evidence is bound, not aggregated", () => {
         return {
           ok: true,
           status: 200,
-          json: async () => [{ head: { sha: HEAD_A } }, { head: { sha: HEAD_B } }],
+          json: async () => [mergedPull(HEAD_A), mergedPull(HEAD_B)],
         };
       }
       if (text.includes("/check-runs")) {

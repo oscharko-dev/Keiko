@@ -20,6 +20,7 @@ import {
   evaluateRequiredChecks,
   parseRequiredChecks,
   awaitsTreeEvidence,
+  mergedPullHead,
   resolveWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
 import { classifyRunJobs, collectObservation } from "../check-infra-failure-signature.mjs";
@@ -334,15 +335,16 @@ export function readTreeIdenticalCheckRuns(runGh, repository, sha) {
   const pulls = readGithub(runGh, `repos/${repository}/commits/${sha}/pulls?per_page=${PAGE_SIZE}`);
   if (pulls.kind !== "found" || !Array.isArray(pulls.value)) return [];
   for (const pull of pulls.value) {
-    const headSha = pull?.head?.sha;
-    if (!COMMIT_SHA.test(String(headSha)) || headSha === sha) continue;
+    const headSha = mergedPullHead(pull, sha);
+    if (headSha === undefined) continue;
     const runs = candidateCheckRuns(runGh, repository, headSha, treeSha);
     if (runs.length > 0) return runs;
   }
   return [];
 }
 
-/** The verdict the publish job will reach: evaluated, then `skipped` resolved by tree evidence. */
+/** The verdict the publish job will reach: evaluated, then a skipped, pending or missing check
+ * resolved by tree evidence (ADR-0178 D8). */
 function requiredChecksVerdict(runGh, repository, sha, requiredChecks) {
   const { checkRuns, statuses } = readCommitChecks(runGh, repository, sha);
   const verdict = evaluateRequiredChecks(requiredChecks, checkRuns, statuses);
