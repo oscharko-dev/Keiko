@@ -104,6 +104,7 @@ import type {
   CodingRuntimeStartupObservation,
 } from "./codingRuntimeManager.js";
 import {
+  codingRunExecutes,
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
   retryHasNothingToInherit,
@@ -2985,8 +2986,7 @@ export class CodingRuntimeOrchestrator {
    * slot but executes nothing, so it never blocks completing a task in Coding History.
    */
   hasExecutingRun(): boolean {
-    const current = this.current();
-    return current !== undefined && current.state !== "recovery-required";
+    return codingRunExecutes(this.current());
   }
 
   /** Relinquishes the preceding run's undo window on the actor that owns it. */

@@ -9,6 +9,7 @@
 //   node scripts/check-semantic-duplication.mjs                       # whole project
 //   node scripts/check-semantic-duplication.mjs --changed-since <ref> # groups touching changed files
 //   node scripts/check-semantic-duplication.mjs --save-baseline       # after removing duplicates
+//   node scripts/check-semantic-duplication.mjs --prune-baseline      # shrink only, never records
 //
 // fallow forms clone groups over the whole project, so the analysis always runs over the whole
 // project against the baseline (a group seen from the changed files alone has a different identity
@@ -134,7 +135,7 @@ function reportFailures(owned, stale) {
     const entries = stale === 1 ? "entry is" : "entries are";
     console.error(
       `semantic-duplication: FAIL — ${String(stale)} baseline ${entries} no longer duplicated. ` +
-        "Prune the baseline: node scripts/check-semantic-duplication.mjs --save-baseline",
+        "Prune the baseline: node scripts/check-semantic-duplication.mjs --prune-baseline",
     );
   }
 }
@@ -156,8 +157,38 @@ function check(ref) {
   return 0;
 }
 
+/**
+ * What the shrink-only prune may do with a report taken against the baseline: refuse while the
+ * project holds a clone group the baseline lacks, save when some entry is no longer duplicated, and
+ * otherwise nothing. Only after a refusal-free report does saving equal the old baseline minus its
+ * gone entries, so a new duplicate can never be recorded this way.
+ */
+export function pruneAction(current) {
+  if (current.clone_groups.length > 0) return "refuse";
+  return staleEntries(current.baseline_staleness) > 0 ? "save" : "current";
+}
+
+/** The shrink-only repair `npm run fix:generated` runs. */
+function pruneBaseline() {
+  const current = report(["--baseline", DUPES_BASELINE]);
+  const action = pruneAction(current);
+  if (action === "refuse") {
+    console.error(
+      `semantic-duplication: FAIL — ${String(current.clone_groups.length)} clone group(s) are not ` +
+        "in the baseline; the prune records nothing new. Remove the new duplicates, then prune again.",
+    );
+    return 1;
+  }
+  if (action === "current") {
+    console.log("semantic-duplication: baseline already holds only live clone groups.");
+    return 0;
+  }
+  return saveBaseline();
+}
+
 function main(argv) {
   if (argv.includes("--save-baseline")) return saveBaseline();
+  if (argv.includes("--prune-baseline")) return pruneBaseline();
   const index = argv.indexOf("--changed-since");
   const ref = index === -1 ? undefined : argv[index + 1];
   if (index !== -1 && (ref === undefined || ref.length === 0)) {

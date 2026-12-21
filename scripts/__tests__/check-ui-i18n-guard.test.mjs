@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath, URL } from "node:url";
+import { URL } from "node:url";
 import { expect, test } from "vitest";
 
 import {
@@ -17,7 +17,9 @@ import {
   I18N_EXEMPT_MIN_REASON,
   isTranslatableCopy,
   isUiProductionSource,
+  pruneLiteralBaseline,
   LITERAL_BASELINE,
+  runUiI18nGuard,
   untranslatedLiteralsInLine,
   untranslatedLiteralsInSource,
 } from "../check-ui-i18n-guard.mjs";
@@ -1178,22 +1180,36 @@ async function withGitFixture(callback) {
   }
 }
 
-test("writes the i18n baseline in the repository's Prettier format", async () => {
-  await withGitFixture(async (repoRoot) => {
-    await writeRepoFile(repoRoot, ".prettierrc.json", '{"printWidth":100}\n');
-    await writeRepoFile(repoRoot, UI_FILE, "export const Example = () => <p>Legacy title</p>;\n");
-    const guard = fileURLToPath(new URL("../check-ui-i18n-guard.mjs", import.meta.url));
-    const run = spawnSync(process.execPath, [guard, "--write-baseline"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
+test.each(["--write-baseline", "--prune-baseline"])(
+  "%s keeps the i18n baseline in the repository's Prettier format",
+  async (mode) => {
+    await withGitFixture(async (repoRoot) => {
+      await writeRepoFile(repoRoot, ".prettierrc.json", '{"printWidth":100}\n');
+      await writeRepoFile(repoRoot, UI_FILE, "export const Example = () => <p>Legacy title</p>;\n");
+      await writeRepoFile(
+        repoRoot,
+        LITERAL_BASELINE,
+        baselineFixture({ [UI_FILE]: ["Legacy title", "Removed title"] })[LITERAL_BASELINE],
+      );
+      expect(await runUiI18nGuard([mode], repoRoot)).toBe(0);
+      const baseline = await readFile(join(repoRoot, LITERAL_BASELINE), "utf8");
+      expect(JSON.parse(baseline).files).toEqual({ [UI_FILE]: ["Legacy title"] });
+      expect(baseline).toContain(`"${UI_FILE}": ["Legacy title"]`);
+      expect(await runUiI18nGuard([mode], repoRoot)).toBe(0);
+      expect(await readFile(join(repoRoot, LITERAL_BASELINE), "utf8")).toBe(baseline);
+      expect(await runUiI18nGuard(["--all"], repoRoot)).toBe(0);
 
-    expect(run.status, run.stderr).toBe(0);
-    const baseline = await readFile(join(repoRoot, LITERAL_BASELINE), "utf8");
-    expect(JSON.parse(baseline).files).toEqual({ [UI_FILE]: ["Legacy title"] });
-    expect(baseline).toContain(`"${UI_FILE}": ["Legacy title"]`);
-  });
-});
+      await writeRepoFile(
+        repoRoot,
+        UI_FILE,
+        "export const Example = () => <p>Untranslated copy</p>;\n",
+      );
+      expect(await runUiI18nGuard(["--all"], repoRoot)).toBe(1);
+      await rm(join(repoRoot, LITERAL_BASELINE));
+      expect(await runUiI18nGuard(["--prune-baseline"], repoRoot)).toBe(1);
+    });
+  },
+);
 
 test("passes a pure refactor of an already-translated file with no new user-facing text", async () => {
   const result = await withGitFixture(async (repoRoot, run) => {
@@ -2782,4 +2798,23 @@ test("hasNewI18nSignature: a key missing from the EN/DE intersection stays new e
   ).toBe(true);
   expect(hasNewI18nSignature(['  {t("../../etc/passwd")}'], [], known)).toBe(true);
   expect(hasNewI18nSignature(['  {t("<script>alert(1)</script>")}'], [], known)).toBe(true);
+});
+
+test("pruning the literal ledger only drops literals and files that are gone, never adds one", () => {
+  const recorded = {
+    "a.tsx": ["Gone", "Kept"],
+    "b.tsx": ["Only gone"],
+    "c.tsx": ["Still here"],
+  };
+  const current = {
+    "a.tsx": ["Kept", "New in a"],
+    "c.tsx": ["Still here"],
+    "d.tsx": ["New file literal"],
+  };
+  expect(pruneLiteralBaseline(recorded, current)).toEqual({
+    "a.tsx": ["Kept"],
+    "c.tsx": ["Still here"],
+  });
+  expect(pruneLiteralBaseline(recorded, recorded)).toEqual(recorded);
+  expect(pruneLiteralBaseline({}, current)).toEqual({});
 });

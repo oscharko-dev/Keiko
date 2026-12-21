@@ -17,9 +17,10 @@ import type {
   CodingRuntimeOrchestratorResult,
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
-import type {
-  CodingRuntimeSnapshot,
-  CodingRuntimeSnapshotStore,
+import {
+  codingRunExecutes,
+  type CodingRuntimeSnapshot,
+  type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import type { ScheduledWakeHost, ScheduledWakeStart } from "./codingScheduledWakes.js";
 
@@ -198,10 +199,7 @@ function scopedWorkbenchControl(
       );
     },
     hasLiveRun: () => activeRow(input) !== undefined,
-    hasExecutingRun: () => {
-      const row = activeRow(input);
-      return row !== undefined && row.state !== "recovery-required";
-    },
+    hasExecutingRun: () => codingRunExecutes(activeRow(input)),
     ...windowSelection(input, window),
   };
   return withLocalControl(input.fallback, view);

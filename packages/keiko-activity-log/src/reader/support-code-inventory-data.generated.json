@@ -2069,6 +2069,7 @@
     "keiko-server/coding-runtime/verificationApprovalPreview",
     "keiko-server/coding-runtime/windowsHelperCopyCustody",
     "keiko-server/coding-runtime/windowsPortableAuthenticode",
+    "keiko-server/coding-runtime/windowsUnguardedRuntime",
     "keiko-server/coding-sidecar-data-url",
     "keiko-server/coding-sidecar-document-parts",
     "keiko-server/coding-sidecar-gateway",
