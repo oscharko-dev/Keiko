@@ -120,11 +120,42 @@ async function openFileFromRoot(page: Page, group: Locator, path: string): Promi
   await expect(page.locator(`${EDITOR_SELECTORS.workspace}:visible`)).toHaveCount(1);
 }
 
+async function expectHitTargets(controls: Locator, count: number): Promise<void> {
+  await expect
+    .poll(() =>
+      controls.evaluateAll((elements) => ({
+        count: elements.length,
+        undersized: elements
+          .map((element) => {
+            const { width, height } = element.getBoundingClientRect();
+            return { width, height };
+          })
+          .filter(({ width, height }) => width < 24 || height < 24),
+      })),
+    )
+    .toEqual({ count, undersized: [] });
+}
+
 async function verifyResponsiveExplorer(page: Page): Promise<void> {
   const explorer = page.locator("[data-multi-root-explorer]");
   await page.setViewportSize({ width: 320, height: 800 });
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
+  });
+  // Measure after the workspace has fitted the windows to the narrower screen.
+  await expect
+    .poll(() =>
+      explorer.evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).getPropertyValue("--workspace-scene-zoom")),
+      ),
+    )
+    .toBeLessThan(1);
+  await test.step("#4885 keeps both folder paths usable at 320 px and 200% text", async () => {
+    await expectHitTargets(explorer.locator(".files-root-input"), 2);
+  });
+  await test.step("FU-1221-01.1 keeps file rows and removal controls usable in both roots", async () => {
+    await expectHitTargets(explorer.locator(".tr-file"), 4);
+    await expectHitTargets(explorer.getByRole("button", { name: /^Remove root:/u }), 2);
   });
   const width = await explorer.evaluate((element) => ({
     client: element.clientWidth,
