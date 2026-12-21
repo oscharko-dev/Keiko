@@ -593,7 +593,7 @@ describe("FilesWidget", () => {
       reason: "timeout",
     });
     render(<FilesWidget root="/diff-repo" />);
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    expect(await screen.findByText("Reading Git status timed out.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await findDiffButton("first.ts")).toBeInTheDocument();
   });
@@ -633,7 +633,7 @@ describe("FilesWidget", () => {
         await vi.advanceTimersByTimeAsync(75_000);
       });
       expect(signals[0]?.aborted).toBe(true);
-      expect(screen.getByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+      expect(screen.getByText("Reading Git status timed out.")).toBeInTheDocument();
 
       window.dispatchEvent(new Event("focus"));
       await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
@@ -1307,7 +1307,7 @@ describe("FilesWidget", () => {
       .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
     render(<FilesWidget root="/diff-repo" />);
     await userEvent.click(await findDiffButton("first.ts"));
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveAttribute(
+    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveAttribute(
       "role",
       "status",
     );

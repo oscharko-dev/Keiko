@@ -600,9 +600,13 @@ function handleMenuNavKey(container: HTMLElement, event: ReactKeyboardEvent): vo
   if (next !== undefined) items[next]?.focus();
 }
 
-function gitStatusSummary(state: GitStatusState, t: I18nTranslate): string | null {
+function gitStatusSummary(
+  state: GitStatusState,
+  t: I18nTranslate,
+  tGit: FilesWidgetTranslate,
+): string | null {
   if (state.loading && state.status === null) return t("filesWidget.gitStatus.loading");
-  if (state.timedOut) return t("chat.git.reason.timedOut");
+  if (state.timedOut) return tGit("git.status.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
   const status = state.status;
   if (status === null) return null;
@@ -1933,7 +1937,7 @@ export function FilesWidget({
       ]),
     );
   }, [currentDirectoryPath, gitChanges]);
-  const gitSummary = gitStatusSummary(gitStatusState, t);
+  const gitSummary = gitStatusSummary(gitStatusState, t, tGit);
   const gitDeliveryRoot = deliveryRoot(gitStatusState);
   const canOpenGitDelivery = deliveryAvailable(onOpenGitDelivery, gitStatusState, gitDeliveryRoot);
   const activeTreePath = visibleFilePath(selectedPath, activeFilePath);
@@ -2512,7 +2516,7 @@ export function FilesWidget({
         ) : null}
         {retryPath === undefined ? null : (
           <div className="fpv-state">
-            <span role="status">{t("chat.git.reason.timedOut")}</span>
+            <span role="status">{tGit("git.diff.timedOut")}</span>
             <button
               type="button"
               className="files-retry"
