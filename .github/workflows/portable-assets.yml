@@ -316,3 +316,67 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
+
+  # #4931: the stable tag build stages the one npm root tarball and qualifies it on every native
+  # target in parallel with the portable assets, after release-inputs validated the stable tag. The
+  # release's publish job (release-publish.mjs) binds the root and its receipts to this run, the
+  # one its authorize job names, so the publish no longer waits twelve minutes for its own copy.
+  stage-npm-root:
+    name: Stage the single root npm tarball
+    needs: release-inputs
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-inputs.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.stage.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build and verify the governed package
+        run: npm run prepack
+      - name: Stage the checked root release tarball
+        id: stage
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: |
+          node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+          sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
+          test -n "$sha256"
+          printf 'Staged npm archive SHA-256: %s\n' "$sha256"
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+      - name: Retain the immutable root tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-root-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/keiko-root.tgz
+          # One regular file; the flag keeps this workflow's every upload under one rule.
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+
+  qualify-npm-runtime:
+    name: Qualify the selected npm runtimes on their native targets
+    needs: [release-inputs, stage-npm-root]
+    if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.stage-npm-root.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/coding-workbench-customer-shape.yml
+    with:
+      qualify_npm_runtime: true
+      staged_root_artifact_id: ${{ needs.stage-npm-root.outputs.artifact-id }}
+      staged_root_sha256: ${{ needs.stage-npm-root.outputs.sha256 }}

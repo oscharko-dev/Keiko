@@ -1409,7 +1409,7 @@ function publishEnvironment({
     KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: "portable-release-assets",
     KEIKO_PORTABLE_ASSETS_REPOSITORY: "oscharko-dev/Keiko",
     KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: "1",
-    KEIKO_PORTABLE_ASSETS_RUN_ID: "123456789",
+    KEIKO_PORTABLE_ASSETS_RUN_ID: String(npmTagBuildRunId),
     KEIKO_PORTABLE_ASSETS_SOURCE_SHA: HEAD_SHA,
     KEIKO_PORTABLE_ASSETS_TAG: `v${RELEASE_VERSION}`,
     KEIKO_PORTABLE_ASSETS_WORKFLOW_PATH: ".github/workflows/portable-assets.yml",
@@ -1490,7 +1490,10 @@ function runOrchestrator(env, extraArgs, logFile, stateFile) {
   };
 }
 
-const npmQualificationRunId = 59170004561;
+// #4931: the stable tag build (the portable-assets run authorize names) stages and qualifies the npm
+// root; the release dispatch authorizes, runs the macOS qualifications and publishes.
+const npmTagBuildRunId = 123456789;
+const npmReleaseRunId = 59170004561;
 const npmRootArtifactId = 39810002379;
 const npmQualificationRepositoryId = 1040361698;
 const npmQualificationApi = "repos/oscharko-dev/Keiko/actions";
@@ -1508,7 +1511,7 @@ function writeNpmQualificationZip(directory, artifact, file, bytes, config, down
     size_in_bytes: zip.length,
     digest: `sha256:${sha256(zip)}`,
     workflow_run: {
-      id: npmQualificationRunId,
+      id: npmTagBuildRunId,
       repository_id: npmQualificationRepositoryId,
       head_repository_id: npmQualificationRepositoryId,
       head_branch: `v${RELEASE_VERSION}`,
@@ -1518,10 +1521,10 @@ function writeNpmQualificationZip(directory, artifact, file, bytes, config, down
   };
 }
 
-function npmQualificationJob(name, attempt, overrides) {
+function npmQualificationJob(name, attempt, overrides, runId = npmTagBuildRunId) {
   return {
     name,
-    run_id: npmQualificationRunId,
+    run_id: runId,
     run_attempt: attempt,
     head_sha: HEAD_SHA,
     status: "completed",
@@ -1566,42 +1569,71 @@ function fixtureNpmNativeQualification(directory, receipts, options, downloads) 
   return { jobs, artifacts };
 }
 
-function fixtureNpmQualificationRun(attempt, overrides) {
+function fixtureRun(id, attempt, workflow, overrides) {
   const repository = { id: npmQualificationRepositoryId, full_name: "oscharko-dev/Keiko" };
   return {
-    id: npmQualificationRunId,
+    id,
     run_attempt: attempt,
-    path: ".github/workflows/release.yml",
-    event: "workflow_dispatch",
-    status: "completed",
-    conclusion: "failure",
     head_branch: `v${RELEASE_VERSION}`,
     head_sha: HEAD_SHA,
     repository,
     head_repository: repository,
+    ...workflow,
     ...overrides,
   };
 }
 
+function fixtureTagBuildRun(attempt, overrides) {
+  return fixtureRun(
+    npmTagBuildRunId,
+    attempt,
+    {
+      path: ".github/workflows/portable-assets.yml",
+      event: "push",
+      status: "completed",
+      conclusion: "success",
+    },
+    overrides,
+  );
+}
+
+function fixtureReleaseRun(attempt, overrides) {
+  return fixtureRun(
+    npmReleaseRunId,
+    attempt,
+    {
+      path: ".github/workflows/release.yml",
+      event: "workflow_dispatch",
+      status: "completed",
+      conclusion: "failure",
+    },
+    overrides,
+  );
+}
+
+function fixtureTagBuildStageJobs(options) {
+  return [
+    npmQualificationJob("Validate the release inputs once", 1, options.jobs?.validation),
+    npmQualificationJob("Stage the single root npm tarball", 1, options.jobs?.stage),
+  ];
+}
+
+function releaseJob(name, attempt, overrides) {
+  return npmQualificationJob(name, attempt, overrides, npmReleaseRunId);
+}
+
 function fixtureReleaseQualificationJobs(options) {
   const jobs = [
-    npmQualificationJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
-    npmQualificationJob("Stage the single root npm tarball", 1, options.jobs?.stage),
-    npmQualificationJob(
-      "Qualify staged Coding Workbench on customer shape",
-      1,
-      options.jobs?.customerShape,
-    ),
-    npmQualificationJob(
+    releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
+    releaseJob("Qualify staged Coding Workbench on customer shape", 1, options.jobs?.customerShape),
+    releaseJob(
       "Prove the macOS native boundary / macOS native boundary from the model's shell",
       1,
       options.jobs?.nativeBoundary,
     ),
   ];
   if (options.laterFailedAuthorization === true) {
-    jobs.push(
-      npmQualificationJob("Authorize the publish of this tag", 2, { conclusion: "failure" }),
-    );
+    jobs.push(releaseJob("Authorize the publish of this tag", 2, { conclusion: "failure" }));
   }
   return jobs;
 }
@@ -1642,12 +1674,16 @@ function npmPublisherOidcFixture(run, options) {
   };
 }
 
-function writeNpmQualificationState(directory, { downloads, stage, receipts, jobs, run, options }) {
-  const runPath = `${npmQualificationApi}/runs/${String(npmQualificationRunId)}`;
+function writeNpmQualificationState(
+  directory,
+  { downloads, stage, receipts, jobs, releaseJobs, tagBuild, run, options },
+) {
+  const tagBuildPath = `${npmQualificationApi}/runs/${String(npmTagBuildRunId)}`;
+  const runPath = `${npmQualificationApi}/runs/${String(npmReleaseRunId)}`;
   const dispatchPath = `${npmQualificationApi}/workflows/release.yml/runs`;
   const job =
     run.status === "in_progress"
-      ? npmQualificationJob("Publish to npm", run.run_attempt, {
+      ? releaseJob("Publish to npm", run.run_attempt, {
           id: npmFixturePublishJobId,
           status: "in_progress",
           conclusion: null,
@@ -1662,10 +1698,12 @@ function writeNpmQualificationState(directory, { downloads, stage, receipts, job
       oidc: npmPublisherOidcFixture(run, options.oidc),
       afterRunAttempt: options.afterRunAttempt,
       api: {
+        [tagBuildPath]: tagBuild,
+        [`${tagBuildPath}/artifacts`]: { artifacts: [stage, ...receipts] },
+        [`${tagBuildPath}/jobs`]: { jobs },
         [runPath]: run,
         [dispatchPath]: { workflow_runs: [run, ...(options.otherRuns ?? [])] },
-        [`${runPath}/artifacts`]: { artifacts: [stage, ...receipts] },
-        [`${runPath}/jobs`]: { jobs: job === undefined ? jobs : [...jobs, job] },
+        [`${runPath}/jobs`]: { jobs: job === undefined ? releaseJobs : [...releaseJobs, job] },
         [`${npmQualificationApi}/jobs/${String(npmFixturePublishJobId)}`]: job,
         [`${npmQualificationApi}/artifacts/${String(npmRootArtifactId)}`]: stage,
       },
@@ -1688,18 +1726,20 @@ function writeNpmQualificationFixture(directory, archive, receipts, options) {
     downloads,
   );
   const native = fixtureNpmNativeQualification(directory, receipts, options, downloads);
-  const jobs = [...fixtureReleaseQualificationJobs(options), ...native.jobs];
-  const attempt = Math.max(
-    1,
-    ...Object.values(options.receiptAttempts ?? {}),
-    ...jobs.map((job) => job.run_attempt),
-  );
+  const jobs = [...fixtureTagBuildStageJobs(options), ...native.jobs];
+  const releaseJobs = fixtureReleaseQualificationJobs(options);
+  const attempt = (list) => Math.max(1, ...list.map((job) => job.run_attempt));
   return writeNpmQualificationState(directory, {
     downloads,
     stage,
     receipts: native.artifacts,
     jobs,
-    run: fixtureNpmQualificationRun(attempt, options.run),
+    releaseJobs,
+    tagBuild: fixtureTagBuildRun(
+      Math.max(attempt(jobs), ...Object.values(options.receiptAttempts ?? {})),
+      options.tagBuild,
+    ),
+    run: fixtureReleaseRun(attempt(releaseJobs), options.run),
     options,
   });
 }
@@ -1760,8 +1800,7 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
     writeFileSync(join(targetDirectory, "npm-runtime-receipt.json"), receipt);
   }
   return {
-    KEIKO_NPM_RELEASE_RUN_ID: String(npmQualificationRunId),
-    KEIKO_NPM_PRODUCT_ARTIFACT_ID: String(npmRootArtifactId),
+    KEIKO_NPM_RELEASE_RUN_ID: String(npmReleaseRunId),
     KEIKO_TEST_NPM_QUALIFICATION_FIXTURE: writeNpmQualificationFixture(
       directory,
       artifactBytes,

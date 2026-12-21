@@ -70,8 +70,10 @@ import {
   activeNpmPublishJob,
   assertNpmQualificationRun,
   assertNpmReleaseReceipts,
+  assertNpmReleaseRun,
   assertNpmReleaseTarball,
   qualifiedNpmArtifactSet,
+  stagedNpmRootArtifact,
 } from "./lib/customer-shape-evidence.mjs";
 import { readFound } from "./lib/github-api.mjs";
 import { treeProvenReleaseJobs } from "./lib/release-tree-proof.mjs";
@@ -1919,17 +1921,19 @@ function readNpmQualificationList(path, field, label) {
   return fail(`${label} exceeds the listing bound.`);
 }
 
+function positiveRunId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+// #4931: the stable tag build that authorize named for the portable assets also staged and
+// qualified the npm root, so the one run id binds both; the release dispatch publishes.
 function npmQualificationCoordinates(manifest) {
-  const runId = Number(process.env.KEIKO_NPM_RELEASE_RUN_ID);
-  const artifactId = Number(process.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID);
-  if (
-    !Number.isSafeInteger(runId) ||
-    runId <= 0 ||
-    !Number.isSafeInteger(artifactId) ||
-    artifactId <= 0
-  ) {
+  const runId = positiveRunId(process.env.KEIKO_PORTABLE_ASSETS_RUN_ID);
+  const releaseRunId = positiveRunId(process.env.KEIKO_NPM_RELEASE_RUN_ID);
+  if (runId === undefined || releaseRunId === undefined) {
     fail(
-      "stable latest requires an authorized tagged npm qualification run and its staged artifact id.",
+      "stable latest requires the authorized stable tag build and the tagged release run that publishes it.",
     );
   }
   const repository = githubRepository();
@@ -1939,7 +1943,7 @@ function npmQualificationCoordinates(manifest) {
   }
   const commit = run("git", ["rev-parse", "HEAD"]).stdout.trim();
   const tag = releaseTag(manifest.version);
-  return { repository, runId, artifactId, commit, tag };
+  return { repository, runId, releaseRunId, commit, tag };
 }
 
 const LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN =
@@ -2010,29 +2014,48 @@ function assertQualifiedNpmTagAtHead({ commit, repository, tag }) {
   if (tagFailure !== undefined) fail(tagFailure);
 }
 
-function readQualifiedNpmArtifactSet(manifest) {
-  const coordinates = npmQualificationCoordinates(manifest);
-  const { repository, runId, artifactId } = coordinates;
-  const base = `repos/${repository}/actions`;
-  const runPath = `${base}/runs/${String(runId)}`;
+function readNpmReleaseRun(coordinates) {
+  const releaseRunPath = `repos/${coordinates.repository}/actions/runs/${String(coordinates.releaseRunId)}`;
+  const releaseRun = readFound(npmQualificationGithub, releaseRunPath, "the tagged release run");
+  assertNpmReleaseRun(releaseRun, coordinates);
+  const releaseJobs = readNpmQualificationList(
+    `${releaseRunPath}/jobs?filter=all`,
+    "jobs",
+    "the tagged release run jobs",
+  );
+  return { releaseRunPath, releaseRun, releaseJobs };
+}
+
+function readNpmTagBuild(coordinates) {
+  const base = `repos/${coordinates.repository}/actions`;
+  const runPath = `${base}/runs/${String(coordinates.runId)}`;
   const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
   assertNpmQualificationRun(workflowRun, coordinates);
   assertQualifiedNpmTagAtHead(coordinates);
-  const stage = readFound(
-    npmQualificationGithub,
-    `${base}/artifacts/${String(artifactId)}`,
-    "the staged npm root artifact",
-  );
   const artifacts = readNpmQualificationList(
     `${runPath}/artifacts`,
     "artifacts",
     "the tagged run artifacts",
+  );
+  const artifactId = stagedNpmRootArtifact(artifacts, workflowRun).id;
+  const stage = readFound(
+    npmQualificationGithub,
+    `${base}/artifacts/${String(artifactId)}`,
+    "the staged npm root artifact",
   );
   const jobs = readNpmQualificationList(
     `${runPath}/jobs?filter=all`,
     "jobs",
     "the tagged run jobs",
   );
+  return { runPath, workflowRun, artifacts, artifactId, stage, jobs };
+}
+
+function readQualifiedNpmArtifactSet(manifest) {
+  const coordinates = npmQualificationCoordinates(manifest);
+  const { repository } = coordinates;
+  const { runPath, workflowRun, artifacts, artifactId, stage, jobs } = readNpmTagBuild(coordinates);
+  const { releaseRunPath, releaseRun, releaseJobs } = readNpmReleaseRun(coordinates);
   const qualified = qualifiedNpmArtifactSet({
     treeProvenJobs: treeProvenReleaseJobs({
       runGh: npmQualificationGithub,
@@ -2040,6 +2063,8 @@ function readQualifiedNpmArtifactSet(manifest) {
       sha: coordinates.commit,
     }),
     run: workflowRun,
+    releaseRun,
+    releaseJobs,
     stage,
     artifacts,
     jobs,
@@ -2050,9 +2075,14 @@ function readQualifiedNpmArtifactSet(manifest) {
   return {
     ...coordinates,
     runPath,
+    releaseRunPath,
     runAttempt: workflowRun.run_attempt,
+    releaseRunAttempt: releaseRun.run_attempt,
     ...qualified,
-    publisherJob: authorizeActiveNpmPublisher(workflowRun, jobs, coordinates),
+    publisherJob: authorizeActiveNpmPublisher(releaseRun, releaseJobs, {
+      ...coordinates,
+      runId: coordinates.releaseRunId,
+    }),
   };
 }
 
@@ -2213,9 +2243,18 @@ function verifyNpmPublisherBeforeMutation(artifacts) {
   if (verifiedRun.run_attempt !== artifacts.runAttempt) {
     fail("the npm qualification run changed attempt during artifact verification.");
   }
+  const releaseRun = readFound(
+    npmQualificationGithub,
+    artifacts.releaseRunPath,
+    "the current tagged release run",
+  );
+  assertNpmReleaseRun(releaseRun, artifacts);
+  if (releaseRun.run_attempt !== artifacts.releaseRunAttempt) {
+    fail("the tagged release run changed attempt during artifact verification.");
+  }
   const { repository, tag, publisherJob } = artifacts;
   if (publisherJob === undefined) {
-    if (verifiedRun.status !== "completed") fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+    if (releaseRun.status !== "completed") fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
     const runs = readReleaseDispatchRuns(npmQualificationGithub, repository);
     if (runs.some((run) => run?.head_branch === tag && run.status !== "completed")) {
       fail("local stable npm recovery is blocked by an active tagged release publisher.");
@@ -2227,9 +2266,9 @@ function verifyNpmPublisherBeforeMutation(artifacts) {
     `repos/${repository}/actions/jobs/${String(publisherJob.id)}`,
     "the in-run npm publisher",
   );
-  const current = activeNpmPublishJob([job], verifiedRun);
+  const current = activeNpmPublishJob([job], releaseRun);
   if (
-    verifiedRun.status !== "in_progress" ||
+    releaseRun.status !== "in_progress" ||
     current?.id !== publisherJob.id ||
     current.check_run_url !== publisherJob.check_run_url
   ) {

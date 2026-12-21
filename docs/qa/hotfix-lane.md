@@ -66,9 +66,22 @@ second time. The dev run therefore takes about 4 minutes, and `release-advance.y
 publish as soon as the stable tag build is green. The whole-project SonarCloud analysis skips that
 one dev push (it has no coverage to analyze); the next dev push analyzes the hotfix with it.
 
-Nothing on the release side is skipped: the stable tag build, the Ed25519 release-trust signing,
-npm provenance through trusted publishing, the npm runtime qualification and the release-required
-checks (including CodeQL on the `dev` commit) all stay.
+## Release side
+
+The stable tag build stages the npm root tarball and qualifies it on the three native targets in
+parallel with the portable assets (`portable-assets.yml`, jobs `stage-npm-root` and
+`qualify-npm-runtime`), after `release-inputs` validated the stable tag. That is every release,
+not only a hotfix. The release run then only authorizes, re-checks and publishes: the publisher
+(`scripts/release-publish.mjs`) binds the npm root and its native receipts to the successful tag
+build that `authorize` names, the same run whose portable assets ship, and binds the publish to its
+own authorized, active `npm-publish` job. Before #4931 the release run staged and qualified its own
+copy after the tag build had finished, twelve minutes in series.
+
+Nothing protecting the published artifact is skipped: the exact staged tarball is still qualified
+on every native target and verified byte for byte against those receipts, the Ed25519
+release-trust signing, npm provenance through trusted publishing, and the release-required checks
+(including CodeQL on the `dev` commit) all stay. The customer-shape journey and the macOS native
+boundary run in the release unless the pull request proved them on the same tree (ADR-0178 D7).
 
 ## Minutes, push to npm
 
@@ -76,16 +89,19 @@ Job durations measured on GitHub for the first CI run of PR #4934 (Keiko 1.7.2, 
 the 1.7.1 release (PR #4929, 2026-12-20). The hotfix-lane column is an estimate from those
 durations, not yet a measured run.
 
-| Stage                                   | Measured | Hotfix lane (estimate) | Basis                                                      |
-| --------------------------------------- | -------: | ---------------------: | ---------------------------------------------------------- |
-| Pull-request CI to green                |       48 |                  22-25 | Core quality 46.6, of it lint 27.0; CodeQL 20-25; macOS 22 |
-| Merge                                   |        1 |                      1 |                                                            |
-| dev CI on the merge commit              |    4-48¹ |                      4 | 1.7.1 reused its proof in 3.7                              |
-| Stable tag build (parallel: CodeQL dev) |       24 |                     24 | Windows staging 18.5; CodeQL on dev 20                     |
-| Release run until npm accepts           |       18 |                     18 | stage 4.6, npm runtime qualification 7.6, publish 5.5      |
-| npm processing until installable        |       15 |                     15 | external; 1.7.1 waited 15 min for the registry             |
+| Stage                                   | Measured | Hotfix lane (estimate) | Basis                                                          |
+| --------------------------------------- | -------: | ---------------------: | -------------------------------------------------------------- |
+| Pull-request CI to green                |       48 |                  22-25 | Core quality 46.6, of it lint 27.0; CodeQL 20-25; macOS 22     |
+| Merge                                   |        1 |                      1 |                                                                |
+| dev CI on the merge commit              |    4-48¹ |                      4 | 1.7.1 reused its proof in 3.7                                  |
+| Stable tag build (parallel: CodeQL dev) |       24 |                     24 | Windows staging 18.5; npm stage and qualification 14 beside it |
+| Release run until npm accepts           |       18 |                    6-7 | authorize 0.7, publish 5.5; staging and qualification moved    |
+| npm processing until installable        |       15 |                     15 | external; 1.7.1 waited 15 min for the registry                 |
 
 ¹ 4 when the dev run reused the pull request's proof; about 48 for a full matrix.
 
-The lane takes about 27 minutes out of the pull request and keeps the dev run at the reuse time.
-The release side is unchanged by this lane.
+Push to npm accepted: about 57 minutes (25 + 1 + 24 + 7), about 72 until npm serves the version.
+The lane takes about 25 minutes out of the pull request and keeps the dev run at the reuse time;
+moving the npm qualification into the tag build takes about 12 minutes out of the release run. A
+release run that has to execute the customer-shape journey or the macOS native boundary itself
+takes that job's time on top.
