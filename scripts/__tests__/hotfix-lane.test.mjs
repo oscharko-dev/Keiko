@@ -16,6 +16,7 @@ import {
   classifyHotfixChange,
   hotfixLaneInputs,
   hotfixRefusal,
+  isDerivedOnlyEvidenceChange,
   isVersionOnlyManifestChange,
   requestsHotfixLane,
 } from "../lib/hotfix-lane.mjs";
@@ -36,8 +37,9 @@ const SAME_REPO = {
   repository: "owner/repo",
   baseRef: "dev",
 };
-const always = () => true;
-const never = () => false;
+const always = { versionOnly: () => true, derivedOnly: () => true };
+const never = { versionOnly: () => false, derivedOnly: () => false };
+const modified = (path) => ({ path, status: "M" });
 
 describe("requestsHotfixLane", () => {
   it("admits only a same-repository hotfix branch into dev", () => {
@@ -60,11 +62,12 @@ describe("hotfixRefusal", () => {
     "src/cli.ts",
     "tests/pod-chat-lock.test.ts",
     "docs/observability/op-catalog.generated.json",
+    "docs/troubleshooting/pod-chat.md",
     "design-system/messages.html",
     "CHANGELOG.md",
     "release-impact.catalog.json",
   ])("lets the fix or the cut carry %s", (path) => {
-    expect(hotfixRefusal(path, never)).toBeUndefined();
+    expect(hotfixRefusal(modified(path), never)).toBeUndefined();
   });
 
   it.each([
@@ -83,26 +86,53 @@ describe("hotfixRefusal", () => {
     ["tests/support/property-testing.ts", /outside/u],
     ["tests/fixtures/x/a.test.ts", /outside/u],
     [".npmrc", /outside/u],
+    ["docs/qa/fallow/dupes-baseline.json", /gate data/u],
+    ["docs/qa/security-mutation-baseline.json", /gate data/u],
+    ["docs/observability/legacy-failure-path-register.json", /gate data/u],
+    ["docs/release/coding-runtime-npm-packages.json", /gate data/u],
+    ["docs/architecture/layers.v1.json", /gate data/u],
+    ["design-system/tokens.json", /gate data/u],
   ])("refuses %s", (path, reason) => {
-    expect(hotfixRefusal(path, always)).toMatch(reason);
+    expect(hotfixRefusal(modified(path), always)).toMatch(reason);
+  });
+
+  it.each([
+    "tests/architecture/boundaries.test.ts",
+    "packages/keiko-server/src/chat/podChat.test.ts",
+    "packages/keiko-ui/src/app/Status.test.tsx",
+  ])("refuses the deletion of the test %s", (path) => {
+    expect(hotfixRefusal({ path, status: "D" }, always)).toMatch(/delete a test/u);
+    expect(hotfixRefusal({ path, status: "A" }, always)).toBeUndefined();
+  });
+
+  it("lets release-cut evidence through only when derived values moved", () => {
+    for (const path of [
+      "docs/qa/package-coverage-baseline.json",
+      "docs/release/1580-workspace-perf-evidence.json",
+    ]) {
+      expect(hotfixRefusal(modified(path), always)).toBeUndefined();
+      expect(hotfixRefusal(modified(path), never)).toMatch(/measured values/u);
+    }
   });
 
   it("lets a manifest through only as a version cut", () => {
     for (const path of ["package.json", "package-lock.json", "packages/keiko-ui/package.json"]) {
-      expect(hotfixRefusal(path, always)).toBeUndefined();
-      expect(hotfixRefusal(path, never)).toMatch(/only versions/u);
+      expect(hotfixRefusal(modified(path), always)).toBeUndefined();
+      expect(hotfixRefusal(modified(path), never)).toMatch(/only versions/u);
     }
   });
 });
 
 describe("classifyHotfixChange", () => {
   it("admits a fix with its version cut and names every refused path", () => {
-    expect(classifyHotfixChange(["packages/keiko-git/src/a.ts", "CHANGELOG.md"], never)).toEqual({
+    expect(
+      classifyHotfixChange(["packages/keiko-git/src/a.ts", "CHANGELOG.md"].map(modified), never),
+    ).toEqual({
       admitted: true,
     });
     expect(
       classifyHotfixChange(
-        ["packages/keiko-git/src/a.ts", ".github/workflows/ci.yml", "scripts/x.mjs"],
+        ["packages/keiko-git/src/a.ts", ".github/workflows/ci.yml", "scripts/x.mjs"].map(modified),
         never,
       ),
     ).toEqual({
@@ -136,6 +166,13 @@ describe("isVersionOnlyManifestChange", () => {
   });
 
   it.each([
+    [
+      "an internal pin turned into another source",
+      manifest("1.7.3").replace(
+        '"@oscharko-dev/keiko-contracts":"1.7.3"',
+        '"@oscharko-dev/keiko-contracts":"github:x/y"',
+      ),
+    ],
     ["a third-party range", manifest("1.7.3").replace("4.1.0", "4.2.0")],
     ["a script", manifest("1.7.3").replace("tsc -b", "tsc -b && curl x")],
     ["a new field", manifest("1.7.3", { bin: { keiko: "x" } })],
@@ -176,6 +213,36 @@ describe("isVersionOnlyManifestChange", () => {
     expect(
       isVersionOnlyManifestChange("package-lock.json", lock("1.7.2"), JSON.stringify(sneaky)),
     ).toBe(false);
+  });
+});
+
+describe("isDerivedOnlyEvidenceChange", () => {
+  const coverage = "docs/qa/package-coverage-baseline.json";
+  const perf = "docs/release/1580-workspace-perf-evidence.json";
+  const baseline = (files, floor, uncoveredFiles = 1) =>
+    JSON.stringify({ packages: { "keiko-server": { files, uncoveredFiles, floor } } });
+  const evidence = (commit, budget, harness = "h1") =>
+    JSON.stringify({
+      commit,
+      measurementHarnessSha256: harness,
+      runs: { chromium: { gestures: [{ p75Ms: 20, frameGapBudgetP75Ms: budget }] } },
+    });
+
+  it("accepts a new source count and new measurements", () => {
+    expect(isDerivedOnlyEvidenceChange(coverage, baseline(1330, 85), baseline(1331, 85))).toBe(
+      true,
+    );
+    expect(isDerivedOnlyEvidenceChange(perf, evidence("a", 34), evidence("b", 34))).toBe(true);
+  });
+
+  it.each([
+    ["a lowered floor", coverage, baseline(1330, 85), baseline(1330, 80)],
+    ["a moved measured value", coverage, baseline(1330, 85), baseline(1330, 85, 9)],
+    ["a raised budget", perf, evidence("a", 34), evidence("b", 90)],
+    ["a new harness", perf, evidence("a", 34), evidence("b", 34, "h2")],
+    ["unparsable JSON", perf, evidence("a", 34), "{"],
+  ])("refuses %s", (_label, path, base, head) => {
+    expect(isDerivedOnlyEvidenceChange(path, base, head)).toBe(false);
   });
 });
 
@@ -404,8 +471,19 @@ describe("the ci aggregate under the hotfix lane", () => {
     ["Firefox ran and failed", { FIREFOX_RESULT: "failure" }],
     ["coverage ran", { COVERAGE_SONAR_RESULT: "success" }],
     ["the event is no pull request", { CI_EVENT_NAME: "push" }],
+    ["the install smokes skipped without a docs-only change", { CROSS_PLATFORM_RESULT: "skipped" }],
   ])("fails when %s", (_label, overrides) => {
     expect(aggregate(overrides)).not.toBe(0);
+  });
+
+  it("lets a documentation-only hotfix skip the platform smokes", () => {
+    expect(
+      aggregate({
+        DOCUMENTATION_ONLY: "true",
+        CROSS_PLATFORM_RESULT: "skipped",
+        PORTABLE_SECURE_READ_RESULT: "skipped",
+      }),
+    ).toBe(0);
   });
 
   it("fails an ordinary run on which the lane job ran", () => {
