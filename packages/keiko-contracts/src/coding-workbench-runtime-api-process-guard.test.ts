@@ -36,6 +36,9 @@ describe("runtime snapshot processGuardUnavailable", () => {
     ["true without a run id", withoutRunId(snapshot({ processGuardUnavailable: true }))],
     ["true on an idle snapshot", snapshot({ processGuardUnavailable: true, state: "idle" })],
   ])("refuses %s", (_name, value) => {
-    expect(validateCodingWorkbenchRuntimeSnapshot(value).ok).toBe(false);
+    expect(validateCodingWorkbenchRuntimeSnapshot(value)).toEqual({
+      ok: false,
+      errors: ["processGuardUnavailable must be true and bound to a run"],
+    });
   });
 });
