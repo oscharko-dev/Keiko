@@ -1986,17 +1986,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     active.startupOutput?.close();
-    // The lifecycle projection collapses the exit to a terminal run state and stderr is drained
-    // count-only, so without this record the numeric exit status exists nowhere: an operator sees
-    // an opaque `runtime-failed` and has nothing to diagnose it with. The code is a bounded number,
-    // never content, and rides the redacted channel keyed by the run's correlation id.
-    emitRuntimeExitDiagnostic(
-      this.deps.diagnostics,
-      active.context.runId,
-      code,
-      this.deps.now,
-      active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
-    );
     // #3099 P1: publish the result-bearing crash teardown on `stopPromise` so a racing stop() /
     // takeover() / reconcile() awaits the REAL reap outcome — not a synthesized `{ok:true}` that
     // would let the orchestrator clear the active slot while the tree is still recovery-required
@@ -2026,14 +2015,24 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active: ActiveRuntime,
     observed: number | null,
   ): Promise<CodingRuntimeStopResult> {
+    const observedAt = this.deps.now();
     const receipt = await this.revokeAndTerminate(active);
+    // The helper can exit before its last control packet drains. Use the root result for
+    // both the diagnostic and the terminal event, retaining the time we observed the exit.
+    const code = active.tree.runtimeExitCode ? active.tree.runtimeExitCode(observed) : observed;
+    emitRuntimeExitDiagnostic(
+      this.deps.diagnostics,
+      active.context.runId,
+      code,
+      () => observedAt,
+      active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
+    );
     if (this.active !== active) return { ok: true, status: "stopped" };
     if (receipt === undefined || !(await this.disposeAndReleaseAfterReap(active, receipt))) {
       await this.enterRecoveryRequired(active);
       this.emit(runtimeExitEvent(active, this.nextSequence(active), null));
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
     }
-    const code = active.tree.runtimeExitCode ? active.tree.runtimeExitCode(observed) : observed;
     // #3099 R8 P2: when a client stop(runId, "failed") races a crash-triggered teardown, it
     // folds onto this promise via active.stopPromise (KEIKO-0402), after having merged the
     // requested "failed" into active.stopResultStatus. An explicit client "failed" must remain

@@ -2254,7 +2254,9 @@ describe("coding runtime manager", () => {
       const reconcileJob = vi.fn(() => Promise.resolve(true));
       const harness = nativeTreeCodexHarness({ refusal: false, holdReap: false, reconcileJob });
       const events: CodingWorkbenchRuntimeEvent[] = [];
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
       const manager = createTestCodingRuntimeManager({
+        diagnostics,
         supervisor: harness.supervisor,
         processEnv: {},
         onRuntimeEvent: (event): void => void events.push(event),
@@ -2269,6 +2271,15 @@ describe("coding runtime manager", () => {
       await settle();
       expect(reconcileJob).toHaveBeenCalledTimes(root === undefined ? 1 : 0);
       expect(manager.result("run-1988")).toMatchObject({ status, exitCode });
+      const exits = diagnostics.record.mock.calls
+        .map(([line]) => line)
+        .filter((line) => line.operation === "coding-runtime.exit");
+      expect(exits).toEqual([
+        expect.objectContaining({
+          correlationId: "run-1988",
+          code: exitCode === null ? "signal" : String(exitCode),
+        }),
+      ]);
       expect(events.at(-1)).toMatchObject({ kind });
     },
   );
