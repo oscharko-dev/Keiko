@@ -236,7 +236,7 @@ describe("ModelSpeedGauge", () => {
     fireEvent.blur(face());
     expect(gauge()).not.toHaveAttribute("data-dismissed");
     fireEvent.keyDown(face(), { key: "Escape" });
-    fireEvent.mouseEnter(face());
+    fireEvent.pointerEnter(face(), { pointerType: "mouse" });
     expect(gauge()).not.toHaveAttribute("data-dismissed");
   });
 
@@ -261,6 +261,15 @@ describe("ModelSpeedGauge", () => {
     renderWindow("en", {});
     fireEvent.keyDown(face(), { key: "Enter" });
     expect(gauge()).not.toHaveAttribute("data-dismissed");
+  });
+
+  it("dismisses a tapped tooltip when focus never reached the gauge", () => {
+    renderWindow("en", {});
+    expect(face()).not.toHaveFocus();
+    fireEvent.pointerUp(face(), { pointerType: "touch" });
+    expect(gauge()).toHaveAttribute("data-open");
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    expect(gauge()).not.toHaveAttribute("data-open");
   });
 });
 

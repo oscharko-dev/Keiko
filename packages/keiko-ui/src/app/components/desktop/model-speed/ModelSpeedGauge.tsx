@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -142,8 +144,9 @@ interface SpeedDisclosure {
   readonly open: boolean;
   readonly dismissed: boolean;
   readonly showTip: boolean;
-  readonly onMouseEnter: () => void;
-  readonly onMouseLeave: () => void;
+  readonly dismiss: () => void;
+  readonly onPointerEnter: (event: PointerEvent<HTMLSpanElement>) => void;
+  readonly onPointerLeave: (event: PointerEvent<HTMLSpanElement>) => void;
   readonly handlers: {
     readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
     readonly onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void;
@@ -160,20 +163,27 @@ function useSpeedDisclosure(): SpeedDisclosure {
   const [tapped, setTapped] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [keyboardFocused, setKeyboardFocused] = useState(false);
+  const dismiss = useCallback((): void => {
+    setDismissed(true);
+    setTapped(false);
+  }, []);
   return {
     open: tapped && !dismissed,
     dismissed,
     showTip: !dismissed && (tapped || hovered || keyboardFocused),
-    onMouseEnter: (): void => {
+    dismiss,
+    onPointerEnter: (event): void => {
+      if (event.pointerType !== "mouse") return;
       setHovered(true);
       setDismissed(false);
     },
-    onMouseLeave: (): void => setHovered(false),
+    onPointerLeave: (event): void => {
+      if (event.pointerType === "mouse") setHovered(false);
+    },
     handlers: {
       onKeyDown: (event): void => {
         if (event.key !== "Escape") return;
-        setDismissed(true);
-        setTapped(false);
+        dismiss();
       },
       onPointerUp: (event): void => {
         if (event.pointerType === "mouse") return;
@@ -196,23 +206,27 @@ function useSpeedDisclosure(): SpeedDisclosure {
 function useGaugeTipPosition(
   trigger: RefObject<HTMLButtonElement | null>,
   panel: RefObject<HTMLSpanElement | null>,
+  content: RefObject<HTMLSpanElement | null>,
 ): OverlayPosition | undefined {
   const [position, setPosition] = useState<OverlayPosition>();
   useLayoutEffect(() => {
     const anchor = trigger.current;
     const tip = panel.current;
-    if (anchor === null || tip === null) return;
+    const reading = content.current;
+    if (anchor === null || tip === null || reading === null) return;
     const update = (): void => {
       const gap = parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
+      const height = reading.scrollHeight + tip.offsetHeight - tip.clientHeight;
       setPosition(
         viewportOverlayPosition({
           anchor: anchor.getBoundingClientRect(),
           width: tip.offsetWidth,
-          height: tip.offsetHeight,
+          height,
           viewportWidth: window.innerWidth,
           viewportHeight: window.innerHeight,
           gap,
           preferUp: true,
+          minimumHeightAbove: height,
         }),
       );
     };
@@ -226,23 +240,54 @@ function useGaugeTipPosition(
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [panel, trigger]);
+  }, [content, panel, trigger]);
   return position;
+}
+
+function useGaugeTipDismissal(
+  trigger: RefObject<HTMLButtonElement | null>,
+  panel: RefObject<HTMLSpanElement | null>,
+  dismiss: () => void,
+): void {
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+    };
+    const onPointerDown = (event: globalThis.PointerEvent): void => {
+      const { target } = event;
+      if (!(target instanceof Node)) return;
+      if (trigger.current?.contains(target) || panel.current?.contains(target)) return;
+      dismiss();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return (): void => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [dismiss, panel, trigger]);
 }
 
 function GaugeTip({
   id,
   level,
   trigger,
+  dismiss,
   children,
 }: {
   readonly id: string;
   readonly level: ModelSpeedLevel | undefined;
   readonly trigger: RefObject<HTMLButtonElement | null>;
+  readonly dismiss: () => void;
   readonly children: ReactNode;
 }): ReactNode {
   const panel = useRef<HTMLSpanElement>(null);
-  const position = useGaugeTipPosition(trigger, panel);
+  const content = useRef<HTMLSpanElement>(null);
+  const position = useGaugeTipPosition(trigger, panel, content);
+  useGaugeTipDismissal(trigger, panel, dismiss);
   return createPortal(
     <span
       ref={panel}
@@ -254,10 +299,13 @@ function GaugeTip({
       style={{
         left: position?.left,
         top: position?.top,
+        maxBlockSize: position?.maxHeight,
         visibility: position ? undefined : "hidden",
       }}
     >
-      {children}
+      <span className={styles.cmpSpeedTipContent} ref={content}>
+        {children}
+      </span>
     </span>,
     trigger.current?.closest("dialog[open]") ?? document.body,
   );
@@ -288,8 +336,8 @@ export function ModelSpeedGauge(): ReactNode {
       data-level={level}
       data-open={disclosure.open ? "" : undefined}
       data-dismissed={disclosure.dismissed ? "" : undefined}
-      onMouseEnter={disclosure.onMouseEnter}
-      onMouseLeave={disclosure.onMouseLeave}
+      onPointerEnter={disclosure.onPointerEnter}
+      onPointerLeave={disclosure.onPointerLeave}
     >
       <button
         type="button"
@@ -302,7 +350,7 @@ export function ModelSpeedGauge(): ReactNode {
         <Dial />
       </button>
       {disclosure.showTip ? (
-        <GaugeTip id={tipId} level={level} trigger={trigger}>
+        <GaugeTip id={tipId} level={level} trigger={trigger} dismiss={disclosure.dismiss}>
           {copy.details}
         </GaugeTip>
       ) : (

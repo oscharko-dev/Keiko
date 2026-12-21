@@ -135,8 +135,11 @@ test("the short Workbench keeps the draft and Stop above the workspace edge @smo
   await expect(tip).toBeInViewport({ ratio: 1 });
   await tip.hover();
   await expect(tip).toBeVisible();
-  await speed.press("Escape");
+  await expect(draft).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(tip).toBeHidden();
+  await expect(draft).toBeFocused();
+  await expect(fixture.workbench).toHaveAttribute("data-state", "running");
   fixture.assertValidRequests();
 });
 
