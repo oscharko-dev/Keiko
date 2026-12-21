@@ -660,6 +660,7 @@ function useRunModelSpeed(
   const modelSpeed = useModelSpeed({
     active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
     answerKey: stepKey,
+    providerCount: modelProgress !== undefined,
     chars: modelProgress?.chars ?? openMessageChars(feed, openMessageId(feed, generating), texts),
   });
   // The run's speed shows on the composer's gauge (owner decision 2026-12-18).

@@ -394,6 +394,78 @@ describe("the model's speed in a run", () => {
     expect(screen.getByText(/slow to answer/u)).toBeInTheDocument();
   });
 
+  function providerFrame(step: number, chars: number): ReactNode {
+    return (
+      <TimelineOf
+        active
+        feed={feedOf([], [userMessage("msg-1")])}
+        modelProgress={{ kind: "model-progress", runId: "run-1", step, chars }}
+      />
+    );
+  }
+
+  it("acknowledges tool steps and a short final stream without guessing a rate", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 0));
+    for (let step = 1; step <= 12; step += 1) {
+      act(() => {
+        vi.advanceTimersByTime(4_000);
+      });
+      view.rerender(providerFrame(step, 80));
+      view.rerender(providerFrame(step + 1, 0));
+    }
+    // The final step spent 6.899 s waiting, then streamed for at most 1.673 s.
+    for (const [gap, chars] of [
+      [6_899, 8],
+      [800, 88],
+      [873, 184],
+    ] as const) {
+      act(() => {
+        vi.advanceTimersByTime(gap);
+      });
+      view.rerender(providerFrame(13, chars));
+    }
+    view.rerender(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(speedLevel()).toBeNull();
+    expect(speedButton()).toHaveAccessibleName(
+      "Model speed. Output received. Too few samples to estimate speed.",
+    );
+  });
+
+  it("recognises a coalesced provider start without timing from an already positive count", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 40));
+    expect(speedButton()).toHaveAccessibleName(/Output received/u);
+    for (let index = 1; index <= 8; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender(providerFrame(1, 40 + 60 * index));
+    }
+    expect(speedButton()).toHaveAccessibleName("Model speed: Fast, about 30 tokens per second.");
+  });
+
+  it("retains a rate that first qualifies between clock ticks just before settlement", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 0));
+    for (let index = 1; index <= 6; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      view.rerender(providerFrame(1, 60 * index));
+    }
+    view.rerender(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(speedButton()).toHaveAccessibleName(
+      "Model speed. Last answer: about 30 tokens per second.",
+    );
+  });
+
   it("measures tool-only output and sparse history without counting a later text batch twice", () => {
     vi.useFakeTimers();
     const frame = (chars: number, step = 1): ReactNode => (

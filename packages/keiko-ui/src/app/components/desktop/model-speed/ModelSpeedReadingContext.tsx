@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,7 +19,7 @@ import type { ModelSpeedView } from "./useModelSpeed";
 
 const ModelSpeedReadingContext = createContext<ModelSpeedReadingStore | undefined>(undefined);
 
-const NO_READING: ModelSpeedGaugeSnapshot = { live: undefined, last: undefined };
+const NO_READING: ModelSpeedGaugeSnapshot = { outputSeen: false, live: undefined, last: undefined };
 const noSubscription = (): (() => void) => (): void => undefined;
 const noReading = (): ModelSpeedGaugeSnapshot => NO_READING;
 
@@ -34,12 +35,11 @@ export function ModelSpeedReadingProvider({
   readonly children: ReactNode;
 }): ReactNode {
   const [store] = useState(createModelSpeedReadingStore);
-  useEffect(
-    () => (): void => {
-      store.dispose();
-    },
-    [store],
-  );
+  // React can replay effects with the same store. Restore it before the children report again.
+  useLayoutEffect(() => {
+    store.mount();
+    return store.dispose;
+  }, [store]);
   // Only a change resets: on mount a child's first report already ran (child effects run first).
   const shownModel = useRef(modelKey);
   useEffect(() => {
