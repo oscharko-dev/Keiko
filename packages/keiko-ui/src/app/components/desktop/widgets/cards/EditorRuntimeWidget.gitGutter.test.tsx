@@ -4,6 +4,7 @@ import { type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FilesContentResponse, LanguageServiceCapabilities } from "../../../../../lib/types";
 import {
+  ApiError,
   fetchEditorLanguageCapabilities,
   fetchFilesContent,
   fetchGitStatus,
@@ -218,6 +219,62 @@ describe("EditorRuntimeWidget Git gutter", () => {
       />,
     );
     expect(surface.props?.revealRequest?.id).toBe("outline:3");
+  });
+
+  it("rechecks a timed-out repository status without requesting blame", async () => {
+    vi.mocked(fetchGitStatus).mockResolvedValueOnce({
+      ...cleanGitStatus("/repo"),
+      state: "error",
+      available: false,
+      reason: "timeout",
+    });
+    await renderEditorWithBlame();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    expect(fetchGitBlame).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Git took too long/)).toBeNull();
+  });
+
+  it("offers a quiet retry for an editor gutter read deadline", async () => {
+    await renderEditor();
+    vi.mocked(fetchGitStructuredDiff).mockRejectedValueOnce(
+      new ApiError("GIT_READ_TIMEOUT", "internal", 504),
+    );
+    const nonce = surface.props?.gitGutterRefreshNonce ?? 0;
+    await act(async () => {
+      await expect(
+        surface.props?.editorGitGutter?.resolve(new AbortController().signal),
+      ).rejects.toMatchObject({ code: "GIT_READ_TIMEOUT" });
+    });
+    expect(screen.getByText(/Git took too long/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(surface.props?.gitGutterRefreshNonce).toBe(nonce + 1);
+    expect(screen.queryByText(/Git took too long/)).toBeNull();
+  });
+
+  it("retries blame only while the same annotation request remains active", async () => {
+    await renderEditorWithBlame();
+    const retry = vi.fn();
+    const blame = surface.props?.editorBlame;
+    const timeout = async (controller: AbortController): Promise<void> => {
+      vi.mocked(fetchGitBlame).mockRejectedValueOnce(
+        new ApiError("GIT_READ_TIMEOUT", "internal", 504),
+      );
+      await act(async () => {
+        await expect(blame?.resolve(controller.signal, retry)).rejects.toMatchObject({
+          code: "GIT_READ_TIMEOUT",
+        });
+      });
+      expect(screen.getByText(/Git took too long/)).toBeInTheDocument();
+    };
+    const first = new AbortController();
+    await timeout(first);
+    act(() => first.abort());
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(retry).not.toHaveBeenCalled();
+    await timeout(new AbortController());
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it("opens the active file diff in the root-bound internal Git Client", async () => {
