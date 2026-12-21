@@ -99,7 +99,16 @@ function nodeOptions(cwd: string): NodeSpawnOptions {
   return Object.freeze(options);
 }
 
+function hasReadPipes(child: Partial<SecureWorkspaceReadNodeChild>): boolean {
+  return Boolean(child.stdin && child.stdout && child.stderr);
+}
+
 function adaptNodeChild(child: SecureWorkspaceReadNodeChild): SecureWorkspaceReadChild {
+  // Node can emit the creation error on its next tick without providing any streams.
+  if (!hasReadPipes(child)) {
+    child.on("error", () => undefined);
+    throw new Error("secure-workspace-read-spawn-failed");
+  }
   const reaped = new Promise<void>((resolve) => child.once("close", resolve));
   // A helper that dies before reading its request surfaces EPIPE on the stdin stream. Without a
   // listener that asynchronous stream error is an uncaught exception in the server process; the

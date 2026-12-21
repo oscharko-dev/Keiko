@@ -1508,6 +1508,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Waiting for your decision",
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
+  "codingWorkbench.runStatus.windowsProcessTracking":
+    "The optional Windows process supervisor is unavailable. Keiko tracks processes for cleanup. Some checks may be unavailable.",
   "codingWorkbench.runStatus.processGuardUnavailable":
     "Process protection is unavailable. The macOS sandbox confines this run. Endpoint Security cannot verify when the run's processes end.",
   "codingWorkbench.runStatus.answeredWithoutTools":
@@ -1729,6 +1731,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.EDIT_PREPARE_FAILED": "The edit could not be prepared.",
   "codingWorkbench.activity.editRefusal.WORKSPACE_ACCESS_LOST":
     "Keiko lost access to the workspace folder.",
+  "codingWorkbench.activity.editRefusal.EDIT_ROLLBACK_INCOMPLETE":
+    "Some files could not be restored. Review the workspace before continuing.",
   "codingWorkbench.activity.editRefusal.EDIT_MUTATION_FAILED":
     "Writing the change to the file failed.",
   "codingWorkbench.activity.editRefusal.ci-observation-required":

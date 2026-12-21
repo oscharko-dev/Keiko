@@ -763,6 +763,27 @@ describe("Coding Workbench runtime API contracts", () => {
     }
   });
 
+  it("binds Windows process tracking to a run with the missing guard marker", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const invalid of [
+      { state: "idle" },
+      { processGuardUnavailable: undefined },
+      { windowsProcessTracking: false },
+      { windowsProcessTracking: 1 },
+    ]) {
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
+    }
+  });
+
   it("admits a run's own model and agent on its snapshot and refuses malformed ones (#4068 W12)", () => {
     const snapshot = {
       schemaVersion: "1",

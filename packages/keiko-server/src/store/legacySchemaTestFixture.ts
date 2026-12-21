@@ -38,6 +38,10 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 109,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN windows_process_tracking;",
+  },
+  {
     version: 108,
     sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN process_guard_unavailable;",
   },

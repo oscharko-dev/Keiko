@@ -1845,6 +1845,30 @@ describe("CodingToolFacade", () => {
   // whose workspace access stopped resolving while the port waited for a live editor session. Both
   // reached the model as a bare "failed" before the cursor review of PR #3381, so a revoked
   // workspace authority looked exactly like a retryable editor conflict.
+  it("directs a human review after incomplete rollback without repeating a raw failure", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+        message: "PRIVATE_error",
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(result).toMatchObject({
+      status: "failed",
+      guidance:
+        "Some files could not be restored. Stop editing and ask the user to review the workspace.",
+    });
+    expect(codingToolEditPresentation(result)).toEqual({
+      refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+    });
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+  });
+
   it.each(["EDIT_PREPARE_FAILED", "WORKSPACE_ACCESS_LOST"])(
     "forwards the read/edit port's closed %s refusal",
     async (code) => {

@@ -1,3 +1,4 @@
+import { requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
 // blocks the unsigned per-run copy of `keiko-runtime-supervisor.exe`. Keiko must still work there,
 // so a Windows Coding run whose supervisor cannot start runs its runtime as a plain child process.
@@ -55,7 +56,7 @@ function probeHelperOnce(
 ): Promise<HelperLaunchProbeOutcome> {
   const deadline = AbortSignal.timeout(HELPER_PROBE_TIMEOUT_MS);
   const systemRoot = resolveWindowsSystemDirectory();
-  return new Promise<HelperLaunchProbeOutcome>((resolve) => {
+  return new Promise<HelperLaunchProbeOutcome>((resolve, reject) => {
     execFile(
       helperPath,
       ["--probe-stdio-owner"],
@@ -69,6 +70,15 @@ function probeHelperOnce(
         env: { SYSTEMROOT: systemRoot },
       },
       (error, stdout) => {
+        if (
+          error !== null &&
+          typeof error.code === "string" &&
+          !deadline.aborted &&
+          !isCreationRefusal(error.code)
+        ) {
+          reject(error instanceof Error ? error : new Error("helper-probe-failed"));
+          return;
+        }
         resolve(helperProbeOutcome(error, stdout, deadline.aborted));
       },
     );
@@ -160,6 +170,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private rootCreatedAt: string | undefined;
   private readonly child: UnguardedChildProcess;
   private poll: NodeJS.Timeout | undefined;
+  private polling: Promise<void> | undefined;
+  private rootReused = false;
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
 
@@ -203,10 +215,13 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   }
 
   private startTracking(): void {
-    void this.trackDescendants();
-    this.poll = setInterval(() => {
-      void this.trackDescendants();
-    }, DESCENDANT_POLL_MS);
+    const sample = (): void => {
+      this.polling ??= this.trackDescendants().finally(() => {
+        this.polling = undefined;
+      });
+    };
+    sample();
+    this.poll = setInterval(sample, DESCENDANT_POLL_MS);
     this.poll.unref();
   }
 
@@ -261,9 +276,10 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private async reap(): Promise<boolean> {
     clearInterval(this.poll);
+    await this.polling;
     await this.trackDescendants();
     const root = this.child.pid;
-    if (root !== undefined && this.rootExit === undefined) {
+    if (root !== undefined && this.rootExit === undefined && !this.rootReused) {
       await this.host.killTree(root).catch(() => undefined);
     }
     const rootEnded = await this.waitForRootExit();
@@ -312,9 +328,22 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       this.rootCreatedAt = table.find((entry) => entry.pid === root)?.createdAt;
     }
     if (this.rootCreatedAt === undefined) return;
+    this.retireReusedParents(root, table);
     const known = new Map([[root, this.rootCreatedAt], ...this.descendants]);
-    for (const entry of descendantsOf(root, table, known)) {
+    const eligible = this.rootReused ? table.filter((item) => item.parentPid !== root) : table;
+    for (const entry of descendantsOf(root, eligible, known)) {
       this.descendants.set(entry.pid, entry.createdAt);
+    }
+  }
+
+  // Once a PID has changed hands, an absent parent in a later snapshot cannot link an
+  // orphan to the old holder. A newly observed descendant can establish its own identity.
+  private retireReusedParents(root: number, table: readonly UnguardedProcessEntry[]): void {
+    for (const entry of table) {
+      if (entry.pid === root && entry.createdAt !== this.rootCreatedAt) this.rootReused = true;
+      const previous = this.descendants.get(entry.pid);
+      if (previous !== undefined && previous !== entry.createdAt)
+        this.descendants.delete(entry.pid);
     }
   }
 
@@ -456,6 +485,7 @@ function spawnUnguardedChild(
     detached: false,
     stdio: ["pipe", "pipe", "pipe"],
   });
+  requireCreatedChild(child);
   const [stdin, stdout, stderr] = child.stdio;
   if (
     !(stdin instanceof Writable) ||

@@ -1092,6 +1092,16 @@ function dependenciesUnavailableResults(
   plan: VerificationPlan,
   outcome: DependencyBootstrapOutcome,
 ): readonly VerificationResult[] {
+  const { state, detail, refusalReason } = outcome.summary;
+  if (
+    state === "refused" &&
+    refusalReason === "install-target-invalid" &&
+    detail?.startsWith(ISOLATION_UNAVAILABLE_DENIAL_PREFIX) === true
+  ) {
+    return plan.steps.map((step) =>
+      step.skipReason === undefined ? deniedResult(step, detail) : skippedResult(step),
+    );
+  }
   return plan.steps.map((step) =>
     skippedResult({
       ...step,

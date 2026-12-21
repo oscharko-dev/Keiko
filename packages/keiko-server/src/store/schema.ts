@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 108;
+export const SCHEMA_VERSION = 109;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -3929,6 +3929,11 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 108,
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN process_guard_unavailable INTEGER NOT NULL DEFAULT 0
       CHECK (process_guard_unavailable IN (0, 1));`,
+  },
+  {
+    version: 109,
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN windows_process_tracking INTEGER NOT NULL DEFAULT 0
+      CHECK (windows_process_tracking = 0 OR (windows_process_tracking = 1 AND process_guard_unavailable = 1));`,
   },
 ];
 

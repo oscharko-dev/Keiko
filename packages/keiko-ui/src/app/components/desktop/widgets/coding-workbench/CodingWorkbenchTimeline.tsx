@@ -630,6 +630,19 @@ function modelStepKey(
   return `${feed?.runId ?? "run"}:${turn.turnId}:${String(settled.length)}`;
 }
 
+function firstStepWaitKey(
+  { feed, modelProgress }: UseCodingWorkbenchSafeActivityResult,
+  generating: boolean,
+): string | undefined {
+  const firstStep = awaitedFirstStep(feed, generating);
+  return modelProgress !== undefined &&
+    modelProgress.chars > 0 &&
+    (modelProgress.turnId === firstStep ||
+      (modelProgress.turnId === undefined && (feed?.turns.length ?? 0) <= 1))
+    ? undefined
+    : firstStep;
+}
+
 // While the first prompt waits for its MCP servers to start, the model has not been asked yet, so
 // its measurement (the slow notice's clock and the first-token time) starts only once they started.
 function useRunModelSpeed(
@@ -639,7 +652,7 @@ function useRunModelSpeed(
   mcpStarting: boolean,
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
   const { feed, modelProgress } = activity;
-  const waitKey = awaitedFirstStep(feed, generating);
+  const waitKey = firstStepWaitKey(activity, generating);
   const stepKey =
     generating && modelProgress !== undefined
       ? modelProgress.runId + ":provider:" + String(modelProgress.step)

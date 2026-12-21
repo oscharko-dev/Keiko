@@ -519,6 +519,52 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("after\n");
   });
 
+  function twoFileEdit(): ReturnType<typeof editRequest> {
+    return {
+      ...editRequest(),
+      changeset: {
+        patch:
+          "--- a/component.tsx\n+++ b/component.tsx\n@@ -1 +1 @@\n-before\n+after\n--- a/second.tsx\n+++ b/second.tsx\n@@ -1 +1 @@\n-second-before\n+second-after\n",
+        files: [
+          ...editRequest().changeset.files,
+          { file: "second.tsx", expectedContentHash: secureWorkspaceTextDigest("second-before\n") },
+        ],
+      },
+    };
+  }
+
+  it("reports incomplete rollback to the run without disclosing either write error", async () => {
+    const fixture = portFixture();
+    writeFileSync(join(fixture.root, "second.tsx"), "second-before\n");
+    const writer = createContainedNodeWorkspaceWriter(fixture.root);
+    editorRoutes._setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8: (path, content): void => {
+        if (content === "before\n") throw new Error("PRIVATE_restore");
+        if (path === join(fixture.root, "second.tsx")) throw new TypeError("PRIVATE_write");
+        writer.writeFileUtf8(path, content);
+      },
+    });
+    const result = await fixture.ports.editorChangeset.execute(twoFileEdit(), undefined, {
+      check: (): true => true,
+      binding: fixture.binding,
+    });
+    expect(result).toMatchObject({ status: "failed", reasonCode: "EDIT_ROLLBACK_INCOMPLETE" });
+    const refusal = fixture.events.find((event) => event.op === "coding-runtime.edit.refused");
+    expect(refusal).toMatchObject({
+      correlationId: RUN_ID,
+      errorKind: "internal",
+      extra: { reasonCode: "EDIT_ROLLBACK_INCOMPLETE" },
+    });
+    expect(fixture.diagnosticRecords[0]).toMatchObject({
+      message:
+        "The changeset write failed. Some files could not be restored. Review the workspace.",
+      causeChain: ["TypeError"],
+    });
+    expect(JSON.stringify([result, refusal, fixture.diagnosticRecords])).not.toContain("PRIVATE_");
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("after\n");
+  });
+
   it("rolls back the first write when the second write fails", async () => {
     const fixture = portFixture();
     writeFileSync(join(fixture.root, "second.tsx"), "second-before\n");
@@ -533,17 +579,7 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
         writer.writeFileUtf8(path, content);
       },
     });
-    const request = {
-      ...editRequest(),
-      changeset: {
-        patch:
-          "--- a/component.tsx\n+++ b/component.tsx\n@@ -1 +1 @@\n-before\n+after\n--- a/second.tsx\n+++ b/second.tsx\n@@ -1 +1 @@\n-second-before\n+second-after\n",
-        files: [
-          ...editRequest().changeset.files,
-          { file: "second.tsx", expectedContentHash: secureWorkspaceTextDigest("second-before\n") },
-        ],
-      },
-    };
+    const request = twoFileEdit();
     expect(
       await fixture.ports.editorChangeset.execute(request, undefined, {
         check: (): true => true,

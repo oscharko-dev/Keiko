@@ -7020,7 +7020,7 @@ export class CodingRuntimeOrchestrator {
     }
     if (!result.ok) return this.settleManagerStartRefusal(runId, result);
     if (result.processGuardUnavailable === true)
-      this.deps.snapshots.recordProcessGuardUnavailable?.(runId);
+      this.deps.snapshots.recordProcessGuardUnavailable?.(runId, result.windowsProcessTracking);
     return undefined;
   }
 

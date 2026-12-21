@@ -1459,6 +1459,29 @@ async function analyzeRunTimeline(root: string, stateDir: string, runId: string)
 }
 
 describe("CodingRuntimeOrchestrator", () => {
+  it("keeps the Windows cleanup marker bound to the run across a ledger reopen", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeSnapshotStore(db);
+    const f = fixtureFrom({ snapshotStore });
+    f.manager.start.mockImplementationOnce((request) => ({
+      ok: true,
+      runId: request.runId,
+      status: "ready",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    }));
+    const result = await f.orchestrator.start(start);
+    expect(successfulSnapshot(result)).toMatchObject({
+      runId: "run-1",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    });
+    const reopened = createCodingRuntimeSnapshotStore(db);
+    expect(reopened.get("run-1")?.windowsProcessTracking).toBe(true);
+    expect(f.orchestrator.snapshot().windowsProcessTracking).toBe(true);
+  });
+
   it("records the manager's process protection result in the run ledger and Workbench snapshot", async () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);

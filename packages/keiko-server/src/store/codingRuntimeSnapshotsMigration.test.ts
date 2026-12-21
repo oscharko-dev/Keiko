@@ -106,6 +106,7 @@ describe("V81 supervisor-refusal causes", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -215,6 +216,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -261,6 +263,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "fresh_session_reason",
         "fresh_history_dispatched",
         "process_guard_unavailable",
+        "windows_process_tracking",
       ].sort(),
       indexes: before.indexes,
     });
@@ -337,6 +340,7 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
       },
       {
         ...before[1],
@@ -347,6 +351,7 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -422,6 +427,7 @@ describe("V97 native resource run causes (#4682)", () => {
         fresh_session_reason: null,
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
+        windows_process_tracking: 0,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -488,6 +494,7 @@ describe("the persisted Wake fence reason", () => {
       ...priorRun?.[0],
       fresh_history_dispatched: 0,
       process_guard_unavailable: 0,
+      windows_process_tracking: 0,
     });
     expect(db.prepare(indexes).all()).toEqual(priorIndexes);
     expect(db.prepare(receipts).all()).toEqual(priorReceipts);
@@ -519,7 +526,11 @@ describe("V106 denied path lookup (#4774)", () => {
       db
         .prepare("PRAGMA table_info(coding_runtime_snapshots)")
         .all()
-        .filter((column) => column.name !== "process_guard_unavailable"),
+        .filter(
+          (column) =>
+            column.name !== "process_guard_unavailable" &&
+            column.name !== "windows_process_tracking",
+        ),
       db
         .prepare(
           "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'coding_runtime_snapshots' ORDER BY name",
@@ -534,7 +545,7 @@ describe("V106 denied path lookup (#4774)", () => {
     runMigrations(db);
 
     expect({ row: row(), shape: shape() }).toEqual({
-      row: { ...before.row, process_guard_unavailable: 0 },
+      row: { ...before.row, process_guard_unavailable: 0, windows_process_tracking: 0 },
       shape: before.shape,
     });
     settle(db, "runtime-path-lookup-denied");
@@ -544,6 +555,22 @@ describe("V106 denied path lookup (#4774)", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
+});
+
+it("preserves macOS receipts and requires a missing guard for Windows tracking at v109", () => {
+  const db = databaseAtVersion(108);
+  db.exec("UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1");
+  runMigrations(db);
+  const marker = db.prepare("SELECT windows_process_tracking FROM coding_runtime_snapshots");
+  expect(marker.get()).toEqual({ windows_process_tracking: 0 });
+  db.exec("UPDATE coding_runtime_snapshots SET windows_process_tracking = 1");
+  expect(marker.get()).toEqual({ windows_process_tracking: 1 });
+  expect(() => {
+    db.exec("UPDATE coding_runtime_snapshots SET process_guard_unavailable = 0");
+  }).toThrow(/CHECK constraint/u);
+  expect(() => {
+    db.exec("UPDATE coding_runtime_snapshots SET windows_process_tracking = 2");
+  }).toThrow(/CHECK constraint/u);
 });
 
 describe("V108 process protection status", () => {
@@ -574,6 +601,7 @@ const LATER_COLUMNS = [
   "fresh_session_reason",
   "fresh_history_dispatched",
   "process_guard_unavailable",
+  "windows_process_tracking",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -618,6 +646,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, fresh_history_dispatched INTEGER NOT NULL DEFAULT 0 CHECK \(fresh_history_dispatched = 0 OR \(fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL\)\)/u,
+      "",
+    )
+    .replace(
+      /, windows_process_tracking INTEGER NOT NULL DEFAULT 0 CHECK \(windows_process_tracking = 0 OR \(windows_process_tracking = 1 AND process_guard_unavailable = 1\)\)/u,
       "",
     )
     .replace(

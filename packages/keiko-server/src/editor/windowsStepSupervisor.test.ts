@@ -154,6 +154,7 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
     const copy = supervisor?.acquire([String.raw`C:\Users\dev\keiko-step-1`]);
     copy?.refused(12, false);
     copy?.refused(10, true);
+    copy?.refused(0, false);
     copy?.release();
     closeFileServerLogSinks();
     const lines = persistedActivityLogLines(
@@ -162,7 +163,7 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
     ).map((line) =>
       expectActivityLogProof("editor.verification.windows-step-refused.emitted-line", line),
     );
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toMatchObject({
       op: "editor.verification.windows-step-refused",
       correlationId: "step-refused-proof",
@@ -170,6 +171,11 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       refusalCode: 12,
     });
     expect(lines[1]).toMatchObject({ phase: "after-launch", refusalCode: 10 });
+    expect(lines[2]).toMatchObject({
+      correlationId: "step-refused-proof",
+      phase: "before-launch",
+      refusalCode: 0,
+    });
   });
 
   it("refuses a step that gets no drive letters as isolation unavailable", async () => {

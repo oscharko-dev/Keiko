@@ -298,7 +298,13 @@ function ProcessGuardNotice({
       data-testid="coding-runtime-process-guard"
     >
       <InfoIcon aria-hidden="true" />
-      <span>{t("codingWorkbench.runStatus.processGuardUnavailable")}</span>
+      <span>
+        {t(
+          state.run.value.windowsProcessTracking === true
+            ? "codingWorkbench.runStatus.windowsProcessTracking"
+            : "codingWorkbench.runStatus.processGuardUnavailable",
+        )}
+      </span>
     </output>
   );
 }

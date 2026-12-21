@@ -1,3 +1,4 @@
+import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
@@ -47,10 +48,7 @@ import type {
   CodingWorkbenchSupervisedPolicyReason,
 } from "@oscharko-dev/keiko-contracts";
 import { buildSandboxEnv, collectSensitiveEnvValues } from "@oscharko-dev/keiko-tools";
-import type {
-  LongLivedRuntimeEgressPolicy,
-  LongLivedRuntimeSandboxAttestation,
-} from "@oscharko-dev/keiko-sandbox";
+import type { LongLivedRuntimeEgressPolicy } from "@oscharko-dev/keiko-sandbox";
 
 import { createDeadlineCancellation, isCancellation } from "../editor/languageCancellation.js";
 import {
@@ -229,6 +227,7 @@ export type CodingRuntimeStartResult =
       readonly runId: string;
       readonly status: "ready";
       readonly processGuardUnavailable?: true | undefined;
+      readonly windowsProcessTracking?: true | undefined;
     }
   | {
       readonly ok: false;
@@ -378,7 +377,7 @@ export interface CodingRuntimeManagerDeps {
   readonly verificationPreview?: CodingVerificationPreviewPort | undefined;
   readonly onRuntimeEvent?: ((event: CodingWorkbenchRuntimeEvent) => void) | undefined;
   readonly onSandboxAttestation?:
-    ((runId: string, attestation: LongLivedRuntimeSandboxAttestation) => void) | undefined;
+    ((runId: string, attestation: RuntimeSandboxObservation) => void) | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** The Activity Log port; the process-wide sink by default. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -571,7 +570,7 @@ interface NormalizedCodingRuntimeManagerDeps {
   readonly verificationPreview: CodingVerificationPreviewPort | undefined;
   readonly onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void;
   readonly onSandboxAttestation:
-    ((runId: string, attestation: LongLivedRuntimeSandboxAttestation) => void) | undefined;
+    ((runId: string, attestation: RuntimeSandboxObservation) => void) | undefined;
   readonly diagnostics: ServerDiagnosticSink | undefined;
   readonly activityLog: ServerLogSink;
   readonly openCodeLifecycleAdapter: OpenCodeLifecycleAdapter | undefined;
@@ -1775,6 +1774,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         runId: request.runId,
         status: "ready",
         ...(processGuardUnavailable === true ? { processGuardUnavailable } : {}),
+        ...(active.tree.isolation?.() === "process-guard-unavailable"
+          ? { windowsProcessTracking: true }
+          : {}),
       };
     }
     if (handshakeFailure === undefined || this.active !== active) {
@@ -3486,7 +3488,7 @@ function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): F
 function observeSandboxAttestation(
   deps: Pick<NormalizedCodingRuntimeManagerDeps, "diagnostics" | "now" | "onSandboxAttestation">,
   runId: string,
-  attestation: LongLivedRuntimeSandboxAttestation,
+  attestation: RuntimeSandboxObservation,
 ): boolean {
   try {
     deps.onSandboxAttestation?.(runId, attestation);

@@ -156,7 +156,10 @@ interface MacosFallbackTestSpies {
   readonly signalTree: ReturnType<typeof vi.fn<RuntimeProcessBackend["signalTree"]>>;
 }
 
-function macosFallbackFixture(failedToStart = false): {
+function macosFallbackFixture(
+  failedToStart = false,
+  production = false,
+): {
   readonly child: FakeHelper;
   readonly launch: RuntimeSupervisorLaunchRequest;
   readonly fallbackTree: RuntimeProcessTree;
@@ -197,7 +200,7 @@ function macosFallbackFixture(failedToStart = false): {
     runtimeRoots: [join(paths.runtime, "..")],
     workspaceRoot: paths.workspace,
     identity: launch.qualification,
-    spawnHelper: () => child,
+    ...(production ? {} : { spawnHelper: (): FakeHelper => child }),
     macosSandboxFallback: fallback,
     activityLog: { write },
   });
@@ -219,6 +222,16 @@ function macosFallbackFixture(failedToStart = false): {
 }
 
 describe("macOS supervisor fallback", () => {
+  it("uses the same Seatbelt plan when an OS refusal precedes the supervisor pipes", async () => {
+    const f = macosFallbackFixture(false, true);
+    // The executable fixture has no execute permission. The Node process creation error
+    // must be consumed even on a host that supplies no descriptors for a rejected spawn.
+    const result = await f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+    expect(result).toMatchObject({ ok: true, processGuardUnavailable: true, tree: f.fallbackTree });
+    expect(f.fallback.spawnOwnedTree).toHaveBeenCalledWith(f.launch, f.sandbox);
+    expect(f.admission.beforeSpawn).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["helper-start-failed", "monitor-unavailable"] as const)(
     "uses the Seatbelt backend and logs %s before the runtime starts",
     async (reason) => {

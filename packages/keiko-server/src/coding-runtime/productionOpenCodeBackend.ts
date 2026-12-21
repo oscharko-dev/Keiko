@@ -1,3 +1,4 @@
+import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
   GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
@@ -68,7 +69,6 @@ import {
   nativeOpenSslReadRoots,
   nativeToolchainReadRoots,
   planWindowsGatewayRuntimeSandbox,
-  type LongLivedRuntimeSandboxAttestation,
   type NativeDeveloperDirectoryDisposition,
   type RuntimeGatewayConfinement,
   type RuntimeGatewayEgress,
@@ -1449,7 +1449,7 @@ function runtimeLaunchSafety(
 function observeOpenCodeSandboxAttestation(
   input: ProductionOpenCodeBackendInput,
   run: ProductionRuntimeBackendInput,
-): (runId: string, attestation: LongLivedRuntimeSandboxAttestation) => void {
+): (runId: string, attestation: RuntimeSandboxObservation) => void {
   return (runId, attestation): void => {
     if (runId !== run.minted.authorityRef.runId) {
       throw new Error("sandbox-attestation-run-mismatch");

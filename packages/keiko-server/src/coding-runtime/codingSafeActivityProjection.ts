@@ -1098,12 +1098,19 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       return undefined;
     entry.modelStep += 1;
     const step = entry.modelStep;
+    const turnId = entry.feed.turns.at(-1)?.turnId;
     return {
       step,
       write: ({ chars }): void => {
         if (this.liveEntry(runId) !== entry || entry.interrupted || entry.modelStep !== step)
           return;
-        this.publishProgress({ kind: "model-progress", runId, step, chars });
+        this.publishProgress({
+          kind: "model-progress",
+          runId,
+          step,
+          chars,
+          ...(turnId === undefined ? {} : { turnId }),
+        });
       },
     };
   }

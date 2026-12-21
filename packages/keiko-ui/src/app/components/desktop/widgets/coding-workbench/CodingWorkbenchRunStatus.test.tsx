@@ -641,6 +641,26 @@ describe("CodingWorkbenchRunStatus answered without tools", () => {
   });
 });
 
+it("names Windows process tracking without promising the macOS sandbox", async () => {
+  const { container } = render(
+    <CodingWorkbenchRunStatus
+      state={runState(
+        snapshot("running", { processGuardUnavailable: true, windowsProcessTracking: true }),
+        [],
+      )}
+      researchGrant={null}
+      phase={null}
+    />,
+  );
+  const notice = screen.getByTestId("coding-runtime-process-guard");
+  expect(screen.getAllByRole("status")).toContain(notice);
+  expect(notice).toHaveTextContent(
+    "The optional Windows process supervisor is unavailable. Keiko tracks processes for cleanup. Some checks may be unavailable.",
+  );
+  expect(notice).not.toHaveTextContent(/macOS|Seatbelt/u);
+  expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
+});
+
 it("presents the macOS sandbox fallback as a calm run-scoped status", async () => {
   const { container, rerender } = render(
     <CodingWorkbenchRunStatus

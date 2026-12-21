@@ -1,3 +1,7 @@
+import {
+  windowsProcessObservation,
+  type RuntimeSandboxObservation,
+} from "./runtimeSandboxObservation.js";
 import type { Readable, Writable } from "node:stream";
 import type {
   LongLivedRuntimeArchitecture,
@@ -133,7 +137,7 @@ export type RuntimeSupervisorSpawnResult =
   | {
       readonly ok: true;
       readonly tree: RuntimeProcessTree;
-      readonly sandboxAttestation: LongLivedRuntimeSandboxAttestation;
+      readonly sandboxAttestation: RuntimeSandboxObservation;
       readonly processGuardUnavailable?: true | undefined;
     }
   | {
@@ -331,7 +335,9 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     this.ownedTreeBindingIds.set(tree, request.treeBindingId);
     const isolation = tree.isolation?.();
     const sandboxAttestation =
-      isolation === undefined ? sandbox.attestation : { ...sandbox.attestation, isolation };
+      isolation === undefined
+        ? sandbox.attestation
+        : windowsProcessObservation(sandbox.attestation);
     return {
       ok: true,
       tree,

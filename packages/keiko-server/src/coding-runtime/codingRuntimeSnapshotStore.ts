@@ -121,6 +121,7 @@ export interface CodingRuntimeSnapshot {
   readonly modelSource: CodingWorkbenchModelSource;
   readonly failureCode?: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly processGuardUnavailable?: true | undefined;
+  readonly windowsProcessTracking?: true | undefined;
   /**
    * Why a `paused` run is paused, when a governed tool asked for a decision only a local human can
    * make. Durable so a BFF restart cannot leave the operator looking at a paused run with nothing
@@ -315,7 +316,7 @@ export interface CodingRuntimeSnapshotStore {
    * The Workbench used to display the run. Optional only for injected legacy/test stores.
    */
   readonly workbenchSlotOf?: (runId: string) => number | undefined;
-  readonly recordProcessGuardUnavailable?: (runId: string) => void;
+  readonly recordProcessGuardUnavailable?: (runId: string, windowsProcessTracking?: true) => void;
   /**
    * Records why a run that asked to continue its task's session works in a fresh one, once that
    * fresh session exists. It rides on the run's own row, so it survives a restart and is removed
@@ -401,6 +402,7 @@ interface Row {
   readonly pause_reason: CodingWorkbenchOperatorDecision | null;
   readonly verification_gap: CodingWorkbenchVerificationGap | null;
   readonly process_guard_unavailable: number;
+  readonly windows_process_tracking: number;
   readonly stop_cause: CodingWorkbenchStopCause | null;
   readonly verification_gap_detail: CodingWorkbenchVerificationGapDetail | null;
   readonly created_at: string;
@@ -481,7 +483,7 @@ export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
 ): CodingRuntimeRunStore {
-  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode, admitted_identities, process_guard_unavailable`;
+  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode, admitted_identities, process_guard_unavailable, windows_process_tracking`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
@@ -532,7 +534,7 @@ export function createCodingRuntimeRunStore(
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
   const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
   const recordProcessGuardUnavailable = db.prepare(
-    "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1 WHERE run_id = ?",
+    "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = ? WHERE run_id = ?",
   );
   const freshReasonOf = db.prepare(
     "SELECT fresh_session_reason FROM coding_runtime_snapshots WHERE run_id = ?",
@@ -697,8 +699,11 @@ export function createCodingRuntimeRunStore(
     get: one,
     workbenchSlotOf: (runId): number | undefined =>
       (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
-    recordProcessGuardUnavailable(runId): void {
-      if (recordProcessGuardUnavailable.run(runId).changes !== 1)
+    recordProcessGuardUnavailable(runId, windowsProcessTracking): void {
+      if (
+        recordProcessGuardUnavailable.run(windowsProcessTracking === true ? 1 : 0, runId)
+          .changes !== 1
+      )
         throw new Error("runtime snapshot was not found");
     },
     recordFreshSessionReason(runId, reason): void {
@@ -870,11 +875,20 @@ function settlementReasons(
   };
 }
 
+function guardStatus(
+  row: Row,
+): Pick<CodingRuntimeSnapshot, "processGuardUnavailable" | "windowsProcessTracking"> {
+  return {
+    ...(row.process_guard_unavailable === 1 ? { processGuardUnavailable: true } : {}),
+    ...(row.windows_process_tracking === 1 ? { windowsProcessTracking: true } : {}),
+  };
+}
+
 function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
   if (!row) return undefined;
   const value: CodingRuntimeSnapshot = {
     schemaVersion: "1",
-    ...(row.process_guard_unavailable === 1 ? { processGuardUnavailable: true } : {}),
+    ...guardStatus(row),
     runId: row.run_id,
     state: row.state,
     revision: row.revision,

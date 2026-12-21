@@ -226,6 +226,7 @@ export interface CodingAppSessionSafeActivityContent {
 /** Live only. Never copy a model response or an activity snapshot for a gauge reading. */
 export interface CodingAppSessionModelProgress {
   readonly kind: "model-progress";
+  readonly turnId?: string | undefined;
   readonly runId: string;
   readonly step: number;
   readonly chars: number;
@@ -339,7 +340,8 @@ function serializedUtf8Bytes(value: object): number {
 }
 
 function checkModelProgress(value: Record<string, unknown>, path: string, errors: string[]): void {
-  errors.push(...exactKeys(value, ["kind", "runId", "step", "chars"], path));
+  errors.push(...exactKeys(value, ["kind", "runId", "turnId", "step", "chars"], path));
+  if ("turnId" in value) validateSafeId(value.turnId, path + ".turnId", errors, 128);
   validateSafeId(value.runId, path + ".runId", errors, 128);
   for (const [field, minimum] of [
     ["step", 1],

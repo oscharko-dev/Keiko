@@ -1,3 +1,4 @@
+import { ROLLBACK_INCOMPLETE_MESSAGE } from "../editor/changesetWriteFailure.js";
 import { createHash } from "node:crypto";
 import type {
   CodingWorkbenchRuntimeFailureCode,
@@ -1184,6 +1185,7 @@ const EDIT_REFUSAL_REASONS = [
   "EDIT_PREPARE_FAILED",
   "WORKSPACE_ACCESS_LOST",
   "EDIT_MUTATION_FAILED",
+  "EDIT_ROLLBACK_INCOMPLETE",
   "CHANGE_REJECTED",
   "EDIT_CLIENT_ERROR",
   "UNCLASSIFIED",
@@ -1273,6 +1275,7 @@ const EDIT_REFUSAL_ERROR_KINDS: Readonly<Record<EditRefusalReason, ActivityLogEr
   TIMED_OUT: "timeout",
   CANCELLED: "cancelled",
   EDIT_MUTATION_FAILED: "internal",
+  EDIT_ROLLBACK_INCOMPLETE: "internal",
   UNCLASSIFIED: "unknown",
 };
 
@@ -1858,6 +1861,8 @@ async function executeServerPreparedEdit(
   if (result.status === "succeeded")
     return completedEdit(deps, correlationId, completion, evidence);
   discardMutationLease(deps, input.leaseRequest);
+  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE)
+    return editRefused(deps, correlationId, "EDIT_ROLLBACK_INCOMPLETE", evidence);
   if (input.signal.aborted) return editRefused(deps, correlationId, "CANCELLED", evidence);
   return editRefused(
     deps,
@@ -1983,6 +1988,7 @@ function editFailureReasonCode(
 ): string | undefined {
   if (!result.ok) return result.error.code;
   const outcome = result.value.result;
+  if (outcome.message === ROLLBACK_INCOMPLETE_MESSAGE) return "EDIT_ROLLBACK_INCOMPLETE";
   return outcome.conflict?.code ?? outcome.failure?.code;
 }
 

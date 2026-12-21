@@ -1,3 +1,4 @@
+import { ROLLBACK_INCOMPLETE_MESSAGE, WRITE_ROLLED_BACK_MESSAGE } from "./changesetWriteFailure.js";
 // Issue #1392 — BFF routes for the editor-agent control plane: session discovery, snapshot read/write,
 // action queueing, browser result reporting, and the SSE event stream. The durable control-plane state
 // (session registry, live bridge tracking, bounded action queue, timeouts, fan-out) lives in
@@ -2039,9 +2040,7 @@ function projectChangeset(
 // by forcing applyPatch to fail deep inside a queued changeset commit.
 export function applyChangesetErrorMessage(error: unknown): string {
   if (error instanceof PatchApplyError) {
-    return error.rollbackIncomplete
-      ? "The changeset write failed. Some files could not be restored. Review the workspace."
-      : "The changeset write failed and was rolled back.";
+    return error.rollbackIncomplete ? ROLLBACK_INCOMPLETE_MESSAGE : WRITE_ROLLED_BACK_MESSAGE;
   }
   if (error instanceof PatchValidationError) {
     return "The selected changeset no longer passes patch validation.";

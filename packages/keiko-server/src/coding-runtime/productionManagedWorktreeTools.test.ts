@@ -1,3 +1,4 @@
+import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import type { VerificationCommandPreview } from "../editor/verificationRunner.js";
 import { verificationPlanDigest } from "./verificationApprovalPreview.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
@@ -2301,14 +2302,14 @@ describe("production managed worktree tools", () => {
 
   // The report the real verifier produces on a host without an enforcing isolation backend: the
   // step is denied and nothing is spawned.
-  async function noBackendReport(): Promise<{
+  async function noBackendReport(probeRoot?: string): Promise<{
     readonly report: VerificationReport;
     readonly spawn: ReturnType<typeof vi.fn>;
   }> {
     const spawn = vi.fn(() => {
       throw new TypeError("verification must not spawn without isolation");
     });
-    const root = "/managed/worktree";
+    const root = probeRoot ?? "/managed/worktree";
     const report = await runVerification(
       {
         workspaceRoot: root,
@@ -2340,12 +2341,56 @@ describe("production managed worktree tools", () => {
           watch: vi.fn((): (() => void) => (): void => undefined),
         },
         networkEnforcement: "enforce-or-fail-closed",
-        enforcedNetworkAvailable: false,
+        enforcedNetworkAvailable: probeRoot !== undefined,
+        ...(probeRoot === undefined
+          ? {}
+          : {
+              dependencyBootstrap: "auto" as const,
+              resolveDependencyInstallTarget: (): Promise<never> =>
+                Promise.reject(
+                  new CommandDeniedError("isolation unavailable: Windows step", "node"),
+                ),
+            }),
         now: () => 1000,
       },
     );
     return { report, spawn };
   }
+
+  it("carries a denied metadata probe through the verifier and mapped Workbench tool", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-denied-target-")));
+    try {
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({
+          name: "demo",
+          scripts: { test: "node --test" },
+          dependencies: { "left-pad": "1.0.0" },
+        }),
+      );
+      const { report, spawn } = await noBackendReport(root);
+      expect(report.overallStatus).toBe("failed");
+      expect(report.dependencies?.state).toBe("refused");
+      expect(report.results[0]?.status).toBe("denied");
+      const verificationBlocked = vi.fn();
+      const facade = verificationFacade({
+        runToReport: () => Promise.resolve(report),
+        records: [],
+        verificationBlocked,
+      });
+      const result = await executeVerification(facade, "verification-target-probe");
+      expect(result).toMatchObject({
+        status: "failed",
+        reasonCode: "VERIFICATION_ISOLATION_UNAVAILABLE",
+      });
+      expect(codingToolVerificationPresentation(result)).toEqual({
+        verificationOutcome: "isolation-unavailable",
+      });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   // A run whose model has a shell of its own (the native profile) keeps the way it always had on
   // such a host: the repository's check in that shell counts as the verification. Naming the host

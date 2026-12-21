@@ -1134,7 +1134,6 @@ function installState(result: CommandResult, aborted: boolean): VerificationDepe
 // The command boundary REJECTS on its own wall-time ceiling and on an abort; it does not resolve
 // with a timed-out result. Both are named for what they are, never collapsed into a generic failure.
 function rejectedInstallState(error: unknown): VerificationDependencyState {
-  if (error instanceof CommandDeniedError) return "refused";
   if (error instanceof CommandTimeoutError) return "timed-out";
   return error instanceof CommandCancelledError ? "cancelled" : "failed";
 }

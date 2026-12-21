@@ -1523,6 +1523,8 @@ function validVerificationFailureLocations(
 // #3873: the model sees one edit form, exact replacements plus deletions and renames, so these
 // sentences name that form and never a patch the schema does not offer.
 const EDIT_FAILURE_GUIDANCE: Readonly<Record<string, string>> = {
+  EDIT_ROLLBACK_INCOMPLETE:
+    "Some files could not be restored. Stop editing and ask the user to review the workspace.",
   CONTENT_HASH_MISMATCH:
     "The file changed after the read that produced expectedContentHash; an earlier successful edit of yours changes it too. Re-read the file with keiko_workspace_read, copy its current text and digest, and submit a fresh edit. Do not resend the same edit.",
   INVALID_EDITS:

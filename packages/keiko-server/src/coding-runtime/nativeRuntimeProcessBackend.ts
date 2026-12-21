@@ -1,3 +1,4 @@
+import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -230,20 +231,30 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         prepared.discard();
         return this.unguardedFallback(request, outcome, admission);
       }
-      try {
-        return this.spawnConfined(request, sandbox, prepared);
-      } catch (error) {
-        if (!(error instanceof HelperNotCreated)) throw error;
-        const failure = await error.creationError;
-        if (!("code" in failure) || !isCreationRefusal(failure.code)) throw failure;
-        return this.unguardedFallback(request, "spawn-refused", admission);
-      }
+      return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
       prepared?.discard();
-      recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
-      throw error;
+      const cause = error instanceof HelperNotCreated ? await error.creationError : error;
+      recordNativeConfinementFailure(this.options.activityLog, request.runId, cause);
+      throw cause;
     }
   };
+
+  private async launchProbedTree(
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    prepared: PreparedNativeHelper,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<RuntimeProcessTree> {
+    try {
+      return this.spawnConfined(request, sandbox, prepared);
+    } catch (error) {
+      if (!(error instanceof HelperNotCreated)) throw error;
+      const failure = await error.creationError;
+      if (!("code" in failure) || !isCreationRefusal(failure.code)) throw failure;
+      return this.unguardedFallback(request, "spawn-refused", admission);
+    }
+  }
 
   // #4931 (ADR-0043 D21): application control that blocks the supervisor copy must not block the
   // run. When the verified copy cannot start, the runtime runs as a plain child process guarded by
@@ -310,6 +321,12 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       const reason = await tree.macosFallbackReason(signal);
       return reason === undefined ? { tree } : { reason };
     } catch (error) {
+      if (error instanceof HelperNotCreated) {
+        const failure = await error.creationError;
+        if ("code" in failure && isCreationRefusal(failure.code))
+          return { reason: "helper-start-failed" };
+        throw failure;
+      }
       if (error instanceof MacosSupervisorProfileTooLarge)
         return { reason: "launch-profile-too-large" };
       throw error;
@@ -317,7 +334,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   }
 
   public processGuardUnavailable(tree: RuntimeProcessTree): boolean {
-    return this.sandboxOnlyTrees.has(tree);
+    return tree instanceof WindowsUnguardedRuntimeTree || this.sandboxOnlyTrees.has(tree);
   }
 
   private spawnConfined(
@@ -1227,14 +1244,6 @@ export async function prepareVerifiedHelperExecutionCopy(
   }
 }
 
-// Keep OS process creation distinct from admission, packet encoding and later pipe errors.
-// Only a process that never obtained a pid is eligible for a second launch.
-class HelperNotCreated extends Error {
-  public constructor(public readonly creationError: Promise<Error>) {
-    super("native-runtime-helper-not-created");
-  }
-}
-
 function createHelperChild(
   helperPath: string,
   args: readonly string[],
@@ -1246,14 +1255,7 @@ function createHelperChild(
       detached: false,
       stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
     });
-    if (child.pid === undefined) {
-      // Node reports some refusals asynchronously and can omit stdio altogether.
-      throw new HelperNotCreated(
-        new Promise((resolve) => {
-          child.once("error", resolve);
-        }),
-      );
-    }
+    requireCreatedChild(child);
     return child;
   } catch (error) {
     if (error instanceof Error && "code" in error && isCreationRefusal(error.code))

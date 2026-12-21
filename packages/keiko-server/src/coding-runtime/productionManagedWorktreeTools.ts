@@ -2272,6 +2272,8 @@ function modelFacingStatus(report: VerificationReport): Exclude<VerificationStat
     report.results.some((result) => result.status === status),
   );
   if (executedRed !== undefined) return executedRed;
+  if (report.dependencies?.state === "refused" && report.results.some(isIsolationUnavailableDenial))
+    return "denied";
   if (
     report.dependencies !== undefined &&
     VERIFICATION_DEPENDENCY_FAILURE_STATES.has(report.dependencies.state)

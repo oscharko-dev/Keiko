@@ -346,7 +346,13 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(os.spawned).toEqual([
       { executable: setup.paths.runtime, args: ["serve"], cwd: setup.paths.workspace },
     ]);
+    expect(result.processGuardUnavailable).toBe(true);
     expect(result.sandboxAttestation.isolation).toBe("process-guard-unavailable");
+    expect(result.sandboxAttestation).toMatchObject({
+      backend: "windows-process-tree",
+      plannedBackend: "windows-wfp",
+      networkEnforced: false,
+    });
     const guard = proofOf(setup, "runtime.process-guard.unavailable");
     expect(guard.level).toBe("warn");
     expect(
@@ -471,6 +477,51 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(os.killed).toEqual([300, 400]);
   });
 
+  it.each([100, 200])(
+    "retires a reused parent %i even after its replacement exits",
+    async (pid) => {
+      const os = fakeHost([
+        { pid: 100, parentPid: 1, createdAt: "100" },
+        { pid: 200, parentPid: 100, createdAt: "200" },
+      ]);
+      const setup = windowsSetup("spawn-refused", os.host);
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (result?.ok !== true) throw new Error("expected fallback");
+      os.child().emit("exit", 0);
+      os.setListing((call) =>
+        call === 1
+          ? [{ pid, parentPid: 1, createdAt: "350" }]
+          : [{ pid: 400, parentPid: pid, createdAt: "400" }],
+      );
+      await setup.backend.reconcileTreeExit(result.tree);
+      expect(os.killed).toEqual([]);
+    },
+  );
+
+  it("waits for a poll that observed a transient parent before reporting cleanup", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    let release!: (value: readonly UnguardedProcessEntry[]) => void;
+    const poll = new Promise<readonly UnguardedProcessEntry[]>((resolve) => {
+      release = resolve;
+    });
+    const host = {
+      ...os.host,
+      listProcesses: vi.fn(() => os.host.listProcesses()).mockImplementationOnce(() => poll),
+    };
+    const setup = windowsSetup("spawn-refused", host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected fallback");
+    os.table.push({ pid: 400, parentPid: 300, createdAt: "400" });
+    const proof = setup.backend.reconcileTreeExit(result.tree);
+    expect(host.listProcesses).toHaveBeenCalledTimes(1);
+    release([
+      { pid: 100, parentPid: 1, createdAt: "100" },
+      { pid: 300, parentPid: 100, createdAt: "300" },
+    ]);
+    await expect(proof).resolves.toBe(true);
+    expect(os.killed).toEqual([400]);
+  });
+
   it("survives a pipe error and still ends the tree with the reap", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
     const setup = windowsSetup("spawn-refused", os.host);
@@ -583,6 +634,40 @@ describe("the helper launch probe", () => {
       expect(execute).toHaveBeenCalledTimes(count);
     },
   );
+
+  it.each(["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"])(
+    "propagates callback resource failure %s",
+    async (code) => {
+      const failure = Object.assign(new Error("unavailable resource"), { code });
+      execute.mockImplementation(
+        (_file, _args, _options, callback: (error: Error, stdout: string) => void) => {
+          queueMicrotask(() => {
+            callback(failure, "");
+          });
+        },
+      );
+      await expect(probeWindowsHelperLaunch("helper", admission.signal)).rejects.toBe(failure);
+      expect(execute).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("consumes a pending creation error when the runtime itself has no pid or pipes", async () => {
+    const failure = Object.assign(new Error("out of files"), { code: "EMFILE" });
+    const child = new EventEmitter();
+    let observed = false;
+    createProcess.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        observed = child.listenerCount("error") > 0;
+        if (observed) child.emit("error", failure);
+      });
+      return child;
+    });
+    const setup = windowsSetup("spawn-refused", windowsUnguardedProcessHost());
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    expect(result?.ok).toBe(false);
+    expect(observed).toBe(true);
+    expect(createProcess).toHaveBeenCalledTimes(1);
+  });
 
   it("never attempts a probe on a cancelled admission", async () => {
     const signal = AbortSignal.abort(new Error("cancelled"));

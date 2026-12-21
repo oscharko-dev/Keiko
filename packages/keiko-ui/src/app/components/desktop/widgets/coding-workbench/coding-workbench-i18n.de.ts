@@ -1558,6 +1558,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Wartet auf deine Entscheidung",
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
+  "codingWorkbench.runStatus.windowsProcessTracking":
+    "Der optionale Windows-Prozesswächter ist nicht verfügbar. Keiko erfasst die Prozesse, um sie am Ende zu beenden. Einige Prüfungen sind möglicherweise nicht verfügbar.",
   "codingWorkbench.runStatus.processGuardUnavailable":
     "Prozessschutz ist nicht verfügbar. Die macOS-Sandbox grenzt diesen Lauf ein. Endpoint Security kann das Prozessende für diesen Lauf nicht bestätigen.",
   "codingWorkbench.runStatus.answeredWithoutTools":
@@ -1791,6 +1793,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Änderung konnte nicht vorbereitet werden.",
   "codingWorkbench.activity.editRefusal.WORKSPACE_ACCESS_LOST":
     "Keiko hat den Zugriff auf den Arbeitsordner verloren.",
+  "codingWorkbench.activity.editRefusal.EDIT_ROLLBACK_INCOMPLETE":
+    "Einige Dateien konnten nicht wiederhergestellt werden. Prüfe den Arbeitsbereich, bevor du fortfährst.",
   "codingWorkbench.activity.editRefusal.EDIT_MUTATION_FAILED":
     "Das Schreiben der Änderung in die Datei ist fehlgeschlagen.",
   "codingWorkbench.activity.editRefusal.ci-observation-required":

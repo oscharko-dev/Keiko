@@ -63,6 +63,18 @@ function assertContainedParent(root: string, absolutePath: string): void {
   assertContained(root, realParent);
 }
 
+// A short write can split a UTF-8 code point. Continue from the byte offset and only rename
+// the temporary file when every byte has been written.
+function writeComplete(fd: number, content: string): void {
+  const bytes = Buffer.from(content, "utf8");
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = writeSync(fd, bytes, offset, bytes.length - offset);
+    if (written <= 0) throw new Error("workspace writer could not complete the write");
+    offset += written;
+  }
+}
+
 function writeFileNoFollow(absolutePath: string, content: string): void {
   const dir = dirname(absolutePath);
   const existingMode = existingFileMode(absolutePath);
@@ -77,7 +89,7 @@ function writeFileNoFollow(absolutePath: string, content: string): void {
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW_WRITE_FLAG,
       existingMode,
     );
-    writeSync(fd, content, 0, "utf8");
+    writeComplete(fd, content);
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;

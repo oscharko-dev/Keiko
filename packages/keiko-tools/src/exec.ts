@@ -2595,7 +2595,10 @@ function spawnChild(
       ...(target.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
       ...stepDescriptors(target),
     });
-    startConfinedStep(child, { target, deps, state, frames, deadline });
+    // A pid-less child has no descriptors to configure. Let settleOnClose observe the
+    // pending OS error and release the step exactly once.
+    if (child.pid !== undefined)
+      startConfinedStep(child, { target, deps, state, frames, deadline });
     return child;
   } catch (error) {
     cleanup(state, input.signal);
@@ -2801,8 +2804,8 @@ function failWindowsStepControl(ctx: ExecContext, message: string): void {
 
 function runSpawnedChild(ctx: ExecContext): Promise<CommandResult> {
   return new Promise<CommandResult>((resolve, reject) => {
-    wireStreams(ctx.child, ctx.buffers, ctx.deps, ctx.state, ctx.input);
     settleOnClose(ctx, resolve, reject);
+    wireStreams(ctx.child, ctx.buffers, ctx.deps, ctx.state, ctx.input);
     if (ctx.deadline.preventsStepLaunch()) {
       armTimersAndAbort(ctx);
       return;

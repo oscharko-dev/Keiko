@@ -360,6 +360,40 @@ describe("the model's speed in a run", () => {
     expect(screen.getByRole("status")).toHaveTextContent("slow to answer.42 s");
   });
 
+  it("ends the first-step wait on provider output before a tool appears in the feed", () => {
+    vi.useFakeTimers();
+    const frame = (chars: number, turn = "turn-1"): ReactNode => {
+      const feed = feedOf([], [userMessage("msg-1")]);
+      return (
+        <TimelineOf
+          active
+          feed={{ ...feed, turns: feed.turns.map((entry) => ({ ...entry, turnId: turn })) }}
+          modelProgress={{
+            kind: "model-progress",
+            runId: "run-1",
+            turnId: "turn-1",
+            step: 1,
+            chars,
+          }}
+        />
+      );
+    };
+    const view = render(frame(0));
+    for (let index = 1; index <= 12; index += 1) {
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      view.rerender(frame(120 * index));
+    }
+    expect(speedButton()).toHaveAccessibleName(/about 30 tokens per second/u);
+    expect(screen.queryByText(/slow to answer/u)).toBeNull();
+    view.rerender(frame(1440, "turn-2"));
+    act(() => {
+      vi.advanceTimersByTime(11_000);
+    });
+    expect(screen.getByText(/slow to answer/u)).toBeInTheDocument();
+  });
+
   it("measures tool-only output and sparse history without counting a later text batch twice", () => {
     vi.useFakeTimers();
     const frame = (chars: number, step = 1): ReactNode => (

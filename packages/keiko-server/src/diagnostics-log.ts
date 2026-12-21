@@ -855,6 +855,8 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "The selected changeset projection failed.",
   "The selected changeset no longer passes patch validation.",
   "The changeset could not be applied atomically.",
+  "The changeset write failed and was rolled back.",
+  "The changeset write failed. Some files could not be restored. Review the workspace.",
   "The bounded status read was unavailable.",
   "The bounded diff read was unavailable.",
   "The bounded blame read was unavailable.",
