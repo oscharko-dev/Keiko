@@ -145,11 +145,11 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private readonly descendants = new Map<number, string>();
   private rootCreatedAt: string | undefined;
   private readonly child: UnguardedChildProcess;
-  private readonly poll: NodeJS.Timeout;
+  private poll: NodeJS.Timeout | undefined;
   private rootExit: { readonly code: number | null } | undefined;
   private proof: Promise<boolean> | undefined;
 
-  public constructor(
+  private constructor(
     private readonly launch: UnguardedTreeLaunch,
     private readonly host: UnguardedProcessHost,
     private readonly activityLog: ServerLogSink,
@@ -173,6 +173,20 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     for (const pipe of [this.stdin, this.stdout, this.stderr]) {
       pipe.on("error", () => undefined);
     }
+  }
+
+  /** Starts the tree and its descendant tracking; the only way to obtain a tree. */
+  public static start(
+    launch: UnguardedTreeLaunch,
+    host: UnguardedProcessHost,
+    activityLog: ServerLogSink,
+  ): WindowsUnguardedRuntimeTree {
+    const tree = new WindowsUnguardedRuntimeTree(launch, host, activityLog);
+    tree.startTracking();
+    return tree;
+  }
+
+  private startTracking(): void {
     void this.trackDescendants();
     this.poll = setInterval(() => {
       void this.trackDescendants();

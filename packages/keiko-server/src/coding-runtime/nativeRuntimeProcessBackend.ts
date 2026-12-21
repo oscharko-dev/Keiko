@@ -233,7 +233,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     });
     admission.signal.throwIfAborted();
     admission.beforeSpawn();
-    return new WindowsUnguardedRuntimeTree(
+    return WindowsUnguardedRuntimeTree.start(
       { runId: request.runId, args: request.args, env: request.env, ...paths },
       this.options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
       this.options.activityLog,
