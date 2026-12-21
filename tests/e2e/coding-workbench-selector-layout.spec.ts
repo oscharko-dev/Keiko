@@ -99,7 +99,9 @@ test("the short Workbench keeps the draft and Stop above the workspace edge @smo
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 490 });
-  await page.addInitScript(() => localStorage.setItem("keiko.locale", "en"));
+  await page.addInitScript(() => {
+    localStorage.setItem("keiko.locale", "en");
+  });
   const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
   await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`, (route) =>
     route.fulfill({ json: { session: "active", questions: [] } }),

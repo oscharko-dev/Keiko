@@ -271,6 +271,24 @@ describe("ModelSpeedGauge", () => {
     fireEvent.pointerDown(document.body, { pointerType: "touch" });
     expect(gauge()).not.toHaveAttribute("data-open");
   });
+
+  it("keeps its open details aligned when the window moves without scrolling or resizing", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const { unmount } = renderWindow("en", {});
+    try {
+      const bounds = vi.spyOn(face(), "getBoundingClientRect");
+      bounds.mockReturnValue(new DOMRect(100, 240, 30, 30));
+      fireEvent.pointerUp(face(), { pointerType: "touch" });
+      const tip = screen.getByRole("tooltip");
+      expect(tip).toHaveStyle({ left: "100px" });
+
+      bounds.mockReturnValue(new DOMRect(160, 240, 30, 30));
+      act(() => vi.advanceTimersToNextFrame());
+      expect(tip).toHaveStyle({ left: "160px" });
+    } finally {
+      unmount();
+    }
+  });
 });
 
 describe("ModelSpeedGauge outside a window", () => {

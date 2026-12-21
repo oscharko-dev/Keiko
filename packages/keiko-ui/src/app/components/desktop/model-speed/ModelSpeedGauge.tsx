@@ -214,32 +214,32 @@ function useGaugeTipPosition(
     const tip = panel.current;
     const reading = content.current;
     if (anchor === null || tip === null || reading === null) return;
+    let frame = 0;
+    let previous = "";
+    const gap = parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
     const update = (): void => {
-      const gap = parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
       const height = reading.scrollHeight + tip.offsetHeight - tip.clientHeight;
-      setPosition(
-        viewportOverlayPosition({
-          anchor: anchor.getBoundingClientRect(),
-          width: tip.offsetWidth,
-          height,
-          viewportWidth: window.innerWidth,
-          viewportHeight: window.innerHeight,
-          gap,
-          preferUp: true,
-          minimumHeightAbove: height,
-        }),
-      );
+      const position = viewportOverlayPosition({
+        anchor: anchor.getBoundingClientRect(),
+        width: tip.offsetWidth,
+        height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        gap,
+        preferUp: true,
+        minimumHeightAbove: height,
+      });
+      const key = JSON.stringify(position);
+      if (key !== previous) {
+        previous = key;
+        setPosition(position);
+      }
+      // Floating windows and the workspace can move using transforms without firing a resize
+      // or scroll event. Follow the anchor only while the tooltip is mounted.
+      frame = requestAnimationFrame(update);
     };
     update();
-    const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
-    resize?.observe(tip);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return (): void => {
-      resize?.disconnect();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
+    return (): void => cancelAnimationFrame(frame);
   }, [content, panel, trigger]);
   return position;
 }
