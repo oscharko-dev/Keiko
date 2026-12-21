@@ -14,6 +14,14 @@ async function registerCheckout(page: Page, name = "Workbench frame fixture"): P
   expect(project.ok(), await project.text()).toBe(true);
 }
 
+function waitForLocalBinding(page: Page): ReturnType<Page["waitForResponse"]> {
+  return page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/task-workspaces/local" &&
+      response.request().method() === "POST",
+  );
+}
+
 function composerSpacing(input: Locator): Promise<{
   readonly cardPadding: string;
   readonly inputToFooterGap: string;
@@ -43,11 +51,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
 
-  const binding = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/task-workspaces/local" &&
-      response.request().method() === "POST",
-  );
+  const binding = waitForLocalBinding(page);
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   expect((await binding).ok()).toBe(true);
 
@@ -101,7 +105,9 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
   await page.goto("/");
 
   const launcher = page.getByRole("button", { name: /^(Coding Workbench|Coding-Workbench)$/u });
+  const binding = waitForLocalBinding(page);
   await launcher.press("Enter");
+  expect((await binding).ok()).toBe(true);
   // The keyboard launcher brings its new Workbench to the front even if another slot was restored.
   const window = page
     .locator('.window[data-top="true"]')
