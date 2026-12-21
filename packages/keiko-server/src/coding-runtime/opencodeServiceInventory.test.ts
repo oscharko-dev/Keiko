@@ -94,6 +94,27 @@ function matrixRows(document: string): ReadonlySet<string> {
 }
 
 describe(`OpenCode ${OPENCODE_PINNED_VERSION} producer inventory fixture`, () => {
+  it("counts the individual capability decisions in the native profile summary", () => {
+    const guide = readFileSync(DOCUMENT_URL, "utf8");
+    const rows = guide.split("\n").filter((line) => /^\| [TSC]\d{2} \|/u.test(line));
+    const decisions = rows.map((row) => row.split("|")[4]?.trim());
+    const summary = guide.split("### 3.4 Summary")[1]?.split("###")[0] ?? "";
+    const counts = new Map(
+      summary
+        .split("\n")
+        .filter((line) => line.startsWith("| "))
+        .map((row) => {
+          const [, label, count] = row.split("|");
+          return [label?.trim(), Number(count)] as const;
+        }),
+    );
+    expect(counts.get("Total")).toBe(rows.length);
+    for (const decision of new Set(decisions))
+      expect(counts.get(decision), decision).toBe(
+        decisions.filter((value) => value === decision).length,
+      );
+  });
+
   // Producer facts of the pinned version: an upgrade changes them together with the fixture.
   it("is the inventory of the pinned version and has not been truncated", () => {
     expect(CURRENT.version).toBe(OPENCODE_PINNED_VERSION);
