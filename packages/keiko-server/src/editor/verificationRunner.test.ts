@@ -959,6 +959,33 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     expect(selected?.extra).not.toHaveProperty("trustBasis");
   });
 
+  it("identifies the shared host before trust and keeps an explicit container verdict", async () => {
+    const sharedHostPlatform = { os: "darwin", cpu: "arm64" } as const;
+    const isolation = { probe: { available: true, backend: "container-docker" }, durationMs: 1 };
+    const order: string[] = [];
+    const manager = makeManager({
+      probeIsolation: (_cwd, _correlationId, host) => {
+        order.push("probe");
+        expect(host).toEqual(sharedHostPlatform);
+        return Promise.resolve(isolation);
+      },
+      isWorkspaceTrustedForPackageScripts: () => {
+        order.push("trust");
+        return true;
+      },
+      execute: (args) => {
+        order.push("execute");
+        expect(args.sharedHostPlatform).toEqual(sharedHostPlatform);
+        expect(args.isolation).toBe(isolation);
+        return Promise.resolve({ report: report(["typecheck"]), probe: isolation.probe });
+      },
+    });
+    await manager.runToReport(input({ sharedHostPlatform }), new AbortController().signal);
+    expect(order.at(0)).toBe("probe");
+    expect(order).toContain("trust");
+    expect(order.at(-1)).toBe("execute");
+  });
+
   it("still asks for script trust when this host can isolate the step (#4519)", async () => {
     const port = fakePort(report(["typecheck"]));
     const manager = makeManager({

@@ -43,6 +43,7 @@ import {
   type NetworkIsolationProbe,
   planIsolationProbe,
   probedStepRunDeps,
+  timedNetworkIsolationProbe,
   type ExecuteVerificationArgs,
 } from "./verificationExecution.js";
 
@@ -692,12 +693,140 @@ describe("planIsolationProbe (#4496)", () => {
     ).toBe("seatbelt");
     expect(probedStepRunDeps(probe, undefined, { ...installed, docker: false })).toEqual({
       enforcedNetworkAvailable: true,
+      sandboxAvailability: { ...installed, docker: false },
       stepsShareHostTree: true,
     });
     expect(probedStepRunDeps({ available: false, backend: "seatbelt" }, undefined, NONE)).toEqual({
       enforcedNetworkAvailable: false,
     });
   });
+
+  const mac = {
+    ...NONE,
+    seatbelt: true,
+    seatbeltDescendantOwner: true,
+    docker: true,
+    podman: true,
+  };
+  const shared = { os: "darwin", cpu: process.arch === "arm64" ? "arm64" : "x64" } as const;
+
+  it("uses the qualified Mac host for a shared tree even with a served Docker and Podman", () => {
+    const dockerServed = vi.fn(() => true);
+    const probe = planIsolationProbe("/work/repo", mac, "darwin", dockerServed, shared);
+    expect(probe).toEqual({ available: true, backend: "seatbelt" });
+    expect(dockerServed).not.toHaveBeenCalled();
+    const deps = probedStepRunDeps(probe, undefined, mac);
+    expect(deps).toEqual({
+      enforcedNetworkAvailable: true,
+      stepsShareHostTree: true,
+      sandboxAvailability: { ...mac, docker: false, podman: false },
+    });
+    const decision = sandbox.planIsolatedRun(
+      {
+        command: "node",
+        args: [],
+        cwd: "/work/repo",
+        network: "none",
+        filesystem: "execution-root",
+      },
+      deps.sandboxAvailability ?? mac,
+      "darwin",
+    );
+    expect(decision).toMatchObject({
+      kind: "wrapped",
+      attestation: { backend: "seatbelt", networkEnforced: true, filesystemEnforced: true },
+    });
+  });
+
+  it("keeps container selection for an unshared, foreign or unqualified host", () => {
+    const served = (): boolean => true;
+    const foreign = {
+      ...shared,
+      cpu: shared.cpu === "arm64" ? ("x64" as const) : ("arm64" as const),
+    };
+    for (const probe of [
+      planIsolationProbe("/work/repo", mac, "darwin", served),
+      planIsolationProbe("/work/repo", mac, "darwin", served, foreign),
+      planIsolationProbe("/work/repo", mac, "linux", served, shared),
+      planIsolationProbe("/work/repo", mac, "darwin", served, { ...shared, os: "linux" }),
+      planIsolationProbe("/work/repo", { ...mac, seatbelt: false }, "darwin", served, shared),
+      planIsolationProbe(
+        "/work/repo",
+        { ...mac, seatbeltDescendantOwner: false },
+        "darwin",
+        served,
+        shared,
+      ),
+    ])
+      expect(probe).toEqual({ available: true, backend: "container-docker" });
+    expect(
+      planIsolationProbe("/work/repo", { ...NONE, seatbelt: true }, "darwin", served, shared),
+    ).toEqual({ available: false, backend: "none" });
+  });
+
+  it("pins a shared Mac probe to Seatbelt when Podman alone is installed", async () => {
+    const installed = { ...mac, docker: false };
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("darwin");
+    const backends = vi.spyOn(sandbox, "probeBackends").mockReturnValue(installed);
+    try {
+      const timed = await timedNetworkIsolationProbe("/work/repo", undefined, undefined, shared);
+      expect(timed.probe).toEqual({ available: true, backend: "seatbelt" });
+      expect(probedStepRunDeps(timed.probe, undefined, timed.installed)).toMatchObject({
+        stepsShareHostTree: true,
+        sandboxAvailability: { docker: false, podman: false },
+      });
+    } finally {
+      platform.mockRestore();
+      backends.mockRestore();
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "runs the shared Mac check under real Seatbelt with a recorded descendant proof",
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-shared-mac-")));
+      try {
+        // The script must retain its UTF-8 locale. The Perl member uses only ASCII and
+        // must never need a locale file outside the execution-root profile.
+        for (const key of ["LC_ALL", "LC_CTYPE", "LANG"]) vi.stubEnv(key, "C.UTF-8");
+        await writeFile(
+          join(root, "package.json"),
+          JSON.stringify({ name: "fixture", scripts: { typecheck: "node verify.cjs" } }),
+        );
+        await writeFile(
+          join(root, "verify.cjs"),
+          `for (const name of ["LC_ALL", "LC_CTYPE", "LANG"]) require("node:assert/strict").equal(process.env[name], "C.UTF-8");`,
+        );
+        const workspace = detectWorkspaceAt(root);
+        const catalog = detectScripts(workspace);
+        const installed = sandbox.probeBackends();
+        const probe = planIsolationProbe(root, installed, "darwin", () => true, shared);
+        expect(probe).toEqual({ available: true, backend: "seatbelt" });
+        const records: ServerLogEvent[] = [];
+        const result = await executeVerificationEnforced({
+          workspace,
+          plan: buildVerificationPlan(workspace, catalog, { only: ["typecheck"] }),
+          approvedScriptsDigest: scriptTableDigest(catalog.scripts),
+          sharedHostPlatform: shared,
+          isolation: { installed, probe, durationMs: 0 },
+          signal: new AbortController().signal,
+          correlationId: "shared-mac-check",
+          activityLog: { write: (event): void => void records.push(event) },
+        });
+        assertRanUnderEnforcedIsolation(result.report);
+        expect(result.networkEnforcement).toBe("enforce-or-fail-closed");
+        expect(
+          records.find((event) => event.op === "coding-runtime.descendants.swept"),
+        ).toMatchObject({
+          correlationId: "shared-mac-check",
+          extra: { outcome: "clean" },
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("leaves every other backend's run as the probe found it", () => {
     const probe = { available: true, backend: "container-docker" } as const;

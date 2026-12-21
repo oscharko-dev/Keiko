@@ -657,7 +657,11 @@ export interface VerificationRunnerManagerOptions {
   // under that very verdict, its steps refused as isolation unavailable. Absent, trust is asked
   // first and the execution probes for itself, as before.
   readonly probeIsolation?:
-    | ((cwd: string, correlationId: string | undefined) => Promise<TimedNetworkIsolationProbe>)
+    | ((
+        cwd: string,
+        correlationId: string | undefined,
+        sharedHost: VerificationRunInput["sharedHostPlatform"],
+      ) => Promise<TimedNetworkIsolationProbe>)
     | undefined;
   // #4492: the person's Maven repository a Maven step on the Windows step backend reads offline;
   // defaults to `%USERPROFILE%\.m2\repository` when it is a real folder.
@@ -1066,7 +1070,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     let probed: Parameters<typeof this.prepare>[1];
     try {
       const resolved = this.resolveWorkspace(input.projectId, input.correlationId);
-      probed = { resolved, isolation: await probe(resolved.workspace.root, input.correlationId) };
+      probed = {
+        resolved,
+        isolation: await probe(
+          resolved.workspace.root,
+          input.correlationId,
+          input.sharedHostPlatform,
+        ),
+      };
     } catch (error) {
       // A probe that cannot answer is a runner failure on the same line as any other.
       this.recordRunnerFailure(undefined, input.correlationId, error);

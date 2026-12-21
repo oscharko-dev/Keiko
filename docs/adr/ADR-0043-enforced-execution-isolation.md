@@ -323,9 +323,11 @@ writes there (npm logs, Node's compile cache) would otherwise stay in the real w
 later verified commit's clean-candidate fact false (PR #4095). Without one, the shared
 `.keiko-sandbox-tmp` directory of the root is used; a per-run directory anywhere else fails closed
 before spawn.
-On macOS, assured execution-root runs select Docker/Podman with its existing private PID namespace
-and container lifetime when one is installed. Without one they run under Seatbelt with the step's
-sandbox member (D22, #4878); a host without that member's interpreter fails closed before spawn.
+On macOS, assured execution-root runs normally select Docker/Podman with its existing private PID
+namespace and container lifetime when one is installed. Native Workbench verification sharing the
+Mac's dependency tree prefers qualified Seatbelt at automatic admission (D17, D22). A Mac without
+a container runtime needs Seatbelt with the step's sandbox member (D22, #4878). Without its
+interpreter the Seatbelt path fails closed before spawn.
 Filesystem-scoped Seatbelt alone cannot own a detached `setsid` descendant after the command exits,
 so Seatbelt qualifies for this selection only together with the member. Network-only native Seatbelt and gateway routes retain their existing qualified
 contracts. The direct macOS containment profile denies reads and writes outside the canonical
@@ -352,8 +354,8 @@ its own loopback, whereas the container has a private loopback namespace. An exp
 `networkEnforced:false`; it never upgrades a `none` or gateway policy. Coding Workbench command and
 verification producers still select `none` behind the accepted Authority Envelope. A test requiring
 its own isolated loopback namespace needs a qualifying container/backend; Seatbelt does not silently
-grant host loopback or detect that requirement from the test body. On macOS, containers are selected
-at admission for execution-root work, never as a retry after a native test fails. Container
+grant host loopback or detect that requirement from the test body. On macOS, backend selection
+happens at admission. A native test failure never triggers a container retry. Container
 `network:none` separates host loopback from container-local loopback; actual platform evidence must
 qualify that distinction, and no host network/PID namespace is granted. The command
 attestation reports filesystem and network enforcement separately. No compatible backend means
@@ -805,11 +807,16 @@ npm 11.16.0 control qualifies one Linux native binding and one exact-file Vitest
 native-build or complete OpenCode parity.
 
 The installed tree is shared with whatever else runs in the workspace. The native coding runtime's
-shell runs on the host, while this verifier's execution-root backend on macOS is a Linux container,
+shell runs on the host. A Linux container selected for verification on macOS needs Linux bindings,
 so an install for the measured Linux target replaced the host's native bindings and broke every
 later native npm or Vitest command (PR #4064 review). A native run's verification therefore names
 the host platform (`sharedHostPlatform`), and the bootstrap refuses an install whose measured
 target has another operating system or CPU (`install-target-foreign`) before npm writes the tree.
+On macOS a native run sharing the actual host's platform and CPU uses the D22 Seatbelt path at
+automatic admission when qualified, even if a container engine is running. The host-tree install
+then uses the host identity and the same registry, source and script controls as other Seatbelt
+steps. A supplied isolation verdict stays binding. If a container is selected, the measured target
+check still applies.
 The refusal tells the model to run the project's own checks in the native shell, which the native
 policy reads as verification evidence (#3901). A run without a host-native consumer installs for
 its measured target as before. Every refused bootstrap carries its closed `refusalReason` on the
@@ -1676,13 +1683,17 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   command boundary, so a typical customer Mac skipped every check (#4878).
 - **Selection.** `selectEnforcingBackend` keeps Linux bubblewrap, then Docker, then Podman. On
   `darwin` it then selects `seatbelt` for an execution-root run only when the probe reports
-  `seatbeltDescendantOwner` (`/usr/bin/perl`, the OS's own interpreter, is executable). A host that
-  has a container runtime keeps its container path unchanged; no other platform selects Seatbelt for
-  an execution-root run.
+  `seatbeltDescendantOwner` (`/usr/bin/perl`, the OS's own interpreter, is executable). For automatic
+  verification of a native Workbench run sharing this Mac's dependency tree, the verifier excludes
+  both Docker and Podman from the candidate set before script trust when the host identity matches
+  and both the system Seatbelt executable and its descendant owner are available. The approved
+  Seatbelt step keeps those exclusions through execution. All other runs retain their backend
+  selection. No other platform selects Seatbelt for an execution-root run.
 - **Launch.** The execution-root Seatbelt profile is unchanged. The wrapped command starts the step
   through `/bin/sh` with its sandbox member beside it on descriptor 3, in the same sandbox instance
   and in a process group of its own (keiko-sandbox `darwin-sandbox-membership.ts`); the step's
   command keeps its own PID, streams and process group, and descriptor 3 is closed before it runs.
+  Only the member uses the built-in C locale for its ASCII protocol. The command keeps its locale.
 - **Settlement.** keiko-tools `runCommand` (the one spawn boundary, D2) holds descriptor 3. Once the
   step's command has exited, the sweep of keiko-sandbox `darwin-descendant-sweep.ts` (moved there
   from keiko-server so both owners share one proof) ends every process of the instance through the
@@ -1697,7 +1708,9 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   runner (`onDescendantsSwept` on `RunCommandDeps`).
 - **Proofs.** `exec.darwin-custody.test.ts` pins selection, launch, settlement and the fail-closed
   outcomes with a scripted member, and on the real macOS kernel ends a detached descendant before
-  the step settles against an unconfined positive control. The macOS native-boundary lane runs the
+  the step settles against an unconfined positive control. `verificationExecution.test.ts` verifies
+  the shared host selection and a clean sweep with a UTF-8 command on macOS.
+  The macOS native-boundary lane runs the
   functional Coding Workbench journeys whose verification must pass on a runner without a container
   runtime; before D22 they were excluded there because that runner refused every check.
 - **Docker installed, not running.** A Docker whose engine does not answer is no backend (#4519).

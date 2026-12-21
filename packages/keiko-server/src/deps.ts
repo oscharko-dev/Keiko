@@ -2991,8 +2991,8 @@ function buildVerificationRunner(options: {
     isWorktreeManifestRunAdmitted: (canonicalRoot): boolean =>
       options.workspaceScriptTrust.holdsRunAdmissionForRoot(canonicalRoot),
     // #4519: an agent run asks for package-script trust only where a step can run isolated.
-    probeIsolation: (cwd, correlationId) =>
-      timedNetworkIsolationProbe(cwd, options.diagnostics, correlationId),
+    probeIsolation: (cwd, correlationId, sharedHost) =>
+      timedNetworkIsolationProbe(cwd, options.diagnostics, correlationId, sharedHost),
     redactor: (value: string): string => {
       const redacted = options.liveRedactor(value);
       return typeof redacted === "string" ? redacted : value;

@@ -258,6 +258,25 @@ function resolveWindowsStepSync(
   };
 }
 
+// Native Workbench verification shares the runtime's node_modules. A container's foreign target
+// cannot install into that tree (ADR-0043 D17). Select a qualified host backend before trust,
+// never after an install or step failed. Keep the planner's full execution-root checks.
+function verificationCandidates(
+  availability: BackendAvailability,
+  platform: NodeJS.Platform,
+  sharedHost: VerificationDeps["sharedHostPlatform"],
+): BackendAvailability {
+  if (
+    platform !== "darwin" ||
+    sharedHost?.os !== platform ||
+    sharedHost.cpu !== process.arch ||
+    !availability.seatbelt ||
+    availability.seatbeltDescendantOwner !== true
+  )
+    return availability;
+  return { ...availability, docker: false, podman: false };
+}
+
 /**
  * The execution-root backend a verification run gets on this host, and whether it can enforce. A
  * Docker that is installed but not served is no backend: the run then goes to the backend the host
@@ -269,10 +288,11 @@ export function planIsolationProbe(
   availability: BackendAvailability,
   platform: NodeJS.Platform,
   dockerServed: () => boolean,
+  sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): NetworkIsolationProbe {
   const decision = planIsolatedRun(
     { command: "node", args: [], cwd, network: "none", filesystem: "execution-root" },
-    availability,
+    verificationCandidates(availability, platform, sharedHost),
     platform,
   );
   const enforced =
@@ -331,6 +351,7 @@ export async function probeNetworkIsolationServed(
   correlationId?: string,
   windowsStep?: ResolvedWindowsStep,
   installed?: BackendAvailability,
+  sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): Promise<NetworkIsolationProbe> {
   const platform = currentPlatform();
   const availability = isolationAvailability(
@@ -339,7 +360,7 @@ export async function probeNetworkIsolationServed(
     installed,
   );
   const served = (): boolean => localDockerHost(cwd, diagnostics, correlationId) !== undefined;
-  const probe = planIsolationProbe(cwd, availability, platform, served);
+  const probe = planIsolationProbe(cwd, availability, platform, served, sharedHost);
   if (!probe.available || probe.backend !== "container-docker") return probe;
   const host = localDockerHost(cwd, diagnostics, correlationId);
   if (host === undefined) return { ...probe, available: false };
@@ -368,17 +389,22 @@ export function probedStepRunDeps(
 > {
   if (probe.backend === "windows-appcontainer")
     return windowsStepBackends(probe, supervisor, installed);
-  const hostTree =
-    probe.available && probe.backend === "seatbelt" ? { stepsShareHostTree: true } : {};
   if (probe.backend === "container-docker") return { enforcedNetworkAvailable: probe.available };
   const scanned = installed ?? probeBackends();
+  // Pin the selected host tree through execution, even if a container engine later appears.
+  if (probe.available && probe.backend === "seatbelt") {
+    return {
+      enforcedNetworkAvailable: probe.available,
+      sandboxAvailability: { ...scanned, docker: false, podman: false },
+      stepsShareHostTree: true,
+    };
+  }
   return scanned.docker
     ? {
         enforcedNetworkAvailable: probe.available,
         sandboxAvailability: { ...scanned, docker: false },
-        ...hostTree,
       }
-    : { enforcedNetworkAvailable: probe.available, ...hostTree };
+    : { enforcedNetworkAvailable: probe.available };
 }
 
 function windowsStepBackends(
@@ -412,6 +438,7 @@ export async function timedNetworkIsolationProbe(
   cwd: string,
   diagnostics?: ServerDiagnosticSink,
   correlationId?: string,
+  sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): Promise<TimedNetworkIsolationProbe> {
   const startedAtMs = Date.now();
   const windowsStep = await resolveWindowsStep(
@@ -426,6 +453,7 @@ export async function timedNetworkIsolationProbe(
     correlationId,
     windowsStep,
     installed,
+    sharedHost,
   );
   return { probe, durationMs: Math.max(0, Date.now() - startedAtMs), windowsStep, installed };
 }
@@ -769,6 +797,7 @@ async function executeExclusiveVerification(
       args.probeCwd ?? args.workspace.root,
       args.diagnostics,
       args.correlationId,
+      args.sharedHostPlatform,
     ));
   const activityLog = args.activityLog ?? processServerLogSink();
   const resolvedStep = await stepForRun(args, timed, activityLog);
