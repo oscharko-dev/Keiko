@@ -16,10 +16,11 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   classifyHotfixChange,
   hotfixLaneInputs,
+  isDerivedOnlyEvidenceChange,
   isVersionOnlyManifestChange,
   requestsHotfixLane,
 } from "./lib/hotfix-lane.mjs";
-import { changedFiles } from "./select-ci-tests.mjs";
+import { changedEntries } from "./select-ci-tests.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 
@@ -47,7 +48,7 @@ function range(env) {
 }
 
 /** The verdict for one pull-request event. Exported so every refusal is provable without CI. */
-export function admitHotfixLane(env, cwd, listChanged = changedFiles) {
+export function admitHotfixLane(env, cwd, listChanged = changedEntries) {
   const requested = requestsHotfixLane({
     headRef: env.KEIKO_HEAD_REF,
     headRepository: env.KEIKO_HEAD_REPOSITORY,
@@ -56,10 +57,16 @@ export function admitHotfixLane(env, cwd, listChanged = changedFiles) {
   });
   if (!requested) return { requested: false };
   const { base, candidate } = range(env);
-  const paths = listChanged(cwd, base, candidate);
-  const versionOnly = (path) =>
-    isVersionOnlyManifestChange(path, gitShow(cwd, base, path), gitShow(cwd, candidate, path));
-  return { requested: true, verdict: classifyHotfixChange(paths, versionOnly) };
+  const compare = (rule) => (path) =>
+    rule(path, gitShow(cwd, base, path), gitShow(cwd, candidate, path));
+  const inspect = {
+    versionOnly: compare(isVersionOnlyManifestChange),
+    derivedOnly: compare(isDerivedOnlyEvidenceChange),
+  };
+  return {
+    requested: true,
+    verdict: classifyHotfixChange(listChanged(cwd, base, candidate), inspect),
+  };
 }
 
 function publishAdmission(env, cwd) {
@@ -82,9 +89,8 @@ function publishAdmission(env, cwd) {
 
 function publishInputs(env, cwd, directory) {
   const { base, candidate } = range(env);
-  const inputs = hotfixLaneInputs(changedFiles(cwd, base, candidate), (path) =>
-    existsSync(join(cwd, path)),
-  );
+  const paths = changedEntries(cwd, base, candidate).map(({ path }) => path);
+  const inputs = hotfixLaneInputs(paths, (path) => existsSync(join(cwd, path)));
   mkdirSync(directory, { recursive: true });
   for (const [name, paths] of Object.entries(inputs)) {
     writeFileSync(join(directory, `${name}.txt`), paths.map((path) => `${path}\n`).join(""));

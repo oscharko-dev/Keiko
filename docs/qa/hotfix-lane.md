@@ -13,15 +13,23 @@ A pull request gets the lane when all of these hold:
 - it changes only the fix and the version cut. `scripts/check-hotfix-lane.mjs` decides that from the
   **base** revision, so the pull request cannot edit the rule that admits it.
 
-Admitted paths: `packages/<workspace>/src/**`, root `src/**`, root `tests/**/*.test.ts` (not
-`tests/e2e/`, `tests/support/`, `tests/fixtures/`), `docs/**`, `design-system/**`, `CHANGELOG.md`,
-`release-impact.catalog.json`, and `package.json`, `package-lock.json` and
-`packages/<workspace>/package.json` when only versions moved (the own `version`, internal
-`@oscharko-dev/*` pins, and the root and workspace entries of the lockfile).
+Admitted changes:
+
+- `packages/<workspace>/src/**`, root `src/**` and root `tests/**/*.test.ts` (not `tests/e2e/`,
+  `tests/support/`, `tests/fixtures/`); a deleted test file refuses the lane;
+- prose (`docs/**/*.md`), fully generated files (`docs/**/*.generated.*`, which `verify:generated`
+  proves) and design-system pages (not its JSON);
+- `CHANGELOG.md` and `release-impact.catalog.json`;
+- `package.json`, `package-lock.json` and `packages/<workspace>/package.json` when only versions
+  moved: the own `version`, internal `@oscharko-dev/*` pins that stay plain versions, and the
+  root and workspace entries of the lockfile;
+- `docs/qa/package-coverage-baseline.json` when only the per-package `files` counts moved, and
+  `docs/release/*-perf-evidence.json` when only measurements moved (no budget, floor or harness).
 
 Everything else refuses the lane, and the `Change scope` job **fails** with every refused path:
 workflows and `.github/`, `scripts/`, `.githooks/`, configs (`eslint`, `tsconfig`, `vitest`, …),
-`native/`, e2e tests, and any manifest change beyond versions (a dependency, a script, a field). A
+`native/`, e2e tests, every other file under `docs/` (baselines, registers and pins that gates
+read), and any manifest change beyond versions (a dependency, a script, a field). A
 refused hotfix never falls back to a silently lean run. Move the extra change to an ordinary pull
 request, which runs the full matrix.
 
@@ -32,13 +40,18 @@ request, which runs the full matrix.
 | Change scope, protected branch, verified tree, secret scan                                                                                                     | runs                              | admission and security                                       |
 | Core quality: typecheck, `verify:generated`, version and release-impact checks, format, every repository gate (Activity Log, retrieval, context, ADR index, …) | runs                              | finishes beside CodeQL once the whole-repository lint is out |
 | Whole-repository `npm run lint` (about 27 min)                                                                                                                 | replaced                          | the Hotfix lane job lints the changed files                  |
-| Hotfix lane job: lint of the changed files, `vitest related` for the changed files                                                                             | runs                              | the tests whose imports the fix reaches                      |
+| Hotfix lane job: lint of the changed files, `vitest related` for the changed files                                                                             | runs                              | see the limit below                                          |
 | Build, scan, SBOM, smoke; CodeQL; Dependency Review; Socket                                                                                                    | runs                              | they protect the published artifact                          |
 | `ui`, SonarJS rules, semantic duplication, portable secure-read smoke                                                                                          | runs                              | shorter than CodeQL, no time to win                          |
 | Cross-platform smoke                                                                                                                                           | macOS proof + Windows install leg | the install smokes on both customer platforms                |
 | Windows full leg and Windows optional-install leg                                                                                                              | skipped                           | about 25 and 19 min, longer than CodeQL                      |
 | Coverage shards, Coverage suite (keiko-ui), Coverage and SonarCloud                                                                                            | skipped                           | replaced by the related tests                                |
 | Firefox and WebKit smokes                                                                                                                                      | skipped                           | Chromium (`ui`) stays; engine parity is no hotfix concern    |
+
+`vitest related` follows imports inside the root suite. Workspace packages import each other
+through their built `dist/`, so it selects the changed package's own tests and the root tests that
+reach the change, not the tests of dependent packages. `keiko-ui` files run under the UI suite's
+own configuration.
 
 The skipped lanes run on the next ordinary pull request: its candidate merge tree contains the
 hotfix. The `ci` aggregate accepts an admitted hotfix only when the Hotfix lane job and every gate
@@ -59,25 +72,20 @@ checks (including CodeQL on the `dev` commit) all stay.
 
 ## Minutes, push to npm
 
-Measured from the GitHub job durations of PR #4934 (first CI run, 2026-12-21) and the 1.7.1 release
-(2026-12-20), times in minutes:
+Job durations measured on GitHub for the first CI run of PR #4934 (Keiko 1.7.2, 2026-12-21) and
+the 1.7.1 release (PR #4929, 2026-12-20). The hotfix-lane column is an estimate from those
+durations, not yet a measured run.
 
-| Stage                                   |  Before | Hotfix lane | Source                                                |
-| --------------------------------------- | ------: | ----------: | ----------------------------------------------------- |
-| Pull-request CI to green                |      48 |      ~22-25 | Core quality 46.6 (lint 27.0); CodeQL 20-25; macOS 22 |
-| Merge                                   |       1 |           1 | owner                                                 |
-| dev CI on the merge commit              |   4-48¹ |           4 | 1.7.1 reuse 3.7                                       |
-| Stable tag build (parallel: CodeQL dev) |      24 |          24 | Windows staging 18.5; CodeQL dev 20                   |
-| Release run until npm accepts           |      18 |          18 | stage 4.6, npm runtime qualification 7.6, publish 5.5 |
-| npm processing until installable        |      15 |          15 | external, `TAG pending` 15 min on 1.7.1               |
-| **Push to npm accepted**                |  **95** |     **~68** |                                                       |
-| **Push to installable**                 | **110** |     **~83** |                                                       |
+| Stage                                   | Measured | Hotfix lane (estimate) | Basis                                                      |
+| --------------------------------------- | -------: | ---------------------: | ---------------------------------------------------------- |
+| Pull-request CI to green                |       48 |                  22-25 | Core quality 46.6, of it lint 27.0; CodeQL 20-25; macOS 22 |
+| Merge                                   |        1 |                      1 |                                                            |
+| dev CI on the merge commit              |    4-48¹ |                      4 | 1.7.1 reused its proof in 3.7                              |
+| Stable tag build (parallel: CodeQL dev) |       24 |                     24 | Windows staging 18.5; CodeQL on dev 20                     |
+| Release run until npm accepts           |       18 |                     18 | stage 4.6, npm runtime qualification 7.6, publish 5.5      |
+| npm processing until installable        |       15 |                     15 | external; 1.7.1 waited 15 min for the registry             |
 
-¹ 4 when the PR run reused its proof; a full matrix of about 48 when it did not.
+¹ 4 when the dev run reused the pull request's proof; about 48 for a full matrix.
 
-The lane removes about 27 minutes, all of them on the pull request. The release side (57 minutes,
-15 of them npm's own processing) is untouched, so this lane alone does not reach one hour. The
-remaining levers are in the publish chain and need the owner's decision: stage and qualify the npm
-tarball inside the stable tag build, in parallel with the portable assets (about -13 min), and let
-the tag build reuse the pull request's secure-read harness proof on the identical tree (about -4
-min). Together they bring push to npm accepted to about 52 minutes.
+The lane takes about 27 minutes out of the pull request and keeps the dev run at the reuse time.
+The release side is unchanged by this lane.

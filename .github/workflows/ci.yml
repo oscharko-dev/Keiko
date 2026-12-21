@@ -1765,11 +1765,18 @@ jobs:
                          "CORE_QUALITY:${CORE_QUALITY_RESULT:-}" \
                          "SEMANTIC_DUPLICATION:${SEMANTIC_DUPLICATION_RESULT:-}" \
                          "SONAR_RULES_ENGINE:${SONAR_RULES_ENGINE_RESULT:-}" "UI:${UI_RESULT:-}" \
-                         "BUILD_SCAN_SBOM_SMOKE:${BUILD_SCAN_SBOM_SMOKE_RESULT:-}" \
-                         "CROSS_PLATFORM:${CROSS_PLATFORM_RESULT:-}" \
-                         "PORTABLE_SECURE_READ:${PORTABLE_SECURE_READ_RESULT:-}"; do
+                         "BUILD_SCAN_SBOM_SMOKE:${BUILD_SCAN_SBOM_SMOKE_RESULT:-}"; do
               if [ "${named#*:}" != "$SUCCESS" ]; then
                 echo "Hotfix gate did not succeed: ${named%%:*} (${named#*:})"
+                exit 1
+              fi
+            done
+            # The platform smokes skip only for a documentation-only change set, as on every run.
+            for named in "CROSS_PLATFORM:${CROSS_PLATFORM_RESULT:-}" \
+                         "PORTABLE_SECURE_READ:${PORTABLE_SECURE_READ_RESULT:-}"; do
+              if [ "${named#*:}" != "$SUCCESS" ] &&
+                 { [ "${named#*:}" != "$SKIPPED" ] || [ "${DOCUMENTATION_ONLY:-}" != "true" ]; }; then
+                echo "Hotfix platform smoke did not succeed: ${named%%:*} (${named#*:})"
                 exit 1
               fi
             done

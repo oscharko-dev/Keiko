@@ -51,15 +51,28 @@ const WORKSPACE_SOURCE = /^packages\/keiko-[a-z][a-z0-9-]*\/src\/[^\0]+$/u;
 const WORKSPACE_MANIFEST = /^packages\/keiko-[a-z][a-z0-9-]*\/package\.json$/u;
 const ROOT_TEST = /^tests\/(?!e2e\/|support\/|fixtures\/)[^\0]+\.test\.ts$/u;
 const ROOT_SOURCE = /^src\/[^\0]+$/u;
-const DOCUMENTATION = /^(?:docs|design-system)\/[^\0]+$/u;
+// Prose, and files a generator derives in full (verify:generated fails on any hand edit). Other
+// files under docs/ hold gate data (baselines, registers, pins) and need the full matrix.
+const DOCUMENTATION = /^docs\/[^\0]+\.md$/u;
+const GENERATED_DOCUMENT = /^docs\/[^\0]+\.generated\.[a-z]+$/u;
+const DESIGN_SYSTEM = /^design-system\/[^\0]+\.(?:html|css|md|svg|png|js)$/u;
 const RELEASE_CUT_FILES = new Set(["CHANGELOG.md", "release-impact.catalog.json"]);
 const ADMITTED_PATHS = [
   (path) => WORKSPACE_SOURCE.test(path),
   (path) => ROOT_SOURCE.test(path),
   (path) => ROOT_TEST.test(path),
   (path) => DOCUMENTATION.test(path),
+  (path) => GENERATED_DOCUMENT.test(path),
+  (path) => DESIGN_SYSTEM.test(path),
   (path) => RELEASE_CUT_FILES.has(path),
 ];
+// Release-cut evidence a hotfix may renew: only its measured or counted values may move, never a
+// budget, a floor or the harness that measures it.
+export const COVERAGE_BASELINE = "docs/qa/package-coverage-baseline.json";
+const PERF_EVIDENCE = /^docs\/release\/[a-z0-9-]+-perf-evidence\.json$/u;
+const GATE_KEY = /budget|threshold|floor|ceiling|limit|harness|minimum|maximum/iu;
+const TEST_FILE = /\.test\.[cm]?[jt]sx?$/u;
+const INTERNAL_RANGE = /^[~^]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const VERSION_MANIFESTS = new Set(["package.json", "package-lock.json"]);
 const INTERNAL_PACKAGE = "@oscharko-dev/";
 const DEPENDENCY_MAPS = [
@@ -141,7 +154,9 @@ function withoutInternalPins(entry) {
     copy[map] = Object.fromEntries(
       Object.entries(copy[map]).map(([name, range]) => [
         name,
-        name.startsWith(INTERNAL_PACKAGE) ? "<internal>" : range,
+        name.startsWith(INTERNAL_PACKAGE) && INTERNAL_RANGE.test(String(range))
+          ? "<internal>"
+          : range,
       ]),
     );
   }
@@ -153,38 +168,82 @@ function isRecord(value) {
 }
 
 /**
- * Why one changed path may not travel in a hotfix, or `undefined` when it may.
+ * Whether only derived values of a release-cut evidence file moved: the coverage baseline's
+ * per-package `files` counts, or a performance evidence file's measurements. A changed floor,
+ * budget, harness digest or structure refuses it.
  * @param {string} path
- * @param {(path: string) => boolean} versionOnly whether a manifest at `path` changed only versions
+ * @param {string} baseText
+ * @param {string} headText
+ * @returns {boolean}
+ */
+export function isDerivedOnlyEvidenceChange(path, baseText, headText) {
+  let base;
+  let head;
+  try {
+    base = JSON.parse(baseText);
+    head = JSON.parse(headText);
+  } catch {
+    return false;
+  }
+  const keep = path === COVERAGE_BASELINE ? (key) => key !== "files" : (key) => GATE_KEY.test(key);
+  return isDeepStrictEqual(gateValues(base, keep), gateValues(head, keep));
+}
+
+/** The structure of `value` with every leaf a gate does not read replaced by a marker. */
+function gateValues(value, keep, key = "") {
+  if (Array.isArray(value)) return value.map((entry) => gateValues(entry, keep, key));
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([name, entry]) => [name, gateValues(entry, keep, name)]),
+    );
+  }
+  return keep(key) ? value : "<derived>";
+}
+
+/**
+ * Why one change may not travel in a hotfix, or `undefined` when it may.
+ * @param {{ path: string, status: string }} change
+ * @param {{ versionOnly: (path: string) => boolean, derivedOnly: (path: string) => boolean }} inspect
  * @returns {string | undefined}
  */
-export function hotfixRefusal(path, versionOnly) {
+export function hotfixRefusal({ path, status }, inspect) {
+  if (status === "D" && TEST_FILE.test(path)) return "a hotfix may not delete a test";
   if (WORKSPACE_MANIFEST.test(path) || VERSION_MANIFESTS.has(path)) {
-    return versionOnly(path) ? undefined : "a manifest may change only versions";
+    return inspect.versionOnly(path) ? undefined : "a manifest may change only versions";
+  }
+  if (path === COVERAGE_BASELINE || PERF_EVIDENCE.test(path)) {
+    return inspect.derivedOnly(path) ? undefined : "evidence may renew only measured values";
   }
   if (ADMITTED_PATHS.some((admits) => admits(path))) return undefined;
+  return broadChangeReason(path);
+}
+
+function broadChangeReason(path) {
   if (path.startsWith(".github/"))
     return "workflows and repository automation need the full matrix";
   if (path.startsWith("scripts/") || path.startsWith(".githooks/")) {
     return "tooling needs the full matrix";
+  }
+  if (path.startsWith("docs/") || path.startsWith("design-system/")) {
+    return "gate data under docs/ needs the full matrix";
   }
   return "outside the fix and the version cut";
 }
 
 /**
  * The lane verdict for one change set.
- * @param {readonly string[]} paths
- * @param {(path: string) => boolean} versionOnly
+ * @param {readonly { path: string, status: string }[]} changes
+ * @param {{ versionOnly: (path: string) => boolean, derivedOnly: (path: string) => boolean }} inspect
  * @returns {{ admitted: true } | { admitted: false, refused: { path: string, reason: string }[] }}
  */
-export function classifyHotfixChange(paths, versionOnly) {
-  if (paths.length === 0) {
+export function classifyHotfixChange(changes, inspect) {
+  if (changes.length === 0) {
     return { admitted: false, refused: [{ path: "(none)", reason: "an empty change set" }] };
   }
   const refused = [];
-  for (const path of paths) {
-    const reason = hotfixRefusal(path, versionOnly);
-    if (reason !== undefined) refused.push({ path, reason });
+  for (const change of changes) {
+    const reason = hotfixRefusal(change, inspect);
+    if (reason !== undefined) refused.push({ path: change.path, reason });
   }
   return refused.length === 0 ? { admitted: true } : { admitted: false, refused };
 }
