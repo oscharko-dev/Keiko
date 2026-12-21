@@ -1257,6 +1257,16 @@ async function readContainedUntrackedSnapshot(
   return readOpenSnapshot(candidate, resolved, repo.realRoot, maxBytes, observer);
 }
 
+function hasUsableDiffOutput(result: GitProcessResult): boolean {
+  return (
+    result.refusal === undefined &&
+    result.aborted !== true &&
+    result.timedOut !== true &&
+    stderrHoldsOnlyGitWarnings(result.stderr) &&
+    result.stdout.startsWith("diff --git ")
+  );
+}
+
 function normalizeNoIndexDiff(
   result: GitProcessResult,
   sourceTruncated: boolean,
@@ -1266,12 +1276,8 @@ function normalizeNoIndexDiff(
   // Exit 1 with a conversion warning is a real diff. A partial failed read is never a preview.
   const expectedDifference =
     (result.exitCode === 1 || isCapTerminatedTruncation(result)) &&
-    result.refusal === undefined &&
-    result.aborted !== true &&
-    result.timedOut !== true &&
     abortSignal?.aborted !== true &&
-    stderrHoldsOnlyGitWarnings(result.stderr) &&
-    result.stdout.startsWith("diff --git ");
+    hasUsableDiffOutput(result);
   return expectedDifference
     ? { ...result, exitCode: 0, truncated: result.truncated || sourceTruncated }
     : result;
@@ -1286,11 +1292,7 @@ function normalizeNoIndexDiff(
  * endings carries one, and it must not turn a large diff into a failed one.
  */
 function byteCapCutAsBoundedDiff(result: GitProcessResult): GitProcessResult {
-  const cutAtByteCap =
-    isCapTerminatedTruncation(result) &&
-    result.refusal === undefined &&
-    stderrHoldsOnlyGitWarnings(result.stderr) &&
-    result.stdout.startsWith("diff --git ");
+  const cutAtByteCap = isCapTerminatedTruncation(result) && hasUsableDiffOutput(result);
   return cutAtByteCap ? { ...result, exitCode: 0 } : result;
 }
 

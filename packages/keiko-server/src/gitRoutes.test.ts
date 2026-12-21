@@ -1682,10 +1682,8 @@ describe("GET /api/git/diff/structured", () => {
           ["-c", "core.autocrlf=true", ...args],
           options,
         );
-        expect(result).toMatchObject({
-          exitCode: 1,
-          stderr: expect.stringMatching(/^warning: .*CRLF/mu),
-        });
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toMatch(/^warning: .*CRLF/mu);
         return result;
       };
       const path = `root=${encodeURIComponent(root)}&path=notes.txt`;
