@@ -13,6 +13,7 @@ import {
 import { SANDBOX_MEMBER_SHELL, sandboxMemberLaunch } from "./darwin-sandbox-membership.js";
 import { LOCAL_AUTHORITY_SEATBELT_RULE } from "./seatbelt-credential-paths.js";
 import {
+  executionGitPath,
   executionRootSeatbeltProfile,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
 } from "./seatbelt-execution-root.js";
@@ -850,6 +851,37 @@ describe("Linux native profile (#3897): refused until a Linux boundary is qualif
 // (keiko-tools exec.ts) and the real-kernel test's alike.
 describe("executionRootSeatbeltEnvironment", () => {
   const base = { HOME: "/private/state", PATH: "/usr/bin:/bin" };
+
+  it("uses only the attested Git file for the network-denied execution root", () => {
+    const executionGit = "/Library/Developer/CommandLineTools/usr/bin/git";
+    const step = { ...plan, filesystem: "execution-root", executionGit } as const;
+    const wrapper = expectWrapped(buildWrappedCommand("seatbelt", step));
+    const profile = wrapper.args[1];
+    expect(profile).toContain(`(literal "${executionGit}")`);
+    expect(profile).not.toContain('(subpath "/Library/Developer');
+    expect(profile).not.toContain("developer_dir");
+    expect(profile).not.toContain("/Applications/Xcode");
+    expect(profile).toContain("(deny file-read* file-write* network*");
+    expect(profile).toContain('(deny file-write* (subpath "/work/root/.git")');
+    expect(executionRootSeatbeltEnvironment(base, [], executionGit)).toMatchObject({
+      HOME: base.HOME,
+      PATH: "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_OPTIONAL_LOCKS: "0",
+      GIT_TERMINAL_PROMPT: "0",
+    });
+    expect(executionRootSeatbeltEnvironment({}, [], executionGit)).toEqual({
+      OPENSSL_CONF: "/dev/null",
+    });
+    const inherited = expectWrapped(
+      buildWrappedCommand("seatbelt", { ...step, network: "inherit" }),
+    );
+    expect(inherited.args[1]).not.toContain(executionGit);
+    for (const bad of ["/tmp/git", executionGit + "/../other", "git", "/Users/test/bin/git"]) {
+      expect(executionGitPath(bad)).toBeUndefined();
+    }
+  });
 
   it("keeps the ambient OpenSSL configuration out of a default step", () => {
     expect(executionRootSeatbeltEnvironment(base, ["-e", "1"])).toEqual({

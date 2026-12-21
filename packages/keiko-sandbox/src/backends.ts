@@ -7,6 +7,7 @@ import { sandboxMemberLaunch } from "./darwin-sandbox-membership.js";
 import { copyNetworkGatewayPolicy } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { linuxGatewayLauncherPath } from "./runtime.js";
 import {
+  executionGitPath,
   executionRootSeatbeltProfile,
   gatewayFilesystemSeatbeltRules,
   nativeWorkspaceSeatbeltRules,
@@ -239,12 +240,25 @@ const OPENSSL_ARGUMENT = /^--(?:openssl-|enable-fips|force-fips)/u;
 export function executionRootSeatbeltEnvironment(
   env: Readonly<Record<string, string>>,
   args: readonly string[],
+  executionGit?: IsolatedRunPlan["executionGit"],
 ): Record<string, string> {
   const explicit =
     OPENSSL_CONFIGURATION_VARIABLES.some((name) => Object.hasOwn(env, name)) ||
     args.some((arg) => OPENSSL_ARGUMENT.test(arg)) ||
     OPENSSL_OPTION.test(env.NODE_OPTIONS ?? "");
-  return explicit ? { ...env } : { ...env, OPENSSL_CONF: "/dev/null" };
+  const result = explicit ? { ...env } : { ...env, OPENSSL_CONF: "/dev/null" };
+  const git = executionGitPath(executionGit);
+  if (git === undefined || !env.PATH) return result;
+  // The /usr/bin/git shim needs developer selection outside the step. The attested
+  // executable can read the local index directly, without personal or system configuration.
+  return {
+    ...result,
+    PATH: `${dirname(git)}:${env.PATH}`,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_OPTIONAL_LOCKS: "0",
+  };
 }
 
 function seatbeltArgs(plan: IsolatedRunPlan): readonly string[] {

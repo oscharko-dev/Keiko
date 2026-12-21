@@ -32,6 +32,7 @@ import type {
   WindowsTreeKillResult,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  attestDarwinGitExecutable,
   executionRootSeatbeltEnvironment,
   planIsolatedRun,
   probeBackends,
@@ -39,6 +40,7 @@ import {
   LocalDockerEndpointUnavailableError,
   selectEnforcingBackend,
   type BackendAvailability,
+  type IsolatedRunPlan,
 } from "@oscharko-dev/keiko-sandbox";
 import {
   boundWorkspaceFs,
@@ -1222,6 +1224,7 @@ interface SpawnTarget {
   // A strict bubblewrap execution-root run's own home inside `cwd`, already created and mounted as
   // the child's /tmp. The run state takes it over, so it is removed when the run settles.
   readonly executionHome?: string | undefined;
+  readonly executionGit?: IsolatedRunPlan["executionGit"];
   // A `windows-appcontainer` step (#4496): what the supervisor copy in `command` is sent, and the
   // removal of that copy. The run state takes it over.
   readonly windowsStep?:
@@ -1513,6 +1516,51 @@ function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnPlan
   target.windowsStep?.release();
 }
 
+// Never resolve Git from a caller's search path. Unlike the native runtime, a verification
+// step needs only its own checkout's index. No selector process, linked worktree or extra root.
+function seatbeltRepositoryGit(
+  deps: RunCommandDeps,
+  cwd: string,
+  availability: BackendAvailability,
+  platform: NodeJS.Platform,
+): IsolatedRunPlan["executionGit"] {
+  if (
+    platform !== "darwin" ||
+    deps.policy.network !== "none" ||
+    deps.policy.filesystem !== "execution-root" ||
+    !deps.policy.envAllowlist.includes("PATH") ||
+    Object.hasOwn(deps.policy.pinnedEnv ?? {}, "PATH") ||
+    selectEnforcingBackend(platform, availability, "execution-root") !== "seatbelt"
+  )
+    return undefined;
+  return localGitDirectory(deps, cwd) ? verifiedAppleGit() : undefined;
+}
+
+function localGitDirectory(deps: RunCommandDeps, cwd: string): boolean {
+  try {
+    const metadata = workspaceFsOf(deps).stat(join(cwd, ".git"));
+    return metadata.isDirectory && !metadata.isSymbolicLink;
+  } catch {
+    // Not a readable checkout. This step gets no additional executable.
+    return false;
+  }
+}
+
+function verifiedAppleGit(): IsolatedRunPlan["executionGit"] {
+  for (const candidate of [
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+  ] as const) {
+    try {
+      if (attestDarwinGitExecutable(candidate).path === candidate) return candidate;
+    } catch {
+      // Absent or untrusted: the ordinary sandbox is still available without this tool.
+      continue;
+    }
+  }
+  return undefined;
+}
+
 function planIsolatedSpawnTarget(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -1526,6 +1574,7 @@ function planIsolatedSpawnTarget(
   },
 ): SpawnPlan {
   const { availability, executionHome, platform } = host;
+  const executionGit = seatbeltRepositoryGit(deps, cwd, availability, platform);
   const decision = planIsolatedRun(
     {
       command: isolatedInnerExecutable(input.command, executable, deps, availability, platform),
@@ -1534,6 +1583,7 @@ function planIsolatedSpawnTarget(
       network: deps.policy.network,
       filesystem: deps.policy.filesystem ?? "inherit",
       ...(executionHome === undefined ? {} : { executionTmp: executionHome }),
+      executionGit,
     },
     availability,
     platform,
@@ -1551,6 +1601,7 @@ function planIsolatedSpawnTarget(
     command: resolveWrapperExecutable(decision.command, deps),
     args: isolatedWrapperArgs(decision, deps, cwd, input.command),
     attestation: decision.attestation,
+    executionGit,
   };
 }
 
@@ -2889,7 +2940,7 @@ function commandEnvironment(
   // Homebrew's ambient OpenSSL configuration lives outside the admitted execution root: one rule
   // in keiko-sandbox decides what a confined step imports (#4878).
   const env = confinedDarwinTarget(target)
-    ? executionRootSeatbeltEnvironment(built, input.args)
+    ? executionRootSeatbeltEnvironment(built, input.args, target.executionGit)
     : built;
   if (confinedDarwinTarget(target) && (input.command === "npm" || input.command === "npx")) {
     // npm's bare shell lookup can hit an unreadable caller bin directory in PATH. The system
