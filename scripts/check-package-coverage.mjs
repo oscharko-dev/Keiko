@@ -221,7 +221,11 @@ export function listPackages(root) {
 // they are identical — the config cannot be imported from a plain `.mjs` script without pulling in
 // vitest, so this is the "duplicate with a parity test" side of AGENTS.md's rule rather than a
 // second hand-written definition that could drift.
-export const PACKAGE_COVERAGE_INCLUDE = ["src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"];
+export const PACKAGE_COVERAGE_INCLUDE = [
+  "src/**/*.{ts,tsx}",
+  "packages/*/src/**/*.{ts,tsx}",
+  "site/*.ts",
+];
 export const PACKAGE_COVERAGE_EXCLUDE = [
   "packages/keiko-ui/**",
   "**/*.test.*",

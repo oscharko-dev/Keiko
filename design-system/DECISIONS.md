@@ -17,3 +17,31 @@ These reference choices let design work continue. They grant no new product perm
 ## Keiko avatar library
 
 Keep the [eight original assets](avatars.html) under descriptive names. The two submitted GIFs are identical. The green orca remains Keiko in product copy. The whiteboard and the desk follow the existing [empty surface contract](patterns.html#empty). The other poses are reference material. New placements need a surface-specific purpose and a review of the still image in both themes. Do not introduce a floating assistant or an animated presence indicator. The motion file is an opt-in design preview and stays out of application bundles and landing page demos.
+
+## Public product site
+
+The [landing page](../site/index.html) is a static export. It uses the project logo and working product examples. The owner chooses the hosting service, domain and production publication date. [Deployment instructions](../site/README.md) keep source files out of the web root.
+
+Use npm for the corporate installation and upgrade example. Registry routing and outbound gateway policy are separate decisions. A proxy address alone did not authorise the CLI metadata request in the isolated check. The site makes no promise that an internal mirror supplies public release metadata. Keep the existing hostname policy intact.
+
+### Documentation, blog and motion
+
+Use [Documentation](../site/docs.html) for task instructions and the [blog](../site/blog.html) for worked examples, articles and video lessons. Publish reviewed HTML, first-party media, captions and transcripts through Git. Keep the teaching videos separate from the six live HTML product examples. The site stores just an explicit palette choice in the browser when available. It follows the system until the reader chooses a theme.
+
+Use the workspace palette, local typography, Keiko logo and Lift glyphs in both themes. Keep the product examples readable at rest. Scroll connects a checked passage to a human instruction. The example makes no promise of automatic transfer. Omit pinning on short or narrow displays. Always leave the final passage and instruction readable with reduced motion.
+
+Keep public examples aligned with [authority](../docs/adr/ADR-0129-product-wide-authority-and-autonomy-model.md), [the three modes](../docs/adr/ADR-0138-monotonic-product-wide-autonomy-semantics-and-code-task-terminology.md) and [the data boundary](../docs/trust/what-leaves-your-machine.md). State local storage and model processing separately. A count check alone cannot establish that the release owner approved.
+
+### Website review and publication
+
+The [website guide](WEBSITE.md) maps public surfaces to Keiko components. Keep the website independent of the installed product and the public export independent of review artifacts. The owner selects the hosting environment, cache policy and publication date. No hosting or analytics is enabled by this change.
+
+Under reduced motion, show the result and explanatory text. For motion-enabled examples, offer a direct route to each step with an announcement, plus explicit pause and resume. The temporary review recordings only document playback. Tutorial recordings require editorial review, captions and a transcript before publication.
+
+### Selecting a condition
+
+In the release example the reader can choose between counting approvals and checking the release owner. This changes only the example instruction. The subsequent Workbench demonstration checks the number of approvals. Always state that coverage boundary.
+
+### Website colour and type
+
+Offer the two standard product themes on the public site. Keep the operating system’s forced colours available. The app’s optional high contrast palette stays in the app. Use the product font stacks and common colours in both themes. Mix the existing accent and ink for small editorial text so it remains legible over a tint. Require 7 to 1 text contrast on these pages, including demo stops and secondary labels. Visible control boundaries and focus indicators need 3 to 1 against their neighbours.
