@@ -39,7 +39,7 @@ interface Sample {
 export const MODEL_SPEED_FREEZE_MS = 2_000;
 /**
  * A gap between two text updates is a pause only when it is this many times longer than the
- * producer's shortest update interval so far. A producer that shows text in slices (the Coding
+ * producer's typical (median) update interval so far. A producer that shows text in slices (the Coding
  * Workbench reads the runtime's history once per slice, which takes seconds in a large session)
  * otherwise read every slice as a pause and never showed a rate, while the Chat's token stream did.
  */
@@ -87,6 +87,15 @@ export function observeModelText(
   };
 }
 
+// How long a gap must be to count as a pause: the freeze, or a multiple of the producer's typical
+// update interval so far (the median, so one close pair of updates never pins it near zero).
+function pauseThresholdMs(gaps: readonly number[]): number {
+  if (gaps.length === 0) return MODEL_SPEED_FREEZE_MS;
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  return Math.max(MODEL_SPEED_FREEZE_MS, MODEL_SPEED_PAUSE_FACTOR * median);
+}
+
 // The sample the window starts at: the newest one at or before its start, else the oldest one. The
 // sample of the first output is never a base: it is written the moment the output starts, while
 // every later count arrives on the producer's own interval, up to one interval after its text
@@ -94,15 +103,14 @@ export function observeModelText(
 function windowBase(trace: ModelSpeedTrace, windowStart: number): Sample | undefined {
   let base: Sample | undefined;
   let previous: Sample | undefined;
-  let cadence = Number.POSITIVE_INFINITY;
+  const gaps: number[] = [];
   for (const sample of trace.samples) {
     const gap = previous === undefined ? undefined : sample.at - previous.at;
     // A pause (a tool call, a thinking stretch) is no slow model: the rate starts again after it,
     // as `tickModelSpeed` held it still during it. A gap within the producer's own slice rhythm is
     // no pause, however long that rhythm is.
-    const pauseMs = Math.max(MODEL_SPEED_FREEZE_MS, MODEL_SPEED_PAUSE_FACTOR * cadence);
-    const resumed = gap !== undefined && gap > pauseMs;
-    if (gap !== undefined) cadence = Math.min(cadence, gap);
+    const resumed = gap !== undefined && gap > pauseThresholdMs(gaps);
+    if (gap !== undefined) gaps.push(gap);
     previous = sample;
     if (sample.at === trace.firstTokenAt) continue;
     if (base === undefined || resumed || sample.at <= windowStart) base = sample;
