@@ -46,7 +46,7 @@
 }
 
 .cmpCurrentRequest {
-  inline-size: min(100%, var(--workbench-column));
+  inline-size: min(100%, var(--workbench-column, 70rem));
   align-self: center;
   max-block-size: 30%;
   overflow: auto;

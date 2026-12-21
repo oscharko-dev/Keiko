@@ -80,6 +80,7 @@ import { CODING_WORKBENCH_RICH_CONTENT } from "./CodingWorkbenchRichContent";
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
 import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
+import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
 import { useReportModelSpeed } from "../../model-speed/ModelSpeedReadingContext";
@@ -3203,6 +3204,8 @@ function EventRow({
 }: RowProps<Extract<TimelineItem, { kind: "event" }>>): ReactNode {
   const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure);
   const tone = itemTone(item);
+  const severity = tone === "attention" ? eventAttentionSeverity(item.event) : undefined;
+  const Mark = severity === undefined ? undefined : workbenchNoticeMarks[severity];
   const detail = timelineEventDetail(item, t);
   return (
     <li
@@ -3212,13 +3215,16 @@ function EventRow({
       aria-setsize={total}
       data-timeline-kind="event"
       data-event-tone={tone}
-      data-severity={tone === "attention" ? eventAttentionSeverity(item.event) : undefined}
+      data-severity={severity}
     >
       <details className={styles.eventCard} open={tone === "attention"}>
         <summary
           className={styles.cmpActivitySummary}
           onClick={(event) => reportCodingWorkbenchSummaryActivated("event", event)}
         >
+          {Mark === undefined ? null : (
+            <Mark className={styles.cmpEventAttentionMark ?? ""} size={16} aria-hidden="true" />
+          )}
           {eventTitle(item.event, t)}
           <DisclosureChevron />
         </summary>

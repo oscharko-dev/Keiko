@@ -64,6 +64,9 @@ export { PanelTitle } from "./CodingWorkbenchPanelTitle";
 export { Timeline } from "./CodingWorkbenchTimeline";
 import { Icons } from "../../Icons";
 import {
+  COMPOSER_BOX_CLASS,
+  COMPOSER_CANCEL_CLASS,
+  COMPOSER_SEND_CLASS,
   COMPOSER_WRAP_CLASS,
   ComposerNotice,
   ComposerShell,
@@ -863,7 +866,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
-    <div className="cmp-box">
+    <div className={`cmp-box ${COMPOSER_BOX_CLASS}`}>
       <ComposerShell
         id={wid("coding-workbench-task-intent")}
         value={input.taskIntent}
@@ -1292,7 +1295,7 @@ function DeliveryControls({ input, controller, t }: ComposerViewProps): ReactNod
         <LayersIcon size={16} />
       </button>
       <button
-        className="cmp-send cmp-tip-end"
+        className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         type="button"
         data-on={!blocked}
         data-tip={t("codingWorkbench.composer.sendNow.help")}
@@ -1328,7 +1331,7 @@ function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode 
         <DeliveryControls input={input} controller={controller} t={t} />
       ) : null}
       <button
-        className="cmp-send cmp-send-cancel cmp-tip-end"
+        className={`cmp-send cmp-send-cancel cmp-tip-end ${COMPOSER_SEND_CLASS} ${COMPOSER_CANCEL_CLASS}`}
         type="button"
         data-on="true"
         data-tip={t("codingWorkbench.controls.stop")}
@@ -1361,7 +1364,7 @@ function PausedControls({ input, controller, t }: ComposerViewProps): ReactNode 
         <FwdIcon size={16} />
       </button>
       <button
-        className="cmp-send cmp-tip-end"
+        className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         type={sendBlocked ? "button" : "submit"}
         data-on={!sendBlocked}
         data-tip={t("codingWorkbench.composer.send")}
@@ -1382,7 +1385,7 @@ function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
   if (input.startCancellable) {
     return (
       <button
-        className="cmp-send cmp-send-cancel cmp-tip-end"
+        className={`cmp-send cmp-send-cancel cmp-tip-end ${COMPOSER_SEND_CLASS} ${COMPOSER_CANCEL_CLASS}`}
         type="button"
         data-on="true"
         data-tip={t("codingWorkbench.controls.stop")}
@@ -1398,7 +1401,7 @@ function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
     : t("codingWorkbench.task.start");
   return (
     <button
-      className="cmp-send cmp-tip-end"
+      className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
       type={controller.submitBlocked ? "button" : "submit"}
       data-on={!controller.submitBlocked}
       data-tip={label}

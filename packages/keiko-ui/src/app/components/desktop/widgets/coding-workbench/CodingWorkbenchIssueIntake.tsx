@@ -7,6 +7,7 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { issueIntakeNoticeTones, workbenchNoticeMarks } from "./codingWorkbenchNotice";
 import type { IssueIntakeState } from "./useCodingWorkbenchIssueIntake";
 import styles from "./CodingWorkbenchIssueIntake.module.css";
+import noticeStyles from "./CodingWorkbenchNotice.module.css";
 import workbenchStyles from "./CodingWorkbenchWindow.module.css";
 
 const ALERT_ID = "coding-workbench-issue-failure";
@@ -65,7 +66,7 @@ function IssueIntakeFailure({
         ref={alert}
         role={tone === "error" ? "alert" : undefined}
         tabIndex={-1}
-        className={styles["cmp-issue-alert"]}
+        className={`${noticeStyles.cmpNotice} ${styles["cmp-issue-alert"]}`}
         data-tone={tone}
         data-failure={state.failure}
         data-testid="coding-workbench-issue-alert"
@@ -109,7 +110,7 @@ function IssueGrantError({
   const Mark = workbenchNoticeMarks[tone];
   return (
     <output
-      className={styles["cmp-issue-alert"]}
+      className={`${noticeStyles.cmpNotice} ${styles["cmp-issue-alert"]}`}
       data-tone={tone}
       role={tone === "error" ? "alert" : undefined}
       data-testid="coding-workbench-issue-grant-error"

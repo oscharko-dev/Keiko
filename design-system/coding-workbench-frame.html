@@ -296,14 +296,14 @@
       }
       .wf-diff .ln span:first-child {
         padding-right: 8px;
-        color: var(--fg-faint);
+        color: var(--fg-muted);
         text-align: right;
       }
       .wf-diff .ln.a {
-        background: color-mix(in oklch, var(--ok) 14%, transparent);
+        background: var(--change-added-line);
       }
       .wf-diff .ln.d {
-        background: color-mix(in oklch, var(--danger) 12%, transparent);
+        background: var(--change-removed-line);
       }
       .wf-turn {
         display: grid;
@@ -811,7 +811,11 @@
                   ><span class="ico" data-licon="plus" data-size="14" aria-hidden="true"></span
                   ><span data-de="Neue Aufgabe">New task</span></span
                 >
-                <span class="wf-btn ghost" aria-label="More"
+                <span
+                  class="wf-btn ghost"
+                  role="img"
+                  aria-label="More"
+                  data-de-label="Weitere Aktionen"
                   ><span class="ico" data-licon="ellipsis" data-size="14" aria-hidden="true"></span
                 ></span>
               </span>
@@ -1044,9 +1048,15 @@
                     Reply to Keiko, or ask for the next change…
                   </div>
                   <div class="bar">
-                    <span class="wf-chip" aria-label="Attach">＋</span>
+                    <span class="wf-chip" role="img" aria-label="Attach" data-de-label="Anhängen"
+                      >＋</span
+                    >
                     <span class="wf-chip mono">deepseek-4.1-flash</span>
-                    <span class="wf-chip" aria-label="Model speed"
+                    <span
+                      class="wf-chip"
+                      role="img"
+                      aria-label="Model speed"
+                      data-de-label="Modellgeschwindigkeit"
                       ><svg
                         width="14"
                         height="14"
@@ -1059,7 +1069,11 @@
                         <path d="M3.5 14a6.5 6.5 0 1 1 13 0" />
                         <path d="M10 14l3-4" /></svg
                     ></span>
-                    <span class="wf-chip" aria-label="Connectors"
+                    <span
+                      class="wf-chip"
+                      role="img"
+                      aria-label="Connectors"
+                      data-de-label="Verbindungen"
                       ><span class="ico" data-licon="plug" data-size="13" aria-hidden="true"></span
                     ></span>
                     <span class="wf-chip"
@@ -2308,6 +2322,9 @@ Please also check empty values.</textarea>
             .forEach(function (n) {
               n.textContent = n.dataset.de;
             });
+          document.querySelectorAll("#wf-mock [data-de-label]").forEach(function (n) {
+            n.setAttribute("aria-label", n.dataset.deLabel);
+          });
           document.getElementById("wf-mock").setAttribute("lang", "de");
           document.querySelectorAll(".wf-approval").forEach(function (specimen) {
             specimen.setAttribute("lang", "de");

@@ -20,7 +20,7 @@
   color: var(--text-primary);
   background: transparent;
   overflow: hidden;
-  container-type: inline-size;
+  container-type: size;
   /* #4586: every scroller in the Workbench draws its thumb in the line tokens, in dark and light.
      The property inherits, so no nested region falls back to a light platform thumb. */
   scrollbar-color: var(--border-strong) transparent;
@@ -719,6 +719,12 @@ output.summary {
 }
 
 .composerDock {
+  /* Reserve the wrapped controls before growing the draft in short Workbench windows. */
+  --composer-draft-room: max(var(--space-6), calc(50cqh - var(--space-16) - var(--space-10)));
+  --composer-attachments-max: min(
+    var(--composer-draft-room, var(--space-8)),
+    calc(var(--space-10) + var(--space-10) + var(--space-8))
+  );
   position: relative;
   z-index: 2;
   display: flex;
@@ -786,12 +792,12 @@ output.summary {
 }
 
 .cmpTurnChecks > li {
-  border-inline-start: 1px solid var(--check-rule);
+  border-inline-start: var(--check-rule, none);
   padding-inline-start: var(--space-2);
 }
 
 .cmpTurnChecks > li[data-tone="warning"] {
-  --check-rule: var(--feedback-warning);
+  --check-rule: 1px solid var(--feedback-warning);
 }
 
 .cmpTurnChecks > li[data-tone="warning"] > svg {
@@ -2216,6 +2222,15 @@ details[open] > .cmpCmdSummary {
   color: var(--text-primary);
 }
 
+.cmpEventAttentionMark {
+  flex: none;
+  color: var(--feedback-warning);
+}
+
+.timelineItem[data-severity="error"] .cmpEventAttentionMark {
+  color: var(--feedback-danger);
+}
+
 .timelineItem[data-event-tone="success"] .eventCard .timelineTitle {
   color: var(--feedback-success);
 }
@@ -3036,7 +3051,7 @@ fieldset.questionOptions {
   flex: none;
   align-self: center;
   justify-content: flex-end;
-  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column));
+  width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 70rem));
   padding-block: var(--space-1);
 }
 

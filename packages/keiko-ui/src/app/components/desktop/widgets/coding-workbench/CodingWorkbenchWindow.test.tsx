@@ -2608,6 +2608,8 @@ describe("CodingWorkbenchWindow", () => {
       expect(notice).toBeVisible();
       expect(notice).not.toHaveTextContent(/npm install|darwin|Mac/u);
       expect(screen.queryByRole("alert")).toBe(tone === "error" ? notice : null);
+      const transcript = screen.getByRole("log", { name: "Event stream" });
+      expect(transcript.contains(notice)).toBe(tone !== "error");
       const start = screen.getByRole("button", { name: "Start coding run" });
       expect(start).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(start);

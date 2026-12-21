@@ -25,7 +25,7 @@ div:has(> .cmpComposerInputStack) {
 
 /* The text composer uses the same edge and focus ring in both windows. The voice dialog has its
    own layers and aura. */
-div:global(.cmp-box):not([data-voice-aura="on"]):has(
+.cmpComposerBox:not([data-voice-aura="on"]):has(
     > .cmpComposerInputStack,
     > [data-composer-layer="normal"]:not([aria-hidden="true"]) > .cmpComposerInputStack
   ) {
@@ -35,8 +35,8 @@ div:global(.cmp-box):not([data-voice-aura="on"]):has(
   box-shadow: var(--card-shadow);
 }
 
-:global(:root[data-input-modality="keyboard"])
-  div:global(.cmp-box):not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) {
+:root[data-input-modality="keyboard"]
+  .cmpComposerBox:not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) {
   border-color: var(--input-border-focus);
   box-shadow:
     0 0 0 var(--focus-w) var(--input-ring-focus),
@@ -44,8 +44,8 @@ div:global(.cmp-box):not([data-voice-aura="on"]):has(
 }
 
 @media (forced-colors: active) {
-  :global(:root[data-input-modality="keyboard"])
-    div:global(.cmp-box):not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) {
+  :root[data-input-modality="keyboard"]
+    .cmpComposerBox:not([data-voice-aura="on"]):has(.cmpComposerInputStack :focus-visible) {
     outline: var(--focus-w) solid Highlight;
     outline-offset: var(--space-1);
   }
@@ -55,24 +55,24 @@ div:global(.cmp-box):not([data-voice-aura="on"]):has(
   padding-block-start: var(--space-1);
 }
 
-.cmpComposerFooter :global(.cmp-send) {
+.cmpComposerFooter .cmpComposerSend {
   inline-size: var(--control-height);
   block-size: var(--control-height);
   border-radius: var(--radius-control);
 }
 
-.cmpComposerFooter :global(.cmp-send[data-on="true"]:not(.cmp-send-cancel)) {
+.cmpComposerFooter .cmpComposerSend[data-on="true"]:not(.cmpComposerCancel) {
   color: var(--button-primary-text);
   background: var(--button-primary-surface);
   box-shadow: none;
 }
 
-.cmpComposerFooter :global(.cmp-send[data-on="true"]:not(.cmp-send-cancel):hover) {
+.cmpComposerFooter .cmpComposerSend[data-on="true"]:not(.cmpComposerCancel):hover {
   background: var(--button-primary-surface-hover);
   transform: none;
 }
 
-.cmpComposerFooter :global(.cmp-send.cmp-send-cancel[data-on]:hover) {
+.cmpComposerFooter .cmpComposerCancel[data-on]:hover {
   border-color: var(--border-strong);
   color: var(--button-secondary-text);
   background: var(--button-secondary-surface-hover);
@@ -83,12 +83,12 @@ div:global(.cmp-box):not([data-voice-aura="on"]):has(
 .cmpComposerInputStack {
   --composer-input-min-height: calc(1lh + var(--space-2));
   /* The draft limit of the design system's shared composer. */
-  --composer-limit: 220px;
+  --composer-limit: min(220px, var(--composer-draft-room, 220px));
 }
 
 .cmpComposerTextarea {
   min-block-size: var(--composer-input-min-height, calc(1lh + var(--space-2)));
-  max-block-size: var(--composer-limit);
+  max-block-size: var(--composer-limit, 220px);
 }
 
 .cmpComposerTextarea:placeholder-shown {

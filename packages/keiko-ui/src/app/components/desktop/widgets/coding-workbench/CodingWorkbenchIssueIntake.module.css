@@ -5,7 +5,6 @@
   align-items: center;
 }
 .cmp-issue-alert {
-  composes: cmpNotice from "./CodingWorkbenchNotice.module.css";
   --notice-padding: var(--space-3) var(--space-4);
   --notice-text: var(--text-primary);
 }

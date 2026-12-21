@@ -227,6 +227,8 @@ import { ConnectorScopePill } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
 import {
+  COMPOSER_BOX_CLASS,
+  COMPOSER_SEND_CLASS,
   COMPOSER_WRAP_CLASS,
   ComposerNotice,
   ComposerShell,
@@ -2837,7 +2839,7 @@ function ComposerSendButton({
       ) : null}
       <button
         type={inert ? "button" : "submit"}
-        className="cmp-send cmp-tip-end"
+        className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         data-on={!inert}
         data-tip={sending ? runningLabel : sendButtonTip(noEligibleModels, loading, t)}
         aria-disabled={inert}
@@ -3281,6 +3283,7 @@ function resolveRepositoryMentionInsertion(
 function composerBoxClassNameFor(compact: boolean, voiceDialogActive: boolean): string {
   return [
     "cmp-box",
+    COMPOSER_BOX_CLASS,
     styles.cmpBox,
     compact ? "cmp-box-compact" : "",
     voiceDialogActive ? styles.voiceDialogBox : "",

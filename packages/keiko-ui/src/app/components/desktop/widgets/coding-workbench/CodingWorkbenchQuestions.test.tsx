@@ -5,7 +5,10 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
-import { CodingWorkbenchQuestions } from "./CodingWorkbenchQuestions";
+import {
+  CodingWorkbenchQuestions,
+  CodingWorkbenchQuestionsSurface,
+} from "./CodingWorkbenchQuestions";
 
 const questionsHookMock = vi.hoisted(() => vi.fn());
 
@@ -75,6 +78,19 @@ function renderQuestions(result = hookResult()): UseCodingWorkbenchQuestionsResu
 
 describe("CodingWorkbenchQuestions", () => {
   afterEach(() => vi.clearAllMocks());
+
+  it("reports an inline read failure without claiming that the run is waiting for input", () => {
+    render(
+      <CodingWorkbenchQuestionsSurface
+        variant="inline"
+        result={hookResult({ status: "error", questions: [] })}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Questions could not be refreshed.");
+    expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
 
   it("submits a single listed choice with its button", async () => {
     const user = userEvent.setup();

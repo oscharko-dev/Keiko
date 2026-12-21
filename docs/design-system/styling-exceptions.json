@@ -329,7 +329,6 @@
       "source": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css",
       "globalSelectors": [
         ".cmp-model-select",
-        ".ksel-trigger",
         ".sm-h",
         ".sm-inline-code",
         ".sm-p",

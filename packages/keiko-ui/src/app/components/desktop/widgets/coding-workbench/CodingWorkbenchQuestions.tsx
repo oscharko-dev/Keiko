@@ -101,7 +101,7 @@ export function CodingWorkbenchQuestionsSurface({
   // question open, and re-submitting it is the whole point of keeping it on screen — deriving
   // `busy` from `status !== "ready"` disabled every control the operator needed.
   const busy = result.status === "submitting" || result.status === "loading";
-  const showIntro = variant === "standalone" || firstRequestId === undefined;
+  const showIntro = variant === "standalone";
   return (
     <section
       className={variant === "inline" ? styles.questionInline : styles.card}

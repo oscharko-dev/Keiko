@@ -2673,6 +2673,7 @@ function WorkbenchFrameBody({
   readonly notices: ReactNode;
   readonly onReviewChanges: () => void;
 }): ReactNode {
+  const pinnedAlert = alert?.tone === "error";
   return (
     <div className={styles.body}>
       {frame.panel === "find" ? (
@@ -2683,11 +2684,16 @@ function WorkbenchFrameBody({
           onClose={frame.closeFind}
         />
       ) : null}
-      <WorkbenchAlert notice={alert} />
+      {pinnedAlert ? <WorkbenchAlert notice={alert} /> : null}
       <TranscriptQuery.Provider value={frame.search.trim().toLocaleLowerCase()}>
         <WorkbenchColumns
           {...columns}
-          notices={notices}
+          notices={
+            <>
+              {pinnedAlert ? null : <WorkbenchAlert notice={alert} />}
+              {notices}
+            </>
+          }
           reviewOpen={frame.panel === "review"}
           technicalOpen={frame.panel === "technical"}
           inbox={{
