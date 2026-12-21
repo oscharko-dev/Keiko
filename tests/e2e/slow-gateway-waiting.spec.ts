@@ -127,7 +127,7 @@ test("waits calmly for a slow first token, then shows the slow model's speed", a
   await expect(gauge).toBeVisible();
   await expect(speedButton(chat)).toHaveAttribute(
     "aria-label",
-    /Last answer: about (2\.9|3|3\.1) tokens per second/u,
+    /Last measured speed: about (2\.9|3|3\.1) tokens per second/u,
   );
   await keepHoverScreenshot(chat, "chat-gauge-rest-last");
 });
@@ -145,7 +145,7 @@ test("shows a fast model's speed in green", async ({ page, request }) => {
   await expect(gauge).not.toHaveAttribute("data-level", { timeout: 30_000 });
   await expect(speedButton(chat)).toHaveAttribute(
     "aria-label",
-    /Last answer: about (3[89]|4[0-2]) tokens per second/u,
+    /Last measured speed: about (3[89]|4[0-2]) tokens per second/u,
   );
 });
 

@@ -7298,13 +7298,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.firstText": "First output after {time}",
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
-  "modelSpeed.gauge.last": "Last answer: {rate} tokens/s",
+  "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
   "modelSpeed.gauge.none": "No answer measured yet.",
   "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.unratedLabel":
     "Model speed. Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.live": "Shown live while the model answers.",
-  "modelSpeed.gauge.restLabel": "Model speed. Last answer: about {rate} tokens per second.",
+  "modelSpeed.gauge.restLabel": "Model speed. Last measured speed: about {rate} tokens per second.",
   "modelSpeed.gauge.noneLabel": "Model speed. No answer measured yet.",
   "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
   "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",

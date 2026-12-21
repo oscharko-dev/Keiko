@@ -266,6 +266,36 @@ describe("useCodingWorkbenchRuntimeResources source refresh", () => {
     }
   });
 
+  it("refreshes the catalog once when a passive read overtakes the requested tool check", async () => {
+    const refresh = vi.fn();
+    const { resources, unmount } = renderResources(runtimeState({ selectedModelId: "model-a" }));
+    window.addEventListener("keiko:gateway-model-catalog-refresh-requested", refresh);
+    try {
+      let releaseFirst: (answer: CodingWorkbenchSidecarGatewayResult) => void = () => undefined;
+      const profile = vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile);
+      profile
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseFirst = resolve;
+            }),
+        )
+        .mockResolvedValue({ status: "available" } as CodingWorkbenchSidecarGatewayResult);
+      await act(async () => {
+        const check = resources.refreshSource(false, undefined, true);
+        await resources.refreshSource(true);
+        releaseFirst({ status: "unavailable", reason: "model-verification-pending" });
+        await check;
+        await resources.refreshSource(true);
+      });
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(profile.mock.calls.map((call) => call[2])).toEqual([true, false, false]);
+    } finally {
+      unmount();
+      window.removeEventListener("keiko:gateway-model-catalog-refresh-requested", refresh);
+    }
+  });
+
   it("projects the managed gateway source truth", async () => {
     vi.mocked(fetchCodingWorkbenchSidecarGatewayProfile).mockResolvedValue({
       status: "available",

@@ -8070,6 +8070,63 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       ).toBeInTheDocument();
     });
 
+    it.each([
+      ["keiko-model-gateway", "model-b"],
+      ["chatgpt-codex-subscription-profile", "model-a"],
+    ] as const)(
+      "keeps %s speed on the live model and clears it for a different selection",
+      (source, next) => {
+        vi.useFakeTimers({ now: Date.parse(MODEL_A.toolCallingVerification!.checkedAt) });
+        try {
+          publishCatalog([MODEL_A, MODEL_B]);
+          const liveActions = actions();
+          const show = (selectedModelId: string, chars: number, ended = false): ReactElement => {
+            const value = snapshot({
+              runId: "run-1",
+              state: ended ? "succeeded" : "running",
+              modelSource: source,
+              modelId: "model-a",
+            });
+            runtimeHookMock.mockReturnValue({
+              state: liveState({ selectedModelId, run: { status: "ready", value, error: null } }),
+              actions: liveActions,
+            });
+            activityHookMock.mockReturnValue({
+              ...IDLE_ACTIVITY,
+              status: ended ? "ended" : "live",
+              feed: activityFeed(),
+              modelProgress: ended
+                ? undefined
+                : { kind: "model-progress", runId: "run-1", step: 1, chars },
+            });
+            return <CodingWorkbenchWindow selectedRoot="/repo" />;
+          };
+          const view = render(show("model-a", 0));
+          const gauge = (): HTMLElement => screen.getByRole("button", { name: /^Model speed/u });
+          for (let n = 1; n <= 8; n += 1) {
+            act(() => {
+              vi.advanceTimersByTime(500);
+            });
+            view.rerender(show("model-a", n * 60));
+          }
+          expect(gauge()).toHaveAccessibleName(/30 tokens per second/u);
+          view.rerender(show(next, 480));
+          expect(gauge()).toHaveAccessibleName(/30 tokens per second/u);
+          act(() => {
+            vi.advanceTimersByTime(500);
+          });
+          view.rerender(show(next, 540));
+          view.rerender(show(next, 540, true));
+          act(() => {
+            vi.advanceTimersByTime(2000);
+          });
+          expect(gauge()).toHaveAccessibleName("Model speed. No answer measured yet.");
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
     it("removes a lapsed alternative from the open picker while preserving the selected proof", () => {
       const now = Date.parse(MODEL_A.toolCallingVerification!.checkedAt);
       vi.useFakeTimers({ now });

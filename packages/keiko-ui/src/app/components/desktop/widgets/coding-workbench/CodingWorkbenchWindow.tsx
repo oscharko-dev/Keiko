@@ -1718,7 +1718,7 @@ export function CodingWorkbenchWindow({
       openEditorFile={onOpenEditorFile}
     >
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
-        <ModelSpeedReadingProvider modelKey={state.selectedModelId}>
+        <ModelSpeedReadingProvider modelKey={speedModelKey(state)}>
           <WorkbenchContent
             history={history}
             onOpenHistory={onOpenHistory}
@@ -1777,6 +1777,23 @@ export function CodingWorkbenchWindow({
 // An empty catalog says nothing until a successful refresh settled on it (PR #3625 review).
 function catalogInconclusive(catalog: ChatSessionCatalog | null, settled: boolean): boolean {
   return (catalog?.models.length ?? 0) === 0 && !settled;
+}
+
+// A new picker election describes the next task. Until the current run settles, only
+// the identity on that run can own samples, even if its model proof has since expired.
+function speedModelKey(state: CodingWorkbenchRuntimeState): string {
+  const identity = codingWorkbenchVisibleIdentity(state);
+  if (identity.source === "run") {
+    const run = state.run.value;
+    if (run?.modelSource === undefined || identity.modelId === null)
+      return JSON.stringify(["run", run?.runId]);
+    return JSON.stringify([run.modelSource, identity.modelId]);
+  }
+  const source =
+    state.runtimePreference === "managed-gateway"
+      ? "keiko-model-gateway"
+      : "chatgpt-codex-subscription-profile";
+  return JSON.stringify([source, identity.modelId]);
 }
 
 // Wake for the next picker entry, including alternatives. On each wake the next deadline

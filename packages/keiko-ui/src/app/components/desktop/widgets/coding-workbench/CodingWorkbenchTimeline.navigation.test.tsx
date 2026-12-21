@@ -462,7 +462,7 @@ describe("the model's speed in a run", () => {
       vi.advanceTimersByTime(1_500);
     });
     expect(speedButton()).toHaveAccessibleName(
-      "Model speed. Last answer: about 30 tokens per second.",
+      "Model speed. Last measured speed: about 30 tokens per second.",
     );
   });
 
@@ -529,7 +529,7 @@ describe("the model's speed in a run", () => {
     });
     expect(speedLevel()).toBeNull();
     expect(speedButton()).toHaveAccessibleName(
-      "Model speed. Last answer: about 40 tokens per second.",
+      "Model speed. Last measured speed: about 40 tokens per second.",
     );
   });
 

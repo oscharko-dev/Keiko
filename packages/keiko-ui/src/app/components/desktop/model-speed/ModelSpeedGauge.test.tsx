@@ -229,6 +229,27 @@ describe("ModelSpeedGauge", () => {
     expect(tip).toHaveTextContent("Grün ab 40 Token/s, Gelb ab 8, Rot unter 8.");
   });
 
+  it("describes a retained speed as the last measured rate after a short answer", () => {
+    vi.useFakeTimers();
+    const { rerender } = renderWindow("en", { scope: "turn-1", speed: view({}) });
+    rerender(
+      windowWith({
+        scope: "turn-2",
+        speed: view({ level: undefined, tokensPerSecond: undefined }),
+      }),
+    );
+    rerender(windowWith({}));
+    act(() => {
+      vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
+    });
+    expect(face()).toHaveAccessibleName(
+      "Model speed. Last measured speed: about 24 tokens per second.",
+    );
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "Last measured speed: 24 tokens/s",
+    );
+  });
+
   it("rests after the answer and names the last measured speed", () => {
     vi.useFakeTimers();
     const { rerender } = renderWindow("en", { scope: "turn-1", speed: view({}) });
@@ -237,9 +258,11 @@ describe("ModelSpeedGauge", () => {
       vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
     });
     expect(gauge()).not.toHaveAttribute("data-level");
-    expect(face()).toHaveAccessibleName("Model speed. Last answer: about 24 tokens per second.");
+    expect(face()).toHaveAccessibleName(
+      "Model speed. Last measured speed: about 24 tokens per second.",
+    );
     expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
-      "Last answer: 24 tokens/s",
+      "Last measured speed: 24 tokens/s",
     );
   });
 

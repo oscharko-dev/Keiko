@@ -215,6 +215,9 @@ async function refreshManagedGatewaySource(read: GatewaySourceRead): Promise<voi
   const correlationId = newClientCorrelationId();
   const startedAt = performance.now();
   reportGatewayProfileRefresh(correlationId, parentCorrelationId);
+  // A pending catalog can overtake the explicit request. Arm the passive refresh before
+  // awaiting the gateway so that the first terminal answer can retire that pending entry.
+  if (model.check === true) read.awaitingProof.current = model.id;
   dispatch({ kind: "profile-empty" });
   try {
     const profile = await fetchCodingWorkbenchSidecarGatewayProfile(
