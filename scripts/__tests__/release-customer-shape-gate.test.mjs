@@ -1659,7 +1659,10 @@ function qualificationStepGate(installStep, qualifyStep, steps) {
 
 function qualificationJobGate(qualification) {
   if (qualification?.["runs-on"] !== "macos-15") return false;
-  if (qualification.needs !== "authorize") return false;
+  if (qualification.needs !== "release-inputs") return false;
+  if (!qualification.if?.includes("needs.release-inputs.outputs.customer-shape != 'proven'")) {
+    return false;
+  }
   const steps = qualification.steps;
   const index = (name) => steps.findIndex((step) => step.name === name);
   const install = index("Install Chromium for customer-shape qualification");
@@ -1686,15 +1689,23 @@ function publishStepsGate(steps) {
   );
 }
 
-function publishJobGate(publishJob) {
-  if (!publishJob.needs?.includes("qualify-customer-shape")) return false;
-  if (!publishJob.if?.includes("needs.qualify-customer-shape.result == 'success'")) return false;
-  return publishStepsGate(publishJob.steps);
+function publishJobGate({ publish, authorize }) {
+  if (publish.needs !== "authorize") return false;
+  if (!publish.if?.includes("needs.authorize.result == 'success'")) return false;
+  const binder = authorize.steps.find((step) => step.id === "authorize");
+  return (
+    binder?.run === "node scripts/release-authorize.mjs" &&
+    unconditionalStep(binder) &&
+    publishStepsGate(publish.steps)
+  );
 }
 
-function executableGate(source) {
-  const { jobs } = parse(source);
-  return qualificationJobGate(jobs["qualify-customer-shape"]) && publishJobGate(jobs.publish);
+function executableGate(qualificationSource, publicationSource = workflow) {
+  const { jobs } = parse(qualificationSource);
+  return (
+    qualificationJobGate(jobs["qualify-customer-shape"]) &&
+    publishJobGate(parse(publicationSource).jobs)
+  );
 }
 
 function pullRequestGate(source) {
@@ -1741,20 +1752,20 @@ describe("customer-shape publish gate", () => {
   });
 
   it("runs the bounded staged Yarn Workbench journey on macOS before npm publication", () => {
-    expect(executableGate(workflow)).toBe(true);
+    expect(executableGate(portableWorkflow)).toBe(true);
   });
 
   it("rejects an on-demand Chromium installer instead of the pinned local CLI", () => {
-    const weakened = workflow.replace(
+    const weakened = portableWorkflow.replace(
       "run: node node_modules/playwright/cli.js install --with-deps chromium",
       "run: npx playwright install --with-deps chromium",
     );
-    expect(weakened).not.toBe(workflow);
+    expect(weakened).not.toBe(portableWorkflow);
     expect(executableGate(weakened)).toBe(false);
   });
 
   it("rejects a comment that mentions qualification when the executable step is bypassed", () => {
-    const bypassed = workflow.replace(
+    const bypassed = portableWorkflow.replace(
       "run: npm run qualify:coding-workbench:customer-shape",
       "run: echo bypassed\n        # run: npm run qualify:coding-workbench:customer-shape",
     );
@@ -1768,7 +1779,7 @@ describe("customer-shape publish gate", () => {
     );
     if (step === undefined) throw new Error("publisher build step missing");
     step.run = "echo bypassed";
-    expect(executableGate(stringify(modified))).toBe(false);
+    expect(executableGate(portableWorkflow, stringify(modified))).toBe(false);
   });
 
   it("rejects a conditional publisher build that publication could skip", () => {
@@ -1778,13 +1789,13 @@ describe("customer-shape publish gate", () => {
     );
     if (step === undefined) throw new Error("publisher build step missing");
     step.if = "false";
-    expect(executableGate(stringify(modified))).toBe(false);
+    expect(executableGate(portableWorkflow, stringify(modified))).toBe(false);
   });
 
   it.each(["shell", "working-directory"])(
     "rejects a qualification step with a %s execution override",
     (property) => {
-      const modified = parse(workflow);
+      const modified = parse(portableWorkflow);
       const step = modified.jobs["qualify-customer-shape"].steps.find(
         (candidate) => candidate.name === "Run customer-shape qualification",
       );
@@ -1799,12 +1810,12 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
   const PROVISION = "Provision the pinned ripgrep runtime";
 
   it("provisions it before the staged journey on the release and pull-request lanes", () => {
-    expect(executableGate(workflow)).toBe(true);
+    expect(executableGate(portableWorkflow)).toBe(true);
     expect(pullRequestGate(pullRequestWorkflow)).toBe(true);
   });
 
   it("rejects a release qualification that never provisions it", () => {
-    const weakened = withoutStep(workflow, "qualify-customer-shape", PROVISION);
+    const weakened = withoutStep(portableWorkflow, "qualify-customer-shape", PROVISION);
     expect(executableGate(weakened)).toBe(false);
   });
 
@@ -1818,7 +1829,7 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
       step.run = "echo provisioned";
     };
     expect(
-      executableGate(withStepChange(workflow, "qualify-customer-shape", PROVISION, change)),
+      executableGate(withStepChange(portableWorkflow, "qualify-customer-shape", PROVISION, change)),
     ).toBe(false);
     expect(pullRequestGate(withStepChange(pullRequestWorkflow, "qualify", PROVISION, change))).toBe(
       false,
@@ -1830,7 +1841,7 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
       step.if = "false";
     };
     expect(
-      executableGate(withStepChange(workflow, "qualify-customer-shape", PROVISION, change)),
+      executableGate(withStepChange(portableWorkflow, "qualify-customer-shape", PROVISION, change)),
     ).toBe(false);
     expect(pullRequestGate(withStepChange(pullRequestWorkflow, "qualify", PROVISION, change))).toBe(
       false,
@@ -1839,7 +1850,7 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
 
   it("rejects a provision step that only runs after the qualification it feeds", () => {
     for (const [source, jobName, gate] of [
-      [workflow, "qualify-customer-shape", executableGate],
+      [portableWorkflow, "qualify-customer-shape", executableGate],
       [pullRequestWorkflow, "qualify", pullRequestGate],
     ]) {
       const modified = parse(source);

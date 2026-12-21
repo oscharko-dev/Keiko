@@ -61,6 +61,8 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   WEBKIT_RESULT: "success",
   PORTABLE_SECURE_READ_RESULT: "success",
   SBOM_PROVENANCE_RESULT: "skipped",
+  CUSTOMER_SHAPE_RESULT: "skipped",
+  NATIVE_BOUNDARY_RESULT: "skipped",
   DOCUMENTATION_ONLY: "false",
   EDITOR_FAST_PR: "false",
   VERIFIED_TREE_RESULT: "success",
@@ -626,8 +628,13 @@ describe("the aggregator still fails closed", () => {
       { platform_target: "macos-arm64", runner: "macos-15" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
-    expect(job.steps.at(-1).run).toBe(
-      "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",
+    expect(
+      job.steps.find(
+        (step) => step.name === "Compile and functionally qualify the real secure-read helper",
+      )?.run,
+    ).toBe("node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}");
+    expect(job.steps.find((step) => step.id === "secure-read-protocol")?.if).toContain(
+      "runner.os == 'macOS'",
     );
     expect(jobs.ci.needs).toContain("portable-secure-read");
     expect(jobs.ci.steps[0].env.PORTABLE_SECURE_READ_RESULT).toBe(
@@ -650,6 +657,7 @@ describe("the aggregator still fails closed", () => {
     ["provenance ran and failed", { ...REUSING, SBOM_PROVENANCE_RESULT: "failure" }],
     ["provenance was cancelled", { ...REUSING, SBOM_PROVENANCE_RESULT: "cancelled" }],
     ["provenance result is missing", { ...REUSING, SBOM_PROVENANCE_RESULT: "" }],
+    ["customer shape was cancelled", { ...REUSING, CUSTOMER_SHAPE_RESULT: "cancelled" }],
     ["the evidence run id is missing", { ...REUSING, TREE_EVIDENCE_RUN_ID: "" }],
     ["the evidence tree sha is missing", { ...REUSING, TREE_EVIDENCE_TREE_SHA: "" }],
     ["the evidence head sha is missing", { ...REUSING, TREE_EVIDENCE_HEAD_SHA: "" }],
@@ -666,6 +674,33 @@ describe("the aggregator still fails closed", () => {
 
   it.each([
     ["all gates green", {}, 0],
+    [
+      "customer qualification passed",
+      {
+        CUSTOMER_QUALIFICATION_REQUIRED: "true",
+        CUSTOMER_SHAPE_RESULT: "success",
+        NATIVE_BOUNDARY_RESULT: "success",
+      },
+      0,
+    ],
+    [
+      "customer qualification skipped",
+      {
+        CUSTOMER_QUALIFICATION_REQUIRED: "true",
+        CUSTOMER_SHAPE_RESULT: "skipped",
+        NATIVE_BOUNDARY_RESULT: "success",
+      },
+      1,
+    ],
+    [
+      "native boundary failed",
+      {
+        CUSTOMER_QUALIFICATION_REQUIRED: "true",
+        CUSTOMER_SHAPE_RESULT: "success",
+        NATIVE_BOUNDARY_RESULT: "failure",
+      },
+      1,
+    ],
     ["push provenance passed", { CI_EVENT_NAME: "push", SBOM_PROVENANCE_RESULT: "success" }, 0],
     ["push provenance failed", { CI_EVENT_NAME: "push", SBOM_PROVENANCE_RESULT: "failure" }, 1],
     ["push provenance skipped", { CI_EVENT_NAME: "push", SBOM_PROVENANCE_RESULT: "skipped" }, 1],

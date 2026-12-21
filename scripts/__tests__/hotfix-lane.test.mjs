@@ -408,7 +408,7 @@ describe("ci.yml hotfix wiring", () => {
 
   it("skips only the whole-repository lint inside Core quality", () => {
     const conditional = jobs["core-quality"].steps.filter((step) =>
-      String(step.if ?? "").includes("hotfix-lane"),
+      String(step.if ?? "").includes("hotfix-lane != 'true'"),
     );
     expect(conditional.map((step) => step.run)).toEqual(["npm run lint"]);
     expect(jobs["core-quality"].if).not.toContain("hotfix-lane");

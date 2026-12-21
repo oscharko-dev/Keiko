@@ -16,6 +16,7 @@ const HEAD = "b".repeat(40);
 const TREE = "c".repeat(40);
 const BASE = "b0".repeat(20);
 const [CUSTOMER, BOUNDARY] = TREE_PROVEN_RELEASE_JOBS;
+const RUN_LIST = `repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${HEAD}&event=pull_request&status=success&per_page=20`;
 
 function ok(value) {
   return { status: 0, stdout: JSON.stringify(value), stderr: "" };
@@ -27,7 +28,8 @@ function check(entry, index, overrides = {}) {
   const runId = 900 + index;
   const jobId = 800 + index;
   return {
-    app: { slug: "github-actions" },
+    app: { id: 15368 },
+    completed_at: "2026-12-21T13:02:00Z",
     conclusion: "success",
     details_url: `https://github.com/${REPO}/actions/runs/${String(runId)}/job/${String(jobId)}`,
     head_sha: HEAD,
@@ -40,6 +42,7 @@ function check(entry, index, overrides = {}) {
 function job(index, overrides = {}) {
   return {
     conclusion: "success",
+    completed_at: "2026-12-21T13:02:00Z",
     head_sha: HEAD,
     run_id: 900 + index,
     status: "completed",
@@ -61,6 +64,7 @@ function run(entry, index, overrides = {}) {
 
 function fakeGithub({ checks, routes = {} } = {}) {
   const defaults = {
+    [RUN_LIST]: ok({ workflow_runs: [] }),
     [`repos/${REPO}/commits/${SHA}`]: ok({
       commit: { tree: { sha: TREE } },
       parents: [{ sha: BASE }],
@@ -82,7 +86,7 @@ function fakeGithub({ checks, routes = {} } = {}) {
   TREE_PROVEN_RELEASE_JOBS.forEach((entry, index) => {
     defaults[`repos/${REPO}/actions/jobs/${String(800 + index)}`] = ok(job(index));
     defaults[`repos/${REPO}/actions/runs/${String(900 + index)}`] = ok(run(entry, index));
-    const artifactName = `${entry.workflowPath.split("/").at(-1).slice(0, -4)}-candidate-${TREE}-base-${BASE}`;
+    const artifactName = `${entry.receiptWorkflow}-candidate-${TREE}-base-${BASE}`;
     defaults[
       `repos/${REPO}/actions/runs/${String(900 + index)}/artifacts?name=${artifactName}&per_page=100`
     ] = ok({
@@ -109,6 +113,7 @@ describe("release qualifications proven by the pull request on the same tree", (
   it.each([
     ["a failed check", { conclusion: "failure" }],
     ["a running check", { status: "in_progress", conclusion: null }],
+    ["a check completed after merge", { completed_at: "2026-12-21T13:05:00Z" }],
     ["a check from another app", { app: { slug: "some-app" } }],
     ["a check without a job link", { details_url: "https://example.com/" }],
     ["a check on another head", { head_sha: "d".repeat(40) }],
@@ -123,7 +128,7 @@ describe("release qualifications proven by the pull request on the same tree", (
   });
 
   it.each([
-    ["another workflow", { path: ".github/workflows/ci.yml" }],
+    ["another workflow", { path: ".github/workflows/workflow-hygiene.yml" }],
     ["a workflow at another ref", { path: `${CUSTOMER.workflowPath}@refs/heads/x` }],
     ["a push run", { event: "push" }],
     ["a fork head", { head_repository: { full_name: "someone/Keiko" } }],
@@ -173,6 +178,42 @@ describe("release qualifications proven by the pull request on the same tree", (
         artifact(protocolName),
     };
     const runGh = fakeGithub({ checks: [proof], routes });
+    const read = (path) => JSON.parse(runGh(["api", path]).stdout);
+    expect(
+      secureReadTargetsForTag({ repository: REPO, sha: SHA, read }).map(
+        ({ platform_target }) => platform_target,
+      ),
+    ).toEqual(["macos-arm64", "macos-x64"]);
+  });
+
+  it("recovers native and customer receipts hidden by a metadata edit", () => {
+    const ciRun = 900;
+    const nativeCheck = "Cross-platform smoke (windows-latest)";
+    const artifactRoute = (name) => [
+      `repos/${REPO}/actions/runs/${ciRun}/artifacts?name=${name}&per_page=100`,
+      ok({ total_count: 1, artifacts: [{ name, expired: false, workflow_run: { id: ciRun } }] }),
+    ];
+    const checks = [check(CUSTOMER, 2, { conclusion: "skipped" })];
+    const routes = {
+      [RUN_LIST]: ok({ workflow_runs: [run(CUSTOMER, 0, { conclusion: "success" })] }),
+      [`repos/${REPO}/actions/runs/${ciRun}/jobs?per_page=100`]: ok({
+        jobs: [job(0, { name: CUSTOMER.pullRequestCheck }), job(0, { name: nativeCheck })],
+      }),
+      ...Object.fromEntries([
+        artifactRoute(`ci-candidate-tree-${TREE}-base-${BASE}`),
+        artifactRoute(`secure-read-protocol-windows-x64-${TREE}`),
+        [
+          `repos/${REPO}/actions/runs/${ciRun}/artifacts?name=secure-read-protocol-macos-arm64-${TREE}&per_page=100`,
+          ok({ total_count: 0, artifacts: [] }),
+        ],
+        [
+          `repos/${REPO}/actions/runs/${ciRun}/artifacts?name=secure-read-protocol-macos-x64-${TREE}&per_page=100`,
+          ok({ total_count: 0, artifacts: [] }),
+        ],
+      ]),
+    };
+    const runGh = fakeGithub({ checks, routes });
+    expect(proven(runGh)).toEqual([CUSTOMER.releaseJob]);
     const read = (path) => JSON.parse(runGh(["api", path]).stdout);
     expect(
       secureReadTargetsForTag({ repository: REPO, sha: SHA, read }).map(

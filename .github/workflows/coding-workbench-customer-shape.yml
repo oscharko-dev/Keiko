@@ -1,26 +1,6 @@
 name: Coding Workbench customer-shape qualification
 
 on:
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - ".github/actions/macos-standard-account/**"
-      - ".github/workflows/coding-workbench-customer-shape.yml"
-      - ".github/workflows/release.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "packages/keiko-activity-log/**"
-      - "packages/keiko-contracts/**"
-      - "packages/keiko-cli/**"
-      - "packages/keiko-harness/**"
-      - "packages/keiko-model-gateway/**"
-      - "packages/keiko-sandbox/**"
-      - "packages/keiko-server/**"
-      - "packages/keiko-tools/**"
-      - "packages/keiko-ui/**"
-      - "scripts/**"
-      - "src/**"
   workflow_dispatch:
     inputs:
       published_install:

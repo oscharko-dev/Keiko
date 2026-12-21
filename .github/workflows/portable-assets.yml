@@ -159,7 +159,7 @@ jobs:
   secure-read-harness:
     name: Secure-read adversarial harness (${{ matrix.platform_target }})
     needs: release-inputs
-    if: ${{ !cancelled() && needs.release-inputs.result == 'success' }}
+    if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.release-inputs.outputs.secure-read-matrix != '[]' }}
     strategy:
       fail-fast: false
       matrix:
@@ -227,7 +227,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: npm ci --ignore-scripts
       - name: Validate stable tag and governed release authority
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
@@ -240,7 +240,7 @@ jobs:
           }
           NODE
       - name: Require the merged PR's complete proof
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         env:
           RELEASE_REQUIRE_MERGED_PR: "true"
           GITHUB_TOKEN: ${{ github.token }}
@@ -252,7 +252,7 @@ jobs:
         # #4804: the customer-shape journey and the macOS native boundary already passed on the
         # pull-request head that carries this exact tree (ADR-0178). Reusing that proof spares a
         # hosted macOS arm64 runner GitHub often cannot assign. Anything unbound runs the job.
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         id: tree-proof
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -266,7 +266,7 @@ jobs:
   qualify-customer-shape:
     name: Qualify staged Coding Workbench on customer shape
     needs: release-inputs
-    if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.release-inputs.outputs.customer-shape != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release-inputs.result == 'success' && needs.release-inputs.outputs.customer-shape != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: macos-15
     permissions:
       contents: read
@@ -302,7 +302,7 @@ jobs:
   native-boundary:
     name: Prove the macOS native boundary
     needs: release-inputs
-    if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.release-inputs.outputs.native-boundary != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release-inputs.result == 'success' && needs.release-inputs.outputs.native-boundary != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read
     uses: ./.github/workflows/macos-native-boundary.yml
@@ -310,7 +310,7 @@ jobs:
   assemble:
     name: Assemble portable release-trust bundle
     needs: [stage, secure-read-harness, release-inputs]
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.stage.result == 'success' && needs.secure-read-harness.result == 'success' && needs.release-inputs.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.stage.result == 'success' && (needs.secure-read-harness.result == 'success' || (needs.secure-read-harness.result == 'skipped' && needs.release-inputs.outputs.secure-read-matrix == '[]')) && needs.release-inputs.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       attestations: write

@@ -12,6 +12,7 @@ import { selectedReportVerdict } from "../check-vitest-report-ran.mjs";
 const root = resolve(import.meta.dirname, "..", "..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
 const boundary = parse(read(".github/workflows/macos-native-boundary.yml"));
+const ci = parse(read(".github/workflows/ci.yml"));
 const release = parse(read(".github/workflows/release.yml"));
 const tagBuild = parse(read(".github/workflows/portable-assets.yml"));
 const account = parse(read(".github/actions/macos-standard-account/action.yml"));
@@ -63,17 +64,17 @@ function functionalVitest(args, env) {
 }
 
 describe("macOS native boundary lane (#4521)", () => {
-  it("runs on a boundary pull request, every night, on demand and when the release calls it", () => {
-    expect(Object.keys(boundary.on).sort()).toEqual(
-      ["pull_request", "schedule", "workflow_call", "workflow_dispatch"].sort(),
+  it("runs once under required CI for PRs, and remains callable, scheduled and manual", () => {
+    expect(Object.keys(boundary.on).sort()).toEqual([
+      "schedule",
+      "workflow_call",
+      "workflow_dispatch",
+    ]);
+    expect(ci.jobs["pr-native-boundary"].uses).toBe(
+      "./.github/workflows/macos-native-boundary.yml",
     );
-    expect(boundary.on.pull_request.paths).toEqual(
-      expect.arrayContaining([
-        "packages/keiko-sandbox/**",
-        "packages/keiko-server/src/coding-runtime/**",
-        ".github/workflows/macos-native-boundary.yml",
-      ]),
-    );
+    expect(ci.jobs["pr-native-boundary"].if).toContain("github.event_name == 'pull_request'");
+    expect(ci.jobs.ci.needs).toContain("pr-native-boundary");
     expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-15");
   });
 

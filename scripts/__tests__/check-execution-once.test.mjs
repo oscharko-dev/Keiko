@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import {
   checksOfRun,
   devPushJobs,
@@ -71,6 +73,23 @@ describe("each check runs once per tree on a pull request", () => {
     ]);
   });
 
+  it("proves sandbox egress through coverage or the documentation lane on Linux", () => {
+    const { jobs } = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+    const fallback = jobs["core-quality"].steps.filter((step) =>
+      String(step.run).includes("npm --workspace @oscharko-dev/keiko-sandbox test"),
+    );
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0].if).toBe("${{ needs.verified-tree.outputs.hotfix-lane == 'true' }}");
+    expect(jobs["coverage-packages"].if).toContain(
+      "needs.verified-tree.outputs.hotfix-lane != 'true'",
+    );
+    const owners = pullRequestExecutions(".").filter(
+      ({ check }) => check === "workspace-tests keiko-sandbox",
+    );
+    expect(owners).toHaveLength(1);
+    expect(owners[0].place).toContain("ci.yml › coverage-packages ›");
+  });
+
   it("qualifies each concrete native npm platform through one tag workflow call", () => {
     const native = nativeTagQualifications(".");
     expect(native.map(({ platform }) => platform).sort()).toEqual([
@@ -81,6 +100,16 @@ describe("each check runs once per tree on a pull request", () => {
     expect([...new Set(native.map(({ place }) => place))]).toEqual([
       "portable-assets.yml › qualify-npm-runtime",
     ]);
+  });
+
+  it("includes the reusable customer gates under required CI", () => {
+    const checks = pullRequestExecutions(".");
+    const workbench = checks.filter(
+      ({ check }) => check === "qualify:coding-workbench:customer-shape",
+    );
+    expect(workbench).toHaveLength(1);
+    expect(workbench[0].place).toContain("ci.yml › pr-customer-shape ›");
+    expect(checks.some(({ place }) => place.includes("ci.yml › pr-native-boundary ›"))).toBe(true);
   });
 
   it("does not run a PR source check again during staging or publishing", () => {

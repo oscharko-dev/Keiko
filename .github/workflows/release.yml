@@ -251,9 +251,9 @@ jobs:
           KEIKO_PORTABLE_RELEASE_SIGNING_KEY: ${{ secrets.KEIKO_PORTABLE_RELEASE_SIGNING_KEY }}
           KEIKO_RELEASE_OWNER_GITHUB_LOGINS: ${{ vars.KEIKO_RELEASE_OWNER_GITHUB_LOGINS }}
           # npm Trusted Publishing can quarantine an OIDC/provenance publish after the CLI reports
-          # success and before the version-specific registry endpoint returns HTTP 200. v1.0.3 took
-          # roughly 14 minutes. Thirty reads, 30-second waits, and hard 15-second ceilings on each
-          # version and dist-tag probe give a provable worst-case verification time below 30 minutes.
+          # success and before the version endpoint serves the package. v1.7.2 took 15m10s from
+          # acknowledgement to visibility. Poll every minute with a bounded HTTP probe and keep the
+          # existing retry budget for slow registry processing.
           KEIKO_RELEASE_VERIFY_ATTEMPTS: "80"
           KEIKO_RELEASE_VERIFY_DELAY_MS: "60000"
         run: npm run release:publish -- --tag "$NPM_DIST_TAG"

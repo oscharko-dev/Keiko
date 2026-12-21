@@ -35,12 +35,12 @@ rules:
       # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
       # no ignore list at all.
       # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:807
-      - ci.yml:925
+      - ci.yml:809
+      - ci.yml:926
       - ci.yml:1012
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1214
-      - ci.yml:1419
+      - ci.yml:1208
+      - ci.yml:1413
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -56,8 +56,8 @@ rules:
       # Verified with the pinned scanner version: zizmor 1.26.1 reports this one finding for this
       # file and nothing else.
       - infra-failure-retry.yml:25
-      # ADR-0177 D9: release-advance.yml must see that the release request, the stable tag build, or a
-      # release-required check workflow completed, and `workflow_run` is the only trigger GitHub offers
+      # ADR-0177 D9: release-advance.yml must see the completed stable tag build or release request,
+      # and `workflow_run` is the only trigger GitHub offers
       # for that. It is not the classic misuse: it checks out `github.sha`, the default-branch commit
       # its own definition came from (never the triggering run's head), runs only committed repository
       # code, reads no value of the triggering run, skips every pull-request run in its job condition,
@@ -65,10 +65,10 @@ rules:
       # tag, or re-runs once a first publish attempt whose failed jobs never executed a step (ADR-0161
       # classifier, #4804); that run's authorize job refuses every commit no allowlisted owner requested.
       - release-advance.yml:19
-      # #4812: sonar-dev-analysis.yml must see that CI completed for a `dev` push, and `workflow_run`
+      # #4812: sonar-dev-analysis.yml must see that an explicit `dev` CI dispatch completed, and `workflow_run`
       # is the only trigger GitHub offers for that. It is not the classic misuse: it checks out
       # `github.sha`, the default-branch commit its own definition came from, and its job runs only
-      # when the triggering run is a green same-repository `dev` push or dispatch whose head IS that
+      # when the triggering run is a green same-repository `dev` dispatch whose head IS that
       # commit, so it never executes code the triggering run brought. It holds no write grant
       # (`actions: read`, `contents: read`). From the triggering run it reads only the run id and
       # the merged LCOV coverage, which the scanner parses as data. Its one secret, SONAR_TOKEN,

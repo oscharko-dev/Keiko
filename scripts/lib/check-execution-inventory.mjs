@@ -260,12 +260,30 @@ export function tagSourceCheckExecutions(root) {
   });
 }
 
+const HOTFIX_EGRESS = "${{ needs.verified-tree.outputs.hotfix-lane == 'true' }}";
+
+function isDocumentationEgressFallback(workflow, jobId, step) {
+  return (
+    workflow === "ci.yml" &&
+    jobId === "core-quality" &&
+    step.name === "Prove Linux sandbox egress when the documentation lane omits coverage" &&
+    step.if === HOTFIX_EGRESS
+  );
+}
+
 function stepExecutions(workflow, jobId, job, scripts, coverageWorkspaces) {
   return (job.steps ?? [])
-    .filter((step) => typeof step.run === "string" && runsOnPullRequest(step.if))
+    .filter(
+      (step) =>
+        typeof step.run === "string" &&
+        runsOnPullRequest(step.if) &&
+        !isDocumentationEgressFallback(workflow, jobId, step),
+    )
     .flatMap((step) => {
       const checks = stepChecks(step, scripts);
-      if (checks.includes("test:coverage:packages:shard")) checks.push(...coverageWorkspaces);
+      if (checks.some((check) => check.split(" ", 1)[0] === "test:coverage:packages:shard")) {
+        checks.push(...coverageWorkspaces);
+      }
       return checks.map((check) => ({
         check,
         platform: platformOf(job),
@@ -274,20 +292,47 @@ function stepExecutions(workflow, jobId, job, scripts, coverageWorkspaces) {
     });
 }
 
+function prJobExecutions(file, jobId, job, workflows, scripts, coverageWorkspaces) {
+  const calledFile = job.uses?.replace(/^\.\/\.github\/workflows\//u, "");
+  const called = workflows.get(calledFile);
+  if (!called) return stepExecutions(file, jobId, job, scripts, coverageWorkspaces);
+  return Object.entries(called.jobs ?? {})
+    .filter(
+      ([, child]) => runsOnPullRequest(child.if) && !requiresReleasePackage(child.if, job.with),
+    )
+    .flatMap(([childId, child]) =>
+      stepExecutions(
+        `${file} › ${jobId} › ${calledFile}`,
+        childId,
+        child,
+        scripts,
+        coverageWorkspaces,
+      ),
+    );
+}
+
+function requiresReleasePackage(condition, inputs) {
+  return (
+    condition === "${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate }}" &&
+    inputs?.qualify_npm_runtime !== true &&
+    !inputs?.npm_runtime_candidate
+  );
+}
+
 /** Every check execution of one pull_request event, in workflow order. */
 export function pullRequestExecutions(root) {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
-  const directory = join(root, ".github", "workflows");
-  const files = readdirSync(directory).filter((name) => name.endsWith(".yml"));
+  const workflows = new Map(readWorkflows(root));
   const coverageWorkspaces = readdirSync(join(root, "packages"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name !== "keiko-ui")
     .map((entry) => `workspace-tests ${entry.name}`);
-  return files.toSorted(compareStrings).flatMap((file) => {
-    const document = parse(readFileSync(join(directory, file), "utf8"));
+  return [...workflows].flatMap(([file, document]) => {
     if (!triggers(document).includes("pull_request")) return [];
     return Object.entries(document.jobs ?? {})
       .filter(([, job]) => runsOnPullRequest(job.if))
-      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts, coverageWorkspaces));
+      .flatMap(([jobId, job]) =>
+        prJobExecutions(file, jobId, job, workflows, scripts, coverageWorkspaces),
+      );
   });
 }
 

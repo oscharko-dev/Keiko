@@ -37,6 +37,7 @@ import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { assertVerifiedDevTree, codeqlTreeReceipt } from "./lib/verified-dev-tree.mjs";
+import { TREE_PROVEN_RELEASE_JOBS } from "./lib/release-tree-proof.mjs";
 
 import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lane.mjs";
 
@@ -447,6 +448,12 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
         );
   const docsOnly = process.env.KEIKO_TEST_DOCUMENTATION_ONLY === "true";
   const hotfix = docsOnly && process.env.KEIKO_TEST_HOTFIX === "true";
+  const customerReceipts =
+    process.env.KEIKO_TEST_CUSTOMER_QUALIFICATION === "true"
+      ? TREE_PROVEN_RELEASE_JOBS.map(
+          ({ receiptWorkflow }) => `${receiptWorkflow}-candidate-${treeSha}-base-${edit.baseSha}`,
+        )
+      : [];
   const omittedJobs = [
     ...scopedJobs,
     ...(docsOnly
@@ -465,6 +472,11 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
     async (runId) =>
       (await runRecordedCandidateTree(repo, runId, candidate, token)) &&
       (await runRecordedArtifact(repo, runId, `ci-test-plan-${scope}`, token)) &&
+      (
+        await Promise.all(
+          customerReceipts.map((name) => runRecordedArtifact(repo, runId, name, token)),
+        )
+      ).every(Boolean) &&
       (!hotfix || (await runProvedHotfixLane(repo, runId, token))),
     omittedJobs,
   );

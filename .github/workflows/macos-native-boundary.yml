@@ -6,22 +6,6 @@ name: macOS native boundary
 # release: release.yml calls it, and the npm publish needs it to succeed. A skipped test certifies
 # nothing, so `check-vitest-report-ran.mjs` fails the lane on any skip.
 on:
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - ".github/actions/macos-standard-account/**"
-      - ".github/workflows/macos-native-boundary.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "packages/keiko-contracts/**"
-      - "packages/keiko-sandbox/**"
-      - "packages/keiko-server/src/coding-runtime/**"
-      - "packages/keiko-tools/src/darwin-step-custody.ts"
-      - "packages/keiko-tools/src/exec.darwin-custody.test.ts"
-      - "packages/keiko-tools/src/exec.ts"
-      - "scripts/check-vitest-report-ran.mjs"
-      - "scripts/stage-dev-coding-runtime.mjs"
   schedule:
     - cron: "40 4 * * *"
   workflow_dispatch: {}

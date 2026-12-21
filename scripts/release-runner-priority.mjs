@@ -29,7 +29,9 @@ function competesForRunner(job) {
   return (
     ACTIVE.has(job?.status) &&
     Array.isArray(job.labels) &&
-    job.labels.some((label) => RELEASE_RUNNER_LABELS.includes(label))
+    job.labels.some((label) =>
+      RELEASE_RUNNER_LABELS.includes(label === "windows-latest" ? "windows-2025" : label),
+    )
   );
 }
 

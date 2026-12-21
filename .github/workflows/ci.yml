@@ -110,7 +110,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      documentation-only: ${{ steps.select.outputs.documentation-only || steps.classify.outputs.documentation-only }}
+      documentation-only: ${{ steps.classify.outputs.documentation-only }}
       windows-relevant: ${{ steps.select.outputs.windows-relevant || steps.classify.outputs.windows-relevant }}
       cross-platform-os: ${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}
       browser-engines-relevant: ${{ steps.select.outputs.browser-engines-relevant || steps.classify.outputs.browser-engines-relevant }}
@@ -290,8 +290,7 @@ jobs:
       coverage-pr-packages: ${{ steps.coverage.outputs.coverage-pr-packages }}
       coverage-pr-ui: ${{ steps.coverage.outputs.coverage-pr-ui }}
       coverage-complement: ${{ steps.coverage.outputs.coverage-complement }}
-      # docs/qa/hotfix-lane.md: `true` for an admitted hotfix pull request, and for the dev push of
-      # its merge, whose tree that pull request proved. Neither runs the coverage or browser suites.
+      # An admitted documentation hotfix omits the coverage and browser-engine suites.
       hotfix-lane: ${{ (needs.change-scope.outputs.hotfix-lane == 'true' || steps.resolve.outputs.evidence-lane == 'hotfix') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -349,10 +348,9 @@ jobs:
           KEIKO_TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
           KEIKO_TEST_DOCUMENTATION_ONLY: ${{ needs.change-scope.outputs.documentation-only }}
           KEIKO_TEST_HOTFIX: ${{ needs.change-scope.outputs.hotfix-lane }}
+          KEIKO_TEST_CUSTOMER_QUALIFICATION: ${{ github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' }}
         run: node scripts/resolve-verified-tree-evidence.mjs
-      # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
-      # re-running the ten coverage suites. For scoped evidence (#4900), re-measure only the
-      # complement. An unreadable or incomplete receipt falls back to full coverage.
+      # Historical coverage reuse for other integration flows. The dev push uses dev-tree only.
       - id: coverage
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}
         # A failed step leaves the output empty, which already means "run the suites"; it must not
@@ -534,6 +532,12 @@ jobs:
       # the enforced-egress proof below actually exercises the isolation boundary (ADR-0043).
       - name: Setup Linux sandbox isolation
         uses: ./.github/actions/setup-sandbox-isolation
+      - name: Prove Linux sandbox egress when the documentation lane omits coverage
+        if: ${{ needs.verified-tree.outputs.hotfix-lane == 'true' }}
+        run: |
+          npm --workspace @oscharko-dev/keiko-contracts run build
+          npm --workspace @oscharko-dev/keiko-sandbox run build
+          npm --workspace @oscharko-dev/keiko-sandbox test
       - name: Verify Keiko Editor package
         run: |
           npm --workspace @oscharko-dev/keiko-editor run build
@@ -748,9 +752,7 @@ jobs:
   coverage-packages:
     name: Coverage shard (packages ${{ matrix.shard }}/6)
     needs: [change-scope, verified-tree]
-    # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
-    # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
-    # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
+    # A normal dev PR owns full coverage. The dev push consumes its exact-tree verdict.
     if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -886,7 +888,6 @@ jobs:
   coverage-ui:
     name: Coverage suite (keiko-ui)
     needs: [change-scope, verified-tree]
-    # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
     if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -968,7 +969,6 @@ jobs:
   coverage-scripts:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
     needs: [change-scope, verified-tree]
-    # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
     if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1070,14 +1070,8 @@ jobs:
     # The first step below turns every non-success shard result — failure, cancelled AND skipped —
     # into a red context. ADR-0135 D3 is unaffected: this job is not itself a required check; it is
     # the dependency the required `ci` aggregate already observes (Issue #2704).
-    # On a push to `dev` this job runs even for a proven tree (ADR-0178 D1, 2026-09-25), so that
-    # `dev`'s SonarCloud overview, new-code period and version events follow every merge. Since
-    # #4812 (owner decision 2026-12-17) it only merges the coverage and hands it on: the
-    # whole-project analysis runs in `sonar-dev-analysis.yml` after this workflow completes and is a
-    # signal, not a release gate. Pull requests keep their blocking changed-file analysis here.
-    # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
-    # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
-    # the coverage suites run here as before.
+    # Pull requests keep the blocking changed-file analysis. A manual dev analysis consumes coverage
+    # from its explicit CI dispatch via sonar-dev-analysis.yml.
     if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     needs:
       - change-scope
@@ -1599,6 +1593,28 @@ jobs:
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile and functionally qualify the real secure-read helper
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
+      - name: Run the secure-read protocol harness on the macOS release platform
+        if: github.event_name == 'pull_request' && runner.os == 'macOS'
+        run: node native/secure-workspace-read/test-protocol.mjs
+      - name: Record the macOS secure-read protocol proof
+        id: secure-read-protocol
+        if: github.event_name == 'pull_request' && runner.os == 'macOS'
+        env:
+          SECURE_READ_TARGET: ${{ matrix.platform_target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/secure-read-protocol-tree.txt"
+          echo "artifact=secure-read-protocol-${SECURE_READ_TARGET}-${tree}" >> "$GITHUB_OUTPUT"
+      - name: Retain the macOS secure-read protocol proof
+        if: steps.secure-read-protocol.outputs.artifact != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.secure-read-protocol.outputs.artifact }}
+          path: ${{ runner.temp }}/secure-read-protocol-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # docs/qa/hotfix-lane.md: the lean proof of an admitted hotfix. It lints the changed files in
   # place of Core quality's whole-repository lint and runs the tests related to them in place of the
@@ -1666,6 +1682,26 @@ jobs:
             (cd packages/keiko-ui && node ../../node_modules/vitest/vitest.mjs related --run --passWithNoTests -- "${ui[@]}")
           fi
 
+  pr-customer-shape:
+    name: Prove PR customer shape
+    needs: [change-scope, verified-tree]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.result == 'success' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/coding-workbench-customer-shape.yml
+    with:
+      qualify_npm_runtime: false
+      staged_root_artifact_id: ""
+      staged_root_sha256: ""
+
+  pr-native-boundary:
+    name: Prove PR macOS boundary
+    needs: [change-scope, verified-tree]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.result == 'success' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/macos-native-boundary.yml
+
   ci:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ci' || 'inactive PR - ci' }}
     # `always()`, not `!cancelled()`: admitted runs report even when a need is cancelled and fail
@@ -1688,6 +1724,8 @@ jobs:
       - ui
       - sbom-provenance
       - hotfix-lane
+      - pr-customer-shape
+      - pr-native-boundary
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -1718,6 +1756,9 @@ jobs:
           VERIFIED_TREE_RESULT: ${{ needs.verified-tree.result }}
           HOTFIX_LANE: ${{ needs.change-scope.outputs.hotfix-lane }}
           HOTFIX_LANE_RESULT: ${{ needs.hotfix-lane.result }}
+          CUSTOMER_QUALIFICATION_REQUIRED: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && needs.change-scope.outputs.documentation-only != 'true' }}
+          CUSTOMER_SHAPE_RESULT: ${{ needs.pr-customer-shape.result }}
+          NATIVE_BOUNDARY_RESULT: ${{ needs.pr-native-boundary.result }}
         run: |
           # Every job result below is compared against these two states only.
           readonly SUCCESS="success" SKIPPED="skipped"
@@ -1750,6 +1791,8 @@ jobs:
                          "FIREFOX:${FIREFOX_RESULT:-}" "WEBKIT:${WEBKIT_RESULT:-}" \
                          "PORTABLE_SECURE_READ:${PORTABLE_SECURE_READ_RESULT:-}" \
                          "SBOM_PROVENANCE:${SBOM_PROVENANCE_RESULT:-}" \
+                         "CUSTOMER_SHAPE:${CUSTOMER_SHAPE_RESULT:-}" \
+                         "NATIVE_BOUNDARY:${NATIVE_BOUNDARY_RESULT:-}" \
                          "HOTFIX_LANE:${HOTFIX_LANE_RESULT:-}"; do
               state="${named#*:}"
               if [ "$state" != "$SKIPPED" ] && [ "$state" != "$SUCCESS" ]; then
@@ -1760,6 +1803,13 @@ jobs:
             echo "Tree ${TREE_EVIDENCE_TREE_SHA:-} already proven by run ${TREE_EVIDENCE_RUN_ID:-} on head ${TREE_EVIDENCE_HEAD_SHA:-}."
             echo "All required CI dependencies satisfied by that run's evidence."
             exit 0
+          fi
+          if [ "${CUSTOMER_QUALIFICATION_REQUIRED:-}" = "true" ]; then
+            if [ "${CUSTOMER_SHAPE_RESULT:-}" != "$SUCCESS" ] ||
+               [ "${NATIVE_BOUNDARY_RESULT:-}" != "$SUCCESS" ]; then
+              echo "Required customer qualifications did not pass on this candidate."
+              exit 1
+            fi
           fi
           # docs/qa/hotfix-lane.md: an admitted hotfix pull request replaces the coverage, Firefox and
           # WebKit jobs with the Hotfix lane job. Those three must have skipped
@@ -2092,7 +2142,7 @@ jobs:
         # macOS keeps one leg. A hotfix (docs/qa/hotfix-lane.md) runs the macOS proof and the
         # Windows install smoke only; change scope names the excluded legs.
         exclude: ${{ fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-2025' || matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
@@ -2254,13 +2304,12 @@ jobs:
         run: npm run check:native:windows
       - name: Record the native secure-read source proof
         id: secure-read-protocol
-        if: github.event_name == 'pull_request' && matrix.leg == 'full'
+        if: github.event_name == 'pull_request' && runner.os == 'Windows' && matrix.leg == 'full'
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           case "${RUNNER_OS}:${RUNNER_ARCH}" in
             Windows:X64) target=windows-x64 ;;
-            macOS:ARM64) target=macos-arm64 ;;
             *) exit 0 ;;
           esac
           tree="$(git rev-parse 'HEAD^{tree}')"

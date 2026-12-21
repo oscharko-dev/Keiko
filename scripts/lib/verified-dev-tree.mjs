@@ -192,26 +192,46 @@ export function resolveVerifiedDevTree({
   }
 }
 
-function hasReleaseInputs(context) {
+function provingCiRuns(context) {
+  if (context.greenCiRuns !== undefined) return context.greenCiRuns;
   const { pull, read, root, treeSha } = context;
+  const listing = read(
+    `${root}/actions/workflows/ci.yml/runs?head_sha=${pull.head.sha}&event=pull_request&status=success&per_page=20`,
+  );
+  context.greenCiRuns = (listing?.workflow_runs ?? []).filter(
+    (run) =>
+      Number.isSafeInteger(run.id) &&
+      run.path === ".github/workflows/ci.yml" &&
+      run.repository?.full_name === pull.base.repo.full_name &&
+      run.head_sha === pull.head.sha &&
+      run.event === "pull_request" &&
+      run.conclusion === "success" &&
+      recordedTree(context, String(run.id), `ci-candidate-tree-${treeSha}-base-${pull.base.sha}`),
+  );
+  return context.greenCiRuns;
+}
+
+export function previousCiProofForCheck(context, name, receipt) {
+  const { read, root, pull } = context;
+  return provingCiRuns(context).some((run) => {
+    if (!recordedTree(context, String(run.id), receipt)) return false;
+    const jobs = read(`${root}/actions/runs/${run.id}/jobs?per_page=100`)?.jobs;
+    return (
+      Array.isArray(jobs) &&
+      jobs.some((job) => job?.name === name && job.run_id === run.id && wasGreenAtMerge(job, pull))
+    );
+  });
+}
+
+function hasReleaseInputs(context) {
+  const { treeSha } = context;
   const receipt = `release-pr-inputs-${treeSha}`;
   for (const [runId, run] of context.runs) {
     if (run.path === ".github/workflows/ci.yml" && recordedTree(context, runId, receipt))
       return true;
   }
   // A title/body edit runs a new ci aggregate and reuses an earlier complete CI run.
-  const listing = read(
-    `${root}/actions/workflows/ci.yml/runs?head_sha=${pull.head.sha}&event=pull_request&status=success&per_page=20`,
-  );
-  return listing?.workflow_runs?.some(
-    (run) =>
-      Number.isSafeInteger(run.id) &&
-      run.head_sha === pull.head.sha &&
-      run.event === "pull_request" &&
-      run.conclusion === "success" &&
-      recordedTree(context, String(run.id), `ci-candidate-tree-${treeSha}-base-${pull.base.sha}`) &&
-      recordedTree(context, String(run.id), receipt),
-  );
+  return provingCiRuns(context).some((run) => recordedTree(context, String(run.id), receipt));
 }
 
 export function assertVerifiedDevTree(config) {

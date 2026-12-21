@@ -53,7 +53,7 @@ const FIXTURE_PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const GATE_COMMAND = "npm run check:activity-log";
 // ADR-0178 reuse plus #4042 live-PR admission; no product-change filtering (matched exactly).
 const ACTIVITY_LOG_REUSE_GUARD =
-  "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}";
+  "${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}";
 
 /**
  * The gate's hosting job header, anchored by its own `name:`. The guard line alone appears on all
