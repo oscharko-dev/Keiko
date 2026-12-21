@@ -1374,6 +1374,39 @@ describe("runDependencyBootstrap — registry egress", () => {
     },
   );
 
+  it.each(["package-lock.json", "npm-shrinkwrap.json"])(
+    "refuses an ignored %s that appears during final tree inspection",
+    async (file) => {
+      const root = tempRoot();
+      const plan = installPlan(root);
+      writeFileSync(join(root, ".npmrc"), "package-lock=false\n");
+      writeInstalledTree(root);
+      let inspect = false;
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const result = await runDependencyBootstrap(plan, {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => {
+          inspect = true;
+          return Promise.resolve(fakeEgressProxy());
+        },
+        fs: {
+          ...nodeWorkspaceFs,
+          readDir: (path: string, limit?: number): ReturnType<typeof nodeWorkspaceFs.readDir> => {
+            if (inspect) {
+              inspect = false;
+              writeFileSync(join(root, file), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+            }
+            return nodeWorkspaceFs.readDir(path, limit);
+          },
+        },
+      });
+      expect(existsSync(join(root, file))).toBe(true);
+      expect(rec.calls()).toHaveLength(0);
+      expect(result.summary.completionRecorded).toBe(false);
+    },
+  );
+
   it("refuses CR-only hidden npm settings at the final pre-spawn boundary", async () => {
     const root = tempRoot();
     const plan = installPlan(root);

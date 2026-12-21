@@ -1115,11 +1115,11 @@ function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): R
     spawn: (command, args, options): ReturnType<SpawnFn> => {
       // Recheck after executable/cwd resolution, immediately before handing paths to npm.
       assertInstallDirectory(deps.workspace.root, deps.fs);
+      if (optionalInspectionStat(deps.fs, join(deps.workspace.root, "node_modules")) !== undefined)
+        installationFingerprint(deps.workspace.root, deps.fs, deps.dependencyInstallTarget);
       if (!projectNpmConfigApproved(deps.workspace.root, deps.fs, deps.onFailure)) {
         throw new InstallInspectionError("DEPENDENCY_PROJECT_NPM_CONFIG_UNSAFE");
       }
-      if (optionalInspectionStat(deps.fs, join(deps.workspace.root, "node_modules")) !== undefined)
-        installationFingerprint(deps.workspace.root, deps.fs, deps.dependencyInstallTarget);
       return deps.spawn(command, args, options);
     },
     processEnv: deps.processEnv,
