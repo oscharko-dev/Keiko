@@ -414,7 +414,8 @@ jobs:
   # heads. The official release binary is SHA-256 pinned and all output is redacted.
   secret-scan:
     name: Secret scan
-    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
+    needs: verified-tree
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1622,8 +1623,8 @@ jobs:
   # security gate (secret scan, Build/scan/SBOM, CodeQL, Dependency Review, Socket) and ui still run.
   hotfix-lane:
     name: Hotfix lane
-    needs: change-scope
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && needs.change-scope.outputs.hotfix-lane == 'true' }}
+    needs: [change-scope, verified-tree]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && needs.change-scope.outputs.hotfix-lane == 'true' && needs.verified-tree.result == 'success' && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

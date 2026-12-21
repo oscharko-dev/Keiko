@@ -109,7 +109,7 @@ export function codeqlTreeReceipt(language, treeSha) {
   return `codeql-candidate-${language}-${treeSha}`;
 }
 
-export function proofForCheck(name, [appId, workflow], context, receipt) {
+function latestCheck(name, [appId, workflow], context) {
   const matching = context.checks
     .filter(
       (check) => check?.name === name && check.app?.id === appId && Number.isSafeInteger(check.id),
@@ -120,7 +120,12 @@ export function proofForCheck(name, [appId, workflow], context, receipt) {
     }))
     .filter(({ runId }) => workflow === undefined || runId !== undefined)
     .toSorted((left, right) => right.check.id - left.check.id);
-  const candidate = matching[0];
+  return matching[0];
+}
+
+export function proofForCheck(name, binding, context, receipt) {
+  const [, workflow] = binding;
+  const candidate = latestCheck(name, binding, context);
   if (!candidate || !wasGreenAtMerge(candidate.check, context.pull)) return false;
   const { runId } = candidate;
   if (workflow === "ci.yml") {
@@ -214,6 +219,7 @@ function provingCiRuns(context) {
 export function previousCiProofForCheck(context, name, receipt) {
   const { read, root, pull } = context;
   return provingCiRuns(context).some((run) => {
+    if (run.head_repository?.full_name !== pull.base.repo.full_name) return false;
     if (!recordedTree(context, String(run.id), receipt)) return false;
     const jobs = read(`${root}/actions/runs/${run.id}/jobs?per_page=100`)?.jobs;
     return (
@@ -221,6 +227,20 @@ export function previousCiProofForCheck(context, name, receipt) {
       jobs.some((job) => job?.name === name && job.run_id === run.id && wasGreenAtMerge(job, pull))
     );
   });
+}
+
+/** A title/body replay can skip a reusable caller without creating a child check run. */
+export function proofForReusableCiCheck(context, name, receipt) {
+  const latest = latestCheck(name, DEV_CHECKS.ci, context);
+  if (latest === undefined || latest.check.conclusion === "skipped") {
+    return previousCiProofForCheck(context, name, receipt);
+  }
+  if (!proofForCheck(name, DEV_CHECKS.ci, context, receipt)) return false;
+  const { pull, read, root, runs } = context;
+  if (runs.get(latest.runId)?.head_repository?.full_name !== pull.base.repo.full_name) return false;
+  const jobId = /\/job\/(\d+)$/u.exec(latest.check.details_url)?.[1];
+  const job = read(`${root}/actions/jobs/${jobId}`);
+  return String(job?.run_id) === latest.runId && wasGreenAtMerge(job, pull);
 }
 
 function hasReleaseInputs(context) {

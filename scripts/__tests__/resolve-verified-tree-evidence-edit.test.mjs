@@ -28,6 +28,7 @@ const RUN_ID = 41;
 const CANDIDATE = { treeSha: "c".repeat(40), baseSha: "e".repeat(40) };
 
 const EVERY_REUSED_JOB = [
+  "Secret scan",
   "Semantic duplication",
   "Core quality",
   "SonarJS rules after a rule engine change",
@@ -287,11 +288,11 @@ describe("resolveEvidence for a pull-request edit", () => {
     expect((await resolveEvidence()).verified).toBe(false);
   });
 
-  it("refuses when the run with the tree skipped a reused job", async () => {
+  it.each(["ui", "Secret scan"])("refuses when the run with the tree skipped %s", async (name) => {
     useEvent(editEvent());
     stubGitHub({
       jobs: EVERY_REUSED_JOB.map((job) =>
-        job.name === "ui" ? { ...job, conclusion: "skipped" } : job,
+        job.name === name ? { ...job, conclusion: "skipped" } : job,
       ),
     });
     expect((await resolveEvidence()).verified).toBe(false);

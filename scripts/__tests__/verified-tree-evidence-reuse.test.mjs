@@ -28,6 +28,7 @@ const jobs = workflow.jobs;
 
 /** Every job whose verdict a verified tree lets this run reuse. */
 const GATED_JOBS = Object.freeze([
+  "secret-scan",
   "semantic-duplication",
   "core-quality",
   "sonar-rules-engine",
@@ -180,6 +181,7 @@ const WITHOUT_HOTFIX = (condition) =>
   condition.replace(/ \}\}$/u, " && needs.verified-tree.outputs.hotfix-lane != 'true' }}");
 
 const EXPECTED_CONDITIONS = Object.freeze({
+  "secret-scan": COND(),
   "semantic-duplication": COND(),
   "core-quality": COND(),
   "sonar-rules-engine": COND(),

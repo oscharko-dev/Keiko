@@ -49,9 +49,10 @@ merges, the release tag is assigned automatically, and nobody tags by hand.
 
 A hotfix is a patch with the smallest change that repairs one urgent defect, nothing else on
 board. Every stable release is cut from `dev`, so a hotfix lands on `dev` and its release is cut at
-once, outside the weekly train. A `hotfix/` pull request that carries only the fix and the version
-cut takes the [hotfix lane](../qa/hotfix-lane.md): a lean CI proof with every security gate, which
-the `dev` run and the release reuse instead of measuring the merged tree again. If `dev` already holds an unreleased `feat`, the release carries it
+once, outside the weekly train. The [hotfix lane](../qa/hotfix-lane.md) admits a `hotfix/` pull
+request that carries only the fix and the version cut. The reduced CI plan applies to candidates
+the trusted classifier identifies as documentation-only. Source changes get the full PR plan.
+The `dev` run and the release reuse the resulting proof. If `dev` already holds an unreleased `feat`, the release carries it
 and becomes the next minor, because the number must describe the content. A patch of an older
 released line is not available until a maintenance-branch procedure exists in the release
 workflow.

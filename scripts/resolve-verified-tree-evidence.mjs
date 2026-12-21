@@ -43,6 +43,7 @@ import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lan
 
 /** Jobs whose verdict this run reuses. A candidate that skipped one of them is not evidence. */
 export const REUSED_JOB_NAMES = Object.freeze([
+  "Secret scan",
   "Semantic duplication",
   "Core quality",
   "SonarJS rules after a rule engine change",

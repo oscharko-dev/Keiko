@@ -112,6 +112,14 @@ describe("each check runs once per tree on a pull request", () => {
     expect(checks.some(({ place }) => place.includes("ci.yml › pr-native-boundary ›"))).toBe(true);
   });
 
+  it("skips the history and hotfix checks when an edit reuses a complete proof", () => {
+    const { jobs } = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+    for (const id of ["hotfix-lane", "secret-scan"]) {
+      expect([jobs[id].needs].flat()).toContain("verified-tree");
+      expect(jobs[id].if).toContain("needs.verified-tree.outputs.tree-verified != 'true'");
+    }
+  });
+
   it("does not run a PR source check again during staging or publishing", () => {
     const tagChecks = tagSourceCheckExecutions(".").filter(
       ({ check, place, reusesPr }) =>

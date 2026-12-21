@@ -217,46 +217,20 @@ head, finds no green run for it, and measures the full matrix in the push run's 
 
 ### D7 — The release reuses the pull request's macOS qualifications of the same tree (#4804)
 
-`release.yml` runs two qualifications that a pull-request workflow already runs with the same
-committed command on the same tree: the staged customer-shape Workbench journey
-(`coding-workbench-customer-shape.yml`, check `Qualify staged Coding Workbench on macOS 15`) and
-the macOS native boundary (`macos-native-boundary.yml`). Both need a hosted macOS arm64 runner, which
-GitHub could not assign for three 1.5.17 publish attempts. The `authorize` job asks
-`scripts/lib/release-tree-proof.mjs` whether the pull-request head that carries the tag's tree has a
-single successful GitHub Actions check of that name. That check's job must belong to a `pull_request`
-run of the committed workflow file in this repository, on that head. If so, the release job is
-skipped. The publisher re-derives the same proof with its own reads before it accepts a skipped
-job. Every unreadable, ambiguous or unbound fact proves nothing, and the job runs as before. A failed
-lookup never stops the release. A pull-request run checks out the merge candidate
-`refs/pull/N/merge`, and the pull-request job adds only read-only steps (the merge-candidate check and
-a host inspection) around the same command. The proof therefore rests on D1's tree equality: the tag's
-tree must equal the head's tree, which any later change of the base breaks. A skipped job that calls
-the reusable native-boundary workflow is accepted only when the caller itself is listed as skipped.
-The npm runtime admission of the staged tarball still runs on every
-release, because no pull request qualifies that artifact; since #4931 it runs in the stable tag
-build, beside the portable assets (ADR-0177 D9).
+CI calls the staged customer-shape Workbench journey and the macOS native boundary on source PRs
+into `dev`. Both jobs are dependencies of the required aggregate and retain the candidate tree
+and base they proved. `Portable assets` supplies these qualifications when the exact PR lacks
+release proof, including for documentation-only PRs that omit them. The publisher checks the
+same evidence before accepting each skip. A metadata edit may reuse the prior qualification
+only with the same candidate receipts, and the release can recover them from that earlier run.
+The staged npm tarball is a new artifact. Its runtime admission runs once in the tag build on
+Windows x64, macOS arm64, and Intel macOS.
 
-### D8 — The release does not wait for a dev run of a check the pull request passed (#4931)
+### D8 — The release does not wait for post-merge check runs (#4931)
 
-The release-required checks (`ci`, `workflow hygiene`, both CodeQL `Analyze` checks,
-`Build, scan, SBOM, smoke`, `ui`) are judged on the requested `dev` commit by one verdict that
-release-advance and the publish job share (`evaluateRequiredChecks` and `resolveWithTreeEvidence`
-in `scripts/verify-release-required-checks.mjs`). A check that is `skipped`, still running, or not
-yet reported on that commit counts as green when the one pull-request head that carries the
-identical tree passed it, produced by the same app; a check not yet reported is matched only to a
-GitHub Actions job. The evidence comes only from the pull request merged as that commit (`merged_at` set,
-`merge_commit_sha` equal to it), and only the newest run of each check name on its head counts, so an
-older success never outvotes a newer failure. A check that ran and failed on the commit before the
-verdict stays failed; one that fails on `dev` after the publish started does not stop it, the same
-as a check that `dev` reused and never ran. Before this, only
-`skipped` was resolved, so the Keiko 1.7.2 publish waited for `dev`'s CodeQL analysis (29 minutes)
-of a tree whose pull-request analysis had passed. `dev` still analyzes every push for code scanning;
-the release only stops waiting for it.
-
-The evidence exists only when the pull request's run completed green on its last head. A head
-merged before that has no evidence, `dev` runs the full matrix, and the release waits for it
-(1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
-merges the moment the required checks succeed on the exact head.
+In v1.7.2 the release waited 29 minutes for the `dev` CodeQL analysis and over 60 minutes for
+`dev` CI. The PR was merged while its CI was incomplete. D9 requires an app-bound green PR head
+before integration and uses its evidence for the stable release.
 
 ### D9 — Dev and stable release require the PR proof
 
