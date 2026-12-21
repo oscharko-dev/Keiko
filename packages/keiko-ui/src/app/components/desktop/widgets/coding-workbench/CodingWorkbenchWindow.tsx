@@ -3558,11 +3558,13 @@ function runtimeIdentityFacts(
   t: CodingWorkbenchTranslate,
 ): readonly CodingWorkbenchInfoFact[] {
   const facts: CodingWorkbenchInfoFact[] = [];
-  // The primary agent is stated only where the server offers a choice (#3897).
-  if (offeredCodingWorkbenchAgents(state).length > 1) {
+  // When the server offers no switch, explain the active profile before the operator starts.
+  const mapped = state.runtimePreference === "managed-gateway" && state.toolProfile === "mapped";
+  if (mapped || offeredCodingWorkbenchAgents(state).length > 1) {
     facts.push({
       label: t("codingWorkbench.info.agent"),
       value: agentFactValue(agent, unstated, t),
+      primary: mapped,
     });
   }
   // A mapped profile says so plainly: it is never presented as native parity (#4068 W12).
@@ -3570,6 +3572,7 @@ function runtimeIdentityFacts(
     facts.push({
       label: t("codingWorkbench.info.toolProfile"),
       value: t(`codingWorkbench.info.toolProfile.${state.toolProfile}`),
+      primary: mapped,
     });
   }
   return facts;

@@ -9621,6 +9621,28 @@ describe("CodingWorkbenchWindow primary agent switch (#3897)", () => {
     expect(screen.queryByTestId("coding-runtime-agent")).not.toBeInTheDocument();
   });
 
+  it("explains Build-only tools before Start without offering a Plan action the runtime refuses", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState({ toolProfile: "mapped", selectableAgents: ["build"] }),
+    );
+    const trigger = screen.getByRole("button", { name: "Open Coding Workbench information" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Coding Workbench information" });
+    expect(dialog).toHaveTextContent("AgentBuild");
+    expect(within(dialog).getByText("Build")).toBeVisible();
+    expect(
+      within(dialog).getByText(
+        "Keiko tools support file edits and verification. Plan and shell commands are unavailable.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(liveActions.setAgent).not.toHaveBeenCalled();
+  });
+
   it("selects the plan agent through the runtime and reports only the closed agent id", async () => {
     const user = userEvent.setup();
     const reports: unknown[] = [];

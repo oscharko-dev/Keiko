@@ -385,7 +385,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool-Profil",
   "codingWorkbench.info.toolProfile.native": "Native OpenCode-Tools",
   "codingWorkbench.info.toolProfile.mapped":
-    "Von Keiko abgebildete Tools, keine vollständige native Parität",
+    "Keiko unterstützt Dateiänderungen und Prüfungen. Planen und Shell-Befehle sind nicht verfügbar.",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
   "codingWorkbench.info.modelReadiness.verified": "Geprüft",
   "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",
@@ -539,7 +539,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.agent.build.description":
     "Der Agent ändert Dateien und führt Befehle im gewählten Modus aus.",
   "codingWorkbench.composer.agent.plan.description":
-    "Der Agent analysiert und erstellt einen Plan, ohne Arbeitsbereichsdateien zu ändern.",
+    "Der Agent soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
   "codingWorkbench.composer.agent.custom.description":
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
   "codingWorkbench.composer.help":

@@ -356,7 +356,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.agent": "Agent",
   "codingWorkbench.info.toolProfile": "Tool profile",
   "codingWorkbench.info.toolProfile.native": "OpenCode native tools",
-  "codingWorkbench.info.toolProfile.mapped": "Keiko mapped tools, not full native parity",
+  "codingWorkbench.info.toolProfile.mapped":
+    "Keiko tools support file edits and verification. Plan and shell commands are unavailable.",
   "codingWorkbench.info.modelReadiness": "Model readiness",
   "codingWorkbench.info.modelReadiness.verified": "Verified",
   "codingWorkbench.info.modelReadiness.partial": "Partly verified",
@@ -509,7 +510,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.agent.build.description":
     "The agent changes files and runs commands within the selected mode.",
   "codingWorkbench.composer.agent.plan.description":
-    "The agent analyzes and writes a plan without changing workspace files.",
+    "The agent is instructed to analyze the project and propose a plan. The selected permissions still apply.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
   "codingWorkbench.composer.help":
