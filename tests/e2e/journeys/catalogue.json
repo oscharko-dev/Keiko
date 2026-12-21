@@ -311,9 +311,13 @@
         {
           "spec": "coding-workbench-windows-4068.spec.ts",
           "title": "offers only a new worktree where the runtime confines no checkout @smoke"
+        },
+        {
+          "spec": "user-findings.spec.ts",
+          "title": "uf-4630 when time advances past tool check expiry I can recheck and start the same Workbench draft @smoke"
         }
       ],
-      "userFindings": []
+      "userFindings": [4630]
     },
     {
       "id": "J23",
