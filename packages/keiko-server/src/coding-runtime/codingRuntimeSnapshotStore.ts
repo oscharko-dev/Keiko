@@ -441,6 +441,17 @@ interface Row {
 const COLUMNS =
   "run_id, schema_version, state, revision, requested_mode, runtime_source, model_source, failure_code, pause_reason, created_at, updated_at, terminal_at, recovery_acknowledged_at, predecessor_run_id, task_digest, workspace_digest, operator_digest, authority_digest, binding_digest, provenance_digest, patch_byte_count, model_request_count, recovery_handle, result_status, exit_code, stdout_byte_count, stdout_line_count, stdout_sha256, stdout_truncated, stderr_byte_count, stderr_line_count, stderr_sha256, stderr_truncated, issue_repository_id, issue_remote_digest, issue_number, issue_id_digest, issue_default_base_ref, issue_content_revision_digest, issue_binding_digest, verified_commit_result, draft_delivery_record, draft_delivery_source_receipt, issue_purpose, verification_gap, stop_cause, verification_gap_detail";
 
+/**
+ * Whether a ledger row is a run that still executes. An interrupted run (`recovery-required`)
+ * executes nothing, acknowledged or not, so it never counts as using the runtime or the gateway.
+ * The one predicate every "is a run executing" reader of the ledger uses.
+ */
+export function codingRunExecutes(
+  run: Pick<CodingRuntimeSnapshot, "state" | "terminalAt"> | undefined,
+): boolean {
+  return run !== undefined && run.terminalAt === undefined && run.state !== "recovery-required";
+}
+
 /** The highest Workbench slot a snapshot row may name (schema V95). */
 export const MAX_CODING_RUNTIME_WORKBENCH_SLOT = 15;
 

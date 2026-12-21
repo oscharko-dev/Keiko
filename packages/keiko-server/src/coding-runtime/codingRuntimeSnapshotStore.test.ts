@@ -14,6 +14,7 @@ import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contrac
 import { restoreV13SchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 import {
+  codingRunExecutes,
   createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
   type CodingRuntimeSnapshot,
@@ -1447,5 +1448,19 @@ describe("run ledger", () => {
       expect(() => ledger.create({ ...snapshot(), workspaceId })).toThrow(/workspaceId/u);
     }
     expect(ledger.listAll()).toEqual([]);
+  });
+});
+
+describe("codingRunExecutes", () => {
+  it("counts only an unsettled run that is not awaiting recovery", () => {
+    const running = { ...snapshot(), state: "running" as const };
+    expect(codingRunExecutes(running)).toBe(true);
+    expect(codingRunExecutes(snapshot())).toBe(true);
+    expect(codingRunExecutes(undefined)).toBe(false);
+    expect(codingRunExecutes({ ...running, terminalAt: at })).toBe(false);
+    const recovery = { ...snapshot(), state: "recovery-required" as const };
+    expect(codingRunExecutes(recovery)).toBe(false);
+    const acknowledged: CodingRuntimeSnapshot = { ...recovery, recoveryAcknowledgedAt: at };
+    expect(codingRunExecutes(acknowledged)).toBe(false);
   });
 });
