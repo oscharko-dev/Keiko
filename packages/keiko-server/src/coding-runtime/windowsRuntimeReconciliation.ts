@@ -17,10 +17,10 @@ function validProof(packet: Buffer): boolean {
   );
 }
 
-/** One bounded observation on a fresh helper's private control channel. */
+/** The preparation deadline continues through the helper's private control channel. */
 export function confirmWindowsJobExit(
   child: NativeRuntimeHelperProcess,
-  remainingMs: number,
+  signal: AbortSignal,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     let packet = Buffer.alloc(0);
@@ -30,14 +30,14 @@ export function confirmWindowsJobExit(
     function finish(proven: boolean): void {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      signal.removeEventListener("abort", failed);
       if (!exited) child.stopHelper?.();
       resolve(proven);
     }
     function failed(): void {
       finish(false);
     }
-    const timer = setTimeout(failed, remainingMs);
+    signal.addEventListener("abort", failed, { once: true });
     child.onError(failed);
     for (const pipe of [
       child.stdin,
@@ -64,6 +64,6 @@ export function confirmWindowsJobExit(
     child.controlOutput.once("close", () => {
       if (!ended) failed();
     });
-    if (remainingMs <= 0) failed();
+    if (signal.aborted) failed();
   });
 }

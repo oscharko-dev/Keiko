@@ -2,8 +2,9 @@
 // The run must still start, as a plain child process, end its whole tree, and say in its evidence
 // and the Activity Log that the process guard was unavailable.
 import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -28,6 +29,9 @@ import {
   createNativeRuntimeProcessBackend,
   type NativeRuntimeHelperProcess,
 } from "./nativeRuntimeProcessBackend.js";
+import { deferred } from "../_support.js";
+import { HelperNotCreated } from "./nativeChildCreation.js";
+import * as custody from "./windowsHelperCopyCustody.js";
 import {
   createRuntimeProcessSupervisor,
   type RuntimeProcessBackend,
@@ -50,6 +54,10 @@ import {
 
 const createProcess = vi.hoisted(() => vi.fn());
 const execute = vi.hoisted(() => vi.fn());
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const files = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...files, rm: vi.fn(files.rm) };
+});
 vi.mock("node:child_process", async (importOriginal) => {
   const childProcess = await importOriginal<typeof import("node:child_process")>();
   createProcess.mockImplementation(childProcess.spawn);
@@ -58,6 +66,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.mocked(rm).mockClear();
   execute.mockReset();
   createProcess.mockClear();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -714,6 +723,180 @@ describe("loss of the Windows supervisor after launch", () => {
     child.controlOutput.write(jobReply(1));
     return { setup, child, tree: result.tree, os };
   }
+
+  // Use real source hashing, copy writes and cleanup on every host. Only the Windows security
+  // boundary and the passage of time are controlled here.
+  async function duringReconciliation(
+    check: (setup: WindowsSetup, tree: RuntimeProcessTree) => Promise<void>,
+  ): Promise<void> {
+    const { setup, child, tree } = await started();
+    const drained = once(child.controlOutput, "end");
+    child.emit("exit", null);
+    child.controlOutput.end();
+    await drained;
+    const platform = process.platform;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      vi.spyOn(custody, "windowsHelperCopyCustody").mockImplementation(() => {
+        throw new Error("synchronous custody cannot honor the reconciliation deadline");
+      });
+      await check(setup, tree);
+      expect(proofOf(setup, "runtime.confinement.job-reconciled").line).toContain("unproven");
+      expect(setup.activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "runtime.confinement.failed",
+          correlationId: setup.request.runId,
+          errorKind: "timeout",
+        }),
+      );
+      expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  }
+
+  async function expectDiscardedOnce(directory: string): Promise<void> {
+    const removals = vi.mocked(rm).mock;
+    const indexes = removals.calls.flatMap(([path], index) => (path === directory ? [index] : []));
+    expect(indexes).toHaveLength(1);
+    const [index] = indexes;
+    if (index === undefined) throw new Error("helper copy was never discarded");
+    const result = removals.results[index];
+    if (result?.type !== "return") throw new Error("missing helper cleanup");
+    await result.value;
+    expect(existsSync(directory)).toBe(false);
+  }
+
+  it("aborts stalled reconciliation custody without waiting for the OS to return", async () => {
+    await duringReconciliation(async (setup, tree) => {
+      const entered = deferred<AbortSignal>();
+      const release = deferred<undefined>();
+      vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockImplementation(async (signal) => {
+        entered.resolve(signal);
+        await release.promise;
+        signal.throwIfAborted();
+        throw new Error("unexpected release before cancellation");
+      });
+      const pending = setup.backend.waitForCompleteTreeExit(tree, 1_000);
+      try {
+        const signal = await Promise.race([entered.promise, pending]);
+        expect(signal).toBeInstanceOf(AbortSignal);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(signal).toMatchObject({ aborted: true });
+        expect(await Promise.race([pending, Promise.resolve("still waiting")])).toBe(false);
+        expect(setup.spawnHelper).toHaveBeenCalledOnce();
+      } finally {
+        release.resolve(undefined);
+      }
+    });
+  });
+
+  it("discards a verified copy if elapsed time expires before reconciliation dispatch", async () => {
+    await duringReconciliation(async (setup, tree) => {
+      let elapsed = 0;
+      let directory = "";
+      vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+      const root = dirname(setup.paths.helper);
+      const expire = (): void => {
+        // A delayed timer callback must never extend permission to launch.
+        elapsed = 1_000;
+      };
+      vi.mocked(custody.windowsHelperCopyCustody).mockReturnValue({
+        root,
+        protect: () => undefined,
+        attest: expire,
+      });
+      vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockResolvedValue({
+        root,
+        protect: () => Promise.resolve(),
+        attest: (copy) => {
+          directory = copy.path;
+          expire();
+          return Promise.resolve();
+        },
+      });
+      expect(await setup.backend.waitForCompleteTreeExit(tree, 1_000)).toBe(false);
+      expect(setup.spawnHelper).toHaveBeenCalledOnce();
+      await expectDiscardedOnce(directory);
+    });
+  });
+
+  it.each(["control", "creation"] as const)(
+    "shares one reconciliation budget through the %s wait and removes the copy once",
+    async (stage) => {
+      await duringReconciliation(async (setup, tree) => {
+        vi.mocked(custody.windowsHelperCopyCustody).mockReturnValue({
+          root: dirname(setup.paths.helper),
+          protect: () => undefined,
+          attest: () => {
+            vi.advanceTimersByTime(800);
+          },
+        });
+        vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockResolvedValue({
+          root: dirname(setup.paths.helper),
+          protect: () => Promise.resolve(),
+          attest: () => vi.advanceTimersByTimeAsync(800).then(() => undefined),
+        });
+        const spawned = deferred<string>();
+        const creation = deferred<Error>();
+        const verifier = new FakeHelper();
+        const stopHelper = vi.fn(() => {
+          verifier.emit("exit", null);
+          verifier.emit("error", new Error("pipe closed"));
+        });
+        setup.spawnHelper.mockImplementationOnce((path: string) => {
+          spawned.resolve(dirname(path));
+          if (stage === "creation") throw new HelperNotCreated(creation.promise);
+          return Object.assign(verifier, { stopHelper });
+        });
+        const pending = setup.backend.waitForCompleteTreeExit(tree, 1_000);
+        try {
+          const directory = await Promise.race([spawned.promise, pending]);
+          if (typeof directory !== "string") throw new Error("reconciliation never dispatched");
+          await vi.advanceTimersByTimeAsync(200);
+          expect(await Promise.race([pending, Promise.resolve("still waiting")])).toBe(false);
+          expect(stopHelper).toHaveBeenCalledTimes(stage === "creation" ? 0 : 1);
+          expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+          await expectDiscardedOnce(directory);
+        } finally {
+          creation.resolve(new Error("late creation error"));
+        }
+      });
+    },
+  );
+
+  it("refuses a clean reconciliation receipt arriving after a delayed timeout callback", async () => {
+    await duringReconciliation(async (setup, tree) => {
+      let elapsed = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+      const root = dirname(setup.paths.helper);
+      vi.mocked(custody.windowsHelperCopyCustody).mockReturnValue({
+        root,
+        protect: () => undefined,
+        attest: () => undefined,
+      });
+      vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockResolvedValue({
+        root,
+        protect: () => Promise.resolve(),
+        attest: () => Promise.resolve(),
+      });
+      setup.spawnHelper.mockImplementationOnce(() => {
+        const verifier = new FakeHelper();
+        queueMicrotask(() => {
+          elapsed = 1_001;
+          verifier.emit("exit", 0);
+          verifier.controlOutput.end(jobReply(2));
+        });
+        return verifier;
+      });
+      expect(await setup.backend.waitForCompleteTreeExit(tree, 1_000)).toBe(false);
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+      await expectDiscardedOnce(dirname(String(setup.spawnHelper.mock.calls[1]?.[0])));
+    });
+  });
 
   it.each(["proof", "partial", "active", "trailing", "failed", "refused"])(
     "requires one clean reconciliation of the original job after a killed helper (%s)",

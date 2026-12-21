@@ -45,6 +45,7 @@ import {
   serverDiagnosticFromError,
 } from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { AbortDeadlineRaceError, raceAbortDeadline } from "../abort-race.js";
 import {
   encodeLaunchPacket,
   MAX_NATIVE_RUNTIME_ARGUMENT_BYTES,
@@ -516,25 +517,37 @@ async function reconcileWindowsJob(
   recoveryHandle: string,
   remainingMs: number,
 ): Promise<boolean> {
-  const started = performance.now();
+  const deadlineAtMs = performance.now() + remainingMs;
   let proven = false;
   try {
     const { helperPath, expectedHelperSha256, spawnHelper } = options;
     if (expectedHelperSha256 === undefined || !/^[0-9a-f]{32}$/u.test(recoveryHandle)) return false;
-    const child = spawnVerifiedHelper(
-      helperPath,
-      expectedHelperSha256,
-      spawnHelper,
-      ["--reconcile", recoveryHandle],
-      runId,
+    // Custody, creation and the control receipt share the time left by the original tree.
+    proven = await raceAbortDeadline(
+      async ({ signal }) => {
+        const copy = await prepareVerifiedHelperExecutionCopy(helperPath, expectedHelperSha256, {
+          signal,
+          correlationId: runId,
+        });
+        const prepared = preparedNativeHelper(copy, runId, {
+          signal,
+          beforeSpawn: () => {
+            if (performance.now() >= deadlineAtMs) throw new AbortDeadlineRaceError("timeout");
+          },
+        });
+        try {
+          const args = ["--reconcile", recoveryHandle];
+          const child = spawnHelperCopy(copy, spawnHelper, args, runId, prepared);
+          return await confirmWindowsJobExit(child, signal);
+        } catch (error) {
+          if (error instanceof HelperNotCreated) throw await error.creationError;
+          throw error;
+        }
+      },
+      { deadlineAtMs, nowMs: () => performance.now() },
     );
-    proven = await confirmWindowsJobExit(child, remainingMs - (performance.now() - started));
   } catch (error) {
-    recordNativeConfinementFailure(
-      options.activityLog,
-      runId,
-      error instanceof HelperNotCreated ? await error.creationError : error,
-    );
+    recordNativeConfinementFailure(options.activityLog, runId, error);
   }
   options.activityLog.write(
     activityLogEvent(
@@ -747,6 +760,8 @@ function recordNativeConfinementFailure(sink: ServerLogSink, runId: string, erro
 
 function nativeConfinementErrorKind(error: unknown): ActivityLogErrorKind {
   if (!(error instanceof Error)) return "internal";
+  if (error instanceof AbortDeadlineRaceError)
+    return error.reason === "timeout" ? "timeout" : "cancelled";
   if (error.message === "runtime-gateway-confinement-drift") return "conflict";
   if (error.message === GATEWAY_UNSUPPORTED_ON_HOST_REASON) return "unavailable";
   return error instanceof TypeError ? "validation-failed" : "internal";
@@ -998,8 +1013,9 @@ function spawnHelperCopy(
       discardRuntimeHelperCopy(executionCopy, runId);
     });
   try {
+    const options = nativeSpawnOptions(executionCopy.path);
     prepared?.beforeSpawn();
-    const child = spawnHelper(executionCopy.path, args, nativeSpawnOptions(executionCopy.path));
+    const child = spawnHelper(executionCopy.path, args, options);
     child.onExit(discard);
     child.onError(discard);
     return child;
