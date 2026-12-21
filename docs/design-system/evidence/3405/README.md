@@ -1512,3 +1512,10 @@ The optional message catalogs gained the five texts of the "Show in Keiko" butto
 The nine Chromium cases passed in 2.1 minutes in the Linux gates image with Node 26.13.1. The three
 records were renewed from a clean clone of `7fac825ef`. The committed captures were kept; the
 change does not touch the update window.
+
+## Keiko points at the real control in every guide — 2026-12-21 (#4710)
+
+The optional message catalogs changed two guide texts: Reload sits beside Save on a conflict, and a
+usable Knowledge Pod reads Indexed. The nine Chromium cases passed in 2.2 minutes in the Linux gates
+image with Node 26.13.1. The three records were renewed from a clean clone of `22cd01c85`. The
+committed captures were kept; the change does not touch the update window.
