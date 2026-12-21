@@ -888,6 +888,25 @@ describe("executionRootSeatbeltEnvironment", () => {
 });
 
 describe("executionRootSystemReadRoots", () => {
+  it.each(["/opt/homebrew", "/usr/local"])(
+    "scopes the relocated npm package to the active Homebrew prefix %s",
+    (prefix) => {
+      const roots = executionRootSystemReadRoots(`${prefix}/Cellar/node@26/26.13.1_1/bin/node`);
+      expect(roots.filter((root) => root.startsWith(`${prefix}/lib`))).toEqual([
+        `${prefix}/lib/node_modules/npm`,
+      ]);
+      expect(roots).not.toContain(
+        prefix === "/usr/local"
+          ? "/opt/homebrew/lib/node_modules/npm"
+          : "/usr/local/lib/node_modules/npm",
+      );
+      for (const other of ["other", "node-fake", "node@abc", "nested/node"]) {
+        expect(
+          executionRootSystemReadRoots(`${prefix}/Cellar/${other}/26.13.1/bin/node`),
+        ).not.toContain(`${prefix}/lib/node_modules/npm`);
+      }
+    },
+  );
   it("names the OS folders and a Homebrew runtime's own lib folder", () => {
     expect(executionRootSystemReadRoots("/opt/homebrew/Cellar/node/26.13.1/bin/node")).toEqual([
       "/bin",
@@ -895,6 +914,7 @@ describe("executionRootSystemReadRoots", () => {
       "/usr/lib",
       "/opt/homebrew/Cellar/node/26.13.1/bin",
       "/opt/homebrew/Cellar/node/26.13.1/lib",
+      "/opt/homebrew/lib/node_modules/npm",
     ]);
   });
 });

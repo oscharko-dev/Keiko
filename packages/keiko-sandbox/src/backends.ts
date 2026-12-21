@@ -212,7 +212,16 @@ function buildUnshareCommand(plan: IsolatedRunPlan): WrappedCommand {
 export function executionRootSystemReadRoots(
   execPath: string = process.execPath,
 ): readonly string[] {
-  return ["/bin", "/usr/bin", "/usr/lib", dirname(execPath), resolve(dirname(execPath), "../lib")];
+  const bin = dirname(execPath);
+  const reads = ["/bin", "/usr/bin", "/usr/lib", bin, resolve(bin, "../lib")];
+  // Homebrew links the runtime's npm to a package outside the keg. An approved
+  // lifecycle script needs the same npm as bootstrap, never its global siblings.
+  const prefix =
+    /^(\/opt\/homebrew|\/usr\/local)\/Cellar\/node(?:@\d+)?\/\d[\d._]*\/bin\/node$/u.exec(
+      execPath,
+    )?.[1];
+  if (prefix !== undefined) reads.push(`${prefix}/lib/node_modules/npm`);
+  return reads;
 }
 
 const OPENSSL_CONFIGURATION_VARIABLES = ["OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES"];

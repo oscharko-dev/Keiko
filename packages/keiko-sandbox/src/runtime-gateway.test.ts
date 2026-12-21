@@ -1730,6 +1730,40 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
     20_000,
   );
 
+  it.skipIf(!canProveOnThisHost || !existsSync(join(dirname(process.execPath), "npm")))(
+    "execution-root profile: starts the runtime's npm from an approved shell script",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const cwd = tree.workspaceRoot;
+        const args = ["-c", "npm --version"];
+        const profile = executionRootSeatbeltProfile(
+          { command: "/bin/sh", args, cwd, network: "none", filesystem: "execution-root" },
+          executionRootSystemReadRoots(),
+        );
+        const env = executionRootSeatbeltEnvironment(
+          {
+            HOME: cwd,
+            PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
+            npm_config_offline: "true",
+            npm_config_update_notifier: "false",
+          },
+          args,
+        );
+        const confined = runDetailed(
+          "/usr/bin/sandbox-exec",
+          ["-p", profile, "/bin/sh", ...args],
+          env,
+          cwd,
+        );
+        expect(confined.status, confined.stderr).toBe(0);
+        expect(confined.stdout).toMatch(/^\d+\.\d+\.\d+/u);
+      } finally {
+        tree.cleanup();
+      }
+    },
+  );
+
   // #4673 M-3: a verification step writes its execution root, never the repository's Git
   // metadata, Keiko's folder or a root `.env` file, and it links or clones no outside file.
   it.skipIf(!canProveOnThisHost)(

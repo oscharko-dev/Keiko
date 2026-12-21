@@ -373,6 +373,12 @@ configurations work in that profile proof; configurations outside the admitted r
 by its filesystem boundary. These fixture facts do not certify Seatbelt command lifetime, a native
 assured execution route, FIPS certification or support for external provider modules.
 
+On macOS, approved npm scripts can invoke the npm distributed with the running Node.js.
+For Homebrew Node installed in a versioned keg in `/opt/homebrew` or `/usr/local`,
+`executionRootSystemReadRoots` includes the relocated `lib/node_modules/npm` package under
+that same prefix. Other global packages remain outside this grant. The step retains its
+execution-root write restriction and network policy.
+
 The Docker fallback resolves only the selected local engine endpoint before spawning: a canonical
 Unix socket outside the execution root, or a Windows named pipe under the local `npipe:////./pipe/` namespace (including Docker Desktop's Linux engine). Remote or
 unavailable contexts fail closed with a body-free reason. Like a missing socket, a well-formed
