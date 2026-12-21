@@ -234,6 +234,9 @@ it("jumps from the compact file selector to a named diff, keeping viewed markers
   await waitFor(() =>
     expect(review.getByRole("region", { name: "Diff for src/file-000.ts" })).toHaveFocus(),
   );
+  expect(review.getAllByRole("combobox", { name: "Changed files" })).toHaveLength(1);
+  expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("0");
+  expect(review.getAllByRole("button", { name: "Go to file" })).toHaveLength(1);
 });
 
 async function expandChanges(): Promise<void> {

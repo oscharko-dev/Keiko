@@ -358,7 +358,7 @@ function ChangesLayout(props: ChangesLayoutProps): ReactNode {
     >
       {inReview ? (
         <ViewerFileJump
-          key={changes.selectedPath}
+          key={`jump:${changes.selectedPath ?? ""}`}
           files={changes.files}
           activeIndex={changes.files.findIndex((file) => file.path === changes.selectedPath)}
           className={styles.cmpReviewFileJump}
