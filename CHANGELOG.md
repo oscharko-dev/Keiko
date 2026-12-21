@@ -5,6 +5,17 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.7.3
+
+### Fixed
+
+- On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding
+  Workbench runs start again. 1.7.2 was meant to start them without Keiko's process supervisor,
+  but the refusal was not recognised and every run ended seconds after its start. #4936
+- The model speed gauge of the Coding Workbench shows the model's speed while it answers. Before,
+  it often said that no answer had been measured yet, because the Workbench shows the model's text
+  in slices and the gauge read each slice as a pause. #4936
+
 ## 1.7.2
 
 ### Fixed

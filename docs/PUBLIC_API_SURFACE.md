@@ -1,4 +1,4 @@
-# Public API surface — 1.7.2
+# Public API surface — 1.7.3
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -119,6 +119,7 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.7.3: CLI entrypoints, root exports and server routes are unchanged.
 - 1.7.2: CLI entrypoints, root exports and server routes are unchanged. A settled Chat turn
   releases its tool authority, and revoked authorities no longer hold live capacity (#4931). A
   runtime sandbox attestation may carry `isolation: "process-guard-unavailable"` when a Windows run

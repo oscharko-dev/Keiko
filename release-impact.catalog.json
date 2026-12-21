@@ -6051,6 +6051,82 @@
         "reviewedAt": "2026-12-21",
         "rationale": "On 2026-12-21 the repository owner approved hotfix 1.7.2 for the defect reported in #4931 comment 7903415271: every Chat tool turn kept its authority until it expired 480 minutes later, so after 64 turns in one process every further turn was refused with 403; Coding runs shared the class. At 09:21 the owner added two Coding Workbench defects reported on 1.7.1 for the same hotfix (#4931 comments 7906718749 and 7907262382): an interrupted run withheld the model check installation-wide, and Windows application control that blocks the supervisor copy blocked every run; the owner decided that such a run proceeds without the supervisor, guarded by Keiko's own controls. Since v1.7.1, dev also carries #4922 (feat(site)), which changes only the website sources, design-system evidence and test configuration, and this PR carries feat(qa) tooling for generated values (hooks, CI, scripts, docs); neither changes anything in the published packages; by the release policy's content rule the release is therefore a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-21-keiko-1.7.3-windows-fallback-and-speed-gauge",
+      "packageVersion": "1.7.3",
+      "releaseTag": "v1.7.3",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1",
+        "1.7.2"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "On Windows computers that block unknown programs, Coding Workbench runs start again, and the Workbench's speed gauge shows the model's speed while it answers.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Fixed: On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding Workbench runs start again. 1.7.2 was meant to start them without Keiko's process supervisor, but the refusal was not recognised and every run ended seconds after its start. #4936",
+        "Fixed: The model speed gauge of the Coding Workbench shows the model's speed while it answers. Before, it often said that no answer had been measured yet, because the Workbench shows the model's text in slices and the gauge read each slice as a pause. #4936"
+      ],
+      "review": {
+        "approvalReference": "github-issue:oscharko-dev/Keiko#4936",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-21",
+        "rationale": "On 2026-12-21 the repository owner ordered the Coding Workbench of 1.7.2 tested on Windows and macOS after a customer on Windows reported failing runs (#4936). On a Windows 11 test machine with an AppLocker rule that refuses Keiko's supervisor, every run of npm 1.7.2 ended seconds after its start: Node threw the refusal synchronously, so the #4931 fallback never started. The owner also reported that the Workbench speed gauge rarely showed a value. Both changes are fix commits, so the release policy derives a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fixes were audited independently before the push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
+      }
     }
   ]
 }
