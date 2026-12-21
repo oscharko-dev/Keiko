@@ -112,6 +112,8 @@ interface HistoryAccumulator {
   sourceSpans: NonNullable<ContextCompactionRecord["sourceSpans"]>[number][];
   throughMessageId: string | undefined;
   unitsVisited: number;
+  timestampTies: number;
+  previousAnchor?: number | undefined;
   checkpointDisposition: CheckpointDisposition;
 }
 
@@ -156,6 +158,7 @@ export function captureChatHistory(
       historyRevision,
       checkpointDisposition: state.checkpointDisposition,
       unitsVisited: state.unitsVisited,
+      ...(state.timestampTies > 0 ? { timestampTies: state.timestampTies } : {}),
       foldedItems: state.compactedCount,
       retainedItems: history.length,
       contextWindowTokens: profile.maxInputTokens,
@@ -179,6 +182,13 @@ function checkpointBudgetEvidence(checkpoint: ContextCompactionRecord | undefine
   return tokens === undefined ? {} : { checkpointInputBudgetTokens: tokens };
 }
 
+function recordHistoryVisit(state: HistoryAccumulator, unit: readonly ChatMessage[]): void {
+  state.unitsVisited += 1;
+  const timestamp = unit[0]?.timestamp;
+  if (timestamp !== undefined && timestamp === state.previousAnchor) state.timestampTies += 1;
+  state.previousAnchor = timestamp;
+}
+
 function historyUnitVisitor(
   state: HistoryAccumulator,
   checkpoint: ContextCompactionRecord | undefined,
@@ -187,7 +197,7 @@ function historyUnitVisitor(
   redactionSecrets: readonly string[],
 ): (unit: readonly ChatMessage[]) => boolean | undefined {
   return (unit) => {
-    state.unitsVisited += 1;
+    recordHistoryVisit(state, unit);
     const boundary = unit.findIndex(
       (message) => message.id === checkpoint?.conversationCoverage?.throughMessageId,
     );
@@ -352,6 +362,7 @@ function emptyHistoryAccumulator(): HistoryAccumulator {
     throughMessageId: undefined,
     modelSummary: undefined,
     unitsVisited: 0,
+    timestampTies: 0,
     checkpointDisposition: "none",
   };
 }

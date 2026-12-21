@@ -6,12 +6,12 @@
 // confirm button are the only red: deleting cannot be undone, the data-loss level. The overview
 // row's trash and the pod page both open it.
 
-import { createPortal } from "react-dom";
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { Icons } from "@/app/components/desktop/Icons";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
+import { KnowledgePodDialog } from "./knowledge-pod-dialog";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -127,15 +127,15 @@ function useDeleteDialogFocus(
 }
 
 /** The question, after the trash mark that with the confirm button is the dialog's only red. */
-function DialogTitle({ id, name }: { readonly id: string; readonly name: string }): ReactNode {
+function DeleteTitle({ name }: { readonly name: string }): ReactNode {
   const t = useTranslate();
   return (
-    <h2 id={id} className={`mc-dialog-title ${styles.cmpDeleteTitle}`}>
+    <>
       <span className={styles.cmpDeleteMark} aria-hidden="true" data-testid="delete-mark">
         <TrashIcon size={15} />
       </span>
       <span>{t("localKnowledge.pod.delete.title", { name })}</span>
-    </h2>
+    </>
   );
 }
 
@@ -164,24 +164,18 @@ function DialogActions({
   const t = useTranslate();
   return (
     <div className="mc-dialog-actions">
-      <button
-        ref={cancelRef}
-        type="button"
-        className="lk-btn lk-btn-ghost"
-        disabled={busy}
-        onClick={onCancel}
-      >
+      <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onCancel}>
         {t("common.cancel")}
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="lk-btn lk-btn-danger"
+        variant="danger"
         disabled={busy}
         aria-busy={busy ? true : undefined}
         onClick={onConfirm}
       >
         {confirmLabel(target, busy, t)}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -200,38 +194,29 @@ export function DeletePodDialog({
   readonly onConfirm: () => void;
 }): ReactNode {
   const t = useTranslate();
-  const titleId = useId();
   const descriptionId = useId();
   const { dialogRef, cancelRef } = useDeleteDialogFocus(busy, onCancel);
 
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className="mc-dialog"
-        open
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        <DialogTitle id={titleId} name={target.name} />
-        <div id={descriptionId} className="mc-dialog-body">
-          <ConsequenceList target={target} />
-          <p className={styles.cmpUndo}>{t("localKnowledge.pod.delete.undo")}</p>
-        </div>
-        <DialogError error={error} />
-        <DialogActions
-          target={target}
-          busy={busy}
-          cancelRef={cancelRef}
-          onCancel={onCancel}
-          onConfirm={onConfirm}
-        />
-      </dialog>
-    </div>,
-    document.body,
+  return (
+    <KnowledgePodDialog
+      dialogRef={dialogRef}
+      title={<DeleteTitle name={target.name} />}
+      titleClassName={styles.cmpDeleteTitle}
+      descriptionId={descriptionId}
+      role="alertdialog"
+    >
+      <div id={descriptionId} className="mc-dialog-body">
+        <ConsequenceList target={target} />
+        <p className={styles.cmpUndo}>{t("localKnowledge.pod.delete.undo")}</p>
+      </div>
+      <DialogError error={error} />
+      <DialogActions
+        target={target}
+        busy={busy}
+        cancelRef={cancelRef}
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+      />
+    </KnowledgePodDialog>
   );
 }

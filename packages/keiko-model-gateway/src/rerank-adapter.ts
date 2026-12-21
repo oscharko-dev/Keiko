@@ -30,6 +30,8 @@ export interface LiteLLMRerankRequest extends RerankRequest {
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly egress?: OutboundHttpEgressConfig | undefined;
+  /** Local admission checked immediately before every physical rerank send, including batches. */
+  readonly assertEvidenceCurrent?: (() => void) | undefined;
   // Activity-log port (ADR-0019) for the transport's failure and TLS-trust lines. Required, as on
   // the transport itself, so no caller can lose them unnoticed.
   readonly log: GatewayFetchOptions["log"];
@@ -167,6 +169,20 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
+function rerankWireBody(
+  built: BuiltRequest,
+  assertEvidenceCurrent: (() => void) | undefined,
+): Pick<GatewayFetchOptions, "headers" | "body" | "prepareHeaders" | "prepareAttemptBody"> {
+  if (assertEvidenceCurrent === undefined) return { headers: built.headers, body: built.body };
+  return {
+    prepareHeaders: (): Headers => new Headers(built.headers),
+    prepareAttemptBody: (): string => {
+      assertEvidenceCurrent();
+      return built.body;
+    },
+  };
+}
+
 async function dispatch(
   built: BuiltRequest,
   request: LiteLLMRerankRequest,
@@ -175,8 +191,7 @@ async function dispatch(
   try {
     return await gatewayFetch(built.url, {
       method: "POST",
-      headers: built.headers,
-      body: built.body,
+      ...rerankWireBody(built, request.assertEvidenceCurrent),
       signal: built.signal,
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
@@ -189,7 +204,12 @@ async function dispatch(
 }
 
 function scoreFrom(item: Record<string, unknown>): number | undefined {
-  const raw = item.relevance_score ?? item.relevanceScore ?? item.score;
+  // An explicitly malformed preferred field fails validation, even when a lower-priority alias
+  // also appears. The aliases are fallbacks for providers that omit the preferred field.
+  const field = ["relevance_score", "relevanceScore", "score"].find((key) =>
+    Object.hasOwn(item, key),
+  );
+  const raw = field === undefined ? undefined : item[field];
   return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 
@@ -211,9 +231,7 @@ function uniqueDocumentIndex(text: string, documents: readonly string[]): number
   return match;
 }
 
-function indexFrom(item: unknown, documents: readonly string[]): number {
-  if (typeof item === "number" && Number.isInteger(item)) return item;
-  if (!isRecord(item)) return -1;
+function indexFrom(item: Record<string, unknown>, documents: readonly string[]): number {
   const rawIndex = item.index ?? item.document_index;
   if (typeof rawIndex === "number" && Number.isInteger(rawIndex)) return rawIndex;
   const text = documentTextFrom(item);
@@ -221,11 +239,11 @@ function indexFrom(item: unknown, documents: readonly string[]): number {
 }
 
 function resultFrom(item: unknown, documents: readonly string[]): RerankResult | null {
+  if (!isRecord(item)) return null;
   const index = indexFrom(item, documents);
   if (index < 0 || index >= documents.length) return null;
-  if (!isRecord(item)) return { index };
   const relevanceScore = scoreFrom(item);
-  return relevanceScore === undefined ? { index } : { index, relevanceScore };
+  return relevanceScore === undefined ? null : { index, relevanceScore };
 }
 
 function parseResultArray(payload: Record<string, unknown>): readonly unknown[] | null {

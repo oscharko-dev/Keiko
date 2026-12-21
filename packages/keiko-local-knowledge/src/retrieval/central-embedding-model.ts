@@ -4,7 +4,19 @@
 // longer chose. Retrieval therefore refuses such a pod as a whole until it is re-indexed, and
 // never mixes two embedding spaces in one answer.
 
-import type { EmbeddingModelIdentity } from "@oscharko-dev/keiko-contracts";
+import { createHash, randomUUID } from "node:crypto";
+import type { EmbeddingModelIdentity, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ModelGatewayLogContext } from "@oscharko-dev/keiko-model-gateway";
+
+import {
+  emitKnowledgeLogEvent,
+  knowledgeLogCorrelationId,
+  type KnowledgeLogSink,
+} from "../knowledge-log.js";
 
 export interface CentralEmbeddingModel {
   readonly modelId: string;
@@ -32,4 +44,60 @@ export function embeddingIdentityMatchesCentralModel(
     identity.modelId === central.modelId &&
     storedEmbeddingProviderMatches(identity.provider, central.provider)
   );
+}
+
+const CENTRAL_EMBEDDING_REFUSED = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "search.central-embedding-refused",
+  category: "search",
+  owner: "keiko-local-knowledge",
+  emitter: "retrieval/central-embedding-model.logCentralEmbeddingRefusals",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 16 },
+    refusalReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["index-model-mismatch"],
+    },
+    refusedPodCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["central-embedding-index-mismatch"],
+  proofIds: ["search.central-embedding-refused.line"],
+  releaseImpact: "patch",
+});
+
+export function logCentralEmbeddingRefusals(
+  logSink: KnowledgeLogSink | undefined,
+  refused: readonly KnowledgeCapsuleId[],
+  context: ModelGatewayLogContext | undefined,
+): void {
+  if (logSink === undefined || refused.length === 0) return;
+  const correlationId = knowledgeLogCorrelationId(context?.correlationId ?? randomUUID());
+  const parent = context?.parentCorrelationId;
+  for (const id of refused) {
+    emitKnowledgeLogEvent(
+      logSink,
+      activityLogEvent(
+        CENTRAL_EMBEDDING_REFUSED,
+        {
+          level: "warn",
+          errorKind: "validation-failed",
+          correlationId,
+          ...(parent === undefined
+            ? {}
+            : { parentCorrelationId: knowledgeLogCorrelationId(parent) }),
+        },
+        {
+          capsuleIdDigest: createHash("sha256").update(String(id)).digest("hex").slice(0, 16),
+          refusalReason: "index-model-mismatch",
+          refusedPodCount: refused.length,
+        },
+      ),
+    );
+  }
 }

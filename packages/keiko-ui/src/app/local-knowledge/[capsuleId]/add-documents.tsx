@@ -14,6 +14,7 @@
 // are grouped by their folder into one files source per folder. The sources are connected one after
 // another through the existing connect API; the caller then starts processing.
 
+import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import {
   useId,
   useState,
@@ -450,7 +451,8 @@ function SeparateAddMenu({
     <ActionsMenu
       label={t("localKnowledge.add.menu")}
       disabled={disabled}
-      triggerClassName={`lk-btn ${primary ? "lk-btn-primary" : "lk-btn-ghost"} ${podRowStyles.cmpAddButton}`}
+      triggerVariant={primary ? "primary" : "ghost"}
+      triggerClassName={podRowStyles.cmpAddButton}
       trigger={
         <>
           <AddButtonContent busy={state.busy} t={t} />
@@ -518,15 +520,15 @@ function ManualPathRow({
             if (event.key === "Enter") submit();
           }}
         />
-        <button
+        <Button
           type="button"
-          className="lk-btn lk-btn-primary"
+          variant="primary"
           disabled={state.busy || scope === null}
           aria-busy={state.busy}
           onClick={submit}
         >
           {state.busy ? t("localKnowledge.add.adding") : t("localKnowledge.add.manual.add")}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -673,16 +675,17 @@ function ManualAddToggle({
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
-    <button
+    <Button
       type="button"
-      className={`lk-btn ${primary ? "lk-btn-primary" : "lk-btn-ghost"} ${podRowStyles.cmpAddButton}`}
+      variant={primary ? "primary" : "ghost"}
+      className={podRowStyles.cmpAddButton}
       aria-expanded={state.expanded}
       aria-controls={controls}
       disabled={disabled}
       onClick={() => state.setExpanded((open) => !open)}
     >
       <AddButtonContent busy={state.busy} t={t} />
-    </button>
+    </Button>
   );
 }
 

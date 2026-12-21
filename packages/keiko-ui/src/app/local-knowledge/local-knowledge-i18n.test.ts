@@ -10,6 +10,8 @@ import {
   translateOptionalWidget as translate,
 } from "@/lib/optional-widget-i18n";
 import type { KnowledgePodGuidanceCode, KnowledgePodUiGuidance } from "@/lib/local-knowledge-api";
+import { DE_LOCAL_KNOWLEDGE_MESSAGES } from "./local-knowledge-i18n.de";
+import { EN_LOCAL_KNOWLEDGE_MESSAGES } from "./local-knowledge-i18n.en";
 import {
   knowledgePodGuidanceText,
   manualRefreshReasonText,
@@ -19,6 +21,26 @@ import {
 } from "./local-knowledge-i18n";
 
 describe("local knowledge translations", () => {
+  it("uses the Knowledge Pods processing glossary across the search model migration", () => {
+    const migrationText = (messages: Readonly<Record<string, string>>): string =>
+      Object.entries(messages)
+        .filter(([key]) => key.startsWith("localKnowledge.migration."))
+        .map(([, copy]) => copy)
+        .join("\n");
+    expect(migrationText(EN_LOCAL_KNOWLEDGE_MESSAGES)).not.toMatch(
+      /\b(?:re-?index|indexed|embedding model)/iu,
+    );
+    expect(migrationText(DE_LOCAL_KNOWLEDGE_MESSAGES)).not.toMatch(
+      /indexier|indizier|embedding-modell/iu,
+    );
+    expect(translateLocalKnowledge("en", "localKnowledge.migration.choice.reindex")).toBe(
+      "Process again",
+    );
+    expect(translateLocalKnowledge("de", "localKnowledge.migration.choice.reindex")).toBe(
+      "Neu einlesen",
+    );
+  });
+
   it("interpolates every named value", () => {
     expect(
       translateLocalKnowledge("en", "localKnowledge.pod.delete.keptIn", { location: "tmp › docs" }),

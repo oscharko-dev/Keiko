@@ -173,6 +173,124 @@ describe("requestLiteLLMRerank", () => {
     expect(outcome).toEqual({ ok: false, kind: "invalid-response" });
   });
 
+  it.each([
+    ["a string score", '{"index":0,"relevance_score":"0.72"}'],
+    ["a non-finite score", '{"index":0,"relevance_score":1e309}'],
+    ["an absent score", '{"index":0}'],
+    ["a null score", '{"index":0,"relevance_score":null}'],
+    ["a null score before a valid alias", '{"index":0,"relevance_score":null,"score":0.72}'],
+    ["a bare index", "0"],
+  ])("rejects %s anywhere in a Cohere-compatible result", async (_name, row) => {
+    const outcome = await requestLiteLLMRerank(
+      baseRequest({
+        api: "cohere",
+        fetchImpl: () =>
+          Promise.resolve(new Response(`{"results":[{"index":1,"relevance_score":0.91},${row}]}`)),
+      }),
+    );
+
+    expect(outcome).toEqual({ ok: false, kind: "invalid-response" });
+  });
+
+  it.each(["relevanceScore", "score"])(
+    "accepts %s when preferred score fields are absent",
+    async (field) => {
+      const outcome = await requestLiteLLMRerank(
+        baseRequest({
+          api: "cohere",
+          fetchImpl: () =>
+            Promise.resolve(jsonResponse({ results: [{ index: 1, [field]: 0.72 }] })),
+        }),
+      );
+
+      expect(outcome).toEqual({
+        ok: true,
+        value: { modelId: "qwen3-reranker", results: [{ index: 1, relevanceScore: 0.72 }] },
+      });
+    },
+  );
+
+  it.each([
+    {
+      server: "LiteLLM",
+      api: "cohere",
+      response: {
+        id: "rank-litellm-1",
+        results: [
+          { index: 1, relevance_score: 0.88 },
+          { index: 0, relevance_score: 0.23 },
+        ],
+      },
+      expectedResults: [
+        { index: 1, relevanceScore: 0.88 },
+        { index: 0, relevanceScore: 0.23 },
+      ],
+    },
+    {
+      server: "vLLM",
+      api: "cohere",
+      response: {
+        id: "rank-vllm-1",
+        model: "local-cross-encoder",
+        usage: { prompt_tokens: 19, total_tokens: 19 },
+        results: [
+          { index: 1, document: { text: "beta document" }, relevance_score: 0.81 },
+          { index: 0, document: { text: "alpha document" }, relevance_score: 0.13 },
+        ],
+      },
+      expectedResults: [
+        { index: 1, relevanceScore: 0.81 },
+        { index: 0, relevanceScore: 0.13 },
+      ],
+    },
+    {
+      server: "llama.cpp",
+      api: "cohere",
+      response: {
+        model: "local-ranker.gguf",
+        object: "list",
+        usage: { prompt_tokens: 27, total_tokens: 27 },
+        results: [
+          { index: 1, relevance_score: 1.24 },
+          { index: 0, relevance_score: -2.35 },
+        ],
+      },
+      expectedResults: [
+        { index: 1, relevanceScore: 1.24 },
+        { index: 0, relevanceScore: -2.35 },
+      ],
+    },
+    {
+      server: "TEI",
+      api: "tei",
+      response: [
+        { index: 1, score: 0.92 },
+        { index: 0, score: 0.26 },
+        { index: 2, score: 0.04 },
+      ],
+      expectedResults: [
+        { index: 1, relevanceScore: 0.92 },
+        { index: 0, relevanceScore: 0.26 },
+        { index: 2, relevanceScore: 0.04 },
+      ],
+    },
+  ] as const)(
+    "normalizes the $server response fixture",
+    async ({ api, response, expectedResults }) => {
+      const outcome = await requestLiteLLMRerank(
+        baseRequest({ api, fetchImpl: () => Promise.resolve(jsonResponse(response)) }),
+      );
+
+      expect(outcome).toEqual({
+        ok: true,
+        value: {
+          modelId: "qwen3-reranker",
+          results: expectedResults,
+        },
+      });
+    },
+  );
+
   it("maps response indices back to original candidate positions in provider order", async () => {
     const outcome = await requestLiteLLMRerank(
       baseRequest({

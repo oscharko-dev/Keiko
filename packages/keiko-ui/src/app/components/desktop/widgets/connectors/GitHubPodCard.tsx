@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 // One GitHub Pod, built like a Jira Pod card: its name, a status chip only while something needs
 // attention, one visible action and the remaining actions behind a single "…" menu. The connection
 // behind the Pod is managed from here too, because it has no page of its own.
@@ -325,23 +327,18 @@ function RemoveConfirm({ ctrl }: { readonly ctrl: GitHubPodCardController }): Re
     >
       <span id={id}>{t("githubPods.removeConfirm")}</span>
       <div className="acx-actions">
-        <button
-          type="button"
-          className="lk-btn lk-btn-danger"
-          disabled={ctrl.busy}
-          onClick={ctrl.remove}
-        >
+        <Button type="button" variant="danger" disabled={ctrl.busy} onClick={ctrl.remove}>
           {t("atlassianConnectors.live.remove")}
-        </button>
-        <button
+        </Button>
+        <Button
           ref={cancel}
           type="button"
-          className="lk-btn"
+          variant="default"
           disabled={ctrl.busy}
           onClick={ctrl.close}
         >
           {t("atlassianConnectors.live.keep")}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -387,14 +384,14 @@ function RotateButtons({
   const t = useOptionalWidgetTranslate();
   return (
     <div className="acx-actions">
-      <button type="submit" className="lk-btn lk-btn-primary" disabled={ctrl.busy || empty}>
+      <Button type="submit" variant="primary" disabled={ctrl.busy || empty}>
         {t(
           ctrl.busy ? "atlassianConnectors.verify.verifying" : "atlassianConnectors.live.saveToken",
         )}
-      </button>
-      <button type="button" className="lk-btn" disabled={ctrl.busy} onClick={ctrl.close}>
+      </Button>
+      <Button type="button" variant="default" disabled={ctrl.busy} onClick={ctrl.close}>
         {t("atlassianConnectors.add.cancel")}
-      </button>
+      </Button>
     </div>
   );
 }

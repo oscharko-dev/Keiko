@@ -177,7 +177,9 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
       expect(group.getByRole("alert")).toHaveTextContent(labels.retrySeconds);
       if (page === 2) expect(group.getByRole("checkbox", { name: "fixture/one" })).toBeVisible();
       expect(await axe(container)).toHaveNoViolations();
-      await user.click(group.getByRole("button", { name: labels.retry }));
+      const retry = group.getByRole("button", { name: labels.retry });
+      expect(retry).toHaveAttribute("data-variant", "ghost");
+      await user.click(retry);
       expect(await group.findByRole("checkbox", { name: "fixture/two" })).toBeVisible();
       expect(list.mock.calls.at(-1)?.[1]).toBe(page);
       expect(group.queryByRole("alert")).toBeNull();

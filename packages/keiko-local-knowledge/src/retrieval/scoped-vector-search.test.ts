@@ -7,6 +7,7 @@
 //   * dim mismatch on adapter response → noEvidenceReason: "incompatible-embedding-identity"
 //   * citation fields (pageNumber / sectionPath / characterStart / characterEnd) carry through
 
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type {
@@ -27,7 +28,13 @@ import type {
   OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { updateCapsuleDetails } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
+import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { DEFAULT_EMBEDDING, freshStore } from "../_support.js";
 import {
   searchVectorsForScope,
@@ -43,7 +50,7 @@ import {
   seedCapsuleWithVectors,
   type ParsedUnitWithoutDocId,
 } from "./_support.js";
-import type { KnowledgeStore } from "../store.js";
+import { openKnowledgeStore, type KnowledgeStore } from "../store.js";
 
 interface Fixture {
   readonly store: KnowledgeStore;
@@ -3815,6 +3822,84 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
     );
     expect(foreignLane?.status).toBe("identity-incompatible");
     expect(foreignLane?.queryEmbeddingRequested).toBe(false);
+  });
+
+  it("records a correlated body-free refusal for each reachable Pod indexed by another model", async () => {
+    const events: KnowledgeLogEvent[] = [];
+    const store = openKnowledgeStore({
+      dbPath: ":memory:",
+      logSink: {
+        write: (event) => {
+          events.push(event);
+        },
+      },
+    });
+    const first = "cap-foreign" as KnowledgeCapsuleId;
+    const second = "cap-another-foreign" as KnowledgeCapsuleId;
+    try {
+      await seedPair(store);
+      await seedCapsuleWithVectors(store, {
+        capsuleId: second,
+        sourceId: "src-another-foreign",
+        documentId: "doc-another-foreign",
+        text: "Private passage text",
+        identity: foreignIdentity,
+      });
+      updateCapsuleDetails(store, second, { displayName: "Private Pod Name" });
+      const capsuleIds = ["cap-central" as KnowledgeCapsuleId, first, second];
+      const options = {
+        topK: 5,
+        centralEmbeddingModel: CENTRAL,
+        logContext: { correlationId: "query-model-mismatch", parentCorrelationId: "query-parent" },
+      };
+      const outcome = await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds },
+        "private question text",
+        options,
+      );
+      expect(new Set(outcome.diagnostics.refusedCentralEmbeddingCapsuleIds)).toEqual(
+        new Set([first, second]),
+      );
+
+      await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds, sourceFilter: ["src-central" as KnowledgeSourceId] },
+        "private question text",
+        options,
+      );
+      const refusals = events.filter((event) => event.op === "search.central-embedding-refused");
+      expect(refusals).toHaveLength(2);
+      const digests = refusals.map((event) => {
+        const line = formatActivityLogProofLine(event);
+        for (const body of [
+          first,
+          second,
+          "Private Pod Name",
+          "Private passage text",
+          "private question text",
+        ]) {
+          expect(line).not.toContain(body);
+        }
+        const proof = expectActivityLogProof("search.central-embedding-refused.line", line);
+        expect(proof).toMatchObject({
+          correlationId: "query-model-mismatch",
+          parentCorrelationId: "query-parent",
+          errorKind: "validation-failed",
+          refusalReason: "index-model-mismatch",
+          refusedPodCount: 2,
+        });
+        return proof.capsuleIdDigest;
+      });
+      const expectedDigests = [first, second].map((id) =>
+        createHash("sha256").update(id).digest("hex").slice(0, 16),
+      );
+      expect(new Set(digests)).toEqual(new Set(expectedDigests));
+    } finally {
+      store.close();
+    }
   });
 
   it("refuses a question to foreign pods alone with the re-index reason", async () => {

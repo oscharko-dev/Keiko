@@ -4,6 +4,7 @@
 // gating, and that a denied permission surfaces a non-blocking error while the composer stays usable
 // (AC4). The deep capture/transcribe flow is covered at the hook level (useDictation.test.ts).
 
+import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -817,6 +818,40 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
 
     await userEvent.click(removeButtons[0] as HTMLElement);
     expect(removePendingAttachment).toHaveBeenCalledWith("att-spoken-1");
+  });
+
+  it("warns about too many staged files in dialogue and restores the promise at 16", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    const pendingAttachments = Array.from({ length: 17 }, (_, index) => ({
+      id: "doc-" + String(index),
+      kind: "document" as const,
+      name: "file-" + String(index) + ".txt",
+      mimeType: "text/plain",
+      sizeBytes: 11,
+    }));
+    const removePendingAttachment = vi.fn();
+    const view = (count: number): ReactElement => (
+      <ChatSessionProvider
+        value={makeSession({
+          pendingAttachments: pendingAttachments.slice(0, count),
+          removePendingAttachment,
+        })}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>
+    );
+    const { rerender } = render(view(17));
+    await userEvent.click(await screen.findByRole("switch", { name: "Voice dialogue mode" }));
+    const box = within(getComposerBox());
+    const warning = "Keep up to 16 files or your next spoken question will go without them.";
+    expect(box.getByText(warning)).toBeVisible();
+    expect(box.queryByText("Sent with your next spoken turn")).toBeNull();
+    await userEvent.click(box.getByRole("button", { name: "Remove attachment file-16.txt" }));
+    expect(removePendingAttachment).toHaveBeenCalledWith("doc-16");
+    rerender(view(16));
+    expect(box.queryByText(warning)).toBeNull();
+    expect(box.getByText("Sent with your next spoken turn")).toBeVisible();
   });
 
   it("entering dialogue mode sets aria-checked=true on the switch without opening a control panel", async () => {

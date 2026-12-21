@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "../shared/Button";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
@@ -190,14 +192,15 @@ function CreateButton({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
-    <button
+    <Button
       ref={button}
       type="button"
-      className={`lk-btn lk-btn-primary lk-btn-lg ${styles.cmpCreatePodButton}`}
+      variant="primary"
+      className={styles.cmpCreatePodButton}
       onClick={onCreate}
     >
       {t("githubPods.create")}
-    </button>
+    </Button>
   );
 }
 
@@ -305,9 +308,9 @@ function GitHubPodsFeedback({
     return (
       <div role="alert" className="acx-actions">
         <p>{t(catalog.failed ? "githubPods.loadFailed" : "githubPods.connectionsFailed")}</p>
-        <button type="button" className="lk-btn lk-btn-ghost" onClick={onRetry}>
+        <Button type="button" variant="ghost" onClick={onRetry}>
           {t("githubPods.retry")}
-        </button>
+        </Button>
       </div>
     );
   if (catalog.pods.length === 0 && !adding)

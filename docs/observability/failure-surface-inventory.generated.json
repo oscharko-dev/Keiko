@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3f9abe5cf40ee1197c081984ff92b0f82141e840d54d37154288666be675468d"
+    "catalogDigest": "9bdbe855fc6d070cb96e2b3defe393295acd72a88a1e946896ff08b81ad9ece4"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 849,
-    "proofCount": 875,
-    "resolvedProofCount": 875,
-    "failureClassCount": 450,
+    "operationCount": 852,
+    "proofCount": 878,
+    "resolvedProofCount": 878,
+    "failureClassCount": 452,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -382,6 +382,8 @@
         "gateway.readiness.started",
         "gateway.reasoning-history",
         "gateway.reranker.setup.resolved",
+        "gateway.retrieval.embedding-selection",
+        "gateway.retrieval.model-changed",
         "gateway.retry.budget-exhausted",
         "gateway.retry.exhausted",
         "gateway.retry.observer-failed",
@@ -750,6 +752,7 @@
         "memory.vault.records.selected",
         "repository.fingerprint-diff.completed",
         "search.answer.assessed",
+        "search.central-embedding-refused",
         "search.citations.reconciled",
         "search.citations.support-settled",
         "search.connected-context.answer-details",
@@ -1259,6 +1262,7 @@
     "gateway-chat-provider-call": ["model-gateway.dependency-failure"],
     "gateway-circuit-breaker": ["model-gateway.rejection"],
     "gateway-configuration": ["model-gateway.dependency-failure"],
+    "central-retrieval-model-change-visibility": ["model-gateway.dependency-failure"],
     "gateway-context-window-adoption": ["model-gateway.dependency-failure"],
     "gateway-egress": ["model-gateway.dependency-failure"],
     "gateway-http-fetch": ["model-gateway.dependency-failure"],
@@ -1342,6 +1346,7 @@
     "http-request-body": ["bff.crash"],
     "indexing-cancellation": ["memory-knowledge.crash"],
     "indexing-detached-run": ["memory-knowledge.dependency-failure"],
+    "central-embedding-index-mismatch": ["memory-knowledge.rejection"],
     "embedding-migration": ["memory-knowledge.crash"],
     "indexing-job-cancelled": ["memory-knowledge.dependency-failure"],
     "indexing-job-failed": ["memory-knowledge.dependency-failure"],
@@ -2788,6 +2793,10 @@
     "gateway.reranker.setup.resolved.line": [
       "packages/keiko-server/src/gateway-discovery-roles.test.ts"
     ],
+    "gateway.retrieval.embedding-selection.line": [
+      "packages/keiko-server/src/gateway-retrieval-settings.test.ts"
+    ],
+    "gateway.retrieval.model-changed.line": ["packages/keiko-server/src/deps.test.ts"],
     "gateway.retry.budget-exhausted.emitted-line": [
       "packages/keiko-model-gateway/src/resilience.logging.test.ts"
     ],
@@ -3598,6 +3607,9 @@
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
     "search.answer.assessed.line": ["packages/keiko-server/src/grounded-citation-log.test.ts"],
+    "search.central-embedding-refused.line": [
+      "packages/keiko-local-knowledge/src/retrieval/scoped-vector-search.test.ts"
+    ],
     "search.citations.reconciled.line": [
       "packages/keiko-server/src/grounded-citation-log.test.ts",
       "packages/keiko-server/src/grounded-jira-read-repair.public-handler.test.ts",

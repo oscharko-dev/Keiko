@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../shared/Button";
+
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 // Issue #2245 (Epic #2238, ADR-0128) — the Atlassian connector management surface.
 //
@@ -147,17 +149,14 @@ function AddConnectorButton({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <button
+    <Button
       type="button"
-      className={
-        jiraLive
-          ? `lk-btn lk-btn-primary lk-btn-lg ${styles.cmpCreatePodButton}`
-          : "lk-btn lk-btn-primary"
-      }
+      variant="primary"
+      className={jiraLive ? styles.cmpCreatePodButton : undefined}
       onClick={() => setAdding(true)}
     >
       {t(jiraLive ? "atlassianConnectors.live.add" : "atlassianConnectors.add.open")}
-    </button>
+    </Button>
   );
 }
 

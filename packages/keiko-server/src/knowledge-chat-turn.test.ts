@@ -24,6 +24,7 @@ import {
 } from "./knowledge-document-source.js";
 import {
   createDefaultChatCapability,
+  createDefaultEmbeddingCapability,
   findConfiguredCapability,
   CallerAttemptAdmissionError,
   ProviderError,
@@ -35,6 +36,17 @@ import {
   type NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
+import type { CapsuleSetId, EmbeddingModelIdentity } from "@oscharko-dev/keiko-contracts";
+import {
+  createCapsuleSet,
+  cutOverEmbeddingMigration,
+  reembedPodIntoShadow,
+  startEmbeddingMigration,
+} from "@oscharko-dev/keiko-local-knowledge";
+import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
+import { deferred, mockRequest, mockResponse } from "./_support.js";
+import { handleGroundedAsk } from "./grounded-qa.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { podFixture, specification, type PodFixture } from "./_requirementSupport.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { createChatToolTurn } from "./chat-tool-runtime.js";
@@ -177,6 +189,193 @@ function model(
     },
   };
 }
+const CUTOVER_REPLACEMENT: EmbeddingModelIdentity = {
+  modelId: "text-embedding-3-large",
+  provider: "openai",
+  vectorDimensions: 1536,
+  vectorMetric: "cosine",
+};
+const CUTOVER_ORIGINAL: EmbeddingModelIdentity = {
+  ...CUTOVER_REPLACEMENT,
+  modelId: "text-embedding-3-small",
+};
+
+function configureCutoverEmbeddings(deps: UiHandlerDeps): void {
+  const holder = deps.gatewayConfig;
+  const config = holder?.current();
+  if (holder === undefined || config === undefined) throw new TypeError("Expected fixture gateway");
+  const embeddings = [CUTOVER_ORIGINAL, CUTOVER_REPLACEMENT];
+  holder.set(
+    {
+      ...config,
+      providers: [
+        ...config.providers,
+        ...embeddings.map(({ modelId }) => ({
+          modelId,
+          baseUrl: "https://embedding.example.invalid/v1",
+          apiKey: "fixture-embedding-key",
+          timeoutMs: 1000,
+          maxRetries: 0,
+          retryBaseDelayMs: 1,
+        })),
+      ],
+      capabilities: [
+        ...(config.capabilities ?? []),
+        ...embeddings.map(({ modelId }) => createDefaultEmbeddingCapability(modelId)),
+      ],
+      retrieval: { embeddingModelId: CUTOVER_ORIGINAL.modelId },
+    },
+    true,
+  );
+  holder.recordVerifiedCapability(MODEL, { conversationReady: true }, new Date().toISOString());
+}
+
+async function prepareSingleSetCutover(
+  deps: UiHandlerDeps,
+  pod: PodFixture,
+): Promise<ReturnType<typeof openKnowledgeStoreForDeps>> {
+  const opened = openKnowledgeStoreForDeps(deps);
+  try {
+    const moved = pod.capsuleIds.at(-1);
+    if (moved === undefined) throw new TypeError("Expected a second Pod");
+    const set = createCapsuleSet(opened.store, {
+      id: "cutover-set" as CapsuleSetId,
+      displayName: "Cutover Set",
+      tags: [],
+      capsuleIds: pod.capsuleIds,
+    });
+    deps.store.updateChat(pod.chatId, {
+      localKnowledgeScopes: [{ kind: "capsule-set", capsuleSetId: set.id, connectedAtMs: 1 }],
+    });
+    startEmbeddingMigration(
+      opened.store,
+      CUTOVER_REPLACEMENT,
+      pod.capsuleIds.map((capsuleId) => ({
+        capsuleId,
+        choice: moved === capsuleId ? "reindex" : "leave",
+      })),
+    );
+    expect(
+      await reembedPodIntoShadow(opened.store, moved, {
+        adapter: scriptedAdapter({ identity: CUTOVER_REPLACEMENT }),
+        batchSize: 64,
+        concurrency: 1,
+        now: () => 1,
+        idSource: () => "grounded-set-cutover-shadow",
+      }),
+    ).toMatchObject({ state: "ready" });
+    return opened;
+  } catch (error) {
+    opened.close();
+    throw error;
+  }
+}
+
+it(
+  "keeps a single Pod set's initial synthesis and Knowledge tool follow-up in one embedding epoch",
+  async () => {
+    const { pod, deps } = await fixture(2, 1024, 16384);
+    configureCutoverEmbeddings(deps);
+    const opened = await prepareSingleSetCutover(deps, pod);
+    const entered = deferred<boolean>();
+    const resume = deferred<undefined>();
+    const synthesis: GatewayCallRequest[] = [];
+    const query = "Schadenmeldungen telefonisch erfasst";
+    const answerModel = model(synthesis, "knowledge.documents", { view: "retrieve", query });
+    const embeddingModels: string[] = [];
+    const current = scriptedAdapter({ identity: CUTOVER_ORIGINAL });
+    const replacement = scriptedAdapter({ identity: CUTOVER_REPLACEMENT });
+    const held: ModelPort = {
+      call: async (request, signal): Promise<NormalizedResponse> => {
+        if (request.toolCatalog?.kind !== "bound") {
+          const usage = {
+            requestId: "cutover-rewrite",
+            promptTokens: 1,
+            completionTokens: 1,
+            latencyMs: 1,
+            costClass: "low",
+          } as const;
+          const admission = request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 20 });
+          admission?.settle(usage, true, "observed");
+          return {
+            modelId: MODEL,
+            content: '{"queries":[]}',
+            toolCalls: [],
+            finishReason: "stop",
+            structuredOutput: null,
+            usage,
+          };
+        }
+        if (synthesis.length === 0) {
+          expect(request.messages.map((message) => message.content).join("\n")).toContain(
+            "Schadenmeldungen werden heute telefonisch erfasst.",
+          );
+          entered.resolve(true);
+          await resume.promise;
+        }
+        return answerModel.call(request, signal);
+      },
+    };
+    Object.assign(deps, {
+      modelPortFactory: () => held,
+      localKnowledgeEmbeddingRequest: (
+        request: Parameters<typeof current.request>[0],
+      ): ReturnType<typeof current.request> => {
+        embeddingModels.push(request.modelId);
+        return (request.modelId === CUTOVER_REPLACEMENT.modelId ? replacement : current).request(
+          request,
+        );
+      },
+    });
+    const pending = handleGroundedAsk(
+      {
+        req: mockRequest({
+          body: JSON.stringify({ chatId: pod.chatId, content: query, modelId: MODEL }),
+        }),
+        res: mockResponse().res,
+        params: {},
+        url: new URL("http://localhost/api/chats/messages/grounded"),
+        correlationId: "knowledge-set-cutover",
+      },
+      deps,
+    );
+    try {
+      try {
+        expect(await Promise.race([entered.promise, pending.then(() => false)])).toBe(true);
+        expect(cutOverEmbeddingMigration(opened.store)).toMatchObject({
+          ok: true,
+          movedPodCount: 1,
+          leftPodCount: 1,
+        });
+      } finally {
+        resume.resolve(undefined);
+      }
+      const result = await pending;
+      expect(embeddingModels).not.toContain(CUTOVER_REPLACEMENT.modelId);
+      expect(
+        synthesis.flatMap((request) =>
+          request.messages.filter(
+            (message) => message.role === "tool" && message.content.includes('"view":"retrieve"'),
+          ),
+        ),
+      ).toEqual([]);
+      expect(synthesis).toHaveLength(1);
+      expect(result).toMatchObject({
+        status: 409,
+        body: { error: { code: "GROUNDING_SCOPE_CHANGED" } },
+      });
+      expect(
+        deps.store
+          .listMessages(pod.chatId)
+          .every((message) => message.groundedAnswer === undefined),
+      ).toBe(true);
+    } finally {
+      opened.close();
+    }
+  },
+  REAL_CATALOG_TIMEOUT_MS,
+);
+
 function assertRuntimeContext(
   request: GatewayCallRequest | undefined,
   history: Parameters<typeof usableGatewayTurns>[0],
