@@ -219,6 +219,8 @@ export class EditorAgentAuthorityRegistry {
     const existing = this.records.get(key);
     if (existing !== undefined) {
       if (existing.revoked) return { ok: false, reason: "revoked" };
+      // Expired authorities hold no live slot: drop them before the retry counts the live bound.
+      this.dropExpired(nowIso);
       return this.reactivate([existing]) ? { ok: true, authorityRef } : AT_CAPACITY;
     }
     this.evictInactive(nowIso);
@@ -312,6 +314,7 @@ export class EditorAgentAuthorityRegistry {
       )
         return { ok: false, reason: "invalid" };
       if (existing.some((record) => record.revoked)) return { ok: false, reason: "revoked" };
+      this.dropExpired(nowIso);
       if (!this.reactivate(existing)) return AT_CAPACITY;
     } else {
       this.evictInactive(nowIso);
@@ -816,9 +819,7 @@ export class EditorAgentAuthorityRegistry {
   }
 
   private evictInactive(nowIso: string): void {
-    for (const [key, record] of this.records) {
-      if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
-    }
+    this.dropExpired(nowIso);
     let inactive = this.records.size - this.liveCount();
     // Map order is registration order: the oldest settled turn is forgotten first, never a revocation.
     // A turn's source set is forgotten whole, so its retry never meets a partial set.
@@ -826,6 +827,12 @@ export class EditorAgentAuthorityRegistry {
       if (inactive < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS) break;
       if (record.revoked || !record.settled) continue;
       inactive -= this.forgetSettledRun(record.envelope.runId);
+    }
+  }
+
+  private dropExpired(nowIso: string): void {
+    for (const [key, record] of this.records) {
+      if (expired(nowIso, record.envelope.expiresAt)) this.records.delete(key);
     }
   }
 

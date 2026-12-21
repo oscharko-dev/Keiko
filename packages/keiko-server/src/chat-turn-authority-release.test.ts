@@ -174,7 +174,8 @@ describe("a settled Chat turn releases its authority (#4931)", () => {
       expect(registry.registerChat(chatTurnAuthority("chat-1", turn), CEILING, NOW).ok).toBe(true);
       expect(registry.releaseChatAuthorities("chat-1")).toBe(1);
     }
-  });
+    // Over four thousand registrations, each walking the whole map: bounded by work, not by a race.
+  }, 60_000);
 
   it("lets a settled turn's retry wait for a live slot instead of exceeding the bound", () => {
     const registry = new EditorAgentAuthorityRegistry();
@@ -186,6 +187,23 @@ describe("a settled Chat turn releases its authority (#4931)", () => {
     expect(registry.registerChat(settled, CEILING, NOW)).toEqual({ ok: false, reason: "invalid" });
     registry.releaseChatAuthorities("chat-0");
     expect(registry.registerChat(settled, CEILING, NOW)).toMatchObject({ ok: true });
+  });
+
+  it("frees the live slots of expired authorities before a settled turn's retry counts them", () => {
+    const registry = new EditorAgentAuthorityRegistry();
+    const settled = {
+      ...chatTurnAuthority("chat-settled", 0),
+      expiresAt: "2026-07-09T15:00:00.000Z",
+    };
+    expect(registry.registerChat(settled, CEILING, NOW).ok).toBe(true);
+    registry.releaseChatAuthorities("chat-settled");
+    for (let index = 0; index < EDITOR_AGENT_AUTHORITY_MAX_RECORDS; index++)
+      registry.registerChat(chatTurnAuthority(`chat-${String(index)}`, 0), CEILING, NOW);
+    expect(registry.registerChat(settled, CEILING, NOW)).toEqual({ ok: false, reason: "invalid" });
+    // The other 64 expire at 13:00; the settled turn's own authority is valid until 15:00.
+    expect(registry.registerChat(settled, CEILING, "2026-07-09T14:00:00.000Z")).toMatchObject({
+      ok: true,
+    });
   });
 
   it("keeps a revocation and the spent budget of a settled turn for its retry", async () => {

@@ -334,7 +334,7 @@ describe("a Windows run whose supervisor is blocked", () => {
     ).toMatchObject({ outcome: "unproven" });
   });
 
-  it("settles the tree instead of crashing when a pipe fails", async () => {
+  it("survives a pipe error and still ends the tree with the reap", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "t100" }]);
     const setup = windowsSetup("spawn-refused", os.host);
     const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
@@ -342,7 +342,11 @@ describe("a Windows run whose supervisor is blocked", () => {
     const exits: (number | null)[] = [];
     result.tree.onTreeExit((code) => exits.push(code));
     result.tree.stdin?.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
-    expect(exits).toEqual([null]);
+    // A pipe error proves nothing about the root: it still runs until the reap ends it.
+    expect(exits).toEqual([]);
+    setup.backend.signalTree(result.tree, "force");
+    await expect(setup.backend.waitForCompleteTreeExit(result.tree, 10_000)).resolves.toBe(true);
+    expect(exits).toEqual([1]);
   });
 
   it("never sweeps a process that reused the ended root's id, nor its children", async () => {
@@ -364,6 +368,37 @@ describe("a Windows run whose supervisor is blocked", () => {
     await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
     expect(os.killed).toEqual([]);
     expect(os.table).toHaveLength(2);
+  });
+
+  it("never calls a tree proven whose process table was never readable", async () => {
+    const os = fakeHost([]);
+    os.setListing(() => undefined);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    os.child().emit("exit", 0);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    expect(os.killed).toEqual([]);
+    // Once the table is readable again, a later reconciliation may prove the end.
+    os.setListing(() => []);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+  });
+
+  it("retries an unproven reap and keeps a proven one", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "t100" }]);
+    const setup = windowsSetup("spawn-refused", os.host);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (result?.ok !== true) throw new Error("expected the unguarded run to start");
+    await vi.waitFor(() => {
+      expect(os.listings()).toBeGreaterThan(0);
+    });
+    os.child().emit("exit", 0);
+    os.setListing(() => undefined);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    os.setListing(() => []);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
+    os.setListing(() => undefined);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
   });
 
   it("keeps the confined path when the supervisor starts", async () => {

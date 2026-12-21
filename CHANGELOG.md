@@ -17,9 +17,11 @@ described in the [release policy](docs/release/release-policy.md).
   for new runs in every Workbench window. #4931
 - On Windows computers whose IT blocks unknown programs (AppLocker, WDAC or similar), Coding
   Workbench runs start again. When Keiko's process supervisor cannot start, the run continues as a
-  normal process, guarded by Keiko's own controls (network through Keiko, writes only in the
-  workspace, approval before commands), and ends its whole process tree with Windows' own tools.
-  The run's evidence and the Activity Log record that the process guard was unavailable. #4931
+  normal process without the operating system's isolation: Windows does not confine its network or
+  files, and Keiko's own controls (the run's network settings, the workspace write guard, approval
+  before commands) remain. At the end Keiko tries to stop the whole process tree with Windows' own
+  tools and records whether it could prove that. The run's evidence and the Activity Log record
+  that the process guard was unavailable. #4931
 
 ## 1.7.1
 
