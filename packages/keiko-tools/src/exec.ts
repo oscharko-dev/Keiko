@@ -2275,6 +2275,18 @@ function settledExitCode(ctx: ExecContext, code: number | null): number | null |
   return new Error("the Windows step supervisor ended without reporting the step's exit");
 }
 
+// Creation may throw or report an error before "spawn". Neither ran the verification command.
+// Code zero is reserved for the host refusal, before the supervisor could issue a protocol code.
+function commandSpawnError(state: RunState, command: string, error: Error): Error {
+  if (state.windowsStep === undefined || !("code" in error)) return error;
+  if (error.code !== "UNKNOWN" && error.code !== "EPERM" && error.code !== "EACCES") return error;
+  state.windowsStep.refused(0, false);
+  return new CommandDeniedError(
+    "isolation unavailable: Windows could not start the step supervisor",
+    command,
+  );
+}
+
 function settleChildProcessError(
   ctx: ExecContext,
   error: Error,
@@ -2288,7 +2300,7 @@ function settleChildProcessError(
   if (!ctx.state.spawnConfirmed) {
     ctx.state.settled = true;
     cleanup(ctx.state, ctx.input.signal);
-    reject(ctx.state.spawnCallbackError ?? error);
+    reject(ctx.state.spawnCallbackError ?? commandSpawnError(ctx.state, ctx.input.command, error));
     return;
   }
   // A ChildProcess can emit "error" after a successful "spawn". That is not proof of exit: keep
@@ -2563,7 +2575,7 @@ function spawnChild(
     // every native helper does: Windows expands the user's LocalAppData, where its per-user lock
     // lives, through the process's USERPROFILE, and the step's home there refused every step (#4492).
     deadline.beginExecution();
-    const child = deps.spawn(target.command, target.args, {
+    const child = spawnCommand(deps, input, target, state, {
       cwd,
       env: target.windowsStep === undefined ? env : {},
       shell: false,
@@ -2579,6 +2591,20 @@ function spawnChild(
   } catch (error) {
     cleanup(state, input.signal);
     throw asError(error, "spawn failed");
+  }
+}
+
+function spawnCommand(
+  deps: RunCommandDeps,
+  input: RunCommandInput,
+  target: SpawnTarget,
+  state: RunState,
+  options: SpawnOptions,
+): ChildProcess {
+  try {
+    return deps.spawn(target.command, target.args, options);
+  } catch (error) {
+    throw commandSpawnError(state, input.command, asError(error, "spawn failed"));
   }
 }
 

@@ -42,6 +42,7 @@ const ROOT_EXIT_GRACE_MS = 5_000;
 export const probeWindowsHelperLaunch: HelperLaunchProbe = async (helperPath, signal) => {
   // A refusal to create the process is application control; anything else may be transient (a
   // slow scan, a busy host), so it is asked once more before the run goes without the guard.
+  signal.throwIfAborted();
   const first = await probeHelperOnce(helperPath, signal);
   if (first === "started" || first === "spawn-refused") return first;
   signal.throwIfAborted();
@@ -53,7 +54,8 @@ function probeHelperOnce(
   signal: AbortSignal,
 ): Promise<HelperLaunchProbeOutcome> {
   const deadline = AbortSignal.timeout(HELPER_PROBE_TIMEOUT_MS);
-  return new Promise((resolve) => {
+  const systemRoot = resolveWindowsSystemDirectory();
+  return new Promise<HelperLaunchProbeOutcome>((resolve) => {
     execFile(
       helperPath,
       ["--probe-stdio-owner"],
@@ -64,13 +66,23 @@ function probeHelperOnce(
         signal: AbortSignal.any([signal, deadline]),
         maxBuffer: 1024,
         encoding: "utf8",
-        env: { SYSTEMROOT: resolveWindowsSystemDirectory() },
+        env: { SYSTEMROOT: systemRoot },
       },
       (error, stdout) => {
         resolve(helperProbeOutcome(error, stdout, deadline.aborted));
       },
     );
+  }).catch((error: unknown) => {
+    // Node may throw from process creation before installing the callback. Only OS refusals
+    // belong to the probe. An invalid option or a failed trust check must still fail closed.
+    if (!(error instanceof Error) || !("code" in error) || !isCreationRefusal(error.code))
+      throw error;
+    return helperProbeOutcome(error, "", deadline.aborted);
   });
+}
+
+function isCreationRefusal(code: unknown): boolean {
+  return code === "UNKNOWN" || code === "EPERM" || code === "EACCES" || code === "ENOENT";
 }
 
 export function helperProbeOutcome(
@@ -331,20 +343,17 @@ export function descendantsOf(
   table: readonly UnguardedProcessEntry[],
   known: ReadonlyMap<number, string>,
 ): readonly UnguardedProcessEntry[] {
-  const holders = new Map(table.map((entry) => [entry.pid, entry.createdAt]));
-  const parents = new Set<number>(
-    [root, ...known.keys()].filter((pid) => {
-      const holder = holders.get(pid);
-      return holder === undefined || known.get(pid) === undefined || holder === known.get(pid);
-    }),
-  );
+  const parents = knownParents(root, table, known);
   const found: UnguardedProcessEntry[] = [];
   let grew = true;
   while (grew) {
     grew = false;
     for (const entry of table) {
-      if (entry.pid === root || parents.has(entry.pid) || !parents.has(entry.parentPid)) continue;
-      parents.add(entry.pid);
+      if (entry.pid === root || parents.has(entry.pid)) continue;
+      const parent = parents.get(entry.parentPid);
+      // A stale parent PID can point at a newer holder. FILETIME ticks exceed Number precision.
+      if (parent === undefined || BigInt(entry.createdAt) < BigInt(parent)) continue;
+      parents.set(entry.pid, entry.createdAt);
       found.push(entry);
       grew = true;
     }
@@ -352,7 +361,26 @@ export function descendantsOf(
   return found;
 }
 
+function knownParents(
+  root: number,
+  table: readonly UnguardedProcessEntry[],
+  known: ReadonlyMap<number, string>,
+): Map<number, string> {
+  const holders = new Map(table.map((entry) => [entry.pid, entry.createdAt]));
+  const parents = new Map<number, string>();
+  for (const [pid, createdAt] of known) {
+    const holder = holders.get(pid);
+    if (holder === undefined || holder === createdAt) parents.set(pid, createdAt);
+  }
+  if (!known.has(root)) {
+    const createdAt = holders.get(root);
+    if (createdAt !== undefined) parents.set(root, createdAt);
+  }
+  return parents;
+}
+
 const WINDOWS_PROCESS_TABLE_SCRIPT =
+  "$ErrorActionPreference = 'Stop'; " +
   "Get-CimInstance Win32_Process | ForEach-Object { " +
   '"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToFileTimeUtc())" }';
 
@@ -387,17 +415,19 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
   };
 }
 
-export function parseProcessTable(output: string): readonly UnguardedProcessEntry[] {
-  const entries: UnguardedProcessEntry[] = [];
-  for (const line of output.split(/\r?\n/u)) {
-    const [pid, parentPid, createdAt] = line.trim().split(" ");
-    if (pid === undefined || parentPid === undefined || createdAt === undefined) continue;
-    const id = Number(pid);
-    const parent = Number(parentPid);
-    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(parent) || createdAt === "") continue;
-    entries.push({ pid: id, parentPid: parent, createdAt });
+// A partial listing can never prove absence. A real Windows snapshot includes at least the
+// reader itself. Reject duplicate identities and missing or malformed FILETIME values.
+export function parseProcessTable(output: string): readonly UnguardedProcessEntry[] | undefined {
+  const entries = new Map<number, UnguardedProcessEntry>();
+  for (const line of output.trim().split(/\r?\n/u)) {
+    const match = /^(\d{1,10}) (\d{1,10}) (\d{1,20})$/u.exec(line);
+    if (match === null) return undefined;
+    const [, id, parent, createdAt] = match;
+    const pid = Number(id);
+    if (createdAt === undefined || entries.has(pid)) return undefined;
+    entries.set(pid, { pid, parentPid: Number(parent), createdAt });
   }
-  return entries;
+  return [...entries.values()];
 }
 
 function spawnUnguardedChild(

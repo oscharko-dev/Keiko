@@ -223,6 +223,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
     admission.signal.throwIfAborted();
     if (outcome === "started") return undefined;
+    assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);
     recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
     const paths = validateLaunchPacketRequest(request, {
       ...this.options,

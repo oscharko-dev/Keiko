@@ -1781,6 +1781,30 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.released()).toBe(1);
   });
 
+  it.each(["throw", "event"])(
+    "denies a Windows step when supervisor creation is refused via %s",
+    async (channel) => {
+      const h = harness();
+      const refusal = Object.assign(new Error("spawn UNKNOWN"), {
+        code: "UNKNOWN",
+        syscall: "spawn",
+      });
+      const run = runCommand(input(new AbortController().signal), {
+        ...h.deps,
+        spawn: (...args) => {
+          if (channel === "throw") throw refusal;
+          const child = h.deps.spawn(...args);
+          queueMicrotask(() => child.emit("error", refusal));
+          return child;
+        },
+      });
+      await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
+      await expect(run).rejects.toThrow(/isolation unavailable/u);
+      expect(h.released()).toBe(1);
+      expect(h.refusals).toEqual([{ code: 0, launched: false }]);
+    },
+  );
+
   it("releases the supervisor copy when the spawn itself fails", async () => {
     const h = harness();
     const deps: RunCommandDeps = {
