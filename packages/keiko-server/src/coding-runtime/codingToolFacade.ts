@@ -775,7 +775,7 @@ function project(
   const editFailure = projectEditFailure(request, value);
   if (editFailure !== undefined) return editFailure;
   if (value.outcome === "failed") return projectGovernedFailure(request, value, hasShell);
-  const domain = projectDomainResult(request, value);
+  const domain = projectDomainResult(request, value, hasShell);
   if (domain !== undefined) return domain;
   const auxiliary = projectAuxiliary(request, value.auxiliary);
   if (auxiliary !== undefined) {
@@ -886,10 +886,11 @@ function isBlockingPathList(value: unknown): value is readonly string[] {
 function projectDomainResult(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
+  hasShell: boolean,
 ): CodingToolResult | undefined {
   return (
     projectRuntimeGit(request, value) ??
-    projectVerifiedCommit(request, value) ??
+    projectVerifiedCommit(request, value, hasShell) ??
     projectSearch(request, value) ??
     projectVerification(request, value) ??
     projectSkillDiscovery(request, value)
@@ -988,6 +989,7 @@ function approvalDisposition(value: Record<string, unknown>): "ready" | false | 
 function projectVerifiedCommit(
   request: CodingToolActionRequest,
   value: Record<string, unknown>,
+  hasShell: boolean,
 ): CodingToolResult | undefined {
   if (isDraftToolRequest(request)) return projectDraftDelivery(request, value);
   if (request.action === "delivery" && request.intent === "commit") {
@@ -998,7 +1000,7 @@ function projectVerifiedCommit(
           evidence: [{ kind: "governed-delegate", code: value.verifiedCommit.status }],
           verifiedCommit: value.verifiedCommit,
           ...(disposition === undefined ? {} : { approvalDisposition: disposition }),
-          ...commitBlockGuidance(value.verifiedCommit),
+          ...commitBlockGuidance(value.verifiedCommit, hasShell),
         }
       : projected("failed");
   }
@@ -1018,20 +1020,26 @@ const PROTECTED_BRANCH_COMMIT_GUIDANCE =
 // AC3 lab T17 (round I, #3907): the staged candidate had no verification, the governed verifier could
 // not run on the host and named the shell instead, and the model, seeing only `verification-missing`
 // on every commit, restaged and re-proposed until the deadline. The refusal names the model's step.
-const UNVERIFIED_COMMIT_GUIDANCE = `The staged change has no verification yet; it is already staged. Do not stage again and do not retry this commit unchanged. Verify the staged change first: run keiko_verification, or, when it says to run the check in your shell, run the repository's own test command in your shell, where it counts for the staged change. ${SHELL_VERIFICATION_STATUS_RULE} Then propose the commit again.`;
+const STAGED_VERIFICATION_REQUIRED =
+  "The staged change has no verification yet. Do not stage again and do not retry this commit unchanged. Verify the staged change first with keiko_verification";
+const UNVERIFIED_COMMIT_WITHOUT_SHELL = `${STAGED_VERIFICATION_REQUIRED}. If verification cannot run, report the reason and leave the change staged. Propose the commit again only after verification passes.`;
+const UNVERIFIED_COMMIT_GUIDANCE = `${STAGED_VERIFICATION_REQUIRED} or, when it says to run the check in your shell, run the repository's own test command in your shell, where it counts for the staged change. ${SHELL_VERIFICATION_STATUS_RULE} Then propose the commit again.`;
 
 // Lab T17 on OpenCode 2.4.1 (#4546): Git could not sign the commit and the model repeated it until
 // the deadline. Nothing was committed and only the person can repair the signing setup.
 const SIGNING_FAILED_COMMIT_GUIDANCE =
   "Git could not sign this commit, so nothing was committed. Keiko signs every commit with the person's own Git signing setup and never commits unsigned. Do not retry this commit and do not try to change the Git signing configuration. Tell the person that the change is staged and verified, and that committing it needs their Git signing setup (key, agent or signing program) to work.";
 
-function commitBlockGuidance(result: VerifiedCommitResult): { readonly guidance?: string } {
+function commitBlockGuidance(
+  result: VerifiedCommitResult,
+  hasShell: boolean,
+): { readonly guidance?: string } {
   if (result.status === "blocked" && result.blockReason === "protected-branch")
     return { guidance: PROTECTED_BRANCH_COMMIT_GUIDANCE };
   if (result.status === "failed" && result.reason === "signing-failed")
     return { guidance: SIGNING_FAILED_COMMIT_GUIDANCE };
   return result.status === "verification-failed" && result.reason === "verification-missing"
-    ? { guidance: UNVERIFIED_COMMIT_GUIDANCE }
+    ? { guidance: hasShell ? UNVERIFIED_COMMIT_GUIDANCE : UNVERIFIED_COMMIT_WITHOUT_SHELL }
     : {};
 }
 

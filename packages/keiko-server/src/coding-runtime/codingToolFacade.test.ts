@@ -963,51 +963,65 @@ describe("CodingToolFacade", () => {
   // could not run on this host and named the shell instead, and the model, reading only
   // `verification-missing` on each commit, restaged and re-proposed until the deadline. The refusal
   // now names the one step that is the model's: verify the staged change, then commit again.
-  it("tells the model to verify the staged change when a commit has no verification (#3907)", async () => {
-    const digest = "a".repeat(64);
-    const verifiedCommit = {
-      schemaVersion: "1",
-      proposalId: "commit-unverified",
-      runId: "run-1",
-      envelopeDigest: digest,
-      runtimeAuthorityDigest: digest,
-      workspaceDigest: digest,
-      repositoryDigest: digest,
-      baseSha: "1".repeat(40),
-      parentSha: "2".repeat(40),
-      stagedTreeDigest: digest,
-      verificationEvidenceId: "verification-1",
-      messageDigest: digest,
-      status: "verification-failed",
-      reason: "verification-missing",
-      recordedAt: "2026-10-31T08:30:56.000Z",
-    };
-    const ports = facade();
-    ports.delegate.execute = vi.fn(() =>
-      Promise.resolve({ outcome: "completed", evidence: [], verifiedCommit }),
-    );
-    const subject = createCodingToolFacade(ports);
-    const propose = (): Promise<unknown> =>
-      subject.execute({
-        body: requestBody({ action: "delivery", intent: "commit", phase: "propose", message: "m" }),
-        capability,
+  it.each(["native", "direct", "code-mode", undefined] as const)(
+    "offers only available checks for a staged change on profile %s (#3907)",
+    async (toolProfile) => {
+      const digest = "a".repeat(64);
+      const verifiedCommit = {
+        schemaVersion: "1",
+        proposalId: "commit-unverified",
+        runId: "run-1",
+        envelopeDigest: digest,
+        runtimeAuthorityDigest: digest,
+        workspaceDigest: digest,
+        repositoryDigest: digest,
+        baseSha: "1".repeat(40),
+        parentSha: "2".repeat(40),
+        stagedTreeDigest: digest,
+        verificationEvidenceId: "verification-1",
+        messageDigest: digest,
+        status: "verification-failed",
+        reason: "verification-missing",
+        recordedAt: "2026-10-31T08:30:56.000Z",
+      };
+      const ports = facade();
+      ports.delegate.execute = vi.fn(() =>
+        Promise.resolve({ outcome: "completed", evidence: [], verifiedCommit }),
+      );
+      const subject = createCodingToolFacade(ports, { toolProfile });
+      const propose = (): Promise<unknown> =>
+        subject.execute({
+          body: requestBody({
+            action: "delivery",
+            intent: "commit",
+            phase: "propose",
+            message: "m",
+          }),
+          capability,
+        });
+
+      const result = await propose();
+      expect(result).toMatchObject({
+        status: "completed",
+        verifiedCommit: { status: "verification-failed", reason: "verification-missing" },
       });
+      const guidance = (result as { readonly guidance?: string }).guidance ?? "";
+      expect(guidance).toContain("keiko_verification");
 
-    const result = await propose();
-    expect(result).toMatchObject({
-      status: "completed",
-      verifiedCommit: { status: "verification-failed", reason: "verification-missing" },
-    });
-    const guidance = (result as { readonly guidance?: string }).guidance ?? "";
-    expect(guidance).toContain("keiko_verification");
-    expect(guidance).toContain("in your shell");
-    expect(guidance).toContain("Do not stage again");
-    // #4271 lab: a check piped into `tail` passed and did not count; the refusal says why.
-    expect(guidance).toContain(SHELL_VERIFICATION_STATUS_RULE);
+      expect(guidance).toContain("Do not stage again");
+      // #4271 lab: a check piped into `tail` passed and did not count; the refusal says why.
+      if (toolProfile === "native") {
+        expect(guidance).toContain("in your shell");
+        expect(guidance).toContain(SHELL_VERIFICATION_STATUS_RULE);
+      } else {
+        expect(guidance).not.toMatch(/shell/iu);
+        expect(guidance).toContain("If verification cannot run");
+      }
 
-    verifiedCommit.reason = "verification-failed";
-    expect(await propose()).not.toHaveProperty("guidance");
-  });
+      verifiedCommit.reason = "verification-failed";
+      expect(await propose()).not.toHaveProperty("guidance");
+    },
+  );
 
   it("keeps the delivery vocabulary out of every other action", async () => {
     const ports = facade();
