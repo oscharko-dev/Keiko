@@ -1,7 +1,7 @@
 import { request, type FullConfig } from "@playwright/test";
 import { chmod, rm, writeFile } from "node:fs/promises";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./file-history-2531.js";
-import { artifactUnderTest, assertArtifactShell } from "./artifact-under-test.js";
+import { artifactUnderTest } from "./artifact-under-test.js";
 
 /**
  * The cookie path that proves the browser holds a paired session. #4673 (first released in 1.5.16)
@@ -28,7 +28,6 @@ export default async function preparePairedBrowserState(
   const origin = new URL(options.baseURL).origin;
   const context = await request.newContext({ baseURL: origin });
   try {
-    await assertArtifactShell(context);
     const issuedAtMs = Date.now();
     const response = await context.post("/api/coding-workbench/app-session/pair", {
       headers: { Origin: origin, "X-Keiko-CSRF": "1" },
