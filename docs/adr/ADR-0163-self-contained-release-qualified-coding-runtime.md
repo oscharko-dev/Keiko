@@ -518,9 +518,11 @@ shipped: its first customer double-click found three dead ends, each of which is
 
 1. *Launch-time containment activation follows the platform anchor, not the artifact.* `portable
    launch` on macOS asks the platform's own verifier — the same release-signature probe that guards
-   the lane downgrade above — whether the install carries a release signature. Signed: the strict
-   activation contract is unchanged; the root-owned immutable manager must report `active` or the
-   launch refuses. Unsigned: activation is **waived** (`waived-unsigned`), because an Endpoint
+   the lane downgrade above — whether the install carries a release signature. On a signed
+   install, only the root-owned immutable manager can request activation. If that optional guard
+   cannot start or become active, portable launch proceeds and the Workbench verifies Seatbelt
+   isolation at run start (ADR-0043 D23). A signature-probe failure or an invalid manager file
+   still refuses launch. Unsigned: activation is **waived** (`waived-unsigned`), because an Endpoint
    Security extension can never load without an Apple-entitled signature, and requiring it turned
    an impossible precondition into a permanent, silent launch failure. The waiver is announced on
    stdout, and the declared-lane honesty (`functional-not-platform-qualified`) is unchanged. The

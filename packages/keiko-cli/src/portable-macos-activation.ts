@@ -8,15 +8,18 @@ import type { PortableLayout, PortableTarget } from "./portable-shared.js";
 const MAX_ACTIVATION_OUTPUT_BYTES = 1_024;
 
 /**
- * The launch-time containment decision for a macOS install.
+ * The launch-time activation result for the optional macOS process guard.
  *
- * - `active`: the runtime supervisor confirmed platform containment.
+ * - `active`: the activation manager reported that the extension is active.
  * - `waived-unsigned`: the install carries no release signature, so the Endpoint Security
  *   extension can never load — the platform itself, not the artifact, rules containment out.
  *   Launch proceeds without it and says so (ADR-0163 D9).
- * - `unavailable`: a release-signed install could not confirm containment. Launch refuses.
+ * - `guard-unavailable`: the manager cannot safely run here or activation did not succeed.
+ *   The Workbench checks confinement independently for each run.
+ * - `unavailable`: signature detection or activation-manager path validation failed.
  */
-export type MacosRuntimeActivation = "active" | "waived-unsigned" | "unavailable";
+export type MacosRuntimeActivation =
+  "active" | "waived-unsigned" | "guard-unavailable" | "unavailable";
 
 export type MacosRuntimeActivationFn = (
   layout: PortableLayout,
@@ -57,18 +60,13 @@ async function platformCarriesReleaseSignature(
 function activationManagerPath(
   layout: PortableLayout,
   verifyImmutableOwnership: (appRoot: string, manager: string) => boolean,
-): string {
+): string | undefined {
   const path = join(layout.installRoot, "Contents", "MacOS", "KeikoSystemExtensionManager");
   const entry = lstatSync(path);
-  if (
-    !entry.isFile() ||
-    entry.isSymbolicLink() ||
-    entry.nlink !== 1 ||
-    !verifyImmutableOwnership(layout.installRoot, path)
-  ) {
+  if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1) {
     throw new Error("macOS runtime activation manager is invalid");
   }
-  return path;
+  return verifyImmutableOwnership(layout.installRoot, path) ? path : undefined;
 }
 
 function immutableRootOwnedActivationPath(appRoot: string, manager: string): boolean {
@@ -116,19 +114,37 @@ export async function activateMacosPortableRuntime(
   deps: MacosActivationDeps = {},
 ): Promise<MacosRuntimeActivation> {
   const carriesReleaseSignature = deps.carriesReleaseSignature ?? platformCarriesReleaseSignature;
+  let manager: string | undefined;
   try {
     // Inside the try on purpose: a rejected probe (or a failed lazy server load) must resolve to
     // the fail-closed "unavailable", never escape the MacosRuntimeActivation contract as a
     // rejection.
     if (!(await carriesReleaseSignature(layout.resourceRoot, target))) return "waived-unsigned";
-    const manager = activationManagerPath(
+    manager = activationManagerPath(
       layout,
       deps.verifyImmutableOwnership ?? immutableRootOwnedActivationPath,
     );
-    const result = await (deps.runManager ?? runActivationManager)(manager, layout.installRoot);
-    const active = result.ok && result.stdout.trim() === "active" && result.stderr === "";
-    return active ? "active" : "unavailable";
   } catch {
     return "unavailable";
+  }
+  if (manager === undefined) return "guard-unavailable";
+  return requestMacosGuardActivation(
+    manager,
+    layout.installRoot,
+    deps.runManager ?? runActivationManager,
+  );
+}
+
+async function requestMacosGuardActivation(
+  manager: string,
+  cwd: string,
+  launch: NonNullable<MacosActivationDeps["runManager"]>,
+): Promise<MacosRuntimeActivation> {
+  try {
+    const result = await launch(manager, cwd);
+    const active = result.ok && result.stdout.trim() === "active" && result.stderr === "";
+    return active ? "active" : "guard-unavailable";
+  } catch {
+    return "guard-unavailable";
   }
 }

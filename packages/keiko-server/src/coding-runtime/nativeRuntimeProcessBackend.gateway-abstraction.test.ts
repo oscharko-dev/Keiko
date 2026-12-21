@@ -149,103 +149,100 @@ function nativeFallbackPolicy(paths: ReturnType<typeof fixture>): RuntimeGateway
   );
 }
 
-it.each([
+it.for([
   ["keiko-gateway", true],
   ["keiko-gateway", false],
   ["keiko-native", true],
-] as const)(
-  "requires a real Seatbelt launch plan for the %s fallback (Seatbelt available: %s)",
-  async (profile, seatbelt, context) => {
-    skipSeatbeltRootsOnWindowsHost(context);
-    const paths = fixture();
-    const policy = profile === "keiko-native" ? nativeFallbackPolicy(paths) : gatewayConfinement();
-    const git = { path: "/usr/bin/git", sha256: "e".repeat(64), source: "selected" as const };
-    const spawnRuntime = vi.fn<DevLaneRuntimeSpawn>(() => ({
-      pid: undefined,
-      stdout: new PassThrough(),
-      stderr: new PassThrough(),
-      settled: (): boolean => false,
-      kill: (): boolean => true,
-      onExit: vi.fn(),
-      onError: vi.fn(),
-    }));
-    const configuration = {
-      gatewayConfinement: policy,
-      probeAvailability: (): typeof MACOS_AVAILABILITY => ({ ...MACOS_AVAILABILITY, seatbelt }),
-      resolveGitExecutable: (): typeof git => git,
-    };
-    const runtimeRoot = join(paths.runtime, "..");
-    const launch = {
-      ...request(paths.runtime, paths.workspace),
-      qualification: {
-        platform: "darwin",
-        arch: "arm64",
-        backend: "macos-endpoint-security",
-        releaseReceipt: `sha256:${"b".repeat(64)}`,
-      } as const,
-    };
-    const spawnHelper = vi.fn<NativeRuntimeHelperSpawn>(() =>
-      Object.assign(new FakeHelper(), { failedToStart: true }),
-    );
-    const activityLog = createBufferedServerLogSink();
-    const backend = createNativeRuntimeProcessBackend({
-      helperPath: paths.helper,
-      runtimeRoots: [runtimeRoot],
-      workspaceRoot: paths.workspace,
-      identity: launch.qualification,
-      spawnHelper,
-      activityLog,
+] as const)("requires a real Seatbelt launch plan for %o", async ([profile, seatbelt], context) => {
+  skipSeatbeltRootsOnWindowsHost(context);
+  const paths = fixture();
+  const policy = profile === "keiko-native" ? nativeFallbackPolicy(paths) : gatewayConfinement();
+  const git = { path: "/usr/bin/git", sha256: "e".repeat(64), source: "selected" as const };
+  const spawnRuntime = vi.fn<DevLaneRuntimeSpawn>(() => ({
+    pid: undefined,
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    settled: (): boolean => false,
+    kill: (): boolean => true,
+    onExit: vi.fn(),
+    onError: vi.fn(),
+  }));
+  const configuration = {
+    gatewayConfinement: policy,
+    probeAvailability: (): typeof MACOS_AVAILABILITY => ({ ...MACOS_AVAILABILITY, seatbelt }),
+    resolveGitExecutable: (): typeof git => git,
+  };
+  const runtimeRoot = join(paths.runtime, "..");
+  const launch = {
+    ...request(paths.runtime, paths.workspace),
+    qualification: {
+      platform: "darwin",
+      arch: "arm64",
+      backend: "macos-endpoint-security",
+      releaseReceipt: `sha256:${"b".repeat(64)}`,
+    } as const,
+  };
+  const spawnHelper = vi.fn<NativeRuntimeHelperSpawn>(() =>
+    Object.assign(new FakeHelper(), { failedToStart: true }),
+  );
+  const activityLog = createBufferedServerLogSink();
+  const backend = createNativeRuntimeProcessBackend({
+    helperPath: paths.helper,
+    runtimeRoots: [runtimeRoot],
+    workspaceRoot: paths.workspace,
+    identity: launch.qualification,
+    spawnHelper,
+    activityLog,
+    ...configuration,
+    macosSandboxFallback: createDevLaneRuntimeProcessBackend({
+      identity: { platform: "darwin", arch: "arm64", backend: "macos-app-sandbox" },
+      platform: "darwin",
+      runtimeRoot,
+      spawnRuntime,
       ...configuration,
-      macosSandboxFallback: createDevLaneRuntimeProcessBackend({
-        identity: { platform: "darwin", arch: "arm64", backend: "macos-app-sandbox" },
-        platform: "darwin",
-        runtimeRoot,
-        spawnRuntime,
-        ...configuration,
-      }),
-    });
-    const supervisor = createRuntimeProcessSupervisor({
-      backend,
-      qualifications: [launch.qualification],
-      planSandbox: (input) =>
-        planLongLivedRuntimeSandbox(input, configuration.probeAvailability(), "darwin"),
-    });
-    const result = await supervisor.spawnOwnedTreeAsync?.(launch, {
-      signal: new AbortController().signal,
-      beforeSpawn: vi.fn(),
-    });
-    if (!seatbelt) {
-      expect(result).toEqual({ ok: false, failureCode: "runtime-egress-unenforceable" });
-      expect(spawnRuntime).not.toHaveBeenCalled();
-      return;
-    }
-    expect(result).toMatchObject({ ok: true, processGuardUnavailable: true });
-    if (profile === "keiko-native") {
-      expect(spawnHelper).not.toHaveBeenCalled();
-      expect(spawnRuntime).toHaveBeenCalledExactlyOnceWith(
-        "/usr/bin/sandbox-exec",
-        expect.arrayContaining([realpathSync(paths.runtime)]),
-        expect.objectContaining({ sandboxMember: true, shell: false }),
-      );
-      expect(activityLog.events[0]).toMatchObject({
-        op: "runtime.process-guard.seatbelt-fallback",
-        extra: { reason: "launch-profile-too-large" },
-      });
-      return;
-    }
-    const wrapped = buildRuntimeGatewaySeatbeltCommand(
-      policy,
-      realpathSync(paths.runtime),
-      launch.args,
-      git.path,
-    );
+    }),
+  });
+  const supervisor = createRuntimeProcessSupervisor({
+    backend,
+    qualifications: [launch.qualification],
+    planSandbox: (input) =>
+      planLongLivedRuntimeSandbox(input, configuration.probeAvailability(), "darwin"),
+  });
+  const result = await supervisor.spawnOwnedTreeAsync?.(launch, {
+    signal: new AbortController().signal,
+    beforeSpawn: vi.fn(),
+  });
+  if (!seatbelt) {
+    expect(result).toEqual({ ok: false, failureCode: "runtime-egress-unenforceable" });
+    expect(spawnRuntime).not.toHaveBeenCalled();
+    return;
+  }
+  expect(result).toMatchObject({ ok: true, processGuardUnavailable: true });
+  if (profile === "keiko-native") {
+    expect(spawnHelper).not.toHaveBeenCalled();
     expect(spawnRuntime).toHaveBeenCalledExactlyOnceWith(
       "/usr/bin/sandbox-exec",
-      wrapped.args,
-      expect.objectContaining({ shell: false }),
+      expect.arrayContaining([realpathSync(paths.runtime)]),
+      expect.objectContaining({ sandboxMember: true, shell: false }),
     );
-  },
-);
+    expect(activityLog.events[0]).toMatchObject({
+      op: "runtime.process-guard.seatbelt-fallback",
+      extra: { reason: "launch-profile-too-large" },
+    });
+    return;
+  }
+  const wrapped = buildRuntimeGatewaySeatbeltCommand(
+    policy,
+    realpathSync(paths.runtime),
+    launch.args,
+    git.path,
+  );
+  expect(spawnRuntime).toHaveBeenCalledExactlyOnceWith(
+    "/usr/bin/sandbox-exec",
+    wrapped.args,
+    expect.objectContaining({ shell: false }),
+  );
+});
 
 describe("native runtime process backend and gateway confinement", () => {
   it("passes the exact gateway wrapper through the macOS sealed helper after supervisor preparation", (context) => {

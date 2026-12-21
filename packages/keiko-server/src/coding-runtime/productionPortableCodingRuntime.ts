@@ -541,10 +541,9 @@ function honouredLane(
 /**
  * Public form of the release-signature anchor for other launch surfaces. The portable launcher
  * uses it to decide whether platform runtime containment can exist at all: an install that carries
- * no release signature can never load its Endpoint Security extension, so requiring activation
- * there turns an impossible precondition into a permanent silent launch failure. The fail-closed
- * direction is unchanged — a probe that cannot answer reports "signed", which keeps every strict
- * requirement in force.
+ * no release signature can never load its Endpoint Security extension, so the launcher skips
+ * the activation attempt there. A probe that cannot answer reports "signed", keeping the
+ * release-signature checks in force.
  */
 export function portableInstallCarriesReleaseSignature(
   root: string,

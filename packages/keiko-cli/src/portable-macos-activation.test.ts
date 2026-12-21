@@ -132,17 +132,20 @@ describe("activateMacosPortableRuntime", () => {
     [{ ok: false, stdout: "active\n", stderr: "" }],
     [{ ok: true, stdout: "needs-full-disk-access\n", stderr: "" }],
     [{ ok: true, stdout: "active\n", stderr: "unexpected" }],
-  ] as const)("fails closed for a non-active manager result", async (result) => {
-    const fixture = activationFixture();
+  ] as const)(
+    "reports the optional guard as unavailable for a non-active manager result",
+    async (result) => {
+      const fixture = activationFixture();
 
-    await expect(
-      activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
-        carriesReleaseSignature: () => true,
-        verifyImmutableOwnership: () => true,
-        runManager: () => Promise.resolve(result),
-      }),
-    ).resolves.toBe("unavailable");
-  });
+      await expect(
+        activateMacosPortableRuntime(fixture.layout, "macos-arm64", {
+          carriesReleaseSignature: () => true,
+          verifyImmutableOwnership: () => true,
+          runManager: () => Promise.resolve(result),
+        }),
+      ).resolves.toBe("guard-unavailable");
+    },
+  );
 
   it("rejects a linked activation manager before execution", async () => {
     const fixture = activationFixture();
@@ -178,7 +181,7 @@ describe("activateMacosPortableRuntime", () => {
       },
     });
 
-    expect(activation).toBe("unavailable");
+    expect(activation).toBe("guard-unavailable");
     expect(executed).toBe(false);
   });
 
@@ -194,7 +197,7 @@ describe("activateMacosPortableRuntime", () => {
       },
     });
 
-    expect(activation).toBe("unavailable");
+    expect(activation).toBe("guard-unavailable");
     expect(executed).toBe(false);
   });
 });
