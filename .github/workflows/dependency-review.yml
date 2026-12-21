@@ -70,3 +70,22 @@ jobs:
           show-openssf-scorecard: true
           warn-on-openssf-scorecard-level: 5
           show-patched-versions: true
+      - name: Record the reviewed candidate
+        id: candidate
+        if: github.event_name == 'pull_request'
+        env:
+          CANDIDATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/dependency-review-tree.txt"
+          echo "artifact=dependency-review-candidate-${tree}-base-${CANDIDATE_BASE}" >> "$GITHUB_OUTPUT"
+      - name: Retain the reviewed candidate tree
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/dependency-review-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

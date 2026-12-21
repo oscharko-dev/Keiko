@@ -117,6 +117,12 @@ export function runVerifyPublishedPortableAssets({
   if (unvalidated !== undefined) {
     publisher.fail(immutableReleaseRepairFailure(releaseInfo.tag, unvalidated));
   }
-  smokeDownloads(archiveSnapshot.assets, published);
-  log(`release-publish: portable assets verified and downloaded on published ${releaseInfo.tag}.`);
+  const result = smokeDownloads(archiveSnapshot.assets, published);
+  const report = () =>
+    log(
+      `release-publish: portable assets verified and downloaded on published ${releaseInfo.tag}.`,
+    );
+  if (result instanceof Promise) return result.then(report);
+  report();
+  return undefined;
 }

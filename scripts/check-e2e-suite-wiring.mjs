@@ -181,20 +181,28 @@ function classifiedTriggerSet(values) {
   );
 }
 
-export function conditionAllowsEvent(condition, event, pullRequestState = "open") {
+export function conditionAllowsEvent(
+  condition,
+  event,
+  pullRequestState = "open",
+  ref = "refs/heads/dev",
+) {
   if (condition === undefined) return true;
-  const expression = conditionExpression(condition, event, pullRequestState);
+  const expression = conditionExpression(condition, event, pullRequestState, ref);
   if (expression === undefined) return false;
   return evaluateBooleanExpression(expression);
 }
 
-function conditionExpression(condition, event, pullRequestState) {
+function conditionExpression(condition, event, pullRequestState, ref) {
   const trimmed = condition.trim();
   const unwrapped =
     trimmed.startsWith("${{") && trimmed.endsWith("}}") ? trimmed.slice(3, -2).trim() : condition;
   const withEventValues = unwrapped
     .replace(EVENT_COMPARISON, (_match, operator, _quote, value) => {
       return String(compareKnownValue(event, operator, value));
+    })
+    .replace(/github\.ref\s*(==|!=)\s*'refs\/heads\/dev'/gu, (_match, operator) => {
+      return String(compareKnownValue(ref, operator, "refs/heads/dev"));
     })
     .replace(BASE_REF_COMPARISON, (_match, operator, _quote, value) => {
       return String(event === "pull_request" && compareKnownValue("dev", operator, value));

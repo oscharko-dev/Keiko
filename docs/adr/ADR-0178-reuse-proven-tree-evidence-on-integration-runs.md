@@ -258,7 +258,26 @@ merged before that has no evidence, `dev` runs the full matrix, and the release 
 (1.7.2: more than 60 minutes). Integration therefore goes through GitHub native auto-merge, which
 merges the moment the required checks succeed on the exact head.
 
+### D9 — Dev and stable release require the PR proof
+
+For `dev` and stable releases, D9 replaces the full-matrix fallback and the post-merge coverage
+complement described above. Native auto-merge integrates a green PR. On the `dev` push the CI proof
+job reads the merged PR, confirms the squash parent and identical Git trees, and checks the newest
+app-bound results against the PR head and merge timestamp. CI and CodeQL supply receipts for the
+candidate tree they measured. A missing proof fails the job and blocks release tagging and
+advancement. The stable publisher checks the same proof and the release-input pin receipt.
+
+The full CI workflow remains available for an explicit dispatch. Whole-project SonarCloud analysis
+reads the coverage of such a dispatch on `dev`, and feature branch checks retain their original
+admission. Stable build jobs prove the actual tarball and portable archives on their target
+platforms. The customer-shape and macOS boundary measurements take place on the PR when available,
+with the stable tag build supplying missing qualification. Publish reads their proof from the
+successful tag build and reuses the already-qualified artifacts.
+
 ## Consequences
+
+D9 governs `dev` and stable releases. The following records the rationale for earlier integration
+behavior and the remaining PR reuse and manual lanes.
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates
   instead of 48; on `dev` the SonarCloud analysis still runs (amendment of 2026-09-25), over the

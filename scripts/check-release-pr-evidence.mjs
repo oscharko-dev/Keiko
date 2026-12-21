@@ -14,7 +14,7 @@
 // Nothing is measured here; each check is deterministic and reads committed files.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,8 +30,6 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 export const RELEASE_PR_CHECKS = Object.freeze([
   "check:tool-catalog-performance",
-  "check:perf-evidence:editor",
-  "check:perf-evidence:workspace",
   "check:perf-evidence:coding-runtime",
 ]);
 
@@ -70,6 +68,7 @@ function defaultRunCheck(name) {
 function resolveIo(io) {
   return {
     log: io.log ?? console.log,
+    recordSuccess: io.recordSuccess ?? ((path) => appendFileSync(path, "release-inputs=true\n")),
     readBaseManifest: io.readBaseManifest ?? defaultReadBaseManifest,
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
@@ -82,7 +81,7 @@ function resolveIo(io) {
  * are proven without running the real checks.
  */
 export function runReleasePrEvidence(env = process.env, io = {}) {
-  const { log, readBaseManifest, readHeadManifest, runCheck } = resolveIo(io);
+  const { log, readBaseManifest, readHeadManifest, recordSuccess, runCheck } = resolveIo(io);
   const baseSha = env.KEIKO_PR_BASE_SHA ?? "";
   if (!/^[0-9a-f]{40}$/u.test(baseSha)) {
     log("::error::release-pr-evidence: KEIKO_PR_BASE_SHA must be the 40-hex base commit");
@@ -91,6 +90,7 @@ export function runReleasePrEvidence(env = process.env, io = {}) {
   const release = isReleasePullRequest(readBaseManifest(baseSha), readHeadManifest());
   const failed = RELEASE_PR_CHECKS.filter((name) => !runCheck(name));
   if (failed.length === 0) {
+    if (env.GITHUB_OUTPUT) recordSuccess(env.GITHUB_OUTPUT);
     log(
       `release-pr-evidence: PASS - ${String(RELEASE_PR_CHECKS.length)} release-only checks hold.`,
     );

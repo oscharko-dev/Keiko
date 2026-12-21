@@ -188,10 +188,12 @@ describe("portable release-trust workflow", () => {
 
   it("keeps native signing optional and out of the release authority path", () => {
     expect(Object.keys(portableWorkflowDocument.jobs)).toEqual([
-      "rehearsal-readiness",
+      "prioritize-release",
       "stage",
       "secure-read-harness",
       "release-inputs",
+      "qualify-customer-shape",
+      "native-boundary",
       "assemble",
       "stage-npm-root",
       "qualify-npm-runtime",
@@ -214,13 +216,13 @@ describe("portable release-trust workflow", () => {
     for (const [name, job] of Object.entries(portableWorkflowDocument.jobs)) {
       if (name !== "release-inputs") expect(job.environment, name).toBeUndefined();
     }
-    expect(inputs.permissions).toEqual({ contents: "read" });
+    expect(inputs.permissions).toEqual({
+      actions: "read",
+      checks: "read",
+      contents: "read",
+      "pull-requests": "read",
+    });
     expect(JSON.stringify(inputs)).not.toMatch(/secrets\./u);
-    // The planner reads the release state but has no write authority.
-    const readiness = workflowJob("rehearsal-readiness");
-    expect(readiness.environment).toBeUndefined();
-    expect(readiness.permissions).toEqual({ actions: "read", contents: "read" });
-    expect(JSON.stringify(readiness)).not.toMatch(/secrets\.|vars\./u);
   });
 
   it("assembles only a complete stable matrix and keeps attestations supplementary", () => {
@@ -237,9 +239,7 @@ describe("portable release-trust workflow", () => {
     );
     // A stable tag assembles only after its release inputs were judged; a dev rehearsal leaves them
     // to Core quality and may find the job skipped, never failed.
-    expect(assemble.if).toContain(
-      "(needs.release-inputs.result == 'success' || (github.ref == 'refs/heads/dev' && needs.release-inputs.result == 'skipped'))",
-    );
+    expect(assemble.if).toContain("needs.release-inputs.result == 'success'");
     expect(assemble.if).toContain("!contains(github.ref_name, '-')");
     expect(assemble.permissions).toEqual({
       attestations: "write",
@@ -447,97 +447,47 @@ describe("release workflow portable asset manifest resolution", () => {
   });
 });
 
-describe("jobs downstream of the rehearsal readiness on a tag push", () => {
-  // rehearsal-readiness runs only on a dev push, so every tag push and every dispatch skips it. A job
-  // condition without a status function gets GitHub's implicit success(), which counts that skipped
-  // ancestor as not successful: the first v1.0.1 tag build staged every target and then skipped a
-  // qualification, the assembly and the publish handoff, and still concluded "success".
-  const jobs = portableWorkflowDocument.jobs;
-  const needsOf = (id) => [jobs[id]?.needs ?? []].flat();
-  const hasAncestor = (id, ancestor, seen = new Set()) =>
-    needsOf(id).some((parent) => {
-      if (parent === ancestor) return true;
-      if (seen.has(parent)) return false;
-      seen.add(parent);
-      return hasAncestor(parent, ancestor, seen);
-    });
-  const downstream = Object.keys(jobs).filter((id) => hasAncestor(id, "rehearsal-readiness"));
-
-  it("covers every job the release path needs after the readiness", () => {
-    expect(downstream).toEqual(expect.arrayContaining(["stage", "assemble"]));
-  });
-
-  it.each(downstream)("gives %s an explicit status function", (id) => {
-    expect(String(jobs[id].if)).toMatch(/^\$\{\{ (?:!cancelled\(\)|always\(\)) && /u);
-  });
-});
-
-describe("stable release rehearsal on dev", () => {
-  // Every job behind a needs edge used to run for the first time inside a tagged release, so the
-  // v1.0.0 cut surfaced one defect per attempt. A dev push now rehearses the whole chain without
-  // publishing it.
-
-  it("rehearses on every dev push and cancels only a superseded rehearsal", () => {
-    expect(portableWorkflowDocument.on.push.branches).toEqual(["dev"]);
-    expect(portableWorkflowDocument.on.push.tags).toEqual(["v*"]);
-    // Exact: GitHub cancels a queued run in a shared group even without cancel-in-progress, so a tag
-    // run or a manual dispatch must never share a group with another run.
-    expect(portableWorkflowDocument.concurrency).toEqual({
-      group:
-        "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'portable-assets-dev-rehearsal' || format('portable-assets-run-{0}', github.run_id) }}",
-      "cancel-in-progress": "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
-    });
-  });
-
-  it("assigns an already-published dev version to the rehearsal owner only", () => {
-    const readiness = workflowJob("rehearsal-readiness");
-    expect(readiness.if).toContain("github.event_name == 'push'");
-    expect(readiness.if).toContain("github.ref == 'refs/heads/dev'");
-    expect(readiness.outputs.ready).toBe(
-      "${{ steps.plan.outputs.portable-build == 'dev-rehearsal' }}",
+describe("stable release tag build", () => {
+  it("uses the native tarball path for the manual build preview without creating a stable bundle", () => {
+    expect(portableWorkflowDocument.on.workflow_dispatch.inputs.package_preview.default).toBe(
+      false,
     );
-    expect(readiness.outputs.owner).toBe("${{ steps.plan.outputs.portable-build }}");
-    expect(readiness.steps.find((step) => step.id === "plan")?.run).toBe(
-      "node scripts/release-candidate.mjs --plan",
-    );
-    for (const name of ["stage"]) {
-      const job = workflowJob(name);
-      expect(jobNeeds(job), `${name} must wait for readiness`).toContain("rehearsal-readiness");
-      expect(job.if, `${name} must survive a skipped readiness job`).toMatch(
-        /^\$\{\{ !cancelled\(\)/u,
+    for (const id of ["stage-npm-root", "qualify-npm-runtime"]) {
+      expect(workflowJob(id).if).toContain(
+        "github.event_name == 'workflow_dispatch' && inputs.package_preview",
       );
-      expect(job.if).toContain("needs.rehearsal-readiness.outputs.ready == 'true'");
     }
+    expect(
+      namedStep(workflowJob("stage-npm-root"), "Retain the immutable root tarball").with.name,
+    ).toContain("'npm-root-preview'");
+    expect(workflowJob("assemble").if).toContain("github.event_name == 'push'");
   });
 
-  it("keeps tag identity on stable tags and leaves required checks to the publish handoff", () => {
-    for (const name of ["stage", "release-inputs"]) {
-      const job = workflowJob(name);
-      const authority = namedStep(job, "Validate stable tag and governed release authority");
-      expect(authority.if, `${name} authority`).toContain("startsWith(github.ref, 'refs/tags/v')");
-      // ADR-0177 D8: the tag build runs beside the commit's CI, so the release-required checks
-      // gate the publish handoff after assemble (release-candidate-workflow.test.mjs) instead.
-      expect(authority.run).not.toContain("verify-release-required-checks.mjs");
+  it("starts staging and release input verification together", () => {
+    expect(portableWorkflowDocument.on.push).toStrictEqual({ tags: ["v*"] });
+    for (const id of ["stage", "secure-read-harness", "stage-npm-root", "release-inputs"]) {
+      expect(workflowJob(id).needs, id).toBeUndefined();
     }
-    // #4810: both file checks are pure functions of the one tree every leg builds, so each event
-    // judges them exactly once. A dev push leaves them to Core quality, which judged the
-    // pull-request-proven tree; a tag is its own input and judges them in release-inputs, whose
-    // success the assemble job needs. That job held them inside the Linux release job until #4851.
-    const runsOf = (job) => job.steps.map((step) => step.run ?? "").join("\n");
-    const inputs = workflowJob("release-inputs");
-    expect(inputs.if).toBe(
-      "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}",
+    expect(workflowJob("qualify-npm-runtime").needs).toBe("stage-npm-root");
+    expect(workflowJob("qualify-npm-runtime").if).toContain(
+      "needs.stage-npm-root.result == 'success'",
     );
-    for (const check of [
-      "npm run check:release-required-workflows",
-      "npm run check:portable-approvals",
-    ]) {
-      expect(runsOf(workflowJob("stage")), `stage legs: ${check}`).not.toContain(check);
-      const production = namedStep(inputs, "Validate stable tag and governed release authority");
-      expect(production.if).toBe("${{ startsWith(github.ref, 'refs/tags/v') }}");
-      expect(production.run).toContain(check);
+  });
+
+  it("requires the PR source proof of stable tag inputs and checks runtime approvals on manual dispatch", () => {
+    for (const id of ["stage", "release-inputs"]) {
+      const authority = namedStep(
+        workflowJob(id),
+        "Validate stable tag and governed release authority",
+      );
+      expect(authority.if).toContain("startsWith(github.ref, 'refs/tags/v')");
+      expect(authority.run).toContain("git rev-list -n 1");
+      expect(authority.run).not.toContain("npm run check:");
     }
-    expect(runsOf(inputs).split("npm run check:release-required-workflows").length - 1).toBe(1);
+    const inputs = workflowJob("release-inputs");
+    const proof = namedStep(inputs, "Require the merged PR's complete proof");
+    expect(proof.run).toBe("node scripts/verify-release-required-checks.mjs");
+    expect(proof.env.RELEASE_REQUIRE_MERGED_PR).toBe("true");
     expect(jobNeeds(workflowJob("assemble"))).toContain("release-inputs");
     const dispatch = namedStep(inputs, "Validate approved runtime inputs");
     expect(dispatch.if).toBe("${{ github.event_name == 'workflow_dispatch' }}");
@@ -545,7 +495,7 @@ describe("stable release rehearsal on dev", () => {
     const core = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs[
       "core-quality"
     ].steps.map((step) => step.run);
-    expect(core).toContain("npm run check:release-required-workflows");
+    expect(core).toContain("npm run verify:generated -- --package-qualification");
     expect(core).toContain("npm run check:portable-approvals");
   });
 

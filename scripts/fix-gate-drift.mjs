@@ -143,6 +143,13 @@ export const FRESHNESS_CHECKS = Object.freeze([
   { label: "performance evidence digests", script: "scripts/perf-evidence-gate.mjs", args: [] },
 ]);
 
+/** PR packaging owns the updater snapshot check and captures fresh evidence when it is stale. */
+export function freshnessChecksFor(argv, checks = FRESHNESS_CHECKS) {
+  return argv.includes("--package-qualification")
+    ? checks.filter(({ script }) => script !== "scripts/check-update-ui-evidence.mjs")
+    : checks;
+}
+
 /**
  * Paths `git status --porcelain -z` reports as changed or untracked. The NUL-separated form never
  * quotes a path (a tab, a non-ASCII byte or a quote stays as it is, whatever core.quotePath says),
@@ -294,7 +301,10 @@ export function main(options = {}) {
   if (format({ root, paths: newlyChanged(start, status()), spawn }) !== 0) {
     repairFailures.push("formatting the regenerated files");
   }
-  const failed = failureSummary(repairFailures, runChecks({ checks, run, log }));
+  const failed = failureSummary(
+    repairFailures,
+    runChecks({ checks: freshnessChecksFor(argv, checks), run, log }),
+  );
   const outcome = verify ? reportVerification(newlyChanged(start, status()), { log, error }) : 0;
   if (failed.length > 0) {
     error(`fix-gate-drift: FAIL — ${failed.join(", ")}`);

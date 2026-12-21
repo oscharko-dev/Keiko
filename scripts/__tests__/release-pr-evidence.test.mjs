@@ -11,6 +11,8 @@ import {
 
 // Coverage is derived from workflow text: a pull-request workflow counts even when a `paths:` filter
 // or an `if:` narrows when it runs, and composite actions and reusable workflows are not followed.
+import { FRESHNESS_CHECKS } from "../fix-gate-drift.mjs";
+
 const root = resolve(import.meta.dirname, "..", "..");
 const workflowsDir = join(root, ".github", "workflows");
 const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
@@ -105,6 +107,17 @@ function releasePathScripts() {
 describe("release-only checks are judged on the release-cut pull request", () => {
   it("lists exactly the release-path checks no pull-request workflow runs", () => {
     const covered = pullRequestCoveredScripts();
+    if (covered.has("verify:generated")) {
+      const generated = new Set(
+        FRESHNESS_CHECKS.map(({ script, args }) => [`node ${script}`, ...args].join(" ")),
+      );
+      for (const [name, command] of Object.entries(scripts)) {
+        if (generated.has(command)) covered.add(name);
+      }
+      if (covered.has("check:perf-evidence")) {
+        covered.add("check:perf-evidence:editor").add("check:perf-evidence:workspace");
+      }
+    }
     for (const [alias, name] of Object.entries(RELEASE_ALIASES)) {
       expect(scripts[alias], alias).toBe(`${scripts[name]} --publish`);
       if (covered.has(name)) covered.add(alias);
@@ -129,6 +142,7 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     );
     expect(step).toEqual({
       name: "Release-only checks (blocking on the release-cut pull request)",
+      id: "release-inputs",
       if: "${{ github.event_name == 'pull_request' }}",
       env: { KEIKO_PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}" },
       run: "node scripts/check-release-pr-evidence.mjs",
@@ -188,28 +202,28 @@ describe("runReleasePrEvidence", () => {
       const result = run({ head });
       expect(result.code).toBe(0);
       expect(result.ran).toEqual([...RELEASE_PR_CHECKS]);
-      expect(result.lines).toEqual(["release-pr-evidence: PASS - 4 release-only checks hold."]);
+      expect(result.lines).toEqual(["release-pr-evidence: PASS - 2 release-only checks hold."]);
     }
   });
 
   it("fails the release-cut pull request exactly as the release would", () => {
-    const result = run({ head: "1.6.0", failing: ["check:perf-evidence:editor"] });
+    const result = run({ head: "1.6.0", failing: ["check:perf-evidence:coding-runtime"] });
     expect(result.code).toBe(1);
     expect(result.ran).toEqual([...RELEASE_PR_CHECKS]);
     expect(result.lines).toHaveLength(1);
     expect(result.lines[0]).toMatch(
-      /^::error::release-pr-evidence: the release would fail on: check:perf-evidence:editor\. /u,
+      /^::error::release-pr-evidence: the release would fail on: check:perf-evidence:coding-runtime\. /u,
     );
     expect(result.lines[0]).toContain("npm run perf:evidence:regen");
   });
 
   it("only warns on an ordinary pull request", () => {
-    const failing = ["check:tool-catalog-performance", "check:perf-evidence:workspace"];
+    const failing = ["check:tool-catalog-performance", "check:perf-evidence:coding-runtime"];
     const result = run({ failing });
     expect(result.code).toBe(0);
     expect(result.lines).toHaveLength(1);
     expect(result.lines[0]).toMatch(
-      /^::warning::release-pr-evidence: the next release pull request will fail on: check:tool-catalog-performance, check:perf-evidence:workspace\. /u,
+      /^::warning::release-pr-evidence: the next release pull request will fail on: check:tool-catalog-performance, check:perf-evidence:coding-runtime\. /u,
     );
   });
 

@@ -13,6 +13,11 @@ are gone, so a rehearsal no longer signs a Linux receipt; the tag's release auth
 approved-runtime-input checks run in the `release-inputs` job, whose success `assemble` needs. Text
 below that names the Linux jobs describes the design before this amendment.
 
+The stable-release amendment in [ADR-0178 D9](ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md#d9--dev-and-stable-release-require-the-pr-proof)
+moves automatic portable builds to the stable tag. On `dev`, the release-candidate job may point
+an approved version's tag at its fully proven squash commit. An explicit dispatch remains
+available for unsigned platform qualification.
+
 ## Amends
 
 - [ADR-0121](ADR-0121-portable-managed-install-and-release-asset-update-authority.md) D8: the

@@ -50,18 +50,15 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
 
     expect(plan).toMatchObject({ action: "create", portableBuild: "stable-tag", tag: TAG });
     expect(buildOwners(plan)).toHaveLength(1);
-    expect(portable.jobs["rehearsal-readiness"].outputs.ready).toContain(
-      "portable-build == 'dev-rehearsal'",
-    );
+    expect(portable.on.push).toStrictEqual({ tags: ["v*"] });
     expect(portable.jobs.stage.if).toContain("startsWith(github.ref, 'refs/tags/v')");
-    expect(portable.jobs.stage.if).toContain("outputs.ready == 'true'");
+    expect(portable.jobs.stage.needs).toBeUndefined();
   });
 
-  it("assigns an ordinary post-release dev SHA to exactly one rehearsal build", () => {
+  it("leaves already published versions without a new tag build", () => {
     const plan = candidatePlan({ published: true, remoteTagSha: SHA });
-
-    expect(plan).toMatchObject({ action: "skip", portableBuild: "dev-rehearsal", tag: TAG });
-    expect(buildOwners(plan)).toHaveLength(1);
+    expect(plan).toMatchObject({ action: "skip", tag: TAG });
+    expect(portable.on.push.branches).toBeUndefined();
   });
 
   it("keeps the tag on the commit an owner requested while dev moves on", () => {
@@ -121,10 +118,10 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
       step.with?.name?.includes("portable-release-assets"),
     );
 
-    expect(candidate.jobs.plan.steps.at(-1).run).toBe("node scripts/release-candidate.mjs --plan");
-    expect(portable.jobs["rehearsal-readiness"].steps.at(-1).run).toBe(
-      "node scripts/release-candidate.mjs --plan",
+    expect(candidate.jobs.plan.steps.at(-1).run).toBe(
+      "node scripts/verify-release-required-checks.mjs",
     );
+    expect(candidate.jobs.tag.if).toContain("needs.plan.result == 'success'");
     expect(release.jobs.request.steps.at(-1).run).toBe(
       "node scripts/release-candidate.mjs --request",
     );
@@ -137,15 +134,8 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
     expect(start.action).toBe("dispatch");
     expect(authorized).toMatchObject({ runAttempt: 1, runId: 42 });
     expect(release.on).toStrictEqual({ workflow_dispatch: null });
-    expect(release.jobs.publish.needs).toStrictEqual([
-      "authorize",
-      "qualify-customer-shape",
-      "native-boundary",
-    ]);
+    expect(release.jobs.publish.needs).toBe("authorize");
     // #4931: the stable tag build that authorize names stages and qualifies the npm root.
-    expect(portable.jobs["qualify-npm-runtime"].needs).toStrictEqual([
-      "release-inputs",
-      "stage-npm-root",
-    ]);
+    expect(portable.jobs["qualify-npm-runtime"].needs).toBe("stage-npm-root");
   });
 });

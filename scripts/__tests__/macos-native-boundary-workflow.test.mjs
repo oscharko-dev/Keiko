@@ -13,6 +13,7 @@ const root = resolve(import.meta.dirname, "..", "..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
 const boundary = parse(read(".github/workflows/macos-native-boundary.yml"));
 const release = parse(read(".github/workflows/release.yml"));
+const tagBuild = parse(read(".github/workflows/portable-assets.yml"));
 const account = parse(read(".github/actions/macos-standard-account/action.yml"));
 const acceptance = parse(read(".github/workflows/coding-workbench-customer-shape.yml"));
 
@@ -172,11 +173,12 @@ describe("macOS native boundary lane (#4521)", () => {
   });
 
   it("holds the npm publish until the boundary lane succeeded on the release commit", () => {
-    const job = release.jobs["native-boundary"];
+    const job = tagBuild.jobs["native-boundary"];
     expect(job.uses).toBe("./.github/workflows/macos-native-boundary.yml");
-    expect(job.needs).toBe("authorize");
+    expect(job.needs).toBe("release-inputs");
     expect(job.permissions).toEqual({ contents: "read" });
-    expect(release.jobs.publish.needs).toContain("native-boundary");
-    expect(release.jobs.publish.if).toContain("needs.native-boundary.result == 'success'");
+    expect(release.jobs["native-boundary"]).toBeUndefined();
+    expect(job.if).toContain("needs.release-inputs.outputs.native-boundary != 'proven'");
+    expect(release.jobs.publish.needs).toBe("authorize");
   });
 });

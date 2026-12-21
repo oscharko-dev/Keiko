@@ -57,7 +57,6 @@ const GATE_STEPS = [
   // behind ci.yml, so pushes to those integration branches were never code-scanned. Placed with the
   // other repository-owned checks, ahead of the hosted scanners, and carrying the same guard so its
   // finding is never suppressed by an earlier gate's failure.
-  "Verify the branch trigger lists agree across ci, codeql and dependency-review",
   "Run zizmor",
   "Scan dependency manifests with OSV Scanner",
 ];
@@ -165,6 +164,8 @@ describe("bundled workflow hygiene job", () => {
       CHECKOUT_STEP,
       ACTIONLINT_PREREQUISITE,
       ...GATE_STEPS,
+      "Record the reviewed candidate",
+      "Retain the reviewed candidate tree",
     ]);
     for (const gate of GATE_STEPS.slice(1)) {
       const step = steps.find((candidate) => candidate.name === gate);
@@ -180,7 +181,7 @@ describe("bundled workflow hygiene job", () => {
     // false and the whole job silently skips its gates while concluding success.
     expect(jobBlock(hygiene, BUNDLED_JOB)).toMatch(/\n {8}id: checkout\n/u);
     for (const step of steps) {
-      if (step.condition === null) continue;
+      if (!GATE_STEPS.includes(step.name) || step.condition === null) continue;
       expect(step.condition, `${step.name} must require the checkout it reads`).toContain(
         "steps.checkout.outcome != 'failure'",
       );

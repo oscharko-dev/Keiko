@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { parse } from "yaml";
 
 import { compareStrings } from "./compare-strings.mjs";
+import { ACTIVITY_LOG_GATE_CHECKS } from "../check-activity-log.mjs";
+import { RELEASE_PR_CHECKS } from "../check-release-pr-evidence.mjs";
+import { freshnessChecksFor } from "../fix-gate-drift.mjs";
 
 const CHECK_SCRIPT = /^(?:check:|lint$|typecheck$|format:check$|smoke:|test:|qualify:|arch:check)/u;
 const CHECK_FILE = /^scripts\/check-[\w-]+\.mjs$/u;
@@ -73,6 +76,12 @@ function normalizedArguments(rest) {
 // `npm run check:x` whose whole body is `node scripts/check-x.mjs` is that script, so both
 // spellings of one check share a key.
 function checkKey(name, rest, body) {
+  if (
+    name.startsWith("check:perf-evidence") &&
+    body?.startsWith("node scripts/perf-evidence-gate.mjs")
+  ) {
+    return [body.slice("node ".length), normalizedArguments(rest)].join(" ").trim();
+  }
   const node = body === undefined ? null : nodeCheck(body);
   const base = node === null ? name : [node.file, ...node.rest].join(" ");
   return `${base} ${normalizedArguments(rest)}`.trim();
@@ -118,6 +127,26 @@ function platformOf(job) {
 // before it packs (packRoot in scripts/installable-package-smoke.mjs and
 // scripts/installable-memory-smoke.mjs), so those checks run too.
 function stepChecks(step, scripts) {
+  if (
+    step.run === "npm run verify:generated" ||
+    step.run === "npm run verify:generated -- --package-qualification"
+  ) {
+    return [
+      "verify:generated",
+      ...freshnessChecksFor(tokensOf(step.run)).flatMap(generatedCheckKeys),
+    ];
+  }
+  if (step.run === "node scripts/check-activity-log.mjs") {
+    return [
+      "scripts/check-activity-log.mjs",
+      ...ACTIVITY_LOG_GATE_CHECKS.flatMap(({ script }) =>
+        checksOfRun(`npm run ${script}`, scripts),
+      ),
+    ];
+  }
+  if (step.run === "node scripts/check-release-pr-evidence.mjs") {
+    return RELEASE_PR_CHECKS.flatMap((name) => checksOfRun(`npm run ${name}`, scripts));
+  }
   const checks = checksOfRun(step.run, scripts);
   const ignoresScripts =
     step.env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS === "1" ||
@@ -126,6 +155,77 @@ function stepChecks(step, scripts) {
   return packs && !ignoresScripts
     ? [...checks, ...checksOfRun("npm run prepack", scripts)]
     : checks;
+}
+
+function generatedCheckKeys(check) {
+  if (check.script === "scripts/perf-evidence-gate.mjs" && check.args.length === 0) {
+    return ["editor", "workspace"].map((target) => `${check.script} --target ${target}`);
+  }
+  return [[check.script, ...check.args].join(" ")];
+}
+
+const DEV_PUSH_EXCLUSION = "(github.event_name != 'push' || github.ref != 'refs/heads/dev')";
+
+function readWorkflows(root) {
+  const directory = join(root, ".github", "workflows");
+  return readdirSync(directory)
+    .filter((file) => file.endsWith(".yml"))
+    .toSorted(compareStrings)
+    .map((file) => [file, parse(readFileSync(join(directory, file), "utf8"))]);
+}
+
+/** Jobs still eligible on a push to dev. Unknown conditions stay visible for review. */
+export function devPushJobs(root) {
+  return readWorkflows(root).flatMap(([file, workflow]) => {
+    const push = workflow.on?.push;
+    if (!triggers(workflow).includes("push")) return [];
+    if (push?.branches?.includes("!dev")) return [];
+    if (push?.branches && !push.branches.includes("dev") && !push.branches.includes("**"))
+      return [];
+    if (push?.tags && !push.branches && !push["branches-ignore"]) return [];
+    return Object.entries(workflow.jobs ?? {})
+      .filter(
+        ([, job]) =>
+          !String(job.if).includes(DEV_PUSH_EXCLUSION) && runsOnPullRequestOrPush(job.if),
+      )
+      .map(([id]) => `${file} › ${id}`);
+  });
+}
+
+function runsOnPullRequestOrPush(condition) {
+  const text = String(condition ?? "");
+  return (
+    !text.includes("github.event_name == 'pull_request'") ||
+    text.includes("github.event_name == 'push'")
+  );
+}
+
+/** Unconditional release-path source checks. Installed or produced artifacts have separate inputs. */
+export function tagSourceCheckExecutions(root) {
+  const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
+  return readWorkflows(root).flatMap(([file, workflow]) => {
+    const onTag = workflow.on?.push?.tags?.includes("v*");
+    if (!onTag && file !== "release.yml") return [];
+    return Object.entries(workflow.jobs ?? {}).flatMap(([id, job]) => {
+      if (file === "release.yml" && id === "request") return [];
+      const steps = (job.steps ?? []).filter(
+        (step) =>
+          typeof step.run === "string" &&
+          !String(step.if).includes("github.event_name == 'workflow_dispatch'"),
+      );
+      return steps.flatMap((step) =>
+        stepChecks(step, scripts).map((check) => ({
+          check,
+          platform: platformOf(job),
+          place: `${file} › ${id} › ${step.name ?? step.run.split("\n")[0]}`,
+          reusesPr:
+            file === "portable-assets.yml" &&
+            id === "qualify-customer-shape" &&
+            String(job.if).includes("needs.release-inputs.outputs.customer-shape != 'proven'"),
+        })),
+      );
+    });
+  });
 }
 
 function stepExecutions(workflow, jobId, job, scripts) {

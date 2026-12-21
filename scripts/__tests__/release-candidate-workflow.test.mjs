@@ -34,18 +34,29 @@ describe("release candidate workflow", () => {
   it("plans only on dev, with read grants and no secrets", () => {
     const { plan } = candidate.jobs;
     expect(plan.if).toBe("${{ github.ref == 'refs/heads/dev' }}");
-    expect(plan.permissions).toStrictEqual({ actions: "read", contents: "read" });
+    expect(plan.permissions).toStrictEqual({
+      actions: "read",
+      checks: "read",
+      contents: "read",
+      "pull-requests": "read",
+    });
     expect(plan.environment).toBeUndefined();
     expect(JSON.stringify(plan)).not.toContain("secrets.");
+    expect(plan.steps.find((step) => step.id === "plan").run).toBe(
+      "node scripts/release-candidate.mjs --plan",
+    );
     expect(plan.steps.at(-1)).toMatchObject({
-      id: "plan",
-      run: "node scripts/release-candidate.mjs --plan",
+      run: "node scripts/verify-release-required-checks.mjs",
+      env: { RELEASE_REQUIRE_MERGED_PR: "true" },
     });
   });
 
   it("hands both tag-writing plans the owner allowlist, so only an owner's request holds the tag", () => {
     const allowlist = "${{ vars.KEIKO_RELEASE_OWNER_GITHUB_LOGINS }}";
-    expect(candidate.jobs.plan.steps.at(-1).env.KEIKO_RELEASE_OWNER_GITHUB_LOGINS).toBe(allowlist);
+    expect(
+      candidate.jobs.plan.steps.find((step) => step.id === "plan").env
+        .KEIKO_RELEASE_OWNER_GITHUB_LOGINS,
+    ).toBe(allowlist);
     expect(candidate.jobs.tag.steps.at(-1).env.KEIKO_RELEASE_OWNER_GITHUB_LOGINS).toBe(allowlist);
   });
 
@@ -59,7 +70,7 @@ describe("release candidate workflow", () => {
     // GitHub's implicit success() gate silently skips the tag job too. The `!cancelled() &&`
     // prefix makes the intent visible and satisfies the implicit-success-trap regression pin.
     expect(tag.if).toBe(
-      "${{ !cancelled() && (needs.plan.outputs.action == 'create' || needs.plan.outputs.action == 'move') }}",
+      "${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.action == 'create' || needs.plan.outputs.action == 'move') }}",
     );
     expect(tag.environment).toStrictEqual({ name: "release-tagging", deployment: false });
     expect(tag.permissions).toStrictEqual({ actions: "read", contents: "read" });
@@ -130,7 +141,12 @@ describe("release button", () => {
   it("writes the tag only for an owner's dev dispatch, through the release-tagging App", () => {
     const { request } = release.jobs;
     expect(request.environment).toStrictEqual({ name: "release-tagging", deployment: false });
-    expect(request.permissions).toStrictEqual({ actions: "read", contents: "read" });
+    expect(request.permissions).toStrictEqual({
+      actions: "read",
+      checks: "read",
+      contents: "read",
+      "pull-requests": "read",
+    });
     const mint = stepIndex(
       request,
       (step) => String(step.uses).startsWith("actions/create-github-app-token@"),
@@ -144,6 +160,7 @@ describe("release button", () => {
       "private-key": "${{ secrets.KEIKO_RELEASE_TAG_APP_PRIVATE_KEY }}",
     });
     expect(mint).toBe(request.steps.length - 2);
+    expect(request.steps[mint - 1].run).toBe("node scripts/verify-release-required-checks.mjs");
     expect(request.steps.at(-1)).toMatchObject({
       env: {
         CANDIDATE_SHA: "${{ github.sha }}",
@@ -156,11 +173,11 @@ describe("release button", () => {
 });
 
 describe("event-driven publish start", () => {
-  it("wakes on the request, the tag build, and every release-required check workflow", () => {
+  it("wakes on the request and on the tag build", () => {
     expect(advance.on).toStrictEqual({
       workflow_run: {
         types: ["completed"],
-        workflows: ["Release", "Portable assets", "CI", "CodeQL", "Workflow hygiene"],
+        workflows: ["Release", "Portable assets"],
       },
     });
     expect(advance.permissions).toStrictEqual({});
@@ -169,7 +186,7 @@ describe("event-driven publish start", () => {
     // built, green request waiting for an unrelated event, so only push and dispatch completions
     // share it; the evaluator's own condition admits exactly the same events.
     const relevant =
-      "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')";
+      "((github.event.workflow_run.name == 'Portable assets' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Release' && github.event.workflow_run.event == 'workflow_dispatch'))";
     expect(advance.concurrency).toStrictEqual({
       "cancel-in-progress": false,
       group: `\${{ ${relevant} && 'release-advance' || format('release-advance-ignored-{0}', github.run_id) }}`,
@@ -180,13 +197,14 @@ describe("event-driven publish start", () => {
   it("skips pull-request runs, runs trusted default-branch code, and holds no credential", () => {
     const job = advance.jobs.advance;
     expect(job.if).toBe(
-      "github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'",
+      "(github.event.workflow_run.name == 'Portable assets' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Release' && github.event.workflow_run.event == 'workflow_dispatch')",
     );
     expect(job.permissions).toStrictEqual({
       actions: "write",
       checks: "read",
       contents: "read",
       statuses: "read",
+      "pull-requests": "read",
     });
     expect(job.environment).toBeUndefined();
     expect(JSON.stringify(job)).not.toContain("secrets.");

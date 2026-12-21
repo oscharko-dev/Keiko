@@ -25,6 +25,7 @@ import {
 } from "../verify-release-required-checks.mjs";
 import { classifyRunJobs, collectObservation } from "../check-infra-failure-signature.mjs";
 import { readFound, readGithub } from "./github-api.mjs";
+import { assertVerifiedDevTree } from "./verified-dev-tree.mjs";
 import {
   isOwnerReleaseRequest,
   isReleaseOwner,
@@ -373,7 +374,14 @@ function readFailedFirstAttempt(runGh, repository, attempt) {
 }
 
 /** Reads every fact releaseAdvancePlan() needs, stopping at the first one that decides. */
-export function gatherAdvanceFacts({ owners, repository, requiredChecks, runGh, runNpm }) {
+export function gatherAdvanceFacts({
+  owners,
+  repository,
+  requiredChecks,
+  runGh,
+  runNpm,
+  requirePrProof,
+}) {
   const releaseRuns = readReleaseDispatchRuns(runGh, repository);
   const request = newestOwnerRequest(releaseRuns, owners);
   if (request === undefined) return { request };
@@ -384,6 +392,14 @@ export function gatherAdvanceFacts({ owners, repository, requiredChecks, runGh, 
     npmHasVersion(runNpm, rootPackage.name, rootPackage.version) ||
     releaseExists(runGh, repository, tag);
   if (published) return { published, request, tag };
+  if (requirePrProof) {
+    assertVerifiedDevTree({
+      repository,
+      sha: request.head_sha,
+      read: (path) => readFound(runGh, path, path),
+      release: true,
+    });
+  }
   const publishAttempt = publishAttemptAfter(releaseRuns, request, tag);
   return {
     build: newestStableBuild(
@@ -391,7 +407,9 @@ export function gatherAdvanceFacts({ owners, repository, requiredChecks, runGh, 
       tag,
       request.head_sha,
     ),
-    checks: requiredChecksVerdict(runGh, repository, request.head_sha, requiredChecks),
+    checks: requirePrProof
+      ? { ok: true, failed: [] }
+      : requiredChecksVerdict(runGh, repository, request.head_sha, requiredChecks),
     publishAttempt,
     publishObservation: readFailedFirstAttempt(runGh, repository, publishAttempt),
     published,
@@ -445,6 +463,7 @@ export function runReleaseAdvance({ env, runGh, runNpm }) {
     requiredChecks,
     runGh,
     runNpm,
+    requirePrProof: env.RELEASE_REQUIRE_MERGED_PR === "true",
   });
   const plan = releaseAdvancePlan(facts);
   if (plan.action === "dispatch") dispatchPublish(runGh, repository, facts.tag);

@@ -60,6 +60,7 @@ jobs:
   # checked nothing. Under `!= 'failure'` that same mistake runs the gates instead.
   workflow-hygiene:
     name: workflow hygiene
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/dev')
     runs-on: ubuntu-latest
     # ADR-0135 D4: a required workflow carries a repository-owned timeout appropriate to the
     # pull-request feedback loop. The four jobs consolidated here complete in single-digit minutes
@@ -110,17 +111,6 @@ jobs:
         # the cause. Running the anchor check FIRST turns that into a message naming the corrected
         # line. The script uses only Node builtins, so it needs no dependency install (#3130).
         run: node scripts/check-zizmor-anchors.mjs
-      - name: Verify the branch trigger lists agree across ci, codeql and dependency-review
-        # Same independent-reporting guard as the steps around it (ADR-0159).
-        if: ${{ !cancelled() && steps.checkout.outcome != 'failure' }}
-        # Reads three workflow files with Node builtins and makes no network call.
-        timeout-minutes: 2
-        # KEIKO-0955: codeql.yml and dependency-review.yml had silently fallen nine and ten branches
-        # behind ci.yml, so pushes to those integration branches were never code-scanned and pull
-        # requests targeting them had no dependency diff reviewed. Nothing went red, because every
-        # such branch eventually merges into `dev`, which was listed everywhere. Node builtins only,
-        # so no dependency install is needed here either (#3130).
-        run: node scripts/check-workflow-branch-parity.mjs
       - name: Run zizmor
         # The standalone `zizmor` job's job-level `if:` reproduced verbatim at step level. A job
         # never skips because a sibling job failed, so `!cancelled()` is what makes the step-level
@@ -148,3 +138,22 @@ jobs:
             --recursive
             --x-exclude=g:**/tests/fixtures/coding-workbench-lab
             ./
+      - name: Record the reviewed candidate
+        id: candidate
+        if: github.event_name == 'pull_request'
+        env:
+          CANDIDATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/workflow-hygiene-tree.txt"
+          echo "artifact=workflow-hygiene-candidate-${tree}-base-${CANDIDATE_BASE}" >> "$GITHUB_OUTPUT"
+      - name: Retain the reviewed candidate tree
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/workflow-hygiene-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

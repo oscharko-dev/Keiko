@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   checksOfRun,
+  devPushJobs,
   executionsByCheck,
   pullRequestExecutions,
+  tagSourceCheckExecutions,
 } from "../lib/check-execution-inventory.mjs";
 
 // Owner decision 2026-12-17 (#4810): a check runs once per tree on a pull request. A second
@@ -20,6 +22,11 @@ const RUNNER_PRECONDITIONS = new Set([
   "scripts/check-ci-merge-candidate.mjs",
   "check:typescript-toolchain",
   "scripts/check-typescript-toolchain.mjs",
+]);
+
+const BUILT_ARTIFACT_CHECKS = new Set([
+  "check:editor-release-evidence",
+  "scripts/check-package-surface.mjs",
 ]);
 
 describe("each check runs once per tree on a pull request", () => {
@@ -57,5 +64,27 @@ describe("each check runs once per tree on a pull request", () => {
     ]);
     expect(places.get("check:x @ linux")).toEqual(["a", "b"]);
     expect(places.get("check:x @ macos-15")).toEqual(["c"]);
+  });
+
+  it("leaves only the proof and release tag coordination on dev push", () => {
+    expect(devPushJobs(".")).toEqual([
+      "ci.yml › dev-tree",
+      "release-candidate.yml › plan",
+      "release-candidate.yml › tag",
+    ]);
+  });
+
+  it("does not run a PR source check again during staging or publishing", () => {
+    const tagChecks = tagSourceCheckExecutions(".").filter(
+      ({ check, place, reusesPr }) =>
+        !reusesPr &&
+        (!place.startsWith("portable-assets.yml › stage-npm-root › ") ||
+          !BUILT_ARTIFACT_CHECKS.has(check)),
+    );
+    const places = executionsByCheck([...pullRequestExecutions("."), ...tagChecks]);
+    const repeated = [...places].filter(
+      ([key, locations]) => !RUNNER_PRECONDITIONS.has(key.split(" @ ")[0]) && locations.length > 1,
+    );
+    expect(repeated).toEqual([]);
   });
 });

@@ -35,12 +35,12 @@ rules:
       # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
       # no ignore list at all.
       # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:798
-      - ci.yml:916
-      - ci.yml:1003
+      - ci.yml:818
+      - ci.yml:936
+      - ci.yml:1023
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1205
-      - ci.yml:1410
+      - ci.yml:1225
+      - ci.yml:1430
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -64,7 +64,7 @@ rules:
       # and holds no secret. Its only write grant is `actions: write`, which dispatches release.yml on a
       # tag, or re-runs once a first publish attempt whose failed jobs never executed a step (ADR-0161
       # classifier, #4804); that run's authorize job refuses every commit no allowlisted owner requested.
-      - release-advance.yml:20
+      - release-advance.yml:19
       # #4812: sonar-dev-analysis.yml must see that CI completed for a `dev` push, and `workflow_run`
       # is the only trigger GitHub offers for that. It is not the classic misuse: it checks out
       # `github.sha`, the default-branch commit its own definition came from, and its job runs only

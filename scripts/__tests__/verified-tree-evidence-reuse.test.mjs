@@ -235,7 +235,12 @@ function resolverInventory(constant) {
 
 describe("every expensive job is gated on proven-tree evidence", () => {
   it.each(GATED_JOBS)("%s carries EXACTLY the approved condition", (name) => {
-    expect(String(jobs[name].if)).toBe(EXPECTED_CONDITIONS[name]);
+    expect(String(jobs[name].if)).toBe(
+      EXPECTED_CONDITIONS[name].replace(
+        "${{ ",
+        "${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && ",
+      ),
+    );
   });
 
   it("names an expected condition for every gated job, so none is added unchecked", () => {

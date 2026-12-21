@@ -36,6 +36,7 @@
 import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { assertVerifiedDevTree, codeqlTreeReceipt } from "./lib/verified-dev-tree.mjs";
 
 import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "./lib/hotfix-lane.mjs";
 
@@ -584,12 +585,30 @@ const invokedDirectly =
 
 if (invokedDirectly) {
   try {
-    await publish(await resolveEvidence());
+    if (process.argv[2] === "--codeql-receipt") {
+      console.log(codeqlTreeReceipt(requireEnv("CODEQL_LANGUAGE"), process.argv[3]));
+    } else if (process.argv[2] === "--dev") {
+      const proof = assertVerifiedDevTree({
+        repository: requireEnv("KEIKO_REPOSITORY"),
+        sha: requireEnv("KEIKO_HEAD_SHA"),
+        token: requireEnv("KEIKO_TOKEN"),
+      });
+      console.log(
+        `Verified dev tree ${proof.treeSha} from PR #${proof.number} at ${proof.headSha}.`,
+      );
+    } else {
+      await publish(await resolveEvidence());
+    }
   } catch (error) {
-    // Fail closed: an unreadable answer is never a reason to skip a gate.
-    console.log(
-      `full matrix required: evidence could not be resolved (${error instanceof Error ? error.message : "unknown error"})`,
-    );
-    await publish({ verified: false, reason: "unresolved" });
+    if (process.argv[2] !== undefined) {
+      console.error(error.message);
+      process.exitCode = 1;
+    } else {
+      // Fail closed: an unreadable answer is never a reason to skip a gate.
+      console.log(
+        `full matrix required: evidence could not be resolved (${error instanceof Error ? error.message : "unknown error"})`,
+      );
+      await publish({ verified: false, reason: "unresolved" });
+    }
   }
 }

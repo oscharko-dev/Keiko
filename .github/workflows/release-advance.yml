@@ -1,10 +1,9 @@
 name: Release advance
 
 # ADR-0177 D9: the event-driven half of the release button. After a release owner requested a release
-# (release.yml on dev), this workflow runs whenever that request, the stable tag build, or one of the
-# release-required check workflows completes. Each run reads every fact fresh and dispatches release.yml
-# on the tag once the requested commit is built and every release-required check is green, so the run
-# after the last prerequisite completed starts the publish. Nothing polls and nothing waits on a clock.
+# (release.yml on dev), this workflow runs after the request and after the stable tag build. It
+# reads the merged PR proof and dispatches release.yml once the requested commit has qualified
+# artifacts. The last prerequisite starts publication.
 # A request that is already published, superseded, or publishing is left alone, and each request is
 # published at most once: a failed publish needs a new press of the button, never an automatic retry.
 # The one exception (#4804): when every failed job of the first publish attempt executed zero steps under
@@ -22,9 +21,6 @@ on:
     workflows:
       - Release
       - Portable assets
-      - CI
-      - CodeQL
-      - Workflow hygiene
     types:
       - completed
 
@@ -35,10 +31,11 @@ permissions: {}
 # applies to every run, including one whose job the condition below skips, so a pull-request completion
 # gets a group of its own: it must never displace the pending evaluation of the last prerequisite.
 concurrency:
-  group: ${{ (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'release-advance' || format('release-advance-ignored-{0}', github.run_id) }}
+  group: ${{ ((github.event.workflow_run.name == 'Portable assets' && github.event.workflow_run.event == 'push') || (github.event.workflow_run.name == 'Release' && github.event.workflow_run.event == 'workflow_dispatch')) && 'release-advance' || format('release-advance-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:
+  RELEASE_REQUIRE_MERGED_PR: "true"
   RELEASE_BASE_BRANCH: release/1.0
   # The release-required checks release.yml verifies; check:release-required-workflows holds the two
   # lists equal.
@@ -50,13 +47,14 @@ jobs:
     # A release is requested, built, and checked on dev and its tag only: pushes and dispatches. A
     # pull-request run can never complete a prerequisite, so it never starts an evaluation.
     if: >-
-      github.event.workflow_run.event == 'push'
-      || github.event.workflow_run.event == 'workflow_dispatch'
+      (github.event.workflow_run.name == 'Portable assets' && github.event.workflow_run.event == 'push')
+      || (github.event.workflow_run.name == 'Release' && github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       actions: write
       checks: read
+      pull-requests: read
       contents: read
       statuses: read
     steps:

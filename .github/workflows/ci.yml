@@ -48,9 +48,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
 jobs:
+  dev-tree:
+    name: Verify the merged dev tree
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Require the merged PR's complete proof
+        env:
+          KEIKO_REPOSITORY: ${{ github.repository }}
+          KEIKO_HEAD_SHA: ${{ github.sha }}
+          KEIKO_TOKEN: ${{ github.token }}
+        run: node scripts/resolve-verified-tree-evidence.mjs --dev
+
   protected-branch-gate:
     name: Protected branch gate
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -77,7 +104,7 @@ jobs:
   # error yields false and the full matrix runs (#2699).
   change-scope:
     name: Change scope
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -177,7 +204,9 @@ jobs:
           KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CHANGE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           KEIKO_CANDIDATE_SHA: ${{ github.sha }}
-          KEIKO_CI_FULL_TESTS: ${{ vars.KEIKO_CI_FULL_TESTS }}
+          # The PR owns the coverage that a dev push used to complete. The admitted hotfix lane
+          # continues to select and prove its own related-test plan in its dedicated job.
+          KEIKO_CI_FULL_TESTS: ${{ github.base_ref == 'dev' && 'true' || vars.KEIKO_CI_FULL_TESTS }}
         run: |
           set -euo pipefail
           if [ -f scripts/select-ci-tests.mjs ]; then
@@ -245,7 +274,7 @@ jobs:
   verified-tree:
     name: Verified tree
     needs: change-scope
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -345,7 +374,7 @@ jobs:
   semantic-duplication:
     name: Semantic duplication
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -385,7 +414,7 @@ jobs:
   # heads. The official release binary is SHA-256 pinned and all output is redacted.
   secret-scan:
     name: Secret scan
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -471,7 +500,7 @@ jobs:
   core-quality:
     name: Core quality
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     # Bounded per .coderabbit.yaml's workflow policy. Since lint runs its partitions one after
     # another the job takes 30m-46m (lint alone 16m-25m, #4581), so 60 minutes keeps headroom
@@ -527,8 +556,7 @@ jobs:
       # freshness checks for evidence only a re-measurement can renew. Uses this job's full clone:
       # the support inventories read the release tags.
       - name: Generated and derived files are current
-        run: npm run verify:generated
-      - run: npm run check:version-consistency
+        run: npm run verify:generated -- --package-qualification
       - run: npm run check:dependency-hygiene
       # Issue #2777: npm reports a peer-invalid graph as an advisory `npm ls` exit code that no gate
       # read, so PR #3290 could land ESLint 10 against plugins declaring `eslint@^9` peers without a
@@ -549,7 +577,6 @@ jobs:
       - run: npm run check:external-quality-config
       # Review-bot suppression is judged once, by verified-tree, on the pull-request event that
       # carries the metadata (#4810); on any other event the check has nothing to read.
-      - run: npm run check:release-required-workflows
       - run: npm run check:portable-approvals
       - run: npm run check:git-client-evidence
       # docs/qa/hotfix-lane.md: an admitted hotfix lints its changed files in the Hotfix lane job
@@ -581,13 +608,6 @@ jobs:
             git fetch --no-tags --depth=100 origin "dev:refs/remotes/origin/dev"
           fi
           npm run check:ui-i18n
-      - run: npm run check:adr-index
-      - name: End-to-end suite wiring gate (#2629, #2955)
-        # Runs after `npm run typecheck` (which builds packages) on purpose: since #2955 the gate
-        # resolves every /api literal in tests/e2e against the server's REAL API_ROUTES table, read
-        # from packages/keiko-server/dist. Move this step above the build and it fails closed with
-        # "could not be loaded" rather than silently skipping the invariant.
-        run: npm run check:e2e-suite-wiring
       - name: Quality Intelligence supply-chain gate
         run: npm run check:qi-supply-chain
       - name: Lexical workspace-search latency gate (enterprise retrieval M3)
@@ -699,7 +719,7 @@ jobs:
   sonar-rules-engine:
     name: SonarJS rules after a rule engine change
     needs: verified-tree
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
@@ -742,7 +762,7 @@ jobs:
     # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
     # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
     # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.verified-tree.outputs.coverage-complement != '[]' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -878,7 +898,7 @@ jobs:
     name: Coverage suite (keiko-ui)
     needs: [change-scope, verified-tree]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-ui != 'false' && needs.verified-tree.outputs.coverage-pr-ui != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -960,7 +980,7 @@ jobs:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
     needs: [change-scope, verified-tree]
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) && needs.change-scope.outputs.test-packages == '' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1069,7 +1089,7 @@ jobs:
     # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
     # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
     # the coverage suites run here as before.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     needs:
       - change-scope
       - verified-tree
@@ -1547,7 +1567,7 @@ jobs:
   portable-secure-read:
     name: Portable secure-read smoke (${{ matrix.platform_target }})
     needs: [change-scope, verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1661,7 +1681,7 @@ jobs:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ci' || 'inactive PR - ci' }}
     # `always()`, not `!cancelled()`: admitted runs report even when a need is cancelled and fail
     # closed. Closed PR events are excluded below; admitted runs wait briefly on their needs.
-    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     needs:
       - change-scope
       - protected-branch-gate
@@ -1872,7 +1892,7 @@ jobs:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'Build, scan, SBOM, smoke' || 'inactive PR - Build, scan, SBOM, smoke' }}
     # Keep early feature-branch PRs fast. These release/package gates still run on merges to
     # feat/keiko-editor, on dev/release PRs, and on manual workflow_dispatch runs.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     needs: verified-tree
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -2067,7 +2087,7 @@ jobs:
     # would skip this matrix. The aggregate still fails closed on the classifier failure; running the
     # matrix preserves diagnostic evidence instead of hiding a second defect behind the first one.
     # Unlike `always()`, it lets the cancellation of a superseded run stop the matrix (ADR-0157).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.change-scope.outputs.documentation-only != 'true' && needs.verified-tree.outputs.tree-verified != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -2270,7 +2290,7 @@ jobs:
     # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
     # an identical tree gets the identical verdict on dev.
     needs: [change-scope, verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -2346,7 +2366,7 @@ jobs:
     # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
     # an identical tree gets the identical verdict on dev.
     needs: [change-scope, verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' && needs.verified-tree.outputs.hotfix-lane != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -2413,7 +2433,7 @@ jobs:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ui' || 'inactive PR - ui' }}
     # Every browser verdict joins in required `ci`; Firefox and WebKit are not inputs to this job.
     needs: [verified-tree]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
@@ -2540,10 +2560,28 @@ jobs:
       # root package version, and fails there on the same checks the release runs. Other pull requests run
       # the same deterministic checks for a warning only, so evidence is renewed before the cut.
       - name: Release-only checks (blocking on the release-cut pull request)
+        id: release-inputs
         if: ${{ github.event_name == 'pull_request' }}
         env:
           KEIKO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/check-release-pr-evidence.mjs
+      - name: Record the tree with verified release inputs
+        id: release-input-tree
+        if: steps.release-inputs.outputs.release-inputs == 'true'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/release-input-tree.txt"
+          printf 'tree=%s\n' "$tree" >> "$GITHUB_OUTPUT"
+      - name: Retain the release input verdict
+        if: steps.release-input-tree.outputs.tree != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-pr-inputs-${{ steps.release-input-tree.outputs.tree }}
+          path: ${{ runner.temp }}/release-input-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
       # Upload only metric documents that passed the redaction-closing schema and canonical-byte
       # gate above. Raw traces can contain workspace fixture text and remain outside this boundary.
       - name: Upload redacted performance evidence
@@ -2604,7 +2642,7 @@ jobs:
 
   sbom-provenance:
     name: Attest trusted SBOM provenance
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && github.event_name == 'push' }}
     needs: [build-scan-sbom-smoke, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 10

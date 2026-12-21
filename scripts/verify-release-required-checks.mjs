@@ -543,6 +543,19 @@ function readRuntimeConfig() {
 
 async function verifyRequiredChecks() {
   const config = readRuntimeConfig();
+  if (process.env.RELEASE_REQUIRE_MERGED_PR === "true") {
+    const { assertVerifiedDevTree } = await import("./lib/verified-dev-tree.mjs");
+    const proof = assertVerifiedDevTree({
+      repository: `${config.owner}/${config.repo}`,
+      sha: config.sha,
+      token: config.token,
+      release: true,
+    });
+    console.log(
+      `release-required-checks: PASS - PR #${proof.number} proved tree ${proof.treeSha}.`,
+    );
+    return;
+  }
   const requiredChecks = await resolveRequiredChecks({
     baseBranch: config.baseBranch,
     owner: config.owner,

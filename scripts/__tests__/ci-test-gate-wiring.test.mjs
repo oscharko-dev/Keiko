@@ -218,7 +218,6 @@ const REQUIRED_CI_COMMANDS = [
   "npm run check:editor-release-evidence",
   "npm run check:update-ui-evidence",
   // Version-drift governance (Step 06, RB-15).
-  "npm run check:version-consistency",
   // Every value derived from the tree is regenerated and must be current (docs/qa/generated-values.md).
   "npm run verify:generated",
   // Dependency-placement hygiene (Step 11, GEN-SYNTH-COVERAGE-005 / GEN-PKG-DEPENDENCY-001/003/004):
@@ -232,7 +231,6 @@ const REQUIRED_CI_COMMANDS = [
   // GEN-DOC-ADR-002): format:check was unwired while 205 files drifted; check:adr-index guards the
   // ADR numbering-collision fix so a duplicate/unindexed ADR can never silently return.
   "npm run format:check",
-  "npm run check:adr-index",
   // Sonar scope and native compensation must remain required CI evidence.
   "npm run check:sonar-scope",
   "npm run check:native:macos",

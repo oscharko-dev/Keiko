@@ -26,6 +26,7 @@ permissions: {}
 jobs:
   Analyze:
     name: Analyze (${{ matrix.language }})
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/dev')
     runs-on: ubuntu-latest
     # ADR-0135 D4: a required workflow carries a repository-owned timeout appropriate to the
     # pull-request feedback loop. The `actions` matrix arm completes in ~1 min; the
@@ -54,3 +55,23 @@ jobs:
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: "/language:${{ matrix.language }}"
+      - name: Bind the PR analysis to the tree it scanned
+        id: candidate
+        if: github.event_name == 'pull_request'
+        env:
+          CODEQL_LANGUAGE: ${{ matrix.language }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/codeql-tree.txt"
+          receipt="$(node scripts/resolve-verified-tree-evidence.mjs --codeql-receipt "$tree")"
+          echo "artifact=${receipt}" >> "$GITHUB_OUTPUT"
+      - name: Record the scanned tree
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/codeql-tree.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

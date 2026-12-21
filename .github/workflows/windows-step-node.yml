@@ -20,6 +20,7 @@ on:
     # branches keeps the path filter in force and leaves tags out.
     branches:
       - "**"
+      - "!dev"
     paths:
       - "patches/node-26.13.1-*.patch"
       - ".github/workflows/windows-step-node.yml"

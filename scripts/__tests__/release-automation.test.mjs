@@ -456,6 +456,21 @@ describe("runReleaseAdvance", () => {
     RELEASE_REQUIRED_CHECKS: REQUIRED,
   };
 
+  it("refuses an unproven dev release even if the old dev-based checks all passed", () => {
+    const github = fakeGithub({
+      [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([]),
+    });
+    expect(() =>
+      runReleaseAdvance({
+        env: { ...ENV, RELEASE_REQUIRE_MERGED_PR: "true" },
+        runGh: github.runGh,
+        runNpm: NPM_MISSING,
+      }),
+    ).toThrow("no unique merged PR to dev points to this SHA");
+    expect(github.calls.some((args) => args.includes("--method"))).toBe(false);
+    expect(github.calls.map((args) => args.at(-1))).not.toContain(CHECKS_PATH);
+  });
+
   it("dispatches release.yml on the tag once everything is green", () => {
     const github = fakeGithub();
     const result = runReleaseAdvance({ env: ENV, runGh: github.runGh, runNpm: NPM_MISSING });

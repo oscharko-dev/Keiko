@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
@@ -1401,7 +1401,7 @@ function portablePublisher() {
   };
 }
 
-function publishPortableReleaseAssets(options, assets, releaseInfo, folderPackages) {
+async function publishPortableReleaseAssets(options, assets, releaseInfo, folderPackages) {
   if (assets.length === 0) return;
   if (!portableUploadEnabled(options)) {
     console.log("release-publish: portable assets validated; upload skipped.");
@@ -1422,7 +1422,7 @@ function publishPortableReleaseAssets(options, assets, releaseInfo, folderPackag
     );
     verifyRemotePortableAssets(archiveSnapshot.assets, archiveUpload.expected, releaseInfo);
     if (releaseInfo.published === true) {
-      runVerifyPublishedPortableAssets({
+      await runVerifyPublishedPortableAssets({
         publisher,
         releaseInfo,
         assets,
@@ -1445,7 +1445,7 @@ function publishPortableReleaseAssets(options, assets, releaseInfo, folderPackag
       finalSnapshot.assets,
       expected,
     );
-    runPortableDownloadSmoke(publicAssets, expected);
+    await runPortableDownloadSmoke(publicAssets, expected);
     console.log(`release-publish: portable assets uploaded and verified for ${releaseInfo.tag}.`);
   } finally {
     rmSync(evidenceUpload.root, { recursive: true, force: true });
@@ -1748,9 +1748,9 @@ function validBrowserDownloadUrl(value) {
   }
 }
 
-function runPortableDownloadSmoke(remoteAssets, expectedAssets) {
+async function runPortableDownloadSmoke(remoteAssets, expectedAssets) {
   const remoteByName = new Map(remoteAssets.map((asset) => [asset.name, asset]));
-  for (const expected of expectedAssets) {
+  const downloads = expectedAssets.map((expected) => {
     const url = remoteByName.get(expected.assetName)?.browser_download_url;
     if (typeof url !== "string") fail(`${expected.assetName} has no browser_download_url.`);
     if (!validBrowserDownloadUrl(url)) {
@@ -1758,17 +1758,27 @@ function runPortableDownloadSmoke(remoteAssets, expectedAssets) {
         `${expected.assetName} must expose an HTTPS browser_download_url without credentials before it is downloaded.`,
       );
     }
-    smokePortableDownloadUrl(expected, url);
+    return { expected, url };
+  });
+  const parallelDownloads = 3;
+  for (let offset = 0; offset < downloads.length; offset += parallelDownloads) {
+    const results = await Promise.allSettled(
+      downloads
+        .slice(offset, offset + parallelDownloads)
+        .map(({ expected, url }) => smokePortableDownloadUrl(expected, url)),
+    );
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   }
 }
 
 // The temporary folder is removed whether the download succeeds or not; the failure itself is
 // raised after the folder is gone.
-function smokePortableDownloadUrl(expected, url) {
+async function smokePortableDownloadUrl(expected, url) {
   const root = mkdtempSync(join(tmpdir(), "keiko-portable-download-"));
   let failure;
   try {
-    failure = portableDownloadMismatch(expected, url, join(root, expected.assetName));
+    failure = await portableDownloadMismatch(expected, url, join(root, expected.assetName));
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
@@ -1776,7 +1786,7 @@ function smokePortableDownloadUrl(expected, url) {
 }
 
 // Why the download of one asset did not give its verified bytes, or undefined when it did.
-function portableDownloadMismatch(expected, url, destination) {
+async function portableDownloadMismatch(expected, url, destination) {
   const maxTimeSeconds = portableDownloadMaxTimeSeconds();
   const command = boundedCurlCommand(
     portableDownloadCurlArgs({
@@ -1787,13 +1797,26 @@ function portableDownloadMismatch(expected, url, destination) {
     }),
     expected.expectedSize,
   );
-  const result = commandResult(command.cmd, command.args, {
+  const options = {
+    cwd: repoRoot,
     env: networkEnvironment(),
     killSignal: "SIGKILL",
     timeout: portableDownloadTimeoutMs(maxTimeSeconds),
+  };
+  const failure = await new Promise((resolve) => {
+    execFile(command.cmd, command.args, options, (error) => resolve(error));
   });
-  if (result.error !== undefined || result.status !== 0) {
-    return portableDownloadFailure(result, expected, destination);
+  if (failure !== null) {
+    const timedOut = failure.killed && failure.signal === "SIGKILL" && failure.code == null;
+    return portableDownloadFailure(
+      {
+        error: timedOut ? { code: "ETIMEDOUT" } : failure,
+        signal: failure.signal,
+        status: failure.code,
+      },
+      expected,
+      destination,
+    );
   }
   if (
     statSync(destination).size !== expected.expectedSize ||
@@ -2336,7 +2359,14 @@ function publishPackage(pkg, npmEnv, options, hasToken, versionExists) {
   } else {
     publishPackageToRegistry(pkg, npmEnv, options);
   }
-  ensurePackageDistTag(pkg, npmEnv, options, hasToken);
+  const registryStarted = performance.now();
+  const observation = ensurePackageDistTag(pkg, npmEnv, options, hasToken);
+  verifyPackage(pkg, npmEnv, options.registry, options.tag, observation);
+  logReleaseDuration("registry visibility and integrity", registryStarted);
+}
+
+function logReleaseDuration(phase, started) {
+  console.log(`release-publish: ${phase} ${Math.round(performance.now() - started)} ms.`);
 }
 
 function publishPackageDryRun(pkg, npmEnv, options) {
@@ -2372,6 +2402,7 @@ function publishPackageToRegistry(pkg, npmEnv, options) {
   console.log(
     `release-publish: PUBLISH ${pkg.spec} from ${qualifiedRoot === undefined ? pkg.packageDir : "the qualified root tarball"}.`,
   );
+  const started = performance.now();
   runRegistryMutation(
     pkg,
     [
@@ -2392,19 +2423,24 @@ function publishPackageToRegistry(pkg, npmEnv, options) {
       stdio: "inherit",
     },
   );
+  logReleaseDuration("npm upload and provenance", started);
 }
 
 function ensurePackageDistTag(pkg, npmEnv, options, hasToken) {
   const currentTag = npmViewDistTagResult(pkg, npmEnv, options.registry, options.tag);
+  let observation;
   const action = resolveDistTagAction({
     currentTag,
     hasToken,
     pkg,
-    verify: () => waitForVerifiedPackageState(pkg, npmEnv, options.registry, options.tag, "TAG"),
+    verify: () => {
+      observation = waitForVerifiedPackageState(pkg, npmEnv, options.registry, options.tag, "TAG");
+      return observation;
+    },
   });
   if (action.kind === "verified") {
     console.log(`release-publish: TAG ${pkg.name}@${options.tag} -> ${pkg.version}.`);
-    return;
+    return observation;
   }
   // npm Trusted Publishing (OIDC) authorizes `npm publish` only, not `npm dist-tag add`. A
   // fresh `npm publish --tag` already sets the tag atomically at the source, but the very
@@ -2421,6 +2457,7 @@ function ensurePackageDistTag(pkg, npmEnv, options, hasToken) {
       stdio: "inherit",
     },
   );
+  return undefined;
 }
 
 function readVerificationState(pkg, npmEnv, registry, tag) {
@@ -2454,8 +2491,8 @@ function waitForVerifiedPackageState(pkg, npmEnv, registry, tag, label) {
   });
 }
 
-function verifyPackage(pkg, npmEnv, registry, tag) {
-  const state = waitForVerifiedPackageState(pkg, npmEnv, registry, tag, "VERIFY");
+function verifyPackage(pkg, npmEnv, registry, tag, observation) {
+  const state = observation ?? waitForVerifiedPackageState(pkg, npmEnv, registry, tag, "VERIFY");
   if (!verificationSucceeded(pkg, state)) failVerification(pkg, state, registry, tag);
   assertPublishedNpmRootIntegrity(pkg, npmEnv, registry);
   if (pkg.qualifiedRoot !== undefined) pkg.qualifiedRoot.registryWritePending = false;
@@ -2549,8 +2586,12 @@ for (const pkg of publishPlan) {
   console.log(`release-publish: plan ${pkg.spec} from ${pkg.packageDir}`);
 }
 
-run("npm", ["run", "check:version-consistency"], { stdio: "inherit" });
-run("npm", ["run", "check:publish-manifests"], { stdio: "inherit" });
+// Stable publication consumes a qualified tag build that already required the PR source proof.
+// Local previews and prerelease publication still stage and check their own inputs.
+if (!stableLatestRelease(rootManifest, options) || options.dryRun || options.planOnly) {
+  run("npm", ["run", "check:version-consistency"], { stdio: "inherit" });
+  run("npm", ["run", "check:publish-manifests"], { stdio: "inherit" });
+}
 // The publish-time approval verifier refuses every approval over an empty allowlist; resolve it
 // the same way the workflow does before the child runs, so a local operator publish does not
 // abort on an environment value only CI used to carry (the 0.3.1 outage). Resolution failure is
@@ -2629,23 +2670,20 @@ try {
       ? ensurePortableRelease(rootPackage, options, githubReleaseNotes)
       : undefined;
   if (releaseInfo !== undefined) {
-    publishPortableReleaseAssets(options, portableAssets, releaseInfo, folderPackages);
+    const portableStarted = performance.now();
+    await publishPortableReleaseAssets(options, portableAssets, releaseInfo, folderPackages);
     assertUploadedPortableSetComplete(releaseInfo);
+    logReleaseDuration("portable upload and download verification", portableStarted);
   }
   for (const pkg of workspacePackages) {
     publishPackage(pkg, npmEnv, options, hasToken);
   }
   publishPackage(rootPackage, npmEnv, options, hasToken, qualifiedVersionExists);
 
-  if (!options.dryRun) {
-    for (const pkg of publishPlan) {
-      verifyPackage(pkg, npmEnv, options.registry, options.tag);
-    }
-  }
   runRegistrySmoke(rootPackage, options, npmEnv);
   if (releaseInfo === undefined) {
     const finalReleaseInfo = ensureGithubRelease(rootPackage, options, githubReleaseNotes);
-    publishPortableReleaseAssets(options, portableAssets, finalReleaseInfo, folderPackages);
+    await publishPortableReleaseAssets(options, portableAssets, finalReleaseInfo, folderPackages);
   }
   if (options.tag === "latest" && !options.dryRun) {
     recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv);

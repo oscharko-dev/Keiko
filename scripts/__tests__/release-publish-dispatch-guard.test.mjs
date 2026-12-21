@@ -17,6 +17,9 @@ const releaseYmlPath = fileURLToPath(
 );
 const release = parse(readFileSync(releaseYmlPath, "utf8"));
 const { authorize, publish, request } = release.jobs;
+const tagBuild = parse(
+  readFileSync(new URL("../../.github/workflows/portable-assets.yml", import.meta.url), "utf8"),
+);
 
 function normalized(expression) {
   return expression.replace(/\s+/gu, " ").trim();
@@ -95,34 +98,30 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
       TRIGGERING_ACTOR: "${{ github.triggering_actor }}",
     });
     expect(authorize.environment).toBeUndefined();
-    // checks: read serves only the #4804 tree-proof lookup, which can skip a qualification but never
-    // authorize a publish; the publisher re-derives that proof itself.
-    expect(authorize.permissions).toStrictEqual({
-      actions: "read",
-      checks: "read",
-      contents: "read",
-    });
-    const treeProof = authorize.steps.find((entry) => entry.id === "tree-proof");
-    expect(treeProof.run).toBe("node scripts/release-tree-proof.mjs");
-    expect(treeProof["continue-on-error"]).toBe(true);
-    expect(authorize.steps.indexOf(treeProof)).toBeGreaterThan(authorize.steps.indexOf(step));
+    expect(authorize.permissions).toStrictEqual({ actions: "read", contents: "read" });
+    expect(tagBuild.jobs["release-inputs"].steps).toContainEqual(
+      expect.objectContaining({
+        id: "tree-proof",
+        run: "node scripts/release-tree-proof.mjs",
+      }),
+    );
     expect(JSON.stringify(authorize)).not.toMatch(/secrets\./u);
   });
 
   it("starts the publish only after authorization and all native qualifications succeeded", () => {
-    // #4931: the npm root is staged and natively qualified by the stable tag build authorize
-    // names, so the publish needs only the release's own authorization and macOS qualifications.
-    expect(publish.needs).toStrictEqual(["authorize", "qualify-customer-shape", "native-boundary"]);
-    // #4804: a macOS qualification may be skipped only when authorize named it proven by the pull
-    // request on this tree; the publisher then re-derives that proof before it accepts the skip.
+    expect(publish.needs).toStrictEqual("authorize");
     expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && startsWith(github.ref, 'refs/tags/v') }}",
+      "${{ !cancelled() && needs.authorize.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
     );
-    for (const [job, output] of [
-      [release.jobs["qualify-customer-shape"], "customer-shape"],
-      [release.jobs["native-boundary"], "native-boundary"],
+    for (const [id, output] of [
+      ["qualify-customer-shape", "customer-shape"],
+      ["native-boundary", "native-boundary"],
     ]) {
-      expect(normalized(job.if)).toContain(`needs.authorize.outputs.${output} != 'proven'`);
+      expect(release.jobs[id]).toBeUndefined();
+      expect(tagBuild.jobs[id].needs).toBe("release-inputs");
+      expect(normalized(tagBuild.jobs[id].if)).toContain(
+        `needs.release-inputs.outputs.${output} != 'proven'`,
+      );
     }
     expect(impliedSuccessTraps(release)).toStrictEqual([]);
   });

@@ -1346,22 +1346,19 @@ function treeProvenSkip(input, name) {
   if (!(input.treeProvenJobs instanceof Set) || !input.treeProvenJobs.has(name)) {
     return false;
   }
-  const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
+  const job = latestQualificationJob(input.jobs, input.run, name);
   if (job !== undefined) {
     return skippedJob(job);
   }
   const separator = name.indexOf(" / ");
   return (
     separator > 0 &&
-    skippedJob(
-      latestQualificationJob(input.releaseJobs, input.releaseRun, name.slice(0, separator)),
-    )
+    skippedJob(latestQualificationJob(input.jobs, input.run, name.slice(0, separator)))
   );
 }
 
 /**
- * The release dispatch's own part: its current attempt was authorized for this tag, and the
- * customer-shape journey and the macOS native boundary passed there or were proven on this tree.
+ * Bind the release dispatch to its authorization and the qualifications to its tag build.
  */
 function assertReleaseRunQualifications(input) {
   const { releaseRun, releaseJobs } = input;
@@ -1376,7 +1373,7 @@ function assertReleaseRunQualifications(input) {
     throw new Error("the release run did not authorize the publish of this tag");
   }
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    const job = latestQualificationJob(releaseJobs, releaseRun, name);
+    const job = latestQualificationJob(input.jobs, input.run, name);
     if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }

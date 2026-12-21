@@ -442,7 +442,13 @@ describe("dev quality workflows", () => {
       { maxAliasCount: 0 },
     );
     const stage = tagBuild.jobs["stage-npm-root"];
-    expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
+    expect(stage.steps.some((step) => step.run === "npm run prepack")).toBe(false);
+    expect(tagBuild.jobs["release-inputs"].steps).toContainEqual(
+      expect.objectContaining({
+        run: "node scripts/verify-release-required-checks.mjs",
+        env: expect.objectContaining({ RELEASE_REQUIRE_MERGED_PR: "true" }),
+      }),
+    );
     expect(tagBuild.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
   });
 
@@ -545,7 +551,7 @@ describe("dev quality workflows", () => {
     expect(gate.steps[0].run).toContain('.conclusion == "skipped"');
     expect(gate.if.trim().split(/\s*&&\s*/u)).toEqual([
       "github.event.workflow_run.conclusion == 'success'",
-      "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+      "github.event.workflow_run.event == 'workflow_dispatch'",
       "github.event.workflow_run.head_branch == 'dev'",
       "github.event.workflow_run.head_repository.full_name == github.repository",
       "github.event.workflow_run.head_sha == github.sha",
@@ -554,7 +560,7 @@ describe("dev quality workflows", () => {
     // A skipped pull-request completion, or an older dev completion that the job condition would
     // skip, must never displace the pending analysis of the current dev head.
     expect(sonarDevWorkflow.concurrency.group).toContain(
-      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis'",
+      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis'",
     );
     expect(sonarDevWorkflow.concurrency.group).toContain("sonar-dev-analysis-ignored-{0}");
     expect(sonarDevWorkflow.concurrency["cancel-in-progress"]).toBe(false);
@@ -949,7 +955,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
+      "if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");
@@ -1263,7 +1269,7 @@ describe("dev quality workflows", () => {
     const aggregateJob = ci.match(/ {2}ci:\n[\s\S]*?(?=\n {2}\S|$)/u)?.[0];
     expect(aggregateJob, "ci aggregate job block must exist").toBeDefined();
     expect(aggregateJob).toContain(
-      "if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}",
+      "if: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/dev') && always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}",
     );
     expect(aggregateJob).toContain("- core-quality");
     expect(aggregateJob).toContain("- build-scan-sbom-smoke");

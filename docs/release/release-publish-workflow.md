@@ -259,15 +259,11 @@ it:
    attestations are supplementary provenance; the publisher later adds mandatory Keiko release
    trust.
 
-A push to `dev` uses the shared release-candidate planner
-([ADR-0177](../adr/ADR-0177-rehearse-the-stable-release-on-every-dev-push.md)). Its
-`rehearsal-readiness` job assigns one owner. An approved unpublished SHA belongs only to the
-`stable-tag` build; an already-published version may run the full `dev-rehearsal`; stale,
-unapproved, or publish-blocked SHAs run no expensive portable jobs. A rehearsal runs every step
-above for `v<package.json version>` except tag identity and tagged-commit required-check
-verification. Its bundle is uploaded as `portable-rehearsal-assets`, which the Release workflow
-refuses. A newer `dev` push cancels an older rehearsal; tag runs and manual dispatches are never
-cancelled.
+The release-candidate planner may tag an approved, unpublished version when its `dev` squash commit
+has complete PR proof. The stable-tag workflow stages the npm root and platform archives in parallel.
+Native npm qualification uses the root tarball's immutable artifact identity and digest. An
+explicit dispatch offers unsigned portable qualification without producing a publishable stable
+bundle. See [ADR-0177](../adr/ADR-0177-rehearse-the-stable-release-on-every-dev-push.md).
 
 Version approval is a pull request: [`portable-runtime-approvals.json`](../../portable-runtime-approvals.json)
 pins the Node.js runtime version and each coding sidecar's immutable upstream commit, raw protocol

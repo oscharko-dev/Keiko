@@ -159,17 +159,12 @@ using the obsolete PR base/head. Merge groups, protected pushes and manual dispa
 existing paths (ADR-0139 D4).
 
 Only the repository owner account `oscharko` and the integrator account `HendrikD2005` may authorize
-and execute a merge into `dev`, including
-enabling GitHub native auto-merge. Agents acting under that account operate within the owner's
-explicit authorization. Integration goes through native auto-merge only, never a manual merge of a
-head whose required checks have not concluded: `dev` reuses the pull request's proof of the
-identical tree only when that run completed green, and the release reuses it for its required
-checks (ADR-0178 D8). A head merged early leaves no proof, so `dev` runs the full matrix and the
-release waits for it (Keiko 1.7.2: more than 60 minutes). Contributors may prepare PRs and repair findings, but accepting their task
-does not grant integration authority. No additional approving review is required, so owner-authored
-PRs remain possible. Required checks must succeed on the exact current head and every review
-conversation must be resolved before integration. Only `oscharko` may dismiss blocking reviews;
-approvals become stale when the reviewed changes change. These restrictions are scoped to `dev`.
+integration into `dev`. Arm GitHub native auto-merge for a signed squash merge. GitHub waits for
+all app-bound required checks on the exact current head and resolved review conversations. The
+`dev` verification and release pipeline require that green pull request's identical Git tree and
+refuse an incomplete proof (ADR-0178). Agents need explicit owner authorization to arm auto-merge.
+Contributors may prepare PRs and repair findings. Only `oscharko` may dismiss blocking reviews;
+approvals become stale when the reviewed changes change. Owner-authored PRs keep the same checks.
 CodeRabbit reviews every pull request targeting `dev` and every subsequent push with no
 auto-pause. Its status is not required because quota can omit a current-head review. When CodeRabbit
 does emit an inline finding, GitHub's required conversation-resolution rule blocks merge until its

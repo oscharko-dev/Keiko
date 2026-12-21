@@ -59,55 +59,16 @@ above succeeded and exactly the skipped jobs skipped.
 
 ## After the merge
 
-The squash merge carries the identical tree, and the pull request's last head must have a complete
-green CI run before the merge: Keiko 1.7.2 was merged without one, its `dev` run found no proof to
-reuse and ran the full matrix, and the publish waited about 45 minutes for it. The `dev` run reuses
-the hotfix pull request's proof (ADR-0178): the resolver accepts that run on a `dev` push only, names it
-`evidence-lane=hotfix`, and the coverage chain and the browser engines are not measured a
-second time. The dev run therefore takes about 4 minutes, and `release-advance.yml` dispatches the
-publish as soon as the stable tag build is green. The whole-project SonarCloud analysis skips that
-one dev push (it has no coverage to analyze); the next dev push analyzes the hotfix with it.
+Use GitHub native auto-merge with a signed squash merge into `dev`. The squash and the PR head must
+share the identical Git tree, and every app-bound required check must already have passed when the
+merge occurred. The `dev` proof job and Release Advance refuse an incomplete proof. Release-specific
+performance evidence pins have a separate green receipt on the same tree.
 
-The coverage floors and the whole-project SonarCloud analysis of a hotfix are first measured on the
-next `dev` push, after the hotfix shipped. The lane refuses gate data and test deletions so that
-this deferral cannot loosen a floor; a hotfix that edits a test is still reviewed like any change.
+The stable tag build stages one npm root tarball alongside the portable archives and release input
+verification. The native matrix consumes that exact tarball and proves Windows x64, macOS arm64,
+and Intel macOS independently. Customer-shape and macOS boundary proofs carry over when the PR
+proved them. Otherwise, the tag build supplies those gates before publication. Release publishes the
+reviewed artifacts and checks registry visibility.
 
-## Release side
-
-The stable tag build stages the npm root tarball and qualifies it on the three native targets in
-parallel with the portable assets (`portable-assets.yml`, jobs `stage-npm-root` and
-`qualify-npm-runtime`), after `release-inputs` validated the stable tag. That is every release,
-not only a hotfix. The release run then only authorizes, re-checks and publishes: the publisher
-(`scripts/release-publish.mjs`) binds the npm root and its native receipts to the successful tag
-build that `authorize` names, the same run whose portable assets ship, and binds the publish to its
-own authorized, active `npm-publish` job. Before #4931 the release run staged and qualified its own
-copy after the tag build had finished, twelve minutes in series.
-
-Nothing protecting the published artifact is skipped: the exact staged tarball is still qualified
-on every native target and verified byte for byte against those receipts, the Ed25519
-release-trust signing, npm provenance through trusted publishing, and the release-required checks
-(including CodeQL on the `dev` commit) all stay. The customer-shape journey and the macOS native
-boundary run in the release unless the pull request proved them on the same tree (ADR-0178 D7).
-
-## Minutes, push to npm
-
-Job durations measured on GitHub for the first CI run of PR #4934 (Keiko 1.7.2, 2026-12-21) and
-the 1.7.1 release (PR #4929, 2026-12-20). The hotfix-lane column is an estimate from those
-durations, not yet a measured run.
-
-| Stage                                   | Measured | Hotfix lane (estimate) | Basis                                                          |
-| --------------------------------------- | -------: | ---------------------: | -------------------------------------------------------------- |
-| Pull-request CI to green                |       48 |                  22-25 | Core quality 46.6, of it lint 27.0; CodeQL 20-25; macOS 22     |
-| Merge                                   |        1 |                      1 |                                                                |
-| dev CI on the merge commit              |    4-48¹ |                      4 | 1.7.1 reused its proof in 3.7                                  |
-| Stable tag build (parallel: CodeQL dev) |       24 |                     24 | Windows staging 18.5; npm stage and qualification 14 beside it |
-| Release run until npm accepts           |       18 |                    6-7 | authorize 0.7, publish 5.5; staging and qualification moved    |
-| npm processing until installable        |       15 |                     15 | external; 1.7.1 waited 15 min for the registry                 |
-
-¹ 4 when the dev run reused the pull request's proof; about 48 for a full matrix.
-
-Push to npm accepted: about 57 minutes (25 + 1 + 24 + 7), about 72 until npm serves the version.
-The lane takes about 25 minutes out of the pull request and keeps the dev run at the reuse time;
-moving the npm qualification into the tag build takes about 12 minutes out of the release run. A
-release run that has to execute the customer-shape journey or the macOS native boundary itself
-takes that job's time on top.
+See the [check execution map](check-execution-map.md) for baseline runs, measured durations and
+acceptance timestamps.

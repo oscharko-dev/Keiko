@@ -3,8 +3,8 @@ name: Sonar dev analysis
 # #4812 (owner decision 2026-12-17, ADR-0131 amendment 2026-12-19): the whole-project SonarCloud
 # analysis of `dev` is a signal, not a release gate. It used to run inside CI's `coverage-sonar` job
 # for 18 to 37 minutes after every merge, and the release button (release-advance.yml) waits for the
-# whole CI run to complete, so every release waited for it. It now runs here, after the CI run of a
-# `dev` push or dispatch completed green, on the coverage that run merged. A red analysis turns this
+# whole CI run to complete, so every release waited for it. It now runs here, after the CI run of an explicit
+# `dev` dispatch completed green, on the coverage that run merged. A red analysis turns this
 # workflow red and leaves `dev`'s SonarCloud overview red; it gates nothing. Pull requests keep their
 # blocking changed-file analysis in CI's `coverage-sonar` job (ADR-0131 amendment 2026-12-05).
 #
@@ -28,17 +28,17 @@ permissions: {}
 # completion this workflow skips (a pull request, another branch, or a run that did not succeed)
 # gets a group of its own, so its skipped run never displaces a pending analysis.
 concurrency:
-  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   coverage:
     name: Find the coverage the CI run merged
-    # Only a green CI run of a `dev` push or dispatch in this repository, and only while that run's
+    # Only a green CI run of a `dev` dispatch in this repository, and only while that run's
     # head is still the commit this workflow checks out.
     if: >-
       github.event.workflow_run.conclusion == 'success'
-      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.event == 'workflow_dispatch'
       && github.event.workflow_run.head_branch == 'dev'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.head_sha == github.sha

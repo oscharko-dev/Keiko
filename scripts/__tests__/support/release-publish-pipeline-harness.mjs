@@ -1624,6 +1624,16 @@ function fixtureTagBuildStageJobs(options) {
   return [
     npmQualificationJob("Validate the release inputs once", 1, options.jobs?.validation),
     npmQualificationJob("Stage the single root npm tarball", 1, options.jobs?.stage),
+    npmQualificationJob(
+      "Qualify staged Coding Workbench on customer shape",
+      1,
+      options.jobs?.customerShape,
+    ),
+    npmQualificationJob(
+      "Prove the macOS native boundary / macOS native boundary from the model's shell",
+      1,
+      options.jobs?.nativeBoundary,
+    ),
   ];
 }
 
@@ -1632,15 +1642,7 @@ function releaseJob(name, attempt, overrides) {
 }
 
 function fixtureReleaseQualificationJobs(options) {
-  const jobs = [
-    releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
-    releaseJob("Qualify staged Coding Workbench on customer shape", 1, options.jobs?.customerShape),
-    releaseJob(
-      "Prove the macOS native boundary / macOS native boundary from the model's shell",
-      1,
-      options.jobs?.nativeBoundary,
-    ),
-  ];
+  const jobs = [releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization)];
   if (options.laterFailedAuthorization === true) {
     jobs.push(releaseJob("Authorize the publish of this tag", 2, { conclusion: "failure" }));
   }

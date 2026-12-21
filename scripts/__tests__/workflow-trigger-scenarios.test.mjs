@@ -72,9 +72,18 @@ describe("CI pull-request lifecycle admission", () => {
         "secret-scan",
         "ci",
       ])
-        expect(conditionAllowsEvent(workflow.jobs[id].if, event)).toBe(true);
+        expect(
+          conditionAllowsEvent(workflow.jobs[id].if, event, "open", "refs/heads/release/1.0"),
+        ).toBe(true);
     },
   );
+
+  it("routes a dev push to the single proof job", () => {
+    const jobs = Object.entries(workflow.jobs).filter(([, job]) =>
+      conditionAllowsEvent(job.if, "push"),
+    );
+    expect(jobs.map(([id]) => id)).toEqual(["dev-tree"]);
+  });
 
   it.each([
     ["ci", "ci"],

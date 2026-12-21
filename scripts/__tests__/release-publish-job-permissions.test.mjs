@@ -29,6 +29,7 @@ describe("release publish job token", () => {
       actions: "read",
       attestations: "read",
       checks: "read",
+      "pull-requests": "read",
       contents: "write",
       deployments: "read",
       "id-token": "write",

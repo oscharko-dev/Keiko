@@ -138,6 +138,8 @@ function nativeArtifactFixture() {
   const jobs = [
     "Validate the release inputs once",
     "Stage the single root npm tarball",
+    "Qualify staged Coding Workbench on customer shape",
+    "Prove the macOS native boundary / macOS native boundary from the model's shell",
     ...names.map(
       (name) =>
         `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${name}`,
@@ -155,11 +157,7 @@ function nativeArtifactFixture() {
     artifactForRun(run, 61 + index, `npm-runtime-release-60-1-${name}`),
   );
   const releaseRun = { ...run, id: 202 };
-  const releaseJobs = [
-    "Authorize the publish of this tag",
-    "Qualify staged Coding Workbench on customer shape",
-    "Prove the macOS native boundary / macOS native boundary from the model's shell",
-  ].map((name) => ({
+  const releaseJobs = ["Authorize the publish of this tag"].map((name) => ({
     name,
     run_id: releaseRun.id,
     run_attempt: 1,
@@ -1068,7 +1066,7 @@ describe("native npm runtime qualification", () => {
     // only after that build succeeded; release-publish.mjs re-derives every receipt from it.
     const tagBuild = parse(portableWorkflow);
     expect(tagBuild.jobs["qualify-npm-runtime"]).toMatchObject({
-      needs: ["release-inputs", "stage-npm-root"],
+      needs: "stage-npm-root",
       permissions: { contents: "read" },
       uses: "./.github/workflows/coding-workbench-customer-shape.yml",
       with: { qualify_npm_runtime: true },
@@ -1288,11 +1286,9 @@ describe("native npm runtime qualification", () => {
     const customer = "Qualify staged Coding Workbench on customer shape";
     const input = (change, treeProvenJobs) => ({
       run,
-      jobs,
+      jobs: jobs.flatMap((job) => ([boundary, customer].includes(job.name) ? change(job) : [job])),
       releaseRun: release.releaseRun,
-      releaseJobs: release.releaseJobs.flatMap((job) =>
-        [boundary, customer].includes(job.name) ? change(job) : [job],
-      ),
+      releaseJobs: release.releaseJobs,
       stage,
       artifactId: stage.id,
       artifacts: [stage, ...receipts],
@@ -1440,12 +1436,11 @@ describe("native npm runtime qualification", () => {
     const tagBuild = parse(portableWorkflow);
     const stage = tagBuild.jobs["stage-npm-root"];
     expect(stage).toMatchObject({
-      needs: "release-inputs",
       "runs-on": "ubuntu-latest",
       permissions: { contents: "read" },
     });
     expect(stage.environment).toBeUndefined();
-    expect(stage.if).toContain("needs.release-inputs.result == 'success'");
+    expect(stage.needs).toBeUndefined();
     expect(stage.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(stage.steps.some((step) => step.run?.includes("--stage-release-root"))).toBe(true);
     expect(tagBuild.jobs["qualify-npm-runtime"].with).toMatchObject({
