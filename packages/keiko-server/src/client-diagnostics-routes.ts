@@ -1476,6 +1476,8 @@ const CLIENT_EVIDENCE_INSPECTED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const RESTORED_RUN_COUNT = { type: "integer", dataClass: "count", required: true } as const;
+
 // #3876 review: after a reload the Workbench restores a settled run's conversation from Coding
 // History into the timeline, within the safe-activity contract's bounds, and shows what the feed
 // cannot carry in the transcript. One line per distinct restoration: where the run's messages went,
@@ -1490,12 +1492,12 @@ const CLIENT_CODING_RUN_RESTORED_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "client-diagnostics-routes.logCodingClientReport",
   fields: {
-    timelineCount: { type: "integer", dataClass: "count", required: true },
-    transcriptCount: { type: "integer", dataClass: "count", required: true },
-    cutCount: { type: "integer", dataClass: "count", required: true },
-    turnCount: { type: "integer", dataClass: "count", required: true },
-    feedBytes: { type: "integer", dataClass: "count", required: true },
-    transcriptChars: { type: "integer", dataClass: "count", required: true },
+    timelineCount: RESTORED_RUN_COUNT,
+    transcriptCount: RESTORED_RUN_COUNT,
+    cutCount: RESTORED_RUN_COUNT,
+    turnCount: RESTORED_RUN_COUNT,
+    feedBytes: RESTORED_RUN_COUNT,
+    transcriptChars: RESTORED_RUN_COUNT,
     historyTruncated: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },

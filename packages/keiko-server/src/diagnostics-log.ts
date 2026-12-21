@@ -11,6 +11,10 @@ import {
 import { providerErrorDetail } from "@oscharko-dev/keiko-model-gateway";
 
 import { isValidCorrelationId } from "./correlation.js";
+import {
+  ROLLBACK_INCOMPLETE_MESSAGE,
+  WRITE_ROLLED_BACK_MESSAGE,
+} from "./editor/changesetWriteFailure.js";
 
 import {
   contentFreeErrorClass,
@@ -837,6 +841,8 @@ export const DEFAULT_SERVER_DIAGNOSTIC_SUMMARY = "server-operation-failed";
 // `allowlistedSummary`, so a record whose `message` fails the runtime check does not leak — it
 // silently loses its summary on the log line instead of ever being echoed as-is.
 const SERVER_DIAGNOSTIC_SUMMARIES = [
+  WRITE_ROLLED_BACK_MESSAGE,
+  ROLLBACK_INCOMPLETE_MESSAGE,
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   "jira-private-input-activity-log-failed",
   "jira-private-input-cleanup-failed",
@@ -855,8 +861,6 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "The selected changeset projection failed.",
   "The selected changeset no longer passes patch validation.",
   "The changeset could not be applied atomically.",
-  "The changeset write failed and was rolled back.",
-  "The changeset write failed. Some files could not be restored. Review the workspace.",
   "The bounded status read was unavailable.",
   "The bounded diff read was unavailable.",
   "The bounded blame read was unavailable.",

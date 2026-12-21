@@ -2997,25 +2997,7 @@
     },
     {
       "path": "packages/keiko-server/src/editor/agentRoutes.ts",
-      "owner": "changesetWorkspaceFs",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/agentRoutes.ts",
-      "owner": "claimRuntimeMutation",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/agentRoutes.ts",
       "owner": "editorWorkspaceTrust",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/agentRoutes.ts",
-      "owner": "matchesRuntimeMutationLease",
       "kind": "unregistered-catch",
       "count": 1
     },
