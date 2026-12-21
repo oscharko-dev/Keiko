@@ -2905,6 +2905,11 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     });
   }
 
+  function expectEvidenceBasedReport(guidance: unknown): void {
+    expect(guidance).not.toMatch(/the change is applied/iu);
+    expect(guidance).toContain("Report only edits confirmed by tool results");
+  }
+
   it.each([
     ["install-scripts-required", /names an install script/u],
     ["package-manager-unsupported", /belong to Yarn or pnpm/u],
@@ -2921,6 +2926,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       expect(result).toMatchObject({ status: "failed", reasonCode: "VERIFICATION_FAILED" });
       const guidance = (result as { readonly guidance?: unknown }).guidance;
       expect(guidance).toMatch(words);
+      expectEvidenceBasedReport(guidance);
       expect(guidance).toMatch(/Nothing was verified/u);
       expect(guidance).toMatch(/Do not retry keiko_verification unchanged/u);
     },
@@ -2928,7 +2934,9 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
 
   it("tells the model the general sentence for any other failure of its shell's installation", async () => {
     const result = await modelResult(dependencyFailure("timed-out", "host-shell"));
-    expect((result as { readonly guidance?: unknown }).guidance).toMatch(
+    const guidance = (result as { readonly guidance?: unknown }).guidance;
+    expectEvidenceBasedReport(guidance);
+    expect(guidance).toMatch(
       /could not install this project's dependencies, so nothing was verified/u,
     );
   });
