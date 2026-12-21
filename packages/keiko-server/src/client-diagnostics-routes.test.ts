@@ -4490,7 +4490,113 @@ it.each([
 );
 
 it.each([
+  ["started", { action: "voice", topic: "chat", voice: {} }, {}],
+  [
+    "settled",
+    { action: "voice", topic: "chat", voice: { state: "speech-to-text" } },
+    { helpVoiceState: "speech-to-text" },
+  ],
+  [
+    "started",
+    { action: "turn", topic: "chat", turn: { pause: "long" } },
+    { helpAnswerPause: "long" },
+  ],
+  [
+    "settled",
+    {
+      action: "turn",
+      topic: "chat",
+      turn: {
+        pause: "normal",
+        bargeIn: "reading",
+        outcome: "interrupted",
+        listenMs: 2_400,
+        transcribeMs: 310,
+        answerMs: 900,
+        speakMs: 1_700,
+      },
+    },
+    {
+      helpAnswerPause: "normal",
+      helpBargeIn: "reading",
+      helpTurnOutcome: "interrupted",
+      helpListenMs: 2_400,
+      helpTranscribeMs: 310,
+      helpAnswerMs: 900,
+      helpSpeakMs: 1_700,
+    },
+  ],
+  [
+    "settled",
+    {
+      action: "turn",
+      topic: "chat",
+      turn: { pause: "short", bargeIn: "none", outcome: "unheard", listenMs: 0 },
+    },
+    {
+      helpAnswerPause: "short",
+      helpBargeIn: "none",
+      helpTurnOutcome: "unheard",
+      helpListenMs: 0,
+    },
+  ],
+] as const)(
+  "persists a window help voice or turn %s line with its closed values and durations (#4655)",
+  async (phase, windowHelp, fields) => {
+    const sink = captureServerLog();
+    const body = {
+      kind: "stage",
+      stage: "window help",
+      phase,
+      ordinal: 1,
+      correlationId: "window-help-turn-123",
+      windowHelp,
+      ...(phase === "settled" ? { durationMs: 5_310 } : {}),
+    };
+    expect((await handleClientDiagnosticIngest(context(JSON.stringify(body)))).status).toBe(204);
+    const events = clientStageEvents(sink, `client.stage.${phase}`);
+    expect(events).toHaveLength(1);
+    const line = formatActivityLogProofLine(events[0] ?? {});
+    if (phase === "started") expectActivityLogProof("client.stage.started.line", line);
+    else expectActivityLogProof("client.stage.settled.line", line);
+    const parsed: Record<string, unknown> = JSON.parse(line) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      level: "info",
+      correlationId: body.correlationId,
+      stage: "window-help",
+      helpAction: windowHelp.action,
+      helpTopic: "chat",
+      completeness: "complete",
+      loss: "none",
+    });
+    // Every help field the line carries, so that an unreached part of a turn stays absent.
+    const own = Object.entries(parsed).filter(
+      ([name]) => name.startsWith("help") && name !== "helpAction" && name !== "helpTopic",
+    );
+    expect(Object.fromEntries(own)).toEqual(fields);
+  },
+);
+
+it.each([
   ["no evidence", { stage: "window help" }],
+  [
+    "a spoken turn's words",
+    {
+      stage: "window help",
+      windowHelp: {
+        action: "turn",
+        topic: "chat",
+        turn: { pause: "normal", transcript: "PRIVATE" },
+      },
+    },
+  ],
+  [
+    "a voice state's model",
+    {
+      stage: "window help",
+      windowHelp: { action: "voice", topic: "chat", voice: { model: "PRIVATE" } },
+    },
+  ],
   [
     "a pointed control's name",
     {

@@ -70,6 +70,16 @@ describe("pointer guards", () => {
     expect(isInteractiveControlTarget(target)).toBe(true);
     expect(isTextEntryTarget(target)).toBe(true);
   });
+
+  // The help orb's panel is a native dialog on the canvas; a marquee started there took the click
+  // from the label of its radio buttons (#4655).
+  it("treats plain text in a native dialog as interactive, like a dialog named by its role", () => {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<dialog open><label><input type="radio" /><span>Short</span></label></dialog>';
+    expect(isInteractiveSurfaceTarget(host.querySelector("span"))).toBe(true);
+    expect(isInteractiveSurfaceTarget(host)).toBe(false);
+  });
 });
 
 describe("embedded clipboard surface guard (issue #2710 / ADR-0123 D6)", () => {

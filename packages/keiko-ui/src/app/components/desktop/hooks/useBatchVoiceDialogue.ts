@@ -26,6 +26,8 @@ export interface BatchVoiceDialogueOptions {
   readonly captureOwner: string;
   readonly captureLease: symbol;
   readonly submit: (text: string, correlationId: string) => Promise<SendMessageOutcome> | undefined;
+  // The correlation a surface already follows this turn under; without one, the turn gets its own.
+  readonly turnCorrelationId?: (() => string | undefined) | undefined;
   readonly dictation?:
     Pick<UseDictationOptions, "createRecorder" | "transcribe" | "vad"> | undefined;
   readonly prepareCanonicalVoiceHasher?: (() => Promise<void>) | undefined;
@@ -171,8 +173,10 @@ function observeBatchDelivery(
   );
 }
 
+type TurnDelivery = Pick<BatchVoiceDialogueOptions, "submit" | "turnCorrelationId">;
+
 function useBatchTurnAdmission(
-  submitRef: { readonly current: BatchVoiceDialogueOptions["submit"] },
+  turnRef: { readonly current: TurnDelivery },
   flagsRef: BatchTurnDelivery["flagsRef"],
   setWaiting: (value: boolean) => void,
   setError: (value: string) => void,
@@ -182,8 +186,9 @@ function useBatchTurnAdmission(
     (text: string): void => {
       const flags = flagsRef.current;
       if (!flags.active) return;
-      const correlationId = crypto.randomUUID();
-      const delivery = submitRef.current(text, correlationId);
+      const { submit, turnCorrelationId } = turnRef.current;
+      const correlationId = turnCorrelationId?.() ?? crypto.randomUUID();
+      const delivery = submit(text, correlationId);
       if (delivery === undefined) {
         reportBatchStage("queue-unavailable", correlationId, flags.sessionCorrelationId);
         setFailedTranscript(text);
@@ -199,7 +204,7 @@ function useBatchTurnAdmission(
         setFailedTranscript,
       });
     },
-    [submitRef, flagsRef, setWaiting, setError, setFailedTranscript],
+    [turnRef, flagsRef, setWaiting, setError, setFailedTranscript],
   );
 }
 
@@ -238,9 +243,9 @@ function useBatchDeliveryLifecycle(
   return { activate, deactivate, clearError, takeSettledAnswer };
 }
 
-function useBatchTurnDelivery(submit: BatchVoiceDialogueOptions["submit"]): BatchTurnDelivery {
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
+function useBatchTurnDelivery(turn: TurnDelivery): BatchTurnDelivery {
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
   const flagsRef = useRef<DeliveryFlags>({
     active: false,
     generation: 0,
@@ -252,7 +257,7 @@ function useBatchTurnDelivery(submit: BatchVoiceDialogueOptions["submit"]): Batc
   const [error, setError] = useState<string | undefined>(undefined);
   const [failedTranscript, setFailedTranscript] = useState<string | undefined>();
   const acceptTranscript = useBatchTurnAdmission(
-    submitRef,
+    turnRef,
     flagsRef,
     setWaitingForAnswer,
     setError,
@@ -483,7 +488,7 @@ function captureDiagnostics(flagsRef: {
 }
 
 export function useBatchVoiceDialogue(options: BatchVoiceDialogueOptions): BatchVoiceDialogue {
-  const delivery = useBatchTurnDelivery(options.submit);
+  const delivery = useBatchTurnDelivery(options);
   const { flagsRef, acceptTranscript, activate, deactivate, clearError, takeSettledAnswer } =
     delivery;
   const interruptRef = useRef<() => void>(() => {});

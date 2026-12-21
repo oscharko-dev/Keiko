@@ -51,7 +51,7 @@ export interface GuideVoice {
 }
 
 /** A voice is usable once the gateway maps at least one persona to it, whoever provides it. */
-function canSpeak(capability: VoiceCapabilityResolution | undefined): boolean {
+export function canSpeak(capability: VoiceCapabilityResolution | undefined): boolean {
   return supportsSpeechOutput(capability) && (capability?.availableVoicePersonas.length ?? 0) > 0;
 }
 

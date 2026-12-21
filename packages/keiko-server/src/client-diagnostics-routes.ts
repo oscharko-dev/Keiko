@@ -92,11 +92,16 @@ import {
   CLIENT_CHAT_HISTORY_DELETION_ACTIONS,
   CLIENT_BROWSER_APPROVAL_OUTCOMES,
   CLIENT_WINDOW_HELP_ACTIONS,
+  CLIENT_WINDOW_HELP_BARGE_INS,
+  CLIENT_WINDOW_HELP_PAUSES,
   CLIENT_WINDOW_HELP_POINT_MODES,
   CLIENT_WINDOW_HELP_POINT_OUTCOMES,
   CLIENT_WINDOW_HELP_READ_MODES,
   CLIENT_WINDOW_HELP_TOPICS,
   CLIENT_WINDOW_HELP_TRIGGERS,
+  CLIENT_WINDOW_HELP_TURN_DURATIONS,
+  CLIENT_WINDOW_HELP_TURN_OUTCOMES,
+  CLIENT_WINDOW_HELP_VOICE_STATES,
   CLIENT_MODULE_LOAD_FAILURES,
   CLIENT_COMPOSER_ACTIVITIES,
   CLIENT_COMPOSER_CODE_STAGES,
@@ -771,6 +776,34 @@ const CLIENT_STAGE_FIELDS = {
     required: false,
     values: CLIENT_WINDOW_HELP_POINT_OUTCOMES,
   },
+  helpVoiceState: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_VOICE_STATES,
+  },
+  helpAnswerPause: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_PAUSES,
+  },
+  helpBargeIn: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_BARGE_INS,
+  },
+  helpTurnOutcome: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_TURN_OUTCOMES,
+  },
+  helpListenMs: { type: "integer", dataClass: "duration", required: false },
+  helpTranscribeMs: { type: "integer", dataClass: "duration", required: false },
+  helpAnswerMs: { type: "integer", dataClass: "duration", required: false },
+  helpSpeakMs: { type: "integer", dataClass: "duration", required: false },
 } as const;
 
 const CLIENT_STAGE_STARTED_OPERATION = defineActivityLogOperation({
@@ -2947,20 +2980,59 @@ function windowHelpPointingActivityFields(
   };
 }
 
+type WindowHelpTurnActivityFields = Pick<
+  ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
+  | "helpAnswerPause"
+  | "helpBargeIn"
+  | "helpTurnOutcome"
+  | "helpListenMs"
+  | "helpTranscribeMs"
+  | "helpAnswerMs"
+  | "helpSpeakMs"
+>;
+
+const HELP_TURN_DURATION_FIELDS = {
+  listenMs: "helpListenMs",
+  transcribeMs: "helpTranscribeMs",
+  answerMs: "helpAnswerMs",
+  speakMs: "helpSpeakMs",
+} as const satisfies Record<
+  (typeof CLIENT_WINDOW_HELP_TURN_DURATIONS)[number],
+  keyof WindowHelpTurnActivityFields
+>;
+
+function windowHelpTurnActivityFields(
+  turn: ClientWindowHelpEvidence["turn"],
+): WindowHelpTurnActivityFields {
+  if (turn === undefined) return {};
+  const fields: {
+    -readonly [name in keyof WindowHelpTurnActivityFields]: WindowHelpTurnActivityFields[name];
+  } = { helpAnswerPause: turn.pause };
+  if (turn.bargeIn !== undefined) fields.helpBargeIn = turn.bargeIn;
+  if (turn.outcome !== undefined) fields.helpTurnOutcome = turn.outcome;
+  for (const part of CLIENT_WINDOW_HELP_TURN_DURATIONS) {
+    const duration = turn[part];
+    if (duration !== undefined) fields[HELP_TURN_DURATION_FIELDS[part]] = duration;
+  }
+  return fields;
+}
+
 function windowHelpActivityFields(
   evidence: ClientWindowHelpEvidence | undefined,
-): Pick<
-  ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
-  | "helpAction"
-  | "helpTopic"
-  | "helpTrigger"
-  | "helpReadMode"
-  | "helpStepCount"
-  | "helpStepsReached"
-  | "helpPointMode"
-  | "helpStep"
-  | "helpPointOutcome"
-> {
+): WindowHelpTurnActivityFields &
+  Pick<
+    ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
+    | "helpAction"
+    | "helpTopic"
+    | "helpTrigger"
+    | "helpReadMode"
+    | "helpStepCount"
+    | "helpStepsReached"
+    | "helpPointMode"
+    | "helpStep"
+    | "helpPointOutcome"
+    | "helpVoiceState"
+  > {
   if (evidence === undefined) return {};
   return {
     helpAction: evidence.action,
@@ -2968,6 +3040,8 @@ function windowHelpActivityFields(
     ...(evidence.trigger === undefined ? {} : { helpTrigger: evidence.trigger }),
     ...windowHelpReadingActivityFields(evidence.reading),
     ...windowHelpPointingActivityFields(evidence.pointing),
+    ...(evidence.voice?.state === undefined ? {} : { helpVoiceState: evidence.voice.state }),
+    ...windowHelpTurnActivityFields(evidence.turn),
   };
 }
 

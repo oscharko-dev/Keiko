@@ -70,6 +70,7 @@ export function isInteractiveSurfaceTarget(target: EventTarget | null): boolean 
         "summary",
         "[role='button']",
         "[role='checkbox']",
+        "dialog",
         "[role='dialog']",
         "[role='link']",
         "[role='menuitem']",

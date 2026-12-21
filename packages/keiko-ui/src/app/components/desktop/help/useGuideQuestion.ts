@@ -22,7 +22,7 @@ export interface GuideQuestion {
   /** How many questions were asked so far. */
   readonly asked: number;
   /** Settles with the question's exchange once it is answered or failed, or null if it was dropped. */
-  readonly ask: (question: string) => Promise<GuideExchange | null>;
+  readonly ask: (question: string, correlationId?: string) => Promise<GuideExchange | null>;
   /** Puts the question away, and stops an answer still being worked on. */
   readonly dismiss: () => void;
 }
@@ -47,14 +47,14 @@ export function useGuideQuestion(context: QuestionContext): GuideQuestion {
     cancel();
     setExchange(null);
   }, [cancel]);
-  const ask = async (question: string): Promise<GuideExchange | null> => {
+  const ask: GuideQuestion["ask"] = async (question, correlationId) => {
     cancel();
     const request = new AbortController();
     running.current = request;
     const asking = { id: asked + 1, question };
     setAsked(asking.id);
     setExchange({ ...asking, status: "thinking" });
-    const settled = await answerOf(asking, request.signal);
+    const settled = await answerOf(asking, request.signal, correlationId);
     if (request.signal.aborted) return null;
     setExchange(settled);
     return settled;
@@ -62,9 +62,11 @@ export function useGuideQuestion(context: QuestionContext): GuideQuestion {
   const answerOf = (
     asking: Pick<GuideExchange, "id" | "question">,
     signal: AbortSignal,
+    correlationId: string | undefined,
   ): Promise<GuideExchange> => {
     const { question } = asking;
-    return askHelpQuestion({ ...context, question, history: history.current }, signal).then(
+    const input = { ...context, question, history: history.current };
+    return askHelpQuestion(input, signal, correlationId).then(
       (response) => {
         if (!signal.aborted)
           history.current = [...history.current, { question, ...response }].slice(

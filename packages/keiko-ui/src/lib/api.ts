@@ -750,13 +750,17 @@ export interface VoiceTranscriptionResult {
   readonly durationMs?: number;
 }
 
+// `correlationId` joins the request to the spoken turn its caller follows.
 export async function transcribeDictation(
   input: VoiceTranscriptionRequest,
+  correlationId?: string,
 ): Promise<VoiceTranscriptionResult> {
-  return fetchJson<VoiceTranscriptionResult>("/api/voice/transcribe", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  return fetchJson<VoiceTranscriptionResult>(
+    "/api/voice/transcribe",
+    { method: "POST", body: JSON.stringify(input) },
+    undefined,
+    correlationId,
+  );
 }
 
 // Issue #1558, Epic #1556 — assistant speech output. Posts the visible assistant answer text to the

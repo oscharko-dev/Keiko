@@ -334,6 +334,39 @@ describe("turn-based Digital Twin", () => {
     unmount();
   });
 
+  it("submits a turn under the correlation its surface already gave it (#4655)", async () => {
+    const lease = Symbol("dialogue");
+    expect(claimVoiceCapture("orb", lease)).toBe(true);
+    const submit = vi.fn(async (_text: string, _correlationId: string) => ({
+      status: "completed" as const,
+      assistantMessageId: "answer-1",
+    }));
+    const submitted: (string | undefined)[] = [];
+    setClientDiagnosticWriter((_message, meta) => {
+      if (meta?.voiceDialogueStage === "turn-submitted") submitted.push(meta.correlationId);
+    });
+    const { result, unmount } = renderHook(() =>
+      useBatchVoiceDialogue({
+        captureOwner: "orb",
+        captureLease: lease,
+        submit,
+        turnCorrelationId: () => "ui-turn-1",
+        prepareCanonicalVoiceHasher: async () => {},
+        dictation: {
+          createRecorder: () => fakeRecorder().recorder,
+          transcribe: async () => ({ transcript: "spoken question" }),
+          vad: silentVad,
+        },
+      }),
+    );
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.dictation.phase).toBe("recording"));
+    act(() => result.current.dictation.stop());
+    await waitFor(() => expect(submit).toHaveBeenCalledWith("spoken question", "ui-turn-1"));
+    expect(submitted).toEqual(["ui-turn-1"]);
+    unmount();
+  });
+
   it.each(["speech-onset", "button", "natural-completion"] as const)(
     "preserves capture through %s without dropping or restarting its first words",
     async (action) => {

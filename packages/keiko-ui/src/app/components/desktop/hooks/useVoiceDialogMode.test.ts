@@ -105,6 +105,22 @@ describe("useVoiceDialogMode — availability gating", () => {
     expect(result.current.available).toBe(false);
   });
 
+  it("offers an STT-only deployment to a surface that shows its answers (#4655)", () => {
+    const { result, rerender } = renderHook(
+      ({ capability }: { capability: VoiceCapabilityResolution | undefined }) =>
+        useVoiceDialogMode({ capability, showsAnswers: true }),
+      { initialProps: { capability: STT as VoiceCapabilityResolution | undefined } },
+    );
+    expect(result.current.available).toBe(true);
+    expect(result.current.capture).toBe("batch");
+    act(() => {
+      expect(result.current.enter()).toBe(true);
+    });
+    expect(result.current.active).toBe(true);
+    rerender({ capability: undefined });
+    expect(result.current.active).toBe(false);
+  });
+
   it("is unavailable for a 'speech-output' deployment (no user speech capture)", () => {
     const { result } = renderHook(() => useVoiceDialogMode({ capability: SPEECH_OUTPUT }));
     expect(result.current.available).toBe(false);

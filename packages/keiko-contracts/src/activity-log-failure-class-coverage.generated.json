@@ -9943,6 +9943,30 @@
               "required": false
             },
             {
+              "name": "helpAnswerMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "helpAnswerPause",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpBargeIn",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpListenMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "helpPointMode",
               "type": "string",
               "dataClass": "closed-enum",
@@ -9958,6 +9982,12 @@
               "name": "helpReadMode",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpSpeakMs",
+              "type": "integer",
+              "dataClass": "duration",
               "required": false
             },
             {
@@ -9985,7 +10015,25 @@
               "required": false
             },
             {
+              "name": "helpTranscribeMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "helpTrigger",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpTurnOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpVoiceState",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -10057,7 +10105,14 @@
               "required": false
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "digest",
+            "duration",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -10105,6 +10160,30 @@
               "required": false
             },
             {
+              "name": "helpAnswerMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "helpAnswerPause",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpBargeIn",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpListenMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "helpPointMode",
               "type": "string",
               "dataClass": "closed-enum",
@@ -10120,6 +10199,12 @@
               "name": "helpReadMode",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpSpeakMs",
+              "type": "integer",
+              "dataClass": "duration",
               "required": false
             },
             {
@@ -10147,7 +10232,25 @@
               "required": false
             },
             {
+              "name": "helpTranscribeMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "helpTrigger",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpTurnOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpVoiceState",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -10171,7 +10274,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

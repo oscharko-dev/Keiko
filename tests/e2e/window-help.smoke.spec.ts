@@ -11,6 +11,7 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
+import { fakeDictationMediaInit } from "./support/dictation-media.js";
 
 test.use({ viewport: { width: 1600, height: 1000 } });
 
@@ -536,6 +537,191 @@ test("window help @smoke — without an active chat model the Keiko orb reads an
   await expect(panel.getByRole("textbox")).toHaveCount(0);
   await panel.getByRole("button", { name: "Open model settings" }).press("Enter");
   await expect(page.locator('.window[data-window-id^="settings"]')).toBeVisible();
+});
+
+declare global {
+  interface Window {
+    /** How loud the fake microphone is; the test speaks by raising it. */
+    __micLevel?: number;
+    /** The words Keiko is saying now end when the test says so. */
+    __finishSpeaking?: () => void;
+  }
+}
+
+// A microphone whose loudness the test sets, and a player that ends when the test says so: the orb's
+// own voice detector, recorder and playback run on them without any audio hardware (#4655).
+const VOICE_MEDIA_INIT = `${fakeDictationMediaInit("grant")}
+  window.__micLevel = 0;
+  window.AudioContext = class {
+    constructor() { this.state = "running"; }
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createAnalyser() {
+      return { fftSize: 0, getFloatTimeDomainData: (samples) => samples.fill(window.__micLevel) };
+    }
+    close() { return Promise.resolve(); }
+  };
+  window.Audio = class extends EventTarget {
+    constructor() { super(); this.duration = 1; this.currentTime = 0; this.paused = true; }
+    play() {
+      this.paused = false;
+      window.__finishSpeaking = () => this.onended?.();
+      this.onplaying?.();
+      return Promise.resolve();
+    }
+    pause() { this.paused = true; }
+  };
+`;
+
+/** The gateway's answer about voice; which half it offers decides what the orb shows. */
+function voiceOffer(speaks: boolean, listens: boolean): Record<string, unknown> {
+  const profile = speaks ? "speech-output" : "speech-to-text";
+  return {
+    available: speaks || listens,
+    profile: speaks || listens ? profile : "none",
+    capabilities: { speechToText: listens, speechOutput: speaks, realtimeVoice: false },
+    transport: { websocketControl: false, webrtcMedia: false },
+    availableVoicePersonas: speaks ? ["neutral"] : [],
+  };
+}
+
+interface HelpEvidence {
+  readonly action: string;
+  readonly voice?: { readonly state?: string };
+  readonly turn?: Readonly<Record<string, unknown>>;
+}
+
+interface VoiceTraffic {
+  readonly spoken: string[];
+  readonly transcribed: string[];
+  readonly evidence: HelpEvidence[];
+}
+
+const VOICE_QUESTION = "Where do I start?";
+const VOICE_ANSWER = "Start with the second step.";
+
+async function mockVoice(page: Page, speaks: boolean, listens: boolean): Promise<VoiceTraffic> {
+  const traffic: VoiceTraffic = { spoken: [], transcribed: [], evidence: [] };
+  await page.addInitScript(VOICE_MEDIA_INIT);
+  await mockModels(page, [chatModel("e2e-chat-model", true)]);
+  const answers: Record<string, (body: string) => Record<string, unknown>> = {
+    "/api/voice/capability": () => ({ voice: voiceOffer(speaks, listens) }),
+    "/api/voice/speak": (body) => {
+      traffic.spoken.push((JSON.parse(body) as { text: string }).text);
+      return { audio: "QUJD", mimeType: "audio/mpeg" };
+    },
+    "/api/voice/transcribe": (body) => {
+      traffic.transcribed.push((JSON.parse(body) as { mimeType: string }).mimeType);
+      return { transcript: VOICE_QUESTION };
+    },
+    "/api/desktop/help/answer": () => ({
+      source: { kind: "step", step: 2 },
+      answer: VOICE_ANSWER,
+    }),
+  };
+  await page.route(
+    (url) => url.pathname in answers,
+    (route) => {
+      const answer = answers[new URL(route.request().url()).pathname];
+      return route.fulfill({ json: answer?.(route.request().postData() ?? "") });
+    },
+  );
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/api/diagnostics/client")) return;
+    const { windowHelp } = request.postDataJSON() as { windowHelp?: HelpEvidence };
+    if (windowHelp !== undefined) traffic.evidence.push(windowHelp);
+  });
+  return traffic;
+}
+
+async function askAloud(page: Page, panel: Locator): Promise<void> {
+  await panel.getByRole("button", { name: "Talk to Keiko" }).press("Enter");
+  await expect(page.locator("[data-orb-state]")).toHaveAttribute(
+    "data-orb-state",
+    /listening|reading/,
+  );
+  const pause = panel.locator("[data-pausing]");
+  await expect(pause).toHaveAttribute("data-pausing", "false");
+  await expect(panel.getByRole("radio", { name: "Medium 2 s" })).toBeChecked();
+  await panel.getByText("Short 1.2 s", { exact: true }).click();
+  await expect(panel.getByRole("radio", { name: "Short 1.2 s" })).toBeChecked();
+  await page.evaluate(() => {
+    window.__micLevel = 0.5;
+  });
+  // Hearing the person holds the reading; only then does silence start the pause.
+  await expect(panel.getByRole("button", { name: "Continue reading" })).toBeVisible();
+  await page.evaluate(() => {
+    window.__micLevel = 0;
+  });
+  await expect(pause).toHaveAttribute("data-pausing", "true");
+}
+
+// What the orb offers follows the gateway for each half on its own: speech output decides whether
+// Keiko speaks, speech recognition whether he listens, and the text field is always there (#4655).
+for (const { state, speaks, listens } of [
+  { state: "both", speaks: true, listens: true },
+  { state: "speech-output", speaks: true, listens: false },
+  { state: "speech-to-text", speaks: false, listens: true },
+  { state: "none", speaks: false, listens: false },
+]) {
+  test(`window help @smoke — the Keiko orb with voice state ${state} offers the matching controls`, async ({
+    page,
+  }) => {
+    const traffic = await mockVoice(page, speaks, listens);
+    const { guide, panel } = await openFilesOrb(page);
+    const microphone = panel.getByRole("button", { name: "Talk to Keiko" });
+    await expect(page.locator("[data-orb-state]")).toHaveAttribute("data-orb-state", "reading");
+    await expect(panel.getByRole("textbox", { name: "Question about this guide" })).toBeEnabled();
+    await expect
+      .poll(() => traffic.evidence.filter(({ action }) => action === "voice").at(-1)?.voice)
+      .toEqual({ state });
+    await expect(microphone).toHaveCount(listens ? 1 : 0);
+    if (speaks) {
+      await expect.poll(() => traffic.spoken[0]).toMatch(/^Hello, I'm Keiko\./);
+    } else {
+      // Without a voice the guide starts in text, at its own first words.
+      await expect(guide.locator("[data-reading]")).toHaveCount(1);
+      expect(traffic.spoken).toEqual([]);
+    }
+
+    if (listens) {
+      await askAloud(page, panel);
+      await expect(panel.getByText(VOICE_ANSWER, { exact: true })).toBeVisible();
+      expect(traffic.transcribed).toHaveLength(1);
+      if (speaks) {
+        await expect.poll(() => traffic.spoken.at(-1)).toBe(VOICE_ANSWER);
+        await expect(page.locator("[data-orb-state]")).toHaveAttribute(
+          "data-orb-state",
+          "speaking",
+        );
+        await page.evaluate(() => window.__finishSpeaking?.());
+      }
+      // The microphone listens again, and the reading stays where the question held it.
+      await expect(page.locator("[data-orb-state]")).toHaveAttribute("data-orb-state", "listening");
+      await expect(panel.getByRole("button", { name: "Continue reading" })).toBeVisible();
+      await expect
+        .poll(() => traffic.evidence.filter(({ action }) => action === "turn").at(-1)?.turn)
+        .toMatchObject({ pause: "short", bargeIn: "reading", outcome: "answered" });
+      expect(JSON.stringify(traffic.evidence)).not.toContain(VOICE_QUESTION);
+    }
+    for (const surface of ['.window[data-window-id^="help"]', '[aria-label^="Keiko reads: "]']) {
+      const violations = seriousOrCritical(await runAxe(page, surface));
+      expect(violations, formatViolations(violations)).toEqual([]);
+    }
+  });
+}
+
+test("window help @smoke — a refused microphone leaves the Keiko orb its text field", async ({
+  page,
+}) => {
+  await mockVoice(page, true, true);
+  await page.addInitScript(fakeDictationMediaInit("deny"));
+  const { panel } = await openFilesOrb(page);
+  await panel.getByRole("button", { name: "Talk to Keiko" }).press("Enter");
+  await expect(panel.getByRole("alert")).toContainText("Keiko may not use the microphone.");
+  const field = panel.getByRole("textbox", { name: "Question about this guide" });
+  await field.fill(VOICE_QUESTION);
+  await field.press("Enter");
+  await expect(panel.getByText(VOICE_ANSWER, { exact: true })).toBeVisible();
 });
 
 test("window help @smoke — the Keiko orb skips its flight with reduced motion", async ({

@@ -1,11 +1,18 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { synthesizeAssistantSpeech } from "@/lib/api";
+import type { ClientWindowHelpEvidence } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  fetchVoiceCapability,
+  subscribeVoiceCapabilityInvalidation,
+  synthesizeAssistantSpeech,
+  transcribeDictation,
+} from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import type { VoiceCapabilityResolution } from "@/lib/types";
 import { useBatchVoiceDialogue, type BatchVoiceDialogue } from "../hooks/useBatchVoiceDialogue";
 import { useVoiceCapability } from "../hooks/useVoiceCapability";
+import { ANSWER_PAUSE_MS, ANSWER_PAUSE_STORAGE_KEY } from "./answerPause";
 import { guideSegments } from "./guideReading";
 import { askHelpQuestion } from "./helpAnswerApi";
 import { spokenSegment } from "./guideUtterance";
@@ -24,7 +31,10 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  fetchVoiceCapability: vi.fn(),
+  subscribeVoiceCapabilityInvalidation: vi.fn(),
   synthesizeAssistantSpeech: vi.fn(),
+  transcribeDictation: vi.fn(),
 }));
 vi.mock("./helpAnswerApi", () => ({ askHelpQuestion: vi.fn() }));
 vi.mock("../hooks/useVoiceCapability", async (importOriginal) => ({
@@ -49,12 +59,50 @@ const en = (
 ): string => translateOptionalWidget("en", key, values);
 const segments = guideSegments(helpContent("localKnowledge"), en);
 
+/** What the orb reported to the Activity Log for one kind of help action, in order. */
+function evidence(action: ClientWindowHelpEvidence["action"]): readonly {
+  readonly phase: string;
+  readonly correlationId: string | undefined;
+  readonly windowHelp: ClientWindowHelpEvidence;
+}[] {
+  return report.mock.calls.flatMap(([, meta]) => {
+    const stage = meta?.stageReport;
+    return stage?.windowHelp?.action === action
+      ? [
+          {
+            phase: stage.phase,
+            correlationId: meta?.correlationId,
+            windowHelp: stage.windowHelp,
+          },
+        ]
+      : [];
+  });
+}
+
 const VOICE: VoiceCapabilityResolution = {
   available: true,
   profile: "full-realtime",
   capabilities: { speechToText: true, speechOutput: true, realtimeVoice: false },
   transport: { websocketControl: false, webrtcMedia: false },
   availableVoicePersonas: ["neutral"],
+};
+
+const LISTENS_ONLY: VoiceCapabilityResolution = {
+  ...VOICE,
+  profile: "speech-to-text",
+  capabilities: { ...VOICE.capabilities, speechOutput: false },
+};
+const SPEAKS_ONLY: VoiceCapabilityResolution = {
+  ...VOICE,
+  profile: "speech-output",
+  capabilities: { ...VOICE.capabilities, speechToText: false },
+};
+const NO_VOICE: VoiceCapabilityResolution = {
+  ...VOICE,
+  available: false,
+  profile: "none",
+  capabilities: { speechToText: false, speechOutput: false, realtimeVoice: false },
+  availableVoicePersonas: [],
 };
 
 class FakeAudio extends EventTarget {
@@ -100,7 +148,9 @@ beforeEach(() => {
     },
   );
   Object.assign(URL, { createObjectURL: () => "blob:clip", revokeObjectURL: () => undefined });
-  capability.mockReturnValue(VOICE);
+  localStorage.clear();
+  offer(VOICE);
+  vi.mocked(subscribeVoiceCapabilityInvalidation).mockReturnValue(() => undefined);
   speak.mockResolvedValue({ audio: "QUJDRA==", mimeType: "audio/mpeg" });
   batch.mockImplementation(
     () =>
@@ -118,6 +168,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
+
+/** What the gateway offers from now on. */
+function offer(voice: VoiceCapabilityResolution): void {
+  capability.mockReturnValue(voice);
+  vi.mocked(fetchVoiceCapability).mockResolvedValue({ voice });
+}
 
 async function settle(action: () => void = () => undefined): Promise<void> {
   await act(async () => {
@@ -249,21 +305,13 @@ describe("a guide read aloud by Keiko", () => {
   it.each([
     ["no voice", { ...VOICE, available: false }],
     ["no mapped voice", { ...VOICE, availableVoicePersonas: [] }],
-    [
-      "only speech recognition",
-      {
-        ...VOICE,
-        profile: "speech-to-text" as const,
-        capabilities: { ...VOICE.capabilities, speechOutput: false },
-      },
-    ],
+    ["only speech recognition", LISTENS_ONLY],
   ])("reads in text with %s configured", async (_, configured) => {
-    capability.mockReturnValue(configured);
+    offer(configured);
     await openOrb();
     expect(speak).not.toHaveBeenCalled();
     expect(marked()).toEqual([expect.stringContaining(segments[0]?.text ?? "missing")]);
     expect(panel().queryByText(en("help.orb.voice.failed"))).toBeNull();
-    expect(panel().queryByRole("button", { name: en("help.orb.mic.start") })).toBeNull();
   });
 
   it("reports the reading as spoken", async () => {
@@ -273,13 +321,229 @@ describe("a guide read aloud by Keiko", () => {
   });
 });
 
-describe("a spoken question about a guide", () => {
-  const latest = (): Parameters<typeof useBatchVoiceDialogue>[0] => {
-    const options = batch.mock.lastCall?.[0];
-    if (options === undefined) throw new Error("no dialogue");
-    return options;
-  };
+const latest = (): Parameters<typeof useBatchVoiceDialogue>[0] => {
+  const options = batch.mock.lastCall?.[0];
+  if (options === undefined) throw new Error("no dialogue");
+  return options;
+};
 
+describe("what an orb offers for each half of the voice", () => {
+  it.each([
+    ["both", VOICE, { speaks: true, listens: true }],
+    ["speech-output", SPEAKS_ONLY, { speaks: true, listens: false }],
+    ["speech-to-text", LISTENS_ONLY, { speaks: false, listens: true }],
+    ["none", NO_VOICE, { speaks: false, listens: false }],
+  ] as const)("with %s", async (state, configured, { speaks, listens }) => {
+    offer(configured);
+    await openOrb();
+    expect(speak.mock.calls.length > 0).toBe(speaks);
+    expect(panel().queryAllByRole("button", { name: en("help.orb.mic.start") })).toHaveLength(
+      listens ? 1 : 0,
+    );
+    // The text field stays, whatever the gateway offers.
+    expect(panel().getByRole("textbox", { name: en("help.orb.question.label") })).toBeEnabled();
+    expect(evidence("voice").map(({ phase, windowHelp }) => [phase, windowHelp.voice])).toEqual([
+      ["started", {}],
+      ["settled", { state }],
+    ]);
+  });
+
+  it("records an unknown state when the gateway cannot be asked", async () => {
+    capability.mockReturnValue(undefined);
+    vi.mocked(fetchVoiceCapability).mockRejectedValue(new Error("offline"));
+    await openOrb();
+    expect(evidence("voice").at(-1)?.windowHelp.voice).toEqual({ state: "unknown" });
+    expect(panel().queryByRole("button", { name: en("help.orb.mic.start") })).toBeNull();
+  });
+
+  it("records the new state when the gateway setup changes", async () => {
+    await openOrb();
+    offer(NO_VOICE);
+    await settle(() => {
+      vi.mocked(subscribeVoiceCapabilityInvalidation).mock.lastCall?.[0]();
+    });
+    expect(evidence("voice").flatMap(({ windowHelp }) => windowHelp.voice?.state ?? [])).toEqual([
+      "both",
+      "none",
+    ]);
+  });
+
+  it("closes the microphone when speech recognition goes away while it listens", async () => {
+    const view = await openOrb();
+    await press("help.orb.mic.start");
+    stopListening.mockClear();
+    offer(SPEAKS_ONLY);
+    await settle(() => {
+      view.rerender(help());
+    });
+    expect(stopListening).toHaveBeenCalled();
+    expect(panel().queryByRole("button", { name: en("help.orb.mic.stop") })).toBeNull();
+  });
+
+  it("shows an answer and listens again when Keiko has no voice", async () => {
+    offer(LISTENS_ONLY);
+    askServer.mockResolvedValue({ source: { kind: "step", step: 1 }, answer: "In step one." });
+    await openOrb();
+    await press("help.orb.mic.start");
+    expect(startListening).toHaveBeenCalledTimes(1);
+    await settle(() => {
+      void latest().submit("How do I start?", "turn-1");
+    });
+    expect(panel().getByText("In step one.")).toBeVisible();
+    expect(answerSpoken).toHaveBeenCalledWith("answer-1");
+    expect(speak).not.toHaveBeenCalled();
+  });
+});
+
+describe("the pause before Keiko answers", () => {
+  const pauses = (): HTMLElement =>
+    panel().getByRole("group", { name: en("help.orb.answerPause") });
+  const bar = (): Element | null => screen.getByRole("dialog").querySelector("[data-pausing]");
+
+  /** The microphone the orb's own detector listens to; the test sets how loud it is. */
+  function microphone(): { level: number } {
+    const mic = { level: 0 };
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        readonly state = "running";
+        createMediaStreamSource = (): unknown => ({ connect: vi.fn(), disconnect: vi.fn() });
+        createAnalyser = (): unknown => ({
+          fftSize: 0,
+          getFloatTimeDomainData: (buffer: Float32Array): void => {
+            buffer.fill(mic.level);
+          },
+        });
+        close = (): Promise<void> => Promise.resolve();
+      },
+    );
+    return mic;
+  }
+
+  async function speakFor(mic: { level: number }, ms: number): Promise<void> {
+    await settle(() => {
+      mic.level = 0.5;
+      vi.advanceTimersByTime(ms);
+      mic.level = 0;
+      vi.advanceTimersByTime(50);
+    });
+  }
+
+  it("is offered with the open microphone and remembered", async () => {
+    await openOrb();
+    expect(panel().queryAllByRole("radio")).toHaveLength(0);
+    await press("help.orb.mic.start");
+    expect(within(pauses()).getByRole("radio", { name: /^Medium/ })).toBeChecked();
+    await settle(() => {
+      fireEvent.click(within(pauses()).getByRole("radio", { name: /^Long/ }));
+    });
+    expect(within(pauses()).getByRole("radio", { name: /^Long/ })).toBeChecked();
+    expect(localStorage.getItem(ANSWER_PAUSE_STORAGE_KEY)).toBe("long");
+    await press("help.orb.mic.stop");
+    expect(panel().queryAllByRole("radio")).toHaveLength(0);
+  });
+
+  it.each(["short", "normal", "long"] as const)(
+    "ends the question after the %s pause and shows it running",
+    async (pause) => {
+      localStorage.setItem(ANSWER_PAUSE_STORAGE_KEY, pause);
+      const mic = microphone();
+      await openOrb();
+      await press("help.orb.mic.start");
+      const heard: string[] = [];
+      latest().dictation?.vad?.start({} as MediaStream, (event) => heard.push(event));
+      expect(bar()).toHaveAttribute("data-pausing", "false");
+      await speakFor(mic, 200);
+      expect(bar()).toHaveAttribute("data-pausing", "true");
+      // The bar runs for exactly as long as the detector waits.
+      const fill = bar()?.firstElementChild as HTMLElement | null | undefined;
+      expect(fill?.style.animationDuration).toBe(`${String(ANSWER_PAUSE_MS[pause])}ms`);
+      await settle(() => {
+        vi.advanceTimersByTime(ANSWER_PAUSE_MS[pause] - 100);
+      });
+      expect(heard).toEqual(["speech-onset"]);
+      await settle(() => {
+        vi.advanceTimersByTime(50);
+      });
+      expect(heard).toEqual(["speech-onset", "end-of-turn"]);
+      expect(bar()).toHaveAttribute("data-pausing", "false");
+    },
+  );
+
+  it("starts over when the person goes on speaking", async () => {
+    const mic = microphone();
+    await openOrb();
+    await press("help.orb.mic.start");
+    const heard: string[] = [];
+    latest().dictation?.vad?.start({} as MediaStream, (event) => heard.push(event));
+    await speakFor(mic, 200);
+    await settle(() => {
+      vi.advanceTimersByTime(ANSWER_PAUSE_MS.normal - 200);
+    });
+    await speakFor(mic, 100);
+    await settle(() => {
+      vi.advanceTimersByTime(ANSWER_PAUSE_MS.normal - 200);
+    });
+    expect(heard).toEqual(["speech-onset"]);
+  });
+
+  it("records the turn it ends, with the pause and what the person talked over", async () => {
+    const mic = microphone();
+    askServer.mockResolvedValue({ source: { kind: "step", step: 1 }, answer: "In step one." });
+    vi.mocked(transcribeDictation).mockResolvedValue({ transcript: "How do I start?" });
+    const view = await openOrb();
+    await press("help.orb.mic.start");
+    latest().dictation?.vad?.start({} as MediaStream, () => undefined);
+    await speakFor(mic, 200);
+    dictation = { phase: "recording", heardSpeech: true };
+    await settle(() => {
+      view.rerender(help());
+    });
+    const turnId = latest().turnCorrelationId?.();
+    await settle(() => {
+      void latest().dictation?.transcribe?.({ audio: "QUJD", mimeType: "audio/webm" });
+    });
+    expect(vi.mocked(transcribeDictation).mock.lastCall?.[1]).toBe(turnId);
+    await settle(() => {
+      void latest().submit("How do I start?", turnId ?? "missing");
+    });
+    expect(askServer.mock.lastCall?.[2]).toBe(turnId);
+    await finishSpeaking();
+    const [started, settled] = evidence("turn");
+    expect(started).toMatchObject({
+      phase: "started",
+      correlationId: turnId,
+      windowHelp: { topic: "localKnowledge", turn: { pause: "normal" } },
+    });
+    expect(settled).toMatchObject({
+      phase: "settled",
+      correlationId: turnId,
+      windowHelp: { turn: { pause: "normal", bargeIn: "reading", outcome: "answered" } },
+    });
+    expect(Object.keys(settled?.windowHelp.turn ?? {})).toEqual(
+      expect.arrayContaining(["listenMs", "transcribeMs", "answerMs", "speakMs"]),
+    );
+    expect(JSON.stringify(report.mock.calls)).not.toContain("How do I start?");
+    expect(JSON.stringify(report.mock.calls)).not.toContain("In step one.");
+  });
+
+  it.each([
+    ["unheard", (): Promise<unknown> => Promise.resolve({ transcript: "  " })],
+    ["failed", (): Promise<unknown> => Promise.reject(new Error("down"))],
+  ])("records a turn that is %s", async (outcome, transcription) => {
+    vi.mocked(transcribeDictation).mockImplementation(transcription as never);
+    await openOrb();
+    await press("help.orb.mic.start");
+    await settle(() => {
+      latest()
+        .dictation?.transcribe?.({ audio: "QUJD", mimeType: "audio/webm" })
+        .catch(() => undefined);
+    });
+    expect(evidence("turn").at(-1)?.windowHelp.turn).toMatchObject({ outcome });
+  });
+});
+
+describe("a spoken question about a guide", () => {
   it("is answered aloud, and the microphone listens again afterwards", async () => {
     askServer.mockResolvedValue({ source: { kind: "step", step: 1 }, answer: "In step one." });
     await openOrb();
@@ -308,6 +572,32 @@ describe("a spoken question about a guide", () => {
       void latest().submit("How do I start?", {} as never);
     });
     expect(answerSpoken).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the floor back when the voice fails on the answer", async () => {
+    askServer.mockResolvedValue({ source: { kind: "step", step: 1 }, answer: "In step one." });
+    await openOrb();
+    await press("help.orb.mic.start");
+    speak.mockRejectedValue(new Error("provider down"));
+    await settle(() => {
+      void latest().submit("How do I start?", "turn-1");
+    });
+    expect(panel().getByText("In step one.")).toBeVisible();
+    expect(panel().getByText(en("help.orb.voice.failed"))).toBeVisible();
+    expect(answerSpoken).toHaveBeenCalledWith("answer-1");
+  });
+
+  it("gives the floor back when the person goes on reading during the answer", async () => {
+    askServer.mockResolvedValue({ source: { kind: "step", step: 1 }, answer: "In step one." });
+    await openOrb();
+    await press("help.orb.mic.start");
+    await settle(() => {
+      void latest().submit("How do I start?", "turn-1");
+    });
+    expect(answerSpoken).not.toHaveBeenCalled();
+    await press("help.orb.resume");
+    expect(answerSpoken).toHaveBeenCalledWith("answer-1");
+    expect(evidence("turn").at(-1)?.windowHelp.turn).toMatchObject({ outcome: "cancelled" });
   });
 
   it("holds the reading as soon as the person talks", async () => {

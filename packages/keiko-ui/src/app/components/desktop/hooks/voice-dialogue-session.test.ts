@@ -64,6 +64,26 @@ const STALE_INCOMPLETE_REALTIME: VoiceCapabilityResolution = {
 };
 
 // ─── Fallback matrix (D2) ──────────────────────────────────────────────────────────
+describe("a surface that shows its answers (#4655)", () => {
+  const listening = { offered: true, capture: "batch", speaks: false, canInterrupt: false };
+
+  it.each([
+    ["speech recognition alone", STT],
+    ["speech recognition without a mapped voice", { ...STT, availableVoicePersonas: [] }],
+    ["realtime without speech output", REALTIME_WITHOUT_TTS],
+  ])("offers listening with %s", (_, resolution) => {
+    expect(voiceDialogueModeForResolution(resolution, true, true, true)).toEqual(listening);
+    // Without shown answers the same deployment offers no dialogue.
+    expect(voiceDialogueModeForResolution(resolution, true, true).offered).toBe(false);
+  });
+
+  it("still needs speech recognition and a browser that can record", () => {
+    expect(voiceDialogueModeForResolution(undefined, true, true, true).offered).toBe(false);
+    expect(voiceDialogueModeForResolution(SPEECH_OUTPUT, true, true, true).offered).toBe(false);
+    expect(voiceDialogueModeForResolution(STT, true, false, true).offered).toBe(false);
+  });
+});
+
 describe("voiceDialogueModeForResolution — fallback matrix (D2/D3, AC4)", () => {
   it("is dormant + fail-closed for an undefined (unresolved / failed) resolution", () => {
     expect(voiceDialogueModeForResolution(undefined, true)).toEqual({

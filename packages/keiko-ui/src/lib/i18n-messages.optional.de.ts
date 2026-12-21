@@ -7666,6 +7666,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko darf das Mikrofon nicht benutzen. Erlaube es im Browser oder tippe deine Frage ein.",
   "help.orb.mic.failed":
     "Das Mikrofon hat nicht funktioniert. Versuch es noch einmal oder tippe deine Frage ein.",
+  "help.orb.answerPause": "Antwort nach Pause",
+  "help.orb.answerPause.short": "Kurz {seconds} s",
+  "help.orb.answerPause.normal": "Normal {seconds} s",
+  "help.orb.answerPause.long": "Lang {seconds} s",
   "help.orb.introduction": "Einleitung",
   "help.orb.step": "Schritt {number} von {count}",
   "help.orb.ready": "Starte das Vorlesen, um die Anleitung Schritt für Schritt durchzugehen.",

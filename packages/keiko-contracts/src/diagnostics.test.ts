@@ -38,12 +38,16 @@ import {
   CLIENT_DIAGNOSTIC_READY_STATES,
   CLIENT_STAGE_DURATION_MS_MAX,
   CLIENT_STAGE_IDS,
+  CLIENT_WINDOW_HELP_BARGE_INS,
+  CLIENT_WINDOW_HELP_PAUSES,
   CLIENT_WINDOW_HELP_TOPICS,
   CLIENT_WINDOW_HELP_POINT_MODES,
   CLIENT_WINDOW_HELP_POINT_OUTCOMES,
   CLIENT_WINDOW_HELP_READ_MODES,
   CLIENT_WINDOW_HELP_STEPS_MAX,
   CLIENT_WINDOW_HELP_TRIGGERS,
+  CLIENT_WINDOW_HELP_TURN_OUTCOMES,
+  CLIENT_WINDOW_HELP_VOICE_STATES,
   CLIENT_STAGE_ORDINAL_MAX,
   CLIENT_VOICE_DIALOGUE_STAGES,
   CLIENT_VOICE_CAPTURE_REASONS,
@@ -928,6 +932,71 @@ describe("isClientStageIngestRequest", () => {
     { action: "read", topic: "chat", reading: { mode: "text", stepCount: 5 }, pointing: {} },
     { action: "close", topic: "chat", pointing: { mode: "selected", step: 1 } },
   ])("refuses pointing evidence outside the closed shape (%j)", (windowHelp) => {
+    expect(
+      isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
+    ).toBe(false);
+  });
+
+  it.each(CLIENT_WINDOW_HELP_VOICE_STATES)(
+    "accepts the voice state %s once the probe settles (#4655)",
+    (state) => {
+      const voice = (base: Record<string, unknown>, evidence: unknown): boolean =>
+        isClientStageIngestRequest({
+          ...base,
+          stage: "window help",
+          windowHelp: { action: "voice", topic: "chat", voice: evidence },
+        });
+      expect(voice(startedRequest(), {})).toBe(true);
+      expect(voice(settledRequest(), { state })).toBe(true);
+      // The state belongs to the settled phase alone.
+      expect(voice(startedRequest(), { state })).toBe(false);
+      expect(voice(settledRequest(), {})).toBe(false);
+      expect(voice(settledRequest(), { state: "gpt-4o-mini-tts" })).toBe(false);
+      expect(voice(settledRequest(), { state, model: "Private deployment" })).toBe(false);
+    },
+  );
+
+  it.each(CLIENT_WINDOW_HELP_PAUSES)(
+    "accepts a spoken turn with the %s pause, and its ending once it settles (#4655)",
+    (pause) => {
+      const turn = (base: Record<string, unknown>, evidence: unknown): boolean =>
+        isClientStageIngestRequest({
+          ...base,
+          stage: "window help",
+          windowHelp: { action: "turn", topic: "chat", turn: evidence },
+        });
+      expect(turn(startedRequest(), { pause })).toBe(true);
+      const ending = { pause, bargeIn: "none", outcome: "answered" };
+      for (const bargeIn of CLIENT_WINDOW_HELP_BARGE_INS)
+        expect(turn(settledRequest(), { ...ending, bargeIn })).toBe(true);
+      for (const outcome of CLIENT_WINDOW_HELP_TURN_OUTCOMES)
+        expect(turn(settledRequest(), { ...ending, outcome })).toBe(true);
+      const durations = { listenMs: 0, transcribeMs: 310, answerMs: 900, speakMs: 4_200 };
+      expect(turn(settledRequest(), { ...ending, ...durations })).toBe(true);
+
+      // How a turn ended belongs to the settled phase alone.
+      expect(turn(startedRequest(), ending)).toBe(false);
+      expect(turn(startedRequest(), { pause, listenMs: 5 })).toBe(false);
+      expect(turn(settledRequest(), { pause })).toBe(false);
+      expect(turn(settledRequest(), { ...ending, pause: "2 s" })).toBe(false);
+      expect(turn(settledRequest(), { ...ending, bargeIn: "loud" })).toBe(false);
+      expect(turn(settledRequest(), { ...ending, outcome: "fine" })).toBe(false);
+      expect(turn(settledRequest(), { ...ending, transcript: "Private words" })).toBe(false);
+      for (const listenMs of [-1, 1.5, "5", CLIENT_STAGE_DURATION_MS_MAX + 1])
+        expect(turn(settledRequest(), { ...ending, listenMs })).toBe(false);
+    },
+  );
+
+  it.each([
+    { action: "voice", topic: "chat" },
+    { action: "voice", topic: "chat", voice: "both" },
+    { action: "voice", topic: "chat", voice: {}, trigger: "click" },
+    { action: "turn", topic: "chat" },
+    { action: "turn", topic: "chat", turn: "normal" },
+    { action: "turn", topic: "chat", turn: { pause: "normal" }, voice: {} },
+    { action: "close", topic: "chat", voice: {} },
+    { action: "read", topic: "chat", reading: { mode: "text", stepCount: 5 }, turn: {} },
+  ])("refuses voice evidence outside the closed shape (%j)", (windowHelp) => {
     expect(
       isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
     ).toBe(false);

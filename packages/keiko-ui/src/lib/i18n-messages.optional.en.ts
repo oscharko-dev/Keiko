@@ -7302,6 +7302,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.orb.mic.denied":
     "Keiko may not use the microphone. Allow it in the browser or type your question.",
   "help.orb.mic.failed": "The microphone did not work. Try again or type your question.",
+  "help.orb.answerPause": "Answer after a pause",
+  "help.orb.answerPause.short": "Short {seconds} s",
+  "help.orb.answerPause.normal": "Medium {seconds} s",
+  "help.orb.answerPause.long": "Long {seconds} s",
   "help.orb.introduction": "Introduction",
   "help.orb.step": "Step {number} of {count}",
   "help.orb.ready": "Start the reading to go through the guide step by step.",

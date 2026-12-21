@@ -39,6 +39,7 @@ import {
   type GuideVoice,
   type VoiceReadiness,
 } from "./useGuideVoice";
+import { useVoiceStateReport } from "./voiceStateReport";
 
 export interface GuideSessionOptions {
   readonly t: OptionalWidgetTranslate;
@@ -112,7 +113,7 @@ function useVoiceSetup(): VoiceSetup {
   const captureOwner = useId();
   const capability = useVoiceCapability();
   const readiness = useVoiceReadiness(capability);
-  const mode = useVoiceDialogMode({ capability, captureOwner });
+  const mode = useVoiceDialogMode({ capability, captureOwner, showsAnswers: true });
   return { captureOwner, capability, readiness, mode };
 }
 
@@ -164,32 +165,57 @@ interface Listening {
   readonly answering: boolean;
 }
 
+/**
+ * Lets the microphone listen again after an answer: once it is spoken, and also when nobody speaks it
+ * any more, because the person put it away or the voice failed.
+ */
+function useAnswerOver(
+  onAnswerOver: GuideDialogue["onAnswerOver"],
+  answerSpoken: Speaking["answerSpoken"],
+  spokenAnswer: string | null,
+): void {
+  const over = useRef(onAnswerOver);
+  useEffect(() => {
+    over.current = onAnswerOver;
+    answerSpoken.current = (utteranceId): void => {
+      onAnswerOver(utteranceId, true);
+    };
+  }, [answerSpoken, onAnswerOver]);
+  useEffect(() => {
+    if (spokenAnswer === null) return undefined;
+    return (): void => {
+      over.current(spokenAnswer, false);
+    };
+  }, [spokenAnswer]);
+}
+
 /** Questions by voice or keyboard; either one interrupts the reading. */
 function useListening(
+  topic: HelpTopic,
   { readiness, ...setup }: VoiceSetup,
   questions: GuideQuestion,
   { utterance, voice, answerSpoken }: Speaking,
-  dispatch: Dispatch<GuideReadingAction>,
+  [reading, dispatch]: ReturnType<typeof useGuideReading>,
 ): Listening {
   const answering = voice.active && utterance?.kind === "answer";
   const pause = useCallback((): void => {
     dispatch("pause");
   }, [dispatch]);
-  const interruptAndAsk = (question: string): ReturnType<GuideQuestion["ask"]> => {
+  const interruptAndAsk: GuideQuestion["ask"] = (question, correlationId) => {
     pause();
-    return questions.ask(question);
+    return questions.ask(question, correlationId);
   };
   const dialogue = useGuideDialogue({
     ...setup,
+    topic,
     ask: interruptAndAsk,
     answer: { active: answering, interrupt: voice.interrupt },
     speaks: readiness.available,
+    reading: reading.status === "reading",
     onSpeech: pause,
   });
-  const { stop, onAnswerSpoken } = dialogue;
-  useEffect(() => {
-    answerSpoken.current = onAnswerSpoken;
-  }, [answerSpoken, onAnswerSpoken]);
+  const { stop, onAnswerOver } = dialogue;
+  useAnswerOver(onAnswerOver, answerSpoken, utterance?.kind === "answer" ? utterance.id : null);
   const ask = (question: string): void => {
     stop();
     void interruptAndAsk(question);
@@ -201,6 +227,7 @@ function useListening(
 export function useGuideSession(options: GuideSessionOptions): GuideSession {
   const { topic, guide, segments, onMarkChange } = options;
   const stepCount = guide.steps.length;
+  useVoiceStateReport(topic);
   const setup = useVoiceSetup();
   const mode = setup.readiness.available ? "voice" : "text";
   const guideReading = useGuideReading(topic, stepCount, segments.length, mode);
@@ -210,7 +237,13 @@ export function useGuideSession(options: GuideSessionOptions): GuideSession {
   const questions = useGuideQuestion({ topic, uiLanguage: useLocale(), guide, modelId });
   const { exchange, dismiss } = questions;
   const speaking = useSpeaking(options, setup, questions, guideReading);
-  const { dialogue, ask, answering } = useListening(setup, questions, speaking, dispatch);
+  const { dialogue, ask, answering } = useListening(
+    topic,
+    setup,
+    questions,
+    speaking,
+    guideReading,
+  );
   const mark = markOf(exchange, reading.status === "idle" ? null : reading.segment, stepCount);
   useEffect(() => {
     onMarkChange(mark);

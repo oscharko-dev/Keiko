@@ -2544,6 +2544,27 @@ not loaded) and a clip that could not be analysed for his mouth are client diagn
 evidence only; the still picture and an estimated mouth movement stand in. No spoken text, transcript
 or audio enters these lines.
 
+What an orb can do by voice is one pair on the `window-help` stage with `helpAction` `voice`, written
+when the orb starts and again whenever the gateway setup changes while it is open:
+`client.stage.started` when the gateway is asked, `client.stage.settled` with `helpVoiceState` once it
+answered. `both` speaks and listens, `speech-output` only speaks, `speech-to-text` only listens (the
+answers are then shown), `none` does neither, and `unknown` means that the gateway could not be asked
+and the orb stays in text. A browser that cannot record counts as not listening. `durationMs` is the
+time the answer took. No model, provider or endpoint enters these lines.
+
+Every spoken question is one more pair with `helpAction` `turn`: `client.stage.started` when the
+person starts to speak, `client.stage.settled` when the turn is over. Both lines carry
+`helpAnswerPause`, the pause after which Keiko answers (`short` 1.2 s, `normal` 2 s, `long` 3 s). The
+settled line adds `helpBargeIn`, what the person talked over (`reading`, `answer` or `none`), and
+`helpTurnOutcome`: `answered` (the answer was spoken to its end, or shown when Keiko has no voice),
+`interrupted` (the person talked over it), `unheard` (no words were recognized), `failed` (the
+recognition or the answer failed) or `cancelled` (the microphone was switched off, the orb closed, the
+reading went on or the voice failed first). `helpListenMs` (speaking, with the closing pause),
+`helpTranscribeMs`, `helpAnswerMs` and `helpSpeakMs` (until the answer was spoken, its synthesis
+included) are the durations of the parts the turn reached; a part it never reached is absent, so the
+last one present names where a failed turn stopped. The pair, the transcription request, the
+`help.answer.completed` line and the turn's `voice.dialogue.stage` lines share one correlation id.
+
 A question typed into the orb's panel (#4654) is one `help.answer.completed` line, written by the
 server under the request's correlation id once the question is settled. `outcome` is `answered`,
 `not-covered` (the guide does not hold the answer), `invalid-request`, `model-unavailable` (no chat

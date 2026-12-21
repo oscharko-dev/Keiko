@@ -159,6 +159,78 @@
   outline-offset: 2px;
 }
 
+.cmpPause {
+  display: grid;
+  gap: 6px;
+}
+
+.cmpPauseChoice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cmpPauseChoice > span {
+  margin-right: auto;
+}
+
+.cmpPauseOption {
+  position: relative;
+  cursor: pointer;
+}
+
+.cmpPauseOption > span {
+  display: block;
+  padding: 4px 7px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+
+.cmpPauseOption > input:checked + span {
+  border-color: var(--text-accent);
+  background: var(--accent-glow);
+  color: var(--text-primary);
+}
+
+.cmpPauseOption > input:focus-visible + span {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Fills while the person is quiet after speaking; Keiko answers when it is full. */
+.cmpPauseTrack {
+  overflow: hidden;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-subtle);
+}
+
+.cmpPauseTrack > span {
+  display: block;
+  height: 100%;
+  background: var(--text-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.cmpPauseTrack[data-pausing="true"] > span {
+  animation: cmpPauseRuns linear forwards;
+}
+
+@keyframes cmpPauseRuns {
+  to {
+    transform: scaleX(1);
+  }
+}
+
 .cmpControls {
   display: flex;
   justify-content: center;

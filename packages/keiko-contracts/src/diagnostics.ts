@@ -1233,9 +1233,17 @@ export const CLIENT_WINDOW_HELP_TOPICS = [
 export type ClientWindowHelpTopic = (typeof CLIENT_WINDOW_HELP_TOPICS)[number];
 /**
  * `read` is one session in which Keiko reads a guide step by step (#4653). `point` marks the real
- * controls a guide step names in the window the guide explains (#4710).
+ * controls a guide step names in the window the guide explains (#4710). `voice` is what the gateway
+ * offers an orb for speaking and listening, and `turn` is one spoken question (#4655).
  */
-export const CLIENT_WINDOW_HELP_ACTIONS = ["open", "close", "read", "point"] as const;
+export const CLIENT_WINDOW_HELP_ACTIONS = [
+  "open",
+  "close",
+  "read",
+  "point",
+  "voice",
+  "turn",
+] as const;
 /** `guide` is a link from one open guide to another. */
 export const CLIENT_WINDOW_HELP_TRIGGERS = ["click", "f1", "guide"] as const;
 
@@ -1278,8 +1286,66 @@ export interface ClientWindowHelpPointingEvidence {
 }
 
 /**
- * A guide opened, closed, read or pointing at its window: closed values and counts only, never a
- * text the person saw.
+ * What an orb can do by voice: `both`, only speak (`speech-output`), only listen
+ * (`speech-to-text`) or neither (`none`); `unknown` when the gateway could not be asked.
+ */
+export const CLIENT_WINDOW_HELP_VOICE_STATES = [
+  "both",
+  "speech-output",
+  "speech-to-text",
+  "none",
+  "unknown",
+] as const;
+export type ClientWindowHelpVoiceState = (typeof CLIENT_WINDOW_HELP_VOICE_STATES)[number];
+
+export interface ClientWindowHelpVoiceEvidence {
+  /** Known once the gateway answered: absent on the started phase. */
+  readonly state?: ClientWindowHelpVoiceState | undefined;
+}
+
+/** How long a person pauses before Keiko answers. */
+export const CLIENT_WINDOW_HELP_PAUSES = ["short", "normal", "long"] as const;
+export type ClientWindowHelpPause = (typeof CLIENT_WINDOW_HELP_PAUSES)[number];
+/** What the person talked over when the turn began. */
+export const CLIENT_WINDOW_HELP_BARGE_INS = ["none", "reading", "answer"] as const;
+export type ClientWindowHelpBargeIn = (typeof CLIENT_WINDOW_HELP_BARGE_INS)[number];
+/**
+ * How a spoken turn ended. `answered`: its answer was spoken to the end, or shown when Keiko has no
+ * voice. `interrupted`: the person talked over the answer. `unheard`: no words were recognized.
+ * `failed`: the recognition or the answer failed. `cancelled`: it ended before that, for example
+ * because the microphone was switched off or the orb closed.
+ */
+export const CLIENT_WINDOW_HELP_TURN_OUTCOMES = [
+  "answered",
+  "interrupted",
+  "unheard",
+  "failed",
+  "cancelled",
+] as const;
+export type ClientWindowHelpTurnOutcome = (typeof CLIENT_WINDOW_HELP_TURN_OUTCOMES)[number];
+
+/** The parts of a spoken turn in order; a part the turn never reached is absent. */
+export const CLIENT_WINDOW_HELP_TURN_DURATIONS = [
+  "listenMs",
+  "transcribeMs",
+  "answerMs",
+  "speakMs",
+] as const;
+export type ClientWindowHelpTurnDurations = Partial<
+  Readonly<Record<(typeof CLIENT_WINDOW_HELP_TURN_DURATIONS)[number], number>>
+>;
+
+/** One spoken question: closed values and durations, never audio, a transcript or an answer. */
+export interface ClientWindowHelpTurnEvidence extends ClientWindowHelpTurnDurations {
+  readonly pause: ClientWindowHelpPause;
+  /** Known once the turn ended, like everything but the pause: absent on the started phase. */
+  readonly bargeIn?: ClientWindowHelpBargeIn | undefined;
+  readonly outcome?: ClientWindowHelpTurnOutcome | undefined;
+}
+
+/**
+ * A guide opened, closed, read, pointing at its window or talked about: closed values, counts and
+ * durations only, never a text the person saw or said.
  */
 export interface ClientWindowHelpEvidence {
   readonly action: (typeof CLIENT_WINDOW_HELP_ACTIONS)[number];
@@ -1290,6 +1356,10 @@ export interface ClientWindowHelpEvidence {
   readonly reading?: ClientWindowHelpReadingEvidence | undefined;
   /** What a `point` marks; no other action carries one. */
   readonly pointing?: ClientWindowHelpPointingEvidence | undefined;
+  /** What a `voice` found; no other action carries one. */
+  readonly voice?: ClientWindowHelpVoiceEvidence | undefined;
+  /** What a `turn` came to; no other action carries one. */
+  readonly turn?: ClientWindowHelpTurnEvidence | undefined;
 }
 
 export const CLIENT_STAGE_PHASES = ["started", "settled"] as const;
@@ -1594,6 +1664,8 @@ const WINDOW_HELP_EVIDENCE_KEYS: ReadonlySet<string> = new Set([
   "trigger",
   "reading",
   "pointing",
+  "voice",
+  "turn",
 ]);
 const WINDOW_HELP_POINTING_KEYS: ReadonlySet<string> = new Set(["mode", "step", "outcome"]);
 const WINDOW_HELP_READING_KEYS: ReadonlySet<string> = new Set([
@@ -1624,40 +1696,60 @@ function isWindowHelpPointing(value: unknown, phase: unknown): boolean {
     : isOneOf(value.outcome, CLIENT_WINDOW_HELP_POINT_OUTCOMES);
 }
 
-const WINDOW_HELP_DETAIL_KEYS = ["trigger", "reading", "pointing"] as const;
+// The started phase says that the gateway was asked; only the settled one knows what it offers.
+function isWindowHelpVoice(value: unknown, phase: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== "state")) return false;
+  return phase === "started"
+    ? value.state === undefined
+    : isOneOf(value.state, CLIENT_WINDOW_HELP_VOICE_STATES);
+}
 
-/** No detail is present except `own`, the one the action carries (`null`: it carries none). */
-function carriesOnlyWindowHelpDetail(
-  evidence: Record<string, unknown>,
-  own: (typeof WINDOW_HELP_DETAIL_KEYS)[number] | null,
-): boolean {
-  return WINDOW_HELP_DETAIL_KEYS.every((key) => key === own || evidence[key] === undefined);
+const WINDOW_HELP_TURN_KEYS: ReadonlySet<string> = new Set([
+  "pause",
+  "bargeIn",
+  "outcome",
+  ...CLIENT_WINDOW_HELP_TURN_DURATIONS,
+]);
+
+// The started phase names the pause; only the settled one knows how the turn went.
+function isWindowHelpTurn(value: unknown, phase: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).some((key) => !WINDOW_HELP_TURN_KEYS.has(key))) return false;
+  if (!isOneOf(value.pause, CLIENT_WINDOW_HELP_PAUSES)) return false;
+  if (phase === "started") return Object.keys(value).length === 1;
+  return (
+    isOneOf(value.bargeIn, CLIENT_WINDOW_HELP_BARGE_INS) &&
+    isOneOf(value.outcome, CLIENT_WINDOW_HELP_TURN_OUTCOMES) &&
+    CLIENT_WINDOW_HELP_TURN_DURATIONS.every(
+      (part) =>
+        value[part] === undefined ||
+        isBoundedNonNegativeInteger(value[part], CLIENT_STAGE_DURATION_MS_MAX),
+    )
+  );
+}
+
+interface WindowHelpDetail {
+  readonly key: "trigger" | "reading" | "pointing" | "voice" | "turn";
+  readonly accepts: (value: unknown, phase: unknown) => boolean;
 }
 
 // Each action carries its own detail and no other's: an `open` its trigger, a `read` its session, a
-// `point` its step; a `close` carries none.
+// `point` its step, a `voice` its state, a `turn` its course.
+const WINDOW_HELP_DETAILS: ReadonlyMap<unknown, WindowHelpDetail> = new Map([
+  ["open", { key: "trigger", accepts: (value) => isOneOf(value, CLIENT_WINDOW_HELP_TRIGGERS) }],
+  ["read", { key: "reading", accepts: isWindowHelpReading }],
+  ["point", { key: "pointing", accepts: isWindowHelpPointing }],
+  ["voice", { key: "voice", accepts: isWindowHelpVoice }],
+  ["turn", { key: "turn", accepts: isWindowHelpTurn }],
+] satisfies readonly (readonly [string, WindowHelpDetail])[]);
+
+/** The action is known, its own detail is well formed, and no other is present; a `close` has none. */
 function hasValidWindowHelpDetail(evidence: Record<string, unknown>, phase: unknown): boolean {
-  switch (evidence.action) {
-    case "open":
-      return (
-        carriesOnlyWindowHelpDetail(evidence, "trigger") &&
-        isOneOf(evidence.trigger, CLIENT_WINDOW_HELP_TRIGGERS)
-      );
-    case "read":
-      return (
-        carriesOnlyWindowHelpDetail(evidence, "reading") &&
-        isWindowHelpReading(evidence.reading, phase)
-      );
-    case "point":
-      return (
-        carriesOnlyWindowHelpDetail(evidence, "pointing") &&
-        isWindowHelpPointing(evidence.pointing, phase)
-      );
-    case "close":
-      return carriesOnlyWindowHelpDetail(evidence, null);
-    default:
-      return false;
-  }
+  const own = WINDOW_HELP_DETAILS.get(evidence.action);
+  if (own === undefined && evidence.action !== "close") return false;
+  for (const { key } of WINDOW_HELP_DETAILS.values())
+    if (key !== own?.key && evidence[key] !== undefined) return false;
+  return own === undefined || own.accepts(evidence[own.key], phase);
 }
 
 function hasValidWindowHelpStage(value: Record<string, unknown>): boolean {

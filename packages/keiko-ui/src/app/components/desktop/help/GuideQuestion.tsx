@@ -8,6 +8,7 @@ import type { OptionalWidgetMessageKey } from "@/lib/i18n-messages.optional.en";
 import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { formatUserError } from "../format-error";
 import { Icons } from "../Icons";
+import { AnswerPauseChoice } from "./AnswerPauseChoice";
 import type { GuideSegment } from "./guideReading";
 import type { GuideDialogue, GuideMicrophoneProblem } from "./useGuideDialogue";
 import type { GuideExchange } from "./useGuideQuestion";
@@ -129,6 +130,7 @@ export function QuestionArea({
         </div>
       ) : null}
       {noModel ? null : <QuestionForm t={t} dialogue={dialogue} onAsk={onAsk} />}
+      {dialogue.on ? <AnswerPauseChoice t={t} answerPause={dialogue.answerPause} /> : null}
       {dialogue.problem === null ? null : (
         <p className={styles.cmpNotice} role="alert">
           {t(PROBLEM_KEYS[dialogue.problem])}

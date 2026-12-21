@@ -31,33 +31,34 @@ const DIALOGUE_DORMANT: VoiceDialogueMode = {
 };
 
 // Prefer native Realtime when its media posture and browser support allow it. Otherwise the
-// browser can capture one short STT turn at a time and receive a spoken canonical chat answer.
+// browser can capture one short STT turn at a time and receive a spoken canonical chat answer. A
+// surface that shows its answers can listen even when the deployment has no voice for them.
 export function voiceDialogueModeForResolution(
   resolution: VoiceCapabilityResolution | undefined,
   browserRealtimeSupported: boolean,
   browserBatchSupported = false,
+  showsAnswers = false,
 ): VoiceDialogueMode {
-  const personaCount = resolution?.availableVoicePersonas?.length ?? 0;
-  const nativeOffered =
-    supportsRealtimeVoice(resolution) &&
-    supportsSpeechOutput(resolution) &&
-    browserRealtimeSupported &&
-    personaCount > 0;
-  if (nativeOffered) return { offered: true, capture: "webrtc", speaks: true, canInterrupt: true };
-  return batchDialogueMode(resolution, browserBatchSupported, personaCount);
+  const speaks = hasMappedVoice(resolution);
+  if (speaks && browserRealtimeSupported && supportsRealtimeVoice(resolution))
+    return { offered: true, capture: "webrtc", speaks: true, canInterrupt: true };
+  return batchDialogueMode(
+    supportsDictation(resolution) && browserBatchSupported,
+    speaks,
+    showsAnswers,
+  );
+}
+
+function hasMappedVoice(resolution: VoiceCapabilityResolution | undefined): boolean {
+  return supportsSpeechOutput(resolution) && (resolution?.availableVoicePersonas?.length ?? 0) > 0;
 }
 
 function batchDialogueMode(
-  resolution: VoiceCapabilityResolution | undefined,
-  browserBatchSupported: boolean,
-  personaCount: number,
+  listens: boolean,
+  speaks: boolean,
+  showsAnswers: boolean,
 ): VoiceDialogueMode {
-  const offered =
-    supportsDictation(resolution) &&
-    supportsSpeechOutput(resolution) &&
-    browserBatchSupported &&
-    personaCount > 0;
-  return offered
-    ? { offered: true, capture: "batch", speaks: true, canInterrupt: false }
+  return listens && (speaks || showsAnswers)
+    ? { offered: true, capture: "batch", speaks, canInterrupt: false }
     : DIALOGUE_DORMANT;
 }

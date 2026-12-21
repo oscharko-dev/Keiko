@@ -133,6 +133,8 @@ describe("a question to the Keiko orb", () => {
         history: [],
       },
       expect.any(AbortSignal),
+      // Only a spoken question brings the correlation of its turn.
+      undefined,
     );
     expect(panel().getByRole("textbox")).toHaveValue("");
   });

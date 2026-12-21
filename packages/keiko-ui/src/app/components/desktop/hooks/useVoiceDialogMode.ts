@@ -48,10 +48,13 @@ export function resetVoiceDialogueOwnerForTests(): void {
 export interface UseVoiceDialogModeOptions {
   readonly capability: VoiceCapabilityResolution | undefined;
   readonly captureOwner?: string | undefined;
+  // The surface shows every answer, so listening alone is a dialogue too (the help orb, #4655).
+  readonly showsAnswers?: boolean | undefined;
 }
 
 export interface VoiceDialogMode {
-  // True only when the deployment can capture speech, speak answers, and offers at least one persona.
+  // True only when the deployment can capture speech, speak answers, and offers at least one persona;
+  // a surface that shows its answers needs only the first.
   readonly available: boolean;
   readonly capture: VoiceDialogueCapture;
   readonly captureLease: symbol;
@@ -129,6 +132,7 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
     capability,
     realtimeVoiceTransportSupported(),
     dictationCaptureSupported(),
+    options.showsAnswers,
   );
   const deploymentAvailable = mode.offered;
   const available = deploymentAvailable && captureAvailable;

@@ -29,7 +29,7 @@ export interface VoiceActivityThresholds {
 
 // Conservative defaults tuned for headset / laptop dictation: ~0.014 RMS gate, a short onset debounce,
 // and an ~800ms end-of-turn pause (natural between-sentence gaps stay within the turn).
-const DEFAULT_VAD_THRESHOLDS: VoiceActivityThresholds = {
+export const DEFAULT_VAD_THRESHOLDS: VoiceActivityThresholds = {
   rmsThreshold: 0.014,
   onsetMs: 150,
   trailingSilenceMs: 800,
@@ -84,6 +84,11 @@ export class VoiceActivityState {
     this.noiseFloor = this.noiseFloor * 0.92 + bounded * 0.08;
   }
 
+  /** The person spoke and is quiet now, but the turn has not ended yet. */
+  get pausing(): boolean {
+    return this.heardSpeech && this.belowMs > 0;
+  }
+
   feed(rms: number, dtMs: number): VoiceActivityEvent | undefined {
     const speechThreshold = this.effectiveThreshold();
     if (rms >= speechThreshold) {
@@ -130,9 +135,11 @@ function voiceActivityDetectionSupported(): boolean {
 }
 
 // Production detector backed by a WebAudio AnalyserNode. Constructed lazily by the dictation hook so a
-// no-voice / unsupported environment never touches WebAudio.
+// no-voice / unsupported environment never touches WebAudio. `onPausing` follows the pause after speech
+// that ends the turn once it lasts `trailingSilenceMs`.
 export function createBrowserVoiceActivityDetector(
   thresholds: VoiceActivityThresholds = DEFAULT_VAD_THRESHOLDS,
+  onPausing?: (pausing: boolean) => void,
 ): VoiceActivityDetector {
   return {
     start(stream, onEvent): VoiceActivityMonitor {
@@ -158,14 +165,14 @@ export function createBrowserVoiceActivityDetector(
         });
         return { available: false, stop: (): void => {} };
       }
-      const timer = startVoiceActivitySamples(analyser, thresholds, onEvent);
+      const stopSamples = startVoiceActivitySamples(analyser, thresholds, onEvent, onPausing);
 
       return {
         get available(): boolean {
           return context.state === "running";
         },
         stop(): void {
-          clearInterval(timer);
+          stopSamples();
           try {
             source.disconnect();
           } catch {
@@ -184,15 +191,27 @@ function startVoiceActivitySamples(
   analyser: AnalyserNode,
   thresholds: VoiceActivityThresholds,
   onEvent: (event: VoiceActivityEvent) => void,
-): ReturnType<typeof setInterval> {
+  onPausing: ((pausing: boolean) => void) | undefined,
+): () => void {
   const buffer = new Float32Array(analyser.fftSize);
   const state = new VoiceActivityState(thresholds);
+  let pausing = false;
+  const follow = (next: boolean): void => {
+    if (next === pausing) return;
+    pausing = next;
+    onPausing?.(next);
+  };
 
-  return setInterval(() => {
+  const timer = setInterval(() => {
     analyser.getFloatTimeDomainData(buffer);
     const event = state.feed(rms(buffer), SAMPLE_INTERVAL_MS);
+    follow(state.pausing);
     if (event !== undefined) {
       onEvent(event);
     }
   }, SAMPLE_INTERVAL_MS);
+  return () => {
+    clearInterval(timer);
+    follow(false);
+  };
 }
