@@ -151,16 +151,17 @@ of a registry that serves only `http`. A configured registry the install cannot 
 bootstrap as `registry-unusable`.
 
 1.23 — #4931 amends D21 (2026-12-21, owner decision): corporate application control (AppLocker,
-WDAC, allowlisting) blocks the unsigned per-run supervisor copy. Before each Windows launch the
-verified copy runs once in its `--probe-stdio-owner` mode; when Windows refuses to start it, or it
-does not answer, the run starts its runtime as a plain child process instead of failing. That tree
+WDAC, allowlisting) can block the unsigned per-run supervisor copy. Before Windows launch Keiko
+runs the verified copy in `--probe-stdio-owner` mode. It retries an exit, timeout or mismatched
+answer once. A process creation refusal at the probe or the actual launch, or two unsuccessful
+probe responses, selects a plain child after admission checks. Cancellation, host resource errors
+and trust failures do not authorize a fallback. That tree
 has no AppContainer, no network confinement and no Job Object: it is guarded by Keiko's own
 controls (the runtime's egress environment, the workspace write guard, approvals before commands)
 and ended with `taskkill /T /F` plus a sweep of every descendant seen while it ran, matched by
 process id and creation time. Its sandbox attestation carries `isolation:
 "process-guard-unavailable"`, and `runtime.process-guard.unavailable` and
-`runtime.process-guard.unguarded-reap` record the reason and the reap. When the probe answers, the
-confined path is unchanged.
+`runtime.process-guard.unguarded-reap` record the reason and the reap.
 
 ## Context
 
@@ -1353,9 +1354,11 @@ boundary (D9). On Windows the verifier selects it in this order:
 3. without that supervisor, or when its bytes miss the pin, nothing: the step is refused as
    isolation unavailable and nothing runs unconfined on the host.
 
-The OpenCode fallback in D21 concerns the runtime only. Each verification step, dependency
-target probe and install has its own execution boundary. If the Windows host refuses process
-creation or the helper exits before START, the command runner records unavailable isolation.
+The OpenCode fallback in D21 concerns the runtime only. Verification steps and dependency
+target probes use separate launches. A governed dependency installation uses the dedicated
+host npm path with install scripts disabled and registry access through the relay. The installer
+is independent of the step supervisor. If Windows refuses to create the step supervisor or it
+exits before START, the command runner records unavailable isolation.
 Once START is authorized a missing launch acknowledgement leaves an uncertain result. Keiko
 never repeats that command or converts it to a successful verification. An available enforcing
 container takes precedence as above. The next execution resolves available backends again.

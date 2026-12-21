@@ -30,8 +30,9 @@ configured registry credential. Commands with network access can reach other des
 The three modes decide whether an agent may use the internet
 ([ADR-0129](../adr/ADR-0129-product-wide-authority-and-autonomy-model.md)):
 
-- **Ask for approval** and **Supervised workspace** give a Coding run's shell and its native web
-  tools (`webfetch`, `websearch`) no internet access. As in every mode, Keiko's research tool can
+- **Ask for approval** and **Supervised workspace** disable native web tools
+  (`webfetch`, `websearch`). The macOS sandbox and Windows AppContainer restrict direct internet
+  access from the shell. As in every mode, Keiko's research tool can
   fetch a public web page for the run under a grant a person approved (table above). Keiko's own
   connector, relay and delivery calls in the table above still go out.
   On macOS the shell can still reach services that other programs offer on this computer's
@@ -43,7 +44,7 @@ The three modes decide whether an agent may use the internet
 - A Windows AppContainer uses Keiko's local routes. When Windows blocks the supervisor, the
   standard child process uses the host's network policy. This distinction applies in every mode.
 
-The operating system enforces these limits for Coding runs. See
+Keiko checks tool permissions in every mode. For the operating-system controls in each path, see
 [Security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) for each platform.
 
 ## What Keiko keeps from leaving

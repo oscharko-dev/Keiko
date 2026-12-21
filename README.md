@@ -83,7 +83,7 @@ The [trust overview](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/R
 1. [Download the latest release](https://github.com/oscharko-dev/Keiko/releases/latest) and open it: `keiko-windows-x64-setup.exe` on Windows, the `keiko-macos-arm64.zip` (Apple silicon) or `keiko-macos-x64.zip` (Intel) on a Mac.
 2. Start Keiko, open its local interface in your browser and connect your model.
 
-Desktop downloads include Node.js. The macOS binaries have no Developer ID signature or Apple notarization. Windows downloads have no Microsoft Authenticode signature. Device policy can prevent launch. Check with your administrator before installing. See [platform launch guidance](https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md).
+Desktop downloads include Node.js. Keiko's macOS launcher and helpers have no Developer ID signature or Apple notarization. Keiko's Windows launcher and helpers have no Authenticode signature. Bundled third-party components have their own signing status. Device policy can prevent launch. Check with your administrator before installing. See [platform launch guidance](https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md).
 
 For an unpacked installation, see the [standalone folder package](https://github.com/oscharko-dev/Keiko/blob/dev/docs/release/standalone-folder-package.md). With a supported Node.js installation you can also [install with npm](https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md).
 

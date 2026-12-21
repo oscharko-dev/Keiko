@@ -56,8 +56,10 @@ paths or credentials, and Keiko never sends it anywhere. See the
 
 ## Data on the device
 
-- Credentials (model keys, the Figma token, connector credentials) are sealed with AES-256-GCM. The
-  configuration file holds references only
+- The credential vault seals credentials with AES-256-GCM. The configuration refers to vaulted
+  values by reference. A failed migration leaves the original file in place. A
+  [team archive](../release/standalone-folder-package.md) can contain keys in its configuration.
+  Protect those files as credentials
   ([ADR-0046](../adr/ADR-0046-local-credential-vault.md),
   [ADR-0128](../adr/ADR-0128-atlassian-connector-authority-and-security-design.md)).
 - Memory that an earlier version stored stays encrypted at rest
@@ -110,7 +112,7 @@ project's own scripts; and local files can be changed by anyone with access to t
 | Private vulnerability reporting and advisories | In place                                  | [SECURITY.md](../../SECURITY.md)                                                  |
 | Build provenance for releases                  | In place, except local recovery publishes | [support and updates](support-and-updates.md#how-an-update-is-verified)           |
 | Outbound connection inventory                  | In place                                  | [what leaves your machine](what-leaves-your-machine.md)                           |
-| Operating-system confinement of Coding runs    | In place                                  | [security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) |
+| Operating-system confinement of Coding runs    | Depends on the active runtime backend     | [security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) |
 | Verification commands for every delivery form  | Partial                                   | [#4754](https://github.com/oscharko-dev/Keiko/issues/4754)                        |
 | Complete software bill of materials (SBOM)     | Partial                                   | [#4764](https://github.com/oscharko-dev/Keiko/issues/4764)                        |
 | Switch for the automatic update check          | Not yet                                   | [#4784](https://github.com/oscharko-dev/Keiko/issues/4784)                        |

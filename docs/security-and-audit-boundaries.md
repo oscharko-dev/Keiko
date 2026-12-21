@@ -63,9 +63,9 @@ redaction primitives, and architecture/test gates.
   offer on this computer. At Full access the internet is open, so project content can leave the
   computer. The [macOS coding boundary](coding-runtime/macos-native-boundary.md#limits) lists every
   limit.
-- A Windows coding run needs a signed-in desktop session and a Git repository on a Windows drive;
-  each run works in its own new worktree. The guarded path requires application containers to query the mount
-  manager, as stock Windows 11 does
+- On Windows, Keiko can work in a supported local folder or Git checkout. A managed worktree
+  requires Git. The guarded path requires a signed-in desktop session and lets application
+  containers query the mount manager, as stock Windows 11 does
   ([troubleshooting](troubleshooting/coding-workbench-task-workspace-run-blocked.md#every-run-on-one-windows-machine-fails-runtime-path-lookup-denied-before-it-is-ready-with-eperm-on-realpath)).
 - Keiko's shell policy holds back `git commit`, `git push` and `gh pr create` typed into a shell; a
   script can still write local Git history, after approval below Full access.
