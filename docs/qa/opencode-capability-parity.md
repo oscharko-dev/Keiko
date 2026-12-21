@@ -152,8 +152,8 @@ All points are [R] unless tagged.
   tools (session move and rename, worktree creation).
   A run is ready only once `GET /api/plugin` reports all four required plugins
   (`keiko.native-policy`, `keiko.native-context`, `keiko.launch-secrets` and
-  `keiko.native-delivery`) active within 10 seconds
-  ([readiness][native-readiness]).
+  `keiko.native-delivery`) active. The [readiness check][native-readiness] makes up to 1,000
+  sequential requests with a 10 ms pause between attempts. Request time adds to the wait.
 - **Repository items (#3903).** Before the first launch the native profile reads the workspace's
   custom agents, commands and skills through the secure read helper, validates each against a
   closed per-kind key allowlist, re-renders its frontmatter and writes the copy into the run's
@@ -161,7 +161,8 @@ All points are [R] unless tagged.
   producer loads it beside the generated plugins. Permissions, tools, MCP and plugin keys never
   survive, and an agent's `model` only as a model the Model Gateway serves (#3903 AC1); a command template with a shell-substitution block is refused, because the
   producer runs such a block outside the policy hook. The `agent` and `command` sections of the
-  project `opencode.json` pass the same sanitizer. Keiko refuses other keys and nested discovery.
+  project `opencode.json` pass the same sanitizer. The repository item reader excludes other keys
+  and nested discovery. Keiko separately validates instructions and formatter settings.
   Under `.claude/` it admits only sanitized `.claude/skills/<name>/SKILL.md` files. Switch: `KEIKO_CODING_REPOSITORY_ITEMS_ENABLED`; evidence:
   `coding-runtime.repository-items.admitted`
   ([repository-items][repository-items], [sanitizer][repository-items-sanitizer],
