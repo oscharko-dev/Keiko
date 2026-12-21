@@ -25,7 +25,8 @@ function git(cwd, ...args) {
   });
 }
 
-function changedFiles(cwd, base, candidate) {
+/** Every path the candidate changes against the base, refusing special files. */
+export function changedFiles(cwd, base, candidate) {
   const records = git(cwd, "diff", "--raw", "--no-renames", "-z", base, candidate, "--").split(
     "\0",
   );

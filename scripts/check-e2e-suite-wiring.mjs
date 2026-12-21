@@ -207,6 +207,7 @@ function conditionExpression(condition, event, pullRequestState) {
     .replace(/\balways\(\)|\bsuccess\(\)|!cancelled\(\)/gu, "true")
     .replace(TREE_REUSE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(BROWSER_ENGINE_SCOPE_GUARD, (_match, operator) => String(operator === "!="))
+    .replace(HOTFIX_LANE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(UNKNOWN_REFERENCE, (value) => {
       return value === "true" || value === "false" ? value : "unknown";
     })
@@ -238,6 +239,14 @@ const TREE_REUSE_GUARD = /needs\.verified-tree\.outputs\.tree-verified\s*(==|!=)
 // (`== 'false'`) is genuinely restrictive and stays false.
 const BROWSER_ENGINE_SCOPE_GUARD =
   /needs\.change-scope\.outputs\.browser-engines-relevant\s*(==|!=)\s*(['"])false\2/gu;
+
+// The hotfix lane guard (docs/qa/hotfix-lane.md). It reads
+// `needs.verified-tree.outputs.hotfix-lane != 'true'`, which is `true` only for a same-repository
+// `hotfix/` pull request that the base revision admitted as the fix plus the version cut, and for
+// the dev push of its merge. Every ordinary pull request keeps the suite, and the next one carries
+// the hotfix in its candidate merge tree, so the guard keeps the suite's class. The
+// written-the-other-way form (`== 'true'`) is genuinely restrictive and stays false.
+const HOTFIX_LANE_GUARD = /needs\.verified-tree\.outputs\.hotfix-lane\s*(==|!=)\s*(['"])true\2/gu;
 
 const EVENT_COMPARISON = /github\.event_name\s*(==|!=)\s*(['"])([^'"]+)\2/gu;
 const BASE_REF_COMPARISON = /github\.base_ref\s*(==|!=)\s*(['"])([^'"]+)\2/gu;
