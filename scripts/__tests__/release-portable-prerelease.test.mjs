@@ -399,6 +399,9 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       { name: "Stage portable asset (windows-x64)", conclusion: "success" },
       { name: "Stage portable asset (macos-arm64)", conclusion: "success" },
       { name: "Stage portable asset (macos-x64)", conclusion: "success" },
+      { name: "Secure-read adversarial harness (windows-x64)", conclusion: "success" },
+      { name: "Secure-read adversarial harness (macos-arm64)", conclusion: "success" },
+      { name: "Secure-read adversarial harness (macos-x64)", conclusion: "success" },
       { name: "Authorize production signing", conclusion: "skipped" },
     ];
   }
@@ -919,6 +922,30 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       ),
     ).toThrowError(/already exists/u);
     expect(recorded.some((line) => line.startsWith("gh release delete"))).toBe(false);
+    expect(recorded.some((line) => line.startsWith("gh release create"))).toBe(false);
+  });
+
+  // CodeRabbit on #4945: the harness left the staging job, so staged assets no longer imply it.
+  it.each([
+    [
+      "failed",
+      (jobs) =>
+        jobs.map((job) =>
+          job.name.startsWith("Secure-read") && job.name.includes("arm64")
+            ? { ...job, conclusion: "failure" }
+            : job,
+        ),
+    ],
+    ["is missing", (jobs) => jobs.filter((job) => !job.name.includes("harness (macos-x64)"))],
+  ])("refuses to publish when a secure-read harness %s", (_label, edit) => {
+    const recorded = [];
+    expect(() =>
+      withHostPlatform("darwin", () =>
+        withProcessRunner(ghDouble(recorded, { jobs: edit(goodJobs()) }), () =>
+          runPortablePrerelease(["--run-id", "42", "--tag", currentTag]),
+        ),
+      ),
+    ).toThrowError(/secure-read adversarial harness did not pass/u);
     expect(recorded.some((line) => line.startsWith("gh release create"))).toBe(false);
   });
 

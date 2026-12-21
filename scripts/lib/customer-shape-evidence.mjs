@@ -1101,7 +1101,12 @@ export function assertNpmReleaseReceipts(release) {
 }
 
 const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
+// #4931: the stable tag build stages and qualifies the npm root in parallel with the portable
+// assets, so the publish starts with the product already proven. The tag build is the one run the
+// release's authorize job names (release-authorize.mjs), the same run whose portable assets ship.
+const QUALIFICATION_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
 const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
+const STAGE_AUTHORIZATION_JOB = "Validate the release inputs once";
 const ROOT_STAGING_JOB = "Stage the single root npm tarball";
 const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
 const OTHER_PRODUCT_QUALIFICATION_JOBS = [
@@ -1113,13 +1118,8 @@ function positiveReleaseId(id) {
   return Number.isSafeInteger(id) && id > 0;
 }
 
-/** Authenticate the workflow dispatch independently of artifact metadata and local environment. */
-export function assertNpmQualificationRun(run, expected) {
-  const record = run ?? {};
-  const checks = [
-    [record.id, expected.runId],
-    [String(record.path ?? "").split("@")[0], RELEASE_WORKFLOW_PATH],
-    [record.event, "workflow_dispatch"],
+function sameRepositoryTagRun(record, expected) {
+  return [
     [record.head_branch, expected.tag],
     [record.head_sha, expected.commit],
     [record.repository?.full_name, expected.repository],
@@ -1127,9 +1127,42 @@ export function assertNpmQualificationRun(run, expected) {
     [positiveReleaseId(record.repository?.id), true],
     [positiveReleaseId(record.run_attempt), true],
   ];
+}
+
+/**
+ * Authenticate the stable tag build that staged and qualified the npm root, independently of
+ * artifact metadata and local environment. Only a completed, successful build of the exact tag
+ * and commit qualifies: release-advance starts the publish only after that build succeeded.
+ */
+export function assertNpmQualificationRun(run, expected) {
+  const record = run ?? {};
+  const checks = [
+    [record.id, expected.runId],
+    [String(record.path ?? "").split("@")[0], QUALIFICATION_WORKFLOW_PATH],
+    [record.event, "push"],
+    [record.status, "completed"],
+    [record.conclusion, "success"],
+    ...sameRepositoryTagRun(record, expected),
+  ];
   if (checks.some(([actual, expectedValue]) => actual !== expectedValue)) {
     throw new Error(
-      "the npm qualification run does not match the authorized release workflow, tag, or commit",
+      "the npm qualification run does not match the successful stable build of the tag and commit",
+    );
+  }
+}
+
+/** Authenticate the owner-authorized release dispatch that publishes the qualified npm root. */
+export function assertNpmReleaseRun(run, expected) {
+  const record = run ?? {};
+  const checks = [
+    [record.id, expected.releaseRunId],
+    [String(record.path ?? "").split("@")[0], RELEASE_WORKFLOW_PATH],
+    [record.event, "workflow_dispatch"],
+    ...sameRepositoryTagRun(record, expected),
+  ];
+  if (checks.some(([actual, expectedValue]) => actual !== expectedValue)) {
+    throw new Error(
+      "the npm release run does not match the authorized release workflow, tag, or commit",
     );
   }
 }
@@ -1214,9 +1247,34 @@ function executedQualificationAttempt(jobs, run, job) {
     .reduce((attempt, candidate) => Math.min(attempt, candidate.run_attempt), job.run_attempt);
 }
 
+const STAGED_ROOT_NAME = /^npm-root-release-([1-9]\d*)$/u;
+
+/**
+ * The staged npm root of the stable tag build: the unexpired `npm-root-release-<attempt>` artifact
+ * of the newest attempt that staged one. Its identity, its attempt and the job that produced it are
+ * verified afterwards by qualifiedNpmArtifactSet; ambiguity refuses.
+ */
+export function stagedNpmRootArtifact(artifacts, run) {
+  const staged = (Array.isArray(artifacts) ? artifacts : []).filter(
+    (artifact) =>
+      artifact?.expired === false &&
+      Number(STAGED_ROOT_NAME.exec(String(artifact.name))?.[1]) <= run.run_attempt,
+  );
+  const newest = Math.max(
+    ...staged.map((artifact) => Number(STAGED_ROOT_NAME.exec(artifact.name)[1])),
+  );
+  const matches = staged.filter(
+    (artifact) => Number(STAGED_ROOT_NAME.exec(artifact.name)[1]) === newest,
+  );
+  if (matches.length !== 1 || !positiveReleaseId(matches[0].id)) {
+    throw new Error("the stable tag build has no unique staged npm root artifact");
+  }
+  return matches[0];
+}
+
 function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimit }) {
   assertNpmQualificationArtifact(stage, run, archiveLimit);
-  const stageAttempt = Number(/^npm-root-release-([1-9]\d*)$/u.exec(stage.name)?.[1]);
+  const stageAttempt = Number(STAGED_ROOT_NAME.exec(stage.name)?.[1]);
   if (
     stage.id !== artifactId ||
     !positiveReleaseId(stageAttempt) ||
@@ -1224,8 +1282,13 @@ function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimi
   ) {
     throw new Error("the staged npm root artifact does not name this release attempt");
   }
-  const stageAuthorization = latestQualificationJob(jobs, run, TAG_AUTHORIZATION_JOB, stageAttempt);
-  const currentAuthorization = latestQualificationJob(jobs, run, TAG_AUTHORIZATION_JOB);
+  const stageAuthorization = latestQualificationJob(
+    jobs,
+    run,
+    STAGE_AUTHORIZATION_JOB,
+    stageAttempt,
+  );
+  const currentAuthorization = latestQualificationJob(jobs, run, STAGE_AUTHORIZATION_JOB);
   const stageJob = latestQualificationJob(jobs, run, ROOT_STAGING_JOB);
   if (
     !successfulQualificationJob(stageAuthorization) ||
@@ -1233,7 +1296,7 @@ function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimi
     !successfulQualificationJob(stageJob) ||
     executedQualificationAttempt(jobs, run, stageJob) !== stageAttempt
   ) {
-    throw new Error("the tagged release attempt did not authorize and stage its npm root");
+    throw new Error("the stable tag build did not validate and stage its npm root");
   }
   return stageAttempt;
 }
@@ -1283,15 +1346,41 @@ function treeProvenSkip(input, name) {
   if (!(input.treeProvenJobs instanceof Set) || !input.treeProvenJobs.has(name)) {
     return false;
   }
-  const job = latestQualificationJob(input.jobs, input.run, name);
+  const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
   if (job !== undefined) {
     return skippedJob(job);
   }
   const separator = name.indexOf(" / ");
   return (
     separator > 0 &&
-    skippedJob(latestQualificationJob(input.jobs, input.run, name.slice(0, separator)))
+    skippedJob(
+      latestQualificationJob(input.releaseJobs, input.releaseRun, name.slice(0, separator)),
+    )
   );
+}
+
+/**
+ * The release dispatch's own part: its current attempt was authorized for this tag, and the
+ * customer-shape journey and the macOS native boundary passed there or were proven on this tree.
+ */
+function assertReleaseRunQualifications(input) {
+  const { releaseRun, releaseJobs } = input;
+  if (!Array.isArray(releaseJobs) || !positiveReleaseId(releaseRun?.run_attempt)) {
+    throw new Error("the npm release run has no verified jobs");
+  }
+  if (
+    !successfulQualificationJob(
+      latestQualificationJob(releaseJobs, releaseRun, TAG_AUTHORIZATION_JOB),
+    )
+  ) {
+    throw new Error("the release run did not authorize the publish of this tag");
+  }
+  for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
+    const job = latestQualificationJob(releaseJobs, releaseRun, name);
+    if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
+      throw new Error(`the tagged release qualification did not succeed for ${name}`);
+    }
+  }
 }
 
 /** Match each immutable artifact to the successful job in the attempt that produced it. */
@@ -1301,13 +1390,16 @@ export function qualifiedNpmArtifactSet(input) {
   ) {
     throw new Error("the npm qualification run changed attempt while resolving its jobs");
   }
-  const stageAttempt = assertNpmStageAuthorization(input);
-  for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    const job = latestQualificationJob(input.jobs, input.run, name);
-    if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
-      throw new Error(`the tagged release qualification did not succeed for ${name}`);
-    }
+  if (
+    input.releaseJobs?.some(
+      (job) =>
+        job.run_id === input.releaseRun?.id && job.run_attempt > input.releaseRun.run_attempt,
+    )
+  ) {
+    throw new Error("the npm release run changed attempt while resolving its jobs");
   }
+  const stageAttempt = assertNpmStageAuthorization(input);
+  assertReleaseRunQualifications(input);
   const receipts = NPM_RELEASE_RUNTIME_TARGETS.map((target) =>
     qualifyingNpmReceiptArtifact({
       ...input,

@@ -161,7 +161,11 @@ existing paths (ADR-0139 D4).
 Only the repository owner account `oscharko` and the integrator account `HendrikD2005` may authorize
 and execute a merge into `dev`, including
 enabling GitHub native auto-merge. Agents acting under that account operate within the owner's
-explicit authorization. Contributors may prepare PRs and repair findings, but accepting their task
+explicit authorization. Integration goes through native auto-merge only, never a manual merge of a
+head whose required checks have not concluded: `dev` reuses the pull request's proof of the
+identical tree only when that run completed green, and the release reuses it for its required
+checks (ADR-0178 D8). A head merged early leaves no proof, so `dev` runs the full matrix and the
+release waits for it (Keiko 1.7.2: more than 60 minutes). Contributors may prepare PRs and repair findings, but accepting their task
 does not grant integration authority. No additional approving review is required, so owner-authored
 PRs remain possible. Required checks must succeed on the exact current head and every review
 conversation must be resolved before integration. Only `oscharko` may dismiss blocking reviews;

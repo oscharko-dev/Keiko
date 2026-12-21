@@ -13,7 +13,8 @@ to this decision's delivery rules; and amended 2026-09-03 so the PR Sonar check 
 full candidate tree with the same cache posture as the `dev` push. The protected set is unchanged
 by those amendments. Amended by owner decision on 2026-10-10: only the `oscharko` account may
 authorize and execute `dev` integration, including native auto-merge (amended on 2026-12-04: the
-`HendrikD2005` account may also integrate); owner-authored PRs remain
+`HendrikD2005` account may also integrate; amended on 2026-12-21: integration goes through native
+auto-merge only, ADR-0178 D8); owner-authored PRs remain
 possible without an additional approving review. Amended by owner decision on 2026-11-21 with the
 ADR-0131 amendment of that date: SonarCloud leaves the protected set and the pull-request path, and
 the full analysis runs on `dev` after integration.
