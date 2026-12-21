@@ -52,7 +52,7 @@ import type {
 } from "@oscharko-dev/keiko-server";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import {
-  resolvePreferredInstallLayout,
+  resolveLaunchInstallLayout,
   writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
@@ -518,14 +518,14 @@ function launchIdOption(launchId: string | undefined): Pick<UiCliArgs, "launchId
   return launchId === undefined ? {} : { launchId };
 }
 
-function defaultStaticRoot(cwd: string): string {
-  const preferredLayout = resolvePreferredInstallLayout(cwd);
+function defaultStaticRoot(cwd: string, env: EnvSource): string {
+  const preferredLayout = resolveLaunchInstallLayout(cwd, env);
   if (preferredLayout !== undefined) return preferredLayout.staticRoot;
   // The root bin shim (`dist/cli/index.js`) surfaces `KEIKO_UI_STATIC_ROOT` so the
   // cli package does not have to know its own installation layout. The
   // import.meta.url fallback preserves the standalone behaviour for callers that
   // construct UiCliDeps without going through the bin shim (e.g. in tests).
-  const fromEnv = process.env.KEIKO_UI_STATIC_ROOT;
+  const fromEnv = env.KEIKO_UI_STATIC_ROOT;
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "ui", "static");
 }
@@ -1073,11 +1073,11 @@ function alreadyFlagged(env: EnvSource, execArgv: readonly string[]): boolean {
 // Re-spawns the current process with --experimental-sqlite prepended, inheriting stdio. Returns
 // the exit code the child terminated with so the parent can propagate it.
 async function reExecWithSqliteFlag(
-  _env: EnvSource,
+  env: EnvSource,
   spawnFn: SpawnFn,
   cwd: string,
 ): Promise<number> {
-  const entry = resolvePreferredInstallLayout(cwd)?.binPath ?? process.argv[1];
+  const entry = resolveLaunchInstallLayout(cwd, env)?.binPath ?? process.argv[1];
   if (entry === undefined) return 1;
   const childArgs: string[] = [SQLITE_FLAG, ...process.execArgv, entry, ...process.argv.slice(2)];
   const child = spawnFn(process.execPath, childArgs, {
@@ -2075,7 +2075,7 @@ export async function runUiCli(
   prepareUiInstallLayoutEvidence(cwd, effectiveEnv, deps);
   await beginStartupProgress(cwd, effectiveEnv, parsed, deps);
   advanceStartupProgress();
-  const staticRoot = deps.staticRoot ?? defaultStaticRoot(cwd);
+  const staticRoot = deps.staticRoot ?? defaultStaticRoot(cwd, effectiveEnv);
   if (!ensureStaticRoot(staticRoot, io)) {
     endStartupProgress();
     return 1;

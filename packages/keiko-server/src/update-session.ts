@@ -36,6 +36,7 @@ import {
   buildUpdateCommand,
   productionUpdateFacts,
   resolveUpdateMutationPolicy,
+  reviewedNpmPrefix,
   type UpdateRuntimeFacts,
 } from "./update-install-mode.js";
 import {
@@ -1316,7 +1317,15 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   }
 
   private async invokeCommand(session: UpdateSession, mode: UpdateInstallMode): Promise<void> {
-    const command = buildUpdateCommand(this.packageManagerFor(mode), session.targetVersion);
+    const manager = this.packageManagerFor(mode);
+    // The global default in the command's private home can name another installation. Pin the
+    // prefix from the revalidated candidate, never a request parameter or an npm command flag.
+    const npmPrefix = manager === "npm" ? reviewedNpmPrefix(mode.installRoot) : undefined;
+    if (manager === "npm" && npmPrefix === undefined) {
+      this.settleFailure(session, "unsupported-install-mode");
+      return;
+    }
+    const command = buildUpdateCommand(manager, session.targetVersion);
     const controller = new AbortController();
     this.activeAbort = { sessionId: session.sessionId, controller };
     // The global install needs no working directory of its own. It runs in a fresh, empty private
@@ -1339,7 +1348,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
             }
           },
         },
-        this.buildRunDeps(workingDirectory),
+        this.buildRunDeps(workingDirectory, npmPrefix),
       );
       this.settleResult(session, result);
     } catch (error) {
@@ -1371,7 +1380,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     }
   }
 
-  private buildRunDeps(root: string): RunCommandDeps {
+  private buildRunDeps(root: string, npmPrefix: string | undefined): RunCommandDeps {
     return {
       workspace: workspaceFor(root),
       policy: {
@@ -1379,6 +1388,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
         pinnedEnv: {
           ...this.policy.pinnedEnv,
           ...updateCommandEnvironment(this.env, this.egress()),
+          ...(npmPrefix === undefined ? {} : { npm_config_prefix: npmPrefix }),
         },
       },
       commandRules: UPDATE_COMMAND_RULES,

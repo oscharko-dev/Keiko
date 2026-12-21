@@ -10,6 +10,7 @@ import {
   type NpmPackageSource,
 } from "./repository-relay/npmPackageSource.js";
 import {
+  npmGlobalConfigPath,
   npmUserConfigPath,
   readNpmConfigFiles,
   readPackageSourceFile,
@@ -186,7 +187,7 @@ const NPM_REGISTRY_ENV = /^npm_config_(?:registry|@[a-z0-9][\w.-]*:registry)$/iu
  * scope registries and their tokens) nor Keiko's proxy and certificate authority, and went to the
  * public registry. The update is Keiko's own fixed command (`--ignore-scripts`, no workspace input),
  * so its npm reads the same configuration the person's own `npm install -g` reads: the user config
- * by path (npm finds its global config from its own prefix), the `npm_config_*` registry names of
+ * and global config by the same paths used at preflight, the `npm_config_*` registry names of
  * Keiko's environment, Keiko's proxy settings and its certificate authority, plus the operating
  * system's trust store, which Keiko's own egress trusts as well.
  */
@@ -195,8 +196,10 @@ export function updateCommandEnvironment(
   egress: OutboundHttpEgressConfig | undefined,
   options: UpdatePackageSourceOptions = {},
 ): Readonly<Record<string, string>> {
+  const location = packageSourceLocation(env, options);
   return {
-    npm_config_userconfig: npmUserConfigPath(packageSourceLocation(env, options)),
+    npm_config_userconfig: npmUserConfigPath(location),
+    npm_config_globalconfig: npmGlobalConfigPath(location),
     NODE_USE_SYSTEM_CA: "1",
     ...npmRegistryEnvironment(env),
     ...npmProxyEnvironment(egress),

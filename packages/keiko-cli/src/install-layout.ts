@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogEvent,
@@ -224,6 +224,25 @@ function localPackageLayout(cwd: string): LocalPackageInstallLayout | undefined 
 
 export function resolvePreferredInstallLayout(cwd: string): PreferredInstallLayout | undefined {
   return builtCheckoutLayout(cwd) ?? localPackageLayout(cwd);
+}
+
+// The published entry initializes these paths together. Keep the same installation through
+// startup, UI serving and re-exec even when the working directory has an older Keiko package.
+// Standalone callers without a published entry can still start a built checkout.
+export function resolveLaunchInstallLayout(
+  cwd: string,
+  env: EnvSource,
+): PreferredInstallLayout | undefined {
+  const binPath = absoluteExistingPath(env.KEIKO_CLI_BIN_PATH);
+  if (binPath === undefined) return resolvePreferredInstallLayout(cwd);
+  const staticRoot = env.KEIKO_UI_STATIC_ROOT;
+  return {
+    binPath,
+    staticRoot:
+      staticRoot !== undefined && isAbsolute(staticRoot)
+        ? staticRoot
+        : resolve(dirname(binPath), "..", "ui", "static"),
+  };
 }
 
 export function resolveKeikoBinary(

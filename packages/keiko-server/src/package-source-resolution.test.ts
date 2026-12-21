@@ -72,6 +72,7 @@ describe("updateCommandEnvironment (#4877)", () => {
     );
     expect(env).toEqual({
       npm_config_userconfig: "/home/p/.npmrc",
+      npm_config_globalconfig: "/opt/node/etc/npmrc",
       NODE_USE_SYSTEM_CA: "1",
       npm_config_registry: NEXUS,
       npm_config_https_proxy: "http://proxy.example.test:3128",
@@ -81,15 +82,20 @@ describe("updateCommandEnvironment (#4877)", () => {
     });
   });
 
-  it("keeps a configured user config path and Node's extra CA without an egress", () => {
+  it("keeps configured user and global config paths and Node's extra CA without an egress", () => {
     expect(
       updateCommandEnvironment(
-        { NPM_CONFIG_USERCONFIG: "/corp/npmrc", NODE_EXTRA_CA_CERTS: "/ca.pem" },
+        {
+          NPM_CONFIG_USERCONFIG: "/corp/npmrc",
+          NPM_CONFIG_GLOBALCONFIG: "/managed/npmrc",
+          NODE_EXTRA_CA_CERTS: "/ca.pem",
+        },
         undefined,
         LOCATION,
       ),
     ).toEqual({
       npm_config_userconfig: "/corp/npmrc",
+      npm_config_globalconfig: "/managed/npmrc",
       NODE_USE_SYSTEM_CA: "1",
       NODE_EXTRA_CA_CERTS: "/ca.pem",
     });

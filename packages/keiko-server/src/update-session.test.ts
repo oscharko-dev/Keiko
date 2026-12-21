@@ -366,6 +366,55 @@ describe("UpdateSessionManager", () => {
     });
   });
 
+  it.each([
+    {
+      packageRoot: "/Users/alice/My Tools/lib/node_modules/@oscharko-dev/keiko",
+      prefix: "/Users/alice/My Tools",
+    },
+    {
+      packageRoot: String.raw`C:\Users\Alice\AppData\Roaming\npm\node_modules\@oscharko-dev\keiko`,
+      prefix: String.raw`C:\Users\Alice\AppData\Roaming\npm`,
+    },
+  ])("pins npm to the reviewed global installation at $prefix", async ({ packageRoot, prefix }) => {
+    const prefixes: (string | undefined)[] = [];
+    const manager = createTestUpdateSessionManager({
+      detector: () => detectUpdateInstallMode(facts({ packageRoot })),
+      processEnv: { NPM_CONFIG_PREFIX: "/different/installation" },
+      runCommandImpl: (_input, runDeps) => {
+        prefixes.push(runDeps.policy.pinnedEnv?.npm_config_prefix);
+        return Promise.resolve(commandResult());
+      },
+    });
+
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "restart-required");
+
+    expect(prefixes).toEqual([prefix]);
+  });
+
+  it("refuses an npm update without an exact global target even from a custom detector", async () => {
+    const events: SecurityLogEvent[] = [];
+    const lock = new MemoryUpdateSessionLock();
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const manager = createTestUpdateSessionManager({
+      detector: () => ({ ...supportedMode("npm"), installRoot: "/different/installation" }),
+      activityLog: { write: (event): void => void events.push(event) },
+      lock,
+      runCommandImpl,
+    });
+
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+
+    expect(runCommandImpl).not.toHaveBeenCalled();
+    expect(lock.isLocked()).toBe(false);
+    expect(events.at(-1)).toMatchObject({
+      op: "update.session.lifecycle",
+      extra: { phase: "failed", failureReason: "unsupported-install-mode" },
+    });
+    expect(JSON.stringify(events)).not.toContain("/different/installation");
+  });
+
   // #4877 lab: the installation's own folder lies below `node_modules`, which the real command
   // runner refuses as a working directory, so the in-app npm update failed before npm started.
   it("runs the npm update through the real command runner from a private empty folder", async () => {

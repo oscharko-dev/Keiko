@@ -247,6 +247,21 @@ describe("detectUpdateInstallMode", () => {
     expect(detectUpdateInstallMode(facts({ installScope: "local" })).reason).toBe("local-install");
   });
 
+  it.each([
+    "relative/lib/node_modules/@oscharko-dev/keiko",
+    "/Users/alice/npm/node_modules/@oscharko-dev/keiko",
+    "/Users/${HOME}/lib/node_modules/@oscharko-dev/keiko",
+    "/Users/alice /lib/node_modules/@oscharko-dev/keiko",
+    `${ROOT}/node_modules/@oscharko-dev/keiko`,
+    `${WINDOWS_NPM_ROOT}\\node_modules\\@oscharko-dev\\keiko`,
+    `${ROOT}-copy`,
+  ])("refuses an npm update without an exact global target at %s", (packageRoot) => {
+    expect(detectUpdateInstallMode(facts({ packageRoot }))).toMatchObject({
+      status: "unsupported",
+      reason: "unknown-path",
+    });
+  });
+
   it("fails closed when the package manager is ambiguous", () => {
     expect(detectUpdateInstallMode(facts({ packageManagerHint: undefined })).reason).toBe(
       "package-manager-ambiguous",

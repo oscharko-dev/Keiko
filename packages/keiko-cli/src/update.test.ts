@@ -234,14 +234,20 @@ function baseStatus(patch: Partial<UpdateSessionStatus> = {}): UpdateSessionStat
   };
 }
 
-function defaultRuntimeInstallMode(installRoot: string): UpdateInstallMode {
+function defaultRuntimeInstallMode(prefix: string): UpdateInstallMode {
   return {
     schemaVersion: "1",
     status: "supported",
     packageName: "@oscharko-dev/keiko",
     installKind: "package-manager",
     packageManager: "npm",
-    installRoot,
+    installRoot: join(
+      prefix,
+      process.platform === "win32" ? "" : "lib",
+      "node_modules",
+      "@oscharko-dev",
+      "keiko",
+    ),
     recommendedAction: "package-manager-maintenance",
     commandPreview: {
       executable: "npm",
