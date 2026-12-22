@@ -206,6 +206,11 @@ for (const mode of MODES) {
     await expect(log).toBeFocused();
     // Native focus can scroll nested panes; observe their visibility before navigation.
     await expect(log).toBeInViewport({ ratio: 1 });
+    // Shorter than the shortest transcript, so its keyboard scrolling never depends on the notices.
+    await page.setViewportSize({ width: 390, height: 700 });
+    await expect
+      .poll(() => log.evaluate((node) => node.scrollHeight - node.clientHeight > 80))
+      .toBe(true);
     await page.keyboard.press("Home");
     await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBe(0);
     await page.keyboard.press("End");

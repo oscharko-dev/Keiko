@@ -710,16 +710,16 @@ test.describe("native Composer clipboard", () => {
     const composer = page.getByRole("textbox", { name: "Chat message" });
     await expect(composer).toBeVisible();
     await composer.click();
-    const scope = page.locator("[data-markdown-composer-scope]");
-    await expect
-      .poll(() => scope.evaluate((element) => getComputedStyle(element).outlineStyle))
-      .toBe("none");
+    // The composer box carries the focus ring both composers share; a pointer shows none.
+    const box = page.locator(".cmp-box").filter({ has: composer });
+    const ring = (): Promise<string> =>
+      box.evaluate((element) => getComputedStyle(element).boxShadow);
+    const unfocused = await ring();
     await composer.press("Tab");
     await page.keyboard.press("Shift+Tab");
     await expect(composer).toBeFocused();
-    await expect
-      .poll(() => scope.evaluate((element) => getComputedStyle(element).outlineStyle))
-      .toBe("solid");
+    await expect.poll(ring).toContain(unfocused);
+    expect(await ring()).not.toBe(unfocused);
     const source = '@src/__tests__/file.ts\nC:\\temp\\[report]\\file.ts\n  run("* _ [value]");';
     await copyComposerText(page, composer, source);
     await composer.press("ControlOrMeta+V");
