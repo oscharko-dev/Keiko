@@ -198,6 +198,9 @@ export interface RunCommandDeps {
   // `windows-appcontainer` backend's availability; an execution-root step then runs in a per-run
   // AppContainer without network instead of being refused for a missing container runtime.
   readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
+  // Server-only Windows Workbench admission for an explicitly inherited host step. The server
+  // checks live authority and package-script trust again immediately before this effect.
+  readonly windowsWorkbenchHost?: (() => boolean) | undefined;
   // Trusted fixed host probes may budget supervisor custody separately from the enclosed command.
   // Ordinary verification steps use one deadline across preparation and execution.
   readonly windowsStepPreparationTimeoutMs?: number | undefined;
@@ -1241,7 +1244,7 @@ interface SpawnTarget {
 // Planning admits the policy, executable and cwd. Windows custody starts only with a reserved slot.
 type SpawnPlan = SpawnTarget | { readonly prepareStep: () => SpawnTarget | Promise<SpawnTarget> };
 
-/** One command's wall-time. Only the asynchronous Windows step opts into pre-spawn timing. */
+/** One command's wall-time, including a Windows step's custody and Workbench host queue wait. */
 class WindowsStepDeadline {
   private readonly start = globalThis.performance.now();
   private executionStart: number | undefined;
@@ -1403,6 +1406,29 @@ function inheritedFilesystemPolicy(value: unknown): boolean {
   return value === undefined || value === "inherit";
 }
 
+function explicitWorkbenchHostPolicy(policy: SandboxPolicy): boolean {
+  return (
+    policy.network === "inherit" &&
+    policy.filesystem === "inherit" &&
+    policy.homeIsolation !== "inherit" &&
+    (policy.credentialEnvAllowlist?.length ?? 0) === 0
+  );
+}
+
+// The server selects a host step only after establishing that no enforcing backend is served.
+// The callback can veto this one explicit host invocation. It cannot change a sandbox request.
+function validateWindowsWorkbenchHost(input: RunCommandInput, deps: RunCommandDeps): void {
+  if (
+    (deps.platform ?? process.platform) !== "win32" ||
+    !explicitWorkbenchHostPolicy(deps.policy) ||
+    deps.windowsStepPreparationTimeoutMs !== undefined ||
+    deps.sandboxAvailability?.windowsAppContainer === true ||
+    executionRootBackendFor(deps) !== "none"
+  ) {
+    throw new CommandDeniedError("invalid Windows Workbench host execution policy", input.command);
+  }
+}
+
 function resolveSpawnTarget(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -1410,6 +1436,11 @@ function resolveSpawnTarget(
   cwd: string,
   deadline: WindowsStepDeadline,
 ): SpawnPlan {
+  if (deps.windowsWorkbenchHost !== undefined) {
+    validateWindowsWorkbenchHost(input, deps);
+    assertWindowsPreparationLimit(input.timeoutMs ?? deps.policy.defaultTimeoutMs);
+    deadline.beginPreparation();
+  }
   switch (deps.policy.network) {
     case "inherit":
       if (deps.policy.filesystem === "execution-root") {
@@ -1897,6 +1928,7 @@ interface WindowsStepState {
   readonly release: () => void;
   readonly refused: (code: number, launched: boolean) => void;
   control: Writable | undefined;
+  pipeFailed?: true;
   answers: Readable | undefined;
   completion: WindowsStepCompletion | undefined;
   stopCleanup?:
@@ -2315,6 +2347,35 @@ function commandTimedOutAtClose(ctx: ExecContext): boolean {
   );
 }
 
+/** A failed creation or an observed stop before any protocol reply. No command was authorized. */
+export class WindowsStepUnavailableError extends CommandDeniedError {
+  public constructor(
+    command: string,
+    public readonly reason: "spawn-refused" | "stopped-before-start",
+  ) {
+    super(
+      reason === "spawn-refused"
+        ? "isolation unavailable: Windows could not start the step supervisor"
+        : "isolation unavailable: the Windows step supervisor ended without reporting the step's exit",
+      command,
+    );
+  }
+}
+
+function stoppedBeforeStart(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  code: number | null,
+): boolean {
+  return (
+    ctx.state.spawnConfirmed &&
+    (code === null ? ctx.child.signalCode != null : code !== 0) &&
+    step.pipeFailed !== true &&
+    step.answers?.readableEnded === true &&
+    step.responses.untouched()
+  );
+}
+
 // A Windows step's exit code is the one the supervisor reaped; the supervisor's own exit code only
 // says whether it could answer. A refused launch never ran the step (#4496).
 function settledExitCode(ctx: ExecContext, code: number | null): number | null | Error {
@@ -2337,27 +2398,50 @@ function settledExitCode(ctx: ExecContext, code: number | null): number | null |
     );
   }
   if (answer.kind === "pending" || answer.kind === "prepared") {
-    // A step stays suspended until START. After authorization the command may have run even
-    // when the process ended before its LAUNCHED frame reached us.
-    step.refused(0, false);
-    return new CommandDeniedError(
-      "isolation unavailable: the Windows step supervisor ended without reporting the step's exit",
-      ctx.input.command,
-    );
+    return missingWindowsStepReply(ctx, step, code);
   }
   return new Error("the Windows step supervisor ended without reporting the step's exit");
 }
 
+function missingWindowsStepReply(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  code: number | null,
+): CommandDeniedError {
+  step.refused(0, false);
+  if (stoppedBeforeStart(ctx, step, code)) {
+    return new WindowsStepUnavailableError(ctx.input.command, "stopped-before-start");
+  }
+  return new CommandDeniedError(
+    "isolation unavailable: the Windows step supervisor ended without reporting the step's exit",
+    ctx.input.command,
+  );
+}
+
+const WINDOWS_STEP_CREATION_REFUSALS = new Set(["UNKNOWN", "EPERM", "EACCES", "ENOENT", "EBUSY"]);
+
 // Creation may throw or report an error before "spawn". Neither ran the verification command.
 // Code zero is reserved for the host refusal, before the supervisor could issue a protocol code.
-function commandSpawnError(state: RunState, command: string, error: Error): Error {
+function commandSpawnError(
+  state: RunState,
+  command: string,
+  error: Error,
+  pidlessEvent = false,
+): Error {
   if (state.windowsStep === undefined || !("code" in error)) return error;
-  if (error.code !== "UNKNOWN" && error.code !== "EPERM" && error.code !== "EACCES") return error;
+  if (typeof error.code !== "string" || !WINDOWS_STEP_CREATION_REFUSALS.has(error.code))
+    return error;
+  // A monitoring adapter can fail after creating the child. Require a spawn syscall on a
+  // synchronous throw. A PID-less child error already establishes the failed creation.
+  const syscall = "syscall" in error ? error.syscall : undefined;
+  if (
+    syscall === undefined
+      ? !pidlessEvent
+      : typeof syscall !== "string" || !/^spawn(?: |$)/u.test(syscall)
+  )
+    return error;
   state.windowsStep.refused(0, false);
-  return new CommandDeniedError(
-    "isolation unavailable: Windows could not start the step supervisor",
-    command,
-  );
+  return new WindowsStepUnavailableError(command, "spawn-refused");
 }
 
 function settleChildProcessError(
@@ -2370,10 +2454,14 @@ function settleChildProcessError(
     ctx.state.childProcessError = error;
     return;
   }
-  if (!ctx.state.spawnConfirmed) {
+  // A supervisor with a PID owns a process even if the spawn event has not arrived yet.
+  const createdStep = ctx.state.windowsStep !== undefined && ctx.child.pid !== undefined;
+  if (!ctx.state.spawnConfirmed && !createdStep) {
     ctx.state.settled = true;
     cleanup(ctx.state, ctx.input.signal);
-    reject(ctx.state.spawnCallbackError ?? commandSpawnError(ctx.state, ctx.input.command, error));
+    reject(
+      ctx.state.spawnCallbackError ?? commandSpawnError(ctx.state, ctx.input.command, error, true),
+    );
     return;
   }
   // A ChildProcess can emit "error" after a successful "spawn". That is not proof of exit: keep
@@ -2548,8 +2636,9 @@ function applyHomeIsolation(
   target: SpawnTarget,
   cwd: string,
 ): RunState {
-  const confined = confinedExecutionTarget(target);
-  if (deps.policy.homeIsolation === "inherit" && !confined) {
+  const windowsHost = deps.windowsWorkbenchHost !== undefined;
+  const privateHome = confinedExecutionTarget(target) || windowsHost;
+  if (deps.policy.homeIsolation === "inherit" && !privateHome) {
     const inherited = inheritedHome(env);
     if (inherited !== undefined) {
       env.HOME = inherited;
@@ -2557,10 +2646,10 @@ function applyHomeIsolation(
       return createRunState(undefined, undefined, reservation);
     }
   }
-  const home = deps.home ?? executionHome(cwd, confined);
+  const home = deps.home ?? executionHome(cwd, privateHome);
   const homeDir = target.executionHome ?? home.make();
-  if (confined) prepareConfinedHome(env, cwd, homeDir);
-  if (target.windowsStep !== undefined) prepareWindowsStepHome(env, homeDir);
+  if (privateHome) prepareConfinedHome(env, cwd, homeDir);
+  if (target.windowsStep !== undefined || windowsHost) prepareWindowsStepHome(env, homeDir);
   env.HOME = homeDir;
   env.USERPROFILE = homeDir;
   return createRunState(home, homeDir, reservation);
@@ -2618,6 +2707,24 @@ function observeUnconnectedPipes(child: Partial<Pick<ChildProcess, "stdio">>): v
   for (const pipe of child.stdio?.slice(3) ?? []) pipe?.on("error", () => undefined);
 }
 
+function beginCommandExecution(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  deadline: WindowsStepDeadline,
+): void {
+  if (deps.windowsWorkbenchHost !== undefined) {
+    deadline.check();
+    if (!deps.windowsWorkbenchHost()) {
+      throw new CommandDeniedError(
+        "the Windows Workbench step is no longer authorized",
+        input.command,
+      );
+    }
+  }
+  // An admission callback may have observed Stop or consumed the last of the budget.
+  deadline.beginExecution();
+}
+
 function spawnChild(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -2654,7 +2761,7 @@ function spawnChild(
     // The step's environment travels in its launch frame. The supervisor itself starts empty, as
     // every native helper does: Windows expands the user's LocalAppData, where its per-user lock
     // lives, through the process's USERPROFILE, and the step's home there refused every step (#4492).
-    deadline.beginExecution();
+    beginCommandExecution(input, deps, deadline);
     const child = spawnCommand(deps, input, target, state, {
       cwd,
       env: target.windowsStep === undefined ? env : {},
@@ -2747,10 +2854,6 @@ function windowsStepStdio(): ["pipe", "pipe", "pipe", "pipe", "pipe"] {
 
 // The supervisor reads the launch and grants from descriptor 3 and answers on descriptor 4. A
 // missing descriptor is a supervisor that cannot be governed: the spawn fails closed.
-function ignorePipeError(error: Error): Error {
-  return error;
-}
-
 function startWindowsStep(
   child: ChildProcess,
   step: WindowsStepState,
@@ -2767,8 +2870,11 @@ function startWindowsStep(
   step.answers = answers;
   // A supervisor that ended or failed to start closes its pipes (`read ENOTCONN`, #4068); its
   // answer or exit decides the step, and an unheard pipe error would end the server.
-  control.on("error", ignorePipeError);
-  answers.on("error", ignorePipeError);
+  const markFailed = (): void => {
+    step.pipeFailed = true;
+  };
+  control.on("error", markFailed);
+  answers.on("error", markFailed);
   // CreateProcess can return after Stop or expiry. EOF leaves this supervisor with no admitted
   // step. Settlement still waits for the real close and can escalate a supervisor that lingers.
   if (deadline.preventsStepLaunch()) control.end();

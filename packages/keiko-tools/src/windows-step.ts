@@ -447,6 +447,11 @@ export class WindowsStepResponses {
     return this.current;
   }
 
+  /** A partial first frame is evidence of a reply, even before its header can be decoded. */
+  public untouched(): boolean {
+    return this.current.kind === "pending" && this.pending.length === 0;
+  }
+
   /** Reserves the single START after the caller has checked its live execution deadline. */
   public authorizeStart(): Buffer | undefined {
     if (this.current.kind !== "prepared") return undefined;
