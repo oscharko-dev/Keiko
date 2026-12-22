@@ -4,6 +4,7 @@ import {
   INSTALL_INVENTORY_REASON_STATUS,
   type InstallInventory,
   type InstallInventoryEntry,
+  type InstallInventoryReason,
 } from "./install-inventory.js";
 import { displayLocation, renderInstallInventory, statusText } from "./install-inventory-render.js";
 import {
@@ -141,6 +142,30 @@ describe("text for people", () => {
     expect(statusText(olderPrerelease, found)).toBe(
       `stale, older than 1.8.0-rc.1, the ${CURRENT_MEANING}`,
     );
+  });
+
+  it("says a record cannot be read instead of asking whether it is current", () => {
+    const found = { newestVersion: "1.7.2", newestReleaseVersion: "1.7.2" };
+    const record = (reason: InstallInventoryReason): string =>
+      statusText(
+        entry({ kind: "launcher-record", version: undefined, reason, status: "ambiguous" }),
+        found,
+      );
+    expect(record("launcher-state-unreadable")).toBe("ambiguous, Keiko cannot read this record");
+    expect(record("portable-registration-unreadable")).toBe(
+      "ambiguous, Keiko cannot read this record",
+    );
+    expect(record("version-unreadable")).toBe("ambiguous, Keiko cannot tell whether it is current");
+  });
+
+  it("names no version for a stale entry that carries none", () => {
+    const found = { newestVersion: "1.7.2", newestReleaseVersion: "1.7.2" };
+    expect(
+      statusText(
+        entry({ version: undefined, status: "stale", reason: "older-than-newest" }),
+        found,
+      ),
+    ).toBe(`stale, older than another install, the ${CURRENT_MEANING}`);
   });
 
   it("replaces every character that could steer the terminal", () => {

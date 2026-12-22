@@ -7,7 +7,7 @@
 // missing, relative or carry an unexpanded `%VAR%`. The first folder with a hit wins; every later
 // one is reported as shadowed. Shim contents are never read.
 
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type {
   InstallCandidate,
@@ -26,6 +26,7 @@ import {
   pathApiFor,
   realPathOrSelf,
 } from "./install-inventory-package.js";
+import { portableRootCandidate } from "./install-inventory-portable.js";
 
 // Far above any real PATH; a longer one is reported as truncated rather than read in full.
 export const MAX_PATH_ENTRIES = 256;
@@ -170,6 +171,9 @@ function shimCandidate(
 ): InstallCandidate {
   const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
   if (!existsSync(root)) {
+    // A portable root on PATH starts its own launcher, `Keiko.exe` on Windows.
+    const portable = portableRootCandidate(folder, context, { kind: "path-shim", pathRole });
+    if (portable !== undefined) return portable;
     return {
       kind: "path-shim",
       version: undefined,
@@ -185,14 +189,29 @@ function shimCandidate(
     : candidate;
 }
 
+/**
+ * Whether a path names a regular file (links followed). A folder called `keiko` is no command the
+ * shell starts. A path that cannot be checked is recorded as a `folder-stat` read failure.
+ */
+export function regularFileProbe(readFailureLog: InstallReadFailureLog): (path: string) => boolean {
+  return (path) => {
+    try {
+      return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+    } catch (error) {
+      readFailureLog.record("folder-stat", error, path);
+      return false;
+    }
+  };
+}
+
 /** Whether `folder` holds a `keiko` the shell would start; all its shims together are one install. */
 export function hasShim(
   folder: string,
   platform: NodeJS.Platform,
-  exists: (path: string) => boolean = existsSync,
+  isFile: (path: string) => boolean,
 ): boolean {
   const api = pathApiFor(platform);
-  return shimNamesFor(platform).some((name) => exists(api.join(folder, name)));
+  return shimNamesFor(platform).some((name) => isFile(api.join(folder, name)));
 }
 
 export function collectPathCandidates(context: InstallInventoryScope): InstallSourceResult {
@@ -202,12 +221,13 @@ export function collectPathCandidates(context: InstallInventoryScope): InstallSo
   );
   const candidates: InstallCandidate[] = [];
   const skipped: InstallInventorySkip[] = [...parsed.skipped];
+  const isFile = regularFileProbe(context.readFailureLog);
   for (const { folder } of parsed.folders) {
     if (!isExistingDirectory(folder, context.readFailureLog)) {
       skipped.push(pathSkip("path-entry-missing", folder));
       continue;
     }
-    if (!hasShim(folder, context.platform)) continue;
+    if (!hasShim(folder, context.platform, isFile)) continue;
     const pathRole: PathRole = candidates.length === 0 ? "winner" : "shadowed";
     candidates.push(shimCandidate(folder, context, pathRole));
   }

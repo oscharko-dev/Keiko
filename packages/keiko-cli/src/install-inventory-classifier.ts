@@ -8,8 +8,7 @@
 // A path given here is a location to look at, never update or repair authority: the later tasks
 // attest it themselves.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import {
   entryFor,
@@ -22,6 +21,7 @@ import {
 import {
   createInstallReadFailureLog,
   type InstallReadFailure,
+  type InstallReadFailureLog,
 } from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
@@ -30,22 +30,20 @@ import {
   pathApiFor,
   readPackageManifest,
 } from "./install-inventory-package.js";
-import { hasShim, isNodeModulesBin, packageRootForShimFolder } from "./install-inventory-path.js";
+import {
+  hasShim,
+  isNodeModulesBin,
+  packageRootForShimFolder,
+  regularFileProbe,
+} from "./install-inventory-path.js";
+import { portableRootCandidate } from "./install-inventory-portable.js";
 import {
   installFolderLabel,
   installFolderRecommendation,
   type InstallFolderLayout,
 } from "./install-inventory-text.js";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
-import {
-  PACKAGE_NAME,
-  layoutFor,
-  parseWindowsGenerationBinding,
-  targetForHost,
-  type PortableLayout,
-  type PortableTarget,
-  type WindowsGenerationBinding,
-} from "./portable-shared.js";
+import { PACKAGE_NAME } from "./portable-shared.js";
 
 interface ClassifiedFolder {
   readonly layout: InstallFolderLayout;
@@ -69,90 +67,30 @@ function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): bool
 
 // npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`
 // beside the shims on Windows; anything else is a project's `node_modules`.
-function installedPackageLayout(folder: string, platform: NodeJS.Platform): InstallFolderLayout {
+function installedPackageLayout(
+  folder: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): InstallFolderLayout {
   const api = pathApiFor(platform);
   const prefix = api.dirname(api.dirname(api.dirname(folder)));
   const globalPrefix =
-    platform === "win32" ? hasShim(prefix, platform) : baseName(prefix, platform) === "lib";
+    platform === "win32"
+      ? hasShim(prefix, platform, regularFileProbe(readFailureLog))
+      : baseName(prefix, platform) === "lib";
   return globalPrefix ? "global-package" : "project";
 }
 
-function classified(
-  layout: InstallFolderLayout,
-  candidate: InstallCandidate | undefined,
-): ClassifiedFolder | undefined {
-  return candidate === undefined ? undefined : { layout, candidate };
-}
-
-const MAX_SETUP_MANIFEST_BYTES = 1 << 20;
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * The app folder a parsed portable setup manifest names, or undefined when it names none. Schema 1
- * keeps the app in `<root>/app`; a Windows generation install (schema 2) keeps it under
- * `.portable/generations/<sha>`, as `layoutForSetupManifest` lays it out. A malformed generation
- * binding throws a `SyntaxError`: it is malformed input, like a manifest that is not JSON.
- */
-export function setupManifestAppRoot(
-  manifest: unknown,
-  target: PortableTarget,
-  layout: Pick<PortableLayout, "installRoot" | "appRoot">,
-): string | undefined {
-  if (!isRecord(manifest)) return undefined;
-  if (manifest.schemaVersion === 1) return layout.appRoot;
-  if (manifest.schemaVersion !== 2 || target !== "windows-x64") return undefined;
-  let generation: WindowsGenerationBinding;
-  try {
-    generation = parseWindowsGenerationBinding(manifest.windowsGeneration);
-  } catch (error) {
-    throw new SyntaxError("portable setup manifest Windows generation binding is malformed", {
-      cause: error,
-    });
-  }
-  return join(layout.installRoot, ...generation.resourceRoot.split("/"), "app");
-}
-
-// The portable app folder, from the setup manifest read with a size bound. A manifest that cannot be
-// read or names no app folder leaves the version unknown, which the inventory shows as ambiguous.
-function portableAppRoot(
-  target: PortableTarget,
-  layout: PortableLayout,
-  context: InstallInventoryScope,
-): string | undefined {
-  const file = layout.setupManifestPath;
-  try {
-    const stat = statSync(file);
-    if (!stat.isFile() || stat.size > MAX_SETUP_MANIFEST_BYTES) return undefined;
-    return setupManifestAppRoot(JSON.parse(readFileSync(file, "utf8")), target, layout);
-  } catch (error) {
-    context.readFailureLog.record("portable-setup-manifest", error, file);
-    return undefined;
-  }
+function classified(layout: InstallFolderLayout, candidate: InstallCandidate): ClassifiedFolder {
+  return { layout, candidate };
 }
 
 function portableFolder(
   folder: string,
   context: InstallInventoryScope,
 ): ClassifiedFolder | undefined {
-  const target = targetForHost(context.platform, context.arch);
-  if (target === undefined) return undefined;
-  const layout = layoutFor(target, folder);
-  if (!existsSync(layout.setupManifestPath)) return undefined;
-  const appRoot = portableAppRoot(target, layout, context);
-  const manifest =
-    appRoot === undefined
-      ? undefined
-      : readPackageManifest(appRoot, context.platform, context.readFailureLog);
-  return classified("portable", {
-    kind: "portable-registration",
-    version: manifest?.kind === "readable" ? manifest.version : undefined,
-    location: layout.installRoot,
-    identity: canonicalIdentity(appRoot ?? layout.installRoot, context),
-    finding: manifest?.kind === "damaged" ? "package-json-damaged" : undefined,
-  });
+  const candidate = portableRootCandidate(folder, context, { kind: "portable-registration" });
+  return candidate === undefined ? undefined : classified("portable", candidate);
 }
 
 function checkoutFolder(
@@ -178,10 +116,12 @@ function unrecognized(folder: string, context: InstallInventoryScope): Classifie
   };
 }
 
+// A folder with shims but without the npm package behind them is left to the next classifier.
 function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder | undefined {
-  if (!hasShim(folder, context.platform)) return undefined;
+  if (!hasShim(folder, context.platform, regularFileProbe(context.readFailureLog)))
+    return undefined;
   const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
-  if (!existsSync(root)) return unrecognized(folder, context);
+  if (!existsSync(root)) return undefined;
   const layout = isNodeModulesBin(folder, context.platform) ? "project" : "shim-folder";
   return classified(layout, packageCandidate({ kind: "path-shim", root, context }));
 }
@@ -198,17 +138,19 @@ function projectFolder(
 function classifyFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder {
   if (isInstalledPackageRoot(folder, context.platform)) {
     return {
-      layout: installedPackageLayout(folder, context.platform),
+      layout: installedPackageLayout(folder, context.platform, context.readFailureLog),
       candidate: packageCandidate({ kind: "project-package", root: folder, context }),
     };
   }
-  // A Windows npm global prefix keeps its package in `node_modules` beside the shims, so a folder
-  // with shims is a shim folder before it is a project.
+  // The setup manifest is the most specific signal, so a portable root, whose launcher `Keiko.exe`
+  // looks like a shim on Windows, is recognised first. A Windows npm global prefix keeps its package
+  // in `node_modules` beside the shims, so a folder with shims is a shim folder before it is a
+  // project.
   return (
     checkoutFolder(folder, context) ??
+    portableFolder(folder, context) ??
     shimFolder(folder, context) ??
     projectFolder(folder, context) ??
-    portableFolder(folder, context) ??
     unrecognized(folder, context)
   );
 }

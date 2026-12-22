@@ -147,7 +147,8 @@ function windowsRemediation(): string {
     "Windows remediation:",
     "  1. Run `where.exe keiko` to see which global shim wins on PATH.",
     "  2. Prefer `npm run keiko:start` from the project checkout.",
-    "  3. If a stale global install is found, run `npm uninstall -g @oscharko-dev/keiko`.",
+    "  3. If a stale install is listed above, follow its next step: a global one is removed with its own",
+    "     npm folder as `--prefix`, since a plain `npm uninstall -g` acts on the active npm folder.",
     "  4. For a direct local launch, run `node .\\dist\\cli\\index.js start`.",
   ].join("\n");
 }
@@ -157,7 +158,8 @@ function posixRemediation(): string {
     "macOS/Linux remediation:",
     "  1. Run `which keiko` to see which global binary wins on PATH.",
     "  2. Prefer `npm run keiko:start` from the project checkout.",
-    "  3. If a stale global install is found, run `npm uninstall -g @oscharko-dev/keiko`.",
+    "  3. If a stale install is listed above, follow its next step: a global one is removed with its own",
+    "     npm folder as `--prefix`, since a plain `npm uninstall -g` acts on the active npm folder.",
     "  4. For a direct local launch, run `node ./dist/cli/index.js start`.",
   ].join("\n");
 }

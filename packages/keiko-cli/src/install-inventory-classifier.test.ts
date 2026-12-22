@@ -2,12 +2,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { arch, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { classifyInstallFolder, setupManifestAppRoot } from "./install-inventory-classifier.js";
+import { classifyInstallFolder } from "./install-inventory-classifier.js";
+import { MAX_SETUP_MANIFEST_BYTES, setupManifestAppRoot } from "./install-inventory-portable.js";
 import {
   defaultInstallInventoryContext,
   type InstallInventoryContext,
 } from "./install-inventory.js";
-import { layoutFor, targetForHost } from "./portable-shared.js";
+import { layoutFor, targetForHost, type PortableLayout } from "./portable-shared.js";
 
 const tempRoots: string[] = [];
 const LEGACY_SETUP_MANIFEST = JSON.stringify({ schemaVersion: 1 });
@@ -41,6 +42,19 @@ function writePackage(root: string, version: string, built = true): string {
     writeFileSync(join(root, "dist", "ui", "static", "index.html"), "", "utf8");
   }
   return root;
+}
+
+// A portable root as the setup writes it: the setup manifest and the launcher (`Keiko.exe` on
+// Windows, which also matches the shim names there).
+function writePortableRoot(root: string, setupManifest: string): PortableLayout {
+  const target = targetForHost(process.platform, arch());
+  if (target === undefined) throw new Error("no portable target for this host");
+  const layout = layoutFor(target, join(root, "Keiko"));
+  mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+  writeFileSync(layout.setupManifestPath, setupManifest, "utf8");
+  mkdirSync(dirname(layout.primaryLauncherPath), { recursive: true });
+  writeFileSync(layout.primaryLauncherPath, "launcher", "utf8");
+  return layout;
 }
 
 function context(cwd: string): InstallInventoryContext {
@@ -179,15 +193,13 @@ describe("classifyInstallFolder", () => {
     });
   });
 
-  it.skipIf(targetForHost(process.platform, arch()) === undefined)(
-    "recognizes a portable install root by its setup manifest",
+  const hostTarget = targetForHost(process.platform, arch());
+
+  it.skipIf(hostTarget === undefined)(
+    "recognizes a portable root by its setup manifest before taking its launcher for a shim",
     () => {
       const root = makeRoot();
-      const target = targetForHost(process.platform, arch());
-      if (target === undefined) return;
-      const layout = layoutFor(target, join(root, "Keiko"));
-      mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
-      writeFileSync(layout.setupManifestPath, LEGACY_SETUP_MANIFEST, "utf8");
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
       writePackage(layout.appRoot, "1.7.2", false);
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         kind: "portable-registration",
@@ -199,15 +211,11 @@ describe("classifyInstallFolder", () => {
     },
   );
 
-  it.skipIf(targetForHost(process.platform, arch()) === undefined)(
+  it.skipIf(hostTarget === undefined)(
     "reports a portable root with a damaged or missing app manifest",
     () => {
       const root = makeRoot();
-      const target = targetForHost(process.platform, arch());
-      if (target === undefined) return;
-      const layout = layoutFor(target, join(root, "Keiko"));
-      mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
-      writeFileSync(layout.setupManifestPath, LEGACY_SETUP_MANIFEST, "utf8");
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         layout: "portable",
         version: undefined,
@@ -220,6 +228,75 @@ describe("classifyInstallFolder", () => {
       expect(damaged.readFailures).toEqual([
         { step: "package-manifest", errorKind: "validation-failed" },
       ]);
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "does not take another program in a portable app folder for Keiko",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
+      mkdirSync(layout.appRoot, { recursive: true });
+      writeFileSync(
+        join(layout.appRoot, "package.json"),
+        JSON.stringify({ name: "other", version: "9.9.9" }),
+        "utf8",
+      );
+      expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
+        layout: "portable",
+        status: "unsupported",
+        reason: "package-name-mismatch",
+      });
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "records a setup manifest that is not JSON and leaves the version unknown",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, "{ broken");
+      writePackage(layout.appRoot, "1.7.2", false);
+      const result = classifyInstallFolder(layout.installRoot, context(root));
+      expect(result).toMatchObject({ layout: "portable", reason: "version-unreadable" });
+      expect(result.readFailures).toEqual([
+        { step: "portable-setup-manifest", errorKind: "validation-failed" },
+      ]);
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "leaves the version unknown for a setup manifest over the size bound or that is a folder",
+    () => {
+      const root = makeRoot();
+      const valid = LEGACY_SETUP_MANIFEST;
+      const layout = writePortableRoot(
+        root,
+        valid + " ".repeat(MAX_SETUP_MANIFEST_BYTES + 1 - valid.length),
+      );
+      writePackage(layout.appRoot, "1.7.2", false);
+      const oversized = classifyInstallFolder(layout.installRoot, context(root));
+      expect(oversized).toMatchObject({ layout: "portable", reason: "version-unreadable" });
+      expect(oversized.readFailures).toEqual([]);
+      rmSync(layout.setupManifestPath);
+      mkdirSync(layout.setupManifestPath);
+      expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
+        layout: "portable",
+        reason: "version-unreadable",
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "calls a project with a stray keiko file a project, not an unrecognized shim folder",
+    () => {
+      const root = makeRoot();
+      writeFileSync(join(root, "keiko"), "", "utf8");
+      writePackage(join(root, "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+      expect(classifyInstallFolder(root, context(root))).toMatchObject({
+        layout: "project",
+        kind: "project-package",
+        status: "current",
+      });
     },
   );
 
@@ -290,9 +367,10 @@ describe("classifyInstallFolder on a Windows generation portable", () => {
   function generationRoot(manifest: unknown): { root: string; installRoot: string } {
     const root = makeRoot();
     const installRoot = join(root, "Keiko");
-    const setupManifestPath = layoutFor("windows-x64", installRoot).setupManifestPath;
-    mkdirSync(dirname(setupManifestPath), { recursive: true });
-    writeFileSync(setupManifestPath, JSON.stringify(manifest), "utf8");
+    const layout = layoutFor("windows-x64", installRoot);
+    mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+    writeFileSync(layout.setupManifestPath, JSON.stringify(manifest), "utf8");
+    writeFileSync(layout.primaryLauncherPath, "launcher", "utf8");
     return { root, installRoot };
   }
 

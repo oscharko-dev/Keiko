@@ -164,6 +164,27 @@ describe("inventory status rules", () => {
     ]);
   });
 
+  it("shows one install found twice once, with the version only the later source could read", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", version: undefined, identity: "same" }),
+          candidate({ version: "1.7.2", identity: "same", pathRole: "winner" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({
+        kind: "running-entry",
+        sources: ["running-entry", "path-shim"],
+        version: "1.7.2",
+        pathRole: "winner",
+        status: "current",
+      }),
+    ]);
+  });
+
   it("calls a single old install current, never stale", () => {
     const inventory = inventoryFrom([
       { candidates: [candidate({ version: "0.9.0", identity: "a" })], skipped: [] },

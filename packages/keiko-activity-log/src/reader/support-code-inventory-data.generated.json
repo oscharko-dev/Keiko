@@ -58,6 +58,7 @@
     "keiko-cli/install-inventory-failures",
     "keiko-cli/install-inventory-package",
     "keiko-cli/install-inventory-path",
+    "keiko-cli/install-inventory-portable",
     "keiko-cli/install-inventory-render",
     "keiko-cli/install-inventory-sources",
     "keiko-cli/install-inventory-text",

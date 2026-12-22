@@ -1,6 +1,14 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { arch, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultInstallInventoryContext,
@@ -15,8 +23,10 @@ import {
   hasShim,
   packageRootForShimFolder,
   parsePathValue,
+  regularFileProbe,
   splitWindowsPath,
 } from "./install-inventory-path.js";
+import { layoutFor, targetForHost } from "./portable-shared.js";
 
 const tempRoots: string[] = [];
 const delimiter = process.platform === "win32" ? ";" : ":";
@@ -163,6 +173,40 @@ describe("parsePathValue on POSIX", () => {
   });
 });
 
+describe("regularFileProbe", () => {
+  it("sees a regular file, but not a folder or a missing name", () => {
+    const root = makeRoot();
+    writeFileSync(join(root, "keiko"), "", "utf8");
+    mkdirSync(join(root, "keiko.cmd"));
+    const failures = createInstallReadFailureLog();
+    const isFile = regularFileProbe(failures);
+    expect(isFile(join(root, "keiko"))).toBe(true);
+    expect(isFile(join(root, "keiko.cmd"))).toBe(false);
+    expect(isFile(join(root, "keiko.ps1"))).toBe(false);
+    expect(failures.failures()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "records a name it may not check as a folder-stat read failure instead of throwing",
+    () => {
+      const root = makeRoot();
+      const locked = join(root, "locked");
+      mkdirSync(locked);
+      writeFileSync(join(locked, "keiko"), "", "utf8");
+      chmodSync(locked, 0o000);
+      try {
+        const failures = createInstallReadFailureLog();
+        expect(regularFileProbe(failures)(join(locked, "keiko"))).toBe(false);
+        expect(failures.failures()).toEqual([
+          { step: "folder-stat", errorKind: "permission-denied" },
+        ]);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
+});
+
 describe("hasShim", () => {
   const folder = "C:\\Users\\dev\\AppData\\Roaming\\npm";
   const existing =
@@ -241,6 +285,46 @@ describe("POSIX global install linked into its package", () => {
 });
 
 describe("collectPathCandidates", () => {
+  it("does not count a folder named like a shim as a keiko the shell would start", () => {
+    const root = makeRoot();
+    const decoy = join(root, "decoy");
+    mkdirSync(join(decoy, process.platform === "win32" ? "keiko.cmd" : "keiko"), {
+      recursive: true,
+    });
+    const real = writeGlobalInstall(join(root, "real"), "1.7.2");
+    const result = collectPathCandidates(contextWithPath(root, [decoy, real].join(delimiter)));
+    expect(result.candidates.map((candidate) => [candidate.version, candidate.pathRole])).toEqual([
+      ["1.7.2", "winner"],
+    ]);
+  });
+
+  it.skipIf(targetForHost(process.platform, arch()) !== "windows-x64")(
+    "reads a portable root on PATH, whose Keiko.exe is its launcher, as that portable install",
+    () => {
+      const root = makeRoot();
+      const layout = layoutFor("windows-x64", join(root, "Keiko"));
+      mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+      writeFileSync(layout.setupManifestPath, JSON.stringify({ schemaVersion: 1 }), "utf8");
+      writeFileSync(layout.primaryLauncherPath, "launcher", "utf8");
+      mkdirSync(layout.appRoot, { recursive: true });
+      writeFileSync(
+        join(layout.appRoot, "package.json"),
+        JSON.stringify({ name: "@oscharko-dev/keiko", version: "1.7.2" }),
+        "utf8",
+      );
+      const result = collectPathCandidates(contextWithPath(root, layout.installRoot));
+      expect(result.candidates).toEqual([
+        expect.objectContaining({
+          kind: "path-shim",
+          version: "1.7.2",
+          finding: undefined,
+          location: layout.installRoot,
+          pathRole: "winner",
+        }),
+      ]);
+    },
+  );
+
   it("tells a stale keiko from another project's node_modules/.bin to update it in that project", () => {
     const root = makeRoot();
     const global = writeGlobalInstall(join(root, "global"), "1.7.2");

@@ -87,6 +87,18 @@ function staleText(entry: InstallInventoryEntry, found: NewestFound): string {
     : `stale, older than ${reference}, the ${CURRENT_MEANING}`;
 }
 
+// A record (a launcher shortcut list, a portable registration) has no version to be current or not.
+const UNREADABLE_RECORD_REASONS: ReadonlySet<InstallInventoryEntry["reason"]> = new Set([
+  "launcher-state-unreadable",
+  "portable-registration-unreadable",
+]);
+
+function ambiguousText(entry: InstallInventoryEntry): string {
+  return UNREADABLE_RECORD_REASONS.has(entry.reason)
+    ? "ambiguous, Keiko cannot read this record"
+    : "ambiguous, Keiko cannot tell whether it is current";
+}
+
 export function statusText(entry: InstallInventoryEntry, found: NewestFound): string {
   switch (entry.status) {
     case "current":
@@ -96,7 +108,7 @@ export function statusText(entry: InstallInventoryEntry, found: NewestFound): st
     case "unsupported":
       return "unsupported";
     case "ambiguous":
-      return "ambiguous, Keiko cannot tell whether it is current";
+      return ambiguousText(entry);
     case "repair-required":
       return "needs repair";
   }
