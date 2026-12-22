@@ -277,6 +277,8 @@ export async function startRun(page, workbench, { model, mode, text, jiraPod }) 
 
 // A diagnostic read never waits on a Workbench that is gone: Playwright's own default is no limit.
 const TEXT_TIMEOUT_MS = 5_000;
+// A click that cannot be made ends the run with an error, never with a wait without limit.
+const CLICK_TIMEOUT_MS = 30_000;
 
 /** A window that is being replaced shows nothing; a name that Playwright cannot read is a mistake here. */
 function nothingVisible(error) {
@@ -287,7 +289,7 @@ function nothingVisible(error) {
 async function clickIfVisible(locator, label) {
   if (!(await locator.isVisible().catch(nothingVisible))) return false;
   log(label, await locator.textContent());
-  await locator.click();
+  await locator.click({ timeout: CLICK_TIMEOUT_MS });
   return true;
 }
 
@@ -321,7 +323,7 @@ async function decideChangeReview(page, approve) {
 
 /**
  * What the window calls the package-script trust decision; a test compares it with the product. A
- * text and no pattern: Playwright cannot read a pattern that contains a quotation mark.
+ * text and no pattern: Playwright cannot read a pattern with a single apostrophe in it.
  */
 export const SCRIPT_TRUST_BUTTON = "Trust this repository's build files";
 
@@ -334,7 +336,10 @@ export async function answerGates(page, runId, snapshot, { approve, decided }) {
   for (const action of gateActions(snapshot, approve, decided)) {
     if (action.kind === "allow-package-scripts") {
       const allow = page.getByRole("button", { name: SCRIPT_TRUST_BUTTON, exact: true }).first();
-      await clickIfVisible(allow, "script trust via UI:");
+      // The window locks the button while it is still finding out; the next look asks again.
+      if (await allow.isEnabled({ timeout: TEXT_TIMEOUT_MS }).catch(nothingVisible)) {
+        await clickIfVisible(allow, "script trust via UI:");
+      }
     } else {
       await decidePermission(page, runId, snapshot, action.decision);
     }

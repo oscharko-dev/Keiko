@@ -292,21 +292,21 @@ describe("wb-run.mjs: the poll loop", () => {
   });
 });
 
-/** A text has to match exactly; Playwright refuses a pattern with a quotation mark at run time. */
+/** A text has to match exactly; Playwright refuses a pattern with a single apostrophe at run time. */
 function buttonName({ name, exact }) {
   if (typeof name === "string") {
     expect(exact).toBe(true);
     return name;
   }
-  if (/['"]/u.test(name.source)) throw new Error("Error while parsing selector");
   return name.source;
 }
 
 /**
  * A Playwright page that shows only the buttons named in `visible` (by the source of their pattern)
  * and whose change-review panel is as `review` says (`visible`, and `enabled` for its buttons).
+ * `buttons` locks the named buttons (`enabled: false`) or lets every look at them fail (`error`).
  */
-function fakePage(visible = [], review = {}) {
+function fakePage(visible = [], review = {}, buttons = {}) {
   const clicks = [];
   const apiPosts = [];
   const panels = [];
@@ -337,7 +337,12 @@ function fakePage(visible = [], review = {}) {
       const name = buttonName(options);
       return {
         first: () => ({
-          isVisible: () => Promise.resolve(visible.includes(name)),
+          isVisible: () =>
+            buttons.error ? Promise.reject(buttons.error) : Promise.resolve(visible.includes(name)),
+          isEnabled: () =>
+            buttons.error
+              ? Promise.reject(buttons.error)
+              : Promise.resolve(visible.includes(name) && buttons.enabled !== false),
           textContent: () => Promise.resolve(`button ${name}`),
           click: () => {
             clicks.push(name);
@@ -386,6 +391,25 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
     await answerGates(page, "run-1", PAUSED, gates("all"));
     expect(page.clicks).toEqual([APPROVE, ALLOW_SCRIPTS]);
     expect(page.apiPosts).toEqual([]);
+  });
+
+  it("leaves the trust button alone while the window has it locked", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const page = fakePage([ALLOW_SCRIPTS], {}, { enabled: false });
+    await answerGates(page, "run-1", PAUSED, gates("all"));
+    expect(page.clicks).toEqual([]);
+  });
+
+  it("reads a window that is being replaced as empty, but never hides a name it cannot look for", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const replaced = fakePage([ALLOW_SCRIPTS], {}, { error: new Error("Target page was closed") });
+    await answerGates(replaced, "run-1", PAUSED, gates("all"));
+    expect(replaced.clicks).toEqual([]);
+    const unreadable = new Error("Error while parsing selector `button[name=/^it's$/u]`");
+    for (const snapshot of [PAUSED, awaiting("permission-1")]) {
+      const page = fakePage([], {}, { error: unreadable });
+      await expect(answerGates(page, "run-1", snapshot, gates("all"))).rejects.toThrow(unreadable);
+    }
   });
 
   it("falls back to the API with the same decision when the button is not on screen", async () => {
