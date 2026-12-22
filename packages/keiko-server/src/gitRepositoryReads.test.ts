@@ -188,6 +188,22 @@ describe("GET /api/git/summary", () => {
     expect((result.body as { remotes?: unknown }).remotes ?? []).toEqual([]);
   });
 
+  it("answers unavailable, not an empty remote list, when the remote read failed", async () => {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain(["# branch.head main", "# branch.ab +0 -0"])))
+      .mockResolvedValueOnce({ ...ok(""), exitCode: 128, stderr: "fatal: bad config line 1" })
+      .mockResolvedValue(ok(""));
+
+    const result = await handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      deps(runner, (value) => value),
+    );
+
+    expect(result.body).toMatchObject({ available: false, reason: "git-error" });
+  });
+
   it("deduplicates repeated summary reads for the same deps and root within the TTL", async () => {
     const runner = vi
       .fn<GitProcessRunner>()

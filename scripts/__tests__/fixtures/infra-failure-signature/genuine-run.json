@@ -9,7 +9,6 @@
     "path": ".github/workflows/ci.yml",
     "event": "pull_request",
     "run_attempt": 1,
-    "status": "completed",
     "conclusion": "failure"
   },
   "jobsTotal": 5,

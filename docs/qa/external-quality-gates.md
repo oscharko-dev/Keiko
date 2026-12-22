@@ -53,17 +53,9 @@ workflow, validator, package command, or protected context.
   `npm run test:e2e:editor-run-verification-2215`, `npm run test:e2e:editor-debugging-2348`, and
   `npm run test:e2e:editor-m11-closeout-2533`.
 - `check:external-quality-config` semantically validates CodeRabbit's no-write, every-update,
-  no-excluded-author policy and verifies that required `ci` and `workflow hygiene` still run the repository-owned gates.
+  no-excluded-author policy and verifies that required `ci` still runs the repository-owned gates.
 - `check:review-bot-suppression` rejects pull-request metadata that asks CodeRabbit to ignore,
-  pause, or resolve review. It runs in the required `workflow hygiene` context, also after an edit
-  of the title or the description (ADR-0178 D6).
-
-Published advisories against pinned GitHub Actions are a daily signal, not a gate. Dependabot
-[raises no alert](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts)
-for an action pinned by commit SHA, and OSV reads lockfiles only. The `action-advisories` job in
-`osv-scanner.yml` (`scripts/action-advisory-watch.mjs`) asks the GitHub Advisory Database and each
-action repository's own published advisories, and keeps one issue open while a pin is affected. npm
-dependencies need no such watch: Dependabot alerts and the daily OSV scan cover them.
+  pause, or resolve review.
 
 Local verification:
 

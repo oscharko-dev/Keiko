@@ -3,7 +3,7 @@
 ## Evidence posture
 
 The `Code task real binary` workflow is the Wave-1 anti-false-green lane. It runs nightly and on
-demand on `macos-14`, stages the review-approved OpenCode payload (the version pinned as
+demand on `macos-26`, stages the review-approved OpenCode payload (the version pinned as
 `OPENCODE_PINNED_VERSION`) with `npm run dev:coding-runtime:stage`, provisions the
 pinned ripgrep runtime with `npm run provision:ripgrep`, and drives the existing Milestone-1 browser
 journey through production discovery and production composition. The server entry supplies no runtime resolver,

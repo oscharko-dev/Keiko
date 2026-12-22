@@ -94,14 +94,14 @@ JavaScript/TypeScript plugin `13.8.0.44569`, whose 2026-09-03 log analyzed about
 indexed inventory. This makes unchanged production sources part of the pre-merge scanner-warning
 verdict while retaining Sonar's PR-scoped issue and coverage evaluation.
 
-### D3 — One commit per run, and only `dev` reaches the branch analysis
+### D3 — Manual analysis always means the remote `dev` revision
 
-**Amended 2026-12-22 (#4931).** Every run, a dispatched one included, checks out its own immutable
-`github.sha` in all jobs. Until then the coverage jobs of a dispatch checked out the moving `dev`: a
-merge during the run mixed two commits in one coverage report, which also hit the nightly full
-control once it could be started by hand. The branch analysis of `dev` stays bound to `dev`:
-`sonar-dev-analysis.yml` analyzes a dispatched run only when it ran on `dev` and its commit is still
-the head of `dev`. The New Code Definition remains `previous_version`; neither
+For `workflow_dispatch`, the coverage/Sonar job and its three coverage-producer jobs check out
+`dev` independently of the branch selected in the GitHub UI. This keeps every LCOV and blob
+artifact on the same revision that the scanner checks, compares with `origin/dev`, and analyzes.
+Every unrelated manually dispatched lane keeps the selected immutable `github.sha`; dispatching the
+Sonar repair lane must not silently retarget the rest of the matrix. The New Code Definition remains
+`previous_version`; neither
 `sonar.projectVersion` nor the leak period may be manipulated to hide findings.
 
 ### D4 — LCOV covers the complete instrumentable production scope
@@ -175,8 +175,7 @@ project version, and baseline date are not moved to conceal them.
 - Analysis scope, LCOV applicability, scanner warnings, and native compensation are executable and
   drift-tested instead of prose-only.
 - Every productive native source has build-aware evidence on its owning platform.
-- Manual analyses are reproducibly bound to the commit of their run, and only one that is the head of
-  `dev` updates the branch analysis.
+- Manual analyses are reproducibly bound to the current remote `dev` commit.
 - Free-plan limitations and AI assurance status are represented without unsupported badges or
   paid dependencies.
 

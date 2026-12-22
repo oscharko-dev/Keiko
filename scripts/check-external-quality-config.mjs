@@ -59,7 +59,6 @@ function read(repoRoot, path) {
 export function loadExternalQualitySources(repoRoot = REPO_ROOT) {
   return {
     ciWorkflow: read(repoRoot, ".github/workflows/ci.yml"),
-    hygieneWorkflow: read(repoRoot, ".github/workflows/workflow-hygiene.yml"),
     codeRabbitConfig: read(repoRoot, ".coderabbit.yaml"),
     packageJson: read(repoRoot, "package.json"),
   };
@@ -179,6 +178,10 @@ function executableWorkflowSource(source) {
 
 function validateCiWorkflow(source) {
   const checks = [
+    [
+      "types: [opened, reopened, synchronize, ready_for_review, edited]",
+      "required ci must rerun when pull-request metadata changes",
+    ],
     ['GITLEAKS_VERSION: "8.30.1"', "Gitleaks must remain pinned to the reviewed OSS release"],
     [
       'npm run check:semantic-duplication -- --changed-since "$QUALITY_BASE_SHA"',
@@ -189,6 +192,11 @@ function validateCiWorkflow(source) {
     [
       "npm run check:external-quality-config",
       "required ci must execute check:external-quality-config",
+    ],
+    // Judged once, by verified-tree, on the pull-request event (#4810).
+    [
+      "run: node scripts/check-review-bot-suppression.mjs",
+      "required ci must reject pull-request metadata that suppresses CodeRabbit",
     ],
   ];
   const problems = checks.flatMap(([expected, finding]) => missingText(source, expected, finding));
@@ -211,31 +219,11 @@ function validateCiWorkflow(source) {
   return problems;
 }
 
-// The title and the description are judged once (#4810), by the required `workflow hygiene` context:
-// ci.yml does not run for an edit of them (ADR-0178 D6).
-function validateHygieneWorkflow(source) {
-  const checks = [
-    ["- edited", "workflow hygiene must rerun when pull-request metadata changes"],
-    [
-      "run: node scripts/check-review-bot-suppression.mjs",
-      "workflow hygiene must reject pull-request metadata that suppresses CodeRabbit",
-    ],
-    [
-      "run: node scripts/check-pull-request-base.mjs",
-      "workflow hygiene must refuse a base branch that CI has not measured",
-    ],
-  ];
-  // Whole lines only: a command in a comment runs nothing.
-  const lines = new Set(source.split("\n").map((line) => line.trim()));
-  return checks.flatMap(([expected, finding]) => (lines.has(expected) ? [] : [finding]));
-}
-
 export function validateExternalQualitySources(sources) {
   return [
     ...validatePackage(sources.packageJson),
     ...validateCodeRabbitConfig(sources.codeRabbitConfig),
     ...validateCiWorkflow(sources.ciWorkflow),
-    ...validateHygieneWorkflow(sources.hygieneWorkflow),
   ];
 }
 

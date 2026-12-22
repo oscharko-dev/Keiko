@@ -875,9 +875,9 @@ function unavailableBranchList(repo: GitRepositoryStatusResponse): GitBranchList
 // GitRepositoryStatusResponse/GitBranchListResponse) carry no "unavailable" state fields at all —
 // they are pure success shapes. Membership failures are projected before these handlers run. If an
 // admitted repository subsequently fails Git's unsafe-ownership check, the correct representation
-// is a schema-valid zero-value response rather than a GitRepositoryStatusResponse. Operational
-// failures such as a missing Git binary or timeout remain correlated errors so the UI cannot mistake
-// an incomplete read for a clean result.
+// is a schema-valid zero-value response rather than a GitRepositoryStatusResponse. A timeout is
+// always a correlated error, and so is any other operational failure of the diff or blame run
+// itself, so the UI cannot mistake an incomplete read for a clean result.
 function unavailableStructuredDiff(scope: GitEditorDiffScope): GitEditorDiffResponse {
   return {
     schemaVersion: GIT_EDITOR_SCHEMA_VERSION,
@@ -940,10 +940,11 @@ function branchListFailure(
 // Workbench would show no branch for a fresh `git init` (#4491). Asked only when the list has no
 // current entry, and then only of a repository that is provably unborn (`rev-parse --verify
 // --quiet HEAD` exits 1): a truncated list or a detached HEAD is never read as an unborn branch.
+// A read the deadline cut is returned as such: it must not pass for a repository without branches.
 async function readUnbornBranch(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
-): Promise<string | undefined> {
+): Promise<string | GitProcessResult | undefined> {
   const run = (args: readonly string[]): ReturnType<GitProcessRunner> =>
     options.runner([...GIT_BASE_ARGS, "-C", repo.repositoryRoot, ...args], {
       cwd: repo.repositoryRoot,
@@ -951,8 +952,11 @@ async function readUnbornBranch(
       timeoutMs: options.timeoutMs,
       ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
     });
-  if ((await run(["rev-parse", "--verify", "--quiet", "HEAD"])).exitCode !== 1) return undefined;
+  const head = await run(["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (gitReadTimedOut(head)) return head;
+  if (head.exitCode !== 1) return undefined;
   const symbolic = await run(["symbolic-ref", "--quiet", "HEAD"]);
+  if (gitReadTimedOut(symbolic)) return symbolic;
   const reference = symbolic.exitCode === 0 ? symbolic.stdout.trim() : "";
   if (!reference.startsWith("refs/heads/")) return undefined;
   const name = reference.slice("refs/heads/".length);
@@ -1000,6 +1004,9 @@ export async function readGitBranches(
     const unbornBranch = branches.some((entry) => entry.current)
       ? undefined
       : await readUnbornBranch(repo, options);
+    if (typeof unbornBranch === "object") {
+      return { status: 200, body: redacted(deps, branchListFailure(repo, unbornBranch)) };
+    }
     return {
       status: 200,
       body: redacted(deps, {

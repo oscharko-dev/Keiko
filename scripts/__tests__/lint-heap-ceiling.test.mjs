@@ -28,7 +28,7 @@ describe("lint heap ceiling", () => {
         .map((step) => ({ at: `${file}:${name}`, step })),
     );
 
-    expect(steps.map(({ at }) => at)).toStrictEqual(["ci.yml:repository-lint"]);
+    expect(steps.map(({ at }) => at)).toStrictEqual(["ci.yml:core-quality"]);
     const [scriptCeiling, ...otherScriptCeilings] = heapCeilings(script);
     const stepCeilings = heapCeilings(steps[0]?.step.env?.NODE_OPTIONS);
 

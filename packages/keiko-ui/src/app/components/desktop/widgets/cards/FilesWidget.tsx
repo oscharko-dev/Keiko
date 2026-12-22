@@ -232,7 +232,7 @@ interface GitStatusState {
 }
 
 interface GitDiffState {
-  readonly retryPath?: string | undefined;
+  readonly retry?: { readonly gitPath: string; readonly timedOut: boolean } | undefined;
   readonly path: string;
   readonly loading: boolean;
   readonly response: GitRepositoryDiffResponse | null;
@@ -278,13 +278,14 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
         return;
       }
       pending.current = null;
-      const timedOut = isGitReadTimeout(response ?? error);
+      // An unavailable answer carries an empty diff, which must not read as "nothing changed".
+      const failed = response?.available !== true;
       setDiff({
         path,
         loading: false,
-        response: timedOut ? null : response,
-        error: timedOut || response !== null ? null : errorMessage(error, t),
-        retryPath: timedOut ? gitPath : undefined,
+        response: failed ? null : response,
+        error: response === null && !isGitReadTimeout(error) ? errorMessage(error, t) : null,
+        retry: failed ? { gitPath, timedOut: isGitReadTimeout(response ?? error) } : undefined,
       });
     };
 
@@ -296,6 +297,37 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
   };
 
   return { diff, open, close };
+}
+
+// A failed diff says so and can be read again; it never passes for an empty one.
+function GitDiffFailureNotice({
+  state,
+  onRetry,
+}: {
+  readonly state: GitDiffState;
+  readonly onRetry: (gitPath: string) => void;
+}): ReactNode {
+  const t = useTranslate();
+  const tGit = useFilesWidgetTranslate();
+  const { error, retry } = state;
+  if (retry === undefined) return null;
+  return (
+    <>
+      {error === null ? null : (
+        <div className="fpv-state fpv-error" role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+      <div className="fpv-state">
+        {error === null ? (
+          <output>{tGit(retry.timedOut ? "git.diff.timedOut" : "git.diff.unavailable")}</output>
+        ) : null}
+        <button type="button" className="files-retry" onClick={() => onRetry(retry.gitPath)}>
+          {t("gitDelivery.action.retry")}
+        </button>
+      </div>
+    </>
+  );
 }
 
 interface GitDirectoryAggregate {
@@ -2502,7 +2534,6 @@ export function FilesWidget({
 
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
-    const retryPath = state.retryPath;
     return (
       <ViewerDialog
         title={pathTail(state.path)}
@@ -2518,23 +2549,10 @@ export function FilesWidget({
             {t("filesWidget.diff.loading")}
           </output>
         ) : null}
-        {state.error !== null ? (
-          <div className="fpv-state fpv-error" role="alert">
-            <span>{state.error}</span>
-          </div>
-        ) : null}
-        {retryPath === undefined ? null : (
-          <div className="fpv-state">
-            <output>{tGit("git.diff.timedOut")}</output>
-            <button
-              type="button"
-              className="files-retry"
-              onClick={() => openGitDiff(state.path, retryPath)}
-            >
-              {t("gitDelivery.action.retry")}
-            </button>
-          </div>
-        )}
+        <GitDiffFailureNotice
+          state={state}
+          onRetry={(gitPath) => openGitDiff(state.path, gitPath)}
+        />
         {state.response?.truncated === true ? (
           <div className="fpv-banner">
             {t("filesWidget.diff.truncated", {

@@ -491,7 +491,7 @@ function assertRunMatchesRelease(commitSha, version, tag, publicRelease) {
  */
 function assertStagingJobsSucceeded(runId) {
   const { jobs } = ghJson(["run", "view", runId, "--json", "jobs"]);
-  const staging = jobs.filter((job) => job.name.startsWith("Stage and smoke portable asset"));
+  const staging = jobs.filter((job) => job.name.startsWith("Stage portable asset"));
   if (staging.length !== 3) {
     fail(`expected 3 staging jobs, found ${String(staging.length)} — refusing to publish.`);
   }
@@ -499,15 +499,10 @@ function assertStagingJobsSucceeded(runId) {
   if (failed.length > 0) {
     fail(`staging jobs failed: ${failed.map((job) => job.name).join(", ")}`);
   }
-  // The macos-arm64 stage runs the secure-read adversarial harness itself. The other two targets run
-  // it beside their stage (#4931), so those two harness jobs must succeed too.
+  // The secure-read adversarial harness runs beside staging, not inside it (#4931), so a staged
+  // target no longer implies that its harness passed: each target's harness must succeed too.
   const harness = jobs.filter((job) => job.name.startsWith("Secure-read adversarial harness"));
-  if (harness.length !== 2) {
-    fail(
-      `expected 2 secure-read harness jobs, found ${String(harness.length)} — refusing to publish.`,
-    );
-  }
-  if (harness.some((job) => job.conclusion !== "success")) {
+  if (harness.length !== 3 || harness.some((job) => job.conclusion !== "success")) {
     fail("the secure-read adversarial harness did not pass on every target — refusing to publish.");
   }
 }

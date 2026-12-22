@@ -34,9 +34,8 @@ path because its multi-hour runtime would turn availability into merge authority
 The protected `ci` context aggregates independent jobs and fails closed if any dependency is not
 successful:
 
-- core quality: typecheck, formatting, architecture, contract, package, security, retrieval,
+- core quality: typecheck, lint, formatting, architecture, contract, package, security, retrieval,
   evidence, and regression gates;
-- the whole-repository lint (`Repository lint`);
 - sharded package/UI/script coverage, reassembled in one job that on `dev` also runs the full Sonar
   analysis over the reassembled evidence (ADR-0131 amendment 2026-11-21);
 - the release build, shipped-dependency audit, SBOM, package-install, and runtime smoke lane;

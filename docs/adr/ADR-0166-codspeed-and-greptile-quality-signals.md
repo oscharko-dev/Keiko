@@ -94,8 +94,8 @@ the Greptile integration after quota pacing; the current gate pins CodSpeed depe
 identity, simulation mode, triggers, permissions, timeout, benchmark command, and the live-observed
 5% failing-status dashboard policy, plus the semantically parsed CodeRabbit and Greptile review
 policies, restricted commands, no-mutation boundaries, the reviewed Greptile context inventory, and
-the prohibition on cascading nested Greptile controls. The required `workflow hygiene` context rejects PR metadata
-that suppresses a reviewer (ADR-0178 D6). The gate proves the retained repository-owned integrations have not
+the prohibition on cascading nested Greptile controls. The same required lane rejects PR metadata
+that suppresses either reviewer. It proves the retained repository-owned integrations have not
 silently weakened. It does not claim that a hosted service ran.
 
 The original staging decision kept hosted CodSpeed and Greptile checks outside branch protection

@@ -41,8 +41,7 @@ describe("zizmor workflow job", () => {
 
   it("uses read-only repository permissions and disables checkout credentials", () => {
     const jobBlock = workflow.match(/ {2}workflow-hygiene:\n(?:.*\n)*?(?= {2}\S|$)/u)?.[0] ?? "";
-    expect(jobBlock).toMatch(/ {4}permissions:\n/u);
-    expect(jobBlock).not.toMatch(/^ {6}[\w-]+: write$/mu);
+    expect(jobBlock).toMatch(/permissions:\s*\n\s+contents: read/u);
     expect(jobBlock).toContain("persist-credentials: false");
   });
 

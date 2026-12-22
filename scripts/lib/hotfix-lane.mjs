@@ -1,7 +1,7 @@
 // The hotfix lane (docs/qa/hotfix-lane.md): a same-repository pull request from a `hotfix/` branch
 // to `dev` may carry only the fix and the version cut. Such a change is proven by the lean lane
-// instead of the full matrix: Core quality (typecheck, verify:generated and every repository gate)
-// without the whole-repository lint job, the lint of the changed files, the tests
+// instead of the full matrix: Core quality without its whole-repository lint (typecheck,
+// verify:generated and every repository gate still run), the lint of the changed files, the tests
 // related to them, the macOS proof, the Windows install smoke and every security gate.
 //
 // Every decision here is pure and fails closed: a path the allowlist does not name, a manifest that
@@ -14,7 +14,6 @@ const HOTFIX_BRANCH_PREFIX = "hotfix/";
 
 /** The jobs the full matrix runs and the hotfix lane does not. docs/qa/hotfix-lane.md says why. */
 export const HOTFIX_SKIPPED_JOB_NAMES = Object.freeze([
-  "Repository lint",
   "Coverage suite (keiko-ui)",
   "Coverage and SonarCloud",
   "Coverage shard (packages 1/6)",

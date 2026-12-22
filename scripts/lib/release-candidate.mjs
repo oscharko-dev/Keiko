@@ -278,19 +278,13 @@ export function releaseExists(runGh, repository, tag) {
   return release.kind === "found";
 }
 
-/**
- * True only for npm's exact answer with the version, false only for a failed lookup with npm's own
- * code for "not found". Everything else, an unexpected answer of a successful lookup included, says
- * nothing about the version: read as absent, it would skip a check or start a second publish.
- */
 export function npmHasVersion(runNpm, packageName, version) {
   const result = runNpm(["view", `${packageName}@${version}`, "version", "--json"]);
-  const answered = result?.error === undefined && Number.isInteger(result?.status);
-  if (answered && result.status === 0) {
-    if (String(result.stdout).trim() === JSON.stringify(version)) return true;
-  } else if (answered && /\bE404\b/u.test(`${String(result.stdout)}${String(result.stderr)}`)) {
-    return false;
+  if (result?.error === undefined && result?.status === 0) {
+    return String(result.stdout).trim() === JSON.stringify(version);
   }
+  if (/\bE404\b/u.test(`${String(result?.stdout ?? "")}${String(result?.stderr ?? "")}`))
+    return false;
   return fail(`npm could not say whether ${packageName}@${version} exists.`);
 }
 

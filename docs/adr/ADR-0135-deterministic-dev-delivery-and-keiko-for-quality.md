@@ -144,9 +144,9 @@ helper required 1 MiB, and a mock that ignored the cap left the PR green. Portab
 signing, and attestation remain separate release proofs; those later proofs cannot stand in for
 pre-merge execution of the native protocol.
 
-In every run, a dispatched one included (ADR-0134 D3, amended 2026-12-22), every full-tree CI lane
-checks out the workflow run's immutable `github.sha`, never the moving `refs/pull/<number>/merge`
-name or a branch. Immediately after the trusted checkout
+On pull-request runs, every full-tree CI lane checks out the workflow run's immutable `github.sha`,
+never the moving `refs/pull/<number>/merge` name. Manual runs instead bind the Sonar job and its
+three coverage producers to `dev` as defined by ADR-0134 D3. Immediately after the trusted checkout
 and Node setup, and before executing another repository command, each lane's direct consistency
 script verifies that a pull-request checkout is clean and is a two-parent merge commit whose first
 parent is the event's exact base SHA and whose second parent is its exact head SHA. Because the

@@ -38,11 +38,11 @@ function branchList(source, event, label) {
 describe("OSV Scanner workflow", () => {
   it("always emits a scan for pull requests targeting dev", () => {
     // Relocated to the bundled context, which is where the pull-request execution lives now. The
-    // The bundled lane keeps its explicit reviewable-head event set, plus `edited` for the checks
-    // of the pull request's title, description and base (ADR-0178 D6).
+    // The bundled lane keeps its explicit reviewable-head event set. CI now carries its own
+    // explicit set as well, including `edited` for review-suppression metadata checks.
     expect(hygiene).toMatch(/pull_request:\n\s+branches:\n\s+- dev/u);
     expect(hygiene).toMatch(
-      /types:\n\s+- opened\n\s+- ready_for_review\n\s+- reopened\n\s+- synchronize\n\s+- edited/u,
+      /types:\n\s+- opened\n\s+- ready_for_review\n\s+- reopened\n\s+- synchronize/u,
     );
     expect(hygiene).not.toMatch(/pull_request:[\s\S]*?paths:/u);
     // And it is gone from here rather than running twice.

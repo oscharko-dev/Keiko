@@ -1377,6 +1377,44 @@ describe("FilesWidget", () => {
     });
   });
 
+  it("calls a diff the server reports as timed out a timeout", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff).mockResolvedValueOnce({
+      ...diffResponse("first.ts", ""),
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+    });
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveRole("status");
+  });
+
+  it("names an unavailable or failed Files diff instead of showing an empty one", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff)
+      .mockResolvedValueOnce({
+        ...diffResponse("first.ts", ""),
+        available: false,
+        state: "unsafe",
+        reason: "unsafe-repository",
+      })
+      .mockRejectedValueOnce(new Error("Connection lost"))
+      .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+    const viewer = within(screen.getByTestId("files-diff-viewer"));
+    expect(await viewer.findByText("The Git diff could not be loaded.")).toHaveRole("status");
+    expect(viewer.queryByText("No diff available.")).not.toBeInTheDocument();
+
+    await userEvent.click(viewer.getByRole("button", { name: "Retry" }));
+    expect(await viewer.findByRole("alert")).toHaveTextContent("Connection lost");
+    expect(viewer.queryByText("The Git diff could not be loaded.")).not.toBeInTheDocument();
+
+    await userEvent.click(viewer.getByRole("button", { name: "Retry" }));
+    expect(await viewer.findByText("+recovered")).toBeInTheDocument();
+  });
+
   it("keeps a late Files diff response from replacing the newer diff", async () => {
     mockDiffFiles();
     const pending = deferred<DiffResponse>();

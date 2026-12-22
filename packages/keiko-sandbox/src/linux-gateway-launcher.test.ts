@@ -1,10 +1,10 @@
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
-import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   buildLinuxGatewayNamespaceCommand,
   LINUX_GATEWAY_DIAGNOSTIC_FD,
@@ -135,6 +135,24 @@ const RUNTIME_SERVICE_SNIPPET = [
   "server.listen(0, '127.0.0.1', () => process.stdout.write('server listening on http://127.0.0.1:' + server.address().port + '\\n'));",
 ].join("");
 
+// Leaves a detached descendant behind, then exits or stays, as the last argument says.
+const LINGERING_SNIPPET = [
+  "const { spawn } = require('node:child_process');",
+  "const [ready, mode] = process.argv.slice(1);",
+  "const wait = 'setInterval(() => undefined, 1000)';",
+  "const left = spawn(process.execPath, ['-e', wait, ready], { detached: true, stdio: 'inherit' });",
+  "left.once('spawn', () => { require('node:fs').writeFileSync(ready, ''); if (mode === 'exit') process.exit(0); });",
+  "setInterval(() => undefined, 1000);",
+].join("");
+
+const BWRAP_WITHOUT_PARENT_DEATH = [
+  "#!/bin/sh",
+  "PATH=${PATH#*:}",
+  'for argument do shift; [ "$argument" = --die-with-parent ] || set -- "$@" "$argument"; done',
+  'exec bwrap "$@"',
+  "",
+].join("\n");
+
 const MISSING_TARGET_PATH = join(process.cwd(), "missing-linux-gateway-proof-target");
 const DIRECT_NODE_PROOF_ARG_COUNTS = new Map<string, number>([
   [ROUND_TRIP_SNIPPET, 3],
@@ -144,6 +162,7 @@ const LAUNCHER_NODE_PROOF_ARG_COUNTS = new Map<string, number>([
   ...DIRECT_NODE_PROOF_ARG_COUNTS,
   [HELD_ROUND_TRIP_SNIPPET, 5],
   [RUNTIME_SERVICE_SNIPPET, 2],
+  [LINGERING_SNIPPET, 4],
 ]);
 
 function hasAllowedNodeProofArgs(
@@ -356,8 +375,58 @@ async function reservePort(): Promise<number> {
   return reservation.port;
 }
 
-async function waitForPath(path: string): Promise<void> {
-  const deadline = Date.now() + 5_000;
+/**
+ * A loopback port that refuses connections for the whole proof. A port the kernel handed out and got
+ * back can go to any other process, whose answer then looks like a gateway that was reachable. The
+ * kernel never hands out a port below its automatic range, for a listener or as a source port.
+ */
+async function refusingPort(): Promise<number> {
+  const range = await readFile("/proc/sys/net/ipv4/ip_local_port_range", "utf8");
+  const firstAutomatic = Number(range.trim().split(/\s+/u)[0]);
+  for (let port = firstAutomatic - 1; port >= 1024; port -= 1) {
+    if (await canListen(port)) return port;
+  }
+  throw new Error("refusing-port-unavailable");
+}
+
+async function canListen(port: number): Promise<boolean> {
+  const server = createServer();
+  const listening = await new Promise<boolean>((resolve) => {
+    server.once("error", () => {
+      resolve(false);
+    });
+    server.listen(port, "127.0.0.1", () => {
+      resolve(true);
+    });
+  });
+  if (listening) await close(server);
+  return listening;
+}
+
+/** Every process whose command line names `marker`, whatever namespace it runs in. */
+async function processesNaming(marker: string): Promise<readonly number[]> {
+  const entries = (await readdir("/proc")).filter((name) => /^\d+$/u.test(name));
+  const named = await Promise.all(
+    entries.map(async (name) => {
+      const commandLine = await readFile(`/proc/${name}/cmdline`, "utf8").catch(() => "");
+      return commandLine.includes(marker) ? Number(name) : undefined;
+    }),
+  );
+  return named.filter((pid) => pid !== undefined);
+}
+
+function endProcesses(pids: readonly number[]): void {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // It ended in the meantime.
+    }
+  }
+}
+
+async function waitForPath(path: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       await access(path);
@@ -586,10 +655,15 @@ describe("Linux namespace command compilation", () => {
     args: ["serve"],
   };
 
-  it.each(["bubblewrap", "unshare"] as const)(
-    "owns the service process subtree in a %s PID namespace",
-    (backend) => {
-      vi.stubEnv(LINUX_GATEWAY_SERVICE_ENV, "1");
+  it.each([
+    ["bubblewrap", "1"],
+    ["bubblewrap", undefined],
+    ["unshare", "1"],
+    ["unshare", undefined],
+  ] as const)(
+    "owns the process subtree in a %s PID namespace (service forwarding %s)",
+    (backend, service) => {
+      vi.stubEnv(LINUX_GATEWAY_SERVICE_ENV, service);
       try {
         const [, args] = buildLinuxGatewayNamespaceCommand({ ...config, backend });
         expect(args).toContain(backend === "bubblewrap" ? "--unshare-pid" : "--pid");
@@ -606,6 +680,7 @@ describe("Linux namespace command compilation", () => {
     expect(command).toBe("bwrap");
     expect(args).toEqual([
       "--unshare-net",
+      "--unshare-pid",
       "--die-with-parent",
       "--new-session",
       "--dev-bind",
@@ -629,9 +704,11 @@ describe("Linux namespace command compilation", () => {
   it("uses an owner-mapped namespace whose child dies with unshare", () => {
     const [command, args] = buildLinuxGatewayNamespaceCommand({ ...config, backend: "unshare" });
     expect(command).toBe("unshare");
-    expect(args.slice(0, 5)).toEqual([
+    expect(args.slice(0, 7)).toEqual([
       "--map-root-user",
       "--net",
+      "--pid",
+      "--fork",
       "--kill-child=SIGKILL",
       "--",
       process.execPath,
@@ -808,7 +885,7 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
         );
         expect((await runChild(crossRun.command, crossRun.args, env)).stdout).toBe("BLOCKED");
 
-        const unavailablePort = await reservePort();
+        const unavailablePort = await refusingPort();
         const unavailableGateway = requireWrapped(
           planIsolatedRun(plan(unavailablePort, unavailablePort), availability, "linux"),
         );
@@ -818,10 +895,13 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
           env,
           true,
         );
-        expect(unavailableResult.status).toBe(1);
-        expect(unavailableResult.launcherDiagnostics).toBe(
+        // The message carries what the probe saw, so a failure names its own cause.
+        const seen = JSON.stringify(unavailableResult);
+        expect(unavailableResult.status, seen).toBe(1);
+        expect(unavailableResult.launcherDiagnostics, seen).toBe(
           "keiko-linux-gateway:error:host-relay-failed",
         );
+        expect(["", "BLOCKED"], seen).toContain(unavailableResult.stdout);
 
         const readyPath = join(launcherTemp, "first-ready");
         const releasePath = join(launcherTemp, "first-release");
@@ -899,6 +979,128 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
       }
     },
     45_000,
+  );
+
+  // Ubuntu's AppArmor profile for Bubblewrap makes the kernel drop the parent-death signal. The run
+  // must end there as well; a wrapper without the option gives every Linux host that behaviour.
+  const confinements = [
+    { name: "bubblewrap", backend: "bubblewrap", parentDeath: true },
+    { name: "bubblewrap without parent-death signal", backend: "bubblewrap", parentDeath: false },
+    { name: "unshare", backend: "unshare", parentDeath: true },
+  ] as const;
+
+  async function confinementEnvironment(
+    directory: string,
+    parentDeath: boolean,
+  ): Promise<NodeJS.ProcessEnv> {
+    if (parentDeath) return process.env;
+    const wrapper = join(directory, "bwrap");
+    await writeFile(wrapper, BWRAP_WITHOUT_PARENT_DEATH);
+    await chmod(wrapper, 0o755);
+    return { ...process.env, PATH: `${directory}:${process.env.PATH ?? ""}` };
+  }
+
+  function confined(
+    backend: "bubblewrap" | "unshare",
+    port: number,
+    args: readonly string[],
+  ): ReturnType<typeof requireWrapped> {
+    if (!probeBackends()[backend]) throw new Error(`linux-${backend}-proof-unavailable`);
+    return requireWrapped(
+      planIsolatedRun(
+        {
+          command: process.execPath,
+          args: ["-e", ...args],
+          cwd: process.cwd(),
+          network: { mode: "gateway", host: "127.0.0.1", port },
+        },
+        {
+          bubblewrap: backend === "bubblewrap",
+          unshare: backend === "unshare",
+          seatbelt: false,
+          docker: false,
+          podman: false,
+        },
+        "linux",
+      ),
+    );
+  }
+
+  it.skipIf(!platformIsLinux).each(confinements)(
+    "reports a refused gateway once and ends the program ($name)",
+    async ({ backend, parentDeath }) => {
+      const directory = await mkdtemp(join(tmpdir(), "keiko-gateway-refused-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      const env = await confinementEnvironment(directory, parentDeath);
+      const port = await refusingPort();
+      const { command, args } = confined(backend, port, [ROUND_TRIP_SNIPPET, String(port)]);
+      const result = await runChild(command, args, env, true);
+      const seen = JSON.stringify(result);
+      expect(result.status, seen).toBe(1);
+      expect(result.launcherDiagnostics, seen).toBe("keiko-linux-gateway:error:host-relay-failed");
+      expect(["", "BLOCKED"], seen).toContain(result.stdout);
+    },
+    20_000,
+  );
+
+  it.skipIf(!platformIsLinux).each(
+    confinements.flatMap((confinement) =>
+      ([undefined, "1"] as const).flatMap((service) =>
+        (["exit", "SIGTERM", "SIGHUP", "SIGKILL"] as const).map((ending) => ({
+          ...confinement,
+          service,
+          ending,
+        })),
+      ),
+    ),
+  )(
+    "leaves no process behind after $ending ($name, service forwarding $service)",
+    async ({ backend, parentDeath, service, ending }) => {
+      const directory = await mkdtemp(join(tmpdir(), "keiko-gateway-lingering-"));
+      onTestFinished(async () => {
+        endProcesses(await processesNaming(directory));
+        await rm(directory, { recursive: true, force: true });
+      });
+      const ready = join(directory, "ready");
+      const { command, args } = confined(backend, await refusingPort(), [
+        LINGERING_SNIPPET,
+        ready,
+        ending === "exit" ? "exit" : "stay",
+      ]);
+      const launcher = spawn(process.execPath, validateProofChildArgs(command, args), {
+        env: {
+          ...(await confinementEnvironment(directory, parentDeath)),
+          ...(service === undefined ? {} : { [LINUX_GATEWAY_SERVICE_ENV]: service }),
+        },
+        shell: false,
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let stderr = "";
+      launcher.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+      // "close" comes only when nobody holds the error output any more, so the line is complete.
+      const closed = new Promise<number | null>((resolve) => {
+        launcher.once("close", resolve);
+      });
+      if (ending !== "exit") {
+        // Four Node.js processes start one after the other here, slowly on a busy machine. A run that
+        // ends before it is ready says why instead of running into the deadline.
+        await Promise.race([
+          waitForPath(ready, 15_000),
+          closed.then((status) => {
+            throw new Error(`ended-before-ready:${String(status)}:${stderr}`);
+          }),
+        ]);
+        launcher.kill(ending);
+      }
+      expect(await closed).toBe(ending === "exit" ? 0 : ending === "SIGKILL" ? null : 1);
+      await vi.waitFor(async () => {
+        expect(await processesNaming(directory)).toEqual([]);
+      }, 5_000);
+      // A cancelled run is no failure of the sandbox; only a killed launcher cannot say why it ended.
+      // The ended programs share this output and may complain about their own end.
+      if (ending !== "SIGKILL") expect(stderr).not.toContain("keiko-linux-gateway:");
+    },
+    30_000,
   );
 
   it("records why the Linux-native proof does not run on another platform", () => {

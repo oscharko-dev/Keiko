@@ -208,7 +208,7 @@ change.
   `typescript-eslint` version) is also checked over the whole tree, so the findings a new rule
   reports in untouched files are repaired in that pull request and never surface first on `dev`
   (#4667). That whole-tree analysis runs in its own required job, `sonar-rules-engine`
-  (`--scope=engine`), beside Core quality, whose bound it outlasted.
+  (`--scope=engine`), beside Core quality: behind lint it outlasted Core quality's 60-minute bound.
   It builds the packages first, as Core quality's typecheck does, because keiko-ui reads the shared
   packages' types through their built declarations. Without an engine change it lints nothing.
 - Once at the end of a pull request, the author runs `npm run gates:sonar`: the real SonarJS

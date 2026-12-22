@@ -1,8 +1,7 @@
 name: Infrastructure failure re-run
 
-# ADR-0161: every completed attempt that failed is classified once, and re-run at most twice per run,
-# and only when EVERY failed job that measures the tree executed zero steps under a pinned
-# runner-failure signature. All of
+# ADR-0161: a completed run that failed is classified once, and re-run at most once, and only when
+# EVERY failed job of that run executed zero steps under a pinned runner-failure signature. All of
 # that judgement lives in scripts/check-infra-failure-signature.mjs, which is unit-tested against
 # committed payloads from the 2026-07-25 GitHub Actions incident; this file only supplies the run id
 # and the mode.
@@ -29,10 +28,6 @@ on:
       # Re-run eligible (deterministic for a given tree, ADR-0139 D1).
       - CI
       - Workflow hygiene
-      - Coding Workbench customer-shape qualification
-      - macOS native boundary
-      # A stable tag build only; a dev rehearsal or a dispatch is recorded and never re-run.
-      - Portable assets
       # Observed but never re-run: every one of these re-reads live external state or measures
       # wall-clock, so a second execution would not assert what the first one did. ADR-0156 rejects
       # retrying a measurement, so these exist here only to produce their exclusion record.
@@ -89,9 +84,6 @@ jobs:
       # would silently degrade to doing nothing - so this read is what makes the gate able to see.
       checks: read
       contents: read
-      # Whether an open pull request still has the head this run measured. Re-running a replaced run
-      # would enter the pull request's concurrency group and cancel the newer run.
-      pull-requests: read
     steps:
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,7 +94,7 @@ jobs:
           # `actions: write` - that is the risk `workflow_run` carries, and this pins it shut.
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Classify the observed run and re-run it if it is infrastructure weather
+      - name: Classify the observed run and re-run it once if it is infrastructure weather
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}

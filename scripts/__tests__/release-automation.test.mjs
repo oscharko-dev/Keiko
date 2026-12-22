@@ -529,17 +529,6 @@ describe("runReleaseAdvance", () => {
       expect(github.calls.at(-1)).toContain(`ref=${TAG}`);
     });
 
-    // The edit of a merged pull request leaves a skipped run on its head (ADR-0178 D6).
-    it("lets only a run skipped after the merge leave the proof standing", () => {
-      const line = (startedAt) => {
-        const skipped = { ...proven, conclusion: "skipped", started_at: startedAt };
-        const older = { ...proven, started_at: "2026-12-21T10:00:00Z" };
-        return advance(reusedEvidence({ [HEAD_CHECKS]: ok({ check_runs: [skipped, older] }) }));
-      };
-      expect(line("2026-12-21T14:00:00Z")).toContain("publish started");
-      expect(line("2026-12-21T12:00:00Z")).toContain("ui (skipped)");
-    });
-
     // #4931: the publish does not wait for a dev run of a gate the pull request passed on the tree.
     it("starts the publish while the dev run of a proven gate is still running or not reported", () => {
       const running = { ...checkRun("ui", null, "in_progress"), app: APP };

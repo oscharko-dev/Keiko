@@ -58,7 +58,7 @@ Structural findings **(M, from the tree)**:
 
 1. **No gate depends on luck.** Every memory-heavy step has a measured budget that leaves at least a
    quarter of the runner free, and a check that fails with a named reason before the runner dies.
-2. **A red check means a defect in the change.** Infrastructure loss is re-run automatically within a bound (ADR-0161);
+2. **A red check means a defect in the change.** Infrastructure loss is re-run once automatically;
    non-deterministic tests are found by a dedicated lane and repaired, never retried silently.
 3. **No work is done twice.** An unchanged head commit is never measured again; a broken install
    costs one job, not twenty-five.
@@ -121,8 +121,7 @@ additional SonarCloud project, paid runner or required context is introduced.
   run (ADR-0157 D5, amended). Without a completed green run of the same candidate tree the matrix
   runs. Proven live on this pull request: after the green run 44945708966 on head 6e0baedd5, the
   body edit started run 44949123957, which finished in 50 seconds with `ci` green and every heavy
-  job, the WebKit shards included, skipped **(M)**. Replaced on 2026-12-22 (#4931): an edit starts
-  no CI run any more (ADR-0178 D6).
+  job, the WebKit shards included, skipped **(M)**.
 - **Lost runners (measured, not pursued):** the only runner-loss annotation in the measured window
   was "The job was not acquired by Runner of type hosted even after multiple attempts", on two
   zero-step macOS jobs. Both runs also carried genuine failures, so a new ADR-0161 signature would
@@ -238,8 +237,7 @@ additional SonarCloud project, paid runner or required context is introduced.
   came from a smaller sample, and the scripted value replaces it as the reference.
 - Ceilings, at that scripted baseline: failed share of decided runs ≤ 0.53, successful verdict
   median ≤ 85 min. Heads run more than once carry no ceiling, because an ADR-0178 D6 edit run on
-  the same head was intended and run metadata cannot tell it from a second matrix (since #4931 an
-  edit starts none). The seven days
+  the same head is intended and run metadata cannot tell it from a second matrix. The seven days
   before this change measured 84 of 149 decided runs failed, which crosses the first ceiling: the
   report is red on the state this plan exists to fix **(M)**.
 

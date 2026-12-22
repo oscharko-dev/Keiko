@@ -344,7 +344,7 @@ function treeIdenticalEvidence(runGh, repository, sha) {
     const headSha = mergedPullHead(pull, sha);
     if (headSha === undefined) continue;
     const runs = candidateCheckRuns(runGh, repository, headSha, treeSha);
-    if (runs.length > 0) return { headSha, mergedAt: pull.merged_at, runs };
+    if (runs.length > 0) return { headSha, runs };
   }
   return none;
 }
@@ -354,14 +354,14 @@ function treeIdenticalEvidence(runGh, repository, sha) {
  * on the merged head (ADR-0178 D2), the same filter the publish job's verifier applies.
  */
 function readPullRequestTreeEvidence(runGh, repository, sha) {
-  const { headSha, mergedAt, runs } = treeIdenticalEvidence(runGh, repository, sha);
+  const { headSha, runs } = treeIdenticalEvidence(runGh, repository, sha);
   if (headSha === undefined) return [];
   const workflowRuns = readGithub(
     runGh,
     `repos/${repository}/actions/runs?head_sha=${headSha}&event=pull_request&per_page=${PAGE_SIZE}`,
   );
   if (workflowRuns.kind !== "found") return [];
-  return pullRequestEventCheckRuns(runs, workflowRuns.value?.workflow_runs, headSha, mergedAt);
+  return pullRequestEventCheckRuns(runs, workflowRuns.value?.workflow_runs, headSha);
 }
 
 /** The verdict the publish job will reach: evaluated, then a skipped, pending or missing check
