@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -23,6 +24,7 @@ import {
 } from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
+import { checkProperty } from "../../tests/support/property-testing.ts";
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const REPOSITORY = resolve(WORKFLOWS, "..", "..");
@@ -57,6 +59,53 @@ describe("the commands read from the workflows", () => {
       "npm run check:d -- --x",
       "npm run check:e",
     ]);
+  });
+
+  it("reads commands, not messages that name one", () => {
+    const script = [
+      'echo "run npm run check:x"',
+      "echo use npm run check:y",
+      'A=1 B="$(mktemp -d)" npm run check:a',
+      'found="$(node scripts/check-b.mjs --list)"',
+      "if ! npm run check:c; then exit 1; fi",
+      "(cd x && npm run check:d)",
+      "test -f a || npm run check:e",
+      "node -p 'require(\"./package.json\").version; npm run check:z'",
+    ].join("\n");
+    const checks = workflowCommands([workflow(script)]).filter((name) => name.includes("check"));
+    expect(checks).toEqual([
+      "npm run check:a",
+      "node scripts/check-b.mjs --list",
+      "npm run check:c",
+      "npm run check:d",
+      "npm run check:e",
+    ]);
+  });
+
+  it("finds each command between random other parts of a script", async () => {
+    const around = ["echo done", "x=1", 'echo "npm run check:no"', "# npm run check:no", "cd ."];
+    const ways = [
+      (command) => command,
+      (command) => `if ${command}; then true; fi`,
+      (command) => `A=b ${command} 2>&1 | tee log`,
+      (command) => `true && ${command}`,
+      (command) => `out="$(${command})"`,
+    ];
+    await checkProperty({
+      name: "commands of a script",
+      generate: (random) =>
+        Array.from({ length: random.integer(1, 5) }, (_, index) => ({
+          before: random.pick(around),
+          command: `npm run check:c${String(index)} -- --n ${String(random.integer(0, 9))}`,
+          way: random.integer(0, ways.length - 1),
+        })),
+      property: (parts) => {
+        const rows = parts.flatMap(({ before, command, way }) => [before, ways[way](command)]);
+        expect(workflowCommands([workflow(rows.join("\n"))])).toEqual(
+          parts.map(({ command }) => command),
+        );
+      },
+    });
   });
 
   it("reads only Linux jobs of pull-request workflows, in every trigger form", () => {
@@ -188,6 +237,68 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("Not run: 1 other commands");
   }, 30_000);
 
+  it("is red for a value it does not know and for a check that was killed", async () => {
+    checkout({ "check:a": 'node -e ""', "check:b": 'node -e ""' });
+    const run = 'npm run check:a -- --base="${OTHER}"\nnpm run check:b -- "two words"';
+    const kill = "node scripts/check-killed.mjs";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(`${run}\n${kill}`));
+    mkdirSync(join(root, "scripts"));
+    const script = 'process.kill(process.pid, "SIGKILL");\n';
+    writeFileSync(join(root, "scripts", "check-killed.mjs"), script);
+    git("add", ".");
+    git("commit", "--quiet", "-m", "values");
+    expect(await main([], root)).toBe(1);
+    expect(printed.match(/It reads a value unknown here/gu)).toHaveLength(2);
+    expect(printed).toContain(`✘ ${kill}`);
+  }, 30_000);
+
+  it("keeps the evaluation's evidence out of the checkout and removes it", async () => {
+    const seen = join(root, "seen");
+    const write = `require('node:fs').writeFileSync('${seen}', process.env.KEIKO_EVIDENCE_DIR)`;
+    checkout({ "check:a": `node -e "${write}"` });
+    writeFileSync(join(root, ".gitignore"), "seen\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "ignore");
+    expect(await main([], root)).toBe(0);
+    const folder = readFileSync(seen, "utf8");
+    expect(folder.startsWith(root)).toBe(false);
+    expect(existsSync(folder)).toBe(false);
+  }, 30_000);
+
+  it("prepares in order, one command at a time", async () => {
+    const step = (name) =>
+      `node -e "const f = require('node:fs'); f.appendFileSync('order', '<${name}'); setTimeout(() => f.appendFileSync('order', '>'), 50)"`;
+    checkout(
+      Object.fromEntries(["build", "prepare:bin", "build:ui"].map((name) => [name, step(name)])),
+    );
+    writeFileSync(join(root, ".gitignore"), "order\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "ignore");
+    expect(await main([], root)).toBe(0);
+    expect(readFileSync(join(root, "order"), "utf8")).toBe("<build><prepare:bin><build:ui>");
+  }, 30_000);
+
+  it("says which check it could only answer in part", async () => {
+    checkout({ "check:editor-release-evidence": 'node -e ""' });
+    const run = "npm run check:editor-release-evidence";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(run));
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(join(root, "scripts", "check-editor-evidence-origin.mjs"), "");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "evidence");
+    vi.spyOn(process, "arch", "get").mockReturnValue("arm64");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain(`Only partly checked: ${run} (it needs an x64 processor)`);
+  }, 30_000);
+
+  it("prints the end of a long failure", async () => {
+    const lines = "for (let n = 0; n < 60; n += 1) console.log('line ' + n); process.exit(1)";
+    checkout({ "check:a": `node -e "${lines}"` });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("line 59");
+    expect(printed).not.toContain("line 9\n");
+  }, 30_000);
+
   it("runs every check although one fails, and prints the end of the failed one", async () => {
     checkout({ build: "node -e \"console.error('broken build'); process.exit(1)\"" });
     expect(await main([], root)).toBe(1);
@@ -238,6 +349,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
 
   it("lets no check read the packages while another one builds them again", async () => {
     const write = "require('node:fs').writeFileSync('dist.txt', '')";
+    // Long enough for the other check to read the empty file, were it to start meanwhile.
     const finish = "setTimeout(() => require('node:fs').writeFileSync('dist.txt', 'whole'), 1500)";
     const read = "process.exit(require('node:fs').readFileSync('dist.txt', 'utf8') ? 0 : 1)";
     checkout({

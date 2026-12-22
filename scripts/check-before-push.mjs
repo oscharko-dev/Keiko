@@ -5,26 +5,31 @@
 //   npm run check:before-push              # build once, then every quick check
 //   npm run check:before-push -- --list    # what runs and what does not, without running it
 //
-// The commands are read from the pull_request workflows, so a check added there runs here as well.
-// LEFT_OUT names the ones that are too long or need something a checkout does not have. This is not
+// The commands are read from the `run` steps of the Linux jobs in the pull_request workflows. A check
+// added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
+// ones that are too long or need something a checkout does not have. This is not
 // the pull request's CI: the test suites, lint and browsers run only in `npm run ci:local` and on
 // GitHub. Only the Activity Log gate brings its own tests along.
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parse } from "yaml";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 
 const WORKFLOWS = join(".github", "workflows");
-const COMMAND = /\b(?:npm|node) [^\n;|&>)]+/gu;
+/** What separates the commands of a script, and the words that may stand before one. */
+const SEPARATORS = /[\n;|&()]+/u;
+const PREFIX = /^(?:!|if|then|elif|else|do|while|until|time|[A-Za-z_]\w*=.*)$/u;
+const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
 const CHECKS = [
   /^npm (?:--workspace \S+ )?run (?:-s )?(?:check:|verify:|typecheck|format:check)/u,
   /^node (?:--\S+ )*scripts\/(?:check-|run-npm-audit)/u,
@@ -69,15 +74,36 @@ function pullRequestJobs(files) {
     .filter(isLinux);
 }
 
+/**
+ * What a quoted text contributes. Several words are a message or another program's input: a command
+ * that takes them reads a value this parser does not carry. Command substitutions run as well.
+ */
+function commandsInQuotes(quoted) {
+  if (!/\s/u.test(quoted)) return quoted;
+  const substitutions = quoted.startsWith('"') ? quoted.matchAll(/\$\(([^()"]+)\)/gu) : [];
+  const commands = [...substitutions].map(([, command]) => command);
+  return commands.length === 0 ? "$QUOTED_TEXT" : `;${commands.join(";")};`;
+}
+
+/** One command without the shell keywords and variables in front of it. */
+function withoutPrefix(command) {
+  const words = command.replaceAll('"', "").split(/\s+/u).filter(Boolean);
+  const start = words.findIndex((word) => !PREFIX.test(word));
+  return start === -1 ? "" : words.slice(start).join(" ");
+}
+
 /** The commands of a step's script: continued lines joined, comments and redirections removed. */
 function commandsOf(script) {
   const text = script
     .replaceAll("\\\n", " ")
     // A `#` starts a comment only after a space and outside quotes.
     .replaceAll(/("[^"\n]*"|'[^'\n]*')|(?<=^|\s)#.*/gmu, "$1")
+    .replaceAll(QUOTED, commandsInQuotes)
     .replaceAll(/\d?>>?\s*(?:&\d|[^\s;|&)]+)/gu, "");
-  const found = text.match(COMMAND) ?? [];
-  return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
+  return text
+    .split(SEPARATORS)
+    .map(withoutPrefix)
+    .filter((command) => /^(?:npm|node) /u.test(command));
 }
 
 /** The distinct npm and node commands of the Linux jobs, in workflow order. */
@@ -127,18 +153,27 @@ function executableFor(name, cwd) {
   return resolveHostExecutable(name, { workspaceRoot: cwd });
 }
 
-/** Starts one command without a shell. `$NAME` words come from `environment`, as in the workflow. */
+/** The program and arguments of a command. `$NAME` comes from `environment`, as in the workflow. */
+function invocation(command, { cwd, environment }) {
+  const known = command.replaceAll(
+    /\$(?:\{(\w+)\}|(\w+))/gu,
+    (whole, braced, plain) => environment[braced ?? plain] ?? whole,
+  );
+  if (known.includes("$")) return undefined;
+  const [name, ...args] = known.split(/\s+/u);
+  if (name === "node") return { executable: process.execPath, args };
+  const npm = hostNpmInvocation(executableFor(name, cwd), { workspaceRoot: cwd });
+  return { executable: npm.command, args: [...npm.args, ...args] };
+}
+
+/** Starts one command without a shell. */
 function execute(command, { cwd, environment }) {
-  const words = command
-    .split(/\s+/u)
-    .map((word) => (word.startsWith("$") ? environment[word.slice(1)] : word));
-  if (words.includes(undefined)) {
+  const found = invocation(command, { cwd, environment });
+  if (found === undefined) {
     return Promise.resolve({ command, code: 1, output: "It reads a value unknown here.", ms: 0 });
   }
-  const [name, ...args] = words;
-  const executable = name === "node" ? process.execPath : executableFor(name, cwd);
   const started = Date.now();
-  const child = spawn(executable, args, {
+  const child = spawn(found.executable, found.args, {
     cwd,
     env: { ...process.env, ...environment },
     stdio: ["ignore", "pipe", "pipe"],
@@ -201,12 +236,17 @@ function uncommitted(git) {
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
 function pushedRange(git) {
+  if (git("rev-parse", "HEAD") === undefined) return { refusal: "This is not a Git checkout." };
   if (uncommitted(git)) {
     return { refusal: "The working tree has uncommitted changes. Commit them first." };
   }
   const base = git("merge-base", "origin/dev", "HEAD");
   if (base === undefined) {
-    return { refusal: "origin/dev is unknown here. Run: git fetch origin dev" };
+    return {
+      refusal:
+        "origin/dev, or its common commit with this branch, is unknown here. Run: git fetch origin " +
+        "dev (in a shallow clone with --unshallow).",
+    };
   }
   if (base !== git("rev-parse", "origin/dev")) {
     console.log(
@@ -221,7 +261,7 @@ function conclude(failed, leftOut) {
     console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
     return 1;
   }
-  const count = `${String(leftOut.length)} other commands of the workflows`;
+  const count = `${String(leftOut.length)} other commands of the Linux jobs`;
   console.log(`\nQuick checks passed. Not run: ${count}, with the test suites and lint (--list).`);
   for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
@@ -243,7 +283,19 @@ export async function main(argv, cwd) {
     console.log(refusal);
     return 2;
   }
-  const context = { cwd, environment: { QUALITY_BASE_SHA: base } };
+  // Their own folder, as in the workflow: the evaluation would write its evidence into the checkout.
+  const evidence = mkdtempSync(join(tmpdir(), "keiko-before-push-"));
+  try {
+    return await judge(planned, { base, evidence, git, cwd });
+  } finally {
+    rmSync(evidence, { recursive: true, force: true });
+  }
+}
+
+/** Builds, runs every planned command and returns the exit code. */
+async function judge(planned, { base, evidence, git, cwd }) {
+  const environment = { QUALITY_BASE_SHA: base, KEIKO_EVIDENCE_DIR: evidence };
+  const context = { cwd, environment };
   // A command that builds the packages again would break the ones reading them, so it runs alone.
   const alone = planned.run.filter((command) => rebuildsPackages(command, cwd));
   const failed = await runAll([...PREPARATION, ...alone], context, 1);
