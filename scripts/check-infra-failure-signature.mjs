@@ -98,6 +98,11 @@ const AGGREGATE_JOB_NAMES = new Map([
 // attempt too. A third shortage stays red.
 const MAX_RUN_ATTEMPTS = 3;
 
+// A stable tag build is a release. GitHub can be without macOS machines for longer than the three
+// attempts its completions spend (more than an hour on 2026-12-22), so the scheduled sweep carries on,
+// one attempt at a time, up to this many.
+const MAX_SWEPT_TAG_BUILD_ATTEMPTS = 8;
+
 // The tag of a stable release build, the only portable build that is re-run.
 const STABLE_TAG = /^v\d+\.\d+\.\d+$/u;
 
@@ -226,6 +231,14 @@ function normalizedRun(observation) {
   return { runId: id, runAttempt: attempt, workflowPath: path };
 }
 
+/** The one authoritative build of a release. */
+function isStableTagBuild(run) {
+  const branch = String(run.head_branch);
+  return (
+    run.path === PORTABLE_ASSETS_WORKFLOW_PATH && run.event === "push" && STABLE_TAG.test(branch)
+  );
+}
+
 /** The build a push to dev rehearses; a later push replaces it. */
 function isDevRehearsal(run) {
   return (
@@ -263,7 +276,8 @@ function laneRejection({ workflowPath, runAttempt }, observation) {
   if (observation.run.conclusion === "cancelled") {
     return { classification: GENUINE, reason: "the run was cancelled on purpose" };
   }
-  if (runAttempt >= MAX_RUN_ATTEMPTS) {
+  const swept = observation.swept === true && isStableTagBuild(observation.run);
+  if (runAttempt >= (swept ? MAX_SWEPT_TAG_BUILD_ATTEMPTS : MAX_RUN_ATTEMPTS)) {
     return { classification: ALREADY_ATTEMPTED, reason: "the run used every permitted attempt" };
   }
   return undefined;
@@ -453,8 +467,10 @@ function isCurrent(run, repository, request) {
   return isJudgedAttempt(run, repository, request);
 }
 
-/** Whether no pull request holds or waits for a macOS runner. An unreadable answer says it does. */
-function arePullRequestRunnersFree(repository, request) {
+/** Whether no release and no pull request holds or waits for a macOS runner. An unreadable answer says one does. */
+function areMacosRunnersFree(repository, request) {
+  const release = newestPortableRun("release", repository, request);
+  if (release !== null && release?.status !== "completed") return false;
   return ACTIVE_RUN_STATUSES.every((status) => {
     const page = request(
       `repos/${repository}/actions/runs?event=pull_request&status=${status}&per_page=${RUN_PAGE_SIZE}`,
@@ -485,6 +501,7 @@ export function collectObservation(runId, io = {}) {
   const page = request(`repos/${repository}/actions/runs/${id}/jobs?per_page=100`);
   const jobs = isRecord(page) && Array.isArray(page.jobs) ? page.jobs : [];
   const observation = {
+    swept: io.swept === true,
     run,
     jobs,
     jobsTotal: isRecord(page) ? page.total_count : undefined,
@@ -492,23 +509,27 @@ export function collectObservation(runId, io = {}) {
   };
   // Looked up last and only when the jobs qualify, so the answer is as fresh as it can be.
   if (classifyRun(observation).classification !== SUPERSEDED) return observation;
-  const runnersFree = isDevRehearsal(run)
-    ? arePullRequestRunnersFree(repository, request)
-    : undefined;
+  const runnersFree = isDevRehearsal(run) ? areMacosRunnersFree(repository, request) : undefined;
   return { ...observation, runnersFree, isCurrent: isCurrent(run, repository, request) };
 }
 
 /**
- * The run a scheduled sweep takes up again: the newest rehearsal of dev, whatever its state, as long
- * as GitHub still allows a re-run of it.
+ * The newest rehearsal of dev ("rehearsal") or stable tag build ("release"): the run, null when there
+ * is none, undefined when the answer cannot be read.
  */
-export function newestRehearsalRunId(io = {}) {
-  const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
+function newestPortableRun(target, repository, request) {
   const file = basename(PORTABLE_ASSETS_WORKFLOW_PATH);
-  const page = requestFor(io)(
-    `repos/${repository}/actions/workflows/${file}/runs?event=push&branch=dev&per_page=1`,
-  );
-  const newest = page?.workflow_runs?.[0];
+  const query = target === "release" ? `per_page=${RUN_PAGE_SIZE}` : "branch=dev&per_page=1";
+  const page = request(`repos/${repository}/actions/workflows/${file}/runs?event=push&${query}`);
+  if (!isRecord(page) || !Array.isArray(page.workflow_runs)) return undefined;
+  const wanted = (run) => target !== "release" || STABLE_TAG.test(String(run?.head_branch));
+  return page.workflow_runs.find(wanted) ?? null;
+}
+
+/** The run a scheduled sweep takes up again, as long as GitHub still allows a re-run of it. */
+export function sweptRunId(target, io = {}) {
+  const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
+  const newest = newestPortableRun(target, repository, requestFor(io));
   const age = (io.now ?? Date.now()) - Date.parse(newest?.created_at);
   return age < SWEEP_WINDOW_MS ? newest.id : undefined;
 }
@@ -564,6 +585,15 @@ function renderOutputs(decision, acted) {
   ].join("\n");
 }
 
+function parseSweep(argv) {
+  const target = optionValue(argv, "--sweep");
+  if (target === undefined && !argv.includes("--sweep")) return undefined;
+  if (target !== "release" && target !== "rehearsal") {
+    throw new Error("--sweep must be release or rehearsal");
+  }
+  return target;
+}
+
 export function parseObserverOptions(argv) {
   const mode = optionValue(argv, "--mode") ?? DRY_RUN;
   if (mode !== DRY_RUN && mode !== ENFORCE) {
@@ -572,7 +602,7 @@ export function parseObserverOptions(argv) {
   return {
     mode,
     runId: optionValue(argv, "--run-id"),
-    sweep: argv.includes("--sweep"),
+    sweep: parseSweep(argv),
     input: optionValue(argv, "--input"),
     summary: optionValue(argv, "--summary"),
     output: optionValue(argv, "--github-output"),
@@ -584,16 +614,17 @@ function observedRun(options, io) {
   if (options.input !== undefined) {
     return JSON.parse((io.read ?? readFileSync)(resolve(options.input), "utf8"));
   }
-  const runId = options.sweep === true ? newestRehearsalRunId(io) : options.runId;
-  if (options.sweep === true && runId === undefined) return undefined;
-  return (io.collect ?? collectObservation)(runId, io);
+  if (options.sweep === undefined) return (io.collect ?? collectObservation)(options.runId, io);
+  const runId = sweptRunId(options.sweep, io);
+  if (runId === undefined) return undefined;
+  return (io.collect ?? collectObservation)(runId, { ...io, swept: true });
 }
 
 export function runObserver(options, io = {}) {
   const observation = observedRun(options, io);
   const decision =
     observation === undefined
-      ? decisionFor(GENUINE, "no recent rehearsal of dev to sweep")
+      ? decisionFor(GENUINE, "no recent portable build to sweep")
       : classifyRun(observation);
   const acted = decision.decision === RERUN && options.mode === ENFORCE;
   if (acted) (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, io);

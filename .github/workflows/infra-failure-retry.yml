@@ -41,8 +41,8 @@ on:
       - OSV dependency scan
     types:
       - completed
-  # A dev rehearsal that lacked a macOS runner while a pull request was being measured is taken up
-  # again here. Off the full hour, where GitHub delays and drops scheduled runs the most.
+  # A portable build that still lacks a macOS runner is taken up again here: a stable tag build beyond
+  # the attempts its completions spend, and a dev rehearsal that waited for a pull request. Off the full hour, where GitHub delays and drops scheduled runs the most.
   schedule:
     - cron: "23,53 * * * *"
   # Classify any completed run on demand. The default mode is `dry-run`, which logs the decision and
@@ -65,16 +65,15 @@ on:
 permissions: {}
 
 # One observation per observed run, and never cancelled: a superseded observer would leave the run it
-# was classifying without a decision record. The sweep and the observers of dev rehearsals share one
-# group, so two of them never re-run the same rehearsal; a waiting one that GitHub drops is covered by
-# the next sweep.
+# was classifying without a decision record. The sweep and the observers of portable builds share one
+# group, so two of them never re-run the same build; a waiting one that GitHub drops is covered by the
+# next sweep.
 concurrency:
   group: >-
     infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id
     || (github.event_name == 'schedule'
-    || (github.event.workflow_run.head_branch == 'dev'
-    && github.event.workflow_run.path == '.github/workflows/portable-assets.yml'))
-    && 'rehearsal' || github.event.workflow_run.id }}
+    || github.event.workflow_run.path == '.github/workflows/portable-assets.yml')
+    && 'portable' || github.event.workflow_run.id }}
   cancel-in-progress: false
 
 jobs:
@@ -125,10 +124,17 @@ jobs:
           OBSERVER_SWEEP: ${{ github.event_name == 'schedule' }}
         run: |
           set -euo pipefail
-          target=(--run-id "$OBSERVED_RUN_ID")
-          if [ "$OBSERVER_SWEEP" = "true" ]; then target=(--sweep); fi
-          node scripts/check-infra-failure-signature.mjs \
-            "${target[@]}" \
-            --mode "$OBSERVER_MODE" \
-            --summary "$GITHUB_STEP_SUMMARY" \
-            --github-output "$GITHUB_OUTPUT"
+          observe() {
+            node scripts/check-infra-failure-signature.mjs \
+              "$@" \
+              --mode "$OBSERVER_MODE" \
+              --summary "$GITHUB_STEP_SUMMARY" \
+              --github-output "$GITHUB_OUTPUT"
+          }
+          if [ "$OBSERVER_SWEEP" = "true" ]; then
+            # The release goes first: the rehearsal waits while a tag build runs.
+            observe --sweep release
+            observe --sweep rehearsal
+          else
+            observe --run-id "$OBSERVED_RUN_ID"
+          fi

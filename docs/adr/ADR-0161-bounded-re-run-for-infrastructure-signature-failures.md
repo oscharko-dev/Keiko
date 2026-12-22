@@ -157,6 +157,14 @@ check can wait behind the rehearsal for about a quarter of an hour. A tag build 
 release goes first. The red of an unmeasured rehearsal cannot be turned neutral: GitHub concludes the
 job itself, and `continue-on-error` would also hide a real failure.
 
+**Amendment (#4931, 2026-12-22, third): a release outlasts a shortage.** The three attempts of a
+tag build follow each other at once and cover about an hour; the shortage above lasted longer. The
+sweep therefore also takes up the newest stable tag build, one attempt at a time, up to eight attempts
+in all; then it stays red and a person decides. The conditions are unchanged: only jobs that never got
+a runner, never a cancelled run, never after the tag moved, always the whole run, so the attestation
+and the one-attempt rule are those of any tag build. A tag build does not wait for pull requests, and a
+rehearsal waits for it.
+
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
 the run id, the workflow file path, the matched signature ids and a fixed reason phrase to its job
 summary — never annotation text, log bodies, branch, commit, actor or title (AGENTS.md §7). The

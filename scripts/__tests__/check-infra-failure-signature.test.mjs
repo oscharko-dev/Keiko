@@ -660,6 +660,8 @@ describe("the dev rehearsal", () => {
     head = own.head_sha,
     now = today,
     listed = jobs,
+    target = "rehearsal",
+    tagRuns = [],
   } = {}) {
     const request = vi.fn((requested) => {
       if (requested.includes("/annotations?")) {
@@ -669,19 +671,25 @@ describe("the dev rehearsal", () => {
       if (requested.includes("/jobs?")) return { total_count: listed.length, jobs: listed };
       const status = ACTIVE.exec(requested)?.[1];
       if (status !== undefined) return active[status] ?? { total_count: 0, workflow_runs: [] };
+      if (requested.endsWith("event=push&per_page=100")) return { workflow_runs: tagRuns };
       if (requested.includes("/actions/workflows/")) return { workflow_runs: runs };
       if (requested === "repos/o/r/git/ref/heads/dev") return { object: { sha: head } };
-      const read = runs.find(({ id }) => requested === `repos/o/r/actions/runs/${String(id)}`);
+      const read = [...runs, ...tagRuns].find(
+        ({ id }) => requested === `repos/o/r/actions/runs/${String(id)}`,
+      );
       expect(read, requested).toBeDefined();
       return read;
     });
     const rerun = vi.fn();
-    const { decision } = runObserver(parseObserverOptions(["--sweep", "--mode", "enforce"]), {
-      repository: "o/r",
-      request,
-      rerun,
-      now,
-    });
+    const { decision } = runObserver(
+      parseObserverOptions(["--sweep", target, "--mode", "enforce"]),
+      {
+        repository: "o/r",
+        request,
+        rerun,
+        now,
+      },
+    );
     return { decision, rerun, paths: request.mock.calls.map(([requested]) => requested) };
   }
 
@@ -755,7 +763,51 @@ describe("the dev rehearsal", () => {
       const { decision, rerun, paths } = sweep(input);
       expect(decision).toMatchObject({ classification: "genuine", runId: null });
       expect(paths).toHaveLength(1);
+      expect(paths[0]).toContain("branch=dev&per_page=1");
       expect(rerun).not.toHaveBeenCalled();
+    }
+  });
+
+  const release = { ...own, id: 9001, head_branch: "v1.7.3", run_number: 9 };
+  const sweepRelease = (run) => sweep({ target: "release", tagRuns: [own, run], runs: [run] });
+
+  it.each([3, 5, 7])("lets the sweep carry a tag build on after attempt %i", (attempt) => {
+    const { decision, rerun } = sweepRelease({ ...release, run_attempt: attempt });
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(release.id, path, expect.anything());
+  });
+
+  it("stops a tag build at eight attempts, and its completion observer already at three", () => {
+    expect(sweepRelease({ ...release, run_attempt: 8 }).rerun).not.toHaveBeenCalled();
+    const observed = { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length, isCurrent: true };
+    expect(classifyRun({ ...observed, run: { ...release, run_attempt: 3 } }).classification).toBe(
+      CLASSIFICATION.alreadyAttempted,
+    );
+  });
+
+  it("carries no tag build on whose failure is real", () => {
+    const real = jobs.map((job) => ({
+      ...job,
+      steps: [{ name: "Stage", conclusion: "failure" }],
+    }));
+    const { decision, rerun } = sweep({
+      target: "release",
+      tagRuns: [release],
+      runs: [release],
+      listed: real,
+    });
+    expect(decision.classification).toBe(CLASSIFICATION.genuine);
+    expect(rerun).not.toHaveBeenCalled();
+  });
+
+  it("keeps a rehearsal waiting while a tag build is not finished", () => {
+    const { decision } = sweep({ tagRuns: [{ ...release, status: "queued" }] });
+    expect(decision.classification).toBe(CLASSIFICATION.deferred);
+  });
+
+  it("rejects a sweep without a known target", () => {
+    for (const argv of [["--sweep"], ["--sweep", "everything"]]) {
+      expect(() => parseObserverOptions(argv)).toThrow(/--sweep must be/u);
     }
   });
 

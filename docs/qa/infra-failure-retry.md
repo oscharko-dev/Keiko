@@ -40,8 +40,9 @@ node scripts/check-infra-failure-signature.mjs --input scripts/__tests__/fixture
 The same classification is available in GitHub through the workflow's `workflow_dispatch` input,
 which defaults to `dry-run`; pick `enforce` only when the intent is to actually re-run.
 
-A scheduled sweep, twice an hour, judges the newest rehearsal of `dev` (`--sweep`). It is what brings
-back a rehearsal that lacked a macOS runner while pull requests were using them.
+A scheduled sweep, twice an hour, judges the newest stable tag build (`--sweep release`) and the newest
+rehearsal of `dev` (`--sweep rehearsal`). It carries a tag build on beyond its third attempt, up to
+eight, and brings back a rehearsal that lacked a macOS runner while pull requests were using them.
 
 ## Classification vocabulary
 
