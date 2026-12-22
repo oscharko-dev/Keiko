@@ -130,6 +130,26 @@ describe("useDockEnd", () => {
         fireEvent.click(screen.getByRole("button"));
       },
     ],
+    [
+      "the draft was typed into right after the caret went back",
+      (): void => {
+        const draft = screen.getByRole("textbox");
+        fireEvent.keyDown(draft, { key: "ArrowLeft" });
+        fireEvent.input(draft, { target: { value: "typed" } });
+      },
+    ],
+    [
+      "the draft was sent right after the caret went back",
+      (): void => {
+        const draft = screen.getByRole("textbox");
+        fireEvent.keyDown(draft, { key: "ArrowLeft" });
+        fireEvent.keyDown(draft, { key: "Enter" });
+      },
+    ],
+    [
+      "the page was zoomed with the wheel",
+      (): boolean => fireEvent.wheel(screen.getByTestId("dock"), { deltaY: -40, ctrlKey: true }),
+    ],
     ["a finger moved up", (): void => swipe(screen.getByTestId("dock"), -60)],
     [
       "Tab was used in another window",
@@ -297,6 +317,35 @@ describe("useDockEnd", () => {
     expect(dock.scrollTop).toBe(220);
     rerender(<Dock />);
     expect(dock.scrollTop).toBe(220);
+  });
+
+  it("lets a person leave the end in steps smaller than a pixel", () => {
+    render(<Dock />);
+    grow(140);
+    const dock = screen.getByTestId("dock");
+    scrollTo(39.5);
+    expect(dock.scrollTop).toBe(39.5);
+    scrollTo(38.5);
+    grow(180);
+    expect(dock.scrollTop).toBe(38.5);
+  });
+
+  it("stops listening and watching once it is gone", async () => {
+    const cancel = vi.spyOn(window, "cancelAnimationFrame");
+    const added = vi.spyOn(window, "addEventListener");
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const { unmount } = render(<Dock />);
+    const signals = added.mock.calls.flatMap(([, , options]) =>
+      typeof options === "object" && options.signal !== undefined ? [options.signal] : [],
+    );
+    expect(signals.length).toBeGreaterThan(0);
+    await changeContent();
+    disconnect.mockClear();
+    cancel.mockClear();
+    unmount();
+    expect(signals.every(({ aborted }) => aborted)).toBe(true);
+    expect(disconnect).toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("works where the browser reports no sizes", () => {
