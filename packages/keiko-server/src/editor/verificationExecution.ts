@@ -858,8 +858,9 @@ async function workbenchBackend(
   args.signal.throwIfAborted();
   if (outcome === undefined) return "none";
   if (outcome === "started") return "probed";
-  // A probe that ran and gave no valid answer cannot authorize host execution.
-  if (outcome !== "missing" && outcome !== "policy-refused" && outcome !== "spawn-refused") {
+  // An indeterminate transport failure still cannot authorize a different execution path.
+  // Exit without identification, wrong output and a silent deadline are exact start verdicts.
+  if (outcome === "probe-failed") {
     workspaceAdmission(args, outcome);
     return "isolated";
   }

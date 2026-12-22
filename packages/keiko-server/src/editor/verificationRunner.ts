@@ -1076,7 +1076,8 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     }
     const needsTrust = plan.steps.some(runsPackageScript);
     return (): boolean =>
-      authorized() && (!needsTrust || this.scriptTrust(resolved, input.autonomyMode).trusted);
+      authorized() &&
+      (!needsTrust || this.scriptTrust(resolved, input.autonomyMode, "targeted-host").trusted);
   }
 
   // The first host check precedes the step, either at plan admission or after a proven
