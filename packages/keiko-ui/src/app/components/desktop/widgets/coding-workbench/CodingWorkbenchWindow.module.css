@@ -1597,8 +1597,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 .toolCard[data-tool-state="failed"] .toolIcon,
 .toolCard[data-tool-state="exited"] .toolIcon,
 .toolCard[data-tool-state="denied"] .toolIcon,
-.toolCard[data-failure-origin] .toolIcon,
-.toolCard[data-failure-origin="keiko-refused"] .toolIcon {
+.toolCard[data-failure-origin] .toolIcon {
   color: var(--feedback-warning);
 }
 
@@ -1622,10 +1621,6 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   white-space: nowrap;
-}
-
- .cmpToolFailureOrigin[data-origin="keiko-refused"] {
-  color: var(--feedback-warning);
 }
 
 .cmpToolFailureOrigin[data-origin="cancelled"] {

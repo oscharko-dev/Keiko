@@ -14,9 +14,12 @@ function cssBlock(selector: string): string {
 
 describe("Coding Workbench window frame styles", () => {
   it("uses the warning colour for blocked tool rows and their command cards", () => {
+    expect(css).not.toMatch(
+      /\[data-(?:failure-)?origin="keiko-refused"\][^{]*\{[^}]*--feedback-danger/u,
+    );
     for (const selector of [
-      '.toolCard[data-failure-origin="keiko-refused"] .toolIcon',
-      '.cmpToolFailureOrigin[data-origin="keiko-refused"]',
+      ".toolCard[data-failure-origin] .toolIcon",
+      ".cmpToolFailureOrigin",
       '.cmpCmdCard[data-failure-origin="keiko-refused"]',
     ]) {
       expect(cssBlock(selector)).toContain("var(--feedback-warning)");

@@ -323,13 +323,14 @@ export function useCodingWorkbenchEditorBridge(
   // (`CodingWorkbenchChanges`, the composer chips) keep the opposite rule via `useRunBoundRoot`:
   // they report the divergence instead of showing one workspace's state under another's name.
   const root = useRunLockedRoot({ runId: input.runId, root: input.root, runRoot: input.runRoot });
-  const [pending, setPending] = useState<PendingChangeset | null>(null);
-  const pendingRef = useRef(pending);
-  pendingRef.current = pending;
-  // Set synchronously inside `decide()` itself: `pending.deciding` only reflects reality after
-  // React commits the next render, so a second click landing before that commit (no `await`
-  // between them) would read the stale `false` and double-submit. This ref has no such lag.
-  const decidingRef = useRef(false);
+  const [pending, renderPending] = useState<PendingChangeset | null>(null);
+  const pendingRef = useRef<PendingChangeset | null>(null);
+  // A review, its result and the next review may all arrive before React commits.
+  // Clicks and bridge callbacks must see the same latest action in that interval.
+  const setPending = useCallback((next: PendingChangeset | null): void => {
+    pendingRef.current = next;
+    renderPending(next);
+  }, []);
   // Forces a full unsubscribe/resubscribe of the underlying bridge (see `forceReconnect` below)
   // when the live SSE stream has silently gone stale — the shared registry has no signal of its
   // own for "connected but no longer actually live", so a full remount is the only lever available
@@ -357,29 +358,31 @@ export function useCodingWorkbenchEditorBridge(
   // Failures in a row since the last successful registration, for the retry backoff below.
   const consecutiveFailuresRef = useRef(0);
 
-  const handleApplyChangeset = useCallback((action: EditorAgentAction): void => {
-    if (action.requiresReview === false) {
-      postEditorAgentResult(action, "succeeded");
-      return;
-    }
-    decidingRef.current = false;
-    // The operator decides about the whole changeset, so the review parses all of it (up to the
-    // changeset cap), not the 512 KB display cut of the other diff surfaces.
-    const diff = parseUnifiedDiff(action.changeset?.patch ?? "", {
-      maxBytes: EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
-    });
-    reportCodingWorkbenchInteraction({
-      interaction: "changeset-review-prepared",
-      fileCount: diff.files.length,
-    });
-    setPending({
-      action,
-      diff,
-      deciding: false,
-      deliveryFailed: false,
-      deliveryFailure: null,
-    });
-  }, []);
+  const handleApplyChangeset = useCallback(
+    (action: EditorAgentAction): void => {
+      if (action.requiresReview === false) {
+        postEditorAgentResult(action, "succeeded");
+        return;
+      }
+      // The operator decides about the whole changeset, so the review parses all of it (up to the
+      // changeset cap), not the 512 KB display cut of the other diff surfaces.
+      const diff = parseUnifiedDiff(action.changeset?.patch ?? "", {
+        maxBytes: EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
+      });
+      reportCodingWorkbenchInteraction({
+        interaction: "changeset-review-prepared",
+        fileCount: diff.files.length,
+      });
+      setPending({
+        action,
+        diff,
+        deciding: false,
+        deliveryFailed: false,
+        deliveryFailure: null,
+      });
+    },
+    [setPending],
+  );
 
   const controllers = useMemo<EditorAgentActionControllers>(
     () => ({ ...INERT_BRIDGE_CONTROLLERS, applyChangeset: handleApplyChangeset }),
@@ -398,16 +401,18 @@ export function useCodingWorkbenchEditorBridge(
   // live has nothing left to review either, so neither leaves a card behind. Closing the card is
   // routine, not a failure: the server records how the review settled on the run's own timeline
   // (`coding-runtime.editor-mutation.settled`), so the card reports nothing (PR #3625 review).
-  const clearSettledReview = useCallback((result: EditorAgentActionResult): void => {
-    if (pendingRef.current?.action.actionId !== result.actionId) return;
-    decidingRef.current = false;
-    setPending(null);
-  }, []);
+  const clearSettledReview = useCallback(
+    (result: EditorAgentActionResult): void => {
+      const action = pendingRef.current?.action;
+      if (action?.actionId !== result.actionId || action.sessionId !== result.sessionId) return;
+      setPending(null);
+    },
+    [setPending],
+  );
   useEffect(() => {
     if (active || pendingRef.current === null) return;
-    decidingRef.current = false;
     setPending(null);
-  }, [active]);
+  }, [active, setPending]);
 
   const workbenchSlot = useWorkbenchSlot();
   const registerSnapshot = useCallback(
@@ -490,18 +495,18 @@ export function useCodingWorkbenchEditorBridge(
   const decide = useCallback(
     (status: "succeeded" | "failed", message?: string): void => {
       const current = pendingRef.current;
-      if (current === null || decidingRef.current) return;
+      if (current === null || current.deciding) return;
       lastDecisionRef.current = { status, ...(message === undefined ? {} : { message }) };
-      decidingRef.current = true;
       setPending({ ...current, deciding: true, deliveryFailed: false, deliveryFailure: null });
       void (async () => {
         let outcome = await submitDecisionWithRetry(current.action, status, message);
+        if (pendingRef.current?.action !== current.action) return;
         if (!outcome.delivered) {
           await forceReconnect();
+          if (pendingRef.current?.action !== current.action) return;
           outcome = await submitDecisionWithRetry(current.action, status, message);
         }
-        decidingRef.current = false;
-        if (pendingRef.current?.action.actionId !== current.action.actionId) return;
+        if (pendingRef.current?.action !== current.action) return;
         setPending(
           outcome.delivered
             ? null
@@ -514,7 +519,7 @@ export function useCodingWorkbenchEditorBridge(
         );
       })();
     },
-    [forceReconnect],
+    [forceReconnect, setPending],
   );
   const approve = useCallback((): void => decide("succeeded"), [decide]);
   const deny = useCallback((): void => decide("failed", "Rejected by the operator."), [decide]);

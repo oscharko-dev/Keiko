@@ -84,16 +84,20 @@ async function flushMicrotasks(): Promise<void> {
 function emitApplyChangeset(
   source: FakeEventSource,
   sessionId: string,
-  overrides: { readonly requiresReview?: boolean; readonly patch?: string } = {},
+  overrides: {
+    readonly actionId?: string;
+    readonly requiresReview?: boolean;
+    readonly patch?: string;
+  } = {},
 ): void {
   source.emit("editor-agent:action", {
     schemaVersion: "1",
-    eventId: "event-1",
+    eventId: overrides.actionId ?? "event-1",
     type: "action",
     action: {
       schemaVersion: "1",
-      actionId: "action-1",
-      idempotencyKey: "key-1",
+      actionId: overrides.actionId ?? "action-1",
+      idempotencyKey: overrides.actionId ?? "key-1",
       sessionId,
       type: "applyChangeset",
       ...(overrides.requiresReview === undefined
@@ -869,6 +873,21 @@ describe("useCodingWorkbenchEditorBridge — settled review", () => {
     expect(hook.result.current.pendingReview).not.toBeNull();
     return { result: hook.result, rerender: hook.rerender, source, sessionId };
   }
+
+  it.each(["action-1", "action-2"])(
+    "uses the last queued action when a result for %s immediately follows",
+    async (actionId) => {
+      const { result, source, sessionId } = await reviewing();
+      act(() => {
+        emitApplyChangeset(source, sessionId, { actionId: "action-2" });
+        emitResult(source, sessionId, actionId);
+      });
+      await flushMicrotasks();
+      if (actionId === "action-2") expect(result.current.pendingReview).toBeNull();
+      else expect(result.current.pendingReview?.actionId).toBe("action-2");
+      expect(postResultSpy).not.toHaveBeenCalled();
+    },
+  );
 
   it("clears the change review when the server cancels its action", async () => {
     const { result, source, sessionId } = await reviewing();
