@@ -2,7 +2,7 @@
 // Keiko starts them (#4931): the supervisor from a fresh copy in a folder of its own, the reader from
 // where npm installed it. Its first start after the installation is kept apart from the later ones.
 // Times count from the start call, which is where Keiko's own limits begin. The supervisor starts
-// without its confinement here; the start of a real run with it is timed by customer-cleanup.mjs.
+// without its confinement here; customer-cleanup.mjs times how long a real run's supervisor needs to start the runtime.
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";

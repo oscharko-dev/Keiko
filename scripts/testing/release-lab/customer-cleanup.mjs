@@ -16,7 +16,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
-import { cleanupDefects, cleanupSummary, supervisorAnsweredMs } from "./cleanup-summary.mjs";
+import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
 import { assertBusy, onBusyMachine } from "./customer-load.mjs";
 import { assertMacHost } from "./customer-mac-host.mjs";
 import { installRequestedPackage } from "./customer-package.mjs";
@@ -124,7 +124,9 @@ class CleanupLab {
     const helperSeen = this.processes.named(this.table, HELPER) !== undefined;
     const event = reachedEvent ? await this.event(runId) : { at: Date.now() };
     this.processes.freeze();
-    return { runId, reachedEvent, helperSeen, ...(await this.cleanup(runId, event)) };
+    const runtimeStartedMs = this.processes.startedAfterMs(HELPER, RUNTIME);
+    const seen = { runId, reachedEvent, helperSeen, runtimeStartedMs };
+    return { ...seen, ...(await this.cleanup(runId, event)) };
   }
 
   /** The model is answering and the run's own processes were seen; false when the run ended first. */
@@ -314,11 +316,7 @@ function recorder(output, context, artifact, name) {
     rows.push(row);
     process.stdout.write(`${JSON.stringify(row)}\n`);
     const lines = activityLogLines(context.stateDir);
-    const complete = rows.map((entry) => ({
-      ...entry,
-      supervisorAnsweredMs: supervisorAnsweredMs(lines, entry.runId),
-      recorded: recorded(lines, entry.runId),
-    }));
+    const complete = rows.map((entry) => ({ ...entry, recorded: recorded(lines, entry.runId) }));
     const { productVersion: version, tarballSha256 } = artifact;
     const summary = cleanupSummary(complete);
     const result = { case: name, version, tarballSha256, summary, rows: complete };

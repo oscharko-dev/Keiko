@@ -176,7 +176,11 @@ describe("wb-run.mjs: the poll loop", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const session = scriptedSession(sequence);
     await watchRun(session, "run-1", options("none"));
-    expect(posts(session).map((call) => call.body.decision)).toEqual(["denied", "denied"]);
+    // The server refuses a denial that names a scope, and the run then waits until its deadline.
+    expect(posts(session).map((call) => call.body)).toEqual([
+      { requestId: "permission-1", expectedRevision: 2, decision: "denied" },
+      { requestId: "permission-2", expectedRevision: 4, decision: "denied" },
+    ]);
   });
 
   it("reads the request and posts nothing under ask: a person decides", async () => {

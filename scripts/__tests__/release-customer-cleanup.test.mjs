@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  cleanupDefects,
-  cleanupSummary,
-  median,
-  supervisorAnsweredMs,
-} from "../testing/release-lab/cleanup-summary.mjs";
+import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
 import { assertBusy, busyShare, onBusyMachine } from "../testing/release-lab/customer-load.mjs";
 import {
   descendants,
@@ -140,7 +135,7 @@ describe("cleanup summary", () => {
       ended: [],
       reachedEvent: 3,
       helperSeen: 3,
-      supervisorAnsweredMs: { measured: 0, median: undefined, maximum: undefined },
+      runtimeStartedMs: { measured: 0, median: undefined, maximum: undefined },
       runtimeLivedMs: { measured: 0, median: undefined, maximum: undefined },
       processesGoneMs: { measured: 2, median: 500, maximum: 900 },
       acceptsMessageMs: { measured: 3, median: 300, maximum: 400 },
@@ -164,20 +159,24 @@ describe("cleanup summary", () => {
   });
 });
 
-describe("the confined start of the supervisor", () => {
-  const line = (op, second, correlationId = "run-1") => ({
-    ...{ op, correlationId, ts: `2026-12-22T10:00:0${second}.000Z` },
-  });
-  const handedOver = line("runtime.confinement.spawned", 1);
-  const answered = line("runtime.confinement.stale-grants-swept", 3);
+describe("the start of the runtime", () => {
+  const at = (second) => String(638_000_000_000_000_000n + BigInt(second) * 10_000_000n);
+  const probe = entry(19, 10, "keiko-runtime-supervisor.exe", at(1));
+  const supervisor = entry(20, 10, "keiko-runtime-supervisor.exe", at(2));
+  const started = entry(30, 20, "opencode.exe", at(5));
+  const [HELPER, RUNTIME] = [supervisor.name, started.name];
+  const seen = (...entries) => {
+    const processes = new RunProcesses(10, [{ ...server, created: at(0) }]);
+    processes.observe([{ ...server, created: at(0) }, ...entries], 1);
+    return processes.startedAfterMs(HELPER, RUNTIME);
+  };
 
-  it("counts from the handed-over launch data to the first word, for its own run", () => {
-    const other = line("runtime.confinement.spawned", 0, "run-0");
-    expect(supervisorAnsweredMs([other, handedOver, answered], "run-1")).toBe(2_000);
+  it("counts from its own supervisor, not from the probe before it", () => {
+    expect(seen(probe, supervisor, started)).toBe(3_000);
   });
 
-  it("names no time without both lines", () => {
-    expect(supervisorAnsweredMs([handedOver], "run-1")).toBeUndefined();
-    expect(supervisorAnsweredMs([answered], "run-1")).toBeUndefined();
+  it("names no time without a supervisor above it", () => {
+    expect(seen(probe, entry(30, 10, "opencode.exe", at(5)))).toBeUndefined();
+    expect(seen(supervisor)).toBeUndefined();
   });
 });

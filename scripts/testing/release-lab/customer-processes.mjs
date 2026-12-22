@@ -108,6 +108,19 @@ export class RunProcesses {
     return table.filter((entry) => this.known.has(identity(entry)));
   }
 
+  /**
+   * How long after its parent of the first name a program of the second one began, as Windows noted
+   * both; also after they ended. Below the supervisor that is nearly its whole start.
+   */
+  startedAfterMs(parentName, name) {
+    const known = [...this.known.values()];
+    const isNamed = (entry, text) => entry?.name.toLowerCase() === text.toLowerCase();
+    const child = known.find((entry) => isNamed(entry, name));
+    const parent = known.find((entry) => entry.pid === child?.parent && isNamed(entry, parentName));
+    if (parent === undefined) return undefined;
+    return Math.round(Number(BigInt(child.created) - BigInt(parent.created)) / TICKS_PER_MS);
+  }
+
   named(table, name) {
     return this.live(table).find((entry) => entry.name.toLowerCase() === name.toLowerCase());
   }

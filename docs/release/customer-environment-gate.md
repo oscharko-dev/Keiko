@@ -110,8 +110,8 @@ Nine values of `customer_profile` measure instead of qualifying a release and ar
 - `cold-starts` starts the process supervisor and the file reader twenty times each on an idle, a busy
   (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports
   the median and maximum time until the program answers a check and until a real start answers after
-  its data was handed over; the supervisor starts without its confinement there. The start of a real
-  run with confinement is timed by the `cleanup` profiles, from Keiko's own log. Any start without the expected
+  its data was handed over; the supervisor starts without its confinement there. The `cleanup` profiles time
+  a real run with confinement, from the creation of its supervisor to that of its runtime. Any start without the expected
   answer fails the job. The very first start of a machine is reported apart; five machines have
   it while idle and five while overloaded. It starts no Keiko server.
 

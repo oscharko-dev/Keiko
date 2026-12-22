@@ -128,7 +128,8 @@ async function answerPermission(session, runId, snapshot, decision) {
       requestId: snapshot.pendingPermission.requestId,
       expectedRevision: snapshot.revision,
       decision,
-      grantScope: "once",
+      // A refusal that names a scope is no valid decision.
+      ...(decision === "approved" && { grantScope: "once" }),
     },
   );
   log("decision", decision, "->", answered.status);
