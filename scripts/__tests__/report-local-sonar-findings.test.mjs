@@ -28,6 +28,14 @@ const payload = {
   ],
 };
 
+// The report is printed differently on a GitHub runner. Both forms are named here, so no test depends
+// on the machine it runs on.
+const PLACES = [
+  ["in a terminal", "false"],
+  ["on a GitHub runner", "true"],
+];
+const printed = (log) => log.mock.calls.flat().join("\n");
+
 describe("payload handling", () => {
   it("fails loud on an empty or shapeless payload rather than reporting a clean scan", () => {
     expect(() => parseIssuePayload("")).toThrow(TypeError);
@@ -140,45 +148,53 @@ describe("rules SonarCloud's profile does not activate", () => {
     ],
   };
 
-  it("leaves out css:S9423 and counts it, but still reports the stylesheet's other rules", async () => {
-    const setExitCode = vi.fn();
-    const log = vi.fn();
+  it.each(PLACES)(
+    "leaves out css:S9423 and counts it, but still reports the stylesheet's other rules %s",
+    async (_place, githubActions) => {
+      const setExitCode = vi.fn();
+      const log = vi.fn();
 
-    await executeLocalSonarCli({
-      input: JSON.stringify(cssPayload),
-      scope: "changed",
-      changed: stylesheet,
-      log,
-      setExitCode,
-    });
+      await executeLocalSonarCli({
+        input: JSON.stringify(cssPayload),
+        scope: "changed",
+        changed: stylesheet,
+        log,
+        githubActions,
+        setExitCode,
+      });
 
-    expect(setExitCode).toHaveBeenCalledWith(1);
-    const report = log.mock.calls[0][0];
-    expect(report).toContain("1 finding(s) SonarCloud would likely report.");
-    expect(report).toContain(`css:S4666  ${stylesheet}:90`);
-    expect(report).not.toContain(`css:S9423  ${stylesheet}`);
-    expect(report).toContain(
-      "left out 2 finding(s) of css:S9423, a rule SonarCloud's profile does not activate.",
-    );
-  });
+      expect(setExitCode).toHaveBeenCalledWith(1);
+      const report = printed(log);
+      expect(report).toContain("1 finding(s) SonarCloud would likely report.");
+      expect(report).toContain(`css:S4666  ${stylesheet}:90`);
+      expect(report).not.toContain(`css:S9423  ${stylesheet}`);
+      expect(report).toContain(
+        "left out 2 finding(s) of css:S9423, a rule SonarCloud's profile does not activate.",
+      );
+    },
+  );
 
-  it("passes a stylesheet whose only findings are of a rule SonarCloud does not activate", async () => {
-    const setExitCode = vi.fn();
-    const log = vi.fn();
-    const onlyImportant = { total: 2, issues: cssPayload.issues.slice(0, 2) };
+  it.each(PLACES)(
+    "passes a stylesheet whose only findings are of a rule SonarCloud does not activate %s",
+    async (_place, githubActions) => {
+      const setExitCode = vi.fn();
+      const log = vi.fn();
+      const onlyImportant = { total: 2, issues: cssPayload.issues.slice(0, 2) };
 
-    await executeLocalSonarCli({
-      input: JSON.stringify(onlyImportant),
-      scope: "changed",
-      changed: stylesheet,
-      log,
-      setExitCode,
-    });
+      await executeLocalSonarCli({
+        input: JSON.stringify(onlyImportant),
+        scope: "changed",
+        changed: stylesheet,
+        log,
+        githubActions,
+        setExitCode,
+      });
 
-    expect(setExitCode).toHaveBeenCalledWith(0);
-    expect(log.mock.calls[0][0]).toContain("local-sonar: PASS");
-    expect(log.mock.calls[0][0]).toContain("left out 2 finding(s) of css:S9423");
-  });
+      expect(setExitCode).toHaveBeenCalledWith(0);
+      expect(printed(log)).toContain("local-sonar: PASS");
+      expect(printed(log)).toContain("left out 2 finding(s) of css:S9423");
+    },
+  );
 
   it("counts only the left-out findings inside the scope", () => {
     expect(leftOutRules(cssPayload, { scope: "changed", changed: ["README.md"] }).size).toBe(0);
@@ -193,21 +209,25 @@ describe("rules SonarCloud's profile does not activate", () => {
 });
 
 describe("command line surface", () => {
-  it("exits non-zero when a finding lands on a changed file", async () => {
-    const setExitCode = vi.fn();
-    const log = vi.fn();
+  it.each(PLACES)(
+    "exits non-zero when a finding lands on a changed file %s",
+    async (_place, githubActions) => {
+      const setExitCode = vi.fn();
+      const log = vi.fn();
 
-    await executeLocalSonarCli({
-      input: JSON.stringify(payload),
-      scope: "changed",
-      changed: "scripts/report-settlement-latency.mjs",
-      log,
-      setExitCode,
-    });
+      await executeLocalSonarCli({
+        input: JSON.stringify(payload),
+        scope: "changed",
+        changed: "scripts/report-settlement-latency.mjs",
+        log,
+        githubActions,
+        setExitCode,
+      });
 
-    expect(setExitCode).toHaveBeenCalledWith(1);
-    expect(log.mock.calls[0][0]).toContain("2 finding(s)");
-  });
+      expect(setExitCode).toHaveBeenCalledWith(1);
+      expect(printed(log)).toContain("2 finding(s)");
+    },
+  );
 
   it("exits zero on a clean diff", async () => {
     const setExitCode = vi.fn();
@@ -493,7 +513,7 @@ describe("new code only (--new-lines)", () => {
     const io = { input, scope: "changed", changed: "scripts/a.mjs", log, setExitCode, readAdded };
 
     await executeLocalSonarCli({ ...io, newSince: "", githubActions: "true" });
-    await executeLocalSonarCli({ ...io, newSince: "a".repeat(40) });
+    await executeLocalSonarCli({ ...io, newSince: "a".repeat(40), githubActions: "false" });
 
     expect(setExitCode.mock.calls).toEqual([[1], [0]]);
     expect(readAdded.mock.calls).toEqual([["a".repeat(40)]]);
