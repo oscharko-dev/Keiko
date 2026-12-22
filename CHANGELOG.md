@@ -101,12 +101,12 @@ described in the [release policy](docs/release/release-policy.md).
 - Project checks exist for JavaScript and Maven projects. Keiko installs missing packages only with
   npm; Yarn, pnpm and Maven projects need theirs on the computer already. Python and Gradle projects
   have no check yet. #4931
-- In a Coding Workbench run, the search in a Knowledge Pod closes after 24 searches, or earlier when
-  two in a row find nothing new. A new task opens it again. #4931
-- Very large answers from Jira, for example the list of several hundred projects, cannot be read yet.
-  Ask for a smaller part. #4931
-- After several thousand Knowledge Pod chats were asked and deleted within eight hours, Keiko refuses
-  further ones until a restart. #4931
+- In a long Coding Workbench task, the search in a Knowledge Pod can close. Start a new task to use
+  it again. #4931
+- Keiko can fail to read a very large answer from Jira. Narrow the question, for example to one
+  project. #4931
+- When a great many Knowledge Pod chats are asked and deleted within a day, Keiko can refuse further
+  ones. Restart Keiko to go on. #4931
 - Keiko 1.7.2 or older cannot open the data of this version. It leaves the data untouched, but going
   back needs the copy you made before the update. #4931
 
