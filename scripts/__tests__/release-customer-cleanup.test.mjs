@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
+import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
 import {
   descendants,
   parseProcess,
@@ -81,5 +81,16 @@ describe("cleanup summary", () => {
       states: { succeeded: 2, "recovery-required": 1 },
     });
     expect(median([])).toBeUndefined();
+  });
+
+  it("fails a candidate that kept its window closed, not one that only took its time", () => {
+    const row = { reachedEvent: true, state: "recovery-required", unproven: true };
+    const slow = { ...row, processesGoneMs: 90_000, acceptsMessageMs: 100_000 };
+    expect(cleanupDefects(cleanupSummary([slow]))).toEqual([]);
+    const closed = { ...row, processesGoneMs: 100, acceptsMessageMs: undefined };
+    expect(cleanupDefects(cleanupSummary([slow, closed, { reachedEvent: false }]))).toEqual([
+      "1 repetitions ended before the event",
+      "1 repetitions accepted no further message",
+    ]);
   });
 });

@@ -3,18 +3,20 @@ param(
     [ValidateSet('windows-application-control', 'windows-daily-start')]
     [string]$CustomerProfile = 'windows-application-control',
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
-    # the supervisor, by the hash of exactly that file.
-    [ValidateSet('finished', 'stopped', 'killed')][string]$Cleanup,
-    [ValidateSet('blocked', 'allowed')][string]$Helper = 'blocked',
+    # the supervisor, by the hash of exactly that file. 'intercepted' also allows it, but Windows
+    # starts another program in its place, as endpoint protection does; the run then has no helper.
+    [ValidateSet('finished', 'stopped', 'killed', 'lost-at-start')][string]$Cleanup,
+    [ValidateSet('blocked', 'allowed', 'intercepted')][string]$Helper = 'blocked',
     [string]$Version = '1.7.2', [int]$Repetitions = 10
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
-if ($Helper -eq 'allowed' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
+if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
+$interception = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\keiko-runtime-supervisor.exe'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
@@ -251,7 +253,7 @@ try {
     $sid = (New-StandardAccount $userName $password).SID.Value
     Install-LabPrerequisites $sid
     $account = "$env:COMPUTERNAME\$userName"
-    $allowedPrograms = if ($Helper -eq 'allowed') { Get-RuntimeHashRules $account }
+    $allowedPrograms = if ($Helper -ne 'blocked') { Get-RuntimeHashRules $account }
         elseif (!$Cleanup -and $CustomerProfile -eq 'windows-application-control') { Get-RuntimeHashRules $account -AllPrograms }
     $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $appIdentity = Get-Service AppIDSvc
@@ -263,6 +265,10 @@ try {
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($Cleanup) {
+        if ($Helper -eq 'intercepted') {
+            New-Item -Path $interception | Out-Null
+            Set-ItemProperty -LiteralPath $interception -Name Debugger -Value ('"{0}"' -f (Join-Path $nodeRoot 'keiko-customer-lab-denial.exe'))
+        }
         $prefix = Join-Path $labRoot 'results\cleanup'
         $began = Get-Date
         Invoke-AccountScript $userName $password ('"{0}" -LabRoot "{1}" -Case cleanup' -f $worker, $labRoot) $prefix 40
@@ -316,6 +322,7 @@ try {
         $receipts = Join-Path $labRoot 'results\receipts'
         if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
+        if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
     } finally {
         Remove-StandardAccount $userName
         Remove-Item $labRoot, $nodeRoot -Recurse -Force -ErrorAction SilentlyContinue

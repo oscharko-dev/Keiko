@@ -43,3 +43,17 @@ export function cleanupSummary(repetitions) {
     ),
   };
 }
+
+/**
+ * What an unreleased candidate must not do: end before the event, leave a process behind or keep the
+ * window closed. A published release is only measured, so its known defects do not fail the job.
+ */
+export function cleanupDefects({ endedBeforeEvent, neverGone, neverAccepted }) {
+  return [
+    ["ended before the event", endedBeforeEvent],
+    ["left a process behind", neverGone],
+    ["accepted no further message", neverAccepted],
+  ]
+    .filter(([, count]) => count > 0)
+    .map(([defect, count]) => `${count} repetitions ${defect}`);
+}

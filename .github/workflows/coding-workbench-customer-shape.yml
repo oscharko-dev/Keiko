@@ -470,8 +470,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        helper: [allowed, blocked]
-        case: [finished, stopped, killed]
+        # Published 1.7.2 already fails to start with a blocked helper, so its runs without one are
+        # measured with an intercepted helper; a candidate has to pass the blocked one.
+        helper: ${{ fromJSON(inputs.customer_candidate == '' && '["allowed","intercepted"]' || '["allowed","blocked"]') }}
+        case: [finished, stopped, killed, lost-at-start]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
