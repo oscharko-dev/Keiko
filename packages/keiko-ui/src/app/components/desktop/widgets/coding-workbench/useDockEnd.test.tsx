@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { useDockEnd } from "./useDockEnd";
@@ -20,8 +20,41 @@ function Dock({ decision }: { readonly decision?: string }): ReactNode {
   return (
     <div data-testid="dock" ref={dock}>
       <p>status</p>
+      <p>notice</p>
+      <textarea aria-label="Draft" />
+      <button type="button">Repository</button>
     </div>
   );
+}
+
+function swipe(on: HTMLElement, by: number): void {
+  fireEvent.touchStart(on, { touches: [{ clientY: 100 }] });
+  fireEvent.touchMove(on, { touches: [{ clientY: 100 + by }] });
+}
+
+function tabIn(): void {
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  screen.getByRole("button").focus();
+}
+
+const keyOn = (role: string, key: string) => (): boolean =>
+  fireEvent.keyDown(screen.getByRole(role), { key });
+
+/** A line leaves and is back at once: the height is the same, but the content changed. */
+async function changeContent(): Promise<void> {
+  const line = screen.getByText("status");
+  const dock = screen.getByTestId("dock");
+  line.remove();
+  dock.prepend(line);
+  // The observer of changes answers in a microtask.
+  await Promise.resolve();
+}
+
+/** What a browser reports when the dock's place changed, whoever moved it. */
+function scrollTo(top: number): void {
+  const dock = screen.getByTestId("dock");
+  dock.scrollTop = top;
+  act(() => void dock.dispatchEvent(new Event("scroll")));
 }
 
 function grow(height: number): void {
@@ -53,22 +86,158 @@ describe("useDockEnd", () => {
     expect(screen.getByTestId("dock").scrollTop).toBe(140);
   });
 
-  it("leaves the dock where the person scrolled it", () => {
+  it.each<[string, () => unknown]>([
+    ["the wheel", (): boolean => fireEvent.wheel(screen.getByTestId("dock"), { deltaY: -40 })],
+    ["a finger", (): void => swipe(screen.getByTestId("dock"), 60)],
+    ["Page Up", keyOn("button", "PageUp")],
+    ["Home", keyOn("textbox", "Home")],
+    ["Tab from outside", tabIn],
+    ["the caret going up", keyOn("textbox", "ArrowUp")],
+    ["the caret going back", keyOn("textbox", "ArrowLeft")],
+    ["the scrollbar", (): boolean => fireEvent.pointerDown(screen.getByTestId("dock"))],
+    ["a selection in the draft", (): boolean => fireEvent.pointerDown(screen.getByRole("textbox"))],
+    ["a selection in a notice", (): boolean => fireEvent.pointerDown(screen.getByText("notice"))],
+  ])("leaves the dock where the person scrolled it with %s", async (_means, gesture) => {
     render(<Dock />);
     grow(140);
     const dock = screen.getByTestId("dock");
-    dock.scrollTop = 0;
-    act(() => void dock.dispatchEvent(new Event("scroll")));
+    gesture();
+    await changeContent();
+    scrollTo(0);
     grow(180);
     expect(dock.scrollTop).toBe(0);
-    dock.scrollTop = 80;
-    act(() => void dock.dispatchEvent(new Event("scroll")));
+    scrollTo(80);
     grow(200);
     expect(dock.scrollTop).toBe(200);
   });
 
+  // Firefox and Chromium, 2026-12-22: opening the repository list removed a line and put it back in
+  // one frame. The dock stayed 21 px short of its end, and the controls stood below the window's edge.
+  it.each<[string, () => unknown]>([
+    ["nobody touched it", (): void => undefined],
+    ["a control was pressed", (): boolean => fireEvent.pointerDown(screen.getByRole("button"))],
+    ["a list was opened by an arrow key", keyOn("button", "ArrowDown")],
+    ["a list was walked upwards", keyOn("button", "ArrowUp")],
+    ["a key was used elsewhere", (): boolean => fireEvent.keyDown(document.body, { key: "Home" })],
+    [
+      "the wheel turned at the end",
+      (): boolean => fireEvent.wheel(screen.getByTestId("dock"), { deltaY: 40 }),
+    ],
+    [
+      "a control was used right after Tab",
+      (): void => {
+        tabIn();
+        fireEvent.click(screen.getByRole("button"));
+      },
+    ],
+    ["a finger moved up", (): void => swipe(screen.getByTestId("dock"), -60)],
+    [
+      "Tab was used in another window",
+      (): boolean => fireEvent.keyDown(document.body, { key: "Tab" }),
+    ],
+    [
+      "the composer walked its own list",
+      (): void => {
+        const draft = screen.getByRole("textbox");
+        draft.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+        fireEvent.keyDown(draft, { key: "ArrowUp" });
+      },
+    ],
+    [
+      "an unsteady finger tapped a control",
+      (): void => {
+        swipe(screen.getByRole("button"), 3);
+        fireEvent.click(screen.getByRole("button"));
+      },
+    ],
+    [
+      "a touch on the draft was cancelled",
+      (): void => {
+        fireEvent.pointerDown(screen.getByRole("textbox"));
+        fireEvent.pointerCancel(document.body);
+      },
+    ],
+    [
+      "a selection in the draft had ended",
+      (): void => {
+        fireEvent.pointerDown(screen.getByRole("textbox"));
+        fireEvent.pointerUp(document.body);
+      },
+    ],
+    [
+      "the scrollbar was let go unseen",
+      (): void => {
+        fireEvent.pointerDown(screen.getByTestId("dock"));
+        window.dispatchEvent(new MouseEvent("pointermove", { buttons: 0 }));
+      },
+    ],
+  ])("returns to its end after the browser moved it by itself and %s", async (_case, before) => {
+    render(<Dock />);
+    grow(140);
+    before();
+    await changeContent();
+    scrollTo(20);
+    expect(screen.getByTestId("dock").scrollTop).toBe(140);
+    grow(180);
+    expect(screen.getByTestId("dock").scrollTop).toBe(180);
+  });
+
+  // A search in the page and a screen reader scroll without any event of their own.
+  it("leaves the dock where it was scrolled while nothing in it changed", async () => {
+    render(<Dock />);
+    grow(140);
+    await changeContent();
+    await new Promise((painted) => requestAnimationFrame(painted));
+    scrollTo(0);
+    grow(180);
+    expect(screen.getByTestId("dock").scrollTop).toBe(0);
+  });
+
+  // The first change belongs to the frame that is painted, the second one to the next.
+  it("keeps the note of a second change when the first one's frame is painted", async () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback): number => {
+      last += 1;
+      frames.set(last, callback);
+      return last;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    render(<Dock />);
+    grow(140);
+    await changeContent();
+    const first = [...frames.keys()].at(-1) ?? 0;
+    await changeContent();
+    frames.get(first)?.(0);
+    scrollTo(20);
+    expect(screen.getByTestId("dock").scrollTop).toBe(140);
+  });
+
+  it("returns to its end when only a size inside it changed for a moment", async () => {
+    render(<Dock />);
+    grow(140);
+    screen.getByRole("textbox").style.height = "auto";
+    await Promise.resolve();
+    scrollTo(20);
+    expect(screen.getByTestId("dock").scrollTop).toBe(140);
+  });
+
+  it("forgets a gesture that is over", async () => {
+    render(<Dock />);
+    grow(140);
+    const dock = screen.getByTestId("dock");
+    fireEvent.wheel(dock, { deltaY: -40 });
+    await changeContent();
+    dock.scrollTop = 20;
+    const late = new Event("scroll");
+    Object.defineProperty(late, "timeStamp", { value: late.timeStamp + 600 });
+    act(() => void dock.dispatchEvent(late));
+    expect(dock.scrollTop).toBe(140);
+  });
+
   // A browser reports a scroll one frame later. By then the status line may have grown again, so the
-  // dock is no longer at its end although nobody scrolled up. jsdom does not clamp a scroll position; a browser does, and that is the case here.
+  // dock is no longer at its end although nobody scrolled up. jsdom does not clamp a scroll position; a
+  // browser does, and that is the case here.
   it("keeps following when its own scroll is reported after the dock grew again", () => {
     render(<Dock />);
     const dock = screen.getByTestId("dock");
@@ -88,10 +257,11 @@ describe("useDockEnd", () => {
 
   // Firefox in CI, 2026-12-22: a notice left and the draft grew within one frame. The browser had
   // pulled the dock up in between, and that counted as a person scrolling away from its end.
-  it("keeps following when the browser pulled it up while its content changed height", () => {
+  it("keeps following when the browser pulled it up while its content changed height", async () => {
     render(<Dock />);
     const dock = screen.getByTestId("dock");
     grow(140);
+    await changeContent();
     dock.scrollTop = 0;
     layout.scrollHeight = 180;
     act(() => void dock.dispatchEvent(new Event("scroll")));

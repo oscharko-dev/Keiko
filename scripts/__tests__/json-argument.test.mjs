@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   permittedDirectoryPath,
   permittedJsonPath,
+  permittedNewPath,
   permittedRoots,
   readJsonArgument,
 } from "../lib/json-argument.mjs";
@@ -101,6 +102,20 @@ describe("readJsonArgument", () => {
     expect(permittedDirectoryPath(link, [inside])).toBeUndefined();
     expect(permittedDirectoryPath(join(inside, ".."), [inside])).toBeUndefined();
     expect(() => permittedDirectoryPath(join(inside, "missing"), [inside])).toThrow();
+  });
+
+  it("permits a path that has still to be created, only where it would really lie", () => {
+    const inside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-json-argument-new-")));
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-json-argument-new-out-")));
+    roots.push(inside, outside);
+    symlinkSync(outside, join(inside, "link"));
+    symlinkSync(join(outside, "nothing"), join(inside, "dangling"));
+    expect(permittedNewPath(join(inside, "a", "b"), [inside])).toBe(join(inside, "a", "b"));
+    expect(permittedNewPath(join(inside, "a", "..", "b"), [inside])).toBe(join(inside, "b"));
+    expect(permittedNewPath(join(inside, "a", "..", "..", "b"), [inside])).toBeUndefined();
+    expect(permittedNewPath(join(inside, "link", "new"), [inside])).toBeUndefined();
+    expect(permittedNewPath(inside, [inside])).toBeUndefined();
+    expect(() => permittedNewPath(join(inside, "dangling"), [inside])).toThrow("ENOENT");
   });
 
   it("never takes the filesystem root as a permitted folder", () => {

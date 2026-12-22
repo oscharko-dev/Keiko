@@ -8,9 +8,9 @@
 // working directory, the home folder or the temporary folder, never a file elsewhere that a crafted
 // argument or a link points at (SonarCloud jssecurity:S8707).
 
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 import { readJsonFile } from "./json.mjs";
 
@@ -41,6 +41,25 @@ export function permittedDirectoryPath(directory, roots = permittedRoots()) {
   const candidate = insidePermittedRoot(realpathSync(resolve(directory)), roots);
   if (candidate === undefined || !statSync(candidate).isDirectory()) return undefined;
   return candidate;
+}
+
+/**
+ * The canonical path of a file or folder that may still have to be created, when it lies strictly
+ * inside one of `roots` (canonical paths), or undefined. The part that exists decides where it is; a
+ * link that leads nowhere throws, because writing would follow it.
+ */
+export function permittedNewPath(path, roots = permittedRoots()) {
+  const missing = [];
+  let existing = resolve(path);
+  // A drive that does not exist is its own parent; reading its path then says what is missing.
+  while (
+    dirname(existing) !== existing &&
+    lstatSync(existing, { throwIfNoEntry: false }) === undefined
+  ) {
+    missing.unshift(basename(existing));
+    existing = dirname(existing);
+  }
+  return insidePermittedRoot(join(realpathSync(existing), ...missing), roots);
 }
 
 function insidePermittedRoot(candidate, roots) {

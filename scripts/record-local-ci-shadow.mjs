@@ -11,6 +11,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { permittedJsonPath, permittedNewPath } from "./lib/json-argument.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPOSITORY = "repos/oscharko-dev/keiko";
@@ -165,7 +166,14 @@ function options(argv) {
   if (result === undefined || out === undefined || !/^[1-9]\d*$/u.test(pull ?? "")) {
     throw new Error("Usage: --result <result.json> --pull <number> --out <file>");
   }
-  return { result, pull: Number(pull), out };
+  const record = permittedJsonPath(result);
+  const list = permittedNewPath(out);
+  if (record === undefined || list === undefined) {
+    throw new Error(
+      "--result (a .json file) and --out must lie in the working directory, the home folder or the temporary folder",
+    );
+  }
+  return { result: record, pull: Number(pull), out: list };
 }
 
 function withAttempts({ id, name, run_attempt: count }, read) {

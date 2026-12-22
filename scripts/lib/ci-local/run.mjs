@@ -21,11 +21,12 @@ function progressLine(job) {
 
 /** One workflow's progress: which jobs are planned and what each finished job answered. */
 class WorkflowProgress {
+  finished = new Map();
+  planned = new Set();
+  open = new Map();
+
   constructor(workflow) {
     this.workflow = workflow;
-    this.finished = new Map();
-    this.planned = new Set();
-    this.open = new Map();
   }
 
   /** Plans every job whose needs are done and returns their legs, a skipped job included. */
@@ -64,6 +65,11 @@ function byDuration(timings) {
 }
 
 export class LocalRun {
+  jobs = [];
+  queue = [];
+  running = new Map();
+  stopped = false;
+
   /** `lanes` maps a lane name to `{ execute(job, log) }`; `selects` narrows by job name. */
   constructor({
     workflows,
@@ -85,10 +91,6 @@ export class LocalRun {
     this.timings = timings;
     this.selects = selects;
     this.print = print;
-    this.jobs = [];
-    this.queue = [];
-    this.running = new Map();
-    this.stopped = false;
   }
 
   /** Starts nothing more. The lanes end what is running. */

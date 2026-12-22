@@ -124,9 +124,10 @@ function property(target, key) {
 // The parser evaluates as it reads. `live` is false inside the branch a short circuit skips, so an
 // unavailable value there is never demanded, exactly as on GitHub.
 class Evaluator {
+  position = 0;
+
   constructor(source, scope) {
     this.tokens = tokenize(source);
-    this.position = 0;
     this.scope = scope;
   }
 

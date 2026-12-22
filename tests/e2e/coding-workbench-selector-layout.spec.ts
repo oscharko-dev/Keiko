@@ -1,5 +1,5 @@
 import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
@@ -59,6 +59,20 @@ async function installRepositoryCatalog(page: Page): Promise<void> {
   );
 }
 
+// The composer's draft lives on the server and outlives a test. One that arrives between Playwright's
+// selection and its insertion is kept in front of the new text, so a test types only after the read.
+function savedDraftRead(page: Page): () => Promise<void> {
+  const read = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
+  );
+  return async (): Promise<void> => {
+    await (await read).finished();
+    await framePainted(page);
+  };
+}
+
 // The dock follows its end before the browser paints. A box read between two frames, such as right
 // after a draft was filled in, would measure a layout nobody sees.
 async function framePainted(page: Page): Promise<void> {
@@ -72,6 +86,12 @@ async function framePainted(page: Page): Promise<void> {
         );
       }),
   );
+}
+
+// A dock that scrolls snaps to whole pixels, so half a pixel is not a movement.
+async function expectUnmoved(control: Locator, y: number): Promise<void> {
+  const box = await control.boundingBox();
+  expect(Math.abs((box?.y ?? Number.NaN) - y)).toBeLessThanOrEqual(0.5);
 }
 
 // How far the region that scrolls around a control is from its end. One that holds everything without
@@ -153,7 +173,9 @@ for (const { locale } of MODES) {
     await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/mcp`, (route) =>
       route.fulfill({ json: { session: "active" } }),
     );
+    const draftRead = savedDraftRead(page);
     await fixture.open();
+    await draftRead();
 
     const draft = fixture.workbench.getByRole("textbox", {
       name: german ? "Aufgabenanweisungen" : "Task instructions",
@@ -307,6 +329,7 @@ for (const mode of MODES) {
       route.fulfill({ json: { state: "unavailable" } }),
     );
     await page.goto("/");
+    const draftRead = savedDraftRead(page);
     await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
     const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
     await expect(
@@ -314,6 +337,7 @@ for (const mode of MODES) {
     ).toBeVisible();
     const trigger = region.getByRole("combobox", { name: mode.choose });
     const draft = region.getByRole("textbox", { name: mode.draft });
+    await draftRead();
     await draft.fill("");
     for (let line = 0; line < 12; line += 1) {
       await draft.press("End");
@@ -334,6 +358,53 @@ for (const mode of MODES) {
     expect(controls.y + controls.height).toBeLessThanOrEqual(frame.y + frame.height);
     await trigger.click({ trial: true });
     await draft.fill("");
+  });
+  // The dock returns to its end when the browser moved it, never when a person did.
+  test(`the dock stays where a person scrolled it while its status changes ${mode.locale}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: mode.width, height: mode.height });
+    await page.addInitScript((locale) => {
+      localStorage.setItem("keiko.locale", locale);
+    }, mode.locale);
+    await installRepositoryCatalog(page);
+    await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
+    await page.route("**/api/coding-workbench/app-session/browser", (route) =>
+      route.fulfill({ json: { state: "unavailable" } }),
+    );
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
+    const pairing = await holdLostSessionInventory(page);
+    try {
+      const draftRead = savedDraftRead(page);
+      await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
+      const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
+      const trigger = region.getByRole("combobox", { name: mode.choose });
+      await expect(
+        region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
+      ).toBeVisible();
+      await pairing.held;
+      const draft = region.getByRole("textbox", { name: mode.draft });
+      await draftRead();
+      await draft.fill(Array.from({ length: 12 }, (_, line) => `Line ${String(line)}`).join("\n"));
+      await expect.poll(() => trigger.evaluate(distanceFromScrollEnd)).toBeLessThanOrEqual(1);
+      await framePainted(page);
+      // The draft's own text moves first; what is left of the wheel moves the dock.
+      await draft.hover({ position: { x: 40, y: 10 } });
+      await expect
+        .poll(async () => {
+          await page.mouse.wheel(0, -200);
+          return trigger.evaluate(distanceFromScrollEnd);
+        })
+        .toBeGreaterThan(10);
+      pairing.release();
+      await expect(region.getByTestId("coding-runtime-announcement")).toContainText(mode.attention);
+      await framePainted(page);
+      expect(await trigger.evaluate(distanceFromScrollEnd)).toBeGreaterThan(10);
+      await draft.fill("");
+    } finally {
+      pairing.release();
+    }
   });
   // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
   // the narrow dock, where a longer status line has no room left to grow upward.
@@ -358,6 +429,7 @@ for (const mode of MODES) {
       await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
       const pairing = await holdLostSessionInventory(page);
       try {
+        const draftRead = savedDraftRead(page);
         await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
         const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
         const trigger = region.getByRole("combobox", { name: mode.choose });
@@ -378,6 +450,7 @@ for (const mode of MODES) {
         const text = Array.from({ length: draftLines }, (_, line) => `Line ${String(line)}`).join(
           "\n",
         );
+        await draftRead();
         await draft.fill(text);
         await expect(draft).toHaveValue(text);
         const announcement = region.getByTestId("coding-runtime-announcement");
@@ -424,6 +497,9 @@ for (const mode of MODES) {
         const menu = page.getByRole("listbox", { name: mode.choose });
         await expect(menu).toBeVisible();
         await expect(menu.getByRole("option", { name: "fixture-repo" })).toBeVisible();
+        // Opening the list changes the dock once more. The selector stays where it was pressed.
+        await framePainted(page);
+        await expectUnmoved(trigger, before.y);
         await page.keyboard.press("Escape");
         await expect(menu).toBeHidden();
       } finally {

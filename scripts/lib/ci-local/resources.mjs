@@ -89,6 +89,11 @@ export function openFiles(platform = process.platform) {
 
 /** Samples the machine and answers whether one more job may start. */
 export class LoadMonitor {
+  lastStart = Number.NEGATIVE_INFINITY;
+  busy = 1;
+  available = 0;
+  peak = { cpu: 0, memory: 0, openFiles: 0 };
+
   constructor({
     now = Date.now,
     readCpu = cpuTimes,
@@ -103,10 +108,6 @@ export class LoadMonitor {
     this.readFiles = readFiles;
     this.previous = readCpu();
     this.sampled = now();
-    this.lastStart = Number.NEGATIVE_INFINITY;
-    this.busy = 1;
-    this.available = 0;
-    this.peak = { cpu: 0, memory: 0, openFiles: 0 };
   }
 
   sampleCpu() {

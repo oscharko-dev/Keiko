@@ -131,6 +131,11 @@ afterEach(() => {
 });
 
 describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
+  it("refuses a work directory outside the working, home and temporary folder", async () => {
+    await expect(runMain("--work-directory", "/keiko-ci-local")).rejects.toThrow("must lie");
+    expect(existsSync("/keiko-ci-local")).toBe(false);
+  });
+
   it("runs the jobs, reports every one and removes what it created", async () => {
     expect(await runMain()).toBe(0);
     expect(written).toContain("PASSED HERE, BUT NOT COMPLETE");

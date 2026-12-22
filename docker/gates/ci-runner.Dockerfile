@@ -7,14 +7,13 @@
 # that skips itself without its tool passes here unanswered, which is why PowerShell is installed. The
 # reverse is worse: a tool GitHub's image lacks hides a missing install step, so none is added here
 # that the hosted image does not have.
-# By digest, so that a rebuild on another machine starts from the same system. The digest is the multi-arch
-# index of the official image; take a newer one on purpose, with `docker buildx imagetools inspect ubuntu:26.04`.
-FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+# ubuntu:26.04, by digest alone, so that a rebuild on another machine starts from the same system. The
+# digest is the multi-arch index of the official image; take a newer one on purpose, with
+# `docker buildx imagetools inspect ubuntu:26.04`.
+FROM ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
-ARG NODE_VERSION=26.13.1
-# The PowerShell release of GitHub's ubuntu-26.04 image, pinned by the digests of its release assets.
-ARG POWERSHELL_VERSION=7.6.11
-
+# The uid is the one of the hosted runner's account. The directories exist here so the named volumes
+# mounted over the last three inherit its ownership.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bubblewrap \
@@ -41,12 +40,9 @@ RUN apt-get update \
         xz-utils \
         zip \
         zstd \
-    && rm -rf /var/lib/apt/lists/*
-
-# The uid of the hosted runner's account. The directories exist here so the named volumes mounted
-# over the last three inherit its ownership.
-RUN userdel --remove ubuntu 2>/dev/null || true; \
-    useradd --create-home --uid 1001 --shell /bin/bash runner \
+    && rm -rf /var/lib/apt/lists/* \
+    && { userdel --remove ubuntu 2>/dev/null || true; } \
+    && useradd --create-home --uid 1001 --shell /bin/bash runner \
     && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
     && install -d -o runner -g runner \
         /home/runner/work /home/runner/work/Keiko /home/runner/work/Keiko/Keiko \
@@ -54,6 +50,7 @@ RUN userdel --remove ubuntu 2>/dev/null || true; \
 
 # Node.js comes from the release archive, checked against the digest list of that release. As on a
 # hosted runner it lies in the tool cache and belongs to the account, which jobs rely on.
+ARG NODE_VERSION=26.13.1
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
       amd64) arch=x64 ;; \
@@ -73,7 +70,9 @@ RUN set -eux; \
     chown -R runner:runner /opt/hostedtoolcache; \
     rm -f "${archive}" SHASUMS256.txt
 
-# Tests of the PowerShell scripts skip themselves without `pwsh`.
+# Tests of the PowerShell scripts skip themselves without `pwsh`. The release is the one of GitHub's
+# ubuntu-26.04 image, pinned by the digests of its release assets.
+ARG POWERSHELL_VERSION=7.6.11
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
       amd64) arch=x64; digest=8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798 ;; \

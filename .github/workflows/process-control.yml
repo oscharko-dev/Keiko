@@ -52,7 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: dev
+          # `dev`. Named as the default branch, never as anything the triggering run brings along.
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -100,6 +101,7 @@ jobs:
           page="${page//$'\r'/}"
           case "${page}" in
             "${note}"*) page="$(printf '%s\n' "${page}" | sed '1d' | sed '/./,$!d')" ;;
+            *) ;; # the first failure since the last good measurement
           esac
           page="$(printf '%s%s\n\n%s\n' "${note}" "${RUN_URL}" "${page}")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue}" -f body="${page}" --silent
