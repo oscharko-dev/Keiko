@@ -1243,6 +1243,20 @@ describe("executeVerificationEnforced — an offered step Node.js is pinned or t
     }
   });
 
+  it("never leaves the boundary when the start check itself failed", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const host = { windowsWorkbenchHost: vi.fn(() => true), onWindowsWorkbenchHost: vi.fn() };
+    try {
+      await expect(
+        runWith(true, { probeStart: () => Promise.resolve("probe-failed") }, [], host),
+      ).rejects.toMatchObject({ code: "VERIFICATION_RUNNER_UNAVAILABLE" });
+      expect(host.windowsWorkbenchHost).not.toHaveBeenCalled();
+      expect(host.onWindowsWorkbenchHost).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   // Ivanti shows its message in place of the refused program, and that window may stay open.
   describe("a step Node.js start without an answer inside the limit", () => {
     function openProbe(identity: string): {

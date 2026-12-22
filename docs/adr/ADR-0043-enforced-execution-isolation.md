@@ -1827,11 +1827,15 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Before it grants a private copy to a step, Keiko checks its pinned bytes and expects the
     fixed version line from a probe that receives no project input or credentials. An exit without
     a valid reply is remembered for the installed file identity and pin. If Windows refuses to
-    create the private Node.js probe or the probe exits without identifying itself, a Workbench
-    project check with a confirmed supervisor can select the existing host route for that check.
-    The host route still requires the person's script trust in every mode. A creation refusal is
-    evaluated again for the next check.
-    Other callers and unconfirmed checks stay protected and explain why the check did not start.
+    create the private Node.js probe, or the probe exits without identifying itself or gives no
+    answer within the startup bound, a Workbench project check with a confirmed supervisor can
+    select the existing host route for that check. The host route still requires the person's script
+    trust in every mode. A creation refusal is evaluated again for the next check. A probe without
+    an answer is not ended: later checks share it, so no second program starts, and a slow but
+    genuine Node.js that identifies itself late brings the next check back into its boundary.
+    A probe that fails for another reason, such as a lack of resources, never selects the host
+    route. In that case, for other callers and without a confirmed supervisor, Keiko explains why
+    the check did not start.
     This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.
     This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step

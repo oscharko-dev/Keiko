@@ -59,8 +59,8 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Coding Workbench: tasks open again from History after an interrupted run, and a confirmed
   recovery no longer blocks the next message. #4944
-- Coding Workbench: when a change to several files fails, Keiko takes it back more reliably and
-  names every file it could not put back. #4931
+- Coding Workbench: when a change to several files fails, Keiko takes it back more reliably. If it
+  cannot put everything back, it says so and can show where a saved original is. #4931
 - Coding Workbench: it is ready again after a long pause or a slow model check, and says why when a
   run cannot start. #4630
 - Windows: runs and edits work on computers where application control blocks Keiko's own helper
