@@ -48,6 +48,7 @@ import type {
   GitDiffScope,
   GitHistoryEntry,
   GitHistoryResponse,
+  GitRemotesResponse,
   GitRemoteSummary,
   GitRepositorySummary,
   GitRepositoryStatusResponse,
@@ -871,8 +872,8 @@ function readErrorForDisplay(
   return isFailedGitRead(status.reason) ? error : null;
 }
 
-function branchFailureForDisplay(
-  read: GitReadState<GitBranchListResponse>,
+function readFailureForDisplay(
+  read: GitReadState<unknown>,
   status: GitRepositoryStatusResponse | null,
 ): BranchReadFailure | null {
   const message = readErrorForDisplay(read.error, status);
@@ -1093,6 +1094,24 @@ const SUMMARY_READ: GitReadSpec<GitRepositorySummary> = {
   failureKey: (response) => readFailureKey(response, "gitClientWindow.sync.summaryUnavailable"),
   reason: (response) => safeGitWireUnavailableReason(response.reason),
 };
+
+// Structural refusals stay with the changes pane, like the status read; an unavailable answer that
+// is a failed read must never look like a repository without remotes.
+const REMOTES_READ: GitReadSpec<GitRemotesResponse> = {
+  operation: "remotes-read",
+  fetch: (client, path, options) => client.getRemotes(path, options),
+  failureKey: (response) =>
+    isFailedGitRead(response.reason)
+      ? readFailureKey(response, "gitClientWindow.remotes.loadFailed")
+      : null,
+  reason: (response) => safeGitWireUnavailableReason(response.reason),
+};
+
+const NO_REMOTES: readonly GitRemoteSummary[] = [];
+
+function remotesOf(response: GitRemotesResponse | null): readonly GitRemoteSummary[] {
+  return response?.available === true ? response.remotes : NO_REMOTES;
+}
 
 interface GitReadState<T> {
   readonly response: T | null;
@@ -1323,7 +1342,14 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
       const retryCorrelationId = manualRetry
         ? mintGitReadRetryAttempt(spec.operation, sequence, retryAttemptsRef.current)
         : undefined;
-      setState((current) => ({ ...current, loading: true, error: null }));
+      // A refresh keeps the last good answer on screen, never a failed one: without its error that
+      // would read as a settled "unavailable" while Keiko is reading again.
+      setState((current) => ({
+        ...current,
+        response: current.error === null ? current.response : null,
+        loading: true,
+        error: null,
+      }));
       const args: GitReadSettleArgs<T> = {
         spec,
         selectedPath,
@@ -1353,6 +1379,30 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
     load(true);
   }, [load]);
   return { ...state, retry };
+}
+
+// Remotes have no pane of their own, so a failed read says so here, in Keiko's own words.
+function RemotesReadNotice({
+  failure,
+  onRetry,
+}: {
+  readonly failure: BranchReadFailure | null;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const optionalT = useOptionalWidgetTranslate();
+  if (failure === null) return null;
+  return (
+    <div style={{ padding: "10px 18px" }}>
+      {failure.timedOut ? (
+        <GitReadTimeout label={optionalT("chat.processing.gitRemotes")} onRetry={onRetry} />
+      ) : (
+        <RepositoryErrorNotice
+          error={optionalT("gitClientWindow.remotes.loadFailed")}
+          onRetry={onRetry}
+        />
+      )}
+    </div>
+  );
 }
 
 const CREATED_BRANCH_NOTICE_STYLE: CSSProperties = {
@@ -1537,10 +1587,6 @@ export function GitClientWindow({
   // A persisted project path is only a reconnect candidate. Do not dispatch Git operations until
   // the current project projection proves that it still has live workspace-manifest membership.
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [remotes, setRemotes] = useState<readonly GitRemoteSummary[]>([]);
-  const [remotesProjectKey, setRemotesProjectKey] = useState<string | null>(null);
-  const [remotesTimeoutRoot, setRemotesTimeoutRoot] = useState<string | null>(null);
-  const [remotesRevision, setRemotesRevision] = useState(0);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [history, setHistory] = useState<GitHistoryResponse | null>(null);
   const [historyProjectKey, setHistoryProjectKey] = useState<string | null>(null);
@@ -1643,6 +1689,10 @@ export function GitClientWindow({
   const branchesRead = useGitRead({ ...readInput, spec: BRANCHES_READ });
   // The repository summary carries upstream/ahead/behind/remotes for the #1576 sync control.
   const summaryRead = useGitRead({ ...readInput, spec: SUMMARY_READ });
+  // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
+  // summary remains alias-only so sync state never needs URL metadata. Remotes do not follow the
+  // working tree, so a status refresh does not read them again.
+  const remotesRead = useGitRead({ ...readInput, statusRevision: 0, spec: REMOTES_READ });
   const projectKey = selectedPath ?? "";
   const mutationRepositoryRoot = repositoryRootForMutation(
     statusRead.response,
@@ -1778,34 +1828,6 @@ export function GitClientWindow({
     setSelectedCommitSha(null);
     setWorktreeConfirmation(null);
   }, [selectedPath, resetStaging, resetCommit, resetBranchActions]);
-
-  // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
-  // summary remains alias-only so sync state never needs URL metadata.
-  useEffect(() => {
-    setRemotesTimeoutRoot(null);
-    if (selectedPath === null) {
-      setRemotes([]);
-      setRemotesProjectKey(null);
-      return;
-    }
-    let cancelled = false;
-    void client.getRemotes(selectedPath).then(
-      (res) => {
-        if (cancelled) return;
-        if (isGitReadTimeout(res)) setRemotesTimeoutRoot(selectedPath);
-        setRemotes(res.available ? res.remotes : []);
-        setRemotesProjectKey(selectedPath);
-      },
-      () => {
-        if (cancelled) return;
-        setRemotes([]);
-        setRemotesProjectKey(null);
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [client, redemptions, remotesRevision, selectedPath]);
 
   // History loads independently from status; selecting the first commit gives the detail pane a
   // deterministic populated state while preserving user selection when it still exists.
@@ -2232,8 +2254,8 @@ export function GitClientWindow({
     branches: branchListOf(branchesRead.response),
     summaryProjectKey: summaryRead.projectKey,
     summary: summaryRead.response,
-    remotesProjectKey,
-    remotes,
+    remotesProjectKey: remotesRead.projectKey,
+    remotes: remotesOf(remotesRead.response),
     historyProjectKey,
     history,
   });
@@ -2663,7 +2685,7 @@ export function GitClientWindow({
         repositorySelectionLocked={lockedToActiveRoot}
         branches={activeBranches}
         branchesLoading={branchesRead.loading}
-        branchesError={branchFailureForDisplay(branchesRead, activeStatus)}
+        branchesError={readFailureForDisplay(branchesRead, activeStatus)}
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
         syncView={syncViewForDisplay(syncView, visibleSummaryError, t, hasActiveConflicts)}
@@ -2682,12 +2704,10 @@ export function GitClientWindow({
         onConnectToChat={() => setConnectToChatOpen(true)}
         onAddRepository={() => openRepositoryDialog("open")}
       />
-      {selectedPath !== null && remotesTimeoutRoot === selectedPath ? (
-        <GitReadTimeout
-          label={optionalT("chat.processing.gitRemotes")}
-          onRetry={() => setRemotesRevision((value) => value + 1)}
-        />
-      ) : null}
+      <RemotesReadNotice
+        failure={readFailureForDisplay(remotesRead, activeStatus)}
+        onRetry={remotesRead.retry}
+      />
       {/* A rejected branch switch must never render as silent success: the New Branch dialog
           shows its own copy of this outcome while it is open (the create-then-switch chain runs
           under the same flow), so this banner is suppressed then to avoid showing the same

@@ -2881,6 +2881,27 @@ describe("cloneRepository", () => {
     await rejection;
   });
 
+  it("sends a remotes read with the caller's correlation id and cancellation", async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const rejection = expect(
+      fetchGitRemotes("/repo", { signal: controller.signal, correlationId: "ui_remotes-0001" }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.stringify([...new Headers(fetchMock.mock.calls[0]?.[1]?.headers)])).toContain(
+      "ui_remotes-0001",
+    );
+
+    controller.abort(new DOMException("Cancelled", "AbortError"));
+    await rejection;
+  });
+
   // The server gives a Git read longer than the 15 s of other reads; the browser waits for it (#4793).
   it.each([
     ["status", (): Promise<unknown> => fetchGitStatus("/repo")],
