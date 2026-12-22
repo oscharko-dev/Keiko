@@ -1895,7 +1895,11 @@ async function executeBrowserPreparedEdit(
   const completion =
     prepared.leaseRequest === undefined
       ? undefined
-      : deps.mutationLeaseCoordinator?.waitForMutation(prepared.leaseRequest, prepared.signal);
+      : deps.mutationLeaseCoordinator?.waitForMutation(
+          prepared.leaseRequest,
+          prepared.signal,
+          "effect",
+        );
   let result: Awaited<ReturnType<EditorAgentActionClient["action"]>> | undefined;
   try {
     result = await deps.editorAgentClient.action(bound.action, prepared.signal);

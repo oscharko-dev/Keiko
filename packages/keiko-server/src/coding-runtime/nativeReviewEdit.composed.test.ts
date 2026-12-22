@@ -1,3 +1,5 @@
+import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
+import { _setEditorAgentPatchWriterForTests } from "../editor/agentRoutes.js";
 import type { CodingToolProducerBinding as RunBinding } from "./codingToolFacadePorts.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
@@ -226,6 +228,70 @@ function nativeEditPorts(
 }
 
 describe("native review-required edit through the composed BFF", () => {
+  it("reports an incomplete restoration after cancellation during the approved write", async () => {
+    activityLog.clear();
+    const root = workspace();
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    try {
+      const editor = await listenComposedBff(
+        root,
+        coordinator.lease,
+        () => true,
+        () => "workspace-4673",
+      );
+      const authorityRef = registerAuthority(root);
+      const binding = runBinding(root, authorityRef);
+      const ports = nativeEditPorts(editor, root, authorityRef, binding, coordinator);
+      const controller = new AbortController();
+      const writer = createContainedNodeWorkspaceWriter(root);
+      _setEditorAgentPatchWriterForTests({
+        ...writer,
+        writeFileUtf8(path, content, receipt): void {
+          if (!receipt) throw new Error("Missing writer receipt");
+          writer.writeFileUtf8(path, content, {
+            ...receipt,
+            retain: (effect): void => {
+              receipt.retain({
+                ...effect,
+                restore: (): never => {
+                  throw new Error("PRIVATE_undo");
+                },
+              });
+            },
+          });
+          controller.abort();
+          throw new Error("PRIVATE_commit");
+        },
+      });
+      const edit = ports.editorChangeset.execute(request, controller.signal, {
+        check: () => !controller.signal.aborted,
+        binding,
+      });
+      const pending = await editor.nextAction();
+      await setImmediate();
+      expect((await editor.decide(pending, true)).status).toBe(200);
+      await expect(edit).resolves.toMatchObject({
+        status: "failed",
+        reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      });
+      expect(readFileSync(join(root, "a.ts"), "utf8")).toBe(AFTER);
+      expect(
+        activityLog.events.filter((event) => event.op === "coding-runtime.edit.refused").at(-1),
+      ).toMatchObject({
+        correlationId: RUN_ID,
+        errorKind: "internal",
+        extra: { reasonCode: "EDIT_ROLLBACK_INCOMPLETE", executionPath: "browser" },
+      });
+      expect(JSON.stringify(activityLog.events)).not.toContain("PRIVATE_");
+      expect(await coordinator.waitForIdle(new AbortController().signal)).toBe("idle-failed");
+    } finally {
+      coordinator.dispose();
+    }
+  });
+
   it.each(["apply", "busy", "missing", "local", "rebound"] as const)(
     "waits for the review and preserves the %s decision at commit",
     async (scenario) => {

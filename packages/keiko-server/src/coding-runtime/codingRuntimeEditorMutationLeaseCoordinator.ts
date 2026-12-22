@@ -102,6 +102,8 @@ export interface CodingRuntimeEditorMutationLeaseCoordinator {
   readonly waitForMutation: (
     request: CodingRuntimeEditorMutationLeaseRequest,
     signal: AbortSignal,
+    // The effect owner needs the final receipt even when the caller stopped waiting.
+    waitFor?: "effect",
   ) => Promise<CodingRuntimeMutationOutcome>;
   readonly dispose: () => void;
 }
@@ -281,8 +283,8 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
       revokeRun(deps, records, revokedRuns, idleWaiters, outcome, runId, disposed),
     waitForIdle: (signal): Promise<CodingRuntimeMutationIdleOutcome> =>
       waitForIdle(records, idleWaiters, outcome, signal, disposed),
-    waitForMutation: (request, signal): Promise<CodingRuntimeMutationOutcome> =>
-      waitForMutation(deps, records, idleWaiters, outcome, locate(request), signal),
+    waitForMutation: (request, signal, waitFor): Promise<CodingRuntimeMutationOutcome> =>
+      waitForMutation(deps, records, idleWaiters, outcome, locate(request), signal, waitFor),
     dispose: (): void => {
       disposed = true;
       for (const record of records.values()) settleMutation(record, "cancelled");
@@ -440,6 +442,7 @@ function waitForMutation(
   outcome: MutationOutcome,
   record: LeaseRecord | undefined,
   signal: AbortSignal,
+  waitFor?: "effect",
 ): Promise<CodingRuntimeMutationOutcome> {
   if (record === undefined) return Promise.resolve("failed");
   if (signal.aborted) {
@@ -448,13 +451,14 @@ function waitForMutation(
   }
   return new Promise((resolve) => {
     const onAbort = (): void => {
+      if (waitFor === "effect" && record.claimed) return;
       record.waiters.delete(onComplete);
       cancelUnclaimedMutation(deps, records, idleWaiters, outcome, record);
       resolve("cancelled");
     };
     const onComplete = (result: CodingRuntimeMutationOutcome): void => {
       signal.removeEventListener("abort", onAbort);
-      resolve(signal.aborted ? "cancelled" : result);
+      resolve(signal.aborted && waitFor !== "effect" ? "cancelled" : result);
     };
     record.waiters.add(onComplete);
     signal.addEventListener("abort", onAbort, { once: true });
@@ -477,7 +481,7 @@ function cancelUnclaimedMutation(
   records.delete(record.key);
   settleMutation(record, "cancelled");
   settleIfIdle(records, idleWaiters, outcome);
-  deps.cancelPendingByAuthorityRun(record.authorityRef.runId);
+  deps.cancelPendingByAuthorityRun(record.authorityRef.runId, record);
 }
 
 function settleMutation(record: LeaseRecord, outcome: CodingRuntimeMutationOutcome): void {

@@ -267,7 +267,57 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     // Settling the lease alone left the already-queued action in the agent registry, where it held
     // the session's only mutation slot until the 30-minute review timeout and refused every later
     // edit with MUTATION_IN_FLIGHT -- one cancelled edit costing the run all its remaining edits.
-    expect(cancelPendingByAuthorityRun).toHaveBeenCalledWith(RUN_ID);
+    expect(cancelPendingByAuthorityRun).toHaveBeenCalledWith(
+      RUN_ID,
+      expect.objectContaining({ ...request() }),
+    );
+    coordinator.dispose();
+  });
+
+  it("can approve A after B in the same run is cancelled before queueing", async () => {
+    const registry = createEditorAgentRegistry();
+    registry.registerSnapshot(snapshot(), CAPABILITY_DIGEST);
+    const disconnect = registry.connect("session-1", () => undefined);
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: registry.cancelPendingByAuthorityRun,
+    });
+    const first = action();
+    const next = { actionId: "edit-second", idempotencyKey: "key-second" };
+    expect(coordinator.register(registration())).toBe(true);
+    expect(coordinator.register({ ...registration(), ...next })).toBe(true);
+    expect(registry.queueAction(first, first, { runtimeOwned: true }).kind).toBe("queued");
+    const controller = new AbortController();
+    const pending = coordinator.waitForMutation(request(next), controller.signal);
+    controller.abort();
+    await expect(pending).resolves.toBe("cancelled");
+    expect(registry.takePendingAction(first.sessionId, first.actionId, CAPABILITY_DIGEST)).toBe(
+      first,
+    );
+    expect(coordinator.lease.claim(request())).toBe(true);
+    expect(coordinator.lease.complete(request(), true)).toBe(true);
+    await expect(coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+      "idle-succeeded",
+    );
+    disconnect();
+    coordinator.dispose();
+  });
+
+  it("retains the claimed write receipt after the caller cancelled", async () => {
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: () => 0,
+    });
+    const controller = new AbortController();
+    coordinator.register(registration());
+    const receipt = coordinator.waitForMutation(request(), controller.signal, "effect");
+    expect(coordinator.lease.claim(request())).toBe(true);
+    controller.abort();
+    expect(coordinator.lease.complete(request(), false, "rollback-incomplete")).toBe(true);
+    await expect(receipt).resolves.toBe("rollback-incomplete");
+    await expect(coordinator.waitForIdle(new AbortController().signal)).resolves.toBe(
+      "idle-failed",
+    );
     coordinator.dispose();
   });
 
