@@ -9,7 +9,7 @@
 // CASE: finished | stopped | killed (the helper, or without one the runtime, ends during an answer)
 // | lost-at-start (Windows only: the runtime ends as soon as Windows lists it).
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
@@ -312,8 +312,7 @@ function recorder(output, context, artifact, name) {
 }
 
 async function measure(name, repetitions, output, source) {
-  const scratch = realpathSync(MAC ? tmpdir() : homedir());
-  const root = mkdtempSync(join(scratch, "keiko-cleanup-lab-"));
+  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-cleanup-lab-"));
   let context;
   let watcher;
   const twin = await startCustomerShapeLiteLlmTwin();

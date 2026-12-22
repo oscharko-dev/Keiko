@@ -7,7 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
@@ -84,9 +84,9 @@ async function exercise(root, profile, artifact, condition) {
 
 async function executeCase({ profile, output, identity, test, stage }) {
   const started = performance.now();
-  // AppLocker must decide on the paths produced below the customer profile by the installed app.
-  const scratch = APPLOCKER_PROFILES.has(profile) ? homedir() : tmpdir();
-  const root = mkdtempSync(join(realpathSync(scratch), "keiko-customer-lab-"));
+  // A person installs below the own home, and Keiko keeps its state only there. On Windows AppLocker
+  // must also decide on exactly these paths.
+  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-customer-lab-"));
   try {
     const artifact = installRequestedPackage(join(root, "consumer"), test, stage);
     if (profile === "macos-seatbelt") assertNoMacProcessSupervisor(artifact);
