@@ -10,6 +10,11 @@ try {
     if (![Environment]::UserInteractive -or $env:USERPROFILE -notlike "*\$($env:USERNAME)*") {
         throw 'The lab needs the desktop and the profile of a person'
     }
+    # A login sets these. This process inherits none, and Git would look for the person's settings in
+    # the Windows folder.
+    $env:HOMEDRIVE = Split-Path $env:USERPROFILE -Qualifier
+    $env:HOMEPATH = Split-Path $env:USERPROFILE -NoQualifier
+    Remove-Item env:HOME -ErrorAction SilentlyContinue
     if ((Test-Path '\\.\pipe\docker_engine') -or (Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') {
         throw 'No case has a running container engine'
     }
