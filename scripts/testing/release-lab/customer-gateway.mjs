@@ -1,7 +1,7 @@
 // A customer whose machines reach every package only through an artifact gateway with a personal
 // login (#4931). Runs as the standard account that the job keeps away from the internet: installs
-// Keiko from the gateway, lets a Workbench task install npm and Python packages and test them, and
-// then repeats the installation with each login that a gateway refuses.
+// Keiko from the gateway, lets a Workbench task check a project that needs an npm package and add
+// another one, and then repeats the first check with each login that a gateway refuses.
 import { execFileSync, spawn } from "node:child_process";
 import { Buffer } from "node:buffer";
 import {
@@ -22,7 +22,7 @@ import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { labSources } from "../gateway-lab/nexus.mjs";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
-import { withoutPaths } from "./customer-coding-task.mjs";
+import { changeset, readCall, runTests, toolCall, withoutPaths } from "./customer-coding-task.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import {
   activateCustomerModel,
@@ -61,22 +61,16 @@ async function networkFacts(gateway) {
 const encoded = ({ user, password }) =>
   Buffer.from(`${user}:${password}`, "utf8").toString("base64");
 
-/** The person's own npm and pip configuration: the gateway as the only source, with a login or none. */
-export function writeLogin(home, appData, gateway, account) {
-  const { npmRegistry, pypiIndex } = labSources({ url: gateway });
+/** The person's own npm configuration: the gateway as the only source, with a login or none. */
+export function writeLogin(home, gateway, account) {
+  const { npmRegistry } = labSources({ url: gateway });
   const { host, pathname } = new URL(npmRegistry);
   const auth = account === undefined ? "" : `//${host}${pathname}:_auth=${encoded(account)}\n`;
   writeFileSync(join(home, ".npmrc"), `registry=${npmRegistry}\n${auth}`, { mode: 0o600 });
-  const index = new URL(pypiIndex);
-  if (account !== undefined) {
-    index.username = account.user;
-    index.password = account.password;
-  }
-  const pip = `[global]\nindex-url = ${index.href}\ntrusted-host = ${index.hostname}\n`;
-  mkdirSync(join(appData, "pip"), { recursive: true });
-  writeFileSync(join(appData, "pip", "pip.ini"), pip, { mode: 0o600 });
 }
 
+const MANIFEST = "package.json";
+const PINNED = '"left-pad": "1.3.0"';
 const PAD_TEST = [
   'import assert from "node:assert/strict";',
   'import { test } from "node:test";',
@@ -96,8 +90,8 @@ export function addDependentProject(root, name) {
     scripts: { test: "node --test" },
     dependencies: { "left-pad": "1.3.0" },
   };
-  writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(root, ".gitignore"), "node_modules\nvendor\n");
+  writeFileSync(join(root, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(root, ".gitignore"), "node_modules\n");
   mkdirSync(join(root, "test"));
   writeFileSync(join(root, "test", "pad.test.js"), PAD_TEST);
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
@@ -106,50 +100,49 @@ export function addDependentProject(root, name) {
   git(...person, "commit", "-m", "Add a test that needs a package");
 }
 
-const shell = (command, description) => ({
-  name: "shell",
-  arguments: JSON.stringify({ command, description }),
+// The only way to a new package that needs no shell: the task names it in package.json, and Keiko
+// installs what a project check needs. The file on the disk proves the installation.
+const installed = (root, name) => existsSync(join(root, "node_modules", name, "package.json"));
+const checkWith = (proves, name) => ({
+  proves,
+  call: runTests,
+  done: (root, result) => result?.status === "completed" && installed(root, name),
 });
-// The file on the disk proves an installation; what a program printed does not.
-const NPM_INSTALL = Object.freeze({
-  proves: "npm-install",
-  call: shell("npm install --no-audit --no-fund", "Install the npm packages"),
-  done: (root) => existsSync(join(root, "node_modules", "left-pad", "package.json")),
-});
-const PIP_INSTALL = Object.freeze({
-  proves: "pip-install",
-  call: shell(
-    "python -m pip install --disable-pip-version-check --target vendor six==1.17.0",
-    "Install the Python package",
-  ),
-  done: (root) => existsSync(join(root, "vendor", "six.py")),
-});
-const TEST = Object.freeze({
-  proves: "test",
-  call: {
-    name: "keiko_verification",
-    arguments: JSON.stringify({ verifierId: "test", targetPath: "", packageDir: "" }),
+const CHECK = Object.freeze(checkWith("check", "left-pad"));
+const ADD_PACKAGE = Object.freeze([
+  {
+    proves: "read-manifest",
+    call: () => readCall(MANIFEST),
+    done: (_root, result) => typeof result?.read?.digest === "string",
   },
-  done: (_root, result) => result?.status === "completed",
-});
+  {
+    proves: "add-package",
+    call: (result) =>
+      changeset(
+        [{ file: MANIFEST, oldString: PINNED, newString: `${PINNED},\n    "is-number": "7.0.0"` }],
+        [{ file: MANIFEST, expectedContentHash: result?.read?.digest }],
+      ),
+    done: (root) => readFileSync(join(root, MANIFEST), "utf8").includes('"is-number": "7.0.0"'),
+  },
+  checkWith("check-added-package", "is-number"),
+]);
 
 /** What a task does with each kind of login. */
-const stepsFor = (login) =>
-  login === "valid" ? [NPM_INSTALL, TEST, PIP_INSTALL] : [NPM_INSTALL, PIP_INSTALL];
+export const stepsFor = (login) => (login === "valid" ? [CHECK, ...ADD_PACKAGE] : [CHECK]);
 
 /** Asks for every step once, whatever the one before it answered. */
 export function installationPlan(root, steps) {
-  const plan = { results: [], offered: new Set(), next: undefined };
+  const plan = { results: [], next: undefined };
   let asked = false;
-  plan.next = (result, { content, offered = plan.offered } = {}) => {
-    plan.offered = offered;
+  plan.next = (result, { content } = {}) => {
     if (asked) {
       const { proves, done } = steps[plan.results.length];
       const answer = typeof content === "string" ? content : (JSON.stringify(content) ?? "");
       plan.results.push({ proves, done: done(root, result), answer });
     }
     asked = true;
-    return steps[plan.results.length]?.call;
+    const step = steps[plan.results.length];
+    return step === undefined ? undefined : toolCall(step.call(result));
   };
   return plan;
 }
@@ -161,10 +154,10 @@ async function runTask({ context, session }, name, steps) {
   const root = realpathSync(repository);
   const plan = installationPlan(root, steps);
   context.twin.planToolSequence(plan);
-  const intent = "Install the packages of this project and run its tests.";
+  const intent = "Run the tests of this project and add the package it needs.";
   const { runId } = admitted(await startWorkbench(session, repository, intent));
   const finished = await watchRun(trustWhenAsked(session, root).session, runId, "all");
-  return { state: finished?.state, offersShell: plan.offered.has("shell"), results: plan.results };
+  return { state: finished?.state, results: plan.results };
 }
 
 /** Every program's command line while tasks run: a login must never appear in one. */
@@ -204,9 +197,7 @@ function stepDefect(login, { done, answer }) {
   return linesOf(answer).some((line) => NAMES_THE_REASON.test(line)) ? undefined : "unexplained";
 }
 
-function loginDefects({ login, state, offersShell, results }) {
-  // Without a shell no installation was tried, so the answers say nothing about the login.
-  if (!offersShell) return ["shell-not-offered"];
+function loginDefects({ login, state, results }) {
   const steps = stepsFor(login).flatMap(({ proves }) => {
     const result = results.find((entry) => entry.proves === proves);
     const defect = result === undefined ? "not-measured" : stepDefect(login, result);
@@ -234,7 +225,7 @@ function report(login, { state, results }) {
 async function everyLogin(lab, { gateway, logins }) {
   const answers = [];
   for (const [login, account] of Object.entries(logins)) {
-    writeLogin(homedir(), process.env.APPDATA, gateway, account);
+    writeLogin(homedir(), gateway, account);
     // A project named after its case could give an answer the word that is looked for in it.
     const answer = await runTask(lab, `project-${answers.length + 1}`, stepsFor(login));
     report(login, answer);
@@ -293,7 +284,7 @@ async function qualifyGateway(input) {
   });
   let context;
   try {
-    writeLogin(homedir(), process.env.APPDATA, input.gateway, input.reader);
+    writeLogin(homedir(), input.gateway, input.reader);
     const { installDir, productVersion, tarballSha256 } = prepareArtifact({
       out: join(root, "consumer"),
       from: "npm",
@@ -322,7 +313,7 @@ async function main([file, mode]) {
   if (!limited || facts.gatewayWithoutLogin !== 401) {
     throw new Error("not measured: this account is not limited to a gateway with a login");
   }
-  process.env.PATH = [dirname(process.execPath), ...input.path, process.env.PATH].join(delimiter);
+  process.env.PATH = [dirname(process.execPath), process.env.PATH].join(delimiter);
   const defects = await qualifyGateway(input);
   process.stdout.write(`artifact gateway: ${defects.join(" ") || "complete"}\n`);
   if (defects.length > 0) process.exitCode = 1;

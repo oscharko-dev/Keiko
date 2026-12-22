@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  addDependentProject,
   gatewayDefects,
   installationPlan,
   leakedLogins,
+  stepsFor,
   writeLogin,
 } from "../testing/release-lab/customer-gateway.mjs";
 
@@ -20,14 +22,14 @@ function step(proves, done, answer = "") {
   return { proves, done, answer };
 }
 
-const REFUSED_PIP = step("pip-install", false, "You have no permission to read this package.");
+const VALID_STEPS = ["check", "read-manifest", "add-package", "check-added-package"];
 const VALID = {
-  ...{ login: "valid", state: "succeeded", offersShell: true },
-  results: [step("npm-install", true), step("test", true), step("pip-install", true)],
+  ...{ login: "valid", state: "succeeded" },
+  results: VALID_STEPS.map((proves) => step(proves, true)),
 };
 const refused = (login, answer) => ({
-  ...{ login, state: "succeeded", offersShell: true },
-  results: [step("npm-install", false, answer), step("pip-install", false, answer)],
+  ...{ login, state: "succeeded" },
+  results: [step("check", false, answer)],
 });
 
 describe("the artifact gateway case", () => {
@@ -38,44 +40,34 @@ describe("the artifact gateway case", () => {
 
   it("names a missing package, a bare status code and a way around the gateway", () => {
     const answers = [
-      { ...VALID, results: [step("npm-install", false), ...VALID.results.slice(1)] },
+      { ...VALID, results: [...VALID.results.slice(0, 3), step("check-added-package", false)] },
       refused("wrong", "npm error code E401"),
-      {
-        ...refused("missing", "Sign in first."),
-        results: [step("npm-install", true), REFUSED_PIP],
-      },
+      { ...refused("missing", ""), results: [step("check", true)] },
     ];
     expect(gatewayDefects(answers, ["state"])).toEqual([
       "login-in-state",
-      "valid:npm-install-failed",
-      "wrong:npm-install-unexplained",
-      "wrong:pip-install-unexplained",
-      "missing:npm-install-succeeded",
+      "valid:check-added-package-failed",
+      "wrong:check-unexplained",
+      "missing:check-succeeded",
     ]);
   });
 
-  it("never calls a case complete that ended early or had no shell to install with", () => {
+  it("never calls a case complete that ended early", () => {
     const answers = [
-      { ...VALID, state: "failed", results: VALID.results.slice(0, 1) },
+      { ...VALID, state: "failed", results: VALID.results.slice(0, 2) },
       { ...refused("expired", ""), results: [] },
-      { ...refused("wrong", "You have no permission to use this tool."), offersShell: false },
     ];
     expect(gatewayDefects(answers, [])).toEqual([
       "valid:run-not-succeeded",
-      "valid:test-not-measured",
-      "valid:pip-install-not-measured",
-      "expired:npm-install-not-measured",
-      "expired:pip-install-not-measured",
-      "wrong:shell-not-offered",
+      "valid:add-package-not-measured",
+      "valid:check-added-package-not-measured",
+      "expired:check-not-measured",
     ]);
   });
 
   it("does not take a word in a folder's name for an explanation", () => {
     const answer = "npm error ETIMEDOUT C:\\lab\\login-missing\\package.json";
-    expect(gatewayDefects([refused("missing", answer)], [])).toEqual([
-      "missing:npm-install-unexplained",
-      "missing:pip-install-unexplained",
-    ]);
+    expect(gatewayDefects([refused("missing", answer)], [])).toEqual(["missing:check-unexplained"]);
   });
 
   it("finds a login in plain and in encoded form and leaves clean places out", () => {
@@ -88,33 +80,48 @@ describe("the artifact gateway case", () => {
     expect(leakedLogins(places, [PERSON])).toEqual(["state", "model-request"]);
   });
 
-  it("writes the login into the person's own files and no login when there is none", () => {
+  it("writes the login into the person's own file and no login when there is none", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-gateway-login-"));
     roots.push(root);
-    const written = () => [
-      readFileSync(join(root, ".npmrc"), "utf8"),
-      readFileSync(join(root, "pip", "pip.ini"), "utf8"),
-    ];
-    writeLogin(root, root, "http://127.0.0.1:8081/", PERSON);
-    expect(leakedLogins({ npm: [written()[0]], pip: [written()[1]] }, [PERSON])).toEqual([
-      "npm",
-      "pip",
-    ]);
-    writeLogin(root, root, "http://127.0.0.1:8081/", undefined);
-    expect(written().join("")).not.toContain(PERSON.user);
-    expect(written()[0]).toContain("registry=http://127.0.0.1:8081/repository/");
+    const written = () => readFileSync(join(root, ".npmrc"), "utf8");
+    writeLogin(root, "http://127.0.0.1:8081/", PERSON);
+    expect(leakedLogins({ npm: [written()] }, [PERSON])).toEqual(["npm"]);
+    writeLogin(root, "http://127.0.0.1:8081/", undefined);
+    expect(written()).not.toContain(PERSON.user);
+    expect(written()).toContain("registry=http://127.0.0.1:8081/repository/");
   });
 
   it("asks for every step once and judges each by the disk or the decoded answer", () => {
-    const calls = ["first", "second"].map((name) => ({ name }));
     const plan = installationPlan("root", [
-      { proves: "a", call: calls[0], done: () => false },
-      { proves: "b", call: calls[1], done: (root, result) => root === "root" && result.ok },
+      { proves: "a", call: () => ({ name: "first", arguments: {} }), done: () => false },
+      {
+        proves: "b",
+        call: ({ digest }) => ({ name: "second", arguments: { digest } }),
+        done: (root, result) => root === "root" && result.ok,
+      },
     ]);
-    expect(plan.next(undefined, { offered: new Set(["shell"]) })).toBe(calls[0]);
-    expect(plan.next(undefined, { content: "refused" })).toBe(calls[1]);
+    expect(plan.next()).toEqual({ name: "first", arguments: "{}" });
+    const second = { name: "second", arguments: '{"digest":"abc"}' };
+    expect(plan.next({ digest: "abc" }, { content: "refused" })).toEqual(second);
     expect(plan.next({ ok: true }, { content: "fine" })).toBeUndefined();
-    expect(plan.offered.has("shell")).toBe(true);
     expect(plan.results).toEqual([step("a", false, "refused"), step("b", true, "fine")]);
+  });
+
+  it("adds a second package to the manifest of the project it creates", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-gateway-project-"));
+    roots.push(root);
+    addDependentProject(join(root, "project"), "project-1");
+    const manifest = readFileSync(join(root, "project", "package.json"), "utf8");
+    const plan = installationPlan(join(root, "project"), stepsFor("valid"));
+    plan.next();
+    plan.next({ status: "completed" });
+    const call = plan.next({ read: { digest: "d" } });
+    const { edits, files } = JSON.parse(call.arguments).changeset;
+    expect(files).toEqual([{ file: "package.json", expectedContentHash: "d" }]);
+    expect(manifest.split(edits[0].oldString)).toHaveLength(2);
+    const changed = JSON.parse(manifest.replace(edits[0].oldString, edits[0].newString));
+    expect(changed.dependencies).toEqual({ "left-pad": "1.3.0", "is-number": "7.0.0" });
+    // A check without its package on the disk is no installation, whatever it answered.
+    expect(plan.results.map(({ done }) => done)).toEqual([false, true]);
   });
 });

@@ -76,16 +76,13 @@ try {
 
     $sid = (New-StandardAccount $userName $password).SID.Value
     Copy-Item (Split-Path (Get-Command node.exe).Source) (Join-Path $programs 'node') -Recurse
-    Copy-Item (Split-Path (Get-Command python.exe).Source) (Join-Path $programs 'python') -Recurse
     robocopy $env:GITHUB_WORKSPACE (Join-Path $labRoot 'checkout') /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw 'Could not stage the lab checkout' }
     $results = New-Item -ItemType Directory -Path (Join-Path $labRoot 'results')
     $config = Get-Content $accounts -Raw | ConvertFrom-Json
     # The account under test never learns the administrator's password.
     $config.PSObject.Properties.Remove('admin')
-    $config | Add-Member -NotePropertyMembers @{
-        gateway = $gateway; version = $Version; path = @((Join-Path $programs 'python'))
-    }
+    $config | Add-Member -NotePropertyMembers @{ gateway = $gateway; version = $Version }
     if ($Sha256) { $config | Add-Member sha256 $Sha256 }
     [IO.File]::WriteAllText((Join-Path $labRoot 'config.json'), ($config | ConvertTo-Json))
     Remove-Item $accounts -Force

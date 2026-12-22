@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
+import { assertBusy, busyShare, onBusyMachine } from "../testing/release-lab/customer-load.mjs";
 import {
   descendants,
   livedMs,
@@ -41,6 +42,27 @@ describe("Windows process table", () => {
     const reused = entry(40, 30, "older.exe", "5");
     const found = [...descendants([runtime, reused, helper, server], [server]).values()];
     expect(found).toEqual([helper, runtime]);
+  });
+});
+
+describe("the busy machine", () => {
+  it("counts only a machine without processor time left as busy", () => {
+    const share = (total, idle) => busyShare({ total: 100, idle: 50 }, { total, idle });
+    expect(share(200, 60)).toBeCloseTo(0.9);
+    expect(share(100, 50)).toBe(0);
+    expect(() => assertBusy(share(200, 60))).not.toThrow();
+    expect(() => assertBusy(share(200, 80))).toThrow("only 70 % busy");
+  });
+
+  it("judges the machine after the exercise and hides no failure of it", async () => {
+    const exercise = vi.fn();
+    const qualify = vi.fn();
+    await onBusyMachine(exercise, qualify);
+    expect(exercise).toHaveBeenCalledOnce();
+    expect(qualify).toHaveBeenCalledWith(expect.any(Number));
+    const failure = new Error("the exercise broke");
+    await expect(onBusyMachine(() => Promise.reject(failure), qualify)).rejects.toBe(failure);
+    expect(qualify).toHaveBeenCalledOnce();
   });
 });
 

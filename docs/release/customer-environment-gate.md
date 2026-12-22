@@ -57,7 +57,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 
 ## Measurements
 
-Five values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+Six values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
   working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
@@ -68,6 +68,8 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   after the start. Published
   releases are only measured. A `customer_candidate` fails when a run ends too early, leaves a
   process or keeps its window closed.
+- `cleanup-busy` repeats the Windows cases of a stopped run and of one that loses its helper while
+  every processor of the machine works. It counts only when the processors were at least 90 % busy.
 - `host-facts` asks Windows without Keiko, as a standard account under program rules, under script
   rules and with Windows PowerShell refused: which error a refused, missing or damaged program gives, and
   whether and how fast Windows PowerShell lists all processes. It also asks what a file keeps of its
@@ -85,9 +87,9 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   starts. For published releases the job is green when the known refusal occurs again.
 - `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
   every other machine. The only source of packages is a fresh Sonatype Nexus on the same machine that
-  asks everybody for a login. Keiko itself is installed from it, a Workbench task installs an npm
-  package, runs the test that needs it and installs a Python package. The task is then repeated
-  without a login, with a wrong one, with a disabled account and with one that may read no
+  asks everybody for a login. Keiko itself is installed from it, a Workbench task runs a
+  project check that needs an npm package, adds another package to `package.json` and checks again.
+  Keiko has to fetch both; the task uses no shell. The first check is then repeated without a login, with a wrong one, with a disabled account and with one that may read no
   package. Each of those has to end with an answer that names the login or the permission, and no login may appear in
   the state folder, a support report, a request to the model or a program's command line. Before the
   rule the same account has to reach both public registries, afterwards neither. The job prints how

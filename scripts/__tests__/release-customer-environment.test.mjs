@@ -570,6 +570,7 @@ describe("customer environment release workflow", () => {
         ...Object.keys(PROFILES),
         "update",
         "cleanup",
+        "cleanup-busy",
         "cleanup-macos",
         "host-facts",
         "guard",
@@ -593,7 +594,7 @@ describe("customer environment release workflow", () => {
       "customer-candidate":
         "${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' }}",
       "measure-cleanup":
-        "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+        "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && (inputs.customer_profile == 'cleanup' || inputs.customer_profile == 'cleanup-busy') && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-guard":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'guard' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-artifact-gateway":
@@ -609,7 +610,7 @@ describe("customer environment release workflow", () => {
     // pass with the blocked one.
     expect(qualification["measure-cleanup"].strategy.matrix).toEqual({
       helper: `\${{ fromJSON(inputs.customer_candidate == '' && '["allowed","intercepted"]' || '["allowed","blocked"]') }}`,
-      case: ["finished", "stopped", "killed", "lost-at-start"],
+      case: `\${{ fromJSON(inputs.customer_profile == 'cleanup-busy' && '["stopped-under-load","killed-under-load"]' || '["finished","stopped","killed","lost-at-start"]') }}`,
     });
     expect(qualification["measure-cleanup-macos"].strategy.matrix).toEqual({
       case: ["finished", "stopped", "killed"],

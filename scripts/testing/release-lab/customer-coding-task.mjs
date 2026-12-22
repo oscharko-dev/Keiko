@@ -92,11 +92,12 @@ export function addMavenProject(root) {
   commit(root, ["pom.xml"], "Add the synthetic Maven project");
 }
 
-const read = () => ({
+export const readCall = (relativePath) => ({
   name: "keiko_workspace_read",
-  arguments: { relativePath: SOURCE, startLine: 1, maxLines: 200 },
+  arguments: { relativePath, startLine: 1, maxLines: 200 },
 });
-const runTests = () => ({
+const read = () => readCall(SOURCE);
+export const runTests = () => ({
   name: "keiko_verification",
   arguments: { verifierId: "test", targetPath: "", packageDir: "" },
 });
@@ -104,7 +105,7 @@ const runTests = () => ({
 // edit it has no test yet: a usable answer then means only that the runner started.
 const CHECKS_ALONE = Object.freeze({ proves: "checks-alone", call: runTests });
 
-function changeset(edits, files, { deletions = [], renames = [] } = {}) {
+export function changeset(edits, files, { deletions = [], renames = [] } = {}) {
   return {
     name: "keiko_changeset_edit",
     arguments: {
@@ -330,7 +331,7 @@ export function codingTaskPlan(root) {
   return plan;
 }
 
-const toolCall = (call) => ({ name: call.name, arguments: JSON.stringify(call.arguments) });
+export const toolCall = (call) => ({ name: call.name, arguments: JSON.stringify(call.arguments) });
 
 function usesNativeTools(offered) {
   return offered.has("edit") && !offered.has("keiko_changeset_edit");

@@ -7,7 +7,8 @@
 //   node customer-cleanup.mjs CASE REPETITIONS OUTPUT tarball PATH SHA256
 //
 // CASE: finished | stopped | killed (the helper, or without one the runtime, ends during an answer)
-// | lost-at-start (Windows only: the runtime ends as soon as Windows lists it).
+// | lost-at-start (Windows only: the runtime ends as soon as Windows lists it). With "-under-load"
+// behind it every processor of the machine is busy meanwhile.
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
+import { onBusyMachine } from "./customer-load.mjs";
 import { assertMacHost } from "./customer-mac-host.mjs";
 import { installRequestedPackage } from "./customer-package.mjs";
 import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
@@ -34,6 +36,7 @@ const HELPER = "keiko-runtime-supervisor.exe";
 const MAC = process.platform === "darwin";
 const RUNTIME = MAC ? "opencode" : "opencode.exe";
 const CASES = new Set(["finished", "stopped", "killed", ...(MAC ? [] : ["lost-at-start"])]);
+const UNDER_LOAD = /-under-load$/u;
 const CLEANUP_BUDGET_MS = 120_000;
 const LONG_ANSWER_MS = 30_000;
 
@@ -323,7 +326,8 @@ async function measure(name, repetitions, output, source) {
     context.start();
     const watched = Promise.withResolvers();
     watched.promise.catch(() => undefined); // Reported by the race below, if it is reached.
-    const lab = new CleanupLab(context, await prepareWorkbench(context), name, watched.reject);
+    const event = name.replace(UNDER_LOAD, "");
+    const lab = new CleanupLab(context, await prepareWorkbench(context), event, watched.reject);
     watcher = watchProcesses(
       (table, at) => lab.read(table, at),
       () => watched.reject(new Error("the process watcher ended")),
@@ -331,10 +335,13 @@ async function measure(name, repetitions, output, source) {
     await until(() => lab.tableAt > 0, 30_000, "the process table stayed unreadable");
     let summary;
     const record = recorder(output, context, artifact, name);
-    const all = repeat(lab, repetitions, (row) => {
-      summary = record(row);
-    });
-    await Promise.race([all, watched.promise]);
+    const exercise = () => {
+      const all = repeat(lab, repetitions, (row) => {
+        summary = record(row);
+      });
+      return Promise.race([all, watched.promise]);
+    };
+    await (UNDER_LOAD.test(name) ? onBusyMachine(exercise) : exercise());
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     if (summary.broken > 0) throw new Error(`${summary.broken} repetitions broke`);
     const defects = source[0] === "tarball" ? cleanupDefects(summary) : [];
@@ -355,7 +362,7 @@ const [name, repetitions, output, ...source] = process.argv.slice(2);
 if (MAC) assertMacHost();
 if (
   !["win32", "darwin"].includes(process.platform) ||
-  !CASES.has(name) ||
+  !CASES.has(name?.replace(UNDER_LOAD, "")) ||
   !/^[1-9]\d?$/u.test(repetitions)
 ) {
   throw new Error("usage: customer-cleanup.mjs CASE REPETITIONS OUTPUT SOURCE");

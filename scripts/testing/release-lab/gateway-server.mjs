@@ -78,9 +78,9 @@ async function addExpiredAccount(call) {
 }
 
 async function addRoles(call) {
-  const { npmGroup, pypiProxy } = labRepositories();
+  const { npmGroup } = labRepositories();
   const roles = [
-    [READER_ROLE, [...readPrivileges("npm", npmGroup), ...readPrivileges("pypi", pypiProxy)]],
+    [READER_ROLE, readPrivileges("npm", npmGroup)],
     [NOBODY_ROLE, []],
   ];
   for (const [id, privileges] of roles) {

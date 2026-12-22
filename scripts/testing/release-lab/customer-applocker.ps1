@@ -5,7 +5,7 @@ param(
     # A measurement instead of the gate's cases: how long the cleanup of a run takes. It may allow
     # the supervisor, by the hash of exactly that file. 'intercepted' also allows it, but Windows
     # starts another program in its place, as endpoint protection does; the run then has no helper.
-    [ValidateSet('finished', 'stopped', 'killed', 'lost-at-start')][string]$Cleanup,
+    [ValidateSet('finished', 'stopped', 'killed', 'lost-at-start', 'stopped-under-load', 'killed-under-load')][string]$Cleanup,
     [ValidateSet('blocked', 'allowed', 'intercepted')][string]$Helper = 'blocked',
     [string]$Version = '1.7.2', [int]$Repetitions = 10,
     # Another measurement without Keiko: what Windows answers a program under each policy.
