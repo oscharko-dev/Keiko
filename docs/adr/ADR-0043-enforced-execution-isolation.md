@@ -152,10 +152,13 @@ bootstrap as `registry-unusable`.
 
 1.23 — #4931 amends D21 (2026-12-21, owner decision): corporate application control (AppLocker,
 WDAC, allowlisting) can block the unsigned per-run supervisor copy. Before Windows launch Keiko
-runs the verified copy in `--probe-stdio-owner` mode. It retries an exit, timeout or mismatched
-answer once. A process creation refusal at the probe or the actual launch, or two unsuccessful
-probe responses, selects a plain child after admission checks. Cancellation, host resource errors
-and trust failures do not authorize a fallback. That tree
+runs the verified copy in `--probe-stdio-owner` mode without a launch frame or run environment.
+Keiko remembers the response for that installed file and version until Keiko exits. A new copy
+of the same source does not open a second probe process. An exit without an answer, a wrong answer
+and silence until the startup deadline are recorded separately. Keiko closes its end of the
+probe pipes and leaves an unidentified process untouched. A process creation refusal at the
+probe or actual launch, or an unsuccessful probe response, selects a plain child after admission
+checks. Cancellation, host resource errors and trust failures do not authorize a fallback. That tree
 has no AppContainer, no network confinement and no Job Object: it is guarded by Keiko's own
 controls (the runtime's egress environment, the workspace write guard, approvals before commands)
 and ends under the identity and cleanup checks in D21. Its sandbox attestation carries `isolation:

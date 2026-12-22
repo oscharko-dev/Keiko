@@ -606,6 +606,7 @@ export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOper
         "probe-failed",
         "probe-timeout",
         "probe-mismatch",
+        "probe-silent-exit",
       ],
     },
   },

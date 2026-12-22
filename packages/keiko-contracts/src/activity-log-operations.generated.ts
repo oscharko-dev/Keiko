@@ -24562,6 +24562,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "probe-failed",
           "probe-timeout",
           "probe-mismatch",
+          "probe-silent-exit",
         ],
       },
       workspaceDigest: {
@@ -52727,6 +52728,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "probe-failed",
           "probe-timeout",
           "probe-mismatch",
+          "probe-silent-exit",
         ],
       },
     },

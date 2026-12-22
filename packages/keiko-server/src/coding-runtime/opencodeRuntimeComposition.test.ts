@@ -6,6 +6,7 @@ import { deferred } from "../_support.js";
 import * as agents from "./opencodeAgents.js";
 import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
 import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
+import { encodeLaunchPacket } from "./nativeRuntimeProcessProtocol.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -2438,9 +2439,11 @@ describe("unmounted OpenCode runtime composition", () => {
         return true;
       },
     };
+    const providerKey = "synthetic-provider-key-must-never-reach-a-launch-frame";
     const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
       portable: { verification: portable.verification, resourceRoot, target: "macos-arm64" },
       stateBaseRoot,
+      processEnv: { KEIKO_DEFAULT_API_KEY: providerKey, OPENAI_API_KEY: providerKey },
       contextGeometry: {
         contextWindowTokens: 65_536,
         maxInputTokens: 61_440,
@@ -2645,6 +2648,13 @@ describe("unmounted OpenCode runtime composition", () => {
         capability: TOOL_CAPABILITY,
       }),
     );
+    if (launch === undefined) throw new Error("expected the native launch request");
+    const launchFrame = encodeLaunchPacket(launch, { executable, cwd: workspaceRoot });
+    expect(launchFrame.includes(Buffer.from(providerKey))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("KEIKO_DEFAULT_API_KEY"))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("OPENAI_API_KEY"))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("OPENCODE_SERVER_PASSWORD"))).toBe(true);
+
     const stopping = runtime.manager.stop("run-1");
     await vi.waitFor(() => {
       expect(order).toContain("terminate");

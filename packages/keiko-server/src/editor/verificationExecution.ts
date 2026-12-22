@@ -100,6 +100,7 @@ const VERIFICATION_WORKSPACE_OPERATION = defineActivityLogOperation({
         "probe-failed",
         "probe-timeout",
         "probe-mismatch",
+        "probe-silent-exit",
       ],
     },
     workspaceDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
@@ -129,7 +130,8 @@ function workspaceAdmission(
     | "windows-workbench-host"
     | "probe-failed"
     | "probe-timeout"
-    | "probe-mismatch",
+    | "probe-mismatch"
+    | "probe-silent-exit",
   runtimeTargetOutcome?: "measured" | "refused",
   runtimeIdentityDigest?: string,
 ): void {

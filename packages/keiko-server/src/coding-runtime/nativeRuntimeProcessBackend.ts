@@ -21,7 +21,6 @@ import {
   statSync,
   writeFileSync,
   type BigIntStats,
-  type Stats,
 } from "node:fs";
 import { lstat, open, rm, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -110,12 +109,14 @@ import {
 
 import {
   probeWindowsHelperLaunch,
+  rememberWindowsHelperCreationRefusal,
   isCreationRefusal,
   recordProcessGuardUnavailable,
   windowsUnguardedProcessHost,
   WindowsRuntimeCreationFailure,
   WindowsUnguardedRuntimeTree,
   type HelperLaunchProbe,
+  type HelperProbeSource,
   type UnguardedProcessHost,
 } from "./windowsUnguardedRuntime.js";
 import {
@@ -246,7 +247,11 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       const { copy } = source;
       prepared = preparedNativeHelper(copy, request.runId, admission);
       if (copy === undefined) return this.spawnConfined(request, sandbox, prepared);
-      const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
+      const outcome = await this.options.probeHelperLaunch(
+        copy.path,
+        admission.signal,
+        copy.source,
+      );
       admission.signal.throwIfAborted();
       if (outcome !== "started") {
         prepared.discard();
@@ -280,6 +285,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       if (!(error instanceof HelperNotCreated)) throw error;
       const failure = await error.creationError;
       if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
+      if (prepared.copy !== undefined) rememberWindowsHelperCreationRefusal(prepared.copy.source);
       return this.unguardedFallback(request, "spawn-refused", admission);
     }
   }
@@ -1149,6 +1155,7 @@ function validExpectedHelperSha256(value: string | undefined): string | undefine
 
 export interface VerifiedHelperExecutionCopy {
   readonly path: string;
+  readonly source: HelperProbeSource;
   /**
    * Removes the private copy. Windows keeps an exited program's file open for a short while (the
    * image mapping, a virus scanner), so a transient refusal is retried within a bound; the promise
@@ -1319,14 +1326,17 @@ const MAX_CACHED_HELPER_BYTES = 64 * 1024 * 1024;
 let verifiedHelperBytes: VerifiedHelperBytes | undefined;
 
 function helperSignature(path: string): string {
-  return helperStatSignature(statSync(path));
+  return helperStatSignature(statSync(path, { bigint: true }));
 }
 
-function helperStatSignature(stat: Stats): string {
-  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+function helperStatSignature(stat: BigIntStats): string {
+  return [stat.dev, stat.ino, stat.size, stat.nlink, stat.mtimeNs, stat.ctimeNs].join(":");
 }
 
-function verifiedHelperContent(helperPath: string, expectedHelperSha256: string): Buffer {
+function verifiedHelperContent(
+  helperPath: string,
+  expectedHelperSha256: string,
+): VerifiedHelperBytes {
   const signature = helperSignature(helperPath);
   const cached = verifiedHelperBytes;
   if (
@@ -1334,14 +1344,11 @@ function verifiedHelperContent(helperPath: string, expectedHelperSha256: string)
     cached.sha256 === expectedHelperSha256 &&
     cached.signature === signature
   ) {
-    return cached.bytes;
+    return cached;
   }
-  return cacheVerifiedHelperContent(
-    helperPath,
-    expectedHelperSha256,
-    signature,
-    readFileSync(helperPath),
-  );
+  const bytes = readFileSync(helperPath);
+  if (signature !== helperSignature(helperPath)) return invalidRequest();
+  return cacheVerifiedHelperContent(helperPath, expectedHelperSha256, signature, bytes);
 }
 
 function cacheVerifiedHelperContent(
@@ -1349,14 +1356,12 @@ function cacheVerifiedHelperContent(
   expectedHelperSha256: string,
   signature: string,
   bytes: Buffer,
-): Buffer {
+): VerifiedHelperBytes {
   const actual = createHash("sha256").update(bytes).digest("hex");
   if (actual !== expectedHelperSha256) throw new Error("native-runtime-helper-digest-mismatch");
-  verifiedHelperBytes =
-    bytes.length <= MAX_CACHED_HELPER_BYTES
-      ? { path: helperPath, sha256: expectedHelperSha256, signature, bytes }
-      : undefined;
-  return bytes;
+  const content = { path: helperPath, sha256: expectedHelperSha256, signature, bytes };
+  verifiedHelperBytes = bytes.length <= MAX_CACHED_HELPER_BYTES ? content : undefined;
+  return content;
 }
 
 interface HelperExecutionCopyOptions extends HelperCopyRemovalDeps {
@@ -1372,7 +1377,7 @@ async function readVerifiedHelperSource(
   path: string,
   expectedSha256: string,
   { signal, maxSourceBytes = MAX_CACHED_HELPER_BYTES }: AsyncHelperExecutionCopyOptions,
-): Promise<Buffer> {
+): Promise<VerifiedHelperBytes> {
   const entry = await lstat(path, { bigint: true });
   if (!entry.isFile() || entry.nlink !== 1n) return invalidRequest();
   signal.throwIfAborted();
@@ -1386,11 +1391,11 @@ async function readVerifiedHelperSource(
       opened.ino !== entry.ino
     )
       return invalidRequest();
-    const stat = await handle.stat();
-    if (stat.size > maxSourceBytes) return invalidRequest();
-    const signature = helperStatSignature(stat);
-    const bytes = await readBoundedHelperBytes(handle, stat.size, signal);
-    if (signature !== helperStatSignature(await handle.stat())) return invalidRequest();
+    if (opened.size > BigInt(maxSourceBytes)) return invalidRequest();
+    const signature = helperStatSignature(opened);
+    const bytes = await readBoundedHelperBytes(handle, Number(opened.size), signal);
+    if (signature !== helperStatSignature(await handle.stat({ bigint: true })))
+      return invalidRequest();
     return cacheVerifiedHelperContent(path, expectedSha256, signature, bytes);
   } finally {
     await handle.close();
@@ -1513,7 +1518,7 @@ async function writeWindowsHelperCopyAsync(
 
 function allocateHelperCopy(
   root: string,
-  helperPath: string,
+  content: VerifiedHelperBytes,
   options: HelperExecutionCopyOptions,
 ): {
   readonly directory: HelperCopyDirectory;
@@ -1525,7 +1530,8 @@ function allocateHelperCopy(
   return {
     directory,
     copy: {
-      path: join(path, basename(helperPath)),
+      path: join(path, basename(content.path)),
+      source: { path: content.path, identity: content.sha256 + ":" + content.signature },
       cleanup: (): Promise<void> =>
         (removal ??= removeOwnedHelperCopyDirectory(directory, options)),
     },
@@ -1538,13 +1544,13 @@ export function verifiedHelperExecutionCopy(
   expectedHelperSha256: string,
   options: HelperExecutionCopyOptions = {},
 ): VerifiedHelperExecutionCopy {
-  const bytes = verifiedHelperContent(helperPath, expectedHelperSha256);
+  const content = verifiedHelperContent(helperPath, expectedHelperSha256);
   const custody =
     process.platform === "win32" ? windowsHelperCopyCustody(options.correlationId) : undefined;
-  const { directory, copy } = allocateHelperCopy(custody?.root ?? tmpdir(), helperPath, options);
+  const { directory, copy } = allocateHelperCopy(custody?.root ?? tmpdir(), content, options);
   try {
-    if (custody === undefined) writeFileSync(copy.path, bytes, { flag: "wx", mode: 0o700 });
-    else writeWindowsHelperCopy(custody, directory, copy.path, bytes);
+    if (custody === undefined) writeFileSync(copy.path, content.bytes, { flag: "wx", mode: 0o700 });
+    else writeWindowsHelperCopy(custody, directory, copy.path, content.bytes);
     return copy;
   } catch (error) {
     discardUnpublishedHelperCopy(directory, copy, options.correlationId);
@@ -1563,12 +1569,12 @@ export async function prepareVerifiedHelperExecutionCopy(
   if (process.platform !== "win32") {
     return verifiedHelperExecutionCopy(helperPath, expectedHelperSha256, options);
   }
-  const bytes = await readVerifiedHelperSource(helperPath, expectedHelperSha256, options);
+  const content = await readVerifiedHelperSource(helperPath, expectedHelperSha256, options);
   const custody = await prepareWindowsHelperCopyCustody(signal, correlationId);
   signal.throwIfAborted();
-  const { directory, copy } = allocateHelperCopy(custody.root, helperPath, options);
+  const { directory, copy } = allocateHelperCopy(custody.root, content, options);
   try {
-    await writeWindowsHelperCopyAsync(custody, directory, copy.path, bytes, signal);
+    await writeWindowsHelperCopyAsync(custody, directory, copy.path, content.bytes, signal);
     signal.throwIfAborted();
     return copy;
   } catch (error) {
