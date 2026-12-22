@@ -11271,6 +11271,33 @@ describe("direct Windows Workbench shell offers", () => {
     }
   });
 
+  it.each([false, true])(
+    "requires a shell for the armed Windows Build challenge with MCP %s",
+    async (withMcp) => {
+      const readiness = createOpenCodeGatewayReadinessRegistry();
+      readiness.bindWindowsShell?.(RUN);
+      if (withMcp) readiness.bindMappedMcpTools?.(RUN, [["docs_lookup"]]);
+      const deps = runtimeGatewayDeps(
+        () => ({ ok: true, binding: { runId: RUN } }),
+        undefined,
+        readiness,
+      );
+      const tools = [...modelVisibleTools(), ...(withMcp ? MCP : [])];
+      const pending = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(await send(deps, tools, OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+        status: 403,
+      });
+      expect(await pending).toBe(false);
+      expect(readiness.isVerified(RUN)).toBe(false);
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      const complete = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(
+        await send(deps, [...tools, ...SHELL], OPENCODE_RUNTIME_READINESS_PROMPT),
+      ).toMatchObject({ status: 200 });
+      expect(await complete).toBe(true);
+    },
+  );
+
   it("accepts a mapped Plan turn without shell and advertises shell only on a turn that supplies it", async () => {
     const readiness = createOpenCodeGatewayReadinessRegistry();
     readiness.bindWindowsShell?.(RUN);

@@ -1251,6 +1251,8 @@ export interface OpenCodeGatewayReadinessRegistry {
   /** Server-selected at launch. A bound run can omit shell on read-only turns. */
   readonly bindWindowsShell?: (runId: string) => void;
   readonly windowsShellBound?: (runId: string) => boolean;
+  /** The startup challenge always uses Build, even for an initial Plan task. */
+  readonly windowsShellRequired?: (runId: string) => boolean;
   readonly bindMappedMcpTools?: (
     runId: string,
     serverAliases: readonly (readonly string[])[],
@@ -1455,7 +1457,10 @@ function gatewayRunBindings(
 ): {
   readonly methods: ReturnType<typeof continuationRouteBinding>["methods"] &
     ReturnType<typeof mappedMcpBinding>["methods"] &
-    Pick<OpenCodeGatewayReadinessRegistry, "bindWindowsShell" | "windowsShellBound">;
+    Pick<
+      OpenCodeGatewayReadinessRegistry,
+      "bindWindowsShell" | "windowsShellBound" | "windowsShellRequired"
+    >;
   readonly clear: (runId: string) => void;
 } {
   const routes = continuationRouteBinding(holder);
@@ -1471,6 +1476,7 @@ function gatewayRunBindings(
         shell.add(runId);
       },
       windowsShellBound: (runId): boolean => shell.has(runId),
+      windowsShellRequired: (runId): boolean => shell.has(runId) && isChallengeArmed(runId),
     },
     clear: (runId): void => {
       routes.clear(runId);
@@ -2076,6 +2082,7 @@ interface GatewayToolBinding {
   readonly toolProfile: OpenCodeToolProfile;
   readonly mappedMcpTools?: ReadonlySet<string> | undefined;
   readonly windowsShell?: boolean | undefined;
+  readonly requireShell?: boolean | undefined;
 }
 
 function gatewayToolBinding(
@@ -2083,11 +2090,13 @@ function gatewayToolBinding(
   authentication: AuthenticatedGatewayRequest,
 ): GatewayToolBinding {
   const toolProfile = registry?.toolProfile ?? "direct";
-  if (!authentication.runtimeAuthenticated || toolProfile !== "direct") return { toolProfile };
+  if (!registry || !authentication.runtimeAuthenticated || toolProfile !== "direct")
+    return { toolProfile };
   return {
     toolProfile,
-    mappedMcpTools: registry?.mappedMcpTools?.(authentication.runId),
-    windowsShell: registry?.windowsShellBound?.(authentication.runId),
+    mappedMcpTools: registry.mappedMcpTools?.(authentication.runId),
+    windowsShell: registry.windowsShellBound?.(authentication.runId),
+    requireShell: registry.windowsShellRequired?.(authentication.runId),
   };
 }
 
@@ -3616,7 +3625,7 @@ function gatewayToolContractStatus(
   const { managed, mcp, shell } = mappedToolSplit(tools, binding);
   if (!hasExactOpenCodeVisibleToolContract(managed, binding.toolProfile)) return "managed-invalid";
   if (
-    shell.length > 0 &&
+    (binding.requireShell === true || shell.length > 0) &&
     (!isGatewayMappedWindowsShell(shell) || !isAdmittedOpenCodeNativeToolContract(shell))
   )
     return "managed-invalid";
@@ -3677,8 +3686,10 @@ function toolNameSetDigest(names: readonly string[]): string {
 function toolContractMismatch(
   tools: readonly ToolDefinition[] | undefined,
   profile: OpenCodeToolProfile,
+  requireShell = false,
 ): GatewayRejectionEvidence {
   const expected = new Set<string>(openCodeVisibleToolNames(profile));
+  if (requireShell) expected.add("shell");
   const received = new Set(tools?.map((tool) => tool.name) ?? []);
   const unexpected = [...received].filter((name) => !expected.has(name));
   const missing = [...expected].filter((name) => !received.has(name));
@@ -3715,7 +3726,11 @@ function refuseGatewayToolContract(
     runId,
     answer.status,
     reason,
-    toolContractMismatch(tools, gatewayReadinessRegistry(deps)?.toolProfile ?? "direct"),
+    toolContractMismatch(
+      tools,
+      gatewayReadinessRegistry(deps)?.toolProfile ?? "direct",
+      gatewayReadinessRegistry(deps)?.windowsShellRequired?.(runId),
+    ),
   );
   refuseReadinessChallenge(deps, runId, parsed);
   reportGatewayTurnRejection(ctx, deps, runId, answer);
