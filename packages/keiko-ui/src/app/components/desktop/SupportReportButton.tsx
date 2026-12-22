@@ -212,11 +212,36 @@ function waitForReportStep<T>(work: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
+const importReportApi = (): Promise<typeof import("@/lib/support-report-api")> =>
+  import("@/lib/support-report-api");
+const importLocalReport = (): Promise<typeof import("@/lib/support-report-local")> =>
+  import("@/lib/support-report-local");
+
+let reportModulesPreload: Promise<unknown> | undefined;
+
+/**
+ * Loads the code a report needs while Keiko is still reachable, so the first report can be made in
+ * a page that has lost its server (LAB-0435). A load that failed is recorded, and the next call
+ * tries again; the report action itself still loads what is missing.
+ */
+export function preloadSupportReport(): void {
+  reportModulesPreload ??= Promise.all([importReportApi(), importLocalReport()]).catch(
+    (error: unknown) => {
+      reportModulesPreload = undefined;
+      reportClientDiagnostic("Support report code could not load ahead of use.", {
+        kind: "other",
+        errorKind: "unavailable",
+        errorEvidence: clientErrorEvidence(error),
+      });
+    },
+  );
+}
+
 function loadLocalReport(
   signal: AbortSignal,
 ): Promise<typeof import("@/lib/support-report-local")> {
   signal.throwIfAborted();
-  return waitForReportStep(import("@/lib/support-report-local"), signal);
+  return waitForReportStep(importLocalReport(), signal);
 }
 
 async function loadReportModules(
@@ -225,7 +250,7 @@ async function loadReportModules(
 ): Promise<
   [typeof import("@/lib/support-report-api"), typeof import("@/lib/support-report-local")]
 > {
-  const api = import("@/lib/support-report-api").then((loaded) => {
+  const api = importReportApi().then((loaded) => {
     onApiLoaded(loaded);
     return loaded;
   });
