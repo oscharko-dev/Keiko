@@ -2116,7 +2116,8 @@ jobs:
       - name: Generate the updater UI evidence from the PR candidate
         id: updater-ui-evidence-capture
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
-        # Room for both bounded apt attempts of the browser install and the capture itself.
+        # Holds both bounded apt attempts of the browser install and the capture; the job limit stays
+        # the outer bound.
         timeout-minutes: 25
         run: |
           npm ci --ignore-scripts

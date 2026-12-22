@@ -48,12 +48,13 @@ function bounded({ attemptSeconds, killAfterSeconds }) {
 }
 
 // A stopped or failed attempt may leave a child that still holds the package lock, and dpkg half
-// done. The runner's mirror is not asked again.
+// done. The runner's mirror is not asked again. Only a hosted image has the mirror list; on any
+// other machine the running package processes may be somebody's own work.
 function prepareRetry(context) {
-  context.run("sudo", ["pkill", "-KILL", "-x", "apt-get|dpkg"]);
+  const hosted = context.exists(context.mirrorFile);
+  if (hosted) context.run("sudo", ["pkill", "-KILL", "-x", "apt-get|dpkg"]);
   context.run("sudo", [...bounded(context), "dpkg", "--configure", "-a"]);
-  if (!context.exists(context.mirrorFile)) return;
-  context.run("sudo", ["tee", context.mirrorFile], `${context.fallbackMirror}\n`);
+  if (hosted) context.run("sudo", ["tee", context.mirrorFile], `${context.fallbackMirror}\n`);
 }
 
 function attempt(context, number) {

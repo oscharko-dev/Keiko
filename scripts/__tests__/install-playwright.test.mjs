@@ -121,7 +121,7 @@ describe("installing a Playwright browser in a hosted job", () => {
 
     installPlaywright("firefox", run.options);
 
-    expect(run.calls.some((call) => call.args[0] === "tee")).toBe(false);
+    expect(run.calls.some((call) => /^(?:tee|pkill)$/u.test(call.args[0]))).toBe(false);
     expect(run.said()[0]).toContain("from the configured apt sources");
   });
 
