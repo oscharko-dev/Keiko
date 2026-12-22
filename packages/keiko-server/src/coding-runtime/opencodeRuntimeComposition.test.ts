@@ -467,6 +467,7 @@ interface OpenCodeRuntimeCompositionModule {
     body: string | undefined,
   ) => number;
   createOpenCodeRuntimeComposition(input: {
+    readonly scheduleWorkspacePatchCleanup?: OpenCodeRuntimeCompositionInput["scheduleWorkspacePatchCleanup"];
     readonly activityLog?: ServerLogSink;
     readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
     readonly toolProfile?: "direct" | "code-mode" | "native" | undefined;

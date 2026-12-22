@@ -12,7 +12,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { applyPatch } from "@oscharko-dev/keiko-tools";
 import * as writer from "@oscharko-dev/keiko-tools/internal/writer";
 import { createPatchCleanupStore } from "./patchCleanup.js";
@@ -20,6 +20,8 @@ import { runMigrations } from "./schema.js";
 
 const CHANGE = "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
 const CREATE = "--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1 @@\n+new\n";
+
+type CleanupReporter = NonNullable<Parameters<typeof applyPatch>[2]["onCleanup"]>;
 
 function project(root: string): Parameters<typeof applyPatch>[0] {
   return {
@@ -90,7 +92,7 @@ interface Fixture {
   readonly target: string;
   readonly database: string;
   readonly resume: () => void;
-  readonly report: ReturnType<typeof vi.fn>;
+  readonly report: Mock<CleanupReporter>;
   readonly pending: () => unknown[];
   readonly alias: string | undefined;
 }
@@ -127,7 +129,7 @@ function fixture(step: string, diff = CHANGE): Fixture {
   const db = cleanup.use(new DatabaseSync(database));
   runMigrations(db);
   const store = createPatchCleanupStore(db);
-  const report = vi.fn();
+  const report = vi.fn<CleanupReporter>();
   const current = vi.fn((base: string, path: string) => base === root && path === "a.ts");
   const resume = (): void => {
     writer.resumeWindowsPatchCleanup(store, current, report);

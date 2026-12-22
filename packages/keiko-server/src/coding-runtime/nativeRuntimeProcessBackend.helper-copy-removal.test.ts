@@ -37,6 +37,8 @@ vi.mock("./windowsHelperCopyCustody.js", () => ({
   prepareWindowsHelperCopyCustody,
 }));
 
+const SOURCE = { path: "helper-source", identity: "helper-identity" };
+
 function refusal(code: string): Error {
   return Object.assign(new Error("refused"), { code });
 }
@@ -135,7 +137,11 @@ describe("discardVerifiedHelperCopy", () => {
       { code: "EPERM" },
     );
     await discardVerifiedHelperCopy(
-      { path: "C:\\Users\\Jo\\private-folder\\helper.exe", cleanup: () => Promise.reject(error) },
+      {
+        path: "C:\\Users\\Jo\\private-folder\\helper.exe",
+        source: SOURCE,
+        cleanup: () => Promise.reject(error),
+      },
       { ...FAILURE, correlationId: "run-native-helper-01" },
     );
     expect(records).toHaveLength(1);
@@ -152,7 +158,10 @@ describe("discardVerifiedHelperCopy", () => {
   it("records nothing for a copy that was removed, and never rejects", async () => {
     const records = recorded();
     await expect(
-      discardVerifiedHelperCopy({ path: "copy", cleanup: () => Promise.resolve() }, FAILURE),
+      discardVerifiedHelperCopy(
+        { path: "copy", source: SOURCE, cleanup: () => Promise.resolve() },
+        FAILURE,
+      ),
     ).resolves.toBeUndefined();
     expect(records).toEqual([]);
   });
