@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -61,7 +61,7 @@ case "$1" in
   info) [ ! -f "$state/down" ] || exit 1; echo "12 ${String(memory)} aarch64" ;;
   run) case "$*" in *job-agent.mjs*) cat > /dev/null ;; esac ;;
   volume) [ ! -f "$state/in-use" ] ;;
-  cp) case "$2" in *result.json) cp "$state/result.json" "$3" ;; esac ;;
+  cp) case "$2" in *result.json) cp "$state/result.json" "$3" ;; *) [ ! -f "$state/broken" ] ;; esac ;;
 esac
 `;
   writeFileSync(path, body);
@@ -138,6 +138,37 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     ]);
     expect(existsSync(join(root, "work", run, "origin.git"))).toBe(false);
     expect(readFileSync(join(root, "state", "calls"), "utf8")).toMatch(/volume rm .*\n$/u);
+    expect(record.limits).toMatchObject({ cpus: 3.6, parallel: 3 });
+    expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
+    const timings = JSON.parse(readFileSync(join(root, "work", "timings.json"), "utf8"));
+    expect(Object.keys(timings)).toEqual(["ci.yml/unit"]);
+  });
+
+  it("does not start next to another run", async () => {
+    mkdirSync(join(root, "work"));
+    const lock = join(root, "work", "run.lock");
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, runId: "other" }));
+    await expect(runMain()).rejects.toThrow("still going");
+    expect(existsSync(lock)).toBe(true);
+    expect(await runMain("--list")).toBe(0);
+  });
+
+  it("removes what a killed run left behind", async () => {
+    mkdirSync(join(root, "work"));
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    writeFileSync(join(root, "work", "run.lock"), JSON.stringify({ pid, runId: "killed" }));
+    expect(await runMain()).toBe(0);
+    expect(written).toContain("Removing what the run killed left behind");
+    expect(readFileSync(join(root, "state", "calls"), "utf8")).toContain(
+      "volume rm -f keiko-ci-artifacts-killed keiko-ci-shared-killed",
+    );
+  });
+
+  it("keeps the logs of a run that broke off", async () => {
+    writeFileSync(join(root, "state", "broken"), "");
+    await expect(runMain()).rejects.toThrow("docker cp failed");
+    expect(readdirSync(join(root, "work", runs()[0]))).toContain("prepare.log");
+    expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
   });
 
   it("fails with a failed job and records a partly checked one as partial", async () => {
@@ -164,6 +195,26 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(runs()).toEqual([]);
   });
 
+  it("reads a whole name as one job, honours the limit and answers for every name", async () => {
+    const git = gitIn(join(root, "repository"));
+    const job = (name, condition) => ({
+      name,
+      "runs-on": "ubuntu-latest",
+      ...(condition === undefined ? {} : { if: condition }),
+      steps: [{ run: "true" }],
+    });
+    const jobs = { gate: job("gate"), suite: job("gate suite"), docs: job("docs", "false") };
+    const file = join(root, "repository", ".github", "workflows", "extra.yml");
+    writeFileSync(file, JSON.stringify({ on: { pull_request: {} }, jobs }));
+    git("add", ".");
+    git("commit", "--quiet", "-m", "extra");
+    expect(await runMain("--job", "gate", "--job", "docs", "--max-parallel", "1")).toBe(0);
+    expect(written).toMatch(/PASSED\n {2}gate \([^\n]*\n/u);
+    expect(written).not.toContain("gate suite");
+    const record = JSON.parse(readFileSync(join(root, "work", runs()[0], "result.json"), "utf8"));
+    expect(record.limits.parallel).toBe(1);
+  });
+
   it("does not call a run passed in which nothing ran", async () => {
     expect(await runMain("--job", "windows")).toBe(2);
     expect(written).toContain("NOTHING CHECKED");
@@ -177,6 +228,43 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     writeFileSync(join(root, "state", "down"), "");
     await expect(runMain()).rejects.toThrow("Docker is not running");
     expect(runs()).toEqual([]);
+  });
+
+  it.each([
+    ["SIGHUP", 129],
+    ["SIGTERM", 143],
+  ])("cleans up once on %s and says when it could not", async (signal, code) => {
+    const library = JSON.stringify(pathToFileURL(join(LIBRARY, "shutdown.mjs")).href);
+    const script = `
+      import { createShutdown } from ${library};
+      const dispose = createShutdown(() => {
+        console.log("ending");
+        return Promise.reject(new Error("left something"));
+      }, console.log);
+      process.on(${JSON.stringify(signal)}, () => void dispose().catch(() => undefined));
+      setInterval(() => undefined, 1000);
+      console.log("ready");
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script]);
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    const exit = once(child, "close");
+    await vi.waitUntil(() => output.includes("ready"), { timeout: 5000 });
+    child.kill(signal);
+    expect(await exit).toEqual([code, null]);
+    expect(output.match(/ending/gu)).toHaveLength(1);
+    expect(output).toContain("left something");
+  });
+
+  it("ends on an output error that is not a closed output", async () => {
+    const library = JSON.stringify(pathToFileURL(join(LIBRARY, "shutdown.mjs")).href);
+    const script = `
+      import { surviveClosedOutput } from ${library};
+      surviveClosedOutput();
+      process.stdout.emit("error", Object.assign(new Error("disk full"), { code: "ENOSPC" }));
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script]);
+    expect((await once(child, "exit"))[0]).toBe(1);
   });
 
   it("finishes the clean-up although nobody reads its output any more", async () => {

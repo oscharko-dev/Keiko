@@ -18,6 +18,7 @@ import {
 } from "../lib/ci-local/plan.mjs";
 import { githubContext } from "../lib/ci-local/candidate.mjs";
 import { expressionScope } from "../lib/ci-local/expressions.mjs";
+import { checkProperty } from "../../tests/support/property-testing.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
@@ -104,6 +105,50 @@ describe("which workflows a pull request starts", () => {
     expect(runs({ paths: ["**/a.md"] }, { paths: ["a.md"] })).toBe(true);
     expect(runs({ paths: ["a.ts"] }, { paths: ["axts"] })).toBe(false);
     expect(() => runs({ paths: ["docs/?.md"] })).toThrow("docs/?.md");
+  });
+
+  it("reads one name where a list is usual", () => {
+    const on = { pull_request: { branches: "dev", paths: "docs/**", types: "synchronize" } };
+    const run = (change) =>
+      triggeredWorkflows({ "w.yml": JSON.stringify({ on, jobs: {} }) }, { ...CHANGE, ...change });
+    expect(run({ paths: ["docs/a.md"] })).toHaveLength(1);
+    expect(run({ paths: ["a.md"] })).toHaveLength(0);
+    expect(run({ paths: ["docs/a.md"], baseRef: "main" })).toHaveLength(0);
+  });
+
+  it("decides path filters as a segment-by-segment reading does", async () => {
+    const segments = ["a", "b", ".c", "d.ts"];
+    const path = (random) =>
+      Array.from({ length: random.integer(1, 4) }, () => random.pick(segments)).join("/");
+    /** The same rule written without a regular expression. */
+    const reads = ([part, ...rest], [segment, ...left]) => {
+      if (part === undefined) return segment === undefined;
+      if (part === "**")
+        return rest.length === 0
+          ? segment !== undefined
+          : reads(
+              rest,
+              [segment, ...left].filter((one) => one !== undefined),
+            ) ||
+              (segment !== undefined && reads([part, ...rest], left));
+      return segment !== undefined && (part === "*" || part === segment) && reads(rest, left);
+    };
+    await checkProperty({
+      name: "path filter",
+      runs: 500,
+      generate: (random) => ({
+        path: path(random),
+        pattern: Array.from({ length: random.integer(1, 4) }, () =>
+          random.pick([...segments, "*", "**"]),
+        ).join("/"),
+      }),
+      property: ({ path: file, pattern }) => {
+        const on = { pull_request: { paths: [pattern] } };
+        const files = { "w.yml": JSON.stringify({ on, jobs: {} }) };
+        const started = triggeredWorkflows(files, { ...CHANGE, paths: [file] }).length === 1;
+        expect(started).toBe(reads(pattern.split("/"), file.split("/")));
+      },
+    });
   });
 
   it("reads the short trigger forms", () => {
@@ -217,7 +262,7 @@ describe("the register of local answers", () => {
     };
     expect(step("x64").unavailable).toBeUndefined();
     expect(step("arm64")).toMatchObject({
-      unavailable: "it needs an x64 processor",
+      unavailable: "an x64 processor",
       standIn: { run: "node scripts/check-editor-evidence-origin.mjs" },
     });
   });
@@ -242,6 +287,59 @@ describe("the register of local answers", () => {
       "google/osv-scanner-action/osv-scanner-action",
       "zizmorcore/zizmor-action",
     ]);
+  });
+});
+
+describe("a planned job", () => {
+  const plan = (job, environment = ENVIRONMENT, finished = new Map(), jobs = {}, top = {}) => {
+    const definition = {
+      ...top,
+      jobs: { ...jobs, a: { "runs-on": "ubuntu-latest", steps: [], ...job } },
+    };
+    return planJob({ file: "w.yml", definition }, "a", finished, environment);
+  };
+  const strategy = { matrix: { os: ["x", "y"], n: [1] } };
+
+  it("carries the matrix values in its name unless the name uses the matrix", () => {
+    const names = (job) => plan({ strategy, ...job }).map(({ name }) => name);
+    expect(names({})).toEqual(["a (x, 1)", "a (y, 1)"]);
+    expect(names({ name: "Suite" })).toEqual(["Suite (x, 1)", "Suite (y, 1)"]);
+    expect(names({ name: "On ${{ matrix.os }}" })).toEqual(["On x", "On y"]);
+    expect(plan({ name: "Suite" })[0].name).toBe("Suite");
+  });
+
+  it("lets the job's variables win over the workflow's", () => {
+    const [job] = plan({ env: { B: "job" } }, ENVIRONMENT, new Map(), {}, { env: { A: 1, B: 2 } });
+    expect(job.env).toEqual({ A: 1, B: "job" });
+  });
+
+  it("does not answer when its matrix or name needs the workflow token", () => {
+    const github = { ...GITHUB, token: "hidden" };
+    const environment = { ...ENVIRONMENT, contexts: { ...ENVIRONMENT.contexts, github } };
+    const [job] = plan({ name: "x ${{ github.token }}" }, environment);
+    expect(job).toMatchObject({ name: "a" });
+    expect(job.reason).toContain("workflow token");
+    expect(job.result).toBeUndefined();
+  });
+
+  it("fails alone when a failed job left its matrix empty", () => {
+    const finished = new Map([["scope", combineLegs([{ result: "failure", outputs: {} }])]]);
+    const job = {
+      needs: "scope",
+      if: "!cancelled()",
+      strategy: { matrix: { os: "${{ fromJSON(needs.scope.outputs.list) }}" } },
+    };
+    const [leg] = plan(job, ENVIRONMENT, finished, { scope: { steps: [] } });
+    expect(leg).toMatchObject({ key: "w.yml/a", result: "failure", steps: [] });
+    expect(leg.crashed).toContain("JSON");
+  });
+
+  it("does not read a published action as one of this repository", () => {
+    const step = { uses: "./.github/actions/x" };
+    const docker = JSON.stringify({ runs: { using: "node24", main: "a.js" } });
+    const [job] = plan({ steps: [step] }, { ...ENVIRONMENT, readAction: () => docker });
+    expect(job.steps[0]).toMatchObject({ uses: "./.github/actions/x" });
+    expect(job.steps[0].steps).toBeUndefined();
   });
 });
 
@@ -290,13 +388,32 @@ describe("placement", () => {
   it("refuses runners, containers and hosts it cannot reproduce", () => {
     expect(placement(job(["self-hosted"]), null, MAC).reason).toContain("does not offer");
     expect(placement(job("gpu-large"), null, MAC).reason).toContain("gpu-large");
-    for (const setting of ["container", "services", "defaults", "continue-on-error"]) {
+    const unknown = ["container", "services", "defaults", "continue-on-error", "a-future-one"];
+    for (const setting of unknown) {
       const { reason } = placement(job("ubuntu-latest", [], { [setting]: {} }), null, MAC);
       expect(reason).toContain(setting);
     }
     const linuxHost = { platform: "linux", arch: "x64", containerArch: "x64" };
     expect(placement(job("macos-15"), null, linuxHost).reason).toContain("Apple silicon");
+    const intel = { ...MAC, arch: "x64" };
+    expect(placement(job("macos-15"), null, intel).reason).toContain("Apple silicon");
   });
+
+  it("runs the x64 leg only where containers are x64", () => {
+    const [{ workflow: file, job: id, key, value }] = X64_ONLY_LEGS;
+    const found = { ...job("ubuntu-latest"), workflow: file, id };
+    expect(placement(found, { [key]: value }, MAC).reason).toBe("needs an x64 processor");
+    expect(placement(found, { [key]: value }, { ...MAC, containerArch: "x64" })).toEqual({
+      lane: "linux",
+    });
+  });
+
+  it.each(["out=$(sudo id)", "true;sudo id", "sudo"])(
+    "sees that %s needs an administrator",
+    (run) => {
+      expect(placement(job("macos-15", [{ run }]), null, MAC).reason).toContain("administrator");
+    },
+  );
 });
 
 describe("jobs that depend on others", () => {
@@ -336,7 +453,23 @@ describe("jobs that depend on others", () => {
     expect(planJob(chain, "alarm", finished, ENVIRONMENT)).toHaveLength(1);
   });
 
-  it.each(["failure()", "needs.windows.outputs.x == 'y'"])(
+  it("skips a job behind one skipped further up, unless its condition says otherwise", () => {
+    const jobs = {
+      first: { if: "false", steps: [] },
+      second: { needs: "first", if: "!cancelled()", steps: [] },
+      plain: { "runs-on": "ubuntu-latest", needs: "second", steps: [] },
+      open: { "runs-on": "ubuntu-latest", needs: "second", if: "!cancelled()", steps: [] },
+    };
+    const chain = { file: "w.yml", definition: { jobs } };
+    const finished = new Map([
+      ["first", combineLegs([])],
+      ["second", combineLegs([{ result: "success", outputs: {} }])],
+    ]);
+    expect(planJob(chain, "plain", finished, ENVIRONMENT)).toEqual([]);
+    expect(planJob(chain, "open", finished, ENVIRONMENT)).toHaveLength(1);
+  });
+
+  it.each(["failure()", "Failure()", "!success()", "needs.windows.outputs.x == 'y'"])(
     "keeps a job in the report whose condition %s reads an unchecked job",
     (condition) => {
       const jobs = { ...definition.jobs, reader: { needs: "windows", if: condition, steps: [] } };
@@ -355,6 +488,7 @@ describe("jobs that depend on others", () => {
     [{ if: "contains(needs.*.outputs.relevant, 'true')" }, true],
     [{ if: "always()", env: { ALL: "${{ toJSON(needs) }}" } }, true],
     [{ strategy: { matrix: { a: "${{ fromJSON(needs.probe.outputs.relevant) }}" } } }, true],
+    [{ if: "true &&\nneeds.probe.outputs.relevant == 'true'" }, true],
     [{ if: "needs.probe.outputs.known == 'yes'" }, false],
     [{ if: "needs.probe.result == 'success'" }, false],
   ])("keeps %j in the report when it reads an unanswered output: %s", (settings, held) => {
@@ -388,5 +522,10 @@ describe("jobs that depend on others", () => {
       unchecked: false,
     });
     expect(combineLegs([]).result).toBe("skipped");
+    const later = [
+      { result: "success", outputs: { a: "1", b: "" } },
+      { result: "success", outputs: { a: "", b: "2" } },
+    ];
+    expect(combineLegs(later).outputs).toEqual({ a: "1", b: "2" });
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   evaluate,
@@ -9,6 +9,7 @@ import {
   UnavailableHereError,
   withoutToken,
 } from "../lib/ci-local/expressions.mjs";
+import { checkProperty } from "../../tests/support/property-testing.ts";
 
 function scopeOf(contexts = {}, failed = false) {
   return expressionScope(contexts, {
@@ -78,6 +79,45 @@ describe("GitHub expression evaluation", () => {
   });
 });
 
+describe("operators", () => {
+  it("compares two strings as text without case, and everything else as numbers", () => {
+    const scope = scopeOf({ a: { b: "10" } });
+    for (const [source, answer] of [
+      ["'b' > 'A'", true],
+      ["'a' < 'B'", true],
+      ["'10' < '9'", true],
+      ["a.b > 9", true],
+      ["'a' >= 'A'", true],
+      ["'a' <= 'A'", true],
+      ["'x' > 1", false],
+    ]) {
+      expect([source, evaluate(source, scope)]).toEqual([source, answer]);
+    }
+  });
+
+  it("does not call a function in a skipped branch, nor read an inherited name", () => {
+    const boom = vi.fn();
+    const scope = expressionScope({ a: {} }, { boom });
+    expect(evaluate("false && boom()", scope)).toBe(false);
+    expect(boom).not.toHaveBeenCalled();
+    expect(() => evaluate("constructor", scope)).toThrow("Unknown expression context");
+    expect(evaluate("a.constructor", scope)).toBeNull();
+  });
+
+  it("reads every quoted text back", async () => {
+    const pieces = ["'", "}}", "${{", "a", " ", "{", "\\"];
+    await checkProperty({
+      name: "quoted text in an expression",
+      generate: (random) =>
+        Array.from({ length: random.integer(0, 8) }, () => random.pick(pieces)).join(""),
+      property: (text) => {
+        const source = `<\${{ '${text.replaceAll("'", "''")}' }}>`;
+        expect(interpolate(source, scopeOf())).toBe(`<${text}>`);
+      },
+    });
+  });
+});
+
 describe("text around expressions", () => {
   const scope = expressionScope({ a: { b: 5 } });
 
@@ -105,6 +145,7 @@ describe("conditions", () => {
     expect(evaluateCondition("!cancelled() && github.event_name == 'pull_request'", scope)).toBe(
       true,
     );
+    expect(evaluateCondition("Always()", scope)).toBe(true);
     expect(evaluateCondition(undefined, scopeOf())).toBe(true);
   });
 });

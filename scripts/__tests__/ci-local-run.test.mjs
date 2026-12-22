@@ -1,13 +1,16 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { releaseLock, takeLock } from "../lib/ci-local/lock.mjs";
 import { exitCode, logTail, renderReport, summarize } from "../lib/ci-local/report.mjs";
 import {
   availableMemory,
   containerBudget,
+  LEAST_MACHINE_BYTES,
   LoadMonitor,
   openFiles,
   RUNNER_MEMORY_BYTES,
@@ -52,8 +55,10 @@ jobs:
 `;
 
 let directory;
+let before;
 
 beforeEach(() => {
+  before = process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
   directory = mkdtempSync(join(tmpdir(), "ci-local-run-"));
 });
 
@@ -156,6 +161,44 @@ describe("the scheduler", () => {
     expect(jobs["Quick check"].result).toBe("success");
   });
 
+  it("fails only a job whose matrix cannot be read, and says why", async () => {
+    const broken = `${WORKFLOW}
+  matrix:
+    name: Matrix
+    needs: slow
+    if: "!cancelled()"
+    strategy: { matrix: { os: "\${{ fromJSON(needs.slow.outputs.list) }}" } }
+    runs-on: ubuntu-latest
+    steps: [{ run: "true" }]
+`;
+    const change = { action: "synchronize", baseRef: "dev", paths: ["a.ts"] };
+    const workflows = triggeredWorkflows({ "ci.yml": broken }, change);
+    const { run, printed } = localRun(recordingLane({ slow: "failure" }), { workflows });
+    const jobs = await run.run();
+    expect(byName(jobs).Matrix).toMatchObject({ result: "failure" });
+    expect(byName(jobs)["Quick check"].result).toBe("success");
+    expect(printed.join("\n")).toMatch(/✘ Matrix: .*JSON/u);
+    expect(exitCode(summarize(jobs))).toBe(1);
+  });
+
+  it("ends as soon as its last job has ended", async () => {
+    await localRun(recordingLane()).run.run();
+    const timers = process.getActiveResourcesInfo().filter((name) => name === "Timeout");
+    expect(timers.length).toBeLessThanOrEqual(before);
+  });
+
+  it("tells the monitor about every start", async () => {
+    const started = vi.fn();
+    const monitor = { admits: () => true, sample: () => undefined, started };
+    await localRun(recordingLane(), { monitor }).run.run();
+    expect(started).toHaveBeenCalledTimes(4);
+  });
+
+  it("ends with the reason when a log cannot be written", async () => {
+    const { run } = localRun(recordingLane(), { directory: join(directory, "gone") });
+    await expect(run.run()).rejects.toThrow("ENOENT");
+  });
+
   it("does not run what the caller left out, nor what depends on it", async () => {
     const lane = recordingLane();
     const selects = ({ id }) => ["scope", "quick"].includes(id);
@@ -187,6 +230,14 @@ describe("a run narrowed with --job", () => {
   it("refuses a name no job has", async () => {
     const plan = await planOf();
     expect(() => selection(["slow", "typo"], plan, workflows)).toThrow('"typo"');
+  });
+
+  it("runs every leg of a named job whose condition only the change decides", () => {
+    const skipped = { id: "qualify", key: "ci.yml/qualify", name: "qualify", result: "skipped" };
+    const jobs = [{ file: "ci.yml", definition: { jobs: { qualify: {}, other: {} } } }];
+    const selects = selection(["qualify"], [skipped], jobs);
+    expect(selects({ id: "qualify", key: "ci.yml/qualify/macos" })).toBe(true);
+    expect(selects({ id: "other", key: "ci.yml/other" })).toBe(false);
   });
 
   it("reports a chosen name the change scope left without a job", async () => {
@@ -225,7 +276,7 @@ describe("the progress line", () => {
 describe("an aborted run", () => {
   it("starts no further job after stop()", async () => {
     const lane = recordingLane();
-    const { run } = localRun(lane);
+    const { run, printed } = localRun(lane);
     const execute = lane.execute;
     lane.execute = (job, log) => {
       if (job.id === "scope") run.stop();
@@ -233,6 +284,7 @@ describe("an aborted run", () => {
     };
     await run.run();
     expect(lane.order).toEqual(["scope"]);
+    expect(printed).toEqual(["▶ scope"]);
   });
 });
 
@@ -287,6 +339,8 @@ describe("the report", () => {
     const scan = { name: "scan", outcome: "skipped", unchecked: "the action x", command: false };
     const only = { ...partial, steps: [checkout, scan] };
     expect(exitCode(summarize([only]))).toBe(2);
+    const skipped = { name: "lint", outcome: "skipped", command: true };
+    expect(exitCode(summarize([{ ...only, steps: [checkout, scan, skipped] }]))).toBe(2);
     const lint = { name: "lint", outcome: "success", command: true };
     expect(exitCode(summarize([{ ...only, steps: [checkout, scan, lint] }]))).toBe(0);
   });
@@ -311,6 +365,13 @@ describe("the report", () => {
   it("says why a job without a result ended", () => {
     const crashed = { ...failed, steps: [], crashed: "ended with exit code 137" };
     expect(render([crashed])).toContain("Tests (0.5 min): ended with exit code 137");
+    const text = render([{ ...crashed, log: undefined }]);
+    expect(text).not.toContain("undefined");
+  });
+
+  it("lists the unchecked steps of a failed job as well", () => {
+    const steps = [...failed.steps, { name: "scan", outcome: "skipped", unchecked: "a secret" }];
+    expect(render([{ ...failed, steps }])).toContain("NOT CHECKED\n  Tests: scan (a secret)");
   });
 
   it("exits 1 for a failure and 0 otherwise", () => {
@@ -344,9 +405,11 @@ describe("the load limits", () => {
 
   it("never gives all containers together more than 90 % of the machine", () => {
     for (const cpuCount of [2, 4, 10, 12, 16, 24]) {
-      for (const memoryBytes of [18 * GIB, 64 * GIB, 115 * GIB]) {
+      for (const memoryBytes of [LEAST_MACHINE_BYTES, 18 * GIB, 64 * GIB, 115 * GIB]) {
         const budget = containerBudget({ cpuCount, memoryBytes });
+        expect(budget.parallel).toBeGreaterThanOrEqual(1);
         expect(budget.cpus * budget.parallel).toBeLessThanOrEqual(cpuCount * 0.9);
+        if (budget.parallel === 1) continue;
         expect(budget.memory * budget.parallel).toBeLessThanOrEqual(memoryBytes * 0.9);
       }
     }
@@ -370,23 +433,33 @@ describe("the load limits", () => {
   it("starts another job only when the last one has settled and the processors have room", () => {
     const state = { now: 0, busy: 0.2, available: 100 * GIB };
     const monitor = monitorWith(state);
+    const sampleAt = (now, busy) => {
+      Object.assign(state, { now, busy });
+      monitor.sample();
+    };
+    sampleAt(5_000, 0.2);
     monitor.started();
-    monitor.sample();
     expect(monitor.admits(0, 4)).toBe(true);
+    state.now = 24_999;
     expect(monitor.admits(1, 4)).toBe(false);
-    state.now = 20_000;
+    state.now = 25_000;
     expect(monitor.admits(1, 4)).toBe(true);
     expect(monitor.admits(4, 4)).toBe(false);
-    state.busy = 0.8;
-    monitor.sample();
+    sampleAt(30_000, 0.72);
     expect(monitor.admits(1, 4)).toBe(false);
+    // Too soon after the last reading to say anything about the load.
+    sampleAt(30_500, 1);
+    expect(monitor.peak.cpu).toBeCloseTo(0.72);
+    sampleAt(35_000, 0.69);
+    expect(monitor.admits(1, 4)).toBe(true);
     expect(monitor.peak).toMatchObject({ openFiles: 42 });
-    expect(monitor.peak.cpu).toBeCloseTo(0.8);
+    expect(monitor.peak.cpu).toBeCloseTo(0.72);
   });
 
   it("starts another job only when its memory fits below the reserve", () => {
-    const state = { now: 60_000, busy: 0.1, available: 28 * GIB };
+    const state = { now: 0, busy: 0.1, available: 28 * GIB };
     const monitor = monitorWith(state);
+    state.now = 60_000;
     monitor.sample();
     expect(monitor.admits(1, 4)).toBe(false);
     state.available = 30 * GIB;
@@ -414,6 +487,24 @@ describe("the load limits", () => {
   it.skipIf(process.platform === "win32")("counts the open files of this machine", () => {
     expect(openFiles()).toBeGreaterThan(0);
     expect(openFiles("win32")).toBe(0);
+  });
+});
+
+describe("the lock", () => {
+  const path = () => join(directory, "run.lock");
+
+  it("lets one run in and is free again afterwards", () => {
+    expect(takeLock(path(), "one")).toBeUndefined();
+    expect(() => takeLock(path(), "two")).toThrow(`process ${String(process.pid)}`);
+    releaseLock(path());
+    expect(takeLock(path(), "three")).toBeUndefined();
+  });
+
+  it("names the run that ended without cleaning up", () => {
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    takeLock(path(), "killed", pid);
+    expect(takeLock(path(), "next")).toBe("killed");
+    expect(JSON.parse(readFileSync(path(), "utf8"))).toEqual({ pid: process.pid, runId: "next" });
   });
 });
 

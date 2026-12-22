@@ -5,6 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   globSync,
@@ -45,9 +46,20 @@ function checkoutSource(ref) {
   return /^[0-9a-f]{40}$/u.test(ref) ? ref : `refs/heads/${ref}`;
 }
 
+/**
+ * Opens or closes the dependencies the prepared image holds. They stay closed until the job's own
+ * install step: on GitHub a step before it finds none.
+ */
+export function showPreparedTree(job, open) {
+  for (const path of globSync(["node_modules", "packages/*/node_modules"], {
+    cwd: job.paths.workspace,
+  })) {
+    chmodSync(join(job.paths.workspace, path), open ? 0o755 : 0);
+  }
+}
+
 function clearWorkspace(job) {
-  // The prepared image already holds the installed dependencies. A job that never installs must not
-  // see them: on GitHub its workspace starts empty.
+  // A job that never installs gets an empty workspace, as on GitHub.
   const kept = job.prepared ? ["node_modules", "packages"] : [];
   for (const entry of readdirSync(job.paths.workspace)) {
     if (!kept.includes(entry)) {
@@ -61,6 +73,7 @@ function checkout(inputs, job) {
   const { workspace, origin } = job.paths;
   const git = (...args) => execFileSync(job.git, args, { cwd: workspace, stdio: "inherit" });
   clearWorkspace(job);
+  if (job.prepared) showPreparedTree(job, false);
   git("init", "--quiet");
   git("remote", "add", "origin", origin);
   const source = checkoutSource(inputs.ref || job.sha);
@@ -106,8 +119,8 @@ function setupNode(inputs) {
   // The steps start the Node.js that runs this agent.
   const installed = process.version;
   if (installed !== `v${inputs["node-version"]}`) {
-    console.error(`Node.js ${inputs["node-version"]} is required, ${installed} is installed.`);
-    return { ok: false, outputs: {} };
+    // GitHub installs any version. A change of the pinned one asks for the old and the new version.
+    throw new UnavailableHereError(`Node.js ${inputs["node-version"]} (here ${installed})`);
   }
   console.log(`Node.js ${installed} is installed.`);
   return OK;
@@ -129,12 +142,22 @@ function cacheEntry(inputs, job) {
   };
 }
 
+/** As on GitHub, a cache that could not be read does not fail the job. The step reports a miss. */
+function copyStored(name, stored, target) {
+  try {
+    cpSync(stored, target, { recursive: true, verbatimSymlinks: true });
+    console.log(`Restored ${name} from an earlier local run.`);
+    return true;
+  } catch (error) {
+    console.log(`${name} was not restored: ${error.message}`);
+    return false;
+  }
+}
+
 function restoreCache(inputs, job) {
   const { stored, target } = cacheEntry(inputs, job);
   if (existsSync(stored)) {
-    cpSync(stored, target, { recursive: true, verbatimSymlinks: true });
-    console.log(`Restored ${inputs.path} from an earlier local run.`);
-    return { ok: true, outputs: { "cache-hit": "true" } };
+    return { ok: true, outputs: { "cache-hit": String(copyStored(inputs.path, stored, target)) } };
   }
   console.log(`No stored copy of ${inputs.path}.`);
   return { ok: true, outputs: { "cache-hit": "false" } };
@@ -178,9 +201,8 @@ function filesBelow(path) {
 
 function commonDirectory(paths) {
   let common = paths[0];
-  while (!paths.every((path) => path === common || path.startsWith(common + sep))) {
-    common = dirname(common);
-  }
+  const holds = (path) => path === common || path.startsWith(join(common, sep));
+  while (!paths.every(holds)) common = dirname(common);
   return common;
 }
 
@@ -189,6 +211,9 @@ function selectUpload(inputs, workspace) {
   const patterns = lines(inputs.path).map((path) =>
     path.endsWith("/") ? path.slice(0, -1) : path,
   );
+  if (patterns.some((pattern) => pattern.startsWith("!"))) {
+    throw new UnavailableHereError("actions/upload-artifact with an exclusion");
+  }
   const roots = patterns.map((path) => {
     const segments = path.split("/");
     const wildcard = segments.findIndex((segment) => segment.includes("*"));
@@ -224,6 +249,10 @@ function uploadArtifact(inputs, job) {
     return { ok: inputs["if-no-files-found"] !== "error", missing: true, outputs: {} };
   }
   const target = join(job.paths.artifacts, inputs.name);
+  if (existsSync(target) && inputs.overwrite !== "true") {
+    console.error(`An artifact named ${inputs.name} already exists in this run.`);
+    return { ok: false, outputs: {} };
+  }
   rmSync(target, { recursive: true, force: true });
   for (const file of files) cpSync(file, join(target, relative(root, file)));
   console.log(`Stored ${String(files.length)} file(s) as artifact ${inputs.name}.`);

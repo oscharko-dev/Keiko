@@ -24,6 +24,7 @@ import {
   sealOrigin,
 } from "./lib/ci-local/candidate.mjs";
 import { LinuxLane, MacLane } from "./lib/ci-local/lanes.mjs";
+import { releaseLock, takeLock } from "./lib/ci-local/lock.mjs";
 import { ancestors, NOT_SELECTED, triggeredWorkflows } from "./lib/ci-local/plan.mjs";
 import { exitCode, isPartial, renderReport, summarize } from "./lib/ci-local/report.mjs";
 import { containerBudget, LEAST_MACHINE_BYTES, LoadMonitor } from "./lib/ci-local/resources.mjs";
@@ -159,7 +160,11 @@ export function selection(wanted, plan, workflows) {
     const workflow = workflows.find(({ file }) => key.startsWith(`${file}/`));
     for (const need of ancestors(workflow, id)) needed.add(`${workflow.file}/${need}`);
   }
-  return ({ key, id }) => keys.has(key) || needed.has(`${key.split("/")[0]}/${id}`);
+  // The plan skips a job whose condition the change decides. Named, it stands for all its legs.
+  return ({ key, id }) => {
+    const whole = `${key.split("/")[0]}/${id}`;
+    return keys.has(key) || keys.has(whole) || needed.has(whole);
+  };
 }
 
 function print(line) {
@@ -203,6 +208,20 @@ function createLanes(candidate, context, directory, cacheRoot) {
   };
 }
 
+function lockFor(path, runId) {
+  try {
+    return takeLock(path, runId);
+  } catch (error) {
+    throw new CandidateError(error.message);
+  }
+}
+
+/** A run that was killed could not remove its containers and volumes. */
+async function removeLeftovers(runId, { docker }) {
+  print(`Removing what the run ${runId} left behind when it was ended.`);
+  await new LinuxLane({ runId, docker }).dispose();
+}
+
 async function prepareLinux(candidate, lane) {
   sealOrigin(candidate.origin);
   const manifests = candidate.reader.manifests();
@@ -227,12 +246,19 @@ async function measure(candidate, options, context, directory) {
     print,
   });
   // Before the first container starts: the preparation is the longest part of a first run.
+  const lock = join(options.directory, "run.lock");
+  const abandoned = lockFor(lock, context.runId);
   const dispose = createShutdown(async () => {
     run.stop();
-    await Promise.all([lanes.macos.dispose(), lanes.linux.dispose()]);
-    rmSync(candidate.origin, { recursive: true, force: true });
+    try {
+      await Promise.all([lanes.macos.dispose(), lanes.linux.dispose()]);
+      rmSync(candidate.origin, { recursive: true, force: true });
+    } finally {
+      releaseLock(lock);
+    }
   }, print);
   try {
+    if (abandoned !== undefined) await removeLeftovers(abandoned, context);
     print(`Preparing the image and the dependencies. Log: ${join(directory, "prepare.log")}`);
     await prepareLinux(candidate, lanes.linux);
     const jobs = await run.run();
@@ -241,7 +267,8 @@ async function measure(candidate, options, context, directory) {
     const { peak } = monitor;
     const names = ({ name }) => isNamed(options.jobs, name);
     const elapsed = Date.now() - started;
-    return { identity: candidate.identity, jobs, names, elapsed, peak, directory };
+    const { identity } = candidate;
+    return { identity, jobs, names, elapsed, peak, directory, limits: context.limits };
   } finally {
     // The answers stand although something could not be removed; the warning says what to look for.
     await dispose().catch((error) => print(`Warning: ${error.message}`));
@@ -263,12 +290,15 @@ function writeRecord(run) {
     elapsed: job.elapsed,
     steps: job.steps,
   }));
-  const { identity, elapsed, peak } = run;
-  const record = { version: 1, identity, elapsed, peak, jobs };
+  const { identity, elapsed, peak, limits } = run;
+  const record = { version: 1, identity, elapsed, peak, limits, jobs };
   writeFileSync(join(run.directory, "result.json"), JSON.stringify(record, null, 2));
 }
 
 async function dockerMachine(docker) {
+  if (process.platform === "win32") {
+    throw new CandidateError("This runs on macOS and Linux. Windows is not supported.");
+  }
   const machine = await LinuxLane.machine(docker);
   if (machine === undefined) throw new CandidateError("Docker is not running. Start it first.");
   if (machine.memoryBytes < LEAST_MACHINE_BYTES) {

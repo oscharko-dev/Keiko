@@ -6,9 +6,9 @@ import { readFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 
 /**
- * A hosted runner has 4 cores and 16 GB, and so does every container. The memory limit is part of
- * the measurement: V8 derives its heap limit from it, and below 15 GB that limit drops from 8 GB to
- * 2 GB, which breaks checks that pass on GitHub.
+ * A hosted runner has 4 cores and 16 GB. A container gets as much memory and up to as many cores.
+ * The memory limit is part of the measurement: V8 derives its heap limit from it, and below 15 GB
+ * that limit drops from 8 GB to 2 GB, which breaks checks that pass on GitHub.
  */
 const RUNNER_CPUS = 4;
 export const RUNNER_MEMORY_BYTES = 16 * 1024 ** 3;
@@ -17,11 +17,14 @@ const CEILING = 0.9;
 /** One more job adds up to four cores, so the machine must be clearly below the ceiling. */
 const ADMISSION_CPU = 0.7;
 const SETTLE_MS = 20_000;
+/** Over a shorter span the processor times say nothing about the load. */
+const LEAST_SPAN_MS = 1_000;
 
 /**
  * The size of one job container and how many may run at once inside this Docker machine. Together
- * they never get more than 90 % of its processors and memory. A job averages about two processors,
- * so more jobs with a smaller share each finish earlier than fewer jobs with four.
+ * they never get more than 90 % of its processors, and two or more never more than 90 % of its
+ * memory. A job averages about two processors, so more jobs with a smaller share each finish earlier
+ * than fewer jobs with four.
  */
 export function containerBudget({ cpuCount, memoryBytes }, requested) {
   const byMemory = Math.floor((memoryBytes * CEILING) / RUNNER_MEMORY_BYTES);
@@ -81,18 +84,25 @@ export class LoadMonitor {
     this.readCpu = readCpu;
     this.readFiles = readFiles;
     this.previous = readCpu();
+    this.sampled = now();
     this.lastStart = Number.NEGATIVE_INFINITY;
     this.busy = 1;
     this.available = 0;
     this.peak = { cpu: 0, memory: 0, openFiles: 0 };
   }
 
-  sample() {
+  sampleCpu() {
+    if (this.now() - this.sampled < LEAST_SPAN_MS) return;
+    this.sampled = this.now();
     const current = this.readCpu();
     const total = current.total - this.previous.total;
     if (total > 0) this.busy = 1 - (current.idle - this.previous.idle) / total;
     this.previous = current;
     this.peak.cpu = Math.max(this.peak.cpu, this.busy);
+  }
+
+  sample() {
+    this.sampleCpu();
     this.available = this.readMemory();
     this.peak.memory = Math.max(this.peak.memory, 1 - this.available / this.memoryBytes);
     this.peak.openFiles = Math.max(this.peak.openFiles, this.readFiles());

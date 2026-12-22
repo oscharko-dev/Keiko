@@ -3,9 +3,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,9 +15,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { showPreparedTree } from "../lib/ci-local/actions.mjs";
 import { hashFiles, parseCommandFile, runJob } from "../lib/ci-local/job-agent.mjs";
 import { createCandidate, currentBase, gitIn, sealOrigin } from "../lib/ci-local/candidate.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { checkProperty } from "../../tests/support/property-testing.ts";
 
 let root;
 
@@ -24,6 +28,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -207,10 +213,15 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
   it.each([
     ["an expression nobody can parse", "echo ${{ unknownFunction() }}"],
     ["a command file nobody can parse", 'echo "a<<END" >> "$GITHUB_OUTPUT"'],
+    ["a value of several lines written as one", 'printf "a=1\\n2\\n" >> "$GITHUB_OUTPUT"'],
   ])("ends what earlier steps left running after %s", async (_name, run) => {
     const pid = join(root, "pid");
     const background = { run: `sleep 60 & echo $! > "${pid}"` };
-    await expect(runJob(specOf([background, { run }]))).rejects.toThrow();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const steps = [background, { run }, { run: "true" }, { if: "always()", run: "true" }];
+    const result = await runJob(specOf(steps));
+    expect(result.result).toBe("failure");
+    expect(outcomes(result)).toEqual(["success", "failure", "skipped", "success"]);
     const left = Number(readFileSync(pid, "utf8"));
     await vi.waitFor(() => expect(() => process.kill(left, 0)).toThrow("ESRCH"), { timeout: 5000 });
   });
@@ -242,15 +253,150 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(outcomes(bad)).toEqual(["failure", "failure", "skipped"]);
   });
 
+  it("gives a composite action its own steps and status, and the job its own back", async () => {
+    const word = { id: "word", run: "echo a=outer >> $GITHUB_OUTPUT" };
+    const inner = { label: "inner", id: "word", run: "echo a=inner >> $GITHUB_OUTPUT" };
+    const reads = { run: 'test "${{ steps.word.outputs.a }}" = outer' };
+    expect(outcomes(await runJob(specOf([word, { steps: [inner] }, reads])))).toEqual([
+      "success",
+      "success",
+      "success",
+      "success",
+    ]);
+    const cleanup = { if: "always()", steps: [{ label: "inner", run: "true" }] };
+    const failed = await runJob(specOf([{ run: "exit 1" }, cleanup, { run: "true" }]));
+    expect(failed.result).toBe("failure");
+    expect(outcomes(failed)).toEqual(["failure", "success", "success", "skipped"]);
+  });
+
+  it("tolerates the failure of a composite action that may fail", async () => {
+    const soft = { "continue-on-error": true, steps: [{ label: "inner", run: "exit 1" }] };
+    const result = await runJob(specOf([soft, { run: "true" }]));
+    expect(result.result).toBe("success");
+    expect(outcomes(result)).toEqual(["failure", "success", "success"]);
+  });
+
+  it("lets a condition read the step's own variables, unknown ones only when it reads them", async () => {
+    const env = { MODE: "yes", TOKEN: "${{ secrets.T }}" };
+    const steps = [
+      { if: "env.MODE == 'yes'", env: { MODE: "yes" }, run: "true" },
+      { if: "env.MODE == 'no'", env, run: "true" },
+      { if: "env.TOKEN != ''", env, run: "true" },
+    ];
+    const result = await runJob(specOf(steps));
+    expect(
+      result.steps.map(({ outcome, unchecked }) => [outcome, unchecked !== undefined]),
+    ).toEqual([
+      ["success", false],
+      ["skipped", false],
+      ["skipped", true],
+    ]);
+  });
+
+  it("orders PATH and variables as GitHub does", async () => {
+    const set = [
+      "echo A=file >> $GITHUB_ENV",
+      "echo B=file >> $GITHUB_ENV",
+      'echo "PATH=/from-env:$PATH" >> $GITHUB_ENV',
+      "echo /first >> $GITHUB_PATH",
+    ].join("\n");
+    const check =
+      'test "$A" = step && test "$B" = file && [ "${PATH#/second:/first:/from-env:}" != "$PATH" ]';
+    const steps = [
+      { run: set },
+      { run: "echo /second >> $GITHUB_PATH" },
+      { run: check, env: { A: "step" } },
+      {
+        run: '[ "${PATH#/second:/first:/own:}" != "$PATH" ]',
+        env: { PATH: `/own:${process.env.PATH}` },
+      },
+    ];
+    expect(outcomes(await runJob(specOf(steps)))).toEqual(
+      Array.from({ length: 4 }, () => "success"),
+    );
+  });
+
+  it("fails a step whose folder does not exist, and nothing else", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const steps = [
+      { run: "true", "working-directory": "gone" },
+      { if: "always()", run: "true" },
+    ];
+    expect(outcomes(await runJob(specOf(steps)))).toEqual(["failure", "success"]);
+  });
+
+  it("runs the plan's stand-in only when the checked commit has it", async () => {
+    const standIn = { name: "part", script: "part.sh", run: "sh part.sh" };
+    const step = { run: "true", unavailable: "an x64 processor", standIn };
+    const without = await runJob(specOf([step]));
+    expect(without.steps.map(({ unchecked }) => unchecked)).toEqual([
+      "needs an x64 processor, which only GitHub has",
+    ]);
+    const withIt = await runJob(specOf([{ run: "echo exit 1 > part.sh" }, step]));
+    expect(withIt.result).toBe("failure");
+    expect(withIt.steps.at(-1)).toMatchObject({ standIn: true, outcome: "failure" });
+  });
+
+  it.each(["toJSON(steps)", "toJSON(steps.ask)", "steps['ask'].outcome", "steps.*.outcome"])(
+    "does not answer a step that reads %s of an unchecked step",
+    async (read) => {
+      const ask = { id: "ask", run: "true", env: { TOKEN: "${{ secrets.X }}" } };
+      const other = { id: "ask-more", run: "true" };
+      const steps = [
+        ask,
+        other,
+        { run: `echo '\${{ ${read} }}'` },
+        { run: "echo ${{ steps.ask-more.outcome }}" },
+      ];
+      const result = await runJob(specOf(steps));
+      expect(result.steps.map(({ unchecked }) => unchecked !== undefined)).toEqual([
+        true,
+        false,
+        true,
+        false,
+      ]);
+    },
+  );
+
+  it.each([
+    [{ uses: "actions/checkout@x", with: { submodules: true } }, "submodules"],
+    [{ uses: "actions/cache@x", with: { path: "a\nb", key: "k" } }, "several paths"],
+    [{ uses: "actions/upload-artifact@x", with: { name: "a", path: "x\n!x/y" } }, "exclusion"],
+    [{ uses: "actions/upload-artifact@x", with: { name: "a", path: "x", extra: "" } }, undefined],
+  ])("does not answer %j", async (step, reason) => {
+    const [answer] = (await runJob(specOf([step]))).steps;
+    if (reason === undefined) expect(answer.unchecked).toBeUndefined();
+    else expect(answer.unchecked).toContain(reason);
+  });
+
+  it("keeps the prepared install out of reach until the job installs", async () => {
+    const tree = join(root, "workspace", "node_modules", "left");
+    mkdirSync(tree, { recursive: true });
+    mkdirSync(join(root, "workspace", "packages", "a", "node_modules"), { recursive: true });
+    const git = gitIn(join(root, "workspace"));
+    git("init", "--quiet");
+    git("commit", "--quiet", "--allow-empty", "-m", "a");
+    const spec = specOf([], { prepared: true, manifests: "" });
+    showPreparedTree(spec, false);
+    const mode = (path) => statSync(join(root, "workspace", path)).mode & 0o777;
+    const folders = ["node_modules", "packages/a/node_modules"];
+    expect(folders.map(mode)).toEqual([0, 0]);
+    spec.job.steps = [{ label: "install", run: spec.installCommand }];
+    expect((await runJob(spec)).result).toBe("success");
+    expect(folders.map(mode)).toEqual([0o755, 0o755]);
+  });
+
   it("stops a step at its time limit", async () => {
     const result = await runJob(specOf([{ run: "sleep 30", "timeout-minutes": 0.005 }]));
     expect(result.result).toBe("failure");
   });
 
   it("counts the job's time limit over all its steps", async () => {
-    const steps = [{ run: "sleep 0.3" }, { run: "sleep 30", "timeout-minutes": 5 }];
-    const result = await runJob(specOf(steps, { timeoutMinutes: 0.01 }));
-    expect(outcomes(result)).toEqual(["success", "failure"]);
+    const clock = vi.spyOn(Date, "now");
+    const spec = specOf([{ run: "sleep 30", "timeout-minutes": 5 }], { timeoutMinutes: 2 });
+    // The job starts at 0. By its first step nearly all of its time is gone.
+    clock.mockReturnValueOnce(0).mockReturnValue(2 * 60_000 - 50);
+    expect(outcomes(await runJob(spec))).toEqual(["failure"]);
   });
 
   it("takes the prepared install once, and only on the manifests it was made from", async () => {
@@ -291,6 +437,31 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(outcomes(result)).toEqual([...Array.from({ length: 7 }, () => "success"), "failure"]);
   });
 
+  it("treats hidden files, patterns and names of artifacts as GitHub does", async () => {
+    const upload = (name, path, extra) => ({
+      uses: "actions/upload-artifact@x",
+      with: { name, path, ...extra },
+    });
+    const fetch = (extra) => ({ uses: "actions/download-artifact@x", with: extra });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const steps = [
+      { run: "mkdir -p out/.hid; echo 1 > out/a; echo 2 > out/.hid/b; echo 3 > c" },
+      upload("a.b", "out/"),
+      upload("axb", "c"),
+      upload("xa.b", "c"),
+      fetch({ pattern: "a.*", path: "in" }),
+      { run: 'test "$(ls -A in)" = a.b && test "$(ls -A in/a.b)" = a' },
+      upload("axb", "out/a", { overwrite: true }),
+      fetch({ name: "axb", path: "again" }),
+      { run: 'test "$(ls -A again)" = a' },
+      upload("two", `out/a\n${join(root, "far")}`),
+      upload("axb", "c"),
+    ];
+    writeFileSync(join(root, "far"), "far");
+    const result = await runJob(specOf(steps));
+    expect(outcomes(result)).toEqual([...Array.from({ length: 10 }, () => "success"), "failure"]);
+  });
+
   it("fails an upload that finds nothing, unless an unchecked step would have written it", async () => {
     const upload = {
       uses: "actions/upload-artifact@x",
@@ -309,6 +480,30 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect((await runJob(specOf([cache, fill]))).result).toBe("success");
   });
 
+  it("reports a miss when a stored cache cannot be read", async () => {
+    const cache = { id: "c", uses: "actions/cache/restore@x", with: { path: "a/b", key: "k 3" } };
+    mkdirSync(join(root, "cache", "k_3"), { recursive: true });
+    const blocked = { run: "touch a" };
+    const miss = { if: "steps.c.outputs.cache-hit == 'false'", run: "true" };
+    expect(outcomes(await runJob(specOf([blocked, cache, miss])))).toEqual([
+      "success",
+      "success",
+      "success",
+    ]);
+  });
+
+  it("does not store what a restore-only step names, and keeps the first copy of a key", async () => {
+    const step = (uses) => ({ uses, with: { path: "~/tool", key: "k-4" } });
+    vi.stubEnv("HOME", root);
+    const fill = (text) => ({ run: `mkdir -p "$HOME/tool"; echo ${text} > "$HOME/tool/f"` });
+    await runJob(specOf([step("actions/cache/restore@x"), fill("one")]));
+    expect(existsSync(join(root, "cache", "k-4"))).toBe(false);
+    await runJob(specOf([step("actions/cache@x"), fill("two")]));
+    await runJob(specOf([step("actions/cache@x"), fill("three")]));
+    expect(readFileSync(join(root, "cache", "k-4", "f"), "utf8")).toBe("two\n");
+    expect(readdirSync(join(root, "cache"))).toEqual(["k-4"]);
+  });
+
   it("restores a cache only after a green job stored it", async () => {
     const cache = { id: "c", uses: "actions/cache@x", with: { path: "tool", key: "k-1" } };
     const fill = { run: "mkdir -p tool; echo x > tool/f" };
@@ -320,13 +515,14 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(outcomes(await runJob(specOf([cache, hit])))).toEqual(["success", "success"]);
   });
 
-  it("refuses another Node.js version than the workflow names", async () => {
+  it("does not answer for another Node.js version than its own", async () => {
     const step = (version) => ({
       uses: "actions/setup-node@x",
       with: { "node-version": version, "package-manager-cache": false },
     });
     expect((await runJob(specOf([step(process.versions.node)]))).result).toBe("success");
-    expect((await runJob(specOf([step("1.0.0")]))).result).toBe("failure");
+    const [other] = (await runJob(specOf([step("1.0.0")]))).steps;
+    expect(other.unchecked).toContain("Node.js 1.0.0");
   });
 });
 
@@ -334,6 +530,31 @@ describe("command files and hashes", () => {
   it("rejects an unterminated value and ignores blank lines", () => {
     expect(parseCommandFile("a=1\n\nb=x=y\n")).toEqual({ a: "1", b: "x=y" });
     expect(() => parseCommandFile("a<<END\nvalue\n")).toThrow("Unterminated");
+    for (const row of ["second line", "=value"]) {
+      expect(() => parseCommandFile(`a=1\n${row}\n`)).toThrow("neither NAME=value");
+    }
+  });
+
+  it("reads back every value a step can write", async () => {
+    const pieces = ["a", "=", "<<", "END", "\n", " ", "#", "é"];
+    await checkProperty({
+      name: "command file round trip",
+      generate: (random) =>
+        Array.from({ length: random.integer(1, 4) }, () =>
+          Array.from({ length: random.integer(0, 6) }, () => random.pick(pieces)).join(""),
+        ),
+      property: (values) => {
+        const rows = values.map((value, index) =>
+          value.includes("\n")
+            ? `n${String(index)}<<KEIKO_EOF\n${value}\nKEIKO_EOF\n`
+            : `n${String(index)}=${value}\n`,
+        );
+        const expected = Object.fromEntries(
+          values.map((value, index) => [`n${String(index)}`, value]),
+        );
+        expect(parseCommandFile(rows.join(""))).toEqual(expected);
+      },
+    });
   });
 
   it("hashes the same files to the same value and answers nothing for no match", () => {

@@ -98,7 +98,7 @@ export function renderReport(run) {
     rows.push("", "FAILED");
     for (const job of summary.failed) {
       rows.push(`  ${job.name} (${minutes(job.elapsed)}): ${failedSteps(job).join("; ")}`);
-      rows.push(`    ${job.log}`);
+      if (job.log !== undefined) rows.push(`    ${job.log}`);
     }
   }
   if (summary.unchecked.length > 0) {

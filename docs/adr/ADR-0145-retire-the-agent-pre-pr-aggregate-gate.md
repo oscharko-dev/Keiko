@@ -39,7 +39,8 @@ to push. It keeps no list of checks: a job or step added to a workflow is part o
 It replaces the hand-kept list in `docker/gates/run-gates.sh`. It reports every job and step it cannot
 answer as not checked, and the required CI run remains the arbiter. Behaviour and limits:
 [`docs/qa/local-ci.md`](../qa/local-ci.md). `npm run check:before-push` reads the short checks from the same
-files and runs them in minutes; its only list names what it leaves out, with the reason. The targeted commands stay the loop while working.
+files and runs them in minutes. It recognizes a check by the name of its command, and it lists what it leaves
+out, with the reason. The targeted commands stay the loop while working.
 
 ## Consequences
 

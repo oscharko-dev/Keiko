@@ -1,12 +1,14 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -18,7 +20,9 @@ import { finished } from "node:stream/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LinuxLane, MacLane, privateNode } from "../lib/ci-local/lanes.mjs";
+import { LinuxLane, MacLane } from "../lib/ci-local/lanes.mjs";
+import { approvedRelease, nodeRelease } from "../lib/ci-local/node-release.mjs";
+import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
 const CONTEXTS = {
   github: {
@@ -32,19 +36,26 @@ const CONTEXTS = {
 const LIMITS = { cpus: 4, memory: 1024, parallel: 2, arch: "arm64" };
 
 let root;
+let logs;
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ci-local-lanes-")));
   mkdirSync(join(root, "state"));
+  logs = [];
 });
 
-afterEach(() => {
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  // A stream opens its file later; the folder must not be gone by then.
+  await Promise.all(logs.map((log) => finished(log.end())));
   rmSync(root, { recursive: true, force: true });
 });
 
 function jobOf(steps, overrides = {}) {
   return {
     id: "suite",
+    workflow: "ci.yml",
     key: "ci.yml/suite",
     definition: {},
     needs: {},
@@ -68,6 +79,7 @@ function fakeDocker() {
   const body = `#!/bin/sh
 state="${join(root, "state")}"
 printf '%s\\n' "$*" >> "$state/calls"
+case "$1" in ps|rm|volume) /bin/ps -o pgid= -p $$ >> "$state/groups" ;; esac
 case "$1" in
   info) [ -f "$state/down" ] && exit 1; echo "\${FAKE_INFO:-12 100 aarch64}" ;;
   image)
@@ -79,12 +91,16 @@ case "$1" in
     [ -f "$state/$(echo "$3" | cut -d: -f1)" ] ;;
   build)
     if [ -f "$state/hang" ]; then touch "$state/hanging"; exec sleep 60; fi
+    [ ! -f "$state/build-fails" ] || exit 1
     touch "$state/keiko-ci-runner" ;;
   commit) touch "$state/keiko-ci-deps" ;;
   exec) case "$*" in *" bash "*) cat > "$state/install"; [ ! -f "$state/install-fails" ] ;; esac ;;
   run) case "$*" in *job-agent.mjs*) cat > "$state/spec"; [ ! -f "$state/crash" ] || exit 137 ;; esac ;;
   cp) case "$2" in *result.json) [ -f "$state/crash" ] || cp "$state/result.json" "$3" ;; esac ;;
-  ps) [ -f "$state/leftover" ] && echo abc; exit 0 ;;
+  ps)
+    if [ -f "$state/hang-ps" ]; then exec sleep 60; fi
+    [ -f "$state/leftover" ] && echo abc
+    exit 0 ;;
   volume) if [ -f "$state/in-use" ]; then rm "$state/in-use"; exit 1; fi ;;
 esac
 `;
@@ -100,7 +116,7 @@ const calls = () =>
     .split("\n");
 const PREPARE = { origin: "/origin.git", manifests: "manifests", sha: "f".repeat(40) };
 
-function linuxLane() {
+function linuxLane(overrides = {}) {
   return new LinuxLane({
     runId: "r1",
     directory: root,
@@ -108,11 +124,14 @@ function linuxLane() {
     limits: LIMITS,
     docker: fakeDocker(),
     retryMs: 1,
+    ...overrides,
   });
 }
 
 function logFile() {
-  return createWriteStream(join(root, "job.log"));
+  const log = createWriteStream(join(root, "job.log"));
+  logs.push(log);
+  return log;
 }
 
 describe.skipIf(process.platform === "win32")("the Linux lane", () => {
@@ -161,6 +180,7 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     const lane = linuxLane();
     await lane.prepare(PREPARE);
     expect(lane.image).toMatch(/^keiko-ci-runner:/u);
+    expect(calls().some((call) => call.startsWith("commit"))).toBe(false);
     state("result.json", JSON.stringify({ result: "success", outputs: {}, steps: [] }));
     await lane.execute(jobOf([], { prepared: true }), logFile());
     expect(JSON.parse(readFileSync(join(root, "state", "spec"), "utf8")).prepared).toBe(false);
@@ -174,17 +194,62 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     expect(await lane.execute(jobOf([]), logFile())).toEqual(answer);
     const start = calls().find((call) => call.includes("job-agent.mjs") && call.startsWith("run"));
     expect(start).not.toContain("unconfined");
+    expect(start).toContain("run -i --init --pull=never ");
     expect(start).toContain("--cpus=4 --memory=1024 --memory-swap=1024");
     const volumes = start.match(/--volume \S+/gu);
     expect(volumes).toHaveLength(3);
     for (const volume of volumes) expect(volume).toMatch(/^--volume keiko-ci-/u);
+    expect(volumes[0]).toMatch(/:ro$/u);
+    const name = / --name (\S+)/u.exec(start)[1];
+    expect(calls().at(-1)).toBe(`rm -f ${name}`);
     const spec = JSON.parse(readFileSync(join(root, "state", "spec"), "utf8"));
     expect(spec.environment).toMatchObject({
       GITHUB_BASE_REF: "dev",
       GITHUB_JOB: "suite",
       RUNNER_ARCH: "ARM64",
       RUNNER_OS: "Linux",
+      KEIKO_LOCAL_GATE_CONTAINER: "1",
     });
+    expect(spec.paths.artifacts).toBe("/home/runner/artifacts/ci.yml");
+  });
+
+  it("hands the prepared install to a job that installs, with its manifests", async () => {
+    state("result.json", JSON.stringify({ result: "success", outputs: {}, steps: [] }));
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    const copied = calls().filter((call) => call.startsWith("cp "));
+    for (const file of ["job-agent.mjs", "actions.mjs", "expressions.mjs"]) {
+      expect(copied.some((call) => call.includes(`/${file} `))).toBe(true);
+    }
+    expect(calls()).toContain("rm -f keiko-ci-prepare-r1");
+    await lane.execute(jobOf([], { prepared: true }), logFile());
+    const spec = JSON.parse(readFileSync(join(root, "state", "spec"), "utf8"));
+    expect(spec).toMatchObject({ prepared: true, manifests: "manifests" });
+  });
+
+  it("keeps the installed folders and nothing else in the prepared image", async () => {
+    await linuxLane().prepare(PREPARE);
+    const [source, work, bin] = ["source", "work", "bin"].map((name) => join(root, name));
+    mkdirSync(join(source, "packages", "a"), { recursive: true });
+    writeFileSync(join(source, "packages", "a", "index.ts"), "");
+    writeFileSync(join(source, "package.json"), "{}");
+    const git = resolveHostExecutable("git");
+    const run = (...args) => execFileSync(git, args, { cwd: source, encoding: "utf8" });
+    run("init", "--quiet");
+    run("add", ".");
+    const identity = ["-c", "user.name=a", "-c", "user.email=a@b.invalid"];
+    run(...identity, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "a");
+    mkdirSync(bin);
+    const npm = "#!/bin/sh\nmkdir -p node_modules/x packages/a/node_modules/y\n";
+    writeFileSync(join(bin, "npm"), npm, { mode: 0o755 });
+    mkdirSync(work);
+    const script = readFileSync(join(root, "state", "install"), "utf8")
+      .replace(/file:\S+/u, `file://${source}`)
+      .replace(PREPARE.sha, run("rev-parse", "HEAD").trim());
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    execFileSync("/bin/bash", ["-eo", "pipefail"], { cwd: work, env, input: script });
+    expect(readdirSync(work).toSorted()).toEqual(["node_modules", "packages"]);
+    expect(readdirSync(join(work, "packages", "a"))).toEqual(["node_modules"]);
   });
 
   it("lifts Docker's restrictions for a job that prepares the sandbox", async () => {
@@ -205,6 +270,35 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
       result: "failure",
       crashed: "ended with exit code 137",
     });
+  });
+
+  it("fails the preparation when a docker command fails", async () => {
+    state("build-fails");
+    await expect(linuxLane().prepare(PREPARE)).rejects.toThrow("docker build failed (exit 1)");
+  });
+
+  it("never removes the image it is about to use", async () => {
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    const images = ["e", "d", "c"].map((tag) => `keiko-ci-deps:${tag}`);
+    state("images", [...images, lane.image].join("\n"));
+    await lane.prepare(PREPARE);
+    expect(calls()).not.toContain(`image rm ${lane.image}`);
+  });
+
+  it("gives up the clean-up when Docker does not answer, and says how to finish it", async () => {
+    state("hang-ps");
+    const ended = linuxLane({ limitMs: 50 }).dispose();
+    await expect(ended).rejects.toThrow("docker rm -f $(docker ps -aq --filter label=keiko-ci-run");
+  });
+
+  it("cleans up out of reach of a second Ctrl-C", async () => {
+    await linuxLane().dispose();
+    const own = execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(process.pid)]).toString();
+    const groups = readFileSync(join(root, "state", "groups"), "utf8")
+      .trim()
+      .split(/\s+/u);
+    expect(groups).not.toContain(own.trim());
   });
 
   it("ends a docker command that is still running, such as the first install", async () => {
@@ -245,58 +339,61 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
 });
 
 describe.skipIf(process.platform === "win32")("the macOS lane", () => {
-  const macLane = () =>
+  /** A Node.js release as the archive lays it out: links to npm stay relative. */
+  function release() {
+    const folder = join(root, "release");
+    const bin = join(root, "release", "bin");
+    mkdirSync(join(folder, "lib"), { recursive: true });
+    mkdirSync(bin);
+    const start = `#!/bin/sh\nexec "${process.execPath}" "$@"\n`;
+    writeFileSync(join(bin, "node"), start, { mode: 0o755 });
+    for (const name of ["npm", "npx"]) {
+      writeFileSync(join(folder, "lib", `${name}.js`), "");
+      symlinkSync(join("..", "lib", `${name}.js`), join(bin, name));
+    }
+    return folder;
+  }
+
+  const macLane = (overrides = {}) =>
     new MacLane({
       directory: root,
       origin: join(root, "origin.git"),
       contexts: CONTEXTS,
       cache: join(root, "cache"),
+      release,
+      ...overrides,
     });
 
   it("gives a job its own home and nothing of the developer's environment", async () => {
-    process.env.KEIKO_TEST_DEVELOPER_VALUE = "private";
-    try {
-      const run = `test "$HOME" != "${process.env.HOME ?? ""}" && test -z "$KEIKO_TEST_DEVELOPER_VALUE" && test "$RUNNER_OS" = macOS && test "\${#TMPDIR}" -lt 80 && test -d "$TMPDIR"`;
-      expect(await macLane().execute(jobOf([{ run }]), logFile())).toMatchObject({
-        result: "success",
-      });
-    } finally {
-      delete process.env.KEIKO_TEST_DEVELOPER_VALUE;
-    }
+    vi.stubEnv("KEIKO_TEST_DEVELOPER_VALUE", "private");
+    const run = [
+      `test "$HOME" != "${process.env.HOME ?? ""}"`,
+      'test -z "$KEIKO_TEST_DEVELOPER_VALUE"',
+      'test "$RUNNER_OS" = macOS',
+      'test "${#TMPDIR}" -lt 80',
+      'test -d "$TMPDIR"',
+      'test "$KEIKO_OS_KEYCHAIN" = off',
+      'test "$KEIKO_LOCAL_GATE_CONTAINER" = 1',
+      `test "$PLAYWRIGHT_BROWSERS_PATH" = "${join(root, "cache", "ms-playwright")}"`,
+      `test "$npm_config_cache" = "${join(root, "cache", "npm")}"`,
+    ].join("\n");
+    expect(await macLane().execute(jobOf([{ run }]), logFile())).toMatchObject({
+      result: "success",
+    });
     expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
   });
 
-  it("gives a job its own Node.js, npm and npx, because jobs write into that folder", async () => {
+  it("gives a job its own copy of the release, because jobs write into that folder", async () => {
     const own = join(root, "macos");
-    const run = [
-      ...["node", "npm", "npx"].map(
+    const run = ["node", "npm", "npx"]
+      .map(
         (name) =>
           `[[ "$(node -p 'fs.realpathSync(process.argv[1])' "$(command -v ${name})")" == "${own}"/* ]]`,
-      ),
-      "npm --version && npx --version",
-    ].join("\n");
+      )
+      .join("\n");
     expect(await macLane().execute(jobOf([{ run, shell: "bash" }]), logFile())).toMatchObject({
       result: "success",
     });
-  });
-
-  it("copies Homebrew's library but not npm's built-in settings", () => {
-    const install = join(root, "Cellar");
-    const npm = join(install, "lib", "node_modules", "npm");
-    mkdirSync(join(install, "bin"), { recursive: true });
-    mkdirSync(join(npm, "bin"), { recursive: true });
-    writeFileSync(join(install, "bin", "node"), "#!/bin/sh\n", { mode: 0o755 });
-    writeFileSync(join(install, "lib", "libnode.147.dylib"), "library");
-    symlinkSync("libnode.147.dylib", join(install, "lib", "libnode.dylib"));
-    writeFileSync(join(npm, "npmrc"), "prefix = /opt/homebrew");
-    writeFileSync(join(npm, "bin", "npm-cli.js"), "");
-    symlinkSync(join(npm, "bin", "npm-cli.js"), join(install, "bin", "npm"));
-    privateNode(join(root, "copy"), join(install, "bin", "node"));
-    const libraries = join(root, "copy", "lib");
-    const names = ["libnode.147.dylib", "libnode.dylib", "node_modules"];
-    expect(readdirSync(libraries)).toEqual(names);
-    expect(readlinkSync(join(libraries, "libnode.dylib"))).toBe("libnode.147.dylib");
-    expect(readdirSync(join(root, "copy", "lib", "node_modules", "npm"))).toEqual(["bin"]);
   });
 
   it.skipIf(process.getuid?.() === 0)("keeps a job's answer when a folder cannot go", async () => {
@@ -307,21 +404,17 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     chmodSync(readFileSync(locked, "utf8").trim(), 0o700);
     expect(result.result).toBe("success");
     expect(warn.mock.calls.flat()).toEqual([expect.stringContaining("Could not remove")]);
-    vi.restoreAllMocks();
   });
 
-  it("says that Node.js cannot be copied, and leaves nothing behind", async () => {
-    const real = process.execPath;
-    process.execPath = join(root, "gone", "node");
-    try {
-      const log = logFile();
-      const pending = macLane().execute(jobOf([{ run: "true" }]), log);
-      await expect(pending).rejects.toThrow("cannot be copied for a job");
-      await finished(log.end());
-    } finally {
-      process.execPath = real;
-    }
+  it("passes on why there is no release, and leaves nothing behind", async () => {
+    vi.stubEnv("TMPDIR", root);
+    const broken = () => {
+      throw new Error("no such release");
+    };
+    const pending = macLane({ release: broken }).execute(jobOf([{ run: "true" }]), logFile());
+    await expect(pending).rejects.toThrow("no such release");
     expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
+    expect(readdirSync(root).filter((name) => name.startsWith("kci-"))).toEqual([]);
   });
 
   it("carries the failure of a step", async () => {
@@ -329,27 +422,84 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     expect(result.steps).toMatchObject([{ outcome: "failure" }]);
   });
 
-  it("does not wait for a program a step left running in its own session", async () => {
-    const left = join(root, "left");
+  /** A step that leaves a program running in its own session, which holds the job's output. */
+  function leavesProgram(left) {
     const script = `require("node:fs").writeFileSync("${left}", String(process.pid)); setTimeout(() => {}, 60000)`;
     writeFileSync(join(root, "left.cjs"), script);
     const start = `require("node:child_process").spawn(process.execPath, ["${join(root, "left.cjs")}"], { detached: true, stdio: "inherit" }).unref()`;
     writeFileSync(join(root, "start.cjs"), start);
-    const run = `"${process.execPath}" "${join(root, "start.cjs")}"; while [ ! -s "${left}" ]; do sleep 0.05; done`;
-    const result = await macLane().execute(jobOf([{ run }]), logFile());
+    return `"${process.execPath}" "${join(root, "start.cjs")}"; while [ ! -s "${left}" ]; do sleep 0.05; done`;
+  }
+
+  it("does not wait for a program a step left running in its own session", async () => {
+    const left = join(root, "left");
+    const result = await macLane().execute(jobOf([{ run: leavesProgram(left) }]), logFile());
     process.kill(Number(readFileSync(left, "utf8")));
     expect(result.result).toBe("success");
+  });
+
+  it("has removed the job's folder when it says it is stopped", async () => {
+    const [left, started] = [join(root, "left"), join(root, "started")];
+    const run = `${leavesProgram(left)}; touch "${started}"; sleep 60`;
+    const lane = macLane();
+    const pending = lane.execute(jobOf([{ run }]), logFile());
+    await vi.waitUntil(() => existsSync(started), { timeout: 5000 });
+    await lane.dispose();
+    process.kill(Number(readFileSync(left, "utf8")));
+    expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
+    await pending;
+    await expect(lane.execute(jobOf([]), logFile())).rejects.toThrow("the run was stopped");
   });
 
   it.each(["dispose", "Ctrl-C"])("ends the processes of a running job on %s", async (how) => {
     const lane = macLane();
     const started = join(root, "started");
-    const run = `touch "${started}"; while :; do sleep 0.05; done`;
+    const run = `echo $$ > "${started}.new"; mv "${started}.new" "${started}"; while :; do sleep 0.05; done`;
     const pending = lane.execute(jobOf([{ run }]), logFile());
-    await vi.waitUntil(() => existsSync(started));
-    if (how === "Ctrl-C") for (const agent of lane.agents.keys()) agent.kill("SIGINT");
+    await vi.waitUntil(() => existsSync(started), { timeout: 5000 });
+    const step = Number(readFileSync(started, "utf8"));
+    if (how === "Ctrl-C") for (const agent of lane.agents) agent.kill("SIGINT");
     else await lane.dispose();
-    // The step inherits the agent's output, and the lane answers only once every holder closed it.
     expect(await pending).toMatchObject({ result: "failure" });
+    await vi.waitFor(() => expect(() => process.kill(step, 0)).toThrow("ESRCH"), { timeout: 5000 });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the Node.js release", () => {
+  const url = "https://nodejs.org/dist/v1.2.3/node-v1.2.3-darwin-arm64.tar.gz";
+
+  /** An archive like the published one, and a download that hands it out. */
+  function published() {
+    const source = join(root, "published");
+    const name = "node-v1.2.3-darwin-arm64";
+    mkdirSync(join(source, name, "bin"), { recursive: true });
+    writeFileSync(join(source, name, "bin", "node"), "program");
+    const archive = join(root, "archive.tar.gz");
+    execFileSync(resolveHostExecutable("tar"), ["-czf", archive, "-C", source, name]);
+    const fetchFile = vi.fn((_url, target) => copyFileSync(archive, target));
+    return { fetchFile, sha256: createHash("sha256").update(readFileSync(archive)).digest("hex") };
+  }
+
+  it("is downloaded once and kept", () => {
+    const { fetchFile, sha256 } = published();
+    const cache = join(root, "cache");
+    const folder = nodeRelease(cache, { url, sha256 }, fetchFile);
+    expect(readFileSync(join(folder, "bin", "node"), "utf8")).toBe("program");
+    expect(nodeRelease(cache, { url, sha256 }, fetchFile)).toBe(folder);
+    expect(fetchFile.mock.calls.map(([asked]) => asked)).toEqual([url]);
+    expect(readdirSync(cache)).toEqual(["node-v1.2.3-darwin-arm64"]);
+  });
+
+  it("is refused with another digest, and nothing of it stays", () => {
+    const { fetchFile } = published();
+    const cache = join(root, "cache");
+    const refused = () => nodeRelease(cache, { url, sha256: "0".repeat(64) }, fetchFile);
+    expect(refused).toThrow("does not have the digest");
+    expect(readdirSync(cache)).toEqual([]);
+  });
+
+  it("is the one this repository approves for Apple silicon", () => {
+    expect(approvedRelease().url).toMatch(/\/node-v26\.\d+\.\d+-darwin-arm64\.tar\.gz$/u);
+    expect(approvedRelease().sha256).toMatch(/^[0-9a-f]{64}$/u);
   });
 });

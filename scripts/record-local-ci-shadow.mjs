@@ -112,7 +112,15 @@ export function judgedTree({ attempts }, head, read) {
   return undefined;
 }
 
-/** Keeps the runs that judged the local tree; otherwise a difference would say nothing. */
+function decidedJobs(runs) {
+  const jobs = runs.flatMap(({ attempts }) => attempts.flat());
+  return new Set(jobs.filter((job) => githubResult(job) !== "not-run").map(({ name }) => name));
+}
+
+/**
+ * Splits off the runs that judged another tree; a difference to them would say nothing. `open` names
+ * the jobs only those runs answered: GitHub did run them, so "not-run" would be wrong as well.
+ */
 function sameMerge(runs, { head, tree }, read) {
   const worked = runs.filter(({ attempts }) =>
     attempts.flat().some((job) => githubResult(job) !== "not-run"),
@@ -121,7 +129,9 @@ function sameMerge(runs, { head, tree }, read) {
   for (const { id, name } of worked.filter((run) => !same.includes(run))) {
     console.log(`Left out: ${name} run ${String(id)} does not show that it judged this merge.`);
   }
-  if (same.length > 0) return same;
+  const kept = decidedJobs(same);
+  const open = decidedJobs(worked).difference(kept);
+  if (same.length > 0) return { runs: same, open };
   throw new Error(`GitHub has no finished run that judged the tree ${tree}.`);
 }
 
@@ -165,9 +175,10 @@ export function main(argv, read = text) {
   const query = `actions/runs?event=pull_request&head_sha=${record.identity.head}&`;
   const finished = finishedRuns(pages(query, "workflow_runs", read));
   const all = finished.map((run) => withAttempts(run, read));
-  const runs = sameMerge(all, record.identity, read);
+  const { runs, open } = sameMerge(all, record.identity, read);
   const at = new Date().toISOString();
-  const lines = shadowLines({ record, runs, pull, at });
+  const lines = shadowLines({ record, runs, pull, at }).filter(({ job }) => !open.has(job));
+  if (open.size > 0) console.log(`Not compared: ${[...open].join(", ")}.`);
   appendFileSync(out, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   const missed = lines.filter(({ local, github }) => local === "success" && github === "failure");
   console.log(`${String(lines.length)} job(s) recorded, ${String(missed.length)} green only here.`);

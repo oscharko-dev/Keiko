@@ -106,6 +106,7 @@ export class LocalRun {
 
   accept(leg, progress) {
     this.jobs.push(leg);
+    if (leg.result === "failure") this.print(`${progressLine(leg)}: ${leg.crashed}`);
     if (leg.result !== undefined) return;
     if (leg.reason === undefined && !this.selects(leg)) {
       leg.reason = NOT_SELECTED;
@@ -134,10 +135,13 @@ export class LocalRun {
 
   async execute(job) {
     const log = createWriteStream(job.log);
+    // Watched from the start: a full disk ends the run with its reason, not this process.
+    const written = streamFinished(log);
+    written.catch(() => undefined);
     const started = Date.now();
     const outcome = await this.answer(job, log);
     log.end();
-    await streamFinished(log);
+    await written;
     Object.assign(job, outcome, { elapsed: Date.now() - started });
     this.timings[job.key] = job.elapsed;
     // After a stop the job was ended from outside; what it answered says nothing.
@@ -159,13 +163,24 @@ export class LocalRun {
     }
   }
 
+  /** The next job that ends, or nothing after a while. The timer must not outlive a finished run. */
+  async nextEnd() {
+    const timer = new globalThis.AbortController();
+    const pause = delay(POLL_MS, undefined, { signal: timer.signal }).catch(() => undefined);
+    try {
+      return await Promise.race([...this.running.values(), pause]);
+    } finally {
+      timer.abort();
+    }
+  }
+
   async run() {
     for (;;) {
       this.enqueue();
       this.monitor.sample();
       this.fill();
       if (this.running.size === 0) return this.jobs;
-      const ended = await Promise.race([...this.running.values(), delay(POLL_MS)]);
+      const ended = await this.nextEnd();
       if (ended !== undefined) this.running.delete(ended);
     }
   }

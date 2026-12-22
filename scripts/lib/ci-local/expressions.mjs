@@ -90,13 +90,21 @@ const PURE_FUNCTIONS = {
   fromjson: (text) => JSON.parse(toText(text)),
 };
 
+/** Two strings compare as text without case, everything else as numbers. */
+function ordered(compare) {
+  return (left, right) =>
+    typeof left === "string" && typeof right === "string"
+      ? compare(left.toLowerCase(), right.toLowerCase())
+      : compare(toNumber(left), toNumber(right));
+}
+
 const COMPARISONS = {
   "==": looseEquals,
   "!=": (left, right) => !looseEquals(left, right),
-  "<": (left, right) => toNumber(left) < toNumber(right),
-  "<=": (left, right) => toNumber(left) <= toNumber(right),
-  ">": (left, right) => toNumber(left) > toNumber(right),
-  ">=": (left, right) => toNumber(left) >= toNumber(right),
+  "<": ordered((left, right) => left < right),
+  "<=": ordered((left, right) => left <= right),
+  ">": ordered((left, right) => left > right),
+  ">=": ordered((left, right) => left >= right),
 };
 
 function property(target, key) {
@@ -292,7 +300,7 @@ export function interpolateAll(record, scope) {
   );
 }
 
-const STATUS_FUNCTION = /\b(?:success|failure|always|cancelled)\s*\(/u;
+const STATUS_FUNCTION = /\b(?:success|failure|always|cancelled)\s*\(/iu;
 
 /** An `if:` value: braces are optional, and without a status function it implies `success()`. */
 export function evaluateCondition(condition, scope) {

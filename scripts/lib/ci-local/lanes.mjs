@@ -5,30 +5,28 @@
 // dependencies in an image layer, so a container start copies nothing and holds no host file open.
 
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   constants,
   copyFileSync,
   cpSync,
   createWriteStream,
-  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
-  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
-import { setTimeout } from "node:timers";
+import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "../host-executable.mjs";
+import { nodeRelease } from "./node-release.mjs";
 import { INSTALL_COMMAND } from "./plan.mjs";
 
 const LIBRARY = dirname(fileURLToPath(import.meta.url));
@@ -49,6 +47,7 @@ const LINUX_PATHS = Object.freeze({
 const KEPT_IMAGES = 3;
 const CACHE_VOLUME = "keiko-ci-cache";
 const DISPOSE_ATTEMPTS = 5;
+const CLEAN_UP_LIMIT_MS = 30_000;
 const DRAIN_MS = 2_000;
 // bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both.
 // Only a job that prepares the sandbox gets them. Local containers only (docs/qa/local-gates.md).
@@ -80,8 +79,8 @@ function runLogged(command, args, { log, input, started, ...options }) {
   });
 }
 
-async function capture(command, args, started) {
-  const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
+async function capture(command, args, { started, ...options } = {}) {
+  const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "ignore"] });
   started?.(child);
   const chunks = [];
   child.stdout.on("data", (chunk) => chunks.push(chunk));
@@ -135,7 +134,8 @@ function agentSpec(job, contexts, paths, machine, tools) {
     declared,
     standIns,
     timeoutMinutes,
-    paths,
+    // On GitHub each workflow has its own artifacts.
+    paths: { ...paths, artifacts: join(paths.artifacts, job.workflow) },
   };
 }
 
@@ -155,9 +155,10 @@ async function closeLog(log) {
 /** Runs Linux jobs in containers that share one install of the dependencies. */
 export class LinuxLane {
   constructor(options) {
-    const { runId, directory, contexts, limits, docker, retryMs = 1000 } = options;
+    const { runId, directory, contexts, limits, docker } = options;
     this.docker = docker;
-    this.retryMs = retryMs;
+    this.retryMs = options.retryMs ?? 1000;
+    this.limitMs = options.limitMs ?? CLEAN_UP_LIMIT_MS;
     this.runId = runId;
     this.directory = directory;
     this.contexts = contexts;
@@ -210,7 +211,7 @@ export class LinuxLane {
   }
 
   capture(args) {
-    return this.tracked((started) => capture(this.docker, args, started));
+    return this.tracked((started) => capture(this.docker, args, { started }));
   }
 
   async run(args, log, input) {
@@ -255,7 +256,7 @@ export class LinuxLane {
     if (!(await this.exists(runner))) {
       await this.run(["build", "--file", RUNNER_FILE, "--tag", runner, GATES], log);
     }
-    const dependencies = `keiko-ci-deps:${digest(recipe, manifests)}`;
+    const dependencies = `keiko-ci-deps:${digest(recipe, manifests, installScript(""))}`;
     this.prepared = await this.exists(dependencies);
     await this.withContainer(runner, log, async (name) => {
       const files = [[origin, ORIGIN], ...AGENT_FILES.map((file) => [join(LIBRARY, file), SHARED])];
@@ -312,6 +313,7 @@ export class LinuxLane {
       "run",
       "-i",
       "--init",
+      "--pull=never",
       "--name",
       name,
       "--label",
@@ -338,7 +340,11 @@ export class LinuxLane {
     this.disposed = true;
     const running = [...this.clients];
     for (const [client] of running) client.kill("SIGTERM");
+    const force = setTimeout(() => {
+      for (const [client] of running) client.kill("SIGKILL");
+    }, this.limitMs);
     await Promise.all(running.map(([, ended]) => ended));
+    clearTimeout(force);
     // The daemon can still finish a start whose client was ended. A volume that is in use says so.
     for (let attempt = 1; attempt <= DISPOSE_ATTEMPTS; attempt += 1) {
       if (await this.removeOwn()) return;
@@ -348,10 +354,21 @@ export class LinuxLane {
   }
 
   async removeOwn() {
-    const { text } = await capture(this.docker, ["ps", "-aq", "--filter", `label=${this.label}`]);
-    if (text !== "") await capture(this.docker, ["rm", "-f", ...text.split("\n")]);
-    const volumes = ["volume", "rm", "-f", this.artifacts, this.shared];
-    return (await capture(this.docker, volumes)).code === 0;
+    const { text } = await this.cleanUp(["ps", "-aq", "--filter", `label=${this.label}`]);
+    if (text !== "") await this.cleanUp(["rm", "-f", ...text.split("\n")]);
+    return (await this.cleanUp(["volume", "rm", "-f", this.artifacts, this.shared])).code === 0;
+  }
+
+  /** In its own process group, so a second Ctrl-C does not reach it, and with a limit for a hung daemon. */
+  async cleanUp(args) {
+    const options = { detached: true, timeout: this.limitMs, killSignal: "SIGKILL" };
+    const answer = await capture(this.docker, args, options);
+    if (answer.code !== null) return answer;
+    throw new Error(`Docker does not answer. Later: docker rm -f $(${this.listOwn()})`);
+  }
+
+  listOwn() {
+    return `docker ps -aq --filter label=${this.label}`;
   }
 }
 
@@ -368,22 +385,35 @@ find packages -mindepth 2 -maxdepth 2 ! -name node_modules -exec rm -rf {} +
 
 /** Runs macOS jobs on this Mac, each in its own directory and home. */
 export class MacLane {
-  constructor({ directory, origin, contexts, cache }) {
+  constructor({ directory, origin, contexts, cache, release = nodeRelease }) {
     this.directory = directory;
     this.origin = origin;
     this.contexts = contexts;
     this.cache = cache;
-    this.agents = new Map();
+    this.release = release;
+    this.agents = new Set();
+    this.jobs = new Set();
   }
 
-  /** Ends the running jobs with everything they started. */
+  /** Ends the running jobs with the steps they started, and waits until their folders are gone. */
   async dispose() {
-    const running = [...this.agents];
-    for (const [agent] of running) agent.kill("SIGTERM");
-    await Promise.all(running.map(([, ended]) => ended));
+    this.disposed = true;
+    for (const agent of this.agents) agent.kill("SIGTERM");
+    await Promise.allSettled(this.jobs);
   }
 
   async execute(job, log) {
+    if (this.disposed === true) throw new Error("the run was stopped");
+    const running = this.inOwnFolders(job, log);
+    this.jobs.add(running);
+    try {
+      return await running;
+    } finally {
+      this.jobs.delete(running);
+    }
+  }
+
+  async inOwnFolders(job, log) {
     const root = join(this.directory, "macos", digest(job.key));
     // Short on purpose: jobs put Unix sockets there, whose paths end at 104 characters.
     const scratch = mkdtempSync(join(tmpdir(), "kci-"));
@@ -410,7 +440,7 @@ export class MacLane {
     for (const file of AGENT_FILES) copyFileSync(join(LIBRARY, file), join(root, file));
     const machine = { os: "macOS", arch: "ARM64" };
     const tools = { git: resolveHostExecutable("git") };
-    const node = ownNode(join(root, "node"));
+    const node = ownNode(this.release(this.cache), join(root, "node"));
     const spec = agentSpec(job, this.contexts, paths, machine, tools);
     let agent;
     const code = await runLogged(node, [join(root, "job-agent.mjs")], {
@@ -419,7 +449,7 @@ export class MacLane {
       env: macEnvironment(home, scratch, this.cache, dirname(node)),
       started: (child) => {
         agent = child;
-        this.agents.set(child, new Promise((ended) => child.once("exit", ended)));
+        this.agents.add(child);
       },
     });
     this.agents.delete(agent);
@@ -437,39 +467,14 @@ function removeFolder(path) {
 }
 
 /**
- * Copies this Node.js and its npm for one job. On a hosted runner the installation belongs to the job,
- * and jobs write into it; here that must not reach the developer's own.
+ * Copies the Node.js release for one job. On a hosted runner the installation belongs to the job, and
+ * jobs write into it.
  */
-export function privateNode(target, executable = process.execPath) {
-  const node = join(target, "bin", "node");
-  const npm = join(target, "lib", "node_modules", "npm");
-  // A link stays relative, so it does not lead back into the installation it came from.
-  const copy = { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true };
-  cpSync(executable, node, copy);
-  // Homebrew's Node.js keeps its code in a library that it looks for next to itself.
-  const libraries = join(dirname(dirname(executable)), "lib");
-  for (const file of globSync("libnode*.dylib", { cwd: libraries })) {
-    cpSync(join(libraries, file), join(target, "lib", file), copy);
-  }
-  const own = dirname(dirname(realpathSync(join(dirname(executable), "npm"))));
-  // npm's built-in configuration can name the developer's folder for global packages.
-  const filter = (path) => path !== join(own, "npmrc");
-  cpSync(own, npm, { ...copy, filter });
-  for (const name of ["npm", "npx"]) {
-    const entry = join("..", "lib", "node_modules", "npm", "bin", `${name}-cli.js`);
-    symlinkSync(entry, join(target, "bin", name));
-  }
-  execFileSync(node, ["--version"], { stdio: ["ignore", "ignore", "pipe"] });
-  return node;
-}
-
-function ownNode(target) {
-  try {
-    return privateNode(target);
-  } catch (cause) {
-    const reason = `The Node.js at ${process.execPath} cannot be copied for a job`;
-    throw new Error(`${reason}: ${cause.message}`, { cause });
-  }
+function ownNode(release, target) {
+  // A link stays relative, so it does not lead back into the folder it came from.
+  const options = { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true };
+  cpSync(release, target, options);
+  return join(target, "bin", "node");
 }
 
 /** A clean account's environment: nothing of the developer's shell, tokens or settings. */

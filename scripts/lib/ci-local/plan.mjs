@@ -4,7 +4,14 @@
 
 import { parse } from "yaml";
 
-import { evaluateCondition, expressionScope, interpolate, withoutToken } from "./expressions.mjs";
+import {
+  evaluateCondition,
+  expressionScope,
+  interpolate,
+  toText,
+  UnavailableHereError,
+  withoutToken,
+} from "./expressions.mjs";
 
 /**
  * Jobs whose verdict depends on the processor. On an Apple silicon Mac the Linux container is
@@ -46,6 +53,7 @@ export const X64_ONLY_COMMANDS = Object.freeze([
   {
     command: "npm run check:editor-release-evidence",
     name: "Editor release evidence without its compressed sizes",
+    script: "scripts/check-editor-evidence-origin.mjs",
     run: "node scripts/check-editor-evidence-origin.mjs",
   },
 ]);
@@ -53,7 +61,7 @@ export const X64_ONLY_COMMANDS = Object.freeze([
 /** Commands that judge the pull request's title and text, which do not exist before the push. */
 const PULL_REQUEST_TEXT_COMMANDS = ["node scripts/check-review-bot-suppression.mjs"];
 
-/** The dependency install the prepared image performs once (see job-agent.mjs). */
+/** The dependency install the prepared image performs once (see `installScript` in lanes.mjs). */
 export const INSTALL_COMMAND = "npm ci --ignore-scripts";
 
 /** Why a job the caller left out with `--job` has no verdict. */
@@ -98,9 +106,9 @@ function triggerMatches(trigger, change) {
   const known = ["types", "branches", "paths"];
   const unknown = Object.keys(trigger).filter((key) => !known.includes(key));
   if (unknown.length > 0) throw new Error(`Unsupported pull_request filter ${unknown.join(", ")}`);
-  if (!types.includes(change.action)) return false;
-  if (branches !== undefined && !filterMatches(branches, change.baseRef)) return false;
-  return paths === undefined || change.paths.some((path) => filterMatches(paths, path));
+  if (![types].flat().includes(change.action)) return false;
+  if (branches !== undefined && !filterMatches([branches].flat(), change.baseRef)) return false;
+  return paths === undefined || change.paths.some((path) => filterMatches([paths].flat(), path));
 }
 
 /**
@@ -173,19 +181,33 @@ function laneOf(label) {
 
 function needsAdministrator(steps) {
   return steps.some(
-    (step) =>
-      /(?:^|\s)sudo\s/u.test(step.run ?? "") || (step.steps && needsAdministrator(step.steps)),
+    (step) => /\bsudo\b/u.test(step.run ?? "") || (step.steps && needsAdministrator(step.steps)),
   );
 }
 
-/** Job settings that change what a step does and that this command does not implement. */
-const UNSUPPORTED_SETTINGS = ["container", "services", "defaults", "continue-on-error"];
+/**
+ * The settings this command follows, or that change no answer here (`permissions`, `concurrency`).
+ * Any other one, today's or a future one, leaves the workflow, job or step unchecked.
+ */
+const WORKFLOW_SETTINGS = "name run-name on permissions concurrency env jobs".split(" ");
+const JOB_SETTINGS =
+  "name if needs runs-on timeout-minutes permissions concurrency env outputs strategy steps".split(
+    " ",
+  );
+const STEP_SETTINGS =
+  "name id if uses with run env shell working-directory timeout-minutes continue-on-error".split(
+    " ",
+  );
+
+function unknownSetting(definition, known) {
+  return Object.keys(definition).find((key) => !known.includes(key));
+}
 
 /** Where one leg runs: `{ lane }`, or `{ reason }` when this machine cannot answer it. */
 export function placement(job, leg, host) {
   const { lane, reason } = laneOf(job.runsOn);
   if (reason !== undefined) return { reason };
-  const unsupported = UNSUPPORTED_SETTINGS.find((key) => job.definition[key] !== undefined);
+  const unsupported = unknownSetting(job.definition, JOB_SETTINGS);
   if (unsupported !== undefined) return { reason: `uses the job setting ${unsupported}` };
   if (lane === "linux") {
     const x64 = X64_ONLY_LEGS.find(
@@ -213,13 +235,15 @@ function stepLabel(step) {
 
 /** Marks a step this machine cannot answer, with what answers part of it instead. */
 function unavailableHere(step, host) {
+  const unknown = unknownSetting(step, STEP_SETTINGS);
+  if (unknown !== undefined) return { unavailable: `the step setting ${unknown}` };
   const command = step.run?.trim();
   if (PULL_REQUEST_TEXT_COMMANDS.includes(command)) {
     return { unavailable: "the pull request's title and text" };
   }
   const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
   if (standIn === undefined || host.containerArch === "x64") return {};
-  return { unavailable: "it needs an x64 processor", standIn };
+  return { unavailable: "an x64 processor", standIn };
 }
 
 /** The steps of a repository action with its inputs, or why they cannot stand for it. */
@@ -293,6 +317,13 @@ function register(entries, workflow, id) {
   return Object.fromEntries(own.map((entry) => [entry.step, entry]));
 }
 
+/** GitHub appends the matrix values to a name that does not use the matrix itself. */
+function legName(name, leg, scope) {
+  const own = toText(interpolate(String(name), scope));
+  if (leg === null || /\$\{\{[^}]*\bmatrix\b/u.test(name)) return own;
+  return `${own} (${Object.values(leg).join(", ")})`;
+}
+
 function legOf(workflow, id, leg, context) {
   const { contexts, needs, results, steps } = context;
   const definition = workflow.definition.jobs[id];
@@ -305,14 +336,10 @@ function legOf(workflow, id, leg, context) {
     runsOn: interpolate(definition["runs-on"], scope),
   };
   const values = Object.values(leg ?? {});
-  const suffix = leg === null ? "" : ` (${values.join(", ")})`;
   return {
     ...job,
     key: [workflow.file, id, ...(leg === null ? [] : [values.join("-")])].join("/"),
-    name:
-      definition.name === undefined
-        ? `${id}${suffix}`
-        : interpolate(String(definition.name), scope),
+    name: legName(definition.name ?? id, leg, scope),
     matrix: leg,
     needs,
     env: { ...workflow.definition.env, ...definition.env },
@@ -339,9 +366,15 @@ function needsReferences(text) {
 function dependsOnUnchecked(condition, missing) {
   const text = String(condition ?? "");
   return (
-    /\bfailure\s*\(/u.test(text) ||
+    /\b(?:success|failure)\s*\(/iu.test(text) ||
     needsReferences(text).some(({ id }) => id === undefined || missing.includes(id))
   );
+}
+
+/** Every text inside a definition. Serialized as one, a line break would hide what follows it. */
+function textsOf(value) {
+  if (typeof value === "string") return [value];
+  return value !== null && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
 }
 
 /**
@@ -349,7 +382,7 @@ function dependsOnUnchecked(condition, missing) {
  * leaves them empty, and an empty value must not decide whether or how another job runs.
  */
 function unansweredNeeds(definition, finished) {
-  const references = needsReferences(JSON.stringify({ ...definition, needs: undefined }));
+  const references = textsOf({ ...definition, needs: undefined }).flatMap(needsReferences);
   return neededJobs(definition).filter((need) => {
     const open = finished.get(need).openOutputs ?? [];
     return references.some(
@@ -372,18 +405,34 @@ export function skippedJob(workflow, id) {
   return { ...wholeJob(workflow, id)[0], result: "skipped" };
 }
 
+/** A job whose condition, matrix or name cannot be evaluated: GitHub fails it, and only it. */
+function brokenJob(workflow, id, error) {
+  const [job] = wholeJob(workflow, id);
+  return [
+    { ...job, result: "failure", outputs: {}, steps: [], crashed: error.message, elapsed: 0 },
+  ];
+}
+
 /**
  * The legs of one job, once every job it needs has finished. An empty list means its `if` is false.
  */
 export function planJob(workflow, id, finished, environment) {
+  try {
+    return planLegs(workflow, id, finished, environment);
+  } catch (error) {
+    if (error instanceof UnavailableHereError) return wholeJob(workflow, id, error.message);
+    return brokenJob(workflow, id, error);
+  }
+}
+
+function planLegs(workflow, id, finished, environment) {
   const definition = workflow.definition.jobs[id];
   const needs = needsContext(definition, finished);
   const { contexts, host } = environment;
   const before = ancestors(workflow, id);
   const missing = before.filter((need) => finished.get(need).unchecked);
-  // Skipped ancestors further up are normal; only a job's own needs must all have succeeded.
-  const failed = before.map((need) => finished.get(need).result).filter((r) => r === "failure");
-  const results = [...failed, ...Object.values(needs).map(({ result }) => result)];
+  // As on GitHub, a job skipped further up also skips this one unless its condition says otherwise.
+  const results = before.map((need) => finished.get(need).result);
   const scope = jobScope(contexts, needs, results);
   const unanswered = unansweredNeeds(definition, finished);
   if (unanswered.length > 0) {
@@ -395,8 +444,9 @@ export function planJob(workflow, id, finished, environment) {
     return wholeJob(workflow, id, `waits for ${missing.join(", ")}, not checked here`);
   }
   if (definition.uses !== undefined) return wholeJob(workflow, id, "calls another workflow");
-  if (workflow.definition.defaults !== undefined) {
-    return wholeJob(workflow, id, "uses the workflow setting defaults");
+  const unknown = unknownSetting(workflow.definition, WORKFLOW_SETTINGS);
+  if (unknown !== undefined) {
+    return wholeJob(workflow, id, `uses the workflow setting ${unknown}`);
   }
   const steps = resolveSteps(definition.steps, environment);
   return expandMatrix(definition.strategy, scope).map((leg) =>
@@ -418,7 +468,12 @@ export function combineLegs(legs) {
   if (legs.length === 0) return { result: "skipped", outputs: {}, unchecked: false };
   const unchecked = legs.some((leg) => leg.result === undefined);
   const failed = legs.some((leg) => leg.result === "failure");
-  const outputs = Object.assign({}, ...legs.map((leg) => leg.outputs ?? {}));
+  // An empty value of a later leg does not replace what an earlier one set.
+  const set = legs.flatMap((leg) => Object.entries(leg.outputs ?? {}));
+  const outputs = Object.fromEntries([
+    ...set.filter(([, value]) => value === ""),
+    ...set.filter(([, value]) => value !== ""),
+  ]);
   const openOutputs = legs.flatMap((leg) => leg.openOutputs ?? []);
   return { result: failed ? "failure" : "success", outputs, unchecked, openOutputs };
 }

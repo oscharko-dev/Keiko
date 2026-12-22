@@ -1,8 +1,8 @@
 # The pull-request CI on your own machine
 
 `npm run ci:local` runs the jobs a pull request would start, on your machine, before you push. It
-answers "will this pull request be green?" for everything a Mac with Docker can check, and it names
-what it could not check. The required checks on GitHub still decide.
+answers "will this pull request be green?" as far as this machine can, and it names what it could not
+check. The required checks on GitHub still decide.
 
 ## Usage
 
@@ -14,8 +14,9 @@ npm run ci:local -- --base <commit>             # another base than the current 
 npm run ci:local -- --max-parallel 2            # fewer jobs at once
 ```
 
-You need Docker with at least 16 GB of memory and, for the macOS jobs, an Apple silicon Mac with the
-exact Node.js version CI pins. Commit first: the run checks the committed `HEAD` merged into the
+You need Docker with at least 16 GB of memory and, for the macOS jobs, an Apple silicon Mac. The command
+itself runs on any Node.js version this repository supports. Only one run at a time uses a work
+directory; a second one is refused. Commit first: the run checks the committed `HEAD` merged into the
 current `dev`, as GitHub builds the merge candidate, and refuses an outdated `origin/dev`. Nothing has
 to be pushed, and your repository is only read.
 
@@ -37,7 +38,7 @@ the base with `--base`.
 The headline says `PASSED: every job` only when nothing was left unchecked. Otherwise it says
 `PASSED HERE, BUT NOT COMPLETE`. A job with a step that could not be answered is listed under `PARTLY
 CHECKED`, never under `PASSED`. A job whose condition is false is listed under `SKIPPED`, so every job of
-the workflows appears in the report.
+the triggered workflows is accounted for. With `--job`, the jobs left out are one line with their number.
 
 ## The quick check
 
@@ -45,7 +46,9 @@ the workflows appears in the report.
 or lint, in this checkout and in a few minutes. Only the Activity Log gate brings its own tests along. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
-reason. A check added to a workflow is included without a change here. Commit first: it refuses uncommitted
+reason. A command added to a step of a Linux job is included without a change here when its name says that it
+is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
+macOS and Windows jobs and of repository actions are not read. Commit first: it refuses uncommitted
 work, because that is not what you push. The result covers your branch as it is, so fetch and merge `dev`
 first; the command warns when the fetched `dev` has commits the branch lacks.
 
@@ -56,10 +59,12 @@ merge candidate, evaluates its path filters, conditions, matrices and expression
 steps. A new job or step in a workflow is part of the next local run without a change here. The scope
 jobs run first and select the rest, as on GitHub.
 
-An action, input, shell or job setting the command does not know is reported as not checked, and so is
-every step or job that reads the answer of an unchecked step. An expression it cannot parse ends the job or
-the run with an error. Nothing unknown counts as passed. `scripts/lib/ci-local/plan.mjs` holds the only
-special cases, each with its reason:
+An action, input, shell or setting of a workflow, job or step the command does not know is reported as not
+checked, and so is every step or job that refers to the answer of an unchecked step. A value handed on
+through a file is not followed. An expression it cannot parse fails its job, as on GitHub. The actions for
+checkout, Node.js, cache and artifacts are replaced by local ones (`actions.mjs`); the dependency install is
+taken from the shared image. What cannot be answered the way GitHub does is registered in
+`scripts/lib/ci-local/plan.mjs`, each entry with its reason:
 
 - **`X64_ONLY_LEGS`**: jobs whose subject is an x64 binary. They run only where containers are x64.
 - **`DECLARED_STEPS`**: the question whether GitHub already proved this tree. A local run always
@@ -76,8 +81,11 @@ special cases, each with its reason:
   up to 4 processors and 16 GB. The memory limit matters: V8 sizes its heap from it, and with less than
   15 GB the heap limit falls from 8 GB to 2 GB.
 - **macOS jobs** for Apple silicon run directly on the Mac, in their own workspace, home directory and
-  environment, with their own copy of Node.js and npm, npm cache and browsers. Your tokens and shell settings are not passed on.
-- **Dependencies** are installed once per lockfile into an image that all Linux jobs share.
+  environment, with their own npm cache and browsers. Node.js is the official release CI pins, downloaded
+  once and checked against the digest in `portable-runtime-approvals.json`, so your own installation is not
+  used. Your tokens and shell settings are not passed on.
+- **Dependencies** are installed once per set of manifests (every `package.json`, the lockfile, `.npmrc`)
+  into an image that all Linux jobs share.
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
@@ -88,16 +96,17 @@ and open files.
 
 ## What it cannot check
 
-- Windows and Intel Mac jobs, and Linux x64 binaries on Apple silicon.
+- Windows and Intel Mac jobs, and jobs whose subject is a Linux x64 binary on Apple silicon.
+- Published actions other than checkout, Node.js, cache and artifacts, among them zizmor, the OSV scanner
+  and CodeQL.
 - macOS jobs that need administrator rights.
 - Steps that need a secret or the workflow token: the SonarCloud analysis, attestations, dependency
-  review. Run `npm run gates:sonar` as well ([`local-sonar.md`](local-sonar.md)); CodeQL runs only on
-  GitHub.
+  review. Run `npm run gates:sonar` as well ([`local-sonar.md`](local-sonar.md)).
 - The aggregate `ci` job, because it judges jobs that did not run here.
 - Repository variables. They read as empty here. While `KEIKO_CI_FULL_TESTS` is set on GitHub, the pull
   request runs every test and this command only those the change selects.
 
-**arm64 instead of x64.** On a Mac the Linux containers are arm64, and GitHub's runners are x64. Native
+**arm64 instead of x64.** On an Apple silicon Mac the Linux containers are arm64, and GitHub's runners are x64. Native
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails
 there for that reason is a finding about the job or the product, not noise.
 
@@ -106,20 +115,23 @@ another processor. The evidence is measured on Linux x64. Elsewhere `check-edito
 compares the built files and the budgets instead, and refuses evidence with exactly the sizes this
 machine measures. Only GitHub proves the compressed sizes.
 
-**Dependencies before the install step.** The shared install is visible from the start of a job that
-installs. A step that uses a dependency before `npm ci` passes here and fails on GitHub.
-
-The hosted image also carries software this image does not. A job that relies on it fails here first.
-Install the tool in the workflow step, or in `docker/gates/ci-runner.Dockerfile` when it belongs to the
-runner.
+**Software of the hosted image.** This image carries less of it. A job that relies on a missing tool fails
+here. A test that skips itself without its tool, such as the PowerShell parser tests, passes here without an
+answer. Install the tool in the workflow step, or in `docker/gates/ci-runner.Dockerfile` when GitHub's image
+has it.
 
 ## What it leaves behind
 
 Each run writes its logs and `result.json` to `~/keiko-ci-local/run-*`. It removes its containers and
-volumes at the end and on Ctrl-C. The volume `keiko-ci-cache` and the newest images of `keiko-ci-runner` and
-`keiko-ci-deps` (about 3.5 GB each) stay for the next run. To remove them:
+volumes at the end and on Ctrl-C. What a killed run left is removed at the start of the next one. A program
+that a macOS job started in a session of its own can outlive the run.
+
+These stay for the next run: the `run-*` folders, `timings.json`, `macos-cache` (npm cache, Node.js and
+browsers), the volume `keiko-ci-cache` and the newest images of `keiko-ci-runner` and `keiko-ci-deps`
+(about 3.5 GB each). To remove everything while no run is going:
 
 ```bash
+rm -r ~/keiko-ci-local
 docker image ls --filter reference='keiko-ci-*' --quiet | xargs docker image rm
 docker volume rm keiko-ci-cache
 ```
@@ -133,11 +145,17 @@ file: the local answer, GitHub's last and first answer, and both durations.
 node scripts/record-local-ci-shadow.mjs --result ~/keiko-ci-local/run-<id>/result.json --pull <n> --out <file>
 ```
 
-It compares only runs that judged the same tree and names the runs it left out. The lines are evidence about this command only; no check is
-skipped because of them.
+It needs a signed-in `gh`. It compares only runs that judged the same tree, and names the runs and jobs it
+left out. The lines are evidence about this command only; no check is skipped because of them.
 
 ## Proving the command itself
 
 A green answer is worth something only if the command turns red when CI does. After a change to it, run
-it on one commit that was green on GitHub and one that was red, from a worktree at that commit with
-`--base` set to the base of that run. The red one must fail in the same job for the same reason.
+it on one commit that was green on GitHub and one that was red. Those commits do not contain the change, so
+start the changed command by its path, from a worktree at that commit:
+
+```bash
+node <this checkout>/scripts/ci-local.mjs --base <base commit of that run>
+```
+
+The red one must fail in the same job for the same reason.

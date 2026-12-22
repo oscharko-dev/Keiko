@@ -11,7 +11,7 @@ import { text } from "node:stream/consumers";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
-import { localAction, matchesPreparedTree } from "./actions.mjs";
+import { localAction, matchesPreparedTree, showPreparedTree } from "./actions.mjs";
 import {
   evaluateCondition,
   expressionScope,
@@ -29,7 +29,7 @@ const SHELLS = {
 };
 const MINUTE = 60_000;
 
-/** Parses the `NAME=value` and heredoc forms of $GITHUB_OUTPUT and $GITHUB_ENV. */
+/** Parses the `NAME=value` and heredoc forms of $GITHUB_OUTPUT and $GITHUB_ENV, and nothing else. */
 export function parseCommandFile(content) {
   const values = {};
   const rows = content.split("\n");
@@ -37,6 +37,7 @@ export function parseCommandFile(content) {
     const row = rows.shift();
     const heredoc = /^(?<name>[^=<]+)<<(?<end>.+)$/u.exec(row);
     const separator = row.indexOf("=");
+    if (row === "") continue;
     if (heredoc !== null) {
       const end = rows.indexOf(heredoc.groups.end);
       if (end === -1) throw new Error("Unterminated multi-line value in a command file");
@@ -46,6 +47,8 @@ export function parseCommandFile(content) {
         .join("\n");
     } else if (separator > 0) {
       values[row.slice(0, separator)] = row.slice(separator + 1);
+    } else {
+      throw new Error("A line of a command file is neither NAME=value nor a multi-line value");
     }
   }
   return values;
@@ -73,6 +76,16 @@ function killGroup(pid) {
     // ESRCH: the whole group has already ended, which is the state this asks for.
     if (error.code !== "ESRCH") throw error;
   }
+}
+
+/** The variables a step's condition reads. One that is unknown here counts only when it is read. */
+function lazyVariables(known, own, scope) {
+  const all = { ...known };
+  for (const [key, value] of Object.entries(own ?? {})) {
+    const get = () => toText(interpolate(value, scope));
+    Object.defineProperty(all, key, { enumerable: true, configurable: true, get });
+  }
+  return all;
 }
 
 class Job {
@@ -136,9 +149,13 @@ class Job {
   /** Why nothing about this step can be known here, not even whether it would run. */
   unavailableReason(step) {
     if (this.unknownEnvironment !== undefined) return this.unknownEnvironment;
-    const text = JSON.stringify(step);
-    const source = [...this.uncheckedIds].find((id) =>
-      [`steps.${id}.`, `steps['${id}']`, "toJSON(steps)"].some((read) => text.includes(read)),
+    const text = JSON.stringify(step).replaceAll(/\['([\w-]+)'\]/gu, ".$1");
+    // A part that is not spelled out, as in toJSON(steps), reads the answers of all steps.
+    const read = [...text.matchAll(/\bsteps(?:\.([\w-]+)|(?=\s*[)[}]|\.\*))/gu)].map(
+      ([, id]) => id,
+    );
+    const source = [...this.uncheckedIds].find(
+      (id) => read.includes(id) || read.includes(undefined),
     );
     return source === undefined ? undefined : `the answer of the unchecked step ${source}`;
   }
@@ -153,7 +170,8 @@ class Job {
     try {
       const unavailable = this.unavailableReason(step);
       if (unavailable !== undefined) throw new UnavailableHereError(unavailable);
-      if (!evaluateCondition(step.if, this.scope(extra))) {
+      const variables = lazyVariables(this.env, step.env, this.scope(extra));
+      if (!evaluateCondition(step.if, this.scope({ ...extra, env: variables }))) {
         this.record(step, "skipped");
         return;
       }
@@ -166,16 +184,29 @@ class Job {
         tolerated: step["continue-on-error"] === true,
       });
     } catch (error) {
-      if (!(error instanceof UnavailableHereError)) throw error;
-      console.log(`\n– ${step.label}: not checked here (${error.message})`);
-      this.record(step, "skipped", { unchecked: error.message });
-      await this.runStandIn(step);
+      if (error instanceof UnavailableHereError) await this.leaveOpen(step, error.message);
+      else this.breakStep(step, error);
     }
+  }
+
+  async leaveOpen(step, reason) {
+    console.log(`\n– ${step.label}: not checked here (${reason})`);
+    this.record(step, "skipped", { unchecked: reason });
+    await this.runStandIn(step);
+  }
+
+  /** A step that cannot be carried out fails like any other, and the steps for that case still run. */
+  breakStep(step, error) {
+    console.error(`${step.label}: ${error.message}`);
+    this.record(step, "failure", { tolerated: step["continue-on-error"] === true });
   }
 
   async runStandIn(step) {
     const standIn = step.standIn ?? this.spec.standIns?.[step.id];
     if (standIn === undefined) return;
+    // A commit from before the stand-in existed does not have it. The step stays open either way.
+    const { script } = standIn;
+    if (script !== undefined && !existsSync(join(this.spec.paths.workspace, script))) return;
     const label = `${standIn.name} (stands in for "${step.label}")`;
     const env = { KEIKO_NEW_CODE_BASE_REF: this.spec.contexts.github.event.pull_request.base.sha };
     console.log(`\n▶ ${label}`);
@@ -203,10 +234,14 @@ class Job {
     const nested = this.inAction;
     this.steps = {};
     this.inAction = true;
+    // Inside the action only its own steps decide success(), whatever happened before it.
+    this.failed = false;
     for (const inner of step.steps) await this.runStep(inner, { inputs });
+    const ok = !this.failed;
+    this.failed = failedBefore;
     this.inAction = nested;
     this.steps = outer;
-    return { ok: failedBefore || !this.failed, outputs: {} };
+    return { ok, outputs: {} };
   }
 
   action(step, inputs) {
@@ -242,13 +277,15 @@ class Job {
       env: this.childEnvironment(step.env, files),
       stdio: ["ignore", "inherit", "inherit"],
     });
-    this.groups.push(child.pid);
+    // A program that could not be started has no process group; its error event says why.
+    if (child.pid !== undefined) this.groups.push(child.pid);
     return this.settle(child, step, files);
   }
 
   /** The image was built by this same command on this same lockfile, so it is not repeated. */
   installsPreparedTree(step) {
     if (!this.spec.prepared || step.run.trim() !== this.spec.installCommand) return false;
+    showPreparedTree(this.spec, true);
     // A job can check out another commit than the candidate, whose install would differ.
     if (this.installed === true || !matchesPreparedTree(this.spec)) return false;
     this.installed = true;
@@ -280,7 +317,7 @@ class Job {
       ...stepEnv,
       ...commandFiles,
       GITHUB_EVENT_PATH: join(this.spec.paths.temp, "event.json"),
-      PATH: [...this.path, process.env.PATH].join(delimiter),
+      PATH: [...this.path, stepEnv?.PATH ?? this.env.PATH ?? process.env.PATH].join(delimiter),
     };
   }
 

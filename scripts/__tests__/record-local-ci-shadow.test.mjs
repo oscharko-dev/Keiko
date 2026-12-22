@@ -113,11 +113,11 @@ describe("the runs of a head", () => {
       { ...github("merge", "success"), id: 3 },
     ];
     const answers = {
-      "actions/jobs/2/logs": "HEAD is now at 7654321 fix: something",
+      "actions/jobs/2/logs": `HEAD is now at 7654321 Merge ${"f".repeat(40)} into ${IDENTITY.base}`,
       "actions/jobs/3/logs": MERGE_LINE,
       "commits/1234567": JSON.stringify({ commit: { tree: { sha: IDENTITY.tree } } }),
     };
-    let failure = "Gone (HTTP 410)";
+    let failure = "Not Found (HTTP 404)";
     const read = (path) => {
       if (path in answers) return answers[path];
       throw Object.assign(new Error("Command failed"), { stderr: `gh: ${failure}` });
@@ -126,6 +126,8 @@ describe("the runs of a head", () => {
     expect(judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toBe(IDENTITY.tree);
     expect(judgedTree({ attempts: [jobs.slice(0, 3)] }, IDENTITY.head, read)).toBeUndefined();
     expect(log.mock.calls[0]).toEqual(["GitHub no longer has the log of job 4."]);
+    failure = "Gone (HTTP 410)";
+    expect(judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toBe(IDENTITY.tree);
     vi.restoreAllMocks();
     failure = "Bad Gateway (HTTP 502)";
     expect(() => judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toThrow("Command failed");
@@ -136,9 +138,11 @@ describe.skipIf(process.platform === "win32")("the command", () => {
   let root;
   let out;
   let log;
+  let asked;
 
   /** GitHub's answers: CI with two attempts, the second on two pages, and a run of another merge. */
   function read(path) {
+    asked.push(path);
     if (path.endsWith("/logs")) return path.includes("/jobs/9/") ? "nothing" : MERGE_LINE;
     if (path.startsWith("commits/"))
       return JSON.stringify({ commit: { tree: { sha: IDENTITY.tree } } });
@@ -155,7 +159,7 @@ describe.skipIf(process.platform === "win32")("the command", () => {
     if (path.includes("/attempts/1/")) return JSON.stringify({ jobs: [ui] });
     const jobs = Array.from({ length: 100 }, (_, index) => github(`job ${index}`, "success"));
     jobs[0] = { ...jobs[0], id: 3 };
-    return JSON.stringify({ jobs: path.endsWith("&page=1") ? jobs : [ui] });
+    return JSON.stringify({ jobs: path.endsWith("&page=1") ? jobs : [github("last", "failure")] });
   }
 
   function record(identity = IDENTITY) {
@@ -167,6 +171,7 @@ describe.skipIf(process.platform === "win32")("the command", () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "shadow-"));
     out = join(root, "out.jsonl");
+    asked = [];
     log = vi.spyOn(console, "log").mockImplementation(() => undefined);
   });
 
@@ -180,13 +185,27 @@ describe.skipIf(process.platform === "win32")("the command", () => {
     main(record(), read);
     const [first, ...lines] = readFileSync(out, "utf8").trimEnd().split("\n");
     expect(first).toBe("earlier");
-    expect(lines).toHaveLength(101);
+    expect(lines).toHaveLength(102);
     expect(JSON.parse(lines[0])).toMatchObject({ job: "ui", pr: 7, github: "failure" });
+    expect(lines.map((line) => JSON.parse(line).job)).toContain("last");
+    expect(lines.map((line) => JSON.parse(line).job)).not.toContain("other");
     expect(log.mock.calls.flat()).toEqual([
       "Left out: Other run 2 does not show that it judged this merge.",
-      "101 job(s) recorded, 1 green only here.",
+      "Not compared: other.",
+      "102 job(s) recorded, 1 green only here.",
       "  ui",
     ]);
+    const [query] = asked;
+    expect(query).toContain("event=pull_request");
+    expect(query).toContain(`head_sha=${IDENTITY.head}`);
+  });
+
+  it("does not compare while GitHub is still running", () => {
+    const running = (path) =>
+      path.startsWith("actions/runs?")
+        ? read(path).replace("completed", "in_progress")
+        : read(path);
+    expect(() => main(record(), running)).toThrow("still running: CI");
   });
 
   it("writes nothing when GitHub judged another merge", () => {
