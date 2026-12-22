@@ -678,6 +678,7 @@ function unofferedAliasCorrection(
   cause: unknown,
   now: () => number,
   log: ModelGatewayLogSink,
+  runtimeNames: readonly string[],
 ): AliasCorrection | undefined {
   if (
     normalizer === undefined ||
@@ -688,11 +689,12 @@ function unofferedAliasCorrection(
   )
     return undefined;
   try {
-    const tools = normalizer.tools(now());
-    if (tools.some((tool) => tool.alias === call.name)) return undefined;
+    // Everything the request offered: the catalog's tools, its native extensions and the run's own.
+    const names = [...definitions(normalizer, now()).map((tool) => tool.name), ...runtimeNames];
+    if (names.includes(call.name)) return undefined;
     const retriedByGateway = normalizer.binding.projection.profile.id === "opencode";
     const prefix = ALIAS_CORRECTION_PREFIXES[retriedByGateway ? "gateway" : "turn"];
-    const message = offeredAliasExamples(prefix, tools);
+    const message = offeredAliasExamples(prefix, names);
     return message === undefined ? undefined : { message, retriedByGateway };
   } catch (error_) {
     // A binding that expired between the rejected call and correction is still a hard refusal.
@@ -700,17 +702,14 @@ function unofferedAliasCorrection(
   }
 }
 
-function offeredAliasExamples(
-  prefix: string,
-  tools: readonly { readonly alias: string }[],
-): string | undefined {
+function offeredAliasExamples(prefix: string, aliases: readonly string[]): string | undefined {
   const names: string[] = [];
   let bytes = CORRECTION_UTF8.encode(prefix).byteLength;
-  for (const tool of tools) {
-    const added = CORRECTION_UTF8.encode(tool.alias).byteLength + (names.length === 0 ? 0 : 2);
+  for (const alias of aliases) {
+    const added = CORRECTION_UTF8.encode(alias).byteLength + (names.length === 0 ? 0 : 2);
     if (names.length >= ALIAS_CORRECTION_NAMES_MAX || bytes + added > ALIAS_CORRECTION_BYTES_MAX)
       break;
-    names.push(tool.alias);
+    names.push(alias);
     bytes += added;
   }
   return names.length === 0 ? undefined : prefix + names.join(", ");
@@ -815,6 +814,7 @@ function bindCall(
   now: () => number,
   log: ModelGatewayLogSink,
   native?: GatewayNativeToolAdvertisement,
+  runtimeNames: readonly string[] = [],
 ): NormalizedToolCall {
   let captured: NormalizedToolCall | undefined;
   let resolution: ToolNameResolution | undefined;
@@ -853,7 +853,7 @@ function bindCall(
         ...(nameClass === undefined ? {} : unofferedAttribution(input.name, nameClass)),
       },
       captured === undefined ? undefined : schemaRepair(normalizer, captured, cause),
-      unofferedAliasCorrection(normalizer, captured, cause, now, log),
+      unofferedAliasCorrection(normalizer, captured, cause, now, log, runtimeNames),
       nameClass,
     );
   }
@@ -971,13 +971,15 @@ function bridge(
   tools: readonly ToolDefinition[],
   now: () => number,
   log: ModelGatewayLogSink,
+  runtimeNames: readonly string[] = [],
 ): GatewayToolCatalogBridge {
   return Object.freeze({
     tools,
     assertNativeTransport: (response: NormalizedResponse): void => {
       assertNativeTransport(response, tools, log);
     },
-    bind: (call: NormalizedToolCall): NormalizedToolCall => bindCall(normalizer, call, now, log),
+    bind: (call: NormalizedToolCall): NormalizedToolCall =>
+      bindCall(normalizer, call, now, log, undefined, runtimeNames),
     bindCalls: (calls: readonly NormalizedToolCall[]): readonly NormalizedToolCall[] =>
       bindCalls(normalizer, calls, now, log),
     isExactContentTool: (alias: string): boolean => isExactContentTool(normalizer, alias),
@@ -1085,8 +1087,10 @@ function prepare(
   }
   const normalizer = normalizerFor(advertisement, clocks.wallNow);
   const tools = definitions(normalizer, now());
-  let combined = bridge(normalizer, tools, now, log);
   const { runtimeMcpTools: mcp, runtimeWindowsShell: shell } = advertisement;
+  // The single shell first: a long list of connected tools must never push it out of the hint.
+  const runtimeNames = [shell, mcp].flatMap((own) => own?.tools.map((tool) => tool.name) ?? []);
+  let combined = bridge(normalizer, tools, now, log, runtimeNames);
   if (mcp !== undefined) combined = mappedRuntimeBridge(normalizer, combined, "mcp", mcp, now, log);
   if (shell !== undefined)
     combined = mappedRuntimeBridge(normalizer, combined, "windows-shell", shell, now, log);

@@ -1767,6 +1767,15 @@ describe("mapped OpenCode with run-owned MCP tools", () => {
     };
   }
 
+  function unofferedCorrection(bridge: GatewayToolCatalogBridge): string | undefined {
+    try {
+      bridge.bind(nativeCall("bash"));
+    } catch (error) {
+      if (error instanceof GatewayToolCatalogError) return error.correction();
+    }
+    throw new TypeError("Expected a catalog rejection");
+  }
+
   it("keeps a run-bound shell exact, unbound to Keiko handlers, and independently expiring", () => {
     let now = NOW;
     const mapped = openCodeGatewayCatalogAdvertisement(NOW);
@@ -1800,7 +1809,9 @@ describe("mapped OpenCode with run-owned MCP tools", () => {
       { invocation: { kind: "bound" } },
     ]);
     expect(bridge.bind(call)).not.toHaveProperty("invocation");
-    expect(() => bridge.bind(nativeCall("bash"))).toThrow(GatewayToolCatalogError);
+    expect(unofferedCorrection(bridge)).toMatch(
+      /Offered tools: .*keiko_workspace_discover.*question.*shell, docs_lookup$/u,
+    );
     expect(() => bridge.bindCalls([call, { ...mcp, id: call.id }])).toThrow(
       GatewayToolCatalogError,
     );

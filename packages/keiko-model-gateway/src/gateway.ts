@@ -1036,8 +1036,8 @@ function withDiscardedUsage(
   return tally.attemptCount === 0 ? response : { ...response, discardedAttemptUsage: { ...tally } };
 }
 
-// A catalog rejection is retried only WITH its schema correction (`requestAfterToolSchemaRejection`):
-// one that carries no repair would replay the identical request.
+// A catalog rejection is retried only WITH a correction of the arguments or of the tool's name
+// (`requestAfterToolSchemaRejection`): without one the identical request would be replayed.
 function unrepairableCatalogRejection(error: Error): boolean {
   return error instanceof GatewayToolCatalogError && !error.hasCorrection();
 }
