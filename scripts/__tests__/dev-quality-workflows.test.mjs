@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
+import { crossPlatformOsForEvent } from "../check-documentation-only-change.mjs";
+
 const root = resolve(import.meta.dirname, "..", "..");
 const mutation = readFileSync(resolve(root, ".github/workflows/mutation-security.yml"), "utf8");
 const ci = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
@@ -1347,7 +1349,7 @@ describe("dev quality workflows", () => {
       "Compile and functionally qualify the real secure-read helper",
       "runner.os == 'Windows'",
     ],
-    ["cross-platform-smoke", "Verify productive native sources on Windows", WINDOWS_FULL_LEG],
+    ["cross-platform-smoke", "Smoke the Windows setup bootstrap", WINDOWS_FULL_LEG],
   ])(
     "installs the pinned Windows runtime toolchain before %s builds a shipping helper",
     (jobId, proof, windowsOnly) => {
@@ -1368,9 +1370,31 @@ describe("dev quality workflows", () => {
     },
   );
 
-  it("keeps the portable secure-read deadline unchanged outside Windows", () => {
+  it("gives only the secure-read legs with a second proof more than ten minutes", () => {
     expect(ciWorkflow.jobs["portable-secure-read"]["timeout-minutes"]).toBe(
-      "${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}",
+      "${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}",
+    );
+  });
+
+  // #4931: the Windows native quality gate runs in the secure-read job, under the condition of the
+  // Windows `full` leg it left. Only the two exact answers that leave that leg out skip it; an
+  // unreadable or missing answer runs it.
+  it("runs the Windows native quality gate exactly when the Windows full leg would have", () => {
+    const { steps, needs } = ciWorkflow.jobs["portable-secure-read"];
+    expect(needs).toEqual(["change-scope", "verified-tree"]);
+    const quality = steps.findIndex((step) => step.run === "npm run check:native:windows");
+    const condition =
+      "runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '" +
+      JSON.stringify(crossPlatformOsForEvent(false, "pull_request")) +
+      "'";
+    const owned = steps.slice(quality - 2, quality + 1);
+    expect(owned.map((step) => step.if)).toEqual([condition, condition, condition]);
+    expect(owned[0].run).toBe("npm run build:packages");
+    expect(owned[1].uses).toMatch(/^actions\/setup-dotnet@[0-9a-f]{40}$/u);
+    for (const step of owned) expect(step["continue-on-error"]).toBeUndefined();
+    const everywhere = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps ?? []);
+    expect(everywhere.filter((step) => step.run === "npm run check:native:windows")).toHaveLength(
+      1,
     );
   });
 
@@ -1380,11 +1404,7 @@ describe("dev quality workflows", () => {
     )?.[0];
     expect(crossPlatform).toBeDefined();
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
-    expect(crossPlatform).toContain(
-      "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73",
-    );
     expect(crossPlatform).toContain("npm run check:native:macos");
-    expect(crossPlatform).toContain("npm run check:native:windows");
     // #3350: the command-spawn wrapper smoke needs no MSVC, so it runs before the compiler config.
     const cmdSpawnSmoke = ciWorkflow.jobs["cross-platform-smoke"].steps.find(
       (step) => step.name === "Smoke the Windows command spawn wrapper",
@@ -1409,12 +1429,6 @@ describe("dev quality workflows", () => {
     );
     // Same fail-closed reasoning as the command-spawn smoke step above.
     expect(setupBootstrapSmoke["continue-on-error"]).toBeUndefined();
-    const qualityIndex = setupSteps.findIndex(
-      (step) => step.name === "Verify productive native sources on Windows",
-    );
-    const setupSmokeIndex = setupSteps.indexOf(setupBootstrapSmoke);
-    expect(qualityIndex).toBeGreaterThanOrEqual(0);
-    expect(setupSmokeIndex).toBeGreaterThan(qualityIndex);
     expect(crossPlatform).not.toContain(
       "github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor'",
     );

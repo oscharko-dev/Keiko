@@ -691,7 +691,8 @@ no unfinished implementation or its results were imported as this branch's quali
 
 ## CI and remaining capability gaps
 
-The existing `cross-platform-smoke` Windows leg invokes `npm run check:native:windows`.
+The Windows leg of `portable-secure-read` invokes `npm run check:native:windows` (until #4931 the
+Windows leg of `cross-platform-smoke` did).
 [`check-windows-native-quality.ps1`](../../scripts/check-windows-native-quality.ps1) now invokes
 [`test-protocol.mjs`](../../native/runtime-supervisor/test-protocol.mjs) with the exact helper it
 just compiled, and fails on a nonzero result. The harness runs cancellation and owner-control EOF
