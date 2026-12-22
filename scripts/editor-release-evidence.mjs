@@ -393,6 +393,19 @@ function evidenceDiffMessage(expected, actual) {
   return "committed evidence JSON differs from the current static export";
 }
 
+/**
+ * The committed evidence is the build that CI compares, and CI runs on Linux. A mismatch reported from
+ * another host (#4931) did not reproduce there, so on such a host it is no proof that the evidence is
+ * stale, and evidence regenerated there can turn CI red.
+ */
+export function staleEvidenceAdvice(platform) {
+  const regenerate = "Run `npm run build:ui && node scripts/editor-release-evidence.mjs --json`";
+  return platform === "linux"
+    ? `${regenerate} and commit the result.`
+    : `This host is ${platform}, and CI compares the Linux build: confirm the mismatch on Linux ` +
+        `before you change the evidence. ${regenerate} there and commit the result.`;
+}
+
 function assertCommittedEvidenceFresh(repoRoot, record) {
   const evidencePath = join(repoRoot, RELEASE_EVIDENCE_PATH);
   if (!existsSync(evidencePath)) {
@@ -405,7 +418,7 @@ function assertCommittedEvidenceFresh(repoRoot, record) {
   if (stableJson(committed) !== stableJson(record)) {
     throw new Error(
       `Committed editor release evidence is stale (${evidenceDiffMessage(committed, record)}). ` +
-        "Run `npm run build:ui && node scripts/editor-release-evidence.mjs --json` and commit the result.",
+        staleEvidenceAdvice(process.platform),
     );
   }
 }
