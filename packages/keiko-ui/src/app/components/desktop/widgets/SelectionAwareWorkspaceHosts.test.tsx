@@ -671,6 +671,17 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
     expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(reports);
   });
 
+  it("waits for a manifest it can read before it reports a replaced selection", async () => {
+    const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
+    manifestAccessRef.current = "unavailable";
+    const view = render(filesHost(stale, context()));
+    await screen.findByTestId("files-without-root-bar");
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+    manifestAccessRef.current = "available";
+    view.rerender(filesHost(stale, context()));
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports one replaced selection once while the manifest is read again", async () => {
     const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
     const view = render(filesHost(stale, context()));

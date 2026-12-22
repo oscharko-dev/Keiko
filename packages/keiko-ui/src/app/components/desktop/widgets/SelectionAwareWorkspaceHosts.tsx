@@ -2134,10 +2134,15 @@ function useReplacedSelectionReport(
   root: string | undefined,
   discarded: boolean,
   accessible: boolean,
-  { loading, manifest }: Pick<ReturnType<typeof useWorkspaceManifest>, "loading" | "manifest">,
+  {
+    loading,
+    manifest,
+    pathReadAuthority,
+  }: Pick<ReturnType<typeof useWorkspaceManifest>, "loading" | "manifest" | "pathReadAuthority">,
 ): void {
   const noted = useRef<ReplacedSelection | null>(null);
-  const settled = accessible && !loading;
+  // A manifest that could not be read says nothing about the number of roots.
+  const settled = accessible && !loading && pathReadAuthority === "available";
   const hasOneRoot = manifest === null || manifest.roots.length <= 1;
   useEffect(() => {
     const current = noteReplacedSelection(noted.current, root, discarded);

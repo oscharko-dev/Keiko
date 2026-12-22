@@ -1887,14 +1887,6 @@ describe("files API helpers", () => {
     );
   });
 
-  // #2906 review (comment 3865167732): fetchGitStructuredDiff had no `signal` parameter at all,
-  // so the git-gutter bridge's per-refresh AbortController could never stop an in-flight
-  // structured-diff request early -- a superseded refresh just had its stale result ignored on
-  // arrival while the request kept running underneath it. This is a GET (read) request, so
-  // fetchJson's withReadDeadline composes the caller's signal with its own read-deadline signal
-  // (AbortSignal.any) rather than forwarding it verbatim -- same as the "abortable no-store reads"
-  // case above -- so the assertion is that the composed signal reacts to the caller aborting, not
-  // strict object identity.
   it("forwards an abort signal from fetchGitBlame to the underlying fetch", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error("request seen"));
     vi.stubGlobal("fetch", fetchMock);
@@ -1907,6 +1899,14 @@ describe("files API helpers", () => {
     expect(init.signal?.aborted).toBe(true);
   });
 
+  // #2906 review (comment 3865167732): fetchGitStructuredDiff had no `signal` parameter at all,
+  // so the git-gutter bridge's per-refresh AbortController could never stop an in-flight
+  // structured-diff request early -- a superseded refresh just had its stale result ignored on
+  // arrival while the request kept running underneath it. This is a GET (read) request, so
+  // fetchJson's withReadDeadline composes the caller's signal with its own read-deadline signal
+  // (AbortSignal.any) rather than forwarding it verbatim -- same as the "abortable no-store reads"
+  // case above -- so the assertion is that the composed signal reacts to the caller aborting, not
+  // strict object identity.
   it("forwards an abort signal from fetchGitStructuredDiff to the underlying fetch", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({
