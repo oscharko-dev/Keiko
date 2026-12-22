@@ -166,6 +166,7 @@ import {
 import type { OpenCodeQuestionRequest } from "./opencodeHttpClient.js";
 import {
   classifyOpenCodeV2PromptFailure,
+  OPENCODE_PROMPT_TEXT_MAX_BYTES,
   createOpenCodeV2HttpClient,
   OpenCodeV2HttpStatusError,
   parseOpenCodeV2ChildEndpoint,
@@ -1949,20 +1950,31 @@ function inMappedPlan(run: PreparedRun): boolean {
 const MAPPED_PLAN_GUIDANCE =
   "Plan is read-only. Inspect the project and present the plan in your reply. Wait for the operator to switch to Build before editing files, running commands, or starting verification.";
 
-function planTurnContext(run: ReadyRun, context: string | undefined): string | undefined {
+// The operator's prompt and the already budgeted context have priority. The policy
+// enforces read-only Plan independently of this optional reminder.
+function planTurnContext(
+  run: ReadyRun,
+  text: string,
+  context: string | undefined,
+): string | undefined {
   if (!inMappedPlan(run)) return context;
-  return context === undefined
-    ? MAPPED_PLAN_GUIDANCE
-    : `${MAPPED_PLAN_GUIDANCE}${PROMPT_CONTEXT_SEPARATOR}${context}`;
+  const guided =
+    context === undefined
+      ? MAPPED_PLAN_GUIDANCE
+      : `${MAPPED_PLAN_GUIDANCE}${PROMPT_CONTEXT_SEPARATOR}${context}`;
+  const size =
+    Buffer.byteLength(guided) +
+    Buffer.byteLength(PROMPT_CONTEXT_SEPARATOR) +
+    Buffer.byteLength(text);
+  return size <= OPENCODE_PROMPT_TEXT_MAX_BYTES ? guided : context;
 }
 
 function sendTurnPrompt(
   run: ReadyRun,
   text: string,
-  initialContext: string | undefined,
+  context: string | undefined,
   inputs: OpenCodeV2PromptInputs,
 ): Promise<void> {
-  const context = planTurnContext(run, initialContext);
   return run.client.prompt(
     run.sessionId,
     context === undefined ? text : `${context}${PROMPT_CONTEXT_SEPARATOR}${text}`,
@@ -2006,12 +2018,8 @@ async function postTurnPrompt(
     attempts.count += 1;
     const initialContext = resolveCodingRuntimeInitialContext(preparedContext);
     attempts.contextInEveryAttempt &&= initialContext !== undefined;
-    return sendTurnPrompt(
-      run,
-      text,
-      initialContext,
-      turnPromptInputs(id, inputs, initialContext, origin),
-    );
+    const context = planTurnContext(run, text, initialContext);
+    return sendTurnPrompt(run, text, context, turnPromptInputs(id, inputs, context, origin));
   };
   try {
     await turnStartingSend(run, postOnceMore(post, diagnostics, run, run.interruptSeq));

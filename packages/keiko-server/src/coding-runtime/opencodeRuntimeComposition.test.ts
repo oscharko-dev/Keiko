@@ -215,6 +215,7 @@ import {
 } from "./codingToolIpc.js";
 import {
   OPENCODE_PROMPT_FILE_MAX_BYTES,
+  OPENCODE_PROMPT_TEXT_MAX_BYTES,
   openCodeV2PromptFileData,
 } from "./opencodeV2HttpClient.js";
 import { openCodePlanDirectory } from "./opencodeLaunchProfile.js";
@@ -11093,6 +11094,37 @@ describe("primary agent selection on the run port (#3897)", () => {
           .filter((event) => event.op === "coding-runtime.agent.selected")
           .map((event) => event.extra),
       ).toMatchObject([{ agent: "plan" }, { agent: "build" }]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("preserves a full Windows Plan prompt at the HTTP byte boundary", async () => {
+    const { control, promptBodies } = agentControl({
+      readToolProfile: () => "direct",
+      portableTarget: "windows-x64",
+    });
+    const text = "Prüfe die Änderungen.";
+    const suffix = `\n\n${text}`;
+    const context =
+      "ä".repeat(100) +
+      "x".repeat(OPENCODE_PROMPT_TEXT_MAX_BYTES - 200 - Buffer.byteLength(suffix));
+    const fixture = await startBridgeFixture(agentFacade, undefined, control);
+    try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, text, context, "plan"),
+      ).resolves.toBe(true);
+      expect(parsedBodies(promptBodies)).toEqual([
+        turnPrompt({
+          text: context + suffix,
+          metadata: {
+            keikoContextPresentationV1: {
+              displayText: text,
+              hiddenContextSha256: createHash("sha256").update(context).digest("hex"),
+            },
+          },
+        }),
+      ]);
     } finally {
       await fixture.stop();
     }
