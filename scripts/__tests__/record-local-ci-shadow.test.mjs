@@ -1,33 +1,24 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  finishedRuns,
-  main,
-  requireSameCandidate,
-  shadowLines,
-} from "../record-local-ci-shadow.mjs";
+import { finishedRuns, judgedTree, main, shadowLines } from "../record-local-ci-shadow.mjs";
 
 const IDENTITY = { head: "a".repeat(40), base: "b".repeat(40), tree: "c".repeat(40) };
 const github = (name, conclusion, seconds = 60) => ({
   name,
   conclusion,
-  steps: [],
   started_at: "2026-12-22T05:00:00Z",
   completed_at: new Date(Date.UTC(2026, 11, 22, 5, 0, seconds)).toISOString(),
 });
-const witness = {
-  ...github("core", "success"),
-  steps: [{ name: "Verify pull-request merge candidate consistency", conclusion: "success" }],
-};
+const MERGE_LINE = `x\n2026Z HEAD is now at 1234567 Merge ${IDENTITY.head} into ${IDENTITY.base}\n`;
 const own = (name, result, elapsed = 30_000) => ({ name, result, elapsed });
 
-function compare(localJobs, jobs, firstJobs = jobs) {
+function compare(localJobs, ...attempts) {
   const record = { identity: IDENTITY, jobs: localJobs };
-  return shadowLines({ record, runs: [{ id: 5, jobs, firstJobs }], pull: 7, at: "now" });
+  return shadowLines({ record, runs: [{ id: 5, attempts }], pull: 7, at: "now" });
 }
 
 describe("one line per job", () => {
@@ -41,13 +32,29 @@ describe("one line per job", () => {
     ]);
   });
 
-  it("keeps the first attempt apart from the last one", () => {
-    const [line] = compare(
-      [own("ui", "success")],
-      [github("ui", "success")],
+  it("keeps the first answer apart from the last one", () => {
+    const attempts = [
+      [github("ui", "cancelled")],
       [github("ui", "failure")],
-    );
+      [github("ui", "success")],
+    ];
+    const [line] = compare([own("ui", "success")], ...attempts);
     expect(line).toMatchObject({ github: "success", githubFirst: "failure" });
+  });
+
+  it("reads the run that did the work when a later one only repeats its answer", () => {
+    const full = {
+      id: 5,
+      attempts: [[github("core", "failure", 900), github("ui", "success", 800)]],
+    };
+    const edited = { id: 6, attempts: [[github("core", "skipped"), github("ui", "success", 4)]] };
+    const record = { identity: IDENTITY, jobs: [own("core", "success"), own("ui", "success")] };
+    const lines = shadowLines({ record, runs: [edited, full], pull: 7, at: "now" });
+    const answer = { githubRun: 5 };
+    expect(lines).toMatchObject([
+      { ...answer, job: "core", github: "failure", githubFirst: "failure", githubSeconds: 900 },
+      { ...answer, job: "ui", github: "success", githubFirst: "success", githubSeconds: 800 },
+    ]);
   });
 
   it.each([
@@ -74,62 +81,99 @@ describe("one line per job", () => {
 });
 
 describe("the runs of a head", () => {
-  const run = (overrides) => ({
-    ...{ id: 1, name: "CI", workflow_id: 9, run_number: 1, run_attempt: 1, status: "completed" },
-    ...overrides,
+  it("waits for every run", () => {
+    const run = { name: "CI", status: "completed" };
+    expect(finishedRuns([run])).toEqual([run]);
+    expect(() => finishedRuns([run, { ...run, status: "queued" }])).toThrow("still running: CI");
   });
 
-  it("takes the newest run of each workflow and waits for it", () => {
-    const runs = [run({ id: 1 }), run({ id: 2, run_number: 2 }), run({ id: 3, workflow_id: 8 })];
-    expect(finishedRuns(runs).map(({ id }) => id)).toEqual([2, 3]);
-    expect(() => finishedRuns([run({ status: "in_progress" })])).toThrow("still running: CI");
+  it("reads the judged tree from the first job that checked out the merge", () => {
+    const jobs = [
+      { ...github("skipped", "skipped"), id: 1 },
+      { ...github("base only", "success"), id: 2 },
+      { ...github("merge", "success"), id: 3 },
+    ];
+    const answers = {
+      "actions/jobs/2/logs": "HEAD is now at 7654321 fix: something",
+      "actions/jobs/3/logs": MERGE_LINE,
+      "commits/1234567": JSON.stringify({ commit: { tree: { sha: IDENTITY.tree } } }),
+    };
+    const read = (path) => answers[path] ?? expect.unreachable(path);
+    expect(judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toBe(IDENTITY.tree);
+    expect(judgedTree({ attempts: [jobs.slice(0, 2)] }, IDENTITY.head, read)).toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the command", () => {
+  let root;
+  let out;
+  let log;
+
+  /** GitHub's answers: CI with two attempts, the second on two pages, and a run of another merge. */
+  function read(path) {
+    if (path.endsWith("/logs")) return path.includes("/jobs/9/") ? "nothing" : MERGE_LINE;
+    if (path.startsWith("commits/"))
+      return JSON.stringify({ commit: { tree: { sha: IDENTITY.tree } } });
+    if (path.startsWith("actions/runs?")) {
+      const run = { id: 1, name: "CI", status: "completed", run_attempt: 2 };
+      return JSON.stringify({
+        workflow_runs: [run, { ...run, id: 2, name: "Other", run_attempt: 1 }],
+      });
+    }
+    if (path.includes("/runs/2/")) {
+      return JSON.stringify({ jobs: [{ ...github("other", "success"), id: 9 }] });
+    }
+    const ui = github("ui", "failure");
+    if (path.includes("/attempts/1/")) return JSON.stringify({ jobs: [ui] });
+    const jobs = Array.from({ length: 100 }, (_, index) => github(`job ${index}`, "success"));
+    jobs[0] = { ...jobs[0], id: 3 };
+    return JSON.stringify({ jobs: path.endsWith("&page=1") ? jobs : [ui] });
+  }
+
+  function record(identity = IDENTITY) {
+    const result = join(root, "result.json");
+    writeFileSync(result, JSON.stringify({ identity, jobs: [own("ui", "success")] }));
+    return ["--result", result, "--pull", "7", "--out", out];
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "shadow-"));
+    out = join(root, "out.jsonl");
+    log = vi.spyOn(console, "log").mockImplementation(() => undefined);
   });
 
-  it("refuses a comparison of two different merges", () => {
-    const log = (base) => () => `x\n2026Z   KEIKO_CANDIDATE_BASE_SHA: ${base}\n`;
-    const compareWith = (base) => () => requireSameCandidate(IDENTITY, [witness], log(base));
-    expect(compareWith(IDENTITY.base)).not.toThrow();
-    expect(compareWith("d".repeat(40))).toThrow("GitHub used base ddd");
-    expect(compareWith("")).toThrow("GitHub used base undefined");
-    expect(() => requireSameCandidate(IDENTITY, [github("ui", "success")], log(""))).toThrow(
-      "no finished CI run",
-    );
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
   });
 
-  describe("the command", () => {
-    let root;
-
-    beforeEach(() => {
-      root = mkdtempSync(join(tmpdir(), "shadow-"));
-    });
-
-    afterEach(() => {
-      vi.restoreAllMocks();
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("reads every page and both attempts, appends the lines and names what is green only here", () => {
-      const jobs = Array.from({ length: 101 }, (_, index) => github(`job ${index}`, "success"));
-      jobs[0] = witness;
-      const answer = (path) => {
-        if (path.includes("/attempts/1/")) return { jobs: [github("ui", "failure")] };
-        if (!path.includes("/attempts/2/")) return { workflow_runs: [run({ run_attempt: 2 })] };
-        return { jobs: path.endsWith("&page=1") ? jobs.slice(0, 100) : [github("ui", "failure")] };
-      };
-      const read = (path) =>
-        path.endsWith("/logs")
-          ? `KEIKO_CANDIDATE_BASE_SHA: ${IDENTITY.base}`
-          : JSON.stringify(answer(path));
-      const [result, out] = [join(root, "result.json"), join(root, "out.jsonl")];
-      writeFileSync(result, JSON.stringify({ identity: IDENTITY, jobs: [own("ui", "success")] }));
-      writeFileSync(out, "earlier\n");
-      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-      main(["--result", result, "--pull", "7", "--out", out], read);
-      const [first, ...lines] = readFileSync(out, "utf8").trimEnd().split("\n");
-      expect(first).toBe("earlier");
-      expect(lines).toHaveLength(101);
-      expect(JSON.parse(lines.at(-1))).toMatchObject({ job: "ui", pr: 7, githubFirst: "failure" });
-      expect(log.mock.calls.flat()).toEqual(["101 job(s) recorded, 1 green only here.", "  ui"]);
-    });
+  it("appends a line per job, names what is green only here and what it left out", () => {
+    writeFileSync(out, "earlier\n");
+    main(record(), read);
+    const [first, ...lines] = readFileSync(out, "utf8").trimEnd().split("\n");
+    expect(first).toBe("earlier");
+    expect(lines).toHaveLength(101);
+    expect(JSON.parse(lines[0])).toMatchObject({ job: "ui", pr: 7, github: "failure" });
+    expect(log.mock.calls.flat()).toEqual([
+      "Left out: Other run 2 does not show that it judged this merge.",
+      "101 job(s) recorded, 1 green only here.",
+      "  ui",
+    ]);
   });
+
+  it("writes nothing when GitHub judged another merge", () => {
+    const other = { ...IDENTITY, tree: "d".repeat(40) };
+    expect(() => main(record(other), read)).toThrow("no finished run that judged the tree ddd");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it.each([[["--pull", "x"]], [["--pull", "0"]], [["--pull"]], [["--out"]], [["--result"]]])(
+    "refuses missing or wrong options before it reads anything (%j)",
+    ([name, value]) => {
+      const argv = record();
+      argv.splice(argv.indexOf(name), 2, ...(value === undefined ? [] : [name, value]));
+      const never = () => expect.unreachable();
+      expect(() => main(argv, never)).toThrow("Usage: --result");
+    },
+  );
 });

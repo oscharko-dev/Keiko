@@ -127,13 +127,13 @@ docker volume rm keiko-ci-cache
 ## Comparing it with GitHub
 
 After a pull request's runs have finished, `scripts/record-local-ci-shadow.mjs` appends one line per job to a
-file: the local answer, GitHub's answer, GitHub's first attempt and both durations.
+file: the local answer, GitHub's last and first answer, and both durations.
 
 ```bash
 node scripts/record-local-ci-shadow.mjs --result ~/keiko-ci-local/run-<id>/result.json --pull <n> --out <file>
 ```
 
-It refuses two runs that judged a different merge. The lines are evidence about this command only; no check is
+It compares only runs that judged the same tree and names the runs it left out. The lines are evidence about this command only; no check is
 skipped because of them.
 
 ## Proving the command itself

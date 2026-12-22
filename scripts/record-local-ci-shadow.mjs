@@ -15,12 +15,11 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 
 const REPOSITORY = "repos/oscharko-dev/keiko";
 const PAGE = 100;
-const CANDIDATE_STEP = "Verify pull-request merge candidate consistency";
 const DECIDED = new Set(["success", "failure"]);
 
 function githubResult(job) {
-  if (job?.conclusion === "timed_out") return "failure";
-  return DECIDED.has(job?.conclusion) ? job.conclusion : "not-run";
+  if (job.conclusion === "timed_out") return "failure";
+  return DECIDED.has(job.conclusion) ? job.conclusion : "not-run";
 }
 
 function localResult(job) {
@@ -31,61 +30,83 @@ function githubSeconds(job) {
   return Math.round((Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000);
 }
 
+/** GitHub's answers per job name, oldest first. A job that was skipped or cancelled gave none. */
+function answersByJob(runs) {
+  const answers = new Map();
+  for (const { id, attempts } of runs.toSorted((left, right) => left.id - right.id)) {
+    for (const job of attempts.flat()) {
+      const result = githubResult(job);
+      if (result === "not-run") continue;
+      const earlier = answers.get(job.name) ?? [];
+      answers.set(job.name, [...earlier, { id, result, seconds: githubSeconds(job) }]);
+    }
+  }
+  return answers;
+}
+
 /**
- * One line per job that either side decided. `runs` holds GitHub's finished runs, each as
- * `{ id, jobs, firstJobs }` with the jobs of the last and of the first attempt.
+ * The last answer counts. A later run can repeat an earlier answer in seconds without doing the work,
+ * so the duration is the longest one that led to this answer.
+ */
+function githubSide(answers = []) {
+  const github = answers.at(-1)?.result ?? "not-run";
+  const [work] = answers
+    .filter(({ result }) => result === github)
+    .toSorted((left, right) => right.seconds - left.seconds);
+  const githubFirst = answers[0]?.result ?? "not-run";
+  return { github, githubFirst, githubSeconds: work?.seconds ?? 0, githubRun: work?.id ?? null };
+}
+
+/**
+ * One line per job that either side decided. `runs` holds GitHub's runs that judged the same merge,
+ * each as `{ id, attempts }` with the jobs of every attempt.
  */
 export function shadowLines({ record, runs, pull, at }) {
   const { head, base, tree } = record.identity;
   const local = new Map(record.jobs.map((job) => [job.name, job]));
-  const pairs = runs.flatMap(({ id, jobs, firstJobs }) =>
-    jobs.map((job) => ({ id, job, first: firstJobs.find(({ name }) => name === job.name) })),
-  );
-  const seen = new Set(pairs.map(({ job }) => job.name));
-  const onlyLocal = record.jobs.filter(({ name }) => !seen.has(name)).map((job) => ({ job }));
-  return [...pairs, ...onlyLocal]
-    .map(({ id, job, first }) => {
-      const own = local.get(job.name);
-      const github = id === undefined ? "not-run" : githubResult(job);
-      return {
-        ...{ schema: 1, at, pr: pull, head, base, tree, job: job.name },
-        ...{ local: localResult(own), github, githubFirst: githubResult(first) },
-        localSeconds: Math.round((own?.elapsed ?? 0) / 1000),
-        githubSeconds: github === "not-run" ? 0 : githubSeconds(job),
-        githubRun: id ?? null,
-      };
-    })
+  const answers = answersByJob(runs);
+  return [...new Set([...answers.keys(), ...local.keys()])]
+    .map((name) => ({
+      ...{ schema: 1, at, pr: pull, head, base, tree, job: name },
+      local: localResult(local.get(name)),
+      localSeconds: Math.round((local.get(name)?.elapsed ?? 0) / 1000),
+      ...githubSide(answers.get(name)),
+    }))
     .filter((line) => line.local !== "not-run" || line.github !== "not-run");
 }
 
-/** The newest run of each workflow, or an error while a run has not finished. */
+/** The runs of a head, or an error while one has not finished and could still change an answer. */
 export function finishedRuns(runs) {
-  const newest = new Map();
-  for (const run of runs) {
-    const other = newest.get(run.workflow_id);
-    if (other === undefined || run.run_number > other.run_number) newest.set(run.workflow_id, run);
-  }
-  const open = [...newest.values()].filter(({ status }) => status !== "completed");
-  if (open.length > 0) {
-    throw new Error(`GitHub is still running: ${open.map(({ name }) => name).join(", ")}`);
-  }
-  return [...newest.values()];
+  const open = runs.filter(({ status }) => status !== "completed");
+  if (open.length === 0) return runs;
+  throw new Error(`GitHub is still running: ${open.map(({ name }) => name).join(", ")}`);
 }
 
 /**
- * Both sides must have judged the same merge; otherwise a difference would say nothing. The base is
- * read from a job's log: the run itself no longer names it once the pull request is merged.
+ * The tree GitHub's run judged, or undefined when no job names it. The head alone does not say it:
+ * `dev` can move between two runs. A checkout prints the merge commit it judged.
  */
-export function requireSameCandidate(identity, jobs, readLog) {
-  const witness = jobs.find(({ steps }) =>
-    steps.some(({ name, conclusion }) => name === CANDIDATE_STEP && conclusion === "success"),
-  );
-  if (witness === undefined) throw new Error(`GitHub has no finished CI run for ${identity.head}.`);
-  const base = /KEIKO_CANDIDATE_BASE_SHA: (?<sha>[0-9a-f]{40})/u.exec(readLog(witness.id))?.groups
-    .sha;
-  if (base !== identity.base) {
-    throw new Error(`GitHub used base ${String(base)}, this run used ${identity.base}.`);
+export function judgedTree({ attempts }, head, read) {
+  const merge = new RegExp(`HEAD is now at (?<sha>[0-9a-f]{7,40}) Merge ${head} into `, "u");
+  const ran = attempts.flat().filter((job) => githubResult(job) !== "not-run");
+  for (const { id } of ran) {
+    const sha = merge.exec(read(`actions/jobs/${String(id)}/logs`))?.groups.sha;
+    if (sha !== undefined) return JSON.parse(read(`commits/${sha}`)).commit.tree.sha;
   }
+  return undefined;
+}
+
+/** Keeps the runs that judged the local tree; otherwise a difference would say nothing. */
+function sameMerge(runs, { head, tree }, read) {
+  const worked = runs.filter(({ attempts }) =>
+    attempts.flat().some((job) => githubResult(job) !== "not-run"),
+  );
+  const same = worked.filter((run) => judgedTree(run, head, read) === tree);
+  for (const { id, name } of worked.filter((run) => !same.includes(run))) {
+    console.log(`Left out: ${name} run ${String(id)} does not show that it judged this merge.`);
+  }
+  if (same.length > 0) return same;
+  throw new Error(`GitHub has no finished run that judged the tree ${tree}.`);
 }
 
 function text(path) {
@@ -103,25 +124,35 @@ function pages(path, key, read) {
   }
 }
 
-export function main(argv, read = text) {
+function options(argv) {
   const { values } = parseArgs({
     args: argv,
     options: { result: { type: "string" }, pull: { type: "string" }, out: { type: "string" } },
   });
-  const record = JSON.parse(readFileSync(values.result, "utf8"));
+  const { result, pull, out } = values;
+  if (result === undefined || out === undefined || !/^[1-9]\d*$/u.test(pull ?? "")) {
+    throw new Error("Usage: --result <result.json> --pull <number> --out <file>");
+  }
+  return { result, pull: Number(pull), out };
+}
+
+function withAttempts({ id, name, run_attempt: count }, read) {
+  const attempts = Array.from({ length: count }, (_, index) =>
+    pages(`actions/runs/${String(id)}/attempts/${String(index + 1)}/jobs?`, "jobs", read),
+  );
+  return { id, name, attempts };
+}
+
+export function main(argv, read = text) {
+  const { result, pull, out } = options(argv);
+  const record = JSON.parse(readFileSync(result, "utf8"));
   const query = `actions/runs?event=pull_request&head_sha=${record.identity.head}&`;
-  const runs = finishedRuns(pages(query, "workflow_runs", read));
-  const withJobs = runs.map(({ id, run_attempt: attempt }) => {
-    const jobs = (number) =>
-      pages(`actions/runs/${String(id)}/attempts/${String(number)}/jobs?`, "jobs", read);
-    const last = jobs(attempt);
-    return { id, jobs: last, firstJobs: attempt === 1 ? last : jobs(1) };
-  });
-  const jobs = withJobs.flatMap((run) => run.jobs);
-  requireSameCandidate(record.identity, jobs, (id) => read(`actions/jobs/${String(id)}/logs`));
+  const finished = finishedRuns(pages(query, "workflow_runs", read));
+  const all = finished.map((run) => withAttempts(run, read));
+  const runs = sameMerge(all, record.identity, read);
   const at = new Date().toISOString();
-  const lines = shadowLines({ record, runs: withJobs, pull: Number(values.pull), at });
-  appendFileSync(values.out, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const lines = shadowLines({ record, runs, pull, at });
+  appendFileSync(out, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   const missed = lines.filter(({ local, github }) => local === "success" && github === "failure");
   console.log(`${String(lines.length)} job(s) recorded, ${String(missed.length)} green only here.`);
   for (const { job } of missed) console.log(`  ${job}`);
