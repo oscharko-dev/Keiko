@@ -313,10 +313,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not deny one program by its own rights' }
         Write-Host '== only the rules for programs'
         Invoke-CustomerCase 'facts' $sid '' $password
+        try { Invoke-CustomerCase 'probe' $sid '' $password } catch { Write-Host $_.Exception.Message }
         Write-Host '== with script rules'
         Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
         Invoke-CustomerCase 'language' $sid '' $password
         Invoke-CustomerCase 'facts' $sid '' $password
+        try { Invoke-CustomerCase 'probe' $sid '' $password } catch { Write-Host $_.Exception.Message }
         # The account's own PowerShell can start nothing now, so Node runs without a worker.
         Write-Host '== with Windows PowerShell refused'
         Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithoutPowerShell)
