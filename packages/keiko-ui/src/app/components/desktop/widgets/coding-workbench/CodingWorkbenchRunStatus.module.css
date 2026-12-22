@@ -97,9 +97,15 @@
   display: inline-block;
   min-block-size: 24px;
   color: var(--text-accent);
+  font-size: var(--text-body-sm);
   line-height: 24px;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* Under the notice's words, as in the design system; in the details it runs on with the text. */
+.cmpRunStatus > section .cmpProtectionLink {
+  margin-block-start: var(--space-3);
 }
 
 .cmpProtectionLink:focus-visible {
@@ -130,9 +136,10 @@
   color: var(--text-primary);
 }
 
+/* The dock clips what stands out on its left edge, so the ring stays inside the control. */
 .cmpRunStatusReadiness > summary:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: calc(-1 * var(--focus-w));
 }
 
 .cmpRunStatusReadiness > p {

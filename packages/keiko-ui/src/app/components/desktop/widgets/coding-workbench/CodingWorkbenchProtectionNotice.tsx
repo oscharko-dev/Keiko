@@ -67,7 +67,7 @@ export function CodingWorkbenchProtectionNotice({
       compact
       announce
       data-testid="coding-runtime-process-guard"
-      icon={<InfoIcon size={16} />}
+      icon={<InfoIcon size={18} />}
       title={t(COPY[protection].title)}
       body={t(COPY[protection].body)}
       close={{ label: t("codingWorkbench.protection.close"), onClose }}

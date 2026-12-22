@@ -87,7 +87,7 @@ export function InlineMessage({
           title={close.label}
           onClick={close.onClose}
         >
-          <CloseIcon size={14} />
+          <CloseIcon size={16} />
         </button>
       )}
     </section>
