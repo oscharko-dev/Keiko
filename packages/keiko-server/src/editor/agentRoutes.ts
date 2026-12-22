@@ -2180,7 +2180,10 @@ function commitFailure(error: unknown, write?: RuntimeWrite): CommitFailure {
   if (error instanceof PatchApplyError) {
     if (error.rollbackIncomplete) return ["EDIT_ROLLBACK_INCOMPLETE", ROLLBACK_INCOMPLETE_MESSAGE];
     if (write?.rollback === "not-written")
-      return ["EDIT_WRITE_NOT_APPLIED", "Keiko could not write any files."];
+      return [
+        "EDIT_WRITE_NOT_APPLIED",
+        "Keiko changed no files. Check folder access and whether another app has a file open.",
+      ];
     if (!write || write.rollback === "restored")
       return ["EDIT_WRITE_ROLLED_BACK", WRITE_ROLLED_BACK_MESSAGE];
   }

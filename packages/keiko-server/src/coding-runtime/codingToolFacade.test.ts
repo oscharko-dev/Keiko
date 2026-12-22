@@ -2136,7 +2136,11 @@ describe("CodingToolFacade", () => {
     ["EDIT_REVIEW_REQUIRED", "keiko-refused", "Submit a fresh proposal for review"],
     ["EDIT_WRITE_BUSY", "keiko-refused", "A native write is in progress"],
     ["EDIT_VALIDATION_FAILED", "keiko-refused", "The final check rejected the edit"],
-    ["EDIT_WRITE_NOT_APPLIED", "tool-error", "Keiko could not write any files"],
+    [
+      "EDIT_WRITE_NOT_APPLIED",
+      "tool-error",
+      "Keiko changed no files. Ask the user to check folder access and whether another app has a file open. Read the files again before editing.",
+    ],
     ["EDIT_LEASE_ROLLED_BACK", "keiko-refused", "Write permission ended"],
     ["EDIT_CANCELLED_ROLLED_BACK", "cancelled", "The edit was cancelled"],
     ["EDIT_WRITE_ROLLED_BACK", "tool-error", "The write failed and was rolled back"],

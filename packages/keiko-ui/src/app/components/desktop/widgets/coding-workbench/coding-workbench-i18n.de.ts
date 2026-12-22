@@ -1858,7 +1858,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "Die letzte Prüfung hat die Änderung abgelehnt. Prüfe die aktuellen Dateien.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
-    "Keiko konnte keine Datei schreiben. Prüfe den Ordnerzugriff.",
+    "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
     "Die Schreibfreigabe endete. Keiko hat die Dateien wiederhergestellt. Prüfe den Zugriff.",
   "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":

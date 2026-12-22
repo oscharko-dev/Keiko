@@ -155,8 +155,8 @@ it.each(["en", "de"] as const)(
       ],
       [
         { refusalReason: "EDIT_WRITE_NOT_APPLIED", failureOrigin: "tool-error" },
-        "Keiko could not write any files",
-        "Keiko konnte keine Datei schreiben",
+        "Keiko changed no files. Check folder access and whether another app has a file open.",
+        "Keiko hat keine Datei geändert. Prüfe den Ordnerzugriff und ob eine andere App eine Datei sperrt.",
       ],
       [
         { refusalReason: "EDIT_LEASE_ROLLED_BACK", failureOrigin: "keiko-refused" },

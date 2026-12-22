@@ -424,7 +424,7 @@ function retainByRename(
     () => undo?.(),
     original.content,
   );
-  retain({ ...change, renameFallback: true });
+  retain(change);
   if (replacement === undefined) return;
   renameIntoVacancy(replacement, target, checkParent);
   undo = publicationUndo(target, replacement, checkParent);
@@ -444,14 +444,21 @@ function retainOriginal(
   assertSnapshot(target, expected);
   const token = randomUUID();
   const staged = stagingPath(dirname(target), token);
-  if (!linkWhenSupported(target, staged)) {
+  // On Windows a handle without delete sharing can prevent removing every hard link
+  // to the original. Stage by checked rename before creating any alias to a held file.
+  const windows = process.platform === "win32";
+  if (windows || !linkWhenSupported(target, staged)) {
     if (original === undefined)
       throw new Error("workspace writer requires the original bytes for rename");
     retainByRename(
       { path: target, stat: expected, content: original },
       token,
       checkParent,
-      retain,
+      windows
+        ? retain
+        : (change): void => {
+            retain({ ...change, renameFallback: true });
+          },
       replacement,
     );
     return;

@@ -1879,7 +1879,8 @@ const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, 
   },
   EDIT_WRITE_NOT_APPLIED: {
     origin: "tool-error",
-    guidance: "Keiko could not write any files. Check folder access and read the files again.",
+    guidance:
+      "Keiko changed no files. Ask the user to check folder access and whether another app has a file open. Read the files again before editing.",
   },
   EDIT_LEASE_ROLLED_BACK: {
     origin: "keiko-refused",

@@ -1803,7 +1803,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
     "The final check rejected the edit. Review the current files.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":
-    "Keiko could not write any files. Check folder access.",
+    "Keiko changed no files. Check folder access and whether another app has a file open.",
   "codingWorkbench.activity.editRefusal.EDIT_LEASE_ROLLED_BACK":
     "Write permission ended. Keiko restored the files. Check access.",
   "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK":

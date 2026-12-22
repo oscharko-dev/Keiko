@@ -22,6 +22,7 @@ const io = vi.hoisted(() => ({
   linkFault: vi.fn<(from: string, to: string) => void>(),
   beforeRename: vi.fn<(from: string, to: string) => void>(),
   afterRename: vi.fn<(from: string, to: string) => void>(),
+  beforeUnlink: vi.fn<(path: string) => void>(),
   failUnlink: "",
   failDiscard: 0,
   discards: 0,
@@ -41,6 +42,7 @@ vi.mock("node:fs", async (original) => {
       io.afterRename(from, to);
     },
     unlinkSync: (path: string): void => {
+      io.beforeUnlink(path);
       if (path.includes(".keiko-remove.")) io.discards += 1;
       if (io.discards > 0 && io.discards === io.failDiscard && path.includes(".keiko-remove.")) {
         throw Object.assign(new Error("PRIVATE_lock"), { code: "EBUSY" });
@@ -71,11 +73,18 @@ afterEach(() => {
   io.linkFault.mockReset();
   io.beforeRename.mockReset();
   io.afterRename.mockReset();
+  io.beforeUnlink.mockReset();
+  vi.restoreAllMocks();
   io.discards = 0;
   io.failDiscard = 0;
   io.failUnlink = "";
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+// Exercise hard-link retention even when this test runs on a Windows host.
+function useLinkRetention(): void {
+  if (process.platform === "win32") vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+}
 
 it.each(["link", "source unlink"])(
   "keeps the original and no temporary names when %s fails",
@@ -84,13 +93,14 @@ it.each(["link", "source unlink"])(
     roots.push(root);
     const target = join(root, "file.txt");
     writeFileSync(target, "before\n");
+    useLinkRetention();
     io.failLink = fault === "link";
     if (fault === "source unlink") io.failUnlink = "file.txt";
     const diff = "--- a/file.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-before\n";
     const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
     const signal = new AbortController().signal;
     expect(() => applyPatch(info, diff, { applyEnabled: true, signal, onRollback })).toThrow(
-      "apply failed, rolled back",
+      "apply failed, no files written",
     );
     expect(onRollback).toHaveBeenCalledExactlyOnceWith("not-written");
     expect(readFileSync(target, "utf8")).toBe("before\n");
@@ -139,6 +149,7 @@ it.each([
     for (const name of ["a.txt", "b.txt"]) writeFileSync(join(root, name), "before\n");
     const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
     const target = realpathSync(join(root, failed));
+    useLinkRetention();
     let linked = false;
     io.beforeRename.mockImplementation((_from, to) => {
       if (realpathSync(to) !== target) return;
@@ -163,6 +174,7 @@ it("still checks an unpublished original at rollback and leaves a concurrent fil
   roots.push(root);
   const target = join(root, "file.txt");
   writeFileSync(target, "before\n");
+  useLinkRetention();
   io.failUnlink = "file.txt";
   const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
   const base = createContainedNodeWorkspaceWriter(root);
@@ -371,11 +383,123 @@ const createNew = "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+created\n";
 const removeOld = "--- a/old.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-original\n";
 const modifyFile = replaceFile("file.txt", "before", "after");
 
+// A Windows handle opened without delete sharing protects all names of that file.
+// Other files, including a separate reservation in the same folder, can still be removed.
+function holdOpen(target: string): () => void {
+  const held = statSync(target, { bigint: true });
+  const check = (path: string): void => {
+    const file = statSync(path, { bigint: true, throwIfNoEntry: false });
+    if (file?.dev === held.dev && file.ino === held.ino)
+      throw Object.assign(new Error("PRIVATE_sharing"), { code: "EBUSY" });
+  };
+  io.beforeRename.mockImplementation((from, to) => {
+    check(from);
+    check(to);
+  });
+  io.beforeUnlink.mockImplementation(check);
+  return (): void => {
+    io.beforeRename.mockReset();
+    io.beforeUnlink.mockReset();
+  };
+}
+
+function windowsWorkspace(): ReturnType<typeof makeWorkspace> {
+  const workspace = makeWorkspace();
+  roots.push(workspace.root);
+  writeFileSync(join(workspace.root, "file.txt"), "before\n");
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  return workspace;
+}
+
+it.each(["replace", "delete", "second file"])(
+  "leaves a file held open on Windows readable and editable after a refused %s",
+  (scenario) => {
+    const { root, info } = windowsWorkspace();
+    const target = join(root, "file.txt");
+    const first = join(root, "a.txt");
+    writeFileSync(first, "old\n");
+    const firstId = statSync(first, { bigint: true }).ino;
+    const targetId = statSync(target, { bigint: true }).ino;
+    const release = holdOpen(target);
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const busy: unknown = expect.objectContaining({ code: "EBUSY" });
+    const multiple = scenario === "second file";
+    const diff =
+      (multiple ? replaceFile("a.txt", "old", "new") : "") +
+      (scenario === "delete"
+        ? "--- a/file.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-before\n"
+        : modifyFile);
+    expect(() => applyPatch(info, diff, { ...enabled, onRollback })).toThrow(
+      expect.objectContaining({
+        message: multiple ? "apply failed, rolled back" : "apply failed, no files written",
+        cause: busy,
+        rollbackIncomplete: false,
+      }),
+    );
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith(multiple ? "restored" : "not-written");
+    expect(io.linkFault).not.toHaveBeenCalled();
+    expect(readdirSync(root).sort()).toEqual(["a.txt", "file.txt", "package.json"]);
+    expect(statSync(first, { bigint: true })).toMatchObject({ ino: firstId, nlink: 1n });
+    expect(statSync(target, { bigint: true })).toMatchObject({ ino: targetId, nlink: 1n });
+    expect(readFileSync(first, "utf8")).toBe("old\n");
+    expect(readFileSync(target, "utf8")).toBe("before\n");
+    release();
+    const result = applyPatch(info, modifyFile, enabled);
+    expect(result.changedFiles).toEqual(["file.txt"]);
+    expect(result.cleanup).toBeUndefined();
+    expect(readFileSync(target, "utf8")).toBe("after\n");
+    expect(retainedNames(root)).toEqual([]);
+  },
+);
+
+it("preserves a Windows reservation changed by another writer before a refused move", () => {
+  const { root, info } = windowsWorkspace();
+  const target = join(root, "file.txt");
+  io.beforeRename.mockImplementationOnce((_from, to) => {
+    writeFileSync(to, "concurrent\n");
+    throw Object.assign(new Error("PRIVATE_sharing"), { code: "EBUSY" });
+  });
+  const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+  expect(() => applyPatch(info, modifyFile, { ...enabled, onRollback })).toThrow(
+    "rollback incomplete",
+  );
+  expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete");
+  expect(readFileSync(target, "utf8")).toBe("before\n");
+  expect(statSync(target).nlink).toBe(1);
+  const [reservation] = retainedNames(root);
+  if (reservation === undefined) throw new Error("Missing changed reservation");
+  expect(readFileSync(join(root, reservation), "utf8")).toBe("concurrent\n");
+});
+
+it.each([undefined, "edited\n"])(
+  "refuses Windows retention without the exact original bytes (%s)",
+  (original) => {
+    const { root, info } = windowsWorkspace();
+    const writer = createContainedNodeWorkspaceWriter(root);
+    const deps: ApplyDeps = {
+      ...enabled,
+      writer: {
+        ...writer,
+        writeFileUtf8(path, text, receipt): void {
+          if (receipt === undefined) throw new Error("Missing retention");
+          writer.writeFileUtf8(path, text, { ...receipt, original });
+        },
+      },
+    };
+    expect(() => applyPatch(info, modifyFile, deps)).toThrow("apply failed, no files written");
+    expect(io.linkFault).not.toHaveBeenCalled();
+    expect(io.beforeRename).not.toHaveBeenCalled();
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("before\n");
+    expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
+  },
+);
+
 function withoutLinks(code = "ENOTSUP"): ReturnType<typeof makeWorkspace> {
   const workspace = makeWorkspace();
   roots.push(workspace.root);
   writeFileSync(join(workspace.root, "file.txt"), "before\n");
   writeFileSync(join(workspace.root, "old.txt"), "original\n");
+  useLinkRetention();
   io.linkFault.mockImplementation(() => {
     throw Object.assign(new Error("hard link refused"), { code });
   });
@@ -409,7 +533,7 @@ it.each(["EPERM", "EACCES", "EIO", "EEXIST", "EXDEV"])(
   "refuses rename fallback after %s",
   (code) => {
     const { root, info } = withoutLinks(code);
-    expect(() => applyPatch(info, modifyFile, enabled)).toThrow("apply failed, rolled back");
+    expect(() => applyPatch(info, modifyFile, enabled)).toThrow("apply failed, no files written");
     expect(io.beforeRename).not.toHaveBeenCalled();
     expect(retainedNames(root)).toEqual([]);
     expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("before\n");

@@ -415,8 +415,12 @@ planning — raises `CommandCancelledError` and writes nothing; (c) compute all 
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
 a write, the writer attempts to undo completed changes in reverse order. For modification or
 deletion, the Node writer retains the original in the same directory until the patch commits.
-It prefers an exclusive hard link. Before undoing a creation or modification it verifies
-the published file's identity and bytes. Returning the original file preserves metadata. A
+On Windows a handle opened without delete sharing can prevent removing any hard link
+to the file. The writer uses the checked rename below for existing files on Windows.
+A sharing refusal leaves the original at its own name. Only an unchanged, independently
+reserved staging file is removed. If no file was published, the edit reports that Keiko
+changed no files. Other platforms prefer an exclusive hard link. Before undoing a creation
+or modification the writer verifies the published file's identity and bytes. Returning the original file preserves metadata. A
 reclaimed name prevents restoration and the retained file stays available for review. The
 writer refuses to replace or remove a source that it cannot retain. Another effect on a deletion source in the same patch is
 refused. An incomplete restore requires workspace review. Rollback covers files. Empty parent
@@ -574,8 +578,8 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   it (hardcoded URLs, timing side-channels). This is the most significant residual risk in this
   wave. It is documented, not hidden.
 - **Rollback atomicity is best-effort.** The production patch writer retains each original file
-  during replacement or deletion. It prefers hard links and uses the checked rename in D4 on
-  filesystems that report them unsupported. Rollback checks the published file's identity
+  during replacement or deletion. It uses the checked rename in D4 on Windows and when
+  the filesystem reports hard links unsupported. Rollback checks the published file's identity
   and contents before removing it. If another writer has changed the file, Keiko preserves
   the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
   leave the working tree in a partially reverted state. Only committed cleanup has durable receipts. For

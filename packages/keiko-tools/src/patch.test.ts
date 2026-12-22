@@ -1091,7 +1091,7 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
             return true;
           },
         }),
-      ).toThrow("apply failed, rolled back");
+      ).toThrow("apply failed, no files written");
       expect(read(path)).toBe("concurrent\n");
       expect(readdirSync(join(root, "src"))).toHaveLength(1);
     },
@@ -1194,7 +1194,7 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
           return true;
         },
       }),
-    ).toThrow("apply failed, rolled back");
+    ).toThrow("apply failed, no files written");
     expect(read("src/old.txt")).toBe("old\n");
     expect(readdirSync(join(root, "src"))).toEqual(["old.txt"]);
   });
