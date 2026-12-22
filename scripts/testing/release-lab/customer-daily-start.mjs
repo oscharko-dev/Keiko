@@ -80,7 +80,7 @@ function closeBrowser() {
     spawnSync("taskkill", ["/IM", "msedge.exe", "/F"], { stdio: "ignore" });
     return;
   }
-  // Only the disposable account's own browsers.
+  // Only the browsers of the account on this disposable machine.
   for (const name of ["Safari", "Google Chrome"]) {
     spawnSync("/usr/bin/pkill", ["-U", String(process.getuid()), "-x", name], { stdio: "ignore" });
   }

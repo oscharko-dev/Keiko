@@ -6,7 +6,7 @@
 #
 # The account is the one of .github/actions/macos-standard-account. macOS lets only the person at the
 # desktop open a page in a browser, and nobody can sign in to a hosted machine. --signed-in therefore
-# runs the script as the account at the desktop, which holds no administrator rights meanwhile.
+# runs the script as the account at the desktop, taken out of the admin group meanwhile.
 set -euo pipefail
 account=keikoqa
 home=/Users/keikoqa
@@ -34,8 +34,8 @@ run=(sudo -u "$account" -H /usr/bin/env -i
   KEIKO_CUSTOMER_BUILD_COMMIT="${KEIKO_CUSTOMER_BUILD_COMMIT:-}"
   node "$@")
 if [ "$signed_in" = false ]; then exec "${run[@]}"; fi
-# The administrator of this shell takes the rights away and gives them back. The script itself
-# refuses to run for an account that still holds them.
+# A root shell takes the membership away and gives it back. The script itself
+# refuses to run for an account that still has it.
 # shellcheck disable=SC2016 # Expanded by the inner shell.
 exec sudo /bin/bash -c '
   set -euo pipefail

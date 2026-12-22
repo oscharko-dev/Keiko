@@ -85,7 +85,7 @@ jobs:
       - name: Provision a standard macOS account
         if: runner.os == 'macOS'
         uses: ./.github/actions/macos-standard-account
-      - name: Run installed cases on macOS as the standard account
+      - name: Run installed cases on macOS outside the admin group
         if: runner.os == 'macOS'
         shell: bash
         run: |
