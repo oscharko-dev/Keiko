@@ -2285,6 +2285,67 @@ function retryMessage(): Extract<
   };
 }
 
+it.each([
+  "before-history",
+  "after-history",
+  "after-stop",
+  "before-flush",
+  "during-drain",
+  "after-interrupt",
+] as const)("shows a late edit receipt on its original call %s", async (order) => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-review-projection-"));
+  const f = retryActivityFixture(root);
+  try {
+    const { activity, projection } = f;
+    activity.arm();
+    const occurredAt = new Date().toISOString();
+    const actionId = "session:call_edit";
+    const presentation = {
+      failureOrigin: "tool-error",
+      refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+    } as const;
+    activity.ingest({ kind: "message", messageId: "msg_user", role: "user", occurredAt });
+    activity.ingest({
+      kind: "message",
+      messageId: "msg_bot",
+      parentMessageId: "msg_user",
+      role: "assistant",
+      occurredAt,
+    });
+    const history = (): void => {
+      activity.ingest({
+        kind: "tool",
+        tool: "keiko_changeset_edit",
+        callId: "call_edit",
+        messageId: "msg_bot",
+        state: "running",
+        occurredAt,
+      });
+    };
+    if (order !== "before-history") history();
+    if (order === "during-drain" || order === "after-interrupt") activity.clear();
+    const expectedTime = order === "after-interrupt" ? interruptEdit(projection) : occurredAt;
+    activity.settleTool({
+      actionId,
+      state: "cancelled",
+      delegateStarted: true,
+      occurredAt,
+      presentation: { bridgeDurationMs: 28 },
+    });
+    if (order === "before-flush") clearQueuedEdits(f, occurredAt);
+    await Promise.resolve();
+    if (order === "after-stop") activity.clear();
+    activity.amendInterruptedEdit?.({ actionId, presentation });
+    if (order === "before-history") history();
+    if (["before-flush", "during-drain"].includes(order)) projection.interrupt("run-1", "stop");
+    await Promise.resolve();
+    expectLateEditRow(projection, expectedTime);
+  } finally {
+    await f.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("production native retry projection", () => {
   it("rejects accessor facts without invoking them at the real backend projection", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-retry-record-"));
@@ -3521,3 +3582,51 @@ describe("grantableWindowsCheckout", () => {
     expect(grantableWindowsCheckout(String.raw`C:\Users\dev\src\..keiko\ws`, dotted)).toBe(false);
   });
 });
+
+function interruptEdit(projection: ReturnType<typeof retryActivityFixture>["projection"]): string {
+  projection.interrupt("run-1", "stop");
+  const feed = projection.currentContent()?.feed;
+  if (feed?.availability !== "available") throw new Error("Missing tool history");
+  const row = feed.turns.flatMap((turn) => turn.tools).find((tool) => tool.callId === "call_edit");
+  if (row?.state !== "cancelled") throw new Error("Missing interrupted edit");
+  return row.occurredAt;
+}
+
+function expectLateEditRow(
+  projection: ReturnType<typeof retryActivityFixture>["projection"],
+  occurredAt: string,
+): void {
+  const feed = projection.currentContent()?.feed;
+  if (feed?.availability !== "available") throw new Error("Missing tool history");
+  const rows = feed.turns.flatMap((turn) => turn.tools);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    callId: "call_edit",
+    state: "cancelled",
+    occurredAt,
+    presentation: {
+      refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+      failureOrigin: "tool-error",
+      bridgeDurationMs: 28,
+    },
+  });
+  expect(feed.droppedEventCount).toBe(0);
+}
+
+function clearQueuedEdits(
+  { activity, projection }: ReturnType<typeof retryActivityFixture>,
+  occurredAt: string,
+): void {
+  for (const id of ["other", "unseen"]) {
+    activity.settleTool({
+      actionId: "session:" + id,
+      state: "cancelled",
+      delegateStarted: true,
+      occurredAt,
+    });
+  }
+  const snapshots = vi.spyOn(projection, "currentContent");
+  activity.clear();
+  expect(snapshots).toHaveBeenCalledOnce();
+  snapshots.mockRestore();
+}

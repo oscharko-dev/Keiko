@@ -370,6 +370,11 @@ async function executeEdit(
     if (!interrupted || !reason) return;
     INTERRUPTED_EDIT_REASONS.set(interrupted, reason);
     try {
+      input.onInterruptedEdit?.(codingToolEditPresentation(interrupted));
+    } catch (error) {
+      emitToolHandlerFailure(context.diagnostics, request.actionId, error);
+    }
+    try {
       context.observeEditOutcome?.({ kind: "refused", reasonCode: reason });
     } catch (error) {
       emitToolHandlerFailure(context.diagnostics, request.actionId, error);

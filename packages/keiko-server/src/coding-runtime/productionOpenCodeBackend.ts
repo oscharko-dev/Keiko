@@ -1565,6 +1565,7 @@ function safeActivityController(
       tools.armed = false;
       tools.binding = undefined;
       retryObserver.clear();
+      flushInterruptedEdits(tools);
       clearCorrelations(tools.terminal);
       clearCorrelations(tools.knownCalls);
     },
@@ -1572,8 +1573,13 @@ function safeActivityController(
     recordDrops: (count): void => {
       if (tools.armed) projection.recordDrops(runId, "validation-rejected", count);
     },
+    amendInterruptedEdit: ({ actionId, presentation }): void => {
+      amendInterruptedEdit(tools, actionId, presentation);
+    },
     settleTool: (input): void => {
       if (tools.armed) rememberSettledTool(tools, input);
+      else if (input.delegateStarted && isInterruptedEditState(input.state))
+        settleDrainingEdit(tools, settledToolSignal(input));
     },
   };
 }
@@ -1671,6 +1677,85 @@ function rememberAdmittedChild(
     occurredAt: input.occurredAt,
   });
   schedulePendingTerminal(tools, callId);
+}
+
+// A stop can close the sidecar before the writer reports its undo. Keep the
+// existing state and timestamp, changing only the explanation of this run's edit.
+function amendInterruptedEdit(
+  tools: ActivityToolCorrelations,
+  actionId: string,
+  detail: NonNullable<ToolSignal["presentation"]>,
+): void {
+  const callId = codingToolCallIdFromActionId(actionId);
+  if (!callId || !isCodingSafeActivityToolPresentation(detail)) return;
+  const { refusalReason, failureOrigin } = detail;
+  if (!refusalReason || !failureOrigin) return;
+  const presentation = { refusalReason, failureOrigin };
+  const pending = tools.terminal.values.get(callId);
+  if (pending) {
+    if (isInterruptedEditState(pending.state))
+      rememberTerminal(tools, callId, {
+        ...pending,
+        presentation: { ...pending.presentation, ...presentation },
+      });
+    return;
+  }
+  clarifyEditRow(tools, callId, presentation);
+}
+
+function visibleEditStates(
+  tools: ActivityToolCorrelations,
+): ReadonlyMap<string, ToolSignal["state"]> {
+  const states = new Map<string, ToolSignal["state"]>();
+  const feed = tools.projection.currentContent(tools.runId)?.feed;
+  if (feed?.availability === "available") {
+    for (const turn of feed.turns)
+      for (const tool of turn.tools)
+        if (tool.tool === "keiko_changeset_edit") states.set(tool.callId, tool.state);
+  }
+  return states;
+}
+
+function flushInterruptedEdits(tools: ActivityToolCorrelations): void {
+  let states: ReturnType<typeof visibleEditStates> | undefined;
+  for (const signal of tools.terminal.values.values()) {
+    if (!isInterruptedEditState(signal.state)) continue;
+    states ??= visibleEditStates(tools);
+    settleDrainingEdit(tools, signal, states);
+  }
+}
+
+// Disposing aborts the bridge and clears its correlations before the delegate drains.
+// A visible edit can still close or receive its own receipt. Never add or reopen a row.
+function settleDrainingEdit(
+  tools: ActivityToolCorrelations,
+  signal: ToolSignal | undefined,
+  states = visibleEditStates(tools),
+): void {
+  if (!signal) return;
+  const state = states.get(signal.callId);
+  if (state === "pending" || state === "running" || state === signal.state)
+    tools.projection.ingest(tools.runId, signal);
+}
+
+function clarifyEditRow(
+  tools: ActivityToolCorrelations,
+  callId: string,
+  presentation: NonNullable<ToolSignal["presentation"]>,
+): void {
+  const state = visibleEditStates(tools).get(callId);
+  if (!state || !isInterruptedEditState(state)) return;
+  tools.projection.ingest(tools.runId, {
+    kind: "tool",
+    callId,
+    state,
+    presentation,
+    occurredAt: new Date().toISOString(),
+  });
+}
+
+function isInterruptedEditState(state: ToolSignal["state"]): boolean {
+  return state === "cancelled" || state === "failed" || state === "denied";
 }
 
 function rememberSettledTool(

@@ -1,3 +1,4 @@
+import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import type { ProjectedWorkspace } from "./runtimeIdentifiers.js";
 import {
   EDIT_PREPARE_CAUSES,
@@ -219,6 +220,8 @@ export interface CodingToolFacadeOptions {
 export interface CodingToolFacadeInput {
   /** Server-owned observation at the actual authorized delegate boundary; never decoded from IPC. */
   readonly onDelegateStarted?: (() => void) | undefined;
+  /** A delayed restoration receipt can clarify an already answered tool call. */
+  readonly onInterruptedEdit?: ((detail: CodingSafeActivityToolPresentation) => void) | undefined;
   readonly body: string | Buffer;
   /** Opaque authority material; only the authoritative admission port may inspect its value. */
   readonly capability?: string | undefined;

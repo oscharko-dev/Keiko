@@ -1,3 +1,5 @@
+import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
@@ -512,6 +514,9 @@ interface OpenCodeRuntimeCompositionModule {
       readonly captureMessages?: (messages: readonly CodingHistoryMessage[]) => boolean;
       readonly recordDrops: (count: number) => void;
       readonly observeStartingMcpServers?: (count: number) => void;
+      readonly amendInterruptedEdit?: NonNullable<
+        OpenCodeRuntimeCompositionInput["safeActivity"]
+      >["amendInterruptedEdit"];
       readonly settleTool: (input: {
         readonly actionId: string;
         readonly delegateStarted?: true;
@@ -9420,6 +9425,81 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  it.each(["disconnect", "cancelled"] as const)(
+    "amends the admitted edit once when %s wins before the restoration report",
+    async (first) => {
+      const admitted = deferred<CodingToolFacadeInput>();
+      const delegate = deferred<CodingToolResult>();
+      const facade: CodingToolFacade = {
+        execute: (input) => {
+          input.onDelegateStarted?.();
+          admitted.resolve(input);
+          return delegate.promise;
+        },
+      };
+      const activity = activityRecorder();
+      const amendInterruptedEdit =
+        vi.fn<NonNullable<FixtureSafeActivity["amendInterruptedEdit"]>>();
+      const fixture = await startBridgeFixture(facade, undefined, {
+        safeActivity: { ...activity.safeActivity, amendInterruptedEdit },
+      });
+      const actionId = "ses_tool:call_interrupted_edit";
+      const caller = new AbortController();
+      const cancelled = { status: "cancelled", evidence: [] } as const;
+      try {
+        const response = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          signal: caller.signal,
+          body: JSON.stringify({
+            action: "edit",
+            actionId,
+            idempotencyKey: "interrupted-edit",
+            changeset: {
+              patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+              files: [{ file: "a.ts", expectedContentHash: "a".repeat(64) }],
+            },
+          }),
+        });
+        const input = await admitted.promise;
+        if (first === "disconnect") caller.abort();
+        else delegate.resolve(cancelled);
+        const answer = await response;
+        expect(answer.status).toBe(first === "disconnect" ? 502 : 200);
+        if (first === "cancelled") expect(JSON.parse(answer.body)).toEqual(cancelled);
+        expect(activity.settlements).toEqual([
+          expect.objectContaining({ actionId, delegateStarted: true, state: "cancelled" }),
+        ]);
+        expect(amendInterruptedEdit).not.toHaveBeenCalled();
+
+        caller.abort();
+        delegate.resolve(cancelled);
+        await delegate.promise;
+        expect(input.onInterruptedEdit).toBeTypeOf("function");
+        input.onInterruptedEdit?.({
+          refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+          failureOrigin: "tool-error",
+        });
+        expect(amendInterruptedEdit.mock.calls).toStrictEqual([
+          [
+            {
+              actionId,
+              presentation: {
+                refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+                failureOrigin: "tool-error",
+              },
+            },
+          ],
+        ]);
+        expect(activity.settlements).toHaveLength(1);
+      } finally {
+        caller.abort();
+        delegate.resolve(cancelled);
+        await fixture.stop();
+      }
+    },
+  );
+
   it("aborts delayed governed work when the client disconnects", async () => {
     let observedSignal: AbortSignal | undefined;
     let release: (() => void) | undefined;
@@ -9783,9 +9863,11 @@ it("keeps real delegate admission private for duplicate and replay bridge respon
           ok: true,
           binding: {
             runId: "run-1",
-            workspaceId: "workspace",
+            ...projectRuntimeWorkspace({
+              workspaceId: privateWorkspaceId("workspace"),
+              workspaceRoot: process.cwd(),
+            }),
             envelopeDigest: "a".repeat(64),
-            workspaceRootDigest: "b".repeat(64),
             expiresAt: "2030-01-01T00:00:00.000Z",
           },
           mutationGuard: { check: () => true },

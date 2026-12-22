@@ -853,6 +853,12 @@ export interface OpenCodeRuntimeCompositionInput {
           signal: import("./codingSafeActivityProjection.js").CodingSafeActivitySignal,
         ) => boolean;
         readonly recordDrops: (count: number) => void;
+        readonly amendInterruptedEdit?:
+          | ((input: {
+              readonly actionId: string;
+              readonly presentation: CodingSafeActivityToolPresentation;
+            }) => void)
+          | undefined;
         readonly settleTool: (input: {
           readonly actionId: string;
           /** True only when this exact facade request entered its authorized delegate. */
@@ -1241,6 +1247,7 @@ function compositionToolBridgeDeps(
     mcpMutations: input.mcpMutations,
     mcpRecovery,
     settleTool: input.safeActivity?.settleTool,
+    amendInterruptedEdit: input.safeActivity?.amendInterruptedEdit,
     beginTool: input.safeActivity?.beginTool,
     diagnostics: input.diagnostics,
     renderedResults: renderedResultLog(input),
@@ -4877,6 +4884,9 @@ interface ToolBridgeExecutionDeps {
   readonly capability: string;
   readonly facade: CodingToolFacade;
   readonly settleTool: SafeToolSettlement | undefined;
+  readonly amendInterruptedEdit?: NonNullable<
+    OpenCodeRuntimeCompositionInput["safeActivity"]
+  >["amendInterruptedEdit"];
   readonly beginTool?: NonNullable<OpenCodeRuntimeCompositionInput["safeActivity"]>["beginTool"];
   readonly diagnostics: ServerDiagnosticSink | undefined;
   readonly renderedResults?: RenderedResultLog | undefined;
@@ -6843,10 +6853,7 @@ async function executeToolRequest(
     body,
     admission,
     () => deps.mappedPlan() && !mappedPlanAllows(service.request),
-    () => {
-      beginSafeTool(deps.beginTool, service.request);
-      service.delegateStarted = true;
-    },
+    toolObservers(deps, service),
   );
   releaseAdmissionWhenSettled(work, admission);
   try {
@@ -6984,6 +6991,22 @@ function recordRenderedToolResult(
 // settles the tool, and maps the request to 502/408 — and it keeps the call out of a `try`, which
 // typescript:S4822 rejects around a promise-returning call in either direction (with a `.catch` it
 // asks for the `try` to go, without one it asks for the `.catch`).
+type ToolObservers = Pick<
+  Parameters<CodingToolFacade["execute"]>[0],
+  "onDelegateStarted" | "onInterruptedEdit"
+>;
+function toolObservers(deps: ToolBridgeExecutionDeps, service: ToolService): ToolObservers {
+  return {
+    onDelegateStarted: (): void => {
+      beginSafeTool(deps.beginTool, service.request);
+      service.delegateStarted = true;
+    },
+    onInterruptedEdit: (detail): void => {
+      recordInterruptedEdit(deps, service, detail);
+    },
+  };
+}
+
 function startFacadeExecution(
   facade: CodingToolFacade,
   capability: string,
@@ -6991,7 +7014,7 @@ function startFacadeExecution(
   body: string,
   admission: AdmittedToolRequest,
   planRefuses: () => boolean,
-  onDelegateStarted: () => void,
+  observers: ToolObservers,
 ): Promise<CodingToolResult> {
   return Promise.resolve().then((): CodingToolResult | Promise<CodingToolResult> => {
     if (planRefuses()) return { status: "denied", evidence: [], guidance: MAPPED_PLAN_GUIDANCE };
@@ -7000,7 +7023,7 @@ function startFacadeExecution(
       capability,
       headers,
       signal: admission.controller.signal,
-      onDelegateStarted,
+      ...observers,
     });
   });
 }
@@ -7072,7 +7095,23 @@ function settleSafeTool(
   });
 }
 
+// Do not settle a second time. An early receipt travels with the sole verdict,
+// a later one adds just the restoration facts to the same activity row.
+function recordInterruptedEdit(
+  deps: ToolBridgeExecutionDeps,
+  service: ToolService,
+  detail: CodingSafeActivityToolPresentation,
+): void {
+  const request = service.request;
+  if (request?.action !== "edit" || !service.delegateStarted || service.receipt) return;
+  service.receipt = detail;
+  if (service.answered)
+    deps.amendInterruptedEdit?.({ actionId: request.actionId, presentation: detail });
+}
+
 interface ToolService {
+  answered?: true;
+  receipt?: CodingSafeActivityToolPresentation;
   delegateStarted?: true;
   readonly request: CodingToolActionRequest | undefined;
   readonly startedAtMs: number;
@@ -7082,6 +7121,7 @@ function bridgeServicePresentation(
   service: ToolService,
   result?: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
+  service.answered = true;
   const facts =
     result === undefined || service.request === undefined
       ? {}
@@ -7091,6 +7131,7 @@ function bridgeServicePresentation(
         };
   return Object.freeze({
     ...facts,
+    ...service.receipt,
     bridgeDurationMs: Math.max(0, Date.now() - service.startedAtMs),
   });
 }

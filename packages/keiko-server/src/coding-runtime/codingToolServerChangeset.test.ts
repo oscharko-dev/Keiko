@@ -980,6 +980,10 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
       expect(session.outcomes).toEqual([]);
       release.resolve(undefined);
       await session.discarded;
+      expect(session.late).toHaveBeenCalledExactlyOnceWith({
+        refusalReason: reasonCode,
+        failureOrigin,
+      });
       expect(session.outcomes).toEqual([{ kind: "refused", reasonCode }]);
       expect(codingToolEditPresentation(result)).toEqual({
         refusalReason: reasonCode,
@@ -1330,6 +1334,7 @@ interface EditSession {
   readonly apply: Mock<RuntimeChangesetApplyPort>;
   readonly outcomes: CodingToolEditOutcome[];
   readonly discarded: Promise<undefined>;
+  readonly late: ReturnType<typeof vi.fn>;
   readonly call: (
     request: Record<string, unknown>,
     signal?: AbortSignal,
@@ -1400,6 +1405,7 @@ function editSession(
   const events: ServerLogEvent[] = [];
   const outcomes: CodingToolEditOutcome[] = [];
   const discarded = deferred<undefined>();
+  const late = vi.fn();
   const verification = editVerification(checkout, minted.authorityRef.runId, checks);
   const facade = createProductionManagedWorktreeToolFacade({
     authority,
@@ -1438,11 +1444,13 @@ function editSession(
     apply,
     outcomes,
     discarded: discarded.promise,
+    late,
     call: (request, signal): Promise<CodingToolResult> => {
       const actionId = "tool-" + String(++sequence);
       return facade.execute({
         capability: minted.toolFacadeCapability,
         signal,
+        onInterruptedEdit: late,
         body: JSON.stringify({ ...request, actionId, idempotencyKey: actionId }),
       });
     },
