@@ -134,6 +134,7 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "fresh_history_dispatched",
   "process_guard_unavailable",
   "windows_process_tracking",
+  "rollback_incomplete",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

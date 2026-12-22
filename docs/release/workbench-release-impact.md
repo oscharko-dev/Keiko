@@ -17,6 +17,7 @@ version. The first start upgrades the UI database, and earlier versions refuse t
 | 109              | Records when Windows tracks processes without the guard            |
 | 110              | Rebuilds the runtime snapshot table to store session read failures |
 | 111              | Tracks remaining patch cleanup by token and digests                |
+| 112              | Renames the cleanup ID and records process and file recovery       |
 
 The npm clients shipped with 1.7.1 and 1.7.2 consult their bundled release list. Neither
 list covers a later target, so the clients cannot authorize its installation. A newer GitHub
@@ -66,7 +67,7 @@ release metadata from a verified asset manifest and needs separate installed upd
   "stateImpact": [
     {
       "store": "ui-store-schema",
-      "description": "The UI database advances from version 107 to 111 on first use. Workbench sessions retain process tracking status and can record why a session could not be read. Keiko also records which temporary patch copies still need cleanup. Keiko 1.7.1 and 1.7.2 refuse to open the upgraded database. To go back, restore the pre-update backup and its matching keys.",
+      "description": "The UI database advances from version 107 to 112 on first use. Workbench sessions retain process tracking status and can record why a session could not be read. Keiko also records pending patch cleanup, the Windows process identity for recovery and whether an edit could not be fully restored. Keiko 1.7.1 and 1.7.2 refuse to open the upgraded database. To go back, restore the pre-update backup and its matching keys.",
       "remediation": "no-action-required",
       "userActionRequired": false
     }

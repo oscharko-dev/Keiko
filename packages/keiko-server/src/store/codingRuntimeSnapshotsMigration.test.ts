@@ -107,6 +107,7 @@ describe("V81 supervisor-refusal causes", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        rollback_incomplete: 0,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -217,6 +218,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        rollback_incomplete: 0,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -264,6 +266,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "fresh_history_dispatched",
         "process_guard_unavailable",
         "windows_process_tracking",
+        "rollback_incomplete",
       ].sort(),
       indexes: before.indexes,
     });
@@ -341,6 +344,7 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        rollback_incomplete: 0,
       },
       {
         ...before[1],
@@ -352,6 +356,7 @@ describe("V96 run workspace binding (#4682)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        rollback_incomplete: 0,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -428,6 +433,7 @@ describe("V97 native resource run causes (#4682)", () => {
         fresh_history_dispatched: 0,
         process_guard_unavailable: 0,
         windows_process_tracking: 0,
+        rollback_incomplete: 0,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -495,6 +501,7 @@ describe("the persisted Wake fence reason", () => {
       fresh_history_dispatched: 0,
       process_guard_unavailable: 0,
       windows_process_tracking: 0,
+      rollback_incomplete: 0,
     });
     expect(db.prepare(indexes).all()).toEqual(priorIndexes);
     expect(db.prepare(receipts).all()).toEqual(priorReceipts);
@@ -529,7 +536,8 @@ describe("V106 denied path lookup (#4774)", () => {
         .filter(
           (column) =>
             column.name !== "process_guard_unavailable" &&
-            column.name !== "windows_process_tracking",
+            column.name !== "windows_process_tracking" &&
+            column.name !== "rollback_incomplete",
         ),
       db
         .prepare(
@@ -545,7 +553,12 @@ describe("V106 denied path lookup (#4774)", () => {
     runMigrations(db);
 
     expect({ row: row(), shape: shape() }).toEqual({
-      row: { ...before.row, process_guard_unavailable: 0, windows_process_tracking: 0 },
+      row: {
+        ...before.row,
+        process_guard_unavailable: 0,
+        windows_process_tracking: 0,
+        rollback_incomplete: 0,
+      },
       shape: before.shape,
     });
     settle(db, "runtime-path-lookup-denied");
@@ -588,15 +601,41 @@ describe("V108 process protection status", () => {
   });
 });
 
-it("adds private Windows recovery storage at V113 without inferring a legacy root", () => {
-  const db = databaseAtVersion(112);
+it("opens the V112 Workbench preview without losing pending cleanup or old snapshots", () => {
+  const db = databaseAtVersion(111);
+  db.exec(`ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;
+    INSERT INTO coding_patch_cleanup (cleanup_id, scope, identity_digest, content_digest)
+      VALUES (printf('%036d',1), printf('%064d',2), printf('%064d',3), printf('%064d',4));
+    PRAGMA user_version=112;`);
+  const query = "SELECT * FROM coding_patch_cleanup";
+  const before = db.prepare(query).get();
+  runMigrations(db);
+  runMigrations(db);
+  expect(db.prepare(query).get()).toEqual(before);
+  expect(db.prepare("SELECT * FROM coding_windows_runtime_recovery").all()).toEqual([]);
+  expect(db.prepare("SELECT rollback_incomplete FROM coding_runtime_snapshots").get()).toEqual({
+    rollback_incomplete: 0,
+  });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
+it("adds private Windows recovery storage at V112 without inferring a legacy root", () => {
+  const db = databaseAtVersion(111);
+  expect(MIGRATIONS.find((entry) => entry.version === 112)?.sql).toContain(
+    "CREATE TABLE coding_windows_runtime_recovery",
+  );
   db.exec(`UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1,
     windows_process_tracking = 1`);
   const query = "SELECT * FROM coding_runtime_snapshots";
   const before = db.prepare(query).get();
   runMigrations(db);
   runMigrations(db);
-  expect(db.prepare(query).get()).toEqual(before);
+  expect(db.prepare(query).get()).toEqual({ ...before, rollback_incomplete: 0 });
+  for (const invalid of [null, 2, -1]) {
+    expect(() =>
+      db.prepare("UPDATE coding_runtime_snapshots SET rollback_incomplete = ?").run(invalid),
+    ).toThrow(/constraint/u);
+  }
   const rows = db.prepare("SELECT * FROM coding_windows_runtime_recovery");
   expect(rows.all()).toEqual([]);
   const add = db.prepare(
@@ -622,7 +661,8 @@ describe("V110 session read failures", () => {
       allowed_mode = 'supervised-coding', admitted_identities = '[]',
       fresh_session_reason = 'wake-predecessor-fenced', fresh_history_dispatched = 1,
       terminal_at = 'updated' WHERE run_id = 'run-1'`);
-    const preserved = (): unknown => ({
+    type Rows = Record<string, SQLOutputValue>[];
+    const preserved = (): { rows: Rows; columns: Rows; indexes: Rows; receipts: Rows } => ({
       rows: db.prepare("SELECT * FROM coding_runtime_snapshots ORDER BY run_id").all(),
       columns: db.prepare("PRAGMA table_info(coding_runtime_snapshots)").all(),
       indexes: db
@@ -649,7 +689,15 @@ describe("V110 session read failures", () => {
     runMigrations(db);
     runMigrations(db);
 
-    expect(preserved()).toEqual(before);
+    const after = preserved();
+    expect(after).toEqual({
+      ...before,
+      rows: before.rows.map((row) => ({ ...row, rollback_incomplete: 0 })),
+      columns: [
+        ...before.columns,
+        expect.objectContaining({ name: "rollback_incomplete", dflt_value: "0", notnull: 1 }),
+      ],
+    });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     const failure = db.prepare(
@@ -679,6 +727,7 @@ const LATER_COLUMNS = [
   "fresh_history_dispatched",
   "process_guard_unavailable",
   "windows_process_tracking",
+  "rollback_incomplete",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -688,6 +737,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .get() as { sql: string };
   return row.sql
+    .replace(
+      /, rollback_incomplete INTEGER NOT NULL DEFAULT 0 CHECK \(rollback_incomplete IN \(0, 1\)\)/u,
+      "",
+    )
     .replace(/failure_code IN \([^)]*\)/u, "failure_code IN (…)")
     .replace(/"?coding_runtime_snapshots(?:_v\d+)?"?/u, "coding_runtime_snapshots")
     .replaceAll(/\s+/gu, " ")
