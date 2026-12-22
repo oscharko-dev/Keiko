@@ -5451,13 +5451,15 @@ async function handleNativePolicyRequest(
   const settled = await settleNativePolicyOutcome(run, decision, request, signal, deps, {
     approvals,
     sessionRelation,
+    isLive: () => nativeRequestIsLive(run, runs, signal),
     // A human may take minutes to decide; the files may change meanwhile (a link swapped in).
     recheck: () =>
       mappedActionUnavailable(run, request.permission)
         ? { effect: "deny", reason: "unsupported-action", message: MAPPED_PLAN_GUIDANCE }
         : decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() }),
   });
-  return answerNativePolicy(run, request, decision, { ...settled, sessionRelation }, deps);
+  const current = liveApproval(settled, run, runs, signal);
+  return answerNativePolicy(run, request, decision, { ...current, sessionRelation }, deps);
 }
 
 // Managed MCP tools take the policy route, outside the ordinary mapped tool dispatch.
@@ -5514,6 +5516,7 @@ async function answerNativePolicy(
 ): Promise<OpenCodeToolBridgeResponse> {
   const { outcome } = settled;
   grantAllowedWebSearch(run, request, outcome, deps);
+  noteApprovedExternalDirectory(run, request, outcome);
   const worktree = await nativeWorktreeOutcome(run, request, outcome, deps);
   if ((outcome !== "allowed" && outcome !== "approved") || worktree !== undefined)
     noteNativeCallRefused(deps, request);
@@ -5726,6 +5729,10 @@ function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettle
   return { outcome: admission };
 }
 
+function admittedNativeOutcome(outcome: OpenCodeNativePolicyOutcome): boolean {
+  return outcome === "allowed" || outcome === "approved";
+}
+
 async function settleNativePolicyOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
@@ -5736,6 +5743,7 @@ async function settleNativePolicyOutcome(
     readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
     readonly sessionRelation: OpenCodeNativeSessionRelation;
     readonly recheck: () => OpenCodeNativePolicyDecision;
+    readonly isLive: () => boolean;
   },
 ): Promise<NativePolicySettlement> {
   const { sessionRelation } = context;
@@ -5744,7 +5752,7 @@ async function settleNativePolicyOutcome(
   if (!hasRequiredMcpIdentity(decision.classification, request))
     return { outcome: "authority-refused", authority: { reason: "unavailable" } };
   const decided = await humanDecidedOutcome(run, decision, request, signal, deps, context);
-  if (decided.outcome !== "allowed" && decided.outcome !== "approved") return decided;
+  if (!admittedNativeOutcome(decided.outcome)) return decided;
   const { outcome } = decided;
   const admission = nativeEffectAdmission(
     deps,
@@ -5752,6 +5760,7 @@ async function settleNativePolicyOutcome(
     request,
     signal,
   );
+  if (!context.isLive()) return { outcome: "cancelled" };
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
     return {
@@ -5770,7 +5779,6 @@ async function settleNativePolicyOutcome(
     sessionRelation,
   });
   noteAdmittedVerification(run, deps, request);
-  noteApprovedExternalDirectory(run, request, outcome);
   return { outcome, authority: { charge: admission.charge }, ...carried };
 }
 
@@ -6460,7 +6468,7 @@ async function nativePolicyHumanDecision(
     event: decision.event,
     actionId: decision.actionId,
     onPermission: run.onPermission,
-    signal: signal ?? new AbortController().signal,
+    signal,
   });
   settleDecidedTool(deps.settleTool, human);
   return human.outcome;
@@ -6580,6 +6588,26 @@ export function askRebasedForPause(
   };
 }
 
+// Both V2 transports await the verdict. The originating call and its exact run must
+// still be present when the answer can release an effect, including a managed worktree.
+function liveApproval<T extends NativePolicySettlement | OpenCodeV2ApprovalDecision>(
+  decision: T,
+  run: PreparedRun,
+  runs: ReadonlyMap<string, PreparedRun>,
+  signal: AbortSignal | undefined,
+): T {
+  if (decision.outcome !== "approved") return decision;
+  return nativeRequestIsLive(run, runs, signal) ? decision : { ...decision, outcome: "cancelled" };
+}
+
+function nativeRequestIsLive(
+  run: PreparedRun,
+  runs: ReadonlyMap<string, PreparedRun>,
+  signal: AbortSignal | undefined,
+): boolean {
+  return run.ready && runs.get(run.runId) === run && signal?.aborted !== true;
+}
+
 async function handleV2PermissionRequest(
   value: Readonly<Record<string, unknown>>,
   signal: AbortSignal | undefined,
@@ -6593,13 +6621,14 @@ async function handleV2PermissionRequest(
   if (refusedBranch !== undefined) return refusedBranch;
   if (run?.ready !== true || run.sessionId === undefined || run.onPermission === undefined)
     return refusedApproval("unavailable");
-  const decision = await approvals.request({
+  const verdict = await approvals.request({
     value,
     runId: run.runId,
     sessionId: run.sessionId,
     onPermission: run.onPermission,
-    signal: signal ?? new AbortController().signal,
+    signal,
   });
+  const decision = liveApproval(verdict, run, runs, signal);
   settleDecidedTool(deps.settleTool, decision);
   return withApprovalIds(approvalResponse(decision), run.runId, decision);
 }

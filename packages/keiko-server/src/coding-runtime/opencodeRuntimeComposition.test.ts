@@ -202,6 +202,7 @@ import {
   OPENCODE_HISTORY_RESPONSE_MAX_BYTES,
   projectOpenCodePermissionRequestId,
 } from "./opencodeProtocol.js";
+import { approvalRequestSignal } from "./approvalRequest.js";
 import { capturedGeneratedV2Ask } from "./opencodeFunctionalHarness/_governedTools.js";
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
 import type {
@@ -3332,8 +3333,18 @@ describe("private OpenCode run control", () => {
         body: JSON.stringify(await governedAsk("call_gone")),
         signal: caller.signal,
       });
-      await permissionRequested(runtimeEvents);
+      const requestId = await permissionRequested(runtimeEvents);
+      const event = runtimeEvents.find((entry) => entry.kind === "permission-requested");
+      const request = event?.permissionRequest;
+      if (request === undefined || Array.isArray(request))
+        throw new Error("Missing manager request");
+      expect(request.requestId).toBe(requestId);
+      const lifetime = approvalRequestSignal(request);
+      expect(lifetime?.aborted).toBe(false);
+      // The public fields have no power to recreate the server's request lifetime.
+      expect(approvalRequestSignal({ ...request })).toBeUndefined();
       caller.abort();
+      expect(lifetime?.aborted).toBe(true);
       await expect(decision).resolves.toMatchObject({
         status: 403,
         rejection: "approval-cancelled",
@@ -5685,6 +5696,46 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       });
     });
 
+    it("does not provision an approved worktree when the caller leaves during final admission", async () => {
+      const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+      const activityLog = createBufferedServerLogSink();
+      const caller = new AbortController();
+      const admit = admitWith(CHARGED);
+      admit.mockImplementationOnce(() => {
+        caller.abort();
+        return CHARGED;
+      });
+      provisioned.mockClear();
+      const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+        mode: "autonomous-delivery",
+        runtimeEvents,
+        activityLog,
+        nativeWorktrees: { provision: provisioned },
+      });
+      try {
+        const answer = fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: worktreeAsk("feature-x"),
+          signal: caller.signal,
+        });
+        const requestId = await askedHuman(runtimeEvents);
+        expect(
+          await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, requestId, "once"),
+        ).toBe(true);
+        const result = await answer;
+        expect(admit).toHaveBeenCalledOnce();
+        expect(provisioned).not.toHaveBeenCalled();
+        expect(JSON.parse(result.body)).toMatchObject({ effect: "deny" });
+        expect(
+          activityLog.events.find((event) => event.op === "coding-runtime.native-policy.decided")
+            ?.extra,
+        ).toMatchObject({ outcome: "cancelled" });
+      } finally {
+        await fixture.stop();
+      }
+    });
+
     it("provisions nothing when the human declines", async () => {
       provisioned.mockClear();
       const { body, decided } = await decidedWorktree("reject", { provision: provisioned });
@@ -5814,6 +5865,67 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("keeps a cancelled external-directory decision from granting its follow-up read", async () => {
+    const external = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-root-")));
+    const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];
+    const caller = new AbortController();
+    const admit = admitWith(CHARGED);
+    admit.mockImplementationOnce(() => {
+      caller.abort();
+      return CHARGED;
+    });
+    const fixture = await startBridgeFixture(facadeWith(admit), undefined, {
+      mode: "supervised-coding",
+      runtimeEvents,
+      externalReadRoots: [external],
+    });
+    const file = join(external, "note.txt");
+    writeFileSync(file, "marker\n");
+    const ask = (
+      permission: string,
+      fields: object,
+      signal?: AbortSignal,
+    ): ReturnType<typeof fixture.runtime.toolBridge.handle> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body: JSON.stringify({
+          ...(JSON.parse(
+            nativeAsk("ses_tool", permission, { messageID: "msg_1", id: "call_1" }),
+          ) as object),
+          ...fields,
+        }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+    const decisionFor = async (count: number, decision: "once" | "reject"): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(runtimeEvents.filter((event) => event.kind === "permission-requested")).toHaveLength(
+          count,
+        );
+      });
+      const request = runtimeEvents
+        .filter((event) => event.kind === "permission-requested")
+        .at(-1)?.permissionRequest;
+      if (request === undefined) throw new Error("Expected approval request");
+      await fixture.runtime.runPort.replyPermission(FIXTURE_RUN_ID, request.requestId, decision);
+    };
+    try {
+      const proposed = ask(
+        "external_directory",
+        { resources: [external + "/*"], externalTarget: file },
+        caller.signal,
+      );
+      await decisionFor(1, "once");
+      expect(JSON.parse((await proposed).body)).toMatchObject({ effect: "deny" });
+      const followUp = ask("read", { resources: [file] });
+      await decisionFor(2, "reject");
+      expect(JSON.parse((await followUp).body)).toMatchObject({ effect: "deny" });
+    } finally {
+      rmSync(external, { recursive: true, force: true });
+      await fixture.stop();
+    }
+  });
 
   it("asks once for an external read: the card naming the file covers that read only (C08)", async () => {
     const runtimeEvents: CodingWorkbenchRuntimeEvent[] = [];

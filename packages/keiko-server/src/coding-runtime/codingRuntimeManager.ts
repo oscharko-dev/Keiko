@@ -1,3 +1,8 @@
+import {
+  approvalRequestIsLive,
+  approvalRequestSignal,
+  carryApprovalRequest,
+} from "./approvalRequest.js";
 import type { RuntimeSpawnAdmission } from "./runtimeProcessSupervisor.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
@@ -2230,7 +2235,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private handleOpenCodePermission(active: ActiveRuntime, event: SidecarPermissionEvent): void {
     if (this.active !== active || active.stopRequested || active.status !== "ready") return;
-    this.emit(sidecarRuntimeEvent(active, this.nextSequence(active), event));
+    if (approvalRequestIsLive(event))
+      this.emit(sidecarRuntimeEvent(active, this.nextSequence(active), event));
   }
 
   private emitFailure(active: ActiveRuntime): void {
@@ -4217,7 +4223,10 @@ function withAskedCallId(
   request: CodingWorkbenchPermissionRequest,
   event: SidecarPermissionEvent,
 ): CodingWorkbenchPermissionRequest {
-  return event.callId === undefined ? request : { ...request, callId: event.callId };
+  return carryApprovalRequest(
+    event,
+    event.callId === undefined ? request : { ...request, callId: event.callId },
+  );
 }
 
 /**
@@ -4362,6 +4371,7 @@ function observeCodingToolApproval(
     idempotencyKey: event.idempotencyKey,
     targetId,
     packageDir: event.packageDir,
+    requestingSignal: approvalRequestSignal(event),
     proof: { approvalId: event.approvalId, approvalDigest: event.approvalDigest },
     expiresAt: event.expiresAt,
     nowMs: active.nowMs(),
@@ -4617,7 +4627,7 @@ function invalidSidecarEventDetails(): Partial<CodingWorkbenchRuntimeEvent> {
 }
 
 function permissionRequest(event: SidecarPermissionEvent): CodingWorkbenchPermissionRequest {
-  return {
+  return carryApprovalRequest(event, {
     requestId: event.requestId,
     kind: event.kind,
     actionClass: event.actionClass,
@@ -4632,7 +4642,7 @@ function permissionRequest(event: SidecarPermissionEvent): CodingWorkbenchPermis
           nativePermission:
             event.commandLabel === "native-mcp" ? "mcp" : event.nativeAction.permission,
         }),
-  };
+  });
 }
 
 function isOwnedGitApproval(

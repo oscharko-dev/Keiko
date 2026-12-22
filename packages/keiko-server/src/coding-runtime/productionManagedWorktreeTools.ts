@@ -1,3 +1,4 @@
+import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { runtimeEditSession } from "./runtimeEditIdentity.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
@@ -1094,14 +1095,17 @@ async function releaseStageProposal(
     result.status !== "approval-required"
   )
     return result;
-  requestStageReview(input, result, callId);
   const actionKind = result.kind === "stage" ? "git-stage" : "git-unstage";
   const service = input.runtimeGitService;
   if (service === undefined) return undefined;
-  const outcome = await waitForRuntimeProposalApproval(
+  const outcome = await reviewRuntimeProposal(
     declinableProposalProbe(input, service),
     result.proposalId,
+    service.review(result.proposalId)?.binding,
     signal,
+    () => {
+      requestStageReview(input, result, callId);
+    },
     (error) => {
       recordProposalApprovalResolutionFailure(input, actionKind, result.proposalId, error);
     },
@@ -1131,6 +1135,48 @@ function stageReleaseResult(
 // The run's record of the operator's "no" settles a declined proposal's wait at once: the server
 // raised that ask itself, so no child process is there to be told, and the call would otherwise
 // hold until the approval ceiling (owner decision 2026-09-26, ADR-0124 D6).
+async function reviewRuntimeProposal(
+  probe: ProposalApprovalProbe,
+  proposalId: string,
+  binding: object | undefined,
+  signal: AbortSignal | undefined,
+  show: () => void,
+  onResolutionFailure: (error: unknown) => void,
+): Promise<ProposalApprovalWaitOutcome> {
+  if (signal?.aborted === true) {
+    // A prepared proposal can outlast the call that made it. Retire a fresh binding even if
+    // cancellation won before any card was published. Never replace a retained review's signal.
+    bindApprovalRequest(binding, signal);
+    return "cancelled";
+  }
+  if (approvalRequestSignal(binding) !== undefined)
+    return probe.matchesApproval(proposalId) ? "approved" : "unavailable";
+  const request = new AbortController();
+  const cancel = (): void => {
+    request.abort();
+  };
+  bindApprovalRequest(binding, request.signal, cancel);
+  signal?.addEventListener("abort", cancel, { once: true });
+  let approved = false;
+  try {
+    show();
+    const outcome = await waitForRuntimeProposalApproval(
+      probe,
+      proposalId,
+      request.signal,
+      onResolutionFailure,
+    );
+    if (request.signal.aborted) return "cancelled";
+    // A timely decision leaves a single redemption of the exact proposal. The proposal's existing
+    // run scope and expiry still apply after the waiting call has returned its receipt.
+    approved = outcome === "approved";
+    return outcome;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    if (!approved) request.abort();
+  }
+}
+
 function declinableProposalProbe(
   input: ProductionManagedWorktreeToolInput,
   service: ProposalApprovalProbe,
@@ -1217,14 +1263,15 @@ async function releaseDraftDeliveryProposal(
     recordPolicyAuthorizedProposal(input, actionKind, proposal.record.proposalId);
     return { status: "completed", draftDelivery: proposal, approvalDisposition: "ready" };
   }
-  input.requestDraftDeliveryApproval?.(
-    proposal.record.proposalId,
-    codingToolCallIdFromActionId(request.actionId),
-  );
-  const outcome = await waitForRuntimeProposalApproval(
+  const id = proposal.record.proposalId;
+  const outcome = await reviewRuntimeProposal(
     declinableProposalProbe(input, service),
-    proposal.record.proposalId,
+    id,
+    service.review(id)?.approvalBinding,
     signal,
+    () => {
+      input.requestDraftDeliveryApproval?.(id, codingToolCallIdFromActionId(request.actionId));
+    },
     (error) => {
       recordProposalApprovalResolutionFailure(input, actionKind, proposal.record.proposalId, error);
     },
@@ -1259,11 +1306,17 @@ async function completeVerifiedCommitRequest(
     recordPolicyAuthorizedProposal(input, "commit", result.proposalId);
     return { status: "completed", verifiedCommit: result, approvalDisposition: "ready" };
   }
-  input.requestCommitApproval?.(result.proposalId, codingToolCallIdFromActionId(request.actionId));
-  const outcome = await waitForRuntimeProposalApproval(
+  const outcome = await reviewRuntimeProposal(
     declinableProposalProbe(input, service),
     result.proposalId,
+    service.review(result.proposalId)?.binding,
     signal,
+    () => {
+      input.requestCommitApproval?.(
+        result.proposalId,
+        codingToolCallIdFromActionId(request.actionId),
+      );
+    },
     (error) => {
       recordProposalApprovalResolutionFailure(input, "commit", result.proposalId, error);
     },
@@ -1385,7 +1438,7 @@ function runCommitRequest(
   signal: AbortSignal | undefined,
 ): ReturnType<VerifiedCommitService["execute"]> {
   if (request.phase === "propose" && request.message !== undefined)
-    return service.propose(request.message);
+    return service.propose(request.message, signal);
   if (request.proposalId === undefined) return Promise.resolve(undefined);
   // In Ask/Supervised, `deliveryApproval` carries the unconsumed commit claim built by
   // codingToolAuthorityPort.ts. Full access deliberately has no claim; execute() combines its

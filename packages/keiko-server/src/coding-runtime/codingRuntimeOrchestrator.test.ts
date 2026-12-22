@@ -1,3 +1,4 @@
+import { bindApprovalRequest } from "./approvalRequest.js";
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
 import { deferred } from "../_support.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -6499,6 +6500,30 @@ describe("CodingRuntimeOrchestrator", () => {
       vi.useRealTimers();
     });
 
+    it("withdraws the exact active card when the request closes and refuses its replay", async () => {
+      vi.useFakeTimers();
+      const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+      await f.orchestrator.start(start);
+      const event = verificationPermission("permission-22");
+      const request = new AbortController();
+      bindApprovalRequest(event.permissionRequest, request.signal);
+      const waiting = successfulSnapshot(await f.orchestrator.ingest(event));
+      expect(waiting.state).toBe("awaiting-approval");
+      request.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.orchestrator.status()).toMatchObject({ state: "running" });
+      expect(f.orchestrator.status().pendingPermission).toBeUndefined();
+      expect(
+        await f.orchestrator.decideApproval("run-1", {
+          requestId: "permission-22",
+          decision: "approved",
+          expectedRevision: waiting.revision,
+        }),
+      ).toMatchObject({ ok: false });
+      expect(await f.orchestrator.ingest(event)).toMatchObject({ ok: false });
+      expect(f.orchestrator.status().pendingPermission).toBeUndefined();
+    });
+
     it("stops the run waiting on it the instant the wait runs out", async () => {
       vi.useFakeTimers();
       let nowMs = FIXTURE_NOW_MS;
@@ -6630,6 +6655,67 @@ describe("CodingRuntimeOrchestrator", () => {
         ).toMatchObject({ reason: "expired", replaced });
       },
     );
+  });
+
+  function linkedVerificationPermission(
+    id: string,
+    signal: AbortSignal,
+  ): ReturnType<typeof verificationPermission> {
+    const event = verificationPermission(id);
+    bindApprovalRequest(event.permissionRequest, signal);
+    return event;
+  }
+
+  it("promotes a live approval on resume after the first paused request was withdrawn", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    await f.orchestrator.ingest({
+      schemaVersion: "1",
+      eventId: "task-before-pause",
+      runId: "run-1",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      kind: "task-submitted",
+    });
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const first = new AbortController();
+    await f.orchestrator.ingest(linkedVerificationPermission("permission-1", first.signal));
+    await f.orchestrator.ingest(verificationPermission("permission-2"));
+    first.abort();
+    const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
+    expect(successfulSnapshot(resumed)).toMatchObject({
+      state: "awaiting-approval",
+      pendingPermission: { requestId: "permission-2" },
+    });
+    expect(f.manager.stop).not.toHaveBeenCalled();
+  });
+
+  it("releases queue capacity when waiting requests are withdrawn", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    const active = successfulSnapshot(
+      await f.orchestrator.ingest(verificationPermission("permission-1")),
+    );
+    const queue = new AbortController();
+    for (let i = 0; i < MAX_QUEUED_APPROVALS_PER_RUN; i += 1) {
+      expect(
+        (
+          await f.orchestrator.ingest(
+            linkedVerificationPermission("permission-" + String(i + 3), queue.signal),
+          )
+        ).ok,
+      ).toBe(true);
+    }
+    queue.abort();
+    expect((await f.orchestrator.ingest(verificationPermission("permission-2"))).ok).toBe(true);
+    const decided = await f.orchestrator.decideApproval("run-1", {
+      requestId: "permission-1",
+      decision: "approved",
+      expectedRevision: active.revision,
+    });
+    expect(successfulSnapshot(decided)).toMatchObject({
+      state: "awaiting-approval",
+      pendingPermission: { requestId: "permission-2" },
+    });
   });
 
   it("queues a second permission received while paused and promotes it after resume", async () => {

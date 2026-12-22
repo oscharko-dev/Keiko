@@ -1,4 +1,9 @@
 import {
+  approvalRequestIsLive,
+  approvalRequestSignal,
+  carryApprovalRequest,
+} from "./approvalRequest.js";
+import {
   reconcileInterruptedWindowsRoot,
   type InterruptedWindowsRoot,
   type WindowsRootReconciliation,
@@ -2753,7 +2758,7 @@ export class CodingRuntimeOrchestrator {
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
   private readonly approvals = new Map<string, ApprovalChallenge>();
   private readonly queuedApprovals = new Map<string, ApprovalChallenge[]>();
-  private readonly approvalExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly approvalExpiryTimers = new Map<string, () => void>();
   // #3873: the verifications, human decisions and human waits of the runs this process started,
   // rolled up with the run host's counts on the settlement line.
   private readonly effort: CodingRuntimeRunEffortLedger;
@@ -3570,11 +3575,17 @@ export class CodingRuntimeOrchestrator {
   ): Promise<CodingRuntimeOrchestratorResult> {
     const { runId } = admitted.current;
     const approval = this.approvals.get(runId);
-    if (approval !== undefined && approval.expiresAt <= this.now().getTime()) {
-      this.dropActiveApproval(runId);
+    if (approval === undefined || this.approvalIsLive(approval))
+      return this.resumeWhileHeld(admitted, approval);
+    this.dropActiveApproval(runId);
+    if (approvalRequestIsLive(approval.permission))
       return this.stopExpiredPausedRuntime(admitted.current);
-    }
-    return this.resumeWhileHeld(admitted, approval);
+    this.recordWithdrawnApproval(admitted.current, approval);
+    const resumed = await this.resumeWhileHeld(admitted, undefined);
+    const current = this.current();
+    return resumed.ok && current?.state === "running"
+      ? this.promoteQueuedApproval(current)
+      : resumed;
   }
 
   private async resumeWhileHeld(
@@ -3819,7 +3830,14 @@ export class CodingRuntimeOrchestrator {
       // snapshot read before the await (audit 2026-10, finding 2).
       const awaiting = this.stillAwaitingApproval(current);
       if (awaiting === undefined) return this.fail("invalid-intent");
-      if (!permissionSettled) return this.stopAfterApprovalFailure(awaiting);
+      if (!permissionSettled) {
+        if (!this.approvalIsLive(challenge)) {
+          challenge.used = false;
+          this.retireExpiredApproval(awaiting, false);
+          return this.fail("invalid-intent");
+        }
+        return this.stopAfterApprovalFailure(awaiting);
+      }
       return this.finishApprovalDecision(awaiting, challenge, decision, actionKind);
     });
   }
@@ -3951,7 +3969,7 @@ export class CodingRuntimeOrchestrator {
       challenge?.permission.requestId === decision.requestId &&
       !challenge.used &&
       challenge.revision === decision.expectedRevision &&
-      challenge.expiresAt > this.now().getTime()
+      this.approvalIsLive(challenge)
     );
   }
 
@@ -4407,7 +4425,7 @@ export class CodingRuntimeOrchestrator {
       current.state !== "awaiting-approval" ||
       active === undefined ||
       active.used ||
-      active.expiresAt > this.now().getTime()
+      this.approvalIsLive(active)
     ) {
       return current;
     }
@@ -4428,42 +4446,48 @@ export class CodingRuntimeOrchestrator {
     return this.current() ?? live;
   }
 
+  private approvalIsLive(challenge: ApprovalChallenge): boolean {
+    return approvalRequestIsLive(challenge.permission, challenge.expiresAt, this.now().getTime());
+  }
+
   private hasLiveQueuedApproval(runId: string): boolean {
-    const nowMs = this.now().getTime();
-    return (this.queuedApprovals.get(runId) ?? []).some((queued) => queued.expiresAt > nowMs);
+    return (this.queuedApprovals.get(runId) ?? []).some((queued) => this.approvalIsLive(queued));
   }
 
   // An approval that stops being the run's active one takes its expiry timer with it, so neither a
   // decision nor a settled run leaves a stale serialized callback behind (PR #3625 review).
   private dropActiveApproval(runId: string): void {
     this.approvals.delete(runId);
-    clearTimeout(this.approvalExpiryTimers.get(runId));
+    this.approvalExpiryTimers.get(runId)?.();
     this.approvalExpiryTimers.delete(runId);
   }
 
   // The active approval's own expiry, so the run stops waiting at the instant its governed ask ends
   // (MAX_APPROVAL_CHALLENGE_TTL_MS), not only once the model asks again.
   private scheduleApprovalExpiry(runId: string, challenge: ApprovalChallenge): void {
-    clearTimeout(this.approvalExpiryTimers.get(runId));
-    const timer = setTimeout(
-      () => {
-        if (this.approvalExpiryTimers.get(runId) === timer) this.approvalExpiryTimers.delete(runId);
-        this.serialValue(() => {
-          this.expireActiveApproval(runId, challenge);
-        }).catch((error: unknown) => {
-          recordApprovalExpiryFailure(this.deps.diagnostics, runId, error);
-        });
-      },
-      Math.max(0, challenge.expiresAt - this.now().getTime()),
-    );
+    this.approvalExpiryTimers.get(runId)?.();
+    const signal = approvalRequestSignal(challenge.permission);
+    const expire = (): void => {
+      this.serialValue(() => {
+        this.expireActiveApproval(runId, challenge);
+      }).catch((error: unknown) => {
+        recordApprovalExpiryFailure(this.deps.diagnostics, runId, error);
+      });
+    };
+    const timer = setTimeout(expire, Math.max(0, challenge.expiresAt - this.now().getTime()));
     timer.unref();
-    this.approvalExpiryTimers.set(runId, timer);
+    signal?.addEventListener("abort", expire, { once: true });
+    this.approvalExpiryTimers.set(runId, () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", expire);
+    });
+    if (signal?.aborted === true) expire();
   }
 
   private expireActiveApproval(runId: string, challenge: ApprovalChallenge): void {
     const current = this.current();
     if (current?.runId !== runId || this.approvals.get(runId) !== challenge) return;
-    if (challenge.expiresAt > this.now().getTime()) {
+    if (this.approvalIsLive(challenge)) {
       this.scheduleApprovalExpiry(runId, challenge);
       return;
     }
@@ -4481,7 +4505,8 @@ export class CodingRuntimeOrchestrator {
     const requested = Date.parse(permission.expiresAt);
     // A malformed or already elapsed instant is a malformed ask, refused as before; a valid one is
     // not used for the lifetime at all.
-    if (!Number.isFinite(requested) || requested <= nowMs) return undefined;
+    if (!Number.isFinite(requested) || !approvalRequestIsLive(permission, requested, nowMs))
+      return undefined;
     // The runtime child sits on the untrusted side of the boundary, so it chooses no security
     // lifetime in either direction: the server-owned human-decision wait is the one lifetime, and
     // the challenge expiry, the card deadline and the minted authority TTL all derive from it.
@@ -4489,9 +4514,33 @@ export class CodingRuntimeOrchestrator {
     return {
       revision: current.revision + 1,
       expiresAt,
-      permission: { ...permission, expiresAt: new Date(expiresAt).toISOString() },
+      permission: carryApprovalRequest(permission, {
+        ...permission,
+        expiresAt: new Date(expiresAt).toISOString(),
+      }),
       used: false,
     };
+  }
+
+  private recordWithdrawnApproval(
+    current: CodingRuntimeSnapshot,
+    approval: ApprovalChallenge,
+  ): void {
+    recordRuntimeApprovalRetired(
+      this.deps.activityLog,
+      current.runId,
+      current.revision,
+      approval.permission.requestId,
+      false,
+    );
+  }
+
+  private liveQueuedApprovals(current: CodingRuntimeSnapshot): ApprovalChallenge[] {
+    return (this.queuedApprovals.get(current.runId) ?? []).filter((approval) => {
+      if (this.approvalIsLive(approval)) return true;
+      this.recordWithdrawnApproval(current, approval);
+      return false;
+    });
   }
 
   private async queueApproval(
@@ -4501,7 +4550,8 @@ export class CodingRuntimeOrchestrator {
     if (!this.approvals.has(current.runId)) {
       return this.stopAfterApprovalFailure(current);
     }
-    const queued = this.queuedApprovals.get(current.runId) ?? [];
+    const queued = this.liveQueuedApprovals(current);
+    this.queuedApprovals.set(current.runId, queued);
     const requestId = challenge.permission.requestId;
     if (
       this.approvals.get(current.runId)?.permission.requestId === requestId ||
@@ -4587,9 +4637,8 @@ export class CodingRuntimeOrchestrator {
     current: CodingRuntimeSnapshot,
     queued: ApprovalChallenge[],
   ): ApprovalChallenge | undefined {
-    const nowMs = this.now().getTime();
     for (let challenge = queued.shift(); challenge !== undefined; challenge = queued.shift()) {
-      if (challenge.expiresAt > nowMs) return challenge;
+      if (this.approvalIsLive(challenge)) return challenge;
       recordRuntimeApprovalRetired(
         this.deps.activityLog,
         current.runId,

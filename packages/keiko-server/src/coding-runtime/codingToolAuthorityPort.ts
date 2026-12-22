@@ -1,3 +1,4 @@
+import { approvalRequestIsLive } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import type { ToolAuthorityAvailability } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
@@ -757,6 +758,7 @@ function revalidateEnvelope(
   approvalVerified: boolean,
 ): CodingWorkbenchRuntimeAuthorityEnvelope | undefined {
   const trusted = context();
+  if (!approvalRequestIsLive(request, Infinity, Date.parse(trusted.nowIso))) return undefined;
   const resolved = authority.revalidateCapabilityForMutation({
     capability,
     adapterKind: trusted.adapterKind,

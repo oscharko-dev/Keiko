@@ -1,3 +1,4 @@
+import { approvalRequestIsLive, bindApprovalRequest } from "./approvalRequest.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { describeError, emitServerDiagnostic } from "../diagnostics-log.js";
 import type {
@@ -151,6 +152,7 @@ export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEdi
 
 interface LeaseRecord extends CodingRuntimeEditorMutationLeaseRegistration {
   readonly key: string;
+  readonly lifetime: AbortController;
   readonly waiters: Set<(outcome: CodingRuntimeMutationOutcome) => void>;
   claimed: boolean;
 }
@@ -355,8 +357,9 @@ function registerRecord(
   ) {
     return false;
   }
-  records.set(key, {
+  const record: LeaseRecord = {
     key,
+    lifetime: new AbortController(),
     authorityRef: { ...registration.authorityRef },
     runId: registration.runId,
     envelopeDigest: registration.envelopeDigest,
@@ -369,7 +372,9 @@ function registerRecord(
     mutationGuard: registration.mutationGuard,
     waiters: new Set(),
     claimed: false,
-  });
+  };
+  bindApprovalRequest(record, record.lifetime.signal);
+  records.set(key, record);
   return true;
 }
 
@@ -380,6 +385,7 @@ function claimedAndLive(record: LeaseRecord | undefined, outcome: MutationOutcom
 function liveMutation(record: LeaseRecord, outcome: MutationOutcome): boolean {
   return (
     !outcome.rollbackIncomplete &&
+    approvalRequestIsLive(record) &&
     guardedLease(record, "guard", false, () => record.mutationGuard())
   );
 }
@@ -529,6 +535,7 @@ function cancelUnclaimedMutation(
 }
 
 function settleMutation(record: LeaseRecord, outcome: CodingRuntimeMutationOutcome): void {
+  record.lifetime.abort();
   for (const waiter of record.waiters) waiter(outcome);
   record.waiters.clear();
 }

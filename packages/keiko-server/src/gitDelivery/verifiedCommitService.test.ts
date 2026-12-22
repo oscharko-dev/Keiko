@@ -1912,6 +1912,35 @@ describe("verified Code-task commit service", () => {
       expect(thirty.execute - two.execute).toBeLessThanOrEqual(spawnBudget.perPathGrowth);
     });
 
+    it.each(["repositoryDigest", "headRef", "baseRef"] as const)(
+      "retires a stage review when %s changes with identical bytes",
+      async (field) => {
+        let active = context();
+        const runtime = new RuntimeGitService({
+          ...options,
+          context: (): VerifiedCommitRunContext => active,
+          mode: (): "governed-assist" => "governed-assist",
+          invalidateVerification: (): void => {
+            service.invalidate();
+          },
+        });
+        writeFileSync(join(root, "drift.js"), "before\n");
+        const proposed = await runtime.execute(
+          request("stage", "propose", { paths: ["drift.js"] }),
+          guard,
+        );
+        if (proposed.kind !== "stage") throw new Error("stage proposal unavailable");
+        const { proposalId } = proposed;
+        expect(runtime.review(proposalId)).toBeDefined();
+        active = {
+          ...active,
+          [field]: field === "repositoryDigest" ? "f".repeat(64) : "other-branch",
+        };
+        expect(runtime.issueApproval(proposalId)).toBeUndefined();
+        expect(git(["ls-files", "--", "drift.js"])).toBe("");
+      },
+    );
+
     it("still refuses a redemption whose staged tree moved after the proposal", async () => {
       writeFileSync(join(root, "other.js"), "export const other = 3;\n");
       const runtime = runtimeService("supervised-coding");
@@ -2144,6 +2173,7 @@ describe("verified Code-task commit service", () => {
           }),
         ]);
         expect(bridge.issueCommit?.("run-1", pendingId)).toBeDefined();
+        expect(bridge.issueCommit?.("run-1", pendingId)).toBeUndefined();
       }
       const proposed = await pendingProposal;
       expect(proposed.status).toBe("completed");
@@ -2186,6 +2216,90 @@ describe("verified Code-task commit service", () => {
       expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("1");
     },
   );
+  it.each(["commit", "stage"] as const)(
+    "cannot execute a withdrawn %s proposal through its separate Git call",
+    async (intent) => {
+      const gitService = new RuntimeGitService({
+        ...options,
+        mode: (): "governed-assist" => "governed-assist",
+        invalidateVerification: (): void => {
+          service.invalidate();
+        },
+      });
+      const controller = new AbortController();
+      const before = git(["rev-parse", "HEAD"]);
+      if (intent === "stage") writeFileSync(join(root, "further.txt"), "more\n");
+      const initialIndex = git(["write-tree"]);
+      let offer = (_id: string): void => {
+        throw new Error("Missing Git review listener");
+      };
+      const offered = new Promise<string>((resolve) => {
+        offer = resolve;
+      });
+      const { bridge, facade, verification } = commitFacadeFixture({
+        service,
+        gitService,
+        root,
+        mode: "governed-assist",
+        live: () => live,
+        report,
+        onRuntimeEvent: (event) => {
+          if (event.permissionRequest) offer(event.permissionRequest.requestId);
+        },
+      });
+      if (intent === "commit")
+        expect(
+          (
+            await facade.execute({
+              capability: "server-capability",
+              body: JSON.stringify(verification),
+            })
+          ).status,
+        ).toBe("completed");
+      const action =
+        intent === "commit" ? { action: "delivery", intent } : { action: "git", operation: intent };
+      const request =
+        intent === "commit" ? { message: "feat: cancelled review" } : { paths: ["further.txt"] };
+      const pending = facade.execute({
+        capability: "server-capability",
+        signal: controller.signal,
+        body: JSON.stringify({
+          ...action,
+          ...request,
+          phase: "propose",
+          actionId: "cancel-ask",
+          idempotencyKey: "cancel-ask",
+        }),
+      });
+      const proposalId = await Promise.race([
+        offered,
+        pending.then((): never => {
+          throw new Error("Missing Git review");
+        }),
+      ]);
+      controller.abort();
+      expect((await pending).status).toBe("cancelled");
+      const issued =
+        intent === "commit"
+          ? bridge.issueCommit?.("run-1", proposalId)
+          : bridge.issueStage?.("run-1", proposalId);
+      const late = await facade.execute({
+        capability: "server-capability",
+        body: JSON.stringify({
+          ...action,
+          phase: "execute",
+          proposalId,
+          actionId: "late-execute",
+          idempotencyKey: "late-execute",
+        }),
+      });
+      expect(git(["rev-parse", "HEAD"])).toBe(before);
+      expect(git(["write-tree"])).toBe(initialIndex);
+      expect(late.status).toBe("denied");
+      expect(issued).toBeUndefined();
+    },
+  );
+
   it("does not turn a forged client proof into the server-held approved binding", async () => {
     const id = await verifiedProposal();
     service.issueApproval(id);
@@ -4062,6 +4176,7 @@ describe("productive runtime status/diff/stage lane", () => {
         if (pendingId === undefined) throw new Error("stage permission missing");
         expect(fixture.bridge.issueStage?.("foreign-run", pendingId)).toBeUndefined();
         expect(fixture.bridge.issueStage?.("run-1", pendingId)).toBeDefined();
+        expect(fixture.bridge.issueStage?.("run-1", pendingId)).toBeUndefined();
       }
       const proposed = await pendingStage;
       if (!("git" in proposed) || proposed.git.kind !== "stage")

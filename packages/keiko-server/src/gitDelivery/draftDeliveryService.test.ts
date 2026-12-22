@@ -1,5 +1,6 @@
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { writeFileSync } from "node:fs";
+import type { GitPublishExecResult, GitRemotePublishAdapter } from "@oscharko-dev/keiko-tools";
 import { join } from "node:path";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { commitFacadeFixture } from "./verifiedCommitFacadeTestSupport.js";
@@ -11,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import { DraftDeliveryFixture } from "./draftDeliveryServiceTestSupport.js";
 import { DraftDeliveryController } from "./draftDeliveryService.js";
+import { DraftDeliveryFailure, type DraftDeliveryServiceOptions } from "./draftDeliveryTypes.js";
 import {
   resolveDraftDeliveryTemplate,
   DRAFT_DELIVERY_RELATED_ISSUES_MAX,
@@ -72,6 +74,98 @@ async function pushed(): Promise<CodingRuntimeDeliveryResult> {
 }
 
 describe("issue-bound draft delivery controller", () => {
+  it.each(["repositoryDigest", "headRef", "baseRef"] as const)(
+    "retires a push approval when %s changes with identical bytes",
+    async (field) => {
+      let active = fixture.context;
+      const service = new DraftDeliveryController({
+        ...fixture.options,
+        context: (): typeof active => active,
+      });
+      const proposalId = id(await service.proposePush());
+      expect(service.issueApproval(proposalId)).toBeDefined();
+      active = {
+        ...active,
+        [field]: field === "repositoryDigest" ? "f".repeat(64) : "other-branch",
+      };
+      expect(service.consumeApproval(proposalId)).toBeUndefined();
+      expect(fixture.pushCount).toBe(0);
+    },
+  );
+
+  it("refuses a push whose approval expires inside the adapter before dispatch", async () => {
+    const options = fixture.options;
+    const dispatch = vi.fn();
+    const publishSeams: DraftDeliveryServiceOptions["publishSeams"] = (context) => {
+      const seams = options.publishSeams(context);
+      return {
+        ...seams,
+        publishAdapterFactory: (workspace): GitRemotePublishAdapter => {
+          const adapter = seams.publishAdapterFactory?.(workspace);
+          if (!adapter) throw new Error("Missing publish adapter");
+          return {
+            publish: async (request): Promise<GitPublishExecResult> => {
+              fixture.now += GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS;
+              if (!context.stillAuthorized()) throw new DraftDeliveryFailure("approval-invalid");
+              dispatch();
+              return adapter.publish(request);
+            },
+          };
+        },
+      };
+    };
+    const service = new DraftDeliveryController({ ...options, publishSeams });
+    const before = fixture.now;
+    await execute(await service.proposePush(), service);
+    expect(fixture.now).toBe(before + GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(fixture.pushCount).toBe(0);
+  });
+
+  it("allows another proposal after the draft revision read fails", async () => {
+    const read = vi.spyOn(fixture.options.snapshots, "get").mockImplementationOnce(() => {
+      throw new Error("temporary snapshot read failure");
+    });
+    try {
+      await expect(fixture.service.proposePush()).rejects.toThrow(
+        "temporary snapshot read failure",
+      );
+      expect(await fixture.service.proposePush()).toMatchObject({
+        status: "recorded",
+        record: { phase: "push-proposed" },
+      });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("keeps an approved proposal when a repeated preparation is cancelled", async () => {
+    const service = fixture.service;
+    const proposalId = id(await service.proposePush());
+    expect(service.issueApproval(proposalId)).toBeDefined();
+    const repeated = new AbortController();
+    fixture.asyncBeforeTarget = (): Promise<void> => {
+      repeated.abort();
+      return Promise.resolve();
+    };
+    expect(await service.proposePush(repeated.signal)).toMatchObject({ status: "unavailable" });
+    expect(fixture.events).toContainEqual(
+      expect.objectContaining({
+        op: "git.draft-delivery",
+        extra: expect.objectContaining({ phase: "refused", reason: "authority-denied" }),
+      }),
+    );
+    expect(service.matchesApproval(proposalId)).toBe(true);
+    const lease = service.consumeApproval(proposalId);
+    expect(lease).toBeDefined();
+    expect(service.consumeApproval(proposalId)).toBeUndefined();
+    fixture.asyncBeforeTarget = undefined;
+    expect(await service.executeApproved(proposalId, lease, { check: () => true })).toMatchObject({
+      record: { phase: "pushed" },
+    });
+    expect(fixture.pushCount).toBe(1);
+  });
+
   it("persists intent before each separately approved effect and creates a draft on the real default base", async () => {
     const proposal = await fixture.service.proposePush();
     expect(proposal).toMatchObject({
@@ -455,6 +549,86 @@ describe("draft delivery hard boundaries", () => {
   });
 });
 
+it.each(["before display", "after display"] as const)(
+  "cannot push a withdrawn proposal through its separate Git call %s",
+  async (when) => {
+    const controller = new AbortController();
+    const proposal = { id: "" };
+    const draft = new DraftDeliveryController({
+      ...fixture.options,
+      onChanged: (record): void => {
+        fixture.options.onChanged(record);
+        if (when === "before display" && record.phase === "push-proposed") {
+          proposal.id = record.proposalId;
+          controller.abort();
+        }
+      },
+    });
+    const service = createVerifiedCommitService({
+      ...fixture.options,
+      snapshots: fixture.snapshots,
+      context: () => fixture.context,
+      messageAllowed: () => Promise.resolve(true),
+    });
+    let offer = (_id: string): void => {
+      throw new Error("Missing push review listener");
+    };
+    const offered = new Promise<string>((resolve) => {
+      offer = resolve;
+    });
+    const { bridge, facade } = commitFacadeFixture({
+      service,
+      draftDeliveryService: draft,
+      root: fixture.root,
+      mode: "supervised-coding",
+      live: () => fixture.live,
+      report: () => {
+        throw new Error("Unexpected verification");
+      },
+      onRuntimeEvent: (event) => {
+        if (event.permissionRequest) offer(event.permissionRequest.requestId);
+      },
+    });
+    const action = { action: "delivery", intent: "push" };
+    const pending = facade.execute({
+      capability: "runtime-capability",
+      signal: controller.signal,
+      body: JSON.stringify({
+        ...action,
+        phase: "propose",
+        actionId: "push-ask",
+        idempotencyKey: "push-ask",
+      }),
+    });
+    if (when === "after display") {
+      proposal.id = await Promise.race([
+        offered,
+        pending.then((): never => {
+          throw new Error("Missing push review");
+        }),
+      ]);
+      controller.abort();
+    }
+    expect((await pending).status).toBe("cancelled");
+    const proposalId = proposal.id;
+    expect(proposalId).not.toBe("");
+    const issued = bridge.issueDelivery?.("run-1", proposalId);
+    const late = await facade.execute({
+      capability: "runtime-capability",
+      body: JSON.stringify({
+        ...action,
+        phase: "execute",
+        actionId: "late-push",
+        idempotencyKey: "late-push",
+        proposalId,
+      }),
+    });
+    expect(fixture.pushCount).toBe(0);
+    expect(late.status).toBe("denied");
+    expect(issued).toBeUndefined();
+  },
+);
+
 describe.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
   "productive draft facade in %s",
   (mode) => {
@@ -507,6 +681,7 @@ describe.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as
         const pendingId = runtime.events.at(-1)?.permissionRequest?.requestId;
         if (pendingId === undefined) throw new Error("push permission missing");
         expect(runtime.bridge.issueDelivery?.("run-1", pendingId)).toBeDefined();
+        expect(runtime.bridge.issueDelivery?.("run-1", pendingId)).toBeUndefined();
       }
       const proposal = await pendingPush;
       expect(proposal, JSON.stringify(fixture.events)).toMatchObject({
@@ -515,6 +690,14 @@ describe.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as
       });
       if (!("draftDelivery" in proposal)) throw new Error("missing delivery result");
       const proposalId = id(proposal.draftDelivery);
+      const asks = runtime.events.filter((event) => event.kind === "permission-requested").length;
+      expect(await call("push", "propose")).toMatchObject({
+        status: "completed",
+        draftDelivery: { record: { proposalId } },
+      });
+      expect(runtime.events.filter((event) => event.kind === "permission-requested")).toHaveLength(
+        asks,
+      );
       expect(runtime.bridge.issueDelivery?.("other-run", proposalId)).toBeUndefined();
       if (mode !== "autonomous-delivery")
         expect(await call("pull-request", "execute", { proposalId })).toMatchObject({
@@ -532,6 +715,7 @@ describe.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as
         const pendingId = runtime.events.at(-1)?.permissionRequest?.requestId;
         if (pendingId === undefined) throw new Error("PR permission missing");
         expect(runtime.bridge.issueDelivery?.("run-1", pendingId)).toBeDefined();
+        expect(runtime.bridge.issueDelivery?.("run-1", pendingId)).toBeUndefined();
       }
       const pr = await pendingPr;
       if (!("draftDelivery" in pr)) throw new Error("missing PR result");
