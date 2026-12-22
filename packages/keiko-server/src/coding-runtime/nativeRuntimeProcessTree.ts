@@ -180,6 +180,18 @@ function decodeReapProof(payload: Buffer): ReapProof | undefined {
   return resourceLimit === undefined ? undefined : { rootExitCode, resourceLimit };
 }
 
+function writeControlPacket(
+  input: Writable,
+  kind: 2 | 3,
+  reportControlFailure: (error: unknown) => void,
+): void {
+  try {
+    input.write(encodeControlPacket(kind));
+  } catch (error) {
+    reportControlFailure(error);
+  }
+}
+
 export class NativeRuntimeTree implements RuntimeProcessTree {
   public readonly treeId: string;
   public readonly stdin: Writable;
@@ -239,9 +251,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     child.controlOutput.on("error", () => {
       this.failControl();
     });
-    child.controlInput.on("error", (error) => {
-      this.closeWriter(error);
-    });
+    child.controlInput.on("error", this.closeWriter);
     child.onExit((code) => {
       this.helperExited = true;
       this.finish(code, true);
@@ -279,21 +289,17 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   public sendControl(kind: 2 | 3): void {
     if (this.writerFailed || this.ended || this.refusal !== undefined || this.pendingReap) return;
     this.lastWriteAt = performance.now();
-    try {
-      this.child.controlInput.write(encodeControlPacket(kind));
-    } catch (error) {
-      this.closeWriter(error);
-    }
+    writeControlPacket(this.child.controlInput, kind, this.closeWriter);
   }
 
   // POSIX supervisors consume only the first stop packet. The force write can fail while
   // REAPED is still in flight. Only the helper exit and the drained reply decide the result.
-  private closeWriter(error: unknown): void {
+  private readonly closeWriter = (error: unknown): void => {
     if (this.writerFailed) return;
     this.writerFailed = true;
     this.child.controlInput.destroy();
     this.observer.controlWriteFailed?.(error, performance.now() - this.lastWriteAt);
-  }
+  };
 
   public hasReapProof(): boolean {
     return this.proved;
