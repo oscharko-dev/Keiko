@@ -416,6 +416,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
       required: true,
       values: [
         "retained",
+        "retrying",
         "resumed",
         "forked",
         "pruned",
@@ -425,6 +426,12 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         "failed",
         "blocked",
       ],
+    },
+    transportCode: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"],
     },
     reason: {
       type: "string",
@@ -451,6 +458,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         "pending-input",
         "revert-staged",
         "session-mismatch",
+        "session-read-failed",
         "database-missing",
         "database-oversized",
         "copy-failed",
@@ -540,6 +548,7 @@ export interface SessionContinuityRecord {
   readonly action: "retain" | "resume" | "fork" | "prune" | "notice";
   readonly outcome:
     | "retained"
+    | "retrying"
     | "resumed"
     | "forked"
     | "pruned"
@@ -548,7 +557,8 @@ export interface SessionContinuityRecord {
     | "refused"
     | "failed"
     | "blocked";
-  readonly reason?: ContinuityReason;
+  readonly reason?: ContinuityReason | "session-read-failed";
+  readonly transportCode?: "ECONNRESET" | "EPIPE" | "UND_ERR_SOCKET";
   /** Hashed before it is written. */
   readonly taskId?: string;
   readonly sourceTaskId?: string;

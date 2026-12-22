@@ -14758,7 +14758,11 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       expect(world.calls.removed).toEqual([]);
       expect(world.calls.retains).toEqual([]);
       expect(continuityLines(activityLog)).toMatchObject([
-        { action: "resume", outcome: "failed", reason: "session-mismatch" },
+        {
+          action: "resume",
+          outcome: "failed",
+          reason: "sessions" in fault ? "session-mismatch" : "session-read-failed",
+        },
         { action: "retain", outcome: "skipped", reason: "wake-blocked" },
       ]);
       expect(fixture.runtime.manager.health().status).toBe("stopped");
@@ -15104,6 +15108,152 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     },
   );
 
+  function socketFailure(code: string): Error {
+    return new TypeError("fetch failed", {
+      cause: Object.assign(new Error("private socket detail"), { code }),
+    });
+  }
+
+  it.each([
+    ["/api/session", "ECONNRESET"],
+    ["/api/session/ses_tool/message", "UND_ERR_SOCKET"],
+    ["/api/session/ses_tool/message", "EPIPE"],
+  ])("repeats only a dropped continuity GET %s once on %s", async (path, code) => {
+    const activityLog = createBufferedServerLogSink();
+    const world = continuedWorld();
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    const attempts: RequestInit[] = [];
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      activityLog,
+      observeRuntimeRequest: (url, init) => {
+        if (requestPath(url) === path && init?.method === "GET") {
+          attempts.push(init);
+          if (attempts.length === 1) return Promise.reject(socketFailure(code));
+        }
+        return Promise.resolve();
+      },
+    });
+    try {
+      expect(attempts.length).toBeGreaterThanOrEqual(2);
+      expect(attempts[1]?.signal).toBe(attempts[0]?.signal);
+      expect(attempts[1]?.signal).toBeInstanceOf(AbortSignal);
+      expect(new Headers(attempts[1]?.headers).has("authorization")).toBe(true);
+      expect(world.calls.checkouts).toHaveLength(1);
+      expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
+      expect(continuityLines(activityLog)).toMatchObject([
+        {
+          action: "resume",
+          outcome: "retrying",
+          transportCode: code,
+          correlationId: FIXTURE_RUN_ID,
+        },
+        { action: "resume", outcome: "resumed" },
+      ]);
+      expect(JSON.stringify(activityLog.events)).not.toContain("private socket detail");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it.each([
+    ["ECONNRESET", 2],
+    ["EACCES", 1],
+    ["EPERM", 1],
+    ["ETIMEDOUT", 1],
+    ["UNLISTED", 1],
+  ] as const)(
+    "fails a persistent continuity GET on %s with the original evidence",
+    async (code, count) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld();
+      world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+      let requests = 0;
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        observeRuntimeRequest: (url) => {
+          if (requestPath(url) !== "/api/session/ses_tool/message") return Promise.resolve();
+          requests += 1;
+          return Promise.reject(socketFailure(code));
+        },
+      });
+      expect(requests).toBe(count);
+      expect(world.calls.removed).toEqual([]);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+      const failure = activityLog.events.find(
+        (line) => line.op === "coding-runtime.readiness.failed",
+      );
+      expect(failure?.extra).toMatchObject({
+        transportCode: code === "UNLISTED" ? "other" : code,
+        errorClass: "TypeError",
+        causeChain: ["Error"],
+      });
+      expect(continuityLines(activityLog)).toContainEqual(
+        expect.objectContaining({
+          action: "resume",
+          outcome: "failed",
+          reason: "session-read-failed",
+        }),
+      );
+      expect(JSON.stringify(activityLog.events)).not.toContain("private socket detail");
+    },
+  );
+
+  it.each(["fork", "two-reads", "aborted"] as const)(
+    "never replays a continuity effect or renews the retry allowance (%s)",
+    async (variant) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld(
+        variant === "fork"
+          ? {
+              retainedSessionId: "ses_source",
+              forkedSessionId: "ses_tool",
+            }
+          : {},
+      );
+      world.continuity.service.declare(
+        FIXTURE_RUN_ID,
+        variant === "fork"
+          ? { kind: "fork", sourceTaskId: "task-source", boundary: { kind: "end" } }
+          : { kind: "resume", taskId: TASK },
+      );
+      let requests = 0;
+      const controller = new AbortController();
+      await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        signal: controller.signal,
+        continuity: world.continuity,
+        activityLog,
+        expectedStart:
+          variant === "aborted"
+            ? { ok: false, failureCode: "start-aborted", retryable: true }
+            : { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+        observeRuntimeRequest: (url, init) => {
+          const path = requestPath(url);
+          if (
+            variant === "fork"
+              ? init?.method !== "POST" || path !== "/api/session/ses_source/fork"
+              : path !== "/api/session" && path !== "/api/session/ses_tool/message"
+          )
+            return Promise.resolve();
+          requests += 1;
+          if (variant === "two-reads" && requests === 2) return Promise.resolve();
+          if (variant === "aborted") controller.abort();
+          return Promise.reject(socketFailure("ECONNRESET"));
+        },
+      });
+      expect(requests).toBe(variant === "two-reads" ? 3 : 1);
+      expect(
+        continuityLines(activityLog).filter((line) => line.outcome === "retrying"),
+      ).toHaveLength(variant === "two-reads" ? 1 : 0);
+      expect(world.calls.removed).toEqual([]);
+    },
+  );
+
   it("records a runtime that cannot be asked for its sessions with its error and fails the readiness", async () => {
     const activityLog = createBufferedServerLogSink();
     const world = continuedWorld({ listFails: true });
@@ -15121,7 +15271,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     expect(failed).toMatchObject({
       action: "resume",
       outcome: "failed",
-      reason: "session-mismatch",
+      reason: "session-read-failed",
     });
     expect(Array.isArray(failed?.frames)).toBe(true);
     expect(world.calls.removed).toEqual([]);

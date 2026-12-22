@@ -357,6 +357,7 @@ import {
   OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS,
   createGeneratedOpenCodeV2Plugins,
   createOpenCodeRuntimeAdapter,
+  readinessFailureFacts,
   type OpenCodeGovernedSinkReceipt,
   type OpenCodeRuntimeAdapter,
   type OpenCodeReadinessPhase,
@@ -3589,28 +3590,73 @@ async function seedHandshakenMcpCredentials(
   );
 }
 
-/**
- * Uses the launch signal for every bootstrap request until the client binds. Windows mapped
- * readiness also avoids idle private HTTP connections, and session creation stays single-shot.
- */
+// A closed loopback connection before response headers can be retried only for these two
+// session reads. Never replay a session creation, fork or a response that has started.
+function droppedSessionRead(
+  url: URL | RequestInfo,
+  request: RequestInit | undefined,
+  error: unknown,
+): "ECONNRESET" | "EPIPE" | "UND_ERR_SOCKET" | undefined {
+  if (
+    request?.method !== "GET" ||
+    request.signal?.aborted !== false ||
+    !(url instanceof URL) ||
+    !/^\/api\/session(?:\/[^/]+\/message)?$/u.test(url.pathname)
+  )
+    return undefined;
+  const code = readinessFailureFacts(error).transportCode;
+  return code === "ECONNRESET" || code === "EPIPE" || code === "UND_ERR_SOCKET" ? code : undefined;
+}
+
+function startupHttpRequest(
+  init: RequestInit | undefined,
+  startupSignal: AbortSignal | undefined,
+  mapped: boolean,
+): RequestInit | undefined {
+  let request = init;
+  if (startupSignal !== undefined) {
+    const requestSignal = init?.signal;
+    const signal =
+      requestSignal == null ? startupSignal : AbortSignal.any([startupSignal, requestSignal]);
+    request = { ...init, signal };
+  }
+  if (!mapped) return request;
+  const headers = new Headers(init?.headers);
+  headers.set("connection", "close");
+  return { ...request, headers };
+}
+
+/** One repeat per continuation handshake under the original request and launch deadlines. */
 function startupHttpFetch(
-  fetch: typeof globalThis.fetch,
+  input: Pick<OpenCodeRuntimeCompositionInput, "fetch" | "activityLog">,
   run: PreparedRun,
   startupSignal: AbortSignal | undefined,
 ): typeof globalThis.fetch {
+  const { fetch } = input;
+  let retried = false;
+  const startupRead: typeof globalThis.fetch = async (url, request): Promise<Response> => {
+    try {
+      return await fetch(url, request);
+    } catch (error) {
+      if (retried || run.client !== undefined || run.continuation === undefined) throw error;
+      const transportCode = droppedSessionRead(url, request, error);
+      if (transportCode === undefined) throw error;
+      retried = true;
+      recordSessionContinuity(input.activityLog, {
+        runId: run.runId,
+        action: run.continuation.intent.kind,
+        outcome: "retrying",
+        transportCode,
+        error,
+      });
+      return fetch(url, request);
+    }
+  };
   return (url, init): Promise<Response> => {
     if (run.client !== undefined) return fetch(url, init);
-    let request = init;
-    if (startupSignal !== undefined) {
-      const requestSignal = init?.signal;
-      const signal =
-        requestSignal == null ? startupSignal : AbortSignal.any([startupSignal, requestSignal]);
-      request = { ...init, signal };
-    }
-    if (run.mappedMcp !== true) return fetch(url, request);
-    const headers = new Headers(init?.headers);
-    headers.set("connection", "close");
-    return fetch(url, { ...request, headers });
+    const request = startupHttpRequest(init, startupSignal, run.mappedMcp === true);
+    if (run.continuation === undefined || request?.method !== "GET") return fetch(url, request);
+    return startupRead(url, request);
   };
 }
 
@@ -3631,7 +3677,7 @@ async function handshake(
       await request.startupOutput.nextLine(request.signal),
     );
     if (endpoint === undefined) return { ok: false, reason: "endpoint-invalid" };
-    const startupFetch = startupHttpFetch(input.fetch, run, request.signal);
+    const startupFetch = startupHttpFetch(input, run, request.signal);
     const client = createOpenCodeV2HttpClient({
       endpoint,
       password: run.password,
@@ -4206,7 +4252,7 @@ async function bindRunSessionOnce(
     recordSessionContinuity(input.activityLog, {
       ...line,
       outcome: "failed",
-      reason: "session-mismatch",
+      reason: "session-read-failed",
       error,
     });
     throw error;
