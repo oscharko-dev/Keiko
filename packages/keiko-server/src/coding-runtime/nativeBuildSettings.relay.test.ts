@@ -1065,6 +1065,29 @@ describe("npm's global configuration reaches the run through the relay (#4877)",
     expect(run.result.relay?.npmBoundCount).toBe(0);
   });
 
+  it.each([0, 1])(
+    "applies the combined npm configuration limit before native admission (excess %i)",
+    (excess) => {
+      const global = "#".repeat(131072);
+      const user = "registry=https://person.example/\n#".padEnd(
+        262144 - global.length - 1 + excess,
+        "x",
+      );
+      const run = prepare(person({ npm: user }), {
+        systemFiles: { "/opt/keiko-test-node/etc/npmrc": global },
+      });
+      const admitted = excess === 0;
+      expect(run.result.npmConfig).toBe(admitted ? "sanitized" : "refused");
+      expect(run.result.relay?.npmBoundCount).toBe(admitted ? 1 : 0);
+      expect(run.result.env.NPM_CONFIG_USERCONFIG !== undefined).toBe(admitted);
+      expect(existsSync(join(run.stateRoot, "config", "npm-user-config"))).toBe(admitted);
+      expect(
+        run.lines.find((event) => event.op === "coding-runtime.native-build-settings.admitted")
+          ?.extra,
+      ).toMatchObject({ npmConfig: run.result.npmConfig });
+    },
+  );
+
   it("resolves the operator home before the native npm relay reads a user override", () => {
     const run = prepare(person({ npm: "registry=https://person.example/\n" }), {
       env: { NPM_CONFIG_USERCONFIG: "~/.npmrc" },

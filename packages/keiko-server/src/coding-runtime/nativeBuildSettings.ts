@@ -32,6 +32,7 @@ import {
   type NativeRepositoryRelayInput,
 } from "./nativeRepositoryRelayBinding.js";
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
+import { NPMRC_MAX_CHARS } from "../repository-relay/npmRepositoryCredentials.js";
 import {
   npmGlobalConfigPath,
   operatorNpmConfig,
@@ -859,9 +860,13 @@ function npmConfigSource(input: NativeBuildSettingsInput): Source {
   const global = (input.packageSourceRead ?? packageSourceFileReader(input.runId))(
     npmGlobalConfigPath(location),
   );
-  if (typeof global === "object") return { state: "refused" };
-  if (global === undefined || user.state === "refused") return user;
-  return { state: "read", text: user.state === "read" ? `${global}\n${user.text}` : global };
+  if (typeof global === "object" || user.state === "refused") return { state: "refused" };
+  if (global === undefined && user.state === "absent") return user;
+  // Enforce the relay's whole-document bound before sanitizing or writing a private config.
+  const text = [global, user.state === "read" ? user.text : undefined]
+    .filter((layer) => layer !== undefined)
+    .join("\n");
+  return text.length > NPMRC_MAX_CHARS ? { state: "refused" } : { state: "read", text };
 }
 
 /** The person's pip and uv indexes, resolved only for a run that is offered the relay. */
