@@ -14,7 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const KEIKO_PACKAGE = "@oscharko-dev/keiko";
 // The version the lab's update session reports as running, so every gateway release is newer.
-const LAB_CURRENT_VERSION = "0.0.1";
+const LAB_CURRENT_VERSION = "1.7.0";
 const NPM_PACKAGE = { name: "left-pad", version: "1.3.0" };
 const PYTHON_PACKAGE = { name: "six", version: "1.17.0" };
 
@@ -75,7 +75,7 @@ async function updateCheck(ctx) {
 
 // ---- 2. in-app update (npm installation) --------------------------------------------------------
 
-function candidateAuthority(authorityModule, currentVersion) {
+function candidateAuthority(authorityModule, currentVersion, impact) {
   return {
     issue: () => undefined,
     consume(input, _current, installMode) {
@@ -91,11 +91,11 @@ function candidateAuthority(authorityModule, currentVersion) {
           channel: "stable",
           install: authorityModule.updateCandidateInstallIdentity(installMode),
           release: { source: "github-release", tag: `v${targetVersion}` },
-          releaseImpactDigest: "f".repeat(64),
+          releaseImpactDigest: authorityModule.digestUpdateCandidate(impact),
           issuedAt: new Date().toISOString(),
           expiresAt: new Date(Date.now() + 600_000).toISOString(),
         },
-        impact: { affectedStateStores: [], stateImpact: [], userActionRequired: false },
+        impact,
       };
     },
   };
@@ -114,9 +114,13 @@ async function waitFor(predicate, timeoutMs) {
 // prefix of the lab's own, so the lab never replaces the Keiko installed on this computer.
 function labInstallation(ctx, mode) {
   const prefix = mkdtempSync(join(ctx.work, "update-prefix-"));
-  const packages = process.platform === "win32" ? ["node_modules"] : ["lib", "node_modules"];
-  const installedRoot = join(prefix, ...packages, KEIKO_PACKAGE);
-  mkdirSync(installedRoot, { recursive: true });
+  const windows = process.platform === "win32";
+  const packages = join(prefix, ...(windows ? ["node_modules"] : ["lib", "node_modules"]));
+  const installedRoot = join(packages, KEIKO_PACKAGE);
+  const cli = join(installedRoot, "dist", "cli", "index.js");
+  mkdirSync(join(installedRoot, "dist", "cli"), { recursive: true });
+  if (!windows) mkdirSync(join(prefix, "bin"));
+  writeFileSync(cli, "");
   writeFileSync(
     join(installedRoot, "package.json"),
     JSON.stringify({ name: KEIKO_PACKAGE, version: LAB_CURRENT_VERSION }),
@@ -127,31 +131,57 @@ function labInstallation(ctx, mode) {
     packageManagerHint: "npm",
     installScope: "global",
   });
-  return { prefix, manifest: join(installedRoot, "package.json"), installMode };
+  return {
+    cli,
+    activator: join(packages, ".keiko-update", "activate.mjs"),
+    version: () => JSON.parse(readFileSync(join(installedRoot, "package.json"), "utf8")).version,
+    installMode,
+  };
 }
 
-async function labUpdateManager(ctx, installation) {
-  const tools = await load(ctx, "packages/keiko-tools/dist/index.js");
+// Nothing of the update is replaced here: an earlier form of this case named npm's prefix itself and
+// so passed while the real update installed into a wrong folder.
+async function labUpdateManager(ctx, installation, target) {
   const session = await load(ctx, "packages/keiko-server/dist/update-session.js");
   const authority = await load(ctx, "packages/keiko-server/dist/update-candidate-authority.js");
+  const impacts = await load(ctx, "packages/keiko-server/dist/update-preflight-impact.js");
+  const { createPackageUpdates } = await load(
+    ctx,
+    "packages/keiko-server/dist/update-package-updates.js",
+  );
   const egress = await egressOf(ctx);
+  const updates = createPackageUpdates({ env: ctx.env, egress: () => egress });
+  const review = await updates.impact.review(
+    installation.installMode,
+    target,
+    "gateway-lab-review",
+  );
+  expectThat(review?.status === "reviewed", `review-${review?.code ?? "not-covered"}`);
+  const { impact } = impacts.impactFromCatalog(review.catalog, LAB_CURRENT_VERSION, target);
+  expectThat(impact !== undefined, "target-has-no-impact-entry");
   return session.createUpdateSessionManager({
     processEnv: ctx.env,
     detector: () => installation.installMode,
     egress: () => egress,
     currentVersion: () => LAB_CURRENT_VERSION,
-    candidateAuthority: candidateAuthority(authority, LAB_CURRENT_VERSION),
-    timeoutMs: 1_800_000,
-    // The real command and the real deps the session builds; only the global prefix moves.
-    runCommandImpl: (input, deps) =>
-      tools.runCommand(input, {
-        ...deps,
-        policy: {
-          ...deps.policy,
-          pinnedEnv: { ...deps.policy.pinnedEnv, npm_config_prefix: installation.prefix },
-        },
-      }),
+    candidateAuthority: candidateAuthority(authority, LAB_CURRENT_VERSION, impact),
+    packageStager: updates.stager,
   });
+}
+
+// What a restart does: the version is switched while no Keiko runs, then the new one starts.
+async function restartIntoUpdate(ctx, installation) {
+  // Its state directory is the default one below this folder.
+  const options = { env: ctx.env, cwd: mkdtempSync(join(ctx.work, "update-start-")) };
+  const port = String(await freeLoopbackPort());
+  const started = await run(
+    process.execPath,
+    [installation.activator, "start", "--no-open", "--port", port],
+    options,
+  );
+  const stopped = await run(process.execPath, [installation.cli, "stop"], options);
+  expectThat(started.status === 0, `start-exit-${String(started.status)}`);
+  expectThat(stopped.status === 0, `stop-exit-${String(stopped.status)}`);
 }
 
 async function settledUpdate(manager) {
@@ -169,7 +199,7 @@ async function inAppUpdate(ctx) {
   const target = await gatewayLatest(ctx.nexus, ctx.credentials, KEIKO_PACKAGE);
   expectThat(target !== undefined, "gateway-has-no-keiko-release");
   const installation = labInstallation(ctx, mode);
-  const manager = await labUpdateManager(ctx, installation);
+  const manager = await labUpdateManager(ctx, installation, target);
   manager.start({
     candidateId: `candidate-${target}`,
     confirmationDigest: "a".repeat(64),
@@ -180,10 +210,9 @@ async function inAppUpdate(ctx) {
     settled?.phase === "restart-required",
     `update-phase-${String(settled?.phase)}:${String(settled?.failureReason ?? "")}`,
   );
-  expectThat(
-    JSON.parse(readFileSync(installation.manifest, "utf8")).version === target,
-    "installed-version-differs",
-  );
+  expectThat(installation.version() === LAB_CURRENT_VERSION, "changed-before-the-restart");
+  await restartIntoUpdate(ctx, installation);
+  expectThat(installation.version() === target, "installed-version-differs");
   expectThat(ctx.tap.served(`keiko-${target}.tgz`, since) > 0, "gateway-did-not-serve-the-package");
   return { installedVersion: target };
 }

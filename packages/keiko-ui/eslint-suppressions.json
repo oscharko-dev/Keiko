@@ -545,10 +545,10 @@
       "count": 3
     },
     "complexity": {
-      "count": 6
+      "count": 5
     },
     "max-lines-per-function": {
-      "count": 7
+      "count": 6
     }
   },
   "src/app/components/desktop/update/update-copy.ts": {

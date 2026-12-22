@@ -389,6 +389,34 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
       "zlib rejects data that is not one bounded zlib stream; the catch returns undefined, the content policy refuses the file as unscannable, and jira.attachment.source records refusal=unscannable under the request correlation (#4176).",
     "packages/keiko-local-knowledge/src/parsers/pptx-parser.ts:asyncParse":
       "The catch returns the closed classifyOoxmlZipError parser diagnostic (cancelled, budget, inflate bound or malformed archive) as the parser result; the indexing owner records it on indexing.document.extraction-failed with its failureKind. This is the same parser boundary docx and xlsx hold in the legacy register (#4180).",
+    "packages/keiko-server/src/update-package-activator.ts:readRecord":
+      'A missing or cut-off record means "no such record"; every caller handles that as the state on disk (ADR-0099, npm updates). The switch it decides about ends in result.json, which the next Keiko writes as update.package.activation.',
+    "packages/keiko-server/src/update-package-activator.ts:isLink":
+      "An unreadable command file is classified as no link; readShim then reads it as a file or finds none.",
+    "packages/keiko-server/src/update-package-activator.ts:readShim":
+      "A command file this platform does not have, or one that cannot be read, is not Keiko's to repoint and is left alone.",
+    "packages/keiko-server/src/update-package-activator.ts:lockHolder":
+      "A lock file that vanished while it was read belongs to a switch that just ended.",
+    "packages/keiko-server/src/update-package-activator.ts:switchFolders":
+      "The failure ends the switch with the old version in place; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
+    "packages/keiko-server/src/update-package-activator.ts:databasesBelow":
+      'A folder that cannot be listed holds no store to compare; a store that exists but cannot be read is compared as "unreadable".',
+    "packages/keiko-server/src/update-package-activator.ts:removeLeftovers":
+      "Files still in use are left behind, told to the person on the terminal, and removed by the next Keiko after a day, which reports a failed removal as update.package.stage.",
+    "packages/keiko-server/src/update-package-activator.ts:goBack":
+      "The failure keeps the new version; its closed file system code is carried as failureCode in result.json, which the next Keiko writes as update.package.activation with the update's correlation id.",
+    "packages/keiko-server/src/update-package-activator.ts:processAlive":
+      "The catch maps the closed ESRCH result while conservatively treating EPERM as alive.",
+    "packages/keiko-server/src/update-package-activator.ts:sqliteStoreVersion":
+      'A store that cannot be opened is compared as "unreadable"; becoming unreadable counts as migrated, so Keiko never goes back over it.',
+    "packages/keiko-server/src/update-package-activator.ts:<anonymous>":
+      "The switching process runs outside Keiko and has no log port. It prints the closed file system code and exits with 1; the pending record stays, so the next start repairs the installation and its outcome is logged.",
+    "packages/keiko-server/src/update-package-review.ts:parsed":
+      "Pure JSON validation of untrusted package content; the caller refuses the package and records package-mismatch or impact-missing on update.package.review.",
+    "packages/keiko-server/src/update-package-review.ts:runReview":
+      "refusalOf reports an unexpected error through emitServerDiagnostic, and settle records every refusal with its closed reason on update.package.review.",
+    "packages/keiko-server/src/update-package-stage.ts:jsonFile":
+      "A missing or cut-off file is absent data; publish then refuses the stage and records the closed reason on update.package.stage.",
   }),
 );
 

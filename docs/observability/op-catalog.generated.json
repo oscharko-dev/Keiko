@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c66337d6acb5a95da835672bc452f3a6f463a386a4eaddee8595c3da6c1f3cc8",
+    "catalogDigest": "30ed0ca68b454f37c1f0573ea8a79e9fac1a029afeb53c9f04cf907d206b1d80",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -63398,6 +63398,234 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "update.package.activation",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "update-package-activity.recordPackageActivation",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "fromVersion": {
+            "type": "string",
+            "dataClass": "safe-version",
+            "required": true,
+            "maxLength": 64
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["activated", "not-activated", "rolled-back", "kept-after-failed-start"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "none",
+              "stage-missing",
+              "installation-changed",
+              "files-in-use",
+              "switch-failed",
+              "start-failed",
+              "stores-migrated",
+              "stop-failed"
+            ]
+          },
+          "failureCode": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "EBUSY",
+              "EPERM",
+              "EACCES",
+              "ENOTEMPTY",
+              "EEXIST",
+              "ENOENT",
+              "ENOSPC",
+              "EROFS",
+              "EXDEV",
+              "EIO",
+              "other"
+            ]
+          },
+          "targetVersion": {
+            "type": "string",
+            "dataClass": "safe-version",
+            "required": true,
+            "maxLength": 64
+          },
+          "durationMs": {
+            "type": "integer",
+            "dataClass": "duration",
+            "required": true
+          },
+          "sessionId": {
+            "type": "string",
+            "dataClass": "opaque-id",
+            "required": true,
+            "maxLength": 256
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["update-package"],
+        "proofIds": ["update.package.activation.outcome"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/update-package-activity.ts:110",
+        "emitterSites": ["packages/keiko-server/src/update-package-activity.ts:295"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "update.package.review",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "update-package-activity.recordPackageReview",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["reviewed", "refused"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "none",
+              "sign-in",
+              "not-found",
+              "checksum",
+              "network",
+              "disk-full",
+              "permission",
+              "unavailable",
+              "timed-out",
+              "cancelled",
+              "other",
+              "folder-not-writable",
+              "disk-space-low",
+              "package-malformed",
+              "package-mismatch",
+              "impact-missing"
+            ]
+          },
+          "packageBytes": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "targetVersion": {
+            "type": "string",
+            "dataClass": "safe-version",
+            "required": true,
+            "maxLength": 64
+          },
+          "durationMs": {
+            "type": "integer",
+            "dataClass": "duration",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["update-package"],
+        "proofIds": ["update.package.review.outcome"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/update-package-activity.ts:24",
+        "emitterSites": ["packages/keiko-server/src/update-package-activity.ts:243"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "update.package.stage",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "update-package-activity.recordPackageStage",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["staged", "discarded"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "none",
+              "npm-failed",
+              "cancelled",
+              "version-mismatch",
+              "impact-mismatch",
+              "runtime-missing",
+              "write-failed"
+            ]
+          },
+          "targetVersion": {
+            "type": "string",
+            "dataClass": "safe-version",
+            "required": true,
+            "maxLength": 64
+          },
+          "durationMs": {
+            "type": "integer",
+            "dataClass": "duration",
+            "required": true
+          },
+          "sessionId": {
+            "type": "string",
+            "dataClass": "opaque-id",
+            "required": true,
+            "maxLength": 256
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["update-package"],
+        "proofIds": ["update.package.stage.outcome"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/update-package-activity.ts:72",
+        "emitterSites": ["packages/keiko-server/src/update-package-activity.ts:272"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "update.portable-asset.redirect-refused",
         "category": "security",
         "owner": "keiko-server",
@@ -64242,7 +64470,9 @@
               "portable-activation-failed",
               "portable-relaunch-failed",
               "portable-version-verification-failed",
-              "restart-version-mismatch"
+              "restart-version-mismatch",
+              "package-verification-failed",
+              "package-activation-failed"
             ]
           }
         },
@@ -64252,8 +64482,8 @@
         "failureClasses": ["update-session-lifecycle"],
         "proofIds": ["update.session.lifecycle.transition"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-session.ts:93",
-        "emitterSites": ["packages/keiko-server/src/update-session.ts:956"]
+        "registrationSite": "packages/keiko-server/src/update-session.ts:103",
+        "emitterSites": ["packages/keiko-server/src/update-session.ts:1054"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -77453,6 +77683,47 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "update-package",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["update.package.activation", "update.package.review", "update.package.stage"],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": [
+          "update.package.activation",
+          "update.package.review",
+          "update.package.stage"
+        ],
+        "requiredLossOperations": [],
+        "requiredProofOperations": [
+          "update.package.activation",
+          "update.package.review",
+          "update.package.stage"
+        ],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": [
+          "update.package.activation",
+          "update.package.review",
+          "update.package.stage"
+        ],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "count",
+          "duration",
+          "loss-state",
+          "opaque-id",
+          "safe-version"
+        ],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "update-runtime",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -78363,8 +78634,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 453,
-      "completeClassCount": 453,
+      "supportedClassCount": 454,
+      "completeClassCount": 454,
       "completeness": "complete",
       "classes": [
         {
@@ -140057,6 +140328,221 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "update-package",
+          "requirementContract": "update-package",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["update.package.activation", "update.package.review", "update.package.stage"],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "update.package.activation",
+              "mode": "correlation"
+            },
+            {
+              "op": "update.package.review",
+              "mode": "correlation"
+            },
+            {
+              "op": "update.package.stage",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": [
+            "update.package.activation",
+            "update.package.review",
+            "update.package.stage"
+          ],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "update.package.activation",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "durationMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": true
+                },
+                {
+                  "name": "failureCode",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "fromVersion",
+                  "type": "string",
+                  "dataClass": "safe-version",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "sessionId",
+                  "type": "string",
+                  "dataClass": "opaque-id",
+                  "required": true
+                },
+                {
+                  "name": "targetVersion",
+                  "type": "string",
+                  "dataClass": "safe-version",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "duration",
+                "loss-state",
+                "opaque-id",
+                "safe-version"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["update.package.activation.outcome"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "update.package.review",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "durationMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "packageBytes",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "targetVersion",
+                  "type": "string",
+                  "dataClass": "safe-version",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "duration",
+                "loss-state",
+                "safe-version"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["update.package.review.outcome"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "update.package.stage",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "durationMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "sessionId",
+                  "type": "string",
+                  "dataClass": "opaque-id",
+                  "required": true
+                },
+                {
+                  "name": "targetVersion",
+                  "type": "string",
+                  "dataClass": "safe-version",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "duration",
+                "loss-state",
+                "opaque-id",
+                "safe-version"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["update.package.stage.outcome"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "update-runtime",
           "requirementContract": "update-runtime",
           "productSurfaces": ["keiko-server"],
@@ -147304,7 +147790,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8137",
+      "site": "packages/keiko-server/src/deps.ts:8179",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147587,7 +148073,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:6874",
+      "site": "packages/keiko-server/src/deps.ts:6916",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148995,7 +149481,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2098",
+      "site": "packages/keiko-server/src/deps.ts:2104",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149008,7 +149494,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8766",
+      "site": "packages/keiko-server/src/deps.ts:8808",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149034,7 +149520,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1900",
+      "site": "packages/keiko-server/src/deps.ts:1906",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149129,7 +149615,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1997",
+      "site": "packages/keiko-server/src/deps.ts:2003",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150008,7 +150494,7 @@
     {
       "op": "health.model-speed.thresholds-invalid",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/routes.ts:582",
+      "site": "packages/keiko-server/src/routes.ts:583",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150414,7 +150900,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3054",
+      "site": "packages/keiko-server/src/deps.ts:3060",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -151095,7 +151581,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5428",
+      "site": "packages/keiko-server/src/deps.ts:5470",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -151286,7 +151772,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3929",
+      "site": "packages/keiko-server/src/deps.ts:3961",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -151546,6 +152032,38 @@
       "package": "keiko-server"
     },
     {
+      "op": "update.package.activation",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-package-activity.ts:113",
+      "package": "keiko-server"
+    },
+    {
+      "op": "update.package.review",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-package-activity.ts:27",
+      "package": "keiko-server"
+    },
+    {
+      "op": "update.package.review",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-package-review.ts:213",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "update.package.stage",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-package-activity.ts:75",
+      "package": "keiko-server"
+    },
+    {
+      "op": "update.package.stage",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-package-stage.ts:249",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "update.portable-asset.redirect-refused",
       "category": "security",
       "site": "packages/keiko-server/src/update-preflight-activity.ts:35",
@@ -151616,27 +152134,41 @@
     {
       "op": "update.session.activity-log",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:985",
+      "site": "packages/keiko-server/src/update-session.ts:1083",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "update.session.lifecycle",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:96",
+      "site": "packages/keiko-server/src/update-session.ts:106",
       "package": "keiko-server"
     },
     {
       "op": "update.session.portable-handoff-shutdown",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1215",
+      "site": "packages/keiko-server/src/update-session.ts:1321",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "update.session.restart",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-package-restart.ts:62",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "update.session.settle-restart",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/update-session.ts:649",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "update.session.working-directory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1365",
+      "site": "packages/keiko-server/src/update-session.ts:1515",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152812,6 +153344,9 @@
     "update.candidate.issued",
     "update.candidate.rejected",
     "update.install-mode.detected",
+    "update.package.activation",
+    "update.package.review",
+    "update.package.stage",
     "update.portable-asset.redirect-refused",
     "update.portable-fetch.failed",
     "update.portable.native-control",
@@ -152827,6 +153362,8 @@
     "update.session.activity-log",
     "update.session.lifecycle",
     "update.session.portable-handoff-shutdown",
+    "update.session.restart",
+    "update.session.settle-restart",
     "update.session.working-directory",
     "verification.dependency-bootstrap",
     "verification.isolation-probe",

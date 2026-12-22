@@ -140,18 +140,22 @@ export function logPreview(
   };
 }
 
+const RETRYABLE_FAILURES: ReadonlySet<UpdateSessionFailureReason> = new Set([
+  "non-zero-exit",
+  "timed-out",
+  "spawn-error",
+  "package-verification-failed",
+  "package-activation-failed",
+  "portable-download-failed",
+  "portable-sidecar-verification-failed",
+  "portable-staging-failed",
+  "portable-activation-failed",
+  "portable-relaunch-failed",
+  "portable-version-verification-failed",
+]);
+
 export function retryableFailure(reason: UpdateSessionFailureReason): boolean {
-  return (
-    reason === "non-zero-exit" ||
-    reason === "timed-out" ||
-    reason === "spawn-error" ||
-    reason === "portable-download-failed" ||
-    reason === "portable-sidecar-verification-failed" ||
-    reason === "portable-staging-failed" ||
-    reason === "portable-activation-failed" ||
-    reason === "portable-relaunch-failed" ||
-    reason === "portable-version-verification-failed"
-  );
+  return RETRYABLE_FAILURES.has(reason);
 }
 
 export function failureFromError(error: unknown): UpdateSessionFailureReason {
@@ -167,6 +171,9 @@ const FAILURE_MESSAGES: Partial<Record<UpdateSessionFailureReason, string>> = {
   cancelled: "The update was cancelled.",
   "restart-version-mismatch":
     "Restart not detected yet. Run the restart command, then try Verify restart again.",
+  "package-verification-failed":
+    "The downloaded version is incomplete or not the one you reviewed. It was discarded; the current version stays in use.",
+  "package-activation-failed": "The previous version stays in use. Nothing was lost.",
   "portable-preflight-ineligible":
     "The portable update candidate is no longer eligible. Re-run update preflight.",
   "portable-download-failed": "The portable update asset could not be downloaded.",

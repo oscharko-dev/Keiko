@@ -269,6 +269,39 @@ function missingImpactResolution(targetReviewed = false): CatalogImpactResolutio
   };
 }
 
+const PACKAGE_REVIEW_MESSAGES = {
+  "release-impact-not-loaded":
+    "What the new version changes has not been read yet. Check for updates to read it.",
+  "release-impact-missing":
+    "Reviewed release-impact metadata is not available for the target version.",
+  "one-click-ineligible":
+    "The new version changes how Keiko is installed, so it cannot replace this installation itself.",
+  "package-manager-unavailable":
+    "npm could not be started on this computer, so Keiko cannot fetch the new version itself.",
+  "package-folder-not-writable":
+    "This account may not write to the folder Keiko is installed in. Nothing was changed.",
+  "package-disk-space-low":
+    "There is not enough free disk space for the new version beside the current one.",
+  "package-sign-in-required":
+    "Your npm registry asks for a sign-in or does not allow this account to download Keiko.",
+  "package-checksum-mismatch":
+    "The downloaded package does not match its published checksum. It was discarded.",
+  "package-download-failed": "The new version could not be downloaded from your npm registry.",
+} as const satisfies Partial<Record<UpdatePreflightBlocker["code"], string>>;
+
+/** The target is known, but what it changes is not: no impact, one reason, and never one-click. */
+export function packageReviewBlocked(
+  code: keyof typeof PACKAGE_REVIEW_MESSAGES,
+): CatalogImpactResolution {
+  const message = PACKAGE_REVIEW_MESSAGES[code];
+  const asked = code !== "release-impact-not-loaded";
+  return {
+    targetReviewed: false,
+    severity: "normal",
+    blockers: [blocker(code, message, "normal", asked)],
+  };
+}
+
 function matchingImpactEntries(
   catalog: ReleaseImpactCatalog,
   currentVersion: string,

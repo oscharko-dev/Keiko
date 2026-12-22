@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c66337d6acb5a95da835672bc452f3a6f463a386a4eaddee8595c3da6c1f3cc8"
+    "catalogDigest": "30ed0ca68b454f37c1f0573ea8a79e9fac1a029afeb53c9f04cf907d206b1d80"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 853,
-    "proofCount": 879,
-    "resolvedProofCount": 879,
-    "failureClassCount": 453,
+    "operationCount": 856,
+    "proofCount": 882,
+    "resolvedProofCount": 882,
+    "failureClassCount": 454,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -1028,6 +1028,9 @@
         "update.candidate.issued",
         "update.candidate.rejected",
         "update.install-mode.detected",
+        "update.package.activation",
+        "update.package.review",
+        "update.package.stage",
         "update.portable-asset.redirect-refused",
         "update.portable-fetch.failed",
         "update.portable.native-control",
@@ -1474,6 +1477,7 @@
     "sqlite-state-path": ["runtime-packages.rejection"],
     "ui-store-open": ["bff.dependency-failure"],
     "update-candidate-authority": ["runtime-packages.rejection"],
+    "update-package": ["runtime-packages.dependency-failure"],
     "update-runtime": ["runtime-packages.dependency-failure"],
     "update-runtime-legacy-import": ["runtime-packages.dependency-failure"],
     "update-session-lifecycle": ["runtime-packages.dependency-failure"],
@@ -4028,6 +4032,11 @@
     "update.install-mode.detected.body-free": [
       "packages/keiko-server/src/update-preflight-activity.test.ts"
     ],
+    "update.package.activation.outcome": [
+      "packages/keiko-server/src/update-package-journey.test.ts"
+    ],
+    "update.package.review.outcome": ["packages/keiko-server/src/update-package-journey.test.ts"],
+    "update.package.stage.outcome": ["packages/keiko-server/src/update-package-journey.test.ts"],
     "update.portable-asset.redirect-refused.reason": [
       "packages/keiko-server/src/update-preflight-activity.test.ts"
     ],

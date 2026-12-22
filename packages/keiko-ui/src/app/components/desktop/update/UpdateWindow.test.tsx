@@ -215,6 +215,7 @@ function apiFor(
     fetchSessionStatus: vi.fn(async () => status),
     startSession: vi.fn(async () => session({ phase: "preparing", message: "Preparing update." })),
     cancelSession: vi.fn(async () => session({ phase: "cancelled", message: "Update cancelled." })),
+    restart: vi.fn(async () => session({ phase: "restart-required" })),
     verifyRestart: vi.fn(async () => session({ phase: "succeeded", message: "Update verified." })),
     fetchRemediationStatus: vi.fn(async () => rem),
     prepareRemediationStatus: vi.fn(async () => rem),
@@ -2964,4 +2965,236 @@ it("a real newer critical release remains visible in startup and Updates", async
   } finally {
     rendered.unmount();
   }
+});
+
+describe("UpdateWindow for an npm installation", () => {
+  function withoutClaim(overrides: Partial<UpdatePreflightReport>): UpdatePreflightReport {
+    const report = preflight({ oneClickEligible: false, ...overrides });
+    Reflect.deleteProperty(report, "candidate");
+    Reflect.deleteProperty(report, "patchNotes");
+    return report;
+  }
+  const notRead = withoutClaim({
+    blockers: [
+      {
+        code: "release-impact-not-loaded",
+        message: "What the new version changes has not been read yet.",
+        severity: "normal",
+        userActionRequired: false,
+      },
+    ],
+  });
+  const ready = session({
+    phase: "restart-required",
+    packageManager: "npm",
+    lifecycle: {
+      phase: "handoff-pending",
+      progress: { completedBytes: 1, totalBytes: 1 },
+      cancellationCutoff: "handoff-committed",
+    },
+    cancelable: false,
+    restartRequired: true,
+    message: "Restart Keiko.",
+  });
+
+  function readyApi(): UpdateWindowApi {
+    return apiFor({ status: sessionStatus({ activeSession: ready }) });
+  }
+
+  async function nextPoll(): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+  }
+
+  it("reads what the update changes when the window opens, once, and then offers it", async () => {
+    const api = apiFor({ report: notRead });
+    let finishReading!: (report: UpdatePreflightReport) => void;
+    vi.mocked(api.checkPreflight).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishReading = resolve;
+        }),
+    );
+    const { container } = render(<UpdateWindow api={api} />);
+
+    expect(await screen.findByText(/Keiko loads version 0\.2\.10/u)).toBeInTheDocument();
+    expect(
+      screen.getByText("Keiko reads what the new version changes before it offers to install it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Manual update path")).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+
+    await act(async () => {
+      finishReading(preflight());
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole("button", { name: "Install update" })).toBeEnabled();
+    expect(api.checkPreflight).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the update again to a person who went back to the old version", async () => {
+    const api = apiFor({
+      report: notRead,
+      status: sessionStatus({
+        lastSession: session({ phase: "succeeded", packageManager: "npm" }),
+      }),
+    });
+    vi.mocked(api.checkPreflight).mockResolvedValue(
+      preflight({ candidate: { ...preflight().candidate!, candidateId: "candidate-new" } }),
+    );
+    render(<UpdateWindow api={api} />);
+    expect(await screen.findByRole("button", { name: "Install update" })).toBeEnabled();
+    expect(screen.queryByText("Update installed")).toBeNull();
+  });
+
+  it("does not read the update again when the first reading failed", async () => {
+    const api = apiFor({ report: notRead });
+    render(<UpdateWindow api={api} />);
+    await waitFor(() => {
+      expect(api.checkPreflight).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByRole("button", { name: "Check again" })).toBeEnabled();
+    expect(api.checkPreflight).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["package-manager-unavailable", /npm could not be started/u],
+    ["package-folder-not-writable", /may not write to the folder/u],
+    ["package-disk-space-low", /1\.5 GB of free disk space/u],
+    ["package-sign-in-required", /asks for a sign-in/u],
+    ["package-checksum-mismatch", /does not match its published checksum/u],
+    ["package-download-failed", /could not load the new version/u],
+  ] as const)("names %s and the way by hand", async (code, reason) => {
+    const report = withoutClaim({
+      manualUpdateRequired: true,
+      blockers: [{ code, message: "Server detail.", severity: "normal", userActionRequired: true }],
+    });
+    render(<UpdateWindow api={apiFor({ report })} />);
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByText(/npm install --global --ignore-scripts/u)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install update" })).toBeNull();
+  });
+
+  it("says before the installation that a changed store may bar the way back", async () => {
+    const report = preflight({
+      impact: {
+        entries: [],
+        releaseNoteBullets: [],
+        affectedStateStores: ["ui-store-schema"],
+        stateImpact: [
+          {
+            store: "ui-store-schema",
+            description: "The change is forward-only.",
+            remediation: "no-action-required",
+            userActionRequired: false,
+          },
+        ],
+        userActionRequired: false,
+        remediations: ["no-action-required"],
+      },
+    });
+    render(<UpdateWindow api={apiFor({ report })} />);
+    expect(await screen.findByText(/may no longer be able to open this data/u)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install update" })).toBeEnabled();
+  });
+
+  it.each([
+    ["downloading", "running", "none", /installed beside the current one/u],
+    ["staging", "running", "none", /new version is being checked/u],
+    ["cancelled", "cancelled", "cancelled", /cancelled\. The current version is unchanged/u],
+    ["failed", "failed", "non-zero-exit", /npm could not install Keiko 0\.2\.10/u],
+    ["failed", "failed", "package-verification-failed", /not the version you reviewed/u],
+    ["failed", "failed", "package-activation-failed", /previous version keeps running/u],
+  ] as const)("says in its own words what %s (%s, %s) means", async (step, phase, reason, text) => {
+    const current = session({
+      phase,
+      packageManager: "npm",
+      failureReason: reason,
+      lifecycle: { ...session().lifecycle, phase: step },
+    });
+    const status = sessionStatus(
+      phase === "running" ? { activeSession: current } : { lastSession: current },
+    );
+    render(<UpdateWindow api={apiFor({ status })} />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText("Installing update.")).toBeNull();
+  });
+
+  it("restarts Keiko on request, waits for it and shows the finished update", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = readyApi();
+      const { container } = render(<UpdateWindow api={api} />);
+      const button = await screen.findByRole("button", { name: "Restart Keiko" });
+      expect(screen.getByText(/A restart ends running answers and tasks/u)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Verify restart" })).toBeNull();
+      expect(screen.getByText("Restart it yourself").closest("details")).not.toHaveAttribute(
+        "open",
+      );
+      expect(await axe(container)).toHaveNoViolations();
+
+      fireEvent.click(button);
+      expect(await screen.findByText(/Keiko is restarting/u)).toBeInTheDocument();
+      expect(button).toBeDisabled();
+      vi.mocked(api.fetchPreflight).mockRejectedValueOnce(new TypeError("fetch failed"));
+      await nextPoll();
+      expect(screen.getByText(/Keiko is restarting/u)).toBeInTheDocument();
+
+      vi.mocked(api.fetchSessionStatus).mockResolvedValue(
+        sessionStatus({
+          lastSession: session({ phase: "succeeded", packageManager: "npm" }),
+        }),
+      );
+      await nextPoll();
+      await nextPoll();
+      expect(await screen.findByRole("heading", { name: "Update installed" })).toBeInTheDocument();
+      expect(screen.queryByText(/Keiko is restarting/u)).toBeNull();
+      expect(api.restart).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("points to the new window when the restarted Keiko no longer knows this one", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = readyApi();
+      render(<UpdateWindow api={api} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Restart Keiko" }));
+      await screen.findByText(/Keiko is restarting/u);
+      vi.mocked(api.fetchPreflight).mockRejectedValue(
+        new ApiError("NO_SESSION", "No session", 401),
+      );
+      await nextPoll();
+      expect(
+        await screen.findByRole("heading", { name: "Keiko has restarted" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the command when Keiko refuses or misses its own restart", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = readyApi();
+      vi.mocked(api.restart).mockRejectedValueOnce(
+        new ApiError("UPDATE_RESTART_UNAVAILABLE", "Unavailable", 409),
+      );
+      render(<UpdateWindow api={api} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Restart Keiko" }));
+      expect(await screen.findByText(/did not restart by itself/u)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Restart Keiko" })).toBeEnabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Restart Keiko" }));
+      expect(await screen.findByText(/Keiko is restarting/u)).toBeInTheDocument();
+      for (let poll = 0; poll < 26; poll += 1) await nextPoll();
+      expect(screen.getByText(/did not restart by itself/u)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Restart Keiko" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

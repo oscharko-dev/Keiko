@@ -540,6 +540,11 @@ export async function cancelUpdateSession(): Promise<UpdateSession> {
   return fetchJson("/api/update/session", { method: "DELETE", cache: "no-store" });
 }
 
+/** Restarts Keiko itself; the prepared version is switched in during that restart. */
+export async function restartForUpdate(): Promise<UpdateSession> {
+  return fetchJson("/api/update/session/restart", { method: "POST", cache: "no-store" });
+}
+
 export async function verifyUpdateRestart(
   input: UpdateRestartVerificationRequest = {},
 ): Promise<UpdateSession> {

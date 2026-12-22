@@ -101,6 +101,12 @@ import {
   liveIdentityTextHasLaunchId,
   liveProcessHasLaunchId,
 } from "./ui-process-identity.js";
+import {
+  finishedOrSwitched,
+  PACKAGE_ACTIVATION_ENV,
+  preparedUpdateFor,
+  type LifecycleResult,
+} from "./prepared-update.js";
 import { terminateUiProcess, type WindowsTreeKill } from "./ui-process-stop.js";
 import { visibleWindowsHelperSpawnOptions } from "./windows-helper-start.js";
 import { LAUNCH_FAILURE_NOTE_ENV, type LaunchFailureReason } from "./launch-failure-note.js";
@@ -999,6 +1005,9 @@ function uiProcessEnvironment(
   // long-running UI process must neither inherit the path nor write a note of its own later.
   Reflect.deleteProperty(environment, LAUNCH_FAILURE_NOTE_ENV);
   Reflect.deleteProperty(environment, CODING_APP_SESSION_LAUNCHER_SECRET_ENV);
+  // Set only for the command that starts Keiko after a switch: a restart from within that Keiko
+  // must find the next prepared update.
+  Reflect.deleteProperty(environment, PACKAGE_ACTIVATION_ENV);
   return environment;
 }
 
@@ -1586,7 +1595,7 @@ async function cmdStart(
   env: EnvSource,
   deps: LifecycleRuntimeDeps,
   cwd: string,
-): Promise<number> {
+): Promise<LifecycleResult> {
   const order = options.launchOrder ?? Date.now();
   // npm only warns about `engines`; say it once here and record it on `process.started`. Never a
   // refusal: an installation that runs on another Node.js keeps starting.
@@ -1625,13 +1634,29 @@ function stateDirPlacementRefused(
   }
 }
 
+/** The last checks before this start launches Keiko; a result ends the start here. */
+async function refusedOrSwitched(
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: LifecycleRuntimeDeps,
+): Promise<LifecycleResult | undefined> {
+  if (!(await ensureStartPortAvailable(options, io, deps))) return startFailed(deps, "port-in-use");
+  if (!clearStaleShutdownRequest(options.stateDir, io)) {
+    return startFailed(deps, "stale-shutdown-request");
+  }
+  // Nothing of this installation is launched yet: the moment a prepared update is switched in. The
+  // switch runs after this command gave its guard back, because it starts Keiko itself.
+  return preparedUpdateFor(env);
+}
+
 async function startOrReuseUi(
   options: LifecycleOptions,
   io: CliIo,
   env: EnvSource,
   deps: LifecycleRuntimeDeps,
   cwd: string,
-): Promise<number> {
+): Promise<LifecycleResult> {
   const refusesPlacement = (): boolean => stateDirPlacementRefused(options, io, env, cwd, deps);
   const running = runningPidRecord(options, deps.isProcessAlive, deps.securityLogSink);
   if (running !== undefined) {
@@ -1643,10 +1668,8 @@ async function startOrReuseUi(
   }
 
   if (refusesPlacement()) return 1;
-  if (!(await ensureStartPortAvailable(options, io, deps))) return startFailed(deps, "port-in-use");
-  if (!clearStaleShutdownRequest(options.stateDir, io)) {
-    return startFailed(deps, "stale-shutdown-request");
-  }
+  const endsHere = await refusedOrSwitched(options, io, env, deps);
+  if (endsHere !== undefined) return endsHere;
   // After the "already running" and port checks: no Keiko of this state directory holds the
   // configuration in memory now, so the adopted file is the one the UI process reads at boot.
   await applyProvisionedConfig(options, io, env, deps, false);
@@ -2060,7 +2083,7 @@ async function cmdRestart(
   env: EnvSource,
   deps: LifecycleRuntimeDeps,
   cwd: string,
-): Promise<number> {
+): Promise<LifecycleResult> {
   const stopped = await cmdStop(options, io, deps);
   if (stopped !== 0) return stopped;
   return cmdStart(options, io, env, deps, cwd);
@@ -2190,21 +2213,32 @@ export async function runLifecycleCli(
     createCliSecurityLogSink(options.stateDir, deps.securityLogSinkFactory, correlationId);
   const fullDeps = runtimeDeps(deps, env, securityLogSink, correlationId);
 
-  const handlers: Readonly<Record<LifecycleCommand, () => Promise<number>>> = {
-    start: () => cmdStart(options, io, env, fullDeps, cwd),
-    stop: () => cmdStop(options, io, fullDeps),
-    status: () => cmdStatus(options, io, fullDeps),
-    restart: () => cmdRestart(options, io, env, fullDeps, cwd),
-  };
-  return guardedLifecycleInvocation(
+  const result = await guardedLifecycleInvocation(
     command,
     options.stateDir,
     io,
     securityLogSink,
-    handlers[command],
+    lifecycleHandlers(options, io, env, fullDeps, cwd)[command],
     home,
     deps.recordFailure,
   );
+  const run = { args, env: childEnv(env), stateDir: options.stateDir, cwd, spawnFn: deps.spawnFn };
+  return finishedOrSwitched(result, run);
+}
+
+function lifecycleHandlers(
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: LifecycleRuntimeDeps,
+  cwd: string,
+): Readonly<Record<LifecycleCommand, () => Promise<LifecycleResult>>> {
+  return {
+    start: () => cmdStart(options, io, env, deps, cwd),
+    stop: () => cmdStop(options, io, deps),
+    status: () => cmdStatus(options, io, deps),
+    restart: () => cmdRestart(options, io, env, deps, cwd),
+  };
 }
 
 // `--launch-order` belongs to a start (and restart), `--unless-launched-after` to a stop.
@@ -2221,10 +2255,10 @@ async function guardedLifecycleInvocation(
   stateDir: string,
   io: CliIo,
   securityLogSink: SecurityLogSink | undefined,
-  operation: () => Promise<number>,
+  operation: () => Promise<LifecycleResult>,
   home: string,
   recordFailure: ((reason: LaunchFailureReason) => void) | undefined,
-): Promise<number> {
+): Promise<LifecycleResult> {
   try {
     const result = await withUiLifecycleGuard(stateDir, command !== "status", operation, home);
     if (result.kind === "complete") return result.value;

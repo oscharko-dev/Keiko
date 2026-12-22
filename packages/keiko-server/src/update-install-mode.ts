@@ -12,6 +12,7 @@ import type {
   UpdateMutationPolicy,
 } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_SESSION_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/update-session";
+import { packageInstallationAt } from "./update-package-layout.js";
 import {
   detectPortableUpdateInstallMode,
   externallyManagedInstallMode,
@@ -27,7 +28,7 @@ const DISABLED_ENV = "KEIKO_UPDATE_MUTATION_DISABLED";
 export const UPDATE_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
   {
     executable: "npm",
-    allowedSubcommands: Object.freeze(["install"]),
+    allowedSubcommands: Object.freeze(["install", "pack"]),
     denyFlags: Object.freeze([
       "-c",
       "--call",
@@ -242,8 +243,28 @@ function resolvePackageManager(
   return resolved;
 }
 
-function inferScope(facts: UpdateRuntimeFacts, env: NodeJS.ProcessEnv): InstallScope {
+/**
+ * On Windows npm's global folder is `<prefix>\\node_modules` with any prefix: `%APPDATA%\\npm` by
+ * default, a Node version manager's folder or a folder the company chose otherwise. npm writes the
+ * command file into the prefix, which a project's own `node_modules` never has beside it.
+ */
+function isWindowsNpmGlobalRoot(root: string | undefined, fs: DetectorFs): boolean {
+  if (root === undefined || pathApiFor(root) !== win32) return false;
+  const installation = packageInstallationAt(root, "win32");
+  if (installation === undefined) return false;
+  return (
+    fs.existsSync(win32.join(installation.binDir, "keiko.cmd")) &&
+    !fs.existsSync(win32.join(installation.prefix, "package.json"))
+  );
+}
+
+function inferScope(
+  facts: UpdateRuntimeFacts,
+  env: NodeJS.ProcessEnv,
+  fs: DetectorFs,
+): InstallScope {
   if (facts.installScope !== undefined) return facts.installScope;
+  if (isWindowsNpmGlobalRoot(facts.packageRoot, fs)) return "global";
   if (env.npm_config_global === "true" || env.npm_config_location === "global") return "global";
   if (isGlobalPackageRoot(facts.packageRoot)) return "global";
   return facts.packageRoot === undefined ? "unknown" : "local";
@@ -346,7 +367,7 @@ function packageRootBlocker(
   if (facts.localCheckout === true || isLocalCheckout(root, fs)) {
     return { reason: "local-checkout", message: "this is a repository checkout" };
   }
-  if (inferScope(facts, env) !== "global") {
+  if (inferScope(facts, env, fs) !== "global") {
     return { reason: "local-install", message: "this is not a deterministic global install" };
   }
   return undefined;
@@ -406,7 +427,9 @@ export function productionUpdateFacts(
     entryPath,
     packageRoot,
     packageName: PACKAGE_NAME,
-    packageManagerHint: packageManagerHintFromRoot(packageRoot),
+    packageManagerHint:
+      packageManagerHintFromRoot(packageRoot) ??
+      (isWindowsNpmGlobalRoot(packageRoot, fs) ? "npm" : undefined),
     portableStateDir: portableStateDirFromEnv(env),
     portableManagement: portableManagementFromEnv(env),
   };

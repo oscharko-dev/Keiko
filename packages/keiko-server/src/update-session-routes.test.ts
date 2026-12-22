@@ -130,6 +130,17 @@ class FakeUpdateSessionManager implements UpdateSessionManager {
   };
 }
 
+class RestartingUpdateSessionManager extends FakeUpdateSessionManager {
+  public restartError: UpdateSessionError | undefined;
+  public restarts = 0;
+
+  public readonly restart = (): UpdateSession => {
+    if (this.restartError !== undefined) throw this.restartError;
+    this.restarts += 1;
+    return session("0.2.12", "restart-required");
+  };
+}
+
 class FakeUpdateRemediationManager implements UpdateRemediationManager {
   public readonly completedRestarts: string[] = [];
 
@@ -411,6 +422,38 @@ describe("update session routes", () => {
     expect(retry.status).toBe(202);
     expect(cancel.status).toBe(200);
     expect(verify.status).toBe(200);
+  });
+
+  it("restarts Keiko for a prepared update, only for a protected request", async () => {
+    const restarting = new RestartingUpdateSessionManager();
+    await rebuild({ updateSession: restarting });
+    const url = `${baseUrl()}/api/update/session/restart`;
+    const post = (headers: Record<string, string>): Promise<Response> =>
+      browser.fetch(url, { method: "POST", headers, body: JSON.stringify({}) });
+
+    expect((await post({ "Content-Type": "application/json" })).status).toBe(403);
+    expect(restarting.restarts).toBe(0);
+    const accepted = await post(csrfHeaders());
+    expect(accepted.status).toBe(202);
+    expect(((await accepted.json()) as UpdateSession).phase).toBe("restart-required");
+    expect(restarting.restarts).toBe(1);
+
+    restarting.restartError = new UpdateSessionError(
+      "UPDATE_RESTART_NOT_PENDING",
+      "No restart is needed for an update.",
+      409,
+    );
+    const refused = await post(csrfHeaders());
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "UPDATE_RESTART_NOT_PENDING" } });
+
+    await rebuild({ updateSession });
+    const unsupported = await browser.fetch(`${baseUrl()}/api/update/session/restart`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({}),
+    });
+    expect(unsupported.status).toBe(503);
   });
 
   it("completes restart remediation before reporting restart verification success", async () => {

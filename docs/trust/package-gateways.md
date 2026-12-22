@@ -70,6 +70,9 @@ If a step fails, see
 
 ## Not supported yet
 
+- A registry address that answers with a redirect. Keiko's update check does not follow it, so that
+  no credential reaches another address, and reports the failed read as `failure: http-status` in
+  `update.registry.checked`. Set `registry=` to the final address.
 - A forward proxy that requires a login
   ([#4879](https://github.com/oscharko-dev/Keiko/issues/4879)).
 - Updates of the portable installation through a mirror; they download from GitHub releases

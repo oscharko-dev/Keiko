@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (Issue #1689, 2026-06-30)
+Accepted (Issue #1689, 2026-06-30). Amended 2026-12-22: npm updates are read from the target package,
+installed beside the running version and switched at the restart.
 
 ## Date
 
@@ -163,6 +164,53 @@ must reject changed install facts or release evidence before execution. A reject
 or lost claim requires a new preflight and confirmation; restart must not reconstruct a usable
 execution token from durable state. Execution stays pinned to the consumed candidate if `latest`
 changes afterward. Tokens and raw impact content never enter activity evidence.
+
+### npm updates: read, install beside, switch at the restart
+
+An npm installation could never update itself. The catalog inside the running package ends at its own
+version, so every newer version was refused as `release-impact-missing`; the portable path reads the
+target's catalog from the release, the npm path never did. The refusal itself is right and stays: a
+person learns what an update changes, for example a store migration that rules out going back,
+before anything is installed. What was missing is the step that reads it.
+
+An npm update therefore has three steps, each of which can be interrupted at any moment:
+
+1. **Read.** When a person opens the updates and asks, `npm pack` fetches the exact target version
+   from the person's own registry with their sign-in, proxy and certificate authority, and npm checks
+   it against the registry's integrity value. Keiko reads two files out of the archive, the manifest
+   and the reviewed catalog, and executes nothing of it. A package with another name, version or
+   `keiko` command, without a complete reviewed catalog, or with a failed checksum is refused. The
+   passive check at startup never downloads a package. Before the download Keiko checks that the
+   account may write to the installation and that 1.5 GB are free, and names npm being absent or
+   forbidden, so none of these is found half-way.
+2. **Install beside.** npm installs the target into a prefix of its own,
+   `<node_modules>/.keiko-update/<stage>`, on the same volume as the running version, which is not
+   touched. Installing in place is rejected: npm removes the old version before it has the new one,
+   so an interrupted install left no working Keiko. The staged version must be the target, carry the
+   catalog the person confirmed, and contain every platform runtime the running version has. Ending
+   npm here, by a person, a time limit or a power loss, damages nothing.
+3. **Switch at the restart.** The next `keiko start` or `keiko restart`, once no Keiko of this
+   installation runs, hands over to `activate.mjs`. That file is a copy outside the folders it
+   renames and imports only Node.js modules. It renames the installed version away and the staged one
+   into place, starts it, and removes the old version only after that start succeeded. Files that
+   protection software holds are waited for up to about 20 seconds; then the old version returns.
+   While the installation folder is missing the `keiko` command points to `activate.mjs`, so the next
+   call completes or reverts an interrupted switch. A new version that does not start is replaced by
+   the old one, unless its start changed a store's schema: an older Keiko refuses such a store, so
+   Keiko then stays on the new version and says so.
+
+Every npm call names the prefix of the installation that runs. npm's own Windows default is
+`${APPDATA}\npm`; Keiko's command runner passes a reduced environment, so npm took that text as a
+folder name, installed there and reported success. An update counts as done only when the running
+version is the target, never because npm ended without an error.
+
+The update window can restart Keiko itself. A restart ends running answers and tasks, and the window
+says so first; conversations, tasks and files are stored. The desktop launchers start the command
+file of the installation folder directly, so in the milliseconds between the two renames a power
+loss leaves them without a target until `keiko start` runs once in a terminal.
+
+Yarn installations keep the in-place install. Their updates stay blocked with the manual way, because
+no step reads a newer version's catalog for them.
 
 ### Compatibility and remediation policy
 

@@ -5837,13 +5837,25 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.primary.cancelled": "The update was cancelled. Retry when you are ready.",
   "updates.primary.failed":
     "The update did not complete. Review the failure details before retrying.",
+  "updates.primary.restartNow":
+    "Keiko {version} is ready. A restart ends running answers and tasks; saved chats, tasks and files stay.",
+  "updates.primary.running":
+    "The update is being prepared. Until you restart, nothing changes for you.",
+  "updates.primary.reviewPending":
+    "Keiko reads what the new version changes before it offers to install it.",
   "updates.primary.restart": "Restart and verification are needed to finish the update.",
   "updates.action.check": "Check again",
   "updates.action.install": "Install update",
   "updates.action.updatePortable": "Update Keiko",
   "updates.action.retry": "Retry update",
+  "updates.action.restart": "Restart Keiko",
   "updates.action.cancel": "Cancel update",
   "updates.action.verifyRestart": "Verify restart",
+  "updates.restart.summaryByHand": "Restart it yourself",
+  "updates.restart.running": "Keiko is restarting. It opens in a new browser window in a moment.",
+  "updates.restart.notStarted": "Keiko did not restart by itself. Use the command below.",
+  "updates.restart.reopenedTitle": "Keiko has restarted",
+  "updates.restart.reopenedBody": "Keiko opened in a new browser window. You can close this one.",
   "updates.restart.summary": "Restart instructions",
   "updates.restart.ready": "Keiko {version} is installed. Finish with one restart.",
   "updates.restart.notDetected":
@@ -5857,6 +5869,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.restart.commandLabel": "Restart Keiko",
   "updates.check.checking": "Checking for updates...",
   "updates.check.current": "Checked just now. No newer update is available.",
+  "updates.check.reading":
+    "Keiko loads version {version} and reads what it changes. On a slow connection this can take a few minutes; you can keep working.",
+  "updates.check.packageIssue":
+    "Checked just now. Keiko cannot install the update itself; the reason is shown below.",
   "updates.check.available": "Checked just now. A newer update is available.",
   "updates.check.unavailable": "Checked just now. Update status could not be verified.",
   "updates.check.releaseUnavailable":
@@ -5893,6 +5909,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.action.defer": "Defer",
   "updates.progress.label": "Update progress",
   "updates.impact.title": "Impact",
+  "updates.impact.goingBack":
+    "After the first start of the new version, an earlier version may no longer be able to open this data. Until then Keiko returns to the current version by itself if the new one does not start.",
   "updates.impact.body": "This update affects local state.",
   "updates.manualReview.title": "Local-state risk before install",
   "updates.manualReview.body":
@@ -5917,6 +5935,28 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.manual.title": "Manual update path",
   "updates.manual.body":
     "Keiko cannot safely update itself from this installation. Follow the approved manual instructions, restart Keiko, then verify the version here.",
+  "updates.package.installing":
+    "The new version is installed beside the current one. You can keep working.",
+  "updates.package.checking": "The new version is being checked.",
+  "updates.package.cancelled": "The update was cancelled. The current version is unchanged.",
+  "updates.package.failed.install":
+    "npm could not install Keiko {version}. The current version is unchanged.",
+  "updates.package.failed.verification":
+    "The downloaded Keiko {version} is incomplete or not the version you reviewed. It was discarded; the current version is unchanged.",
+  "updates.package.failed.activation":
+    "Keiko {version} could not be started or switched in. The previous version keeps running and nothing was lost.",
+  "updates.package.issue.npmUnavailable":
+    "npm could not be started on this computer. Ask your IT whether npm is allowed, or install the new version as described below.",
+  "updates.package.issue.folderNotWritable":
+    "This account may not write to the folder Keiko is installed in. Nothing was changed. Ask the person who installed Keiko to run the command below.",
+  "updates.package.issue.diskSpaceLow":
+    "The new version needs about 1.5 GB of free disk space beside the current one. Free some space and check again.",
+  "updates.package.issue.signInRequired":
+    "Your npm registry asks for a sign-in or does not allow this account to load Keiko. Sign in to npm in a terminal and check again.",
+  "updates.package.issue.checksumMismatch":
+    "The downloaded package does not match its published checksum. Keiko discarded it. Check again later.",
+  "updates.package.issue.downloadFailed":
+    "Keiko could not load the new version from your npm registry. Check the connection and check again.",
   "updates.manual.default":
     "Use your approved package-management process, then restart Keiko and check again.",
   "updates.manual.stepCommand": "Follow the approved manual instructions outside Keiko.",

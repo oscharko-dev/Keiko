@@ -1839,7 +1839,7 @@ function writeManifest(ledgers: readonly UpdateRouteLedger[]): void {
       "Only /api/update/* routes are mocked for screenshot and axe artifacts; the shell, registry, theme, i18n, and focus behavior are real.",
       "Update window is transient and cannot be seeded directly through keiko.workspace.v4; evidence opens it from Settings/startup.",
       "13-reconnecting-state-mocked.png is a deterministic transport-failure fixture and is not real-BFF evidence.",
-      "The separately required @real-bff-outage test proves accepted HTTP start, actual BFF stop/restart, reconnect, and durable recovery-required projection. It does not claim native N-1-to-N replacement or production update success.",
+      "The separately required @real-bff-outage test proves accepted HTTP start, actual BFF stop/restart, reconnect, and durable projection of the interrupted update. It does not claim native N-1-to-N replacement or production update success.",
     ],
   });
 }
@@ -1910,7 +1910,7 @@ test("routes default updater JSON and PNG evidence into one untracked output roo
   }
 });
 
-test("@real-bff-outage preserves accepted update progress and reconnects to durable recovery-required state", async ({
+test("@real-bff-outage preserves accepted update progress and offers the interrupted npm update again", async ({
   browser,
 }) => {
   test.setTimeout(180_000);
@@ -1951,7 +1951,8 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
       .toMatchObject({
         activeSession: {
           phase: "running",
-          lifecycle: { phase: "activating", cancellationCutoff: "mutation-started" },
+          // npm installs beside the running version, so nothing of it is changed yet.
+          lifecycle: { phase: "downloading", cancellationCutoff: "not-reached" },
         },
       });
     await expect(updateWindow.getByRole("heading", { name: "Installing update" })).toBeVisible();
@@ -1973,15 +1974,15 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     await expect
       .poll(() => updateStatus(page, harness.origin))
       .toMatchObject({
-        activeSession: {
-          phase: "restart-required",
-          lifecycle: { phase: "recovery-required", cancellationCutoff: "mutation-started" },
-          restartRequired: true,
-          retryable: false,
+        lastSession: {
+          phase: "failed",
+          lifecycle: { phase: "failed", cancellationCutoff: "not-reached" },
+          restartRequired: false,
+          retryable: true,
         },
       });
-    await expect(updateWindow.getByRole("heading", { name: "Restart required" })).toBeVisible();
-    await expect(updateWindow.getByRole("button", { name: "Verify restart" })).toBeVisible();
+    await expect(updateWindow.getByRole("heading", { name: "Update available" })).toBeVisible();
+    await expect(updateWindow.getByRole("button", { name: "Install update" })).toBeVisible();
     await expect(updateWindow.getByText("Reconnecting to the local Keiko backend.")).toHaveCount(0);
 
     const records = serverLogRecords(harness.stateDir);
@@ -2008,12 +2009,12 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
       (record) =>
         record.op === "update.session.lifecycle" &&
         record.eventKind === "transition" &&
-        record.phase === "activating",
+        record.phase === "downloading",
     );
     expect(lifecycle).toMatchObject({
       category: "diagnostic",
-      phase: "activating",
-      cancellationCutoff: "mutation-started",
+      phase: "downloading",
+      cancellationCutoff: "not-reached",
     });
     expect(lifecycle?.correlationId).toEqual(expect.any(String));
     const rawLog = readActivityLogText(join(harness.stateDir, "logs"));

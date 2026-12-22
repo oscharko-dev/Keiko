@@ -21,6 +21,7 @@ import {
   fetchUpdateRemediationStatus,
   fetchUpdateSessionStatus,
   prepareUpdateRemediationStatus,
+  restartForUpdate,
   runUpdateRemediationAction,
   startUpdateSession,
   verifyUpdateRestart,
@@ -41,6 +42,7 @@ import type {
 import { Icons } from "../Icons";
 import {
   actionStatusLabel,
+  canRestartItself,
   featureStateLabel,
   impactInput,
   isManualUpdatePath,
@@ -54,10 +56,13 @@ import {
   isPortableManagedPolicyDisabled,
   isPortableReleaseMetadataUnavailable,
   isPortableUpdateUnavailable,
+  isReleaseImpactPending,
   isSessionInProgress,
   isUpdateCheckUnavailable,
+  packageUpdateIssue,
   remediationLabel,
   sessionForDisplay,
+  sessionMessage,
   sessionPhaseLabel,
   statusTitle,
   storeLabel,
@@ -77,6 +82,7 @@ export interface UpdateWindowApi {
   readonly fetchSessionStatus: () => Promise<UpdateSessionStatus>;
   readonly startSession: typeof startUpdateSession;
   readonly cancelSession: typeof cancelUpdateSession;
+  readonly restart: typeof restartForUpdate;
   readonly verifyRestart: typeof verifyUpdateRestart;
   readonly fetchRemediationStatus: () => Promise<UpdateRemediationStatusReport>;
   readonly prepareRemediationStatus: typeof prepareUpdateRemediationStatus;
@@ -95,7 +101,9 @@ type LoadState =
       readonly session: UpdateSessionStatus;
       readonly remediation: UpdateRemediationStatusReport;
     }
-  | { readonly status: "error"; readonly message: string };
+  | { readonly status: "error"; readonly message: string }
+  /** Keiko restarted and opened itself in another window; this one belongs to the ended process. */
+  | { readonly status: "reopened" };
 
 type BusyAction = "checking" | "starting" | "cancelling" | "restart" | "remediation" | undefined;
 
@@ -111,6 +119,8 @@ interface RemediationProjection {
 const COPY_PRESSED_RESET_MS = 240;
 const COPY_FEEDBACK_RESET_MS = 900;
 const POLL_DELAYS_MS = [2_500, 5_000, 10_000, 20_000] as const;
+// The running Keiko still answers for a moment. After about a minute it has not restarted.
+const RESTART_POLL_LIMIT = 24;
 const KEIKO_RELEASES_PAGE_URL = "https://github.com/oscharko-dev/Keiko/releases";
 
 const DEFAULT_API: UpdateWindowApi = {
@@ -119,6 +129,7 @@ const DEFAULT_API: UpdateWindowApi = {
   fetchSessionStatus: fetchUpdateSessionStatus,
   startSession: startUpdateSession,
   cancelSession: cancelUpdateSession,
+  restart: restartForUpdate,
   verifyRestart: verifyUpdateRestart,
   fetchRemediationStatus: fetchUpdateRemediationStatus,
   prepareRemediationStatus: prepareUpdateRemediationStatus,
@@ -460,6 +471,18 @@ function installModeDetailText(session: UpdateSessionStatus, t: I18nTranslate): 
   return kind ?? session.installMode.status;
 }
 
+function primaryActionTextForOpenSession(
+  session: UpdateSession,
+  t: I18nTranslate,
+): string | undefined {
+  if (session.phase === "restart-required") {
+    return canRestartItself(session)
+      ? t("updates.primary.restartNow", { version: session.targetVersion })
+      : t("updates.primary.restart");
+  }
+  return session.packageManager === "npm" ? t("updates.primary.running") : undefined;
+}
+
 function primaryActionTextForSession(
   visibleSession: ReturnType<typeof sessionForDisplay>,
   remediation: UpdateRemediationStatusReport,
@@ -470,11 +493,10 @@ function primaryActionTextForSession(
       ? t("updates.primary.installed")
       : t("updates.primary.followUp");
   }
-  const phase = visibleSession?.phase;
-  if (phase === "cancelled") return t("updates.primary.cancelled");
-  if (phase === "failed") return t("updates.primary.failed");
-  if (phase === "restart-required") return t("updates.primary.restart");
-  return undefined;
+  if (visibleSession === undefined) return undefined;
+  if (visibleSession.phase === "cancelled") return t("updates.primary.cancelled");
+  if (visibleSession.phase === "failed") return t("updates.primary.failed");
+  return primaryActionTextForOpenSession(visibleSession, t);
 }
 
 function primaryActionTextForAvailableReport(
@@ -485,6 +507,7 @@ function primaryActionTextForAvailableReport(
 ): string {
   if (isUpdateCheckUnavailable(report)) return t("updates.primary.unavailable");
   if (isManualUpdatePath(report, session)) return t("updates.primary.manual");
+  if (isReleaseImpactPending(report)) return t("updates.primary.reviewPending");
   if (report.updateAvailable && candidateRequest(report) === undefined) {
     return t("updates.primary.claimUnavailable");
   }
@@ -614,18 +637,32 @@ interface SessionPrimaryActionProps {
   readonly busy: BusyAction;
   readonly onCheck: () => void;
   readonly onCancel: () => void;
+  readonly onRestart: () => void;
   readonly onVerifyRestart: () => void;
   readonly canVerifyRestart: boolean;
 }
 
-function RestartVerificationAction({
+function RestartActions({
+  session,
   disabled,
   canVerifyRestart,
+  onRestart,
   onVerifyRestart,
-}: Pick<SessionPrimaryActionProps, "canVerifyRestart" | "onVerifyRestart"> & {
+}: Pick<
+  SessionPrimaryActionProps,
+  "session" | "canVerifyRestart" | "onRestart" | "onVerifyRestart"
+> & {
   readonly disabled: boolean;
 }): ReactNode {
   const t = useTranslate();
+  if (canRestartItself(session)) {
+    // The restarted Keiko settles the update itself, so there is nothing left to confirm.
+    return (
+      <button type="button" className="upd-primary-btn" disabled={disabled} onClick={onRestart}>
+        {t("updates.action.restart")}
+      </button>
+    );
+  }
   return (
     <>
       <button
@@ -652,24 +689,12 @@ function canCancelSession(session: SessionPrimaryActionProps["session"]): boolea
   );
 }
 
-function SessionPrimaryAction({
-  session,
-  busy,
-  onCheck,
-  onCancel,
-  onVerifyRestart,
-  canVerifyRestart,
-}: SessionPrimaryActionProps): ReactNode {
+function SessionPrimaryAction(props: SessionPrimaryActionProps): ReactNode {
+  const { session, busy, onCheck, onCancel } = props;
   const t = useTranslate();
   const disabled = busy !== undefined;
   if (session.phase === "restart-required") {
-    return (
-      <RestartVerificationAction
-        disabled={disabled}
-        canVerifyRestart={canVerifyRestart}
-        onVerifyRestart={onVerifyRestart}
-      />
-    );
+    return <RestartActions {...props} disabled={disabled} />;
   }
   if (session.phase === "failed" && session.retryable) {
     return (
@@ -728,6 +753,7 @@ interface PrimaryActionsProps {
   readonly onCheck: () => void;
   readonly onStart: () => void;
   readonly onCancel: () => void;
+  readonly onRestart: () => void;
   readonly onVerifyRestart: () => void;
   readonly canVerifyRestart: boolean;
 }
@@ -752,6 +778,7 @@ function PrimaryActions({
   onCheck,
   onStart,
   onCancel,
+  onRestart,
   onVerifyRestart,
   canVerifyRestart,
 }: PrimaryActionsProps): ReactNode {
@@ -767,6 +794,7 @@ function PrimaryActions({
         busy={busy}
         onCheck={onCheck}
         onCancel={onCancel}
+        onRestart={onRestart}
         onVerifyRestart={onVerifyRestart}
         canVerifyRestart={canVerifyRestart}
       />
@@ -801,7 +829,7 @@ function ProgressPanel({ session }: { readonly session: ReturnType<typeof sessio
     <section className="upd-panel" role="status" aria-live="polite">
       <div className="upd-panel-head">
         <strong>{sessionPhaseLabel(session, t)}</strong>
-        <span>{session.message}</span>
+        <span>{sessionMessage(session, t)}</span>
       </div>
       <progress
         className="upd-progress"
@@ -817,11 +845,12 @@ function ProgressPanel({ session }: { readonly session: ReturnType<typeof sessio
 function RestartRequiredDetails({ session }: { readonly session: UpdateSession }): ReactNode {
   const t = useTranslate();
   const commands = restartCommands(session, t);
+  const byHand = !canRestartItself(session);
   return (
-    <details className="upd-details upd-restart-details" open>
-      <summary>{t("updates.restart.summary")}</summary>
+    <details className="upd-details upd-restart-details" open={byHand}>
+      <summary>{t(byHand ? "updates.restart.summary" : "updates.restart.summaryByHand")}</summary>
       <div className="upd-details-body">
-        <p>{t("updates.restart.ready", { version: session.targetVersion })}</p>
+        {byHand ? <p>{t("updates.restart.ready", { version: session.targetVersion })}</p> : null}
         <p>
           {commands.length > 0
             ? t("updates.restart.instructions")
@@ -869,21 +898,13 @@ function SessionOutcomePanel({
 }): ReactNode {
   const t = useTranslate();
   if (session === undefined || isSessionInProgress(session)) return null;
-  if (
-    session.phase !== "restart-required" &&
-    session.phase !== "succeeded" &&
-    session.phase !== "failed" &&
-    session.phase !== "cancelled"
-  ) {
-    return null;
-  }
   if (session.phase === "succeeded" && hasReleaseNotes(patchNotesReport)) {
     return (
       <details className="upd-panel upd-outcome-details">
         <summary className="upd-outcome-summary">
           <div className="upd-panel-head">
             <strong>{sessionPhaseLabel(session, t)}</strong>
-            <span>{session.message}</span>
+            <span>{sessionMessage(session, t)}</span>
           </div>
           <span className="upd-secondary-btn upd-outcome-patch-trigger">
             {t("updates.patchNotes.summary")}
@@ -906,7 +927,7 @@ function SessionOutcomePanel({
     >
       <div className="upd-panel-head">
         <strong>{sessionPhaseLabel(session, t)}</strong>
-        <span>{session.message}</span>
+        <span>{sessionMessage(session, t)}</span>
       </div>
     </section>
   );
@@ -930,6 +951,9 @@ function ImpactPanel({
         <strong id="updates-impact-title">{t("updates.impact.title")}</strong>
         <span>{t("updates.impact.body")}</span>
       </div>
+      {impacts.length > 0 && report.installabilitySource !== "github-release-asset" ? (
+        <p>{t("updates.impact.goingBack")}</p>
+      ) : null}
       {impacts.length > 0 ? (
         <ul className="upd-impact-list">
           {impacts.map((impact) => (
@@ -1280,6 +1304,7 @@ function ManualPath({
   if (isPortableManagedManualPath(report, session)) {
     return <PortableManualPath report={report} busy={busy} onCheck={onCheck} />;
   }
+  const issue = packageUpdateIssue(report);
   const instructions = session.installMode.manualInstructions ?? t("updates.manual.default");
   const commands = manualPackageManagerCommands(session, report.targetVersion);
   const releaseUrl = report.release?.url;
@@ -1287,7 +1312,9 @@ function ManualPath({
     <section className="upd-panel upd-manual" aria-labelledby="updates-manual-title">
       <div className="upd-panel-head">
         <strong id="updates-manual-title">{t("updates.manual.title")}</strong>
-        <span>{t("updates.manual.body")}</span>
+        <span>
+          {issue === undefined ? t("updates.manual.body") : t(`updates.package.issue.${issue}`)}
+        </span>
       </div>
       <ol className="upd-manual-steps">
         <li>{t("updates.manual.stepCommand")}</li>
@@ -1738,9 +1765,17 @@ function checkFeedbackMessage(
   }
   if (isUpdateCheckUnavailable(report)) return t("updates.check.unavailable");
   if (!report.updateAvailable) return t("updates.check.current");
+  if (packageUpdateIssue(report) !== undefined) return t("updates.check.packageIssue");
   if (isPortableManagedPolicyDisabled(session)) return t("updates.check.policyDisabled");
   if (isManualUpdatePath(report, session)) return t("updates.check.manualStillRequired");
   return t("updates.check.available");
+}
+
+/** Reading what an update changes loads the new version, which can take a while. */
+function checkingMessage(report: UpdatePreflightReport | undefined, t: I18nTranslate): string {
+  return report !== undefined && isReleaseImpactPending(report)
+    ? t("updates.check.reading", { version: report.targetVersion ?? t("updates.versionUnknown") })
+    : t("updates.check.checking");
 }
 
 async function loadRefreshProjection(
@@ -1785,6 +1820,15 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
   const readyStateRef = useRef<Extract<LoadState, { status: "ready" }> | undefined>(undefined);
   const remediationProjectionRef = useRef<RemediationProjection | undefined>(undefined);
   const remediationRefreshRequiredRef = useRef(true);
+  const reviewStartedRef = useRef(false);
+  const [restarting, setRestarting] = useState(false);
+  const restartingRef = useRef(false);
+  const restartPollsRef = useRef(0);
+  const noteRestarting = useCallback((next: boolean): void => {
+    restartingRef.current = next;
+    restartPollsRef.current = 0;
+    setRestarting(next);
+  }, []);
 
   const refresh = useCallback(
     async (source: "initial" | "manual" | "poll"): Promise<void> => {
@@ -1792,7 +1836,9 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
       const isCurrent = (): boolean => generation === refreshGeneration.current;
       const manual = source === "manual";
       setBusy(manual ? "checking" : undefined);
-      setCheckFeedback(manual ? t("updates.check.checking") : undefined);
+      if (!restartingRef.current) {
+        setCheckFeedback(manual ? checkingMessage(readyStateRef.current?.report, t) : undefined);
+      }
       try {
         const previousManualTarget = computePreviousManualTarget(manual, readyStateRef.current);
         const report = manual ? await api.checkPreflight() : await api.fetchPreflight();
@@ -1845,7 +1891,11 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
           return;
         }
         setCheckFeedback(undefined);
-        setState({ status: "error", message: errorMessage(error, t) });
+        setState(
+          restartingRef.current
+            ? { status: "reopened" }
+            : { status: "error", message: errorMessage(error, t) },
+        );
       } finally {
         if (isCurrent()) setBusy(undefined);
       }
@@ -1863,13 +1913,35 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
     if (state.status === "ready") readyStateRef.current = state;
   }, [state]);
   useEffect(() => {
-    if (state.status !== "ready" || !isSessionInProgress(visibleSession)) return undefined;
+    if (state.status !== "ready" || reviewStartedRef.current || visibleSession !== undefined)
+      return;
+    if (!isReleaseImpactPending(state.report) || isManualUpdatePath(state.report, state.session))
+      return;
+    // Opening this window asks what the update changes; that is read from the new version itself.
+    reviewStartedRef.current = true;
+    void refresh("manual");
+  }, [refresh, state, visibleSession]);
+  useEffect(() => {
+    if (!restarting || state.status !== "ready") return;
+    if (visibleSession?.phase !== "restart-required") {
+      noteRestarting(false);
+      setCheckFeedback(undefined);
+      return;
+    }
+    restartPollsRef.current += 1;
+    if (restartPollsRef.current <= RESTART_POLL_LIMIT) return;
+    noteRestarting(false);
+    setCheckFeedback(t("updates.restart.notStarted"));
+  }, [noteRestarting, restarting, state, t, visibleSession]);
+  useEffect(() => {
+    if (state.status !== "ready" || !(restarting || isSessionInProgress(visibleSession)))
+      return undefined;
     const delay = POLL_DELAYS_MS[Math.min(pollFailures, POLL_DELAYS_MS.length - 1)];
     const timer = window.setTimeout(() => {
       void refresh("poll");
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [pollFailures, refresh, state.status, visibleSession]);
+  }, [pollFailures, refresh, restarting, state, visibleSession]);
 
   useEffect(() => {
     if (state.status === "loading" || focusedRef.current) return;
@@ -1898,6 +1970,20 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
     },
     [refresh, t],
   );
+
+  const restartKeiko = useCallback(async (): Promise<void> => {
+    setBusy("restart");
+    try {
+      await api.restart();
+      noteRestarting(true);
+      setCheckFeedback(t("updates.restart.running"));
+    } catch {
+      reportClientDiagnostic("update-window: restart-refused");
+      setCheckFeedback(t("updates.restart.notStarted"));
+    } finally {
+      setBusy(undefined);
+    }
+  }, [api, noteRestarting, t]);
 
   const startAndRefresh = useCallback(
     async (claim: UpdateSessionClaimRequest): Promise<void> => {
@@ -1929,6 +2015,19 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
 
   if (state.status === "loading") {
     return <output className="upd-loading">{t("updates.loading")}</output>;
+  }
+
+  if (state.status === "reopened") {
+    return (
+      <section className="upd" aria-labelledby="updates-window-title">
+        <h2 id="updates-window-title" ref={titleRef} tabIndex={-1} className="upd-title">
+          {t("updates.restart.reopenedTitle")}
+        </h2>
+        <div className="upd-panel" role="status">
+          {t("updates.restart.reopenedBody")}
+        </div>
+      </section>
+    );
   }
 
   if (state.status === "error") {
@@ -1984,7 +2083,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
           report={report}
           session={session}
           remediation={remediation}
-          busy={busy}
+          busy={restarting ? "restart" : busy}
           onCheck={() => void refresh("manual")}
           onStart={() => {
             const claim = candidateRequest(report);
@@ -1993,6 +2092,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
             }
           }}
           onCancel={() => void runAndRefresh("cancelling", api.cancelSession)}
+          onRestart={() => void restartKeiko()}
           onVerifyRestart={() => {
             if (actionTargetVersion !== undefined) {
               void runAndRefresh("restart", () =>
@@ -2009,7 +2109,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
           {checkFeedback}
         </div>
       ) : null}
-      {reconnecting ? (
+      {reconnecting && !restarting ? (
         <div className="upd-check-feedback" role="status" aria-live="polite">
           {t("updates.reconnecting")}
         </div>

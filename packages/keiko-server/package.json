@@ -19,6 +19,10 @@
       "types": "./dist/tool-catalog/catalogToolLifecycle.d.ts",
       "import": "./dist/tool-catalog/catalogToolLifecycle.js"
     },
+    "./runtime/update-package-activator": {
+      "types": "./dist/update-package-activator.d.ts",
+      "import": "./dist/update-package-activator.js"
+    },
     "./diagnostics-log": {
       "types": "./dist/diagnostics-log.d.ts",
       "import": "./dist/diagnostics-log.js"

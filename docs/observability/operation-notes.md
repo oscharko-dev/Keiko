@@ -2542,6 +2542,25 @@ reads the loopback URL from its standard input (Windows). It records the decisio
 starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
 `cli.lifecycle.browser-handoff` or of the server's Connect browser request.
 
+## npm updates
+
+An in-app update of an npm installation (ADR-0099, npm updates) writes one line per step. Each names
+the target version and a closed `reason`, never a path, a registry or npm's own text.
+
+- `update.package.review`: Keiko read what the target version changes, or refused it. `sign-in`,
+  `network`, `checksum`, `not-found`, `disk-full` and `permission` come from npm's own error code;
+  `unavailable` means npm could not be started; `folder-not-writable` and `disk-space-low` were found
+  before any download. `packageBytes` is the archive's size.
+- `update.package.stage`: npm installed the target beside the running version (`staged`) or that
+  folder was discarded. It carries the update session's `sessionId` and correlation id.
+- `update.package.activation`: how the switch at the restart ended: `activated`, `not-activated` (the
+  old version was never moved or was put back), `rolled-back` (the new version did not start) or
+  `kept-after-failed-start` (it did not start, but had already migrated a store or could not be stopped
+  or moved away). `failureCode` is the file system's own closed code when moving a folder failed. The process that
+  switches runs outside Keiko and writes no log. It leaves `result.json`, and the Keiko that starts
+  next records it under the update's own correlation id. A missing line after `staged` means that
+  Keiko was not started since.
+
 ## Operator capability
 
 `bff.route-authority.operator-capability` is written for each `keiko task-workspace` request the

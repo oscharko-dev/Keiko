@@ -5,7 +5,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import { recordUpdateInstallMode } from "./update-preflight-activity.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
+import {
+  errorBody,
+  type HumanRouteTableEntry,
+  type RouteContext,
+  type RouteResult,
+} from "./routes.js";
 import { UpdateSessionError, type UpdateSessionManager } from "./update-session.js";
 import { resolveUpdatePreflightService } from "./update-preflight-routes.js";
 
@@ -151,6 +156,18 @@ export function handleRetryUpdateSession(ctx: RouteContext, deps: UiHandlerDeps)
   }
 }
 
+function handleRestartForUpdate(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+  const guard = requireUpdateSession(deps);
+  if (isRouteResult(guard)) return guard;
+  if (guard.restart === undefined) return noUpdateSessionDeps();
+  try {
+    return { status: 202, body: guard.restart() };
+  } catch (error) {
+    if (error instanceof UpdateSessionError) return toRouteResult(error, ctx.correlationId);
+    throw error;
+  }
+}
+
 export function handleCancelUpdateSession(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const guard = requireUpdateSession(deps);
   if (isRouteResult(guard)) return guard;
@@ -180,3 +197,8 @@ export async function handleVerifyUpdateRestart(
     return { status: 200, body: session };
   });
 }
+
+/** Restarting into an installed npm update (ADR-0099, npm updates). */
+export const UPDATE_RESTART_ROUTES = [
+  { method: "POST", pattern: "/api/update/session/restart", handler: handleRestartForUpdate },
+] satisfies readonly HumanRouteTableEntry[];

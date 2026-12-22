@@ -507,6 +507,10 @@ describe("runUiCli", () => {
         },
         createServer: ({ readiness, handlerDeps: createdHandlerDeps }) => {
           handlerDeps = createdHandlerDeps;
+          // The update of a restarted Keiko is settled once this Keiko answers, never before.
+          Object.assign(createdHandlerDeps.updateSession ?? {}, {
+            settleAfterRestart: (): void => void phases.push("npm update settled"),
+          });
           return {
             once(): Server {
               return this as unknown as Server;
@@ -526,7 +530,7 @@ describe("runUiCli", () => {
     );
     try {
       expect(code).toBe(0);
-      expect(phases).toEqual(["pre-listen", "post-listen"]);
+      expect(phases).toEqual(["pre-listen", "post-listen", "npm update settled"]);
       expect(readinessDuringListen).toEqual([false]);
       expect(out.join("")).toContain("http://127.0.0.1:4399");
     } finally {

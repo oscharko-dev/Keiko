@@ -292,6 +292,11 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
     emitterPrefix: "update-native-handoff-activity",
     surface: "runtime-packages",
   },
+  {
+    owner: "keiko-server",
+    emitterPrefix: "update-package-activity",
+    surface: "runtime-packages",
+  },
   { owner: "keiko-server", emitterPrefix: "update-session", surface: "runtime-packages" },
   { owner: "keiko-server", emitterPrefix: "voice-transport", surface: "model-gateway" },
   { owner: "keiko-server", emitterPrefix: "voice-realtime", surface: "model-gateway" },

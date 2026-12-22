@@ -199,6 +199,7 @@ import {
   handleCreateUpdateSession,
   handleGetUpdateSession,
   handleRetryUpdateSession,
+  UPDATE_RESTART_ROUTES,
   handleVerifyUpdateRestart,
 } from "./update-session-routes.js";
 import {
@@ -1959,6 +1960,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   ...folderSelectionAttemptRoutes,
   ...githubConnectionRoutes,
   ...githubPodRoutes,
+  ...UPDATE_RESTART_ROUTES,
 ]);
 
 interface PreparedRoute {

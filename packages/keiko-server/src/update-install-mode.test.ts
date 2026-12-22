@@ -275,6 +275,38 @@ describe("detectUpdateInstallMode", () => {
     expect(detectUpdateInstallMode(runtimeFacts, {}).packageManager).toBe("npm");
   });
 
+  // A Node version manager or a company folder: npm's prefix is any folder on Windows.
+  it("recognizes a global npm folder that is not npm's default on Windows", () => {
+    const root = String.raw`D:\Tools\node\node_modules\@oscharko-dev\keiko`;
+    const env = { KEIKO_CLI_BIN_PATH: `${root}\\dist\\cli\\index.js` };
+    const fsWith = (
+      ...files: readonly string[]
+    ): NonNullable<Parameters<typeof productionUpdateFacts>[1]> => {
+      const manifest = fakeDetectorFs(`${root}\\package.json`);
+      if (manifest === undefined) throw new Error("no detector file system");
+      return {
+        ...manifest,
+        existsSync: (path) => files.includes(path) || manifest.existsSync(path),
+      };
+    };
+    const command = String.raw`D:\Tools\node\keiko.cmd`;
+
+    const global = fsWith(command);
+    const runtimeFacts = productionUpdateFacts(env, global);
+    expect(runtimeFacts.packageManagerHint).toBe("npm");
+    expect(detectUpdateInstallMode(runtimeFacts, {}, global)).toMatchObject({
+      status: "supported",
+      packageManager: "npm",
+      installRoot: root,
+    });
+
+    // A project's own dependency has no command file there, or a manifest beside it.
+    for (const local of [fsWith(), fsWith(command, String.raw`D:\Tools\node\package.json`)])
+      expect(detectUpdateInstallMode(productionUpdateFacts(env, local), {}, local).status).toBe(
+        "unsupported",
+      );
+  });
+
   it("infers Yarn from an env-free Yarn global bin path", () => {
     const runtimeFacts = productionUpdateFacts(
       { KEIKO_CLI_BIN_PATH: `${YARN_ROOT}/dist/cli/index.js` },

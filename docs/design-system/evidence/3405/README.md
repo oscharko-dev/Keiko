@@ -252,7 +252,7 @@ npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
 - `13-reconnecting-state-mocked.png` deliberately uses a deterministic transport-failure fixture.
   All screenshots use mocked update API responses and prove rendered UI behavior only.
 - The separate real-BFF test passed actual HTTP start acceptance, process stop/restart, retained
-  progress, reconnect and durable recovery-required projection. Its release metadata and
+  progress, reconnect and durable projection of the interrupted update. Its release metadata and
   non-mutating execution remain fixtures; it does not prove a native N−1→N replacement.
 
 The manifest records all 17 artifacts and their current source hashes. This set is not final
@@ -1406,3 +1406,13 @@ The message catalogs now name the Local Knowledge window "Knowledge Pods" and ca
 Pods texts, including the broad-folder confirmation, on top of the 1.6.0 catalogs. No updater text or
 layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records
 bind the new sources. The captures were not kept; the committed Linux captures stay.
+
+## npm updates beside the running version — 2026-12-22 (#4931)
+
+An npm update is now read first, installed beside the running version and switched at the restart, so
+the updater's texts and the recommended action changed. The `@real-bff-outage` journey therefore
+expects an interrupted npm installation to change nothing and to be offered again, where it expected
+a recovery before. Its harness uses a global npm folder of its own instead of the machine's. All nine
+Chromium cases passed on Linux x64 with Node 26.15.1, and the 14 captures and three records are the ones of
+that run. The captures use mocked update responses; they do not prove the replacement of a real
+installation.

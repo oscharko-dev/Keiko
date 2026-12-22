@@ -210,6 +210,15 @@ function depsWith(fetchImpl: typeof fetch, overrides: Partial<UiHandlerDeps> = {
   };
 }
 
+const NPM_MODE: UpdateInstallMode = {
+  schemaVersion: "1",
+  status: "supported",
+  packageName: "@oscharko-dev/keiko",
+  installKind: "package-manager",
+  packageManager: "npm",
+  installRoot: "/usr/local/lib/node_modules/@oscharko-dev/keiko",
+};
+
 function portableMode(target: UpdatePortableTarget = "macos-arm64"): UpdateInstallMode {
   return {
     schemaVersion: "1",
@@ -2343,6 +2352,71 @@ describe("update preflight service", () => {
     expect(startupB.targetVersion).toBe("0.2.10");
     expect(manual.targetVersion).toBe("0.2.11");
     expect(fetchImpl).toHaveBeenCalledTimes(4);
+    deps.store.close();
+  });
+
+  // A newer npm version is described in its own package (ADR-0099, npm updates). Before, every npm
+  // installation refused every update as "release-impact-missing".
+  it("reads what a newer npm version changes only when a person asks, and keeps the answer", async () => {
+    const fetchImpl = vi.fn((input: Parameters<typeof fetch>[0]) =>
+      Promise.resolve(
+        requestUrl(input).includes("npm")
+          ? jsonResponse({ latest: "0.2.11" })
+          : new Response("missing", { status: 404 }),
+      ),
+    ) as typeof fetch;
+    const deps = depsWith(fetchImpl);
+    const review = vi.fn(() =>
+      Promise.resolve({ status: "reviewed" as const, catalog: baseCatalog() }),
+    );
+    const service = createUpdatePreflightService({
+      currentVersion: "0.2.10",
+      bundledCatalog: { schemaVersion: 1, entries: baseCatalog().entries.slice(0, 1) },
+      installMode: () => NPM_MODE,
+      packageImpact: { known: () => "not-loaded", review },
+    });
+
+    const startup = await service.getStartupReport(deps);
+    expect(startup.blockers.map(({ code }) => code)).toEqual(["release-impact-not-loaded"]);
+    expect(startup).toMatchObject({ updateAvailable: true, oneClickEligible: false });
+    expect(startup.impact).toBeUndefined();
+    expect(review).not.toHaveBeenCalled();
+
+    const asked = await service.runManualCheck(deps, "asked-correlation");
+    expect(review).toHaveBeenCalledWith(NPM_MODE, "0.2.11", "asked-correlation");
+    expect(asked.blockers).toEqual([]);
+    expect(asked).toMatchObject({ oneClickEligible: true, targetVersion: "0.2.11" });
+    // A window opened later shows the same answer without reading it again.
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    expect(review).toHaveBeenCalledTimes(1);
+    deps.store.close();
+  });
+
+  it("names why the newer version could not be read and tries again the next time", async () => {
+    const fetchImpl = vi.fn((input: Parameters<typeof fetch>[0]) =>
+      Promise.resolve(
+        requestUrl(input).includes("npm")
+          ? jsonResponse({ latest: "0.2.11" })
+          : new Response("missing", { status: 404 }),
+      ),
+    ) as typeof fetch;
+    const deps = depsWith(fetchImpl);
+    const service = createUpdatePreflightService({
+      currentVersion: "0.2.10",
+      bundledCatalog: { schemaVersion: 1, entries: [] },
+      installMode: () => NPM_MODE,
+      packageImpact: {
+        known: () => "not-loaded",
+        review: () =>
+          Promise.resolve({ status: "refused" as const, code: "package-sign-in-required" }),
+      },
+    });
+    await service.getStartupReport(deps);
+    const asked = await service.runManualCheck(deps);
+    expect(asked.blockers.map(({ code }) => code)).toEqual(["package-sign-in-required"]);
+    expect(asked.oneClickEligible).toBe(false);
+    const later = await service.getStartupReport(deps);
+    expect(later.blockers.map(({ code }) => code)).toEqual(["release-impact-not-loaded"]);
     deps.store.close();
   });
 

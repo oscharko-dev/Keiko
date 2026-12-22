@@ -78,6 +78,15 @@ export const UPDATE_PREFLIGHT_BLOCKER_CODES = [
   "portable-checksum-mismatch",
   "portable-signing-unverified",
   "portable-sidecar-verification-failed",
+  // npm installations: what the target version changes is read from the published package itself
+  // (ADR-0099, npm updates). `release-impact-not-loaded` means nobody asked for it yet, not a problem.
+  "release-impact-not-loaded",
+  "package-manager-unavailable",
+  "package-folder-not-writable",
+  "package-disk-space-low",
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-download-failed",
 ] as const;
 
 export type UpdatePreflightBlockerCode = (typeof UPDATE_PREFLIGHT_BLOCKER_CODES)[number];

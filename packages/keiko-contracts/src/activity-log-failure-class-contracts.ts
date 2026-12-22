@@ -12022,6 +12022,47 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "update-package",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["update.package.activation", "update.package.review", "update.package.stage"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: [
+      "update.package.activation",
+      "update.package.review",
+      "update.package.stage",
+    ],
+    requiredLossOperations: [],
+    requiredProofOperations: [
+      "update.package.activation",
+      "update.package.review",
+      "update.package.stage",
+    ],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: [
+      "update.package.activation",
+      "update.package.review",
+      "update.package.stage",
+    ],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "count",
+      "duration",
+      "loss-state",
+      "opaque-id",
+      "safe-version",
+    ],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "update-runtime",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

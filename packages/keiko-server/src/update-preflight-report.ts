@@ -133,6 +133,12 @@ const MANUAL_BLOCKER_CODES = new Set<UpdatePreflightBlocker["code"]>([
   "portable-checksum-mismatch",
   "portable-signing-unverified",
   "portable-sidecar-verification-failed",
+  "package-manager-unavailable",
+  "package-folder-not-writable",
+  "package-disk-space-low",
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-download-failed",
 ]);
 
 function manualRequired(blockers: readonly UpdatePreflightBlocker[]): boolean {

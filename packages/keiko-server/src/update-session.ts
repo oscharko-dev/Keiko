@@ -61,6 +61,13 @@ import {
   type UpdateRunCommandImpl,
   UpdateSessionError,
 } from "./update-session-support.js";
+import type { PackageActivationReason } from "./update-package-activator.js";
+import {
+  PackageStageError,
+  type PackageStage,
+  type PackageUpdateStager,
+} from "./update-package-stage.js";
+import type { KeikoRestarter } from "./update-package-restart.js";
 import type { UpdateSessionLock } from "./update-session-lock.js";
 import type {
   UpdateCandidateAuthority,
@@ -88,6 +95,9 @@ import {
 export { UpdateSessionError } from "./update-session-support.js";
 
 const RESTART_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
+// A slow registry is waited for while the person can still cancel. Ending npm here is harmless: it
+// writes beside the running version, which stays untouched until a restart (ADR-0099, npm updates).
+const PACKAGE_STAGE_TIMEOUT_MS = 4 * 60 * 60_000;
 const SIMPLE_SHELL_ARG = /^[A-Za-z0-9_./:@%+=,-]+$/u;
 
 const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
@@ -159,6 +169,8 @@ const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
         "portable-relaunch-failed",
         "portable-version-verification-failed",
         "restart-version-mismatch",
+        "package-verification-failed",
+        "package-activation-failed",
       ],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -209,12 +221,25 @@ const UPDATE_FAILURE_REASON_ERROR_KIND: Readonly<
   "portable-relaunch-failed": "unavailable",
   "portable-version-verification-failed": "validation-failed",
   "restart-version-mismatch": "conflict",
+  "package-verification-failed": "validation-failed",
+  "package-activation-failed": "unavailable",
 };
 
 function updateFailureReasonErrorKind(
   reason: UpdateSessionFailureReason,
 ): ActivityLogErrorKind | undefined {
   return UPDATE_FAILURE_REASON_ERROR_KIND[reason];
+}
+
+function activationFailureMessage(
+  reason: PackageActivationReason | undefined,
+  targetVersion: string,
+): string {
+  if (reason === "start-failed")
+    return `Keiko ${targetVersion} did not start, so Keiko went back to the previous version. Nothing was lost.`;
+  if (reason === "files-in-use")
+    return `Another program was using Keiko's files, so the previous version stays in use. Nothing was lost.`;
+  return `Keiko ${targetVersion} was not switched in. The previous version stays in use and nothing was lost.`;
 }
 
 function validPort(value: string | undefined): value is string {
@@ -295,6 +320,13 @@ export interface UpdateSessionManager {
   readonly cancel: () => UpdateSession;
   readonly verifyRestart: UpdateRestartVerifier;
   readonly refreshDurableProjection?: (() => void) | undefined;
+  /**
+   * Settles an npm update once the start that switched (or did not switch) the version answers, so
+   * nobody has to confirm a restart that visibly happened (ADR-0099, npm updates).
+   */
+  readonly settleAfterRestart?: (() => void) | undefined;
+  /** Restarts Keiko itself; the prepared version is switched in during that restart. */
+  readonly restart?: (() => UpdateSession) | undefined;
 }
 
 export interface UpdateSessionManagerOptions {
@@ -313,6 +345,9 @@ export interface UpdateSessionManagerOptions {
   readonly egress?: (() => OutboundHttpEgressConfig | undefined) | undefined;
   readonly timeoutMs?: number | undefined;
   readonly lock?: UpdateSessionLock | undefined;
+  /** Installs an npm update beside the running version; without it npm updates in place. */
+  readonly packageStager?: PackageUpdateStager | undefined;
+  readonly restarter?: KeikoRestarter | undefined;
   readonly portableStager?: PortableUpdateStager | undefined;
   readonly portableActivator?: PortableUpdateActivator | undefined;
   readonly portableCompletionGate?: UpdateCompletionGate | undefined;
@@ -354,6 +389,8 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   private readonly beforeExecute: (() => Promise<void>) | undefined;
   private readonly lock: UpdateSessionLock | undefined;
   private readonly facts: () => UpdateRuntimeFacts;
+  private readonly packageStager: PackageUpdateStager | undefined;
+  private readonly restarter: KeikoRestarter | undefined;
   private readonly portableStager: PortableUpdateStager | undefined;
   private readonly portableActivator: PortableUpdateActivator | undefined;
   private readonly portableCompletionGate: UpdateCompletionGate | undefined;
@@ -391,6 +428,8 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     this.beforeExecute = runtime.beforeExecute;
     this.lock = options.lock;
     this.facts = options.facts ?? ((): UpdateRuntimeFacts => productionUpdateFacts(this.env));
+    this.packageStager = options.packageStager;
+    this.restarter = options.restarter;
     this.portableStager = options.portableStager;
     this.portableActivator = options.portableActivator;
     this.portableCompletionGate = options.portableCompletionGate;
@@ -595,6 +634,65 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       return this.transition(verifying, "remediation-required", patch);
     }
     return this.transition(verifying, "verifying-relaunch", patch, verifying.lifecycle.progress);
+  };
+
+  public readonly settleAfterRestart = (): void => {
+    if (this.packageStager === undefined) return;
+    try {
+      this.settlePackageRestart(this.packageStager);
+    } catch (error) {
+      // The update stays open and the person can still confirm it; a start never fails over this.
+      emitServerDiagnostic(
+        this.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: correlationIdOrUnknown(this.active?.correlationId),
+          operation: "update.session.settle-restart",
+          source: "update-session",
+          error,
+          redact: (): string => "The restarted update could not be settled.",
+        }),
+      );
+    }
+  };
+
+  private settlePackageRestart(stager: PackageUpdateStager): void {
+    const mode = this.detector();
+    const result = stager.takeResult(mode);
+    const session = this.active;
+    if (session?.phase === "restart-required" && session.packageManager !== undefined) {
+      if (this.currentVersion() === session.targetVersion) {
+        this.verifyRestart(session.targetVersion, this.portableCompletionGate);
+      } else if (stager.covers(mode) && !stager.isPending(mode, session.sessionId)) {
+        this.finishTransition(session, "failed", {
+          failureReason: "package-activation-failed",
+          cancelable: false,
+          retryable: true,
+          restartRequired: false,
+          message: activationFailureMessage(result?.reason, session.targetVersion),
+        });
+      }
+    }
+    void stager.removeLeftovers(mode);
+  }
+
+  public readonly restart = (): UpdateSession => {
+    const session = this.active;
+    if (session?.phase !== "restart-required" || session.packageManager === undefined) {
+      throw new UpdateSessionError(
+        "UPDATE_RESTART_NOT_PENDING",
+        "No restart is needed for an update.",
+        409,
+      );
+    }
+    const preview = restartCommandPreview(this.env);
+    if (preview === undefined || this.restarter?.(preview.args, session.correlationId) !== true) {
+      throw new UpdateSessionError(
+        "UPDATE_RESTART_UNAVAILABLE",
+        "Keiko cannot restart itself here. Run `keiko restart` in a terminal.",
+        409,
+      );
+    }
+    return session;
   };
 
   private assertStartAllowed(mode: UpdateInstallMode): void {
@@ -1009,7 +1107,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       await this.invokePortableStager(running, mode, candidate);
       return;
     }
-    await this.invokeCommand(running, mode);
+    await this.invokeCommand(running, mode, candidate);
   }
 
   private runtimeCandidateRejection(
@@ -1043,11 +1141,19 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   }
 
   private startExecution(session: UpdateSession, mode: UpdateInstallMode): UpdateSession {
-    const portable = mode.installKind === "portable-managed";
-    return this.transition(session, portable ? "downloading" : "activating", {
-      message: portable
-        ? "Portable update asset is downloading and staging."
-        : "Package-manager update is running.",
+    if (mode.installKind === "portable-managed") {
+      return this.transition(session, "downloading", {
+        message: "Portable update asset is downloading and staging.",
+      });
+    }
+    // Beside the running version nothing is changed yet, so this can still be cancelled.
+    if (this.packageStager?.covers(mode) === true) {
+      return this.transition(session, "downloading", {
+        message: "The new version is installed beside the current one. Keiko stays usable.",
+      });
+    }
+    return this.transition(session, "activating", {
+      message: "Package-manager update is running.",
     });
   }
 
@@ -1315,7 +1421,11 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     });
   }
 
-  private async invokeCommand(session: UpdateSession, mode: UpdateInstallMode): Promise<void> {
+  private async invokeCommand(
+    session: UpdateSession,
+    mode: UpdateInstallMode,
+    candidate: UpdateCandidateSnapshot,
+  ): Promise<void> {
     const command = buildUpdateCommand(this.packageManagerFor(mode), session.targetVersion);
     const controller = new AbortController();
     this.activeAbort = { sessionId: session.sessionId, controller };
@@ -1324,14 +1434,22 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     // runner refuses as a working directory, so every in-app npm update failed before npm started,
     // and an empty folder also keeps any project `.npmrc` out of the update.
     let workingDirectory: string | undefined;
+    let stage: PackageStage | undefined;
     try {
       workingDirectory = mkdtempSync(join(tmpdir(), "keiko-update-"));
+      stage = await this.packageStager?.prepare(mode, {
+        sessionId: session.sessionId,
+        correlationId: session.correlationId,
+        currentVersion: candidate.currentVersion,
+        targetVersion: candidate.targetVersion,
+        releaseImpactDigest: candidate.releaseImpactDigest,
+      });
       const result = await this.runCommandImpl(
         {
           command: command.executable,
           args: command.args,
           cwd: undefined,
-          timeoutMs: this.timeoutMs,
+          timeoutMs: stage === undefined ? this.timeoutMs : PACKAGE_STAGE_TIMEOUT_MS,
           signal: controller.signal,
           onSpawn: (childPid): void => {
             if (this.lock !== undefined && !this.lock.updateChildPid(session.sessionId, childPid)) {
@@ -1339,10 +1457,13 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
             }
           },
         },
-        this.buildRunDeps(workingDirectory),
+        this.buildRunDeps(workingDirectory, stage?.environment),
       );
-      this.settleResult(session, result);
+      if (stage !== undefined)
+        await this.settleStage(session, stage, result, () => controller.signal.aborted);
+      else this.settleResult(session, result);
     } catch (error) {
+      await stage?.discard(controller.signal.aborted ? "cancelled" : "npm-failed");
       this.settleFailure(session, failureFromError(error));
     } finally {
       if (workingDirectory !== undefined) this.removeWorkingDirectory(session, workingDirectory);
@@ -1350,6 +1471,35 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
         this.activeAbort = undefined;
       }
     }
+  }
+
+  private async settleStage(
+    session: UpdateSession,
+    stage: PackageStage,
+    result: CommandResult,
+    cancelled: () => boolean,
+  ): Promise<void> {
+    if (result.exitCode !== 0) {
+      await stage.discard("npm-failed");
+      this.settleFailure(session, "non-zero-exit", result);
+      return;
+    }
+    const staging = this.transition(session, "staging", {
+      message: "The new version is being checked.",
+    });
+    try {
+      await stage.publish();
+      if (cancelled()) {
+        await stage.discard("cancelled");
+        this.settleFailure(staging, "cancelled", result);
+        return;
+      }
+    } catch (error) {
+      if (!(error instanceof PackageStageError)) throw error;
+      this.settleFailure(staging, "package-verification-failed", result);
+      return;
+    }
+    this.settleResult(staging, result);
   }
 
   // The update's result stands whatever happens to its empty working folder; a folder that cannot be
@@ -1371,14 +1521,17 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     }
   }
 
-  private buildRunDeps(root: string): RunCommandDeps {
+  private buildRunDeps(
+    root: string,
+    stageEnvironment: Readonly<Record<string, string>> | undefined,
+  ): RunCommandDeps {
     return {
       workspace: workspaceFor(root),
       policy: {
         ...this.policy,
         pinnedEnv: {
           ...this.policy.pinnedEnv,
-          ...updateCommandEnvironment(this.env, this.egress()),
+          ...(stageEnvironment ?? updateCommandEnvironment(this.env, this.egress())),
         },
       },
       commandRules: UPDATE_COMMAND_RULES,

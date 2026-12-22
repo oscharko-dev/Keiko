@@ -32,9 +32,11 @@ To be notified, watch the repository on GitHub and choose **Releases** and **Sec
 
 ## How an update is verified
 
-- **npm package.** An in-app update runs the package manager's install of the exact version, with
-  the package manager's own integrity checks; Keiko adds no verification step on this path. The
-  package and its platform runtimes are published with npm registry signatures, which you can
+- **npm package.** An in-app update lets npm download the exact version from your configured registry
+  and check it against the registry's integrity value. Keiko then checks that the package is the
+  version you confirmed and carries the reviewed description of its changes. npm installs it beside
+  the running version; Keiko switches at the next restart and goes back to the previous version if
+  the new one does not start, unless its data was already converted. The package and its platform runtimes are published with npm registry signatures, which you can
   check separately. Releases published through the release workflow also carry Sigstore provenance
   attestations, so you can trace each package to the GitHub workflow run and commit that built it.
   A release published through the local recovery path has no provenance attestation

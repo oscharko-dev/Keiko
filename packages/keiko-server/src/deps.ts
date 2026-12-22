@@ -337,7 +337,13 @@ import {
   type UpdateCandidateAuthority,
 } from "./update-candidate-authority.js";
 import { createUpdatePreflightService } from "./update-preflight-routes.js";
-import { detectUpdateInstallMode, type UpdateRuntimeFacts } from "./update-install-mode.js";
+import { createPackageUpdates, type PackageUpdates } from "./update-package-updates.js";
+import { createKeikoRestarter, type KeikoRestarter } from "./update-package-restart.js";
+import {
+  detectUpdateInstallMode,
+  productionUpdateFacts,
+  type UpdateRuntimeFacts,
+} from "./update-install-mode.js";
 import {
   adoptStateDirUpdateSessionLockForRecovery,
   createStateDirUpdateSessionLock,
@@ -3091,17 +3097,16 @@ function buildUpdateSession(options: {
     ((request: PortableHandoffShutdownRequest) => Promise<void>) | undefined;
   readonly portableHandoffRuntime: ProductionPortableHandoffRuntime;
   readonly updateSessionLock: UpdateSessionLock;
+  readonly packageUpdates: PackageUpdates;
   readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
   readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
-  const egress = (): OutboundHttpEgressConfig | undefined =>
-    options.runtimeConfig.current()?.egress ??
-    resolveOutboundHttpEgressConfig(undefined, options.env);
+  const egress = updateEgressReader(options.runtimeConfig, options.env);
   return createUpdateSessionManager({
     processEnv: options.env,
-    ...(options.runtimeFacts === undefined ? {} : { facts: options.runtimeFacts }),
-    ...(options.runCommandImpl === undefined ? {} : { runCommandImpl: options.runCommandImpl }),
+    facts: options.runtimeFacts,
+    runCommandImpl: options.runCommandImpl,
     candidateAuthority: options.candidateAuthority,
     localState: options.updateLocalState,
     activityLog: processServerLogSink(),
@@ -3109,6 +3114,8 @@ function buildUpdateSession(options: {
     candidateGate: updateCandidateGate(options.updateRemediation),
     lock: options.updateSessionLock,
     egress,
+    packageStager: options.packageUpdates.stager,
+    restarter: buildKeikoRestarter(options),
     portableStager: createPortableUpdateStager({
       env: options.env,
       localState: options.updateLocalState,
@@ -3122,11 +3129,36 @@ function buildUpdateSession(options: {
     ),
     portableCompletionGate: portableCompletionGate(options.updateRemediation),
     onPortableHandoffAccepted: options.portableHandoffShutdown,
-    redactor: (value: string): string => {
-      const redacted = options.liveRedactor(value);
-      return typeof redacted === "string" ? redacted : value;
-    },
+    redactor: textRedactor(options.liveRedactor),
   });
+}
+
+function textRedactor(redact: Redactor): (value: string) => string {
+  return (value) => {
+    const redacted = redact(value);
+    return typeof redacted === "string" ? redacted : value;
+  };
+}
+
+function buildKeikoRestarter(options: {
+  readonly env: EnvSource;
+  readonly diagnostics: ServerDiagnosticSink | undefined;
+  readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
+}): KeikoRestarter {
+  return createKeikoRestarter({
+    env: options.env,
+    packageRoot: (): string | undefined =>
+      (options.runtimeFacts?.() ?? productionUpdateFacts(options.env)).packageRoot,
+    diagnostics: options.diagnostics,
+  });
+}
+
+/** Keiko's current proxy and certificate authority, read at every use: Settings can change them. */
+function updateEgressReader(
+  runtimeConfig: RuntimeGatewayConfig,
+  env: EnvSource,
+): () => OutboundHttpEgressConfig | undefined {
+  return () => runtimeConfig.current()?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
 }
 
 /** @internal Exported only for owning-layer regression coverage. */
@@ -4555,11 +4587,13 @@ function resolvedUpdateStartupRecovery(
 function resolvedUpdatePreflight(
   args: BuildPeripheralsArgs,
   candidateAuthority: UpdateCandidateAuthority,
+  packageUpdates: PackageUpdates,
 ): UiHandlerDeps["updatePreflight"] {
   if (args.options.updatePreflight !== undefined) return args.options.updatePreflight;
   const runtimeFacts = args.options.updateRuntimeFacts;
   return createUpdatePreflightService({
     candidateAuthority,
+    packageImpact: packageUpdates.impact,
     ...(runtimeFacts === undefined
       ? {}
       : {
@@ -4616,6 +4650,13 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
     diagnostics: args.options.diagnostics,
     securityLogSink: processServerLogSink(),
   });
+  const packageUpdates = createPackageUpdates({
+    env: args.options.env,
+    egress: updateEgressReader(args.runtimeConfig, args.options.env),
+    runCommandImpl: args.options.updateRunCommandImpl,
+    activityLog: processServerLogSink(),
+    diagnostics: args.options.diagnostics,
+  });
   const recoveryOwnership = adoptPortableRecoveryOwnership(args, updateStateDir);
   const portableHandoffRuntime = createProductionPortableHandoffRuntime({
     env: args.options.env,
@@ -4669,6 +4710,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       portableHandoffShutdown: args.options.portableHandoffShutdown,
       portableHandoffRuntime,
       updateSessionLock,
+      packageUpdates,
       runtimeFacts: args.options.updateRuntimeFacts,
       runCommandImpl: args.options.updateRunCommandImpl,
     }),
@@ -4677,7 +4719,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       updateLocalState,
       portableHandoffRuntime,
     ),
-    updatePreflight: resolvedUpdatePreflight(args, updateCandidateAuthority),
+    updatePreflight: resolvedUpdatePreflight(args, updateCandidateAuthority, packageUpdates),
     updateLocalState,
     updateRemediation,
     containerRunner: buildContainerRunner({

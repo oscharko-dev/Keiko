@@ -30,6 +30,8 @@ const defaultRuntimeControl = vi.hoisted(() => ({
   catalog: undefined as ReleaseImpactCatalog | undefined,
   commandCalls: [] as { readonly command: string; readonly args: readonly string[] }[],
   failSessionConstruction: false,
+  installsBeside: false,
+  readsNewVersion: false,
   sinkCloseCount: 0,
   storeCloseCount: 0,
 }));
@@ -76,6 +78,7 @@ vi.mock("@oscharko-dev/keiko-server", async (importOriginal) => {
       if (installMode === undefined || catalog === undefined) {
         throw new TypeError("Default update runtime test control is incomplete.");
       }
+      defaultRuntimeControl.readsNewVersion = options?.packageImpact !== undefined;
       return actual.createUpdatePreflightService({
         ...options,
         currentVersion: defaultRuntimeControl.currentVersion,
@@ -95,6 +98,7 @@ vi.mock("@oscharko-dev/keiko-server", async (importOriginal) => {
       if (defaultRuntimeControl.failSessionConstruction) {
         throw new Error("Synthetic default session construction failure.");
       }
+      defaultRuntimeControl.installsBeside = options?.packageStager !== undefined;
       return actual.createUpdateSessionManager({
         ...options,
         detector: () => installMode,
@@ -803,6 +807,8 @@ describe("keiko update CLI", () => {
       },
     ]);
     expect(c.out()).toContain("Update apply result: restart-required");
+    // The same way as the update window: read the new version first, install it beside this one.
+    expect(defaultRuntimeControl).toMatchObject({ readsNewVersion: true, installsBeside: true });
     expect(defaultRuntimeControl.sinkCloseCount).toBe(1);
     expect(defaultRuntimeControl.storeCloseCount).toBe(1);
 
