@@ -631,6 +631,45 @@ it.each(["src/deep/a.txt", "a.txt"])(
   },
 );
 
+it.each(["second name", "other file"])(
+  "never calls a temporary name the original when it is a %s",
+  (state) => {
+    const { root, info } = editWorkspace();
+    useLinkRetention();
+    const target = join(root, "file.txt");
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    let kept = "";
+    const beforeEffect = (): boolean => {
+      if (readFileSync(target, "utf8") !== "after\n") return true;
+      kept = retainedNames(root)[0] ?? "";
+      const staged = join(root, kept);
+      if (state === "second name") linkSync(staged, join(root, "restored.txt"));
+      else {
+        renameSync(staged, join(root, "moved.txt"));
+        writeFileSync(staged, "other content\n");
+      }
+      return false;
+    };
+    expect(() => applyPatch(info, modifyFile, { ...enabled, onCleanup, beforeEffect })).toThrow(
+      "rollback incomplete",
+    );
+    expect(kept).toMatch(/^\.keiko-remove\./u);
+    // A second name still blocks the restored file, so it is counted; a stranger's file is not ours.
+    expect(onCleanup.mock.calls).toEqual(
+      state === "second name"
+        ? [
+            [
+              { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+              expect.any(Error),
+              kept,
+              "unproven",
+            ],
+          ]
+        : [],
+    );
+  },
+);
+
 it.each(["late save", "linked root", "swapped folder"])(
   "names the only copy by its project path after an incomplete rollback (%s)",
   (state) => {

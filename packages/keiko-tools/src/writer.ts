@@ -61,8 +61,8 @@ export interface RetainedChange {
   readonly pendingCreation?: () => { readonly name: string; readonly cause: unknown } | undefined;
   readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
-  /** The retained original's path while it is the content's only name; absent once it is back. */
-  readonly kept?: () => string | undefined;
+  /** The retained original while its name is still on disk: the only copy, or a second name. */
+  readonly kept?: () => { readonly path: string; readonly onlyCopy: boolean } | undefined;
   readonly restore: () => void;
   readonly discard?: () => void;
 }
@@ -865,16 +865,15 @@ function keptOriginal(
   staged: string,
   expected: WorkspaceStat,
   checkParent: () => void,
-): string | undefined {
+): ReturnType<NonNullable<RetainedChange["kept"]>> {
   checkParent();
   const file = stagedSnapshot(staged);
-  // A late save may have changed it: it is still the only copy. A second link means that the
-  // restored file has it too, and another identity is a file that somebody else put there.
+  // A late save may have changed it, and it is still the person's content. Another identity is a
+  // file that somebody else put there. A second link means that the restored file has it too.
   return file?.isFile === true &&
-    file.hardLinkCount === 1 &&
     file.fileIdentity === expected.fileIdentity &&
     file.birthtimeNs === expected.birthtimeNs
-    ? staged
+    ? { path: staged, onlyCopy: file.hardLinkCount === 1 }
     : undefined;
 }
 

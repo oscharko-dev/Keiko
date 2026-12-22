@@ -258,9 +258,15 @@ function reportRetainedOriginal(progress: Progress, root: string, write?: Commit
   const kept = write?.retained?.kept?.();
   // Every other file of the batch is back under its own name; only this one still needs the person.
   if (write === undefined || kept === undefined) return;
+  if (!kept.onlyCopy) {
+    const cause = new Error("temporary name left beside a restored original");
+    recordFailure(progress, "pendingCount", cause);
+    setPendingName(progress, basename(kept.path), cause);
+    return;
+  }
   recordFailure(progress, "pendingCount", new Error("original retained after incomplete rollback"));
   // The writer works below the real path of a linked root; the person knows the planned one.
-  const path = join(dirname(write.plan.absolute), basename(kept));
+  const path = join(dirname(write.plan.absolute), basename(kept.path));
   progress.reservedName = relative(root, path).split(sep).join("/");
   progress.reason = "original";
 }
