@@ -22,16 +22,22 @@ function Stop-AccountProcesses([string]$Name) {
 }
 
 function Invoke-AccountScript([string]$Name, [string]$Password, [string]$Arguments, [string]$ResultPrefix, [int]$Minutes) {
-    # Runs the script on the runner's own desktop, as a person's session does. Never with `-File`:
-    # that loads the script into the session itself, which PowerShell refuses when script rules
-    # constrain the session but trust the script.
+    # Never with `-File`: that loads the script into the session itself, which PowerShell refuses
+    # when script rules constrain the session but trust the script.
+    $call = $Arguments.Replace('"', "'")
+    $command = "-NoProfile -NonInteractive -Command try { & $call; exit `$LASTEXITCODE } catch { Set-Content -LiteralPath '$ResultPrefix.error' -Value `$_.Exception.Message; exit 1 }"
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    Invoke-AccountProgram $Name $Password $powershell $command $ResultPrefix $Minutes
+}
+
+function Invoke-AccountProgram([string]$Name, [string]$Password, [string]$Program, [string]$Arguments, [string]$ResultPrefix, [int]$Minutes) {
+    # Runs the program on the runner's own desktop, as a person's session does.
     # Windows gives a scheduled task or a service no interactive window station, and the sandboxed
     # runtime refuses to start without one.
     if ((Get-Service seclogon).Status -ne 'Running') { Start-Service seclogon }
     $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $call = $Arguments.Replace('"', "'")
-    $start.Arguments = "-NoProfile -NonInteractive -Command try { & $call; exit `$LASTEXITCODE } catch { Set-Content -LiteralPath '$ResultPrefix.error' -Value `$_.Exception.Message; exit 1 }"
+    $start.FileName = $Program
+    $start.Arguments = $Arguments
     $start.WorkingDirectory = $env:SystemRoot
     $start.UseShellExecute = $false
     # The environment stays untouched, so Windows builds the account's own.

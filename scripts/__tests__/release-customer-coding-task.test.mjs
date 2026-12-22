@@ -47,6 +47,14 @@ function applyCall(call, verify) {
   return { status: "completed" };
 }
 
+function shellTests() {
+  try {
+    return execFileSync(process.execPath, ["--test"], { cwd: root, encoding: "utf8", env: {} });
+  } catch (error) {
+    return error.stdout;
+  }
+}
+
 function realTests() {
   try {
     execFileSync(process.execPath, ["--test"], { cwd: root, stdio: "pipe", env: {} });
@@ -100,6 +108,34 @@ describe("customer coding task", () => {
     );
     expect(calls).toHaveLength(at);
     expect(codingTaskVerdict(results, root)).toBe(verdict);
+  });
+
+  it.each([
+    ["task-completed", undefined],
+    ["checks-unavailable", "command not permitted"],
+    // A shell that reports a passing run cannot stand for the red test the step has to prove.
+    ["checks-unavailable", "# pass 1\n# fail 0"],
+  ])("follows Keiko's advice to run the project's tests in the shell: %s", (verdict, answer) => {
+    const plan = codingTaskPlan(root);
+    const offered = new Set(["shell", "keiko_changeset_edit"]);
+    const names = [];
+    for (let call = plan.next(undefined, { offered }); call !== undefined;) {
+      names.push(call.name);
+      if (call.name === "shell") {
+        expect(JSON.parse(call.arguments).command).toBe("npm test");
+        const content = answer ?? shellTests();
+        call = plan.next(undefined, { offered, content });
+      } else {
+        const refused = { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" };
+        const result = applyCall(call, () => refused);
+        call = plan.next(result, { offered, content: JSON.stringify(result) });
+      }
+    }
+    expect(names.slice(3, 5)).toEqual(["keiko_verification", "shell"]);
+    expect(plan.results.filter(({ via }) => via === "shell").length).toBe(
+      verdict === "task-completed" ? 2 : 1,
+    );
+    expect(codingTaskVerdict(plan.results, root)).toBe(verdict);
   });
 
   describe("with the runtime's own tools", () => {

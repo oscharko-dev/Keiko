@@ -162,21 +162,35 @@ function nativeOutcome({ proves, done }, content, root) {
   return { proves, status: answered ? "answered" : "unreadable", usable };
 }
 
+// Without an isolated verifier Keiko tells its model to run the project's own command in the shell.
+function advisedShell({ usable, reason }, step, offered) {
+  if (usable || reason !== "VERIFICATION_NOT_RUN" || !offered.has("shell")) return undefined;
+  return NATIVE_STEPS.find(({ proves }) => proves === step.proves);
+}
+
 /**
  * The task as the synthetic gateway drives it. `next` receives the decoded result of the call it
  * planned last, or undefined for the first one, and returns the next call or undefined at the end.
  * A task stops at the first result it cannot build on; a red test run is a result like any other.
+ * A check that Keiko sends to the shell is asked there once and judged by the runner's summary.
  * The first request decides the tools: Keiko's governed ones, or the runtime's own when a run
  * offers no governed edit (`offered` and the undecoded `content` come from that request).
  */
 export function codingTaskPlan(root) {
-  const plan = { results: [], tools: "governed", next: undefined };
+  const plan = { results: [], tools: "governed", offered: new Set(), next: undefined };
   let steps = STEPS;
   let step = 0;
+  let shell;
   const judge = (result, content) => {
-    const native = plan.tools === "native";
-    const last = steps[step - 1];
+    const native = plan.tools === "native" || shell !== undefined;
+    const last = shell ?? steps[step - 1];
     const outcome = native ? nativeOutcome(last, content, root) : outcomeOf(last.proves, result);
+    if (shell === undefined) shell = advisedShell(outcome, last, plan.offered);
+    else {
+      shell = undefined;
+      outcome.via = "shell";
+    }
+    if (shell !== undefined) return true;
     plan.results.push(outcome);
     if (!outcome.usable) reportRefusal(native ? content : result);
     return outcome.usable;
@@ -186,14 +200,18 @@ export function codingTaskPlan(root) {
       plan.tools = "native";
       steps = NATIVE_STEPS;
     }
+    plan.offered = offered;
     if (step > 0 && !judge(result, content)) return undefined;
+    if (shell !== undefined) return toolCall(shell.call());
     if (step === steps.length) return undefined;
     const call = steps[step].call(result);
     step += 1;
-    return { name: call.name, arguments: JSON.stringify(call.arguments) };
+    return toolCall(call);
   };
   return plan;
 }
+
+const toolCall = (call) => ({ name: call.name, arguments: JSON.stringify(call.arguments) });
 
 function usesNativeTools(offered) {
   return offered.has("edit") && !offered.has("keiko_changeset_edit");

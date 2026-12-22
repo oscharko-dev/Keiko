@@ -452,13 +452,20 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
     expect(workflow.on.workflow_dispatch.inputs.customer_profile).toMatchObject({
       type: "choice",
-      options: ["all", ...Object.keys(PROFILES), "update", "cleanup", "cleanup-macos"],
+      options: [
+        "all",
+        ...Object.keys(PROFILES),
+        "update",
+        "cleanup",
+        "cleanup-macos",
+        "host-facts",
+      ],
       default: "all",
     });
     expect(
@@ -473,10 +480,12 @@ describe("customer environment release workflow", () => {
       "qualify-npm-runtime":
         "${{ (inputs.qualify_npm_runtime || inputs.npm_runtime_candidate) && !inputs.calibrate_customer_environment }}",
       "stage-customer-candidate":
-        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_candidate != ''",
+        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_candidate != ''",
       "customer-candidate": "${{ !startsWith(inputs.customer_profile, 'cleanup') }}",
       "measure-cleanup":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
+      "measure-host-facts":
+        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'host-facts' && inputs.customer_candidate == ''",
       "measure-cleanup-macos":
         "${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup-macos' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}",
       "measure-update":

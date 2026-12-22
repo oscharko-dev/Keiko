@@ -7,12 +7,15 @@ param(
     # starts another program in its place, as endpoint protection does; the run then has no helper.
     [ValidateSet('finished', 'stopped', 'killed', 'lost-at-start')][string]$Cleanup,
     [ValidateSet('blocked', 'allowed', 'intercepted')][string]$Helper = 'blocked',
-    [string]$Version = '1.7.2', [int]$Repetitions = 10
+    [string]$Version = '1.7.2', [int]$Repetitions = 10,
+    # Another measurement without Keiko: what Windows answers a program under each policy.
+    [switch]$HostFacts
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
+if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
 $userName = 'KeikoCustomerLab'
@@ -46,7 +49,7 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
     return $false
 }
 
-function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password, [int]$Minutes = 12) {
+function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
     $began = Get-Date
@@ -54,7 +57,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $Minutes
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 12
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -109,7 +112,7 @@ function Get-RuntimeHashRules([string]$Account, [switch]$AllPrograms) {
     } finally { Pop-Location }
 }
 
-function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [switch]$WithScripts) {
+function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [switch]$WithScripts, [switch]$WithoutPowerShell) {
     # The runner can provision the fixture. The test account never receives a user-path allow rule.
     $allow = @(
         @('Trusted Windows path', 'S-1-1-0', '%WINDIR%\*'),
@@ -123,6 +126,9 @@ function New-LabPolicy([string]$Sid, [string]$RunnerSid, [string]$HelperRule, [s
     $temp = $template -f [guid]::NewGuid(), 'Windows Temp', $Sid, 'Deny', '%WINDIR%\Temp\*'
     $signed = '<FilePublisherRule Id="{0}" Name="Signed executables" Description="" UserOrGroupSid="{1}" Action="Allow"><Conditions><FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*"><BinaryVersionRange LowSection="*" HighSection="*" /></FilePublisherCondition></Conditions></FilePublisherRule>'
     $exe = (& $paths) + $temp + ($signed -f [guid]::NewGuid(), $Sid) -join ''
+    if ($WithoutPowerShell) {
+        $exe += $template -f [guid]::NewGuid(), 'Windows PowerShell', $Sid, 'Deny', '%SYSTEM32%\WindowsPowerShell\*'
+    }
     $collections = $collection -f 'Exe', ($exe + $HelperRule)
     if ($WithScripts) {
         # Every script the account writes is refused; the lab's own one is under Program Files.
@@ -255,7 +261,7 @@ try {
     Install-LabPrerequisites $sid
     $account = "$env:COMPUTERNAME\$userName"
     $allowedPrograms = if ($Helper -ne 'blocked') { Get-RuntimeHashRules $account }
-        elseif (!$Cleanup -and $CustomerProfile -eq 'windows-application-control') { Get-RuntimeHashRules $account -AllPrograms }
+        elseif (!$Cleanup -and !$HostFacts -and $CustomerProfile -eq 'windows-application-control') { Get-RuntimeHashRules $account -AllPrograms }
     $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $appIdentity = Get-Service AppIDSvc
     if ($appIdentity.StartType -eq 'Disabled') {
@@ -265,6 +271,22 @@ try {
     Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup) { $allowedPrograms }))
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
+    if ($HostFacts) {
+        Write-Host '== only the rules for programs'
+        Invoke-CustomerCase 'facts' $sid '' $password
+        Write-Host '== with script rules'
+        Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
+        Invoke-CustomerCase 'language' $sid '' $password
+        Invoke-CustomerCase 'facts' $sid '' $password
+        # The account's own PowerShell can start nothing now, so Node runs without a worker.
+        Write-Host '== with Windows PowerShell refused'
+        Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithoutPowerShell)
+        $prefix = Join-Path $labRoot 'results\shell'
+        $script = Join-Path $labRoot 'checkout\scripts\testing\release-lab\windows-host-facts.mjs'
+        Invoke-AccountProgram $userName $password (Join-Path $nodeRoot 'node.exe') ('"{0}" shell-refused - "{1}.log"' -f $script, $prefix) $prefix 6
+        if (!(Test-Path "$prefix.log")) { throw 'Windows did not answer for a refused PowerShell' }
+        return
+    }
     if ($Cleanup) {
         if ($Helper -eq 'intercepted') {
             New-Item -Path $interception | Out-Null
@@ -320,10 +342,6 @@ try {
                 # first browser window, which is what the case has to see.
                 try { Invoke-CustomerCase 'browser' $sid '' $password } catch { Write-Host $_.Exception.Message }
             }
-        }
-        if ($CustomerProfile -eq 'windows-daily-start') {
-            # Under the case's own rules, and after it, so that it prepares no module for the product.
-            try { Invoke-CustomerCase 'facts' $sid '' $password 20 } catch { Write-Host $_.Exception.Message }
         }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
