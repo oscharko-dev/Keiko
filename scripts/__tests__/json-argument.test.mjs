@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, parse } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   permittedDirectoryPath,
@@ -116,6 +116,47 @@ describe("readJsonArgument", () => {
     expect(permittedNewPath(join(inside, "link", "new"), [inside])).toBeUndefined();
     expect(permittedNewPath(inside, [inside])).toBeUndefined();
     expect(() => permittedNewPath(join(inside, "dangling"), [inside])).toThrow("ENOENT");
+    expect(() => permittedNewPath(join(inside, "dangling", "new"), [inside])).toThrow("ENOENT");
+  });
+
+  it("follows a link above the permitted folder, as macOS has with /var", () => {
+    const real = realpathSync(mkdtempSync(join(tmpdir(), "keiko-json-argument-real-")));
+    roots.push(real);
+    mkdirSync(join(real, "folder"));
+    symlinkSync(join(real, "folder"), join(real, "alias"));
+    const folder = join(real, "folder");
+    expect(permittedNewPath(join(real, "alias", "a", "b"), [folder])).toBe(join(folder, "a", "b"));
+  });
+
+  it("inspects no path outside the permitted folders and ends at a drive that is missing", async () => {
+    const inspected = [];
+    const missing = Object.assign(new Error("ENOENT: no such file or directory"), {
+      code: "ENOENT",
+    });
+    const drive = parse(tmpdir()).root;
+    let driveExists = true;
+    vi.resetModules();
+    vi.doMock("node:fs", async (original) => ({
+      ...(await original()),
+      realpathSync: (path) => {
+        if (path === drive && driveExists) return path;
+        throw missing;
+      },
+      lstatSync: (path) => void inspected.push(path),
+    }));
+    try {
+      const { permittedNewPath: isolated } = await import("../lib/json-argument.mjs");
+      const permitted = join(drive, "permitted");
+      expect(isolated(join(drive, "elsewhere", "a"), [permitted])).toBeUndefined();
+      expect(inspected).toEqual([]);
+      expect(isolated(join(permitted, "a", "b"), [permitted])).toBe(join(permitted, "a", "b"));
+      expect(inspected).toEqual([permitted]);
+      driveExists = false;
+      expect(() => isolated(join(permitted, "a"), [permitted])).toThrow(missing);
+    } finally {
+      vi.doUnmock("node:fs");
+      vi.resetModules();
+    }
   });
 
   it("never takes the filesystem root as a permitted folder", () => {

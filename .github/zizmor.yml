@@ -77,7 +77,7 @@ rules:
       - sonar-dev-analysis.yml:17
       # #4858: process-control.yml must see that the checks of a merge into `dev` have finished, and
       # `workflow_run` is the only trigger GitHub offers for that. It is not the classic misuse: it
-      # checks out `dev` explicitly (never the triggering run's head), reads no value of the
-      # triggering run, runs only committed repository code and holds no secret. Its only write grant
-      # is `issues: write`, used for one fixed issue, and nothing a stranger can write reaches it.
+      # checks out `dev` explicitly (never the triggering run's head), reads of the triggering run
+      # only whether it is this repository's own and no pull request's, runs only committed repository
+      # code and holds no secret. Its only write grant is `issues: write`, used for one fixed issue.
       - process-control.yml:19

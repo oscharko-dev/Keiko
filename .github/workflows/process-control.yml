@@ -10,7 +10,7 @@
 # result exists yet. CodeQL was the last check of 15 of the 20 merges before 2026-12-22 04:48Z. One
 # start per merge keeps the requests below the hourly limit; a check that ends later is judged by the
 # next measurement, so until then a success says nothing about that check.
-# Nothing of the triggering run is read or executed: the checkout is always `dev`.
+# Of the triggering run only its origin is read, nothing is executed: the checkout is always `dev`.
 #
 # It reads metadata only, never a log, an artifact or a pull request's code. No `npm ci`: the report
 # imports only Node builtins and `scripts/`.
@@ -31,14 +31,20 @@ on:
 
 permissions: {}
 
-# One writer at a time, so two measurements never post the same alarm twice.
-concurrency:
-  group: process-control
-  cancel-in-progress: false
-
 jobs:
   measure:
     name: Measure the delivery process
+    # `branches` compares only the branch name, which a fork can also call `dev`. A finished check starts
+    # a measurement only from this repository and never from a pull request.
+    if: >-
+      github.event_name != 'workflow_run'
+      || (github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.event != 'pull_request')
+    # One writer at a time, so two measurements never post the same alarm twice. Set on the job, so a
+    # skipped run never takes the place of a measurement that waits.
+    concurrency:
+      group: process-control
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # A healthy measurement takes 15 seconds to about two minutes; 10 bounds a stalled API.
     timeout-minutes: 10

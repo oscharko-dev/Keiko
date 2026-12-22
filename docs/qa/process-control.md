@@ -199,8 +199,8 @@ A control that stops working must not look like a calm process:
 ### The lock on proof reuse
 
 No local proof replaces a GitHub check yet. This is the contract for the change that introduces it:
-a proof from a developer machine counts only while the newest finished `process-control.yml` run on
-`dev` ended `success` and is at most 36 hours old, and its verifier reads that rule from the base
+a proof from a developer machine counts only while the newest `process-control.yml` run on `dev`
+that finished without being skipped ended `success` and is at most 36 hours old, and its verifier reads that rule from the base
 revision, not from the pull request. An open stopping alarm, a failed measurement and a silent
 control then all lead to the same safe state: every check runs on GitHub. After a merge the previous
 verdict stands until CodeQL has finished, usually within 40 minutes. It was the last check of 15 of the
