@@ -90,8 +90,11 @@ export class LocalRun {
 
   enqueue() {
     for (const progress of this.progress) {
-      const legs = progress.advance(this.environment);
-      for (const leg of legs) this.accept(leg, progress);
+      // Leaving a job out settles it, and that can make the jobs behind it ready.
+      for (let legs = progress.advance(this.environment); legs.length > 0;) {
+        for (const leg of legs) this.accept(leg, progress);
+        legs = progress.advance(this.environment);
+      }
     }
     this.queue.sort(byDuration(this.timings));
   }

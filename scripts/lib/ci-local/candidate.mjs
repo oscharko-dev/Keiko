@@ -30,6 +30,22 @@ export function gitIn(cwd) {
     }).trim();
 }
 
+/**
+ * The base GitHub would merge into now. An outdated local copy would make the run judge a merge that
+ * will not happen, so it is refused; `--base` names another commit on purpose.
+ */
+export function currentBase(repository, baseRef) {
+  const git = gitIn(repository);
+  const local = git("rev-parse", "--verify", `refs/remotes/origin/${baseRef}^{commit}`);
+  const [remote] = git("ls-remote", "origin", `refs/heads/${baseRef}`).split("\t");
+  if (remote !== local) {
+    throw new CandidateError(
+      `origin/${baseRef} is not up to date. Run: git fetch origin ${baseRef} (or name a --base).`,
+    );
+  }
+  return local;
+}
+
 function requireMeasurableTree(git) {
   if (git("status", "--porcelain", "--untracked-files=normal") !== "") {
     throw new CandidateError(

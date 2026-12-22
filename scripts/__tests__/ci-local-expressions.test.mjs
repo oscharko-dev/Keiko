@@ -78,6 +78,24 @@ describe("GitHub expression evaluation", () => {
   });
 });
 
+describe("text around expressions", () => {
+  const scope = expressionScope({ a: { b: 5 } });
+
+  it("finds the end of an expression outside its quoted strings", () => {
+    expect(interpolate("x ${{ format('}}{0}', a.b) }} y", scope)).toBe("x }5 y");
+    expect(interpolate("${{ 'it''s }}' }}!", scope)).toBe("it's }}!");
+    expect(() => interpolate("${{ a.b", scope)).toThrow("Unterminated");
+  });
+
+  it("keeps plain and empty text", () => {
+    for (const text of ["", " ", "no expression", "a } b }}"]) {
+      expect(interpolate(text, scope)).toBe(text);
+    }
+    expect(interpolate(" ${{ a.b }} ", scope)).toBe(5);
+    expect(interpolate("${{ a.b }}${{ a.b }}", scope)).toBe("55");
+  });
+});
+
 describe("conditions", () => {
   it("implies success() unless the condition asks for a status itself", () => {
     const scope = scopeOf({ github: { event_name: "pull_request" } }, true);

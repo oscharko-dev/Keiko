@@ -13,24 +13,38 @@ export class UnavailableHereError extends Error {
   }
 }
 
-const TOKEN =
-  /\s*(?:(?<number>-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))|'(?<string>(?:[^']|'')*)'|(?<name>[A-Za-z_][A-Za-z0-9_-]*)|(?<operator>&&|\|\||==|!=|<=|>=|[<>!()[\].,]))/uy;
+const TOKENS = [
+  ["number", /-?0x[0-9a-f]+/iuy],
+  ["number", /-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/iuy],
+  ["string", /'(?:[^']|'')*'/uy],
+  ["name", /[a-z_][a-z0-9_-]*/iuy],
+  ["operator", /&&|\|\||[=!<>]=|[<>!()[\].,]/uy],
+];
 const LITERALS = new Map([
   ["true", true],
   ["false", false],
   ["null", null],
 ]);
 
+function tokenAt(source, position) {
+  for (const [kind, pattern] of TOKENS) {
+    pattern.lastIndex = position;
+    const text = pattern.exec(source)?.[0];
+    if (text !== undefined) return { [kind]: text, end: position + text.length };
+  }
+  throw new Error(`Unsupported expression at "${source.slice(position)}"`);
+}
+
 function tokenize(source) {
   const tokens = [];
-  TOKEN.lastIndex = 0;
-  while (source.slice(TOKEN.lastIndex).trim() !== "") {
-    const start = TOKEN.lastIndex;
-    const match = TOKEN.exec(source);
-    if (match === null) throw new Error(`Unsupported expression at "${source.slice(start)}"`);
-    tokens.push(match.groups);
+  let position = 0;
+  for (;;) {
+    while (/\s/u.test(source.charAt(position))) position += 1;
+    if (position >= source.length) return tokens;
+    const token = tokenAt(source, position);
+    tokens.push(token);
+    position = token.end;
   }
-  return tokens;
 }
 
 function toNumber(value) {
@@ -179,7 +193,9 @@ class Evaluator {
     const token = this.tokens[this.position];
     this.position += 1;
     if (token?.number !== undefined) return Number(token.number);
-    if (token?.string !== undefined) return token.string.replaceAll("''", "'");
+    if (token?.string !== undefined) {
+      return token.string.slice(1, -1).replaceAll("''", "'");
+    }
     if (token?.name === undefined) throw new Error("Unsupported expression");
     return this.named(token.name, live);
   }
@@ -238,14 +254,36 @@ export function evaluate(source, scope) {
   return new Evaluator(source, scope).run();
 }
 
-const TEMPLATE = /\$\{\{(?<body>(?:[^'}]|'(?:[^']|'')*'|\}(?!\}))*)\}\}/gu;
+/** Where the expression that starts at `from` ends: the first `}}` outside a quoted string. */
+function templateEnd(value, from) {
+  let quoted = false;
+  for (let index = from; index < value.length; index += 1) {
+    if (value[index] === "'") quoted = !quoted;
+    if (!quoted && value.startsWith("}}", index)) return index;
+  }
+  throw new Error("Unterminated ${{ }} expression");
+}
+
+/** Splits a string into its literal texts and its `${{ }}` expressions. */
+function templateParts(value) {
+  const parts = [];
+  let position = 0;
+  for (;;) {
+    const start = value.indexOf("${{", position);
+    if (start === -1) return [...parts, { text: value.slice(position) }];
+    const end = templateEnd(value, start + 3);
+    parts.push({ text: value.slice(position, start) }, { source: value.slice(start + 3, end) });
+    position = end + 2;
+  }
+}
 
 /** Substitutes every `${{ }}` in a string; a string that is one expression keeps its value type. */
 export function interpolate(value, scope) {
   if (typeof value !== "string") return value;
-  const whole = /^\s*\$\{\{(?<body>(?:[^'}]|'(?:[^']|'')*'|\}(?!\}))*)\}\}\s*$/u.exec(value);
-  if (whole !== null) return evaluate(whole.groups.body, scope);
-  return value.replaceAll(TEMPLATE, (...match) => toText(evaluate(match.at(-1).body, scope)));
+  const parts = templateParts(value);
+  const [first, ...others] = parts.filter(({ text }) => text?.trim() !== "");
+  if (first?.source !== undefined && others.length === 0) return evaluate(first.source, scope);
+  return parts.map(({ text, source }) => text ?? toText(evaluate(source, scope))).join("");
 }
 
 export function interpolateAll(record, scope) {
@@ -260,8 +298,7 @@ const STATUS_FUNCTION = /\b(?:success|failure|always|cancelled)\s*\(/u;
 export function evaluateCondition(condition, scope) {
   if (condition === undefined || condition === null) return isTruthy(scope.functions.success());
   const text = toText(condition).trim();
-  const whole = /^\$\{\{(?<body>[\s\S]*)\}\}$/u.exec(text);
-  const body = whole === null ? text : whole.groups.body;
+  const body = text.startsWith("${{") && text.endsWith("}}") ? text.slice(3, -2) : text;
   if (!STATUS_FUNCTION.test(body) && !isTruthy(scope.functions.success())) return false;
   return isTruthy(evaluate(body, scope));
 }

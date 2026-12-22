@@ -15,15 +15,18 @@ reproduces before the push.
 ```bash
 npm run ci:local                                # every job this machine can run
 npm run ci:local -- --list                      # the plan, without running anything
-npm run ci:local -- --job "Core" --job "ui"     # only jobs whose name contains the text
-npm run ci:local -- --base <commit>             # another base than origin/dev
+npm run ci:local -- --job "Core" --job "ui"     # jobs whose name contains the text, and their needs
+npm run ci:local -- --base <commit>             # another base than the current dev
 npm run ci:local -- --max-parallel 2            # fewer jobs at once
 ```
 
 You need Docker with at least 16 GB of memory and, for the macOS jobs, an Apple silicon Mac with the
-exact Node.js version CI pins. Commit first: the run checks the committed `HEAD`, merged into the
-base, exactly as GitHub builds the merge candidate. Nothing has to be pushed, and your repository
-is only read.
+exact Node.js version CI pins. Commit first: the run checks the committed `HEAD` merged into the
+current `dev`, as GitHub builds the merge candidate, and refuses an outdated `origin/dev`. Nothing has
+to be pushed, and your repository is only read.
+
+**Run it only on code you trust.** The macOS jobs execute the branch's code as your user, as
+`npm test` does.
 
 | Exit | Meaning                                                               |
 | ---: | --------------------------------------------------------------------- |
@@ -32,7 +35,8 @@ is only read.
 |    2 | The run could not be carried out: no Docker, a conflict, a dirty tree |
 
 The headline says `PASSED: every job` only when nothing was left unchecked. Otherwise it says
-`PASSED HERE, BUT NOT COMPLETE`.
+`PASSED HERE, BUT NOT COMPLETE`. A job with a step that could not be answered is listed under `PARTLY
+CHECKED`, never under `PASSED`.
 
 ## Where the checks come from
 
@@ -41,29 +45,32 @@ merge candidate, evaluates its path filters, conditions, matrices and expression
 steps. A new job or step in a workflow is part of the next local run without a change here. The scope
 jobs run first and select the rest, as on GitHub.
 
-An expression, action, input or shell the command does not know is reported as not checked. It is
-never skipped silently and never counted as passed. `scripts/lib/ci-local/plan.mjs` holds the only
+An action, input, shell or job setting the command does not know is reported as not checked, and so is
+every step that reads the answer of an unchecked step. An expression it cannot parse ends the job or
+the run with an error. Nothing unknown counts as passed. `scripts/lib/ci-local/plan.mjs` holds the only
 special cases, each with its reason:
 
 - **`X64_ONLY_LEGS`**: jobs whose subject is an x64 binary. They run only where containers are x64.
 - **`DECLARED_STEPS`**: the question whether GitHub already proved this tree. A local run always
   measures, so the answer is no.
+- **`PULL_REQUEST_TEXT_COMMANDS`**: checks of the pull request's title and text, which do not exist yet.
 - **`STAND_INS`**: a repository command that answers part of a step only GitHub can run. Today that is
   the new-code coverage condition in place of the SonarCloud analysis.
 
 ## Where the jobs run
 
 - **Linux jobs** run in a container with the Ubuntu release of `ubuntu-latest`, the `runner` account,
-  4 processors and 16 GB. The memory limit matters: V8 sizes its heap from it, and with less than
+  up to 4 processors and 16 GB. The memory limit matters: V8 sizes its heap from it, and with less than
   15 GB the heap limit falls from 8 GB to 2 GB.
 - **macOS jobs** for Apple silicon run directly on the Mac, in their own workspace, home directory and
-  environment. Your tokens, shell settings and keychain are not passed on.
+  environment, with their own npm cache and browsers. Your tokens and shell settings are not passed on.
 - **Dependencies** are installed once per lockfile into an image that all Linux jobs share.
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
-Another job starts only while the processors are less than 70 % busy, the previous job has had 20
-seconds to settle, and memory allows a further 16 GB. The report shows the peak of processors, memory
+All containers together get at most 90 % of Docker's processors and memory. Another job starts only while
+the machine's processors are less than 70 % busy, 16 GB of memory are available on top of a 10 % reserve,
+and the previous job has had 20 seconds to settle. The report shows the peak of processors, memory
 and open files.
 
 ## What it cannot check
@@ -78,6 +85,9 @@ and open files.
 **arm64 instead of x64.** On a Mac the Linux containers are arm64, and GitHub's runners are x64. Native
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails
 there for that reason is a finding about the job or the product, not noise.
+
+**Dependencies before the install step.** The shared install is visible from the start of a job that
+installs. A step that uses a dependency before `npm ci` passes here and fails on GitHub.
 
 The hosted image also carries software this image does not. A job that relies on it fails here first.
 Install the tool in the workflow step, or in `docker/gates/ci-runner.Dockerfile` when it belongs to the

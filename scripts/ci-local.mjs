@@ -4,7 +4,7 @@
 //   npm run ci:local                      # every job this machine can run
 //   npm run ci:local -- --list            # what would run and what cannot, without running it
 //   npm run ci:local -- --job "Core"      # only jobs whose name contains the text (repeatable)
-//   npm run ci:local -- --base <commit>   # another base than origin/dev
+//   npm run ci:local -- --base <commit>   # another base than the current dev
 //   npm run ci:local -- --max-parallel 2  # fewer jobs at once
 //
 // Exit 0: every check that ran here passed. Exit 1: a check failed. Exit 2: the run could not be
@@ -19,12 +19,13 @@ import {
   CandidateError,
   candidateReader,
   createCandidate,
+  currentBase,
   githubContext,
   sealOrigin,
 } from "./lib/ci-local/candidate.mjs";
 import { LinuxLane, MacLane } from "./lib/ci-local/lanes.mjs";
-import { triggeredWorkflows } from "./lib/ci-local/plan.mjs";
-import { exitCode, renderReport, summarize } from "./lib/ci-local/report.mjs";
+import { ancestors, triggeredWorkflows } from "./lib/ci-local/plan.mjs";
+import { exitCode, isPartial, renderReport, summarize } from "./lib/ci-local/report.mjs";
 import { containerBudget, LEAST_MACHINE_BYTES, LoadMonitor } from "./lib/ci-local/resources.mjs";
 import { LocalRun } from "./lib/ci-local/run.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
@@ -36,7 +37,7 @@ const PULL_NUMBER = 999_999;
 // The work directory has no hidden segment: Keiko refuses to work below one, and the macOS jobs
 // check that in their own workspace.
 const OPTIONS = {
-  base: { type: "string", default: `origin/${BASE_REF}` },
+  base: { type: "string" },
   job: { type: "string", multiple: true, default: [] },
   list: { type: "boolean", default: false },
   "max-parallel": { type: "string" },
@@ -74,7 +75,7 @@ function describeCandidate(options, directory) {
     repository: process.cwd(),
     directory: origin,
     baseRef: BASE_REF,
-    baseRevision: options.base,
+    baseRevision: options.base ?? currentBase(process.cwd(), BASE_REF),
     pullNumber: PULL_NUMBER,
   });
   const github = githubContext(identity, {
@@ -89,17 +90,9 @@ function describeCandidate(options, directory) {
   return { origin, identity, github, reader, workflows };
 }
 
-export function selection(jobs) {
-  // Every job reads the outputs of the two scope jobs, so a narrowed run still needs them.
-  const always = ["change-scope", "verified-tree"];
-  return ({ id, name }) =>
-    jobs.length === 0 ||
-    always.includes(id) ||
-    jobs.some((wanted) => name.toLowerCase().includes(wanted));
-}
-
-/** Lists the plan with the scope jobs answered as "everything is affected". */
-function listOnly(candidate, environment, limits) {
+/** Runs the plan without executing a job, with the scope jobs answered "everything is affected". */
+async function dryRun(candidate, environment, parent) {
+  const directory = mkdtempSync(join(parent, "plan-"));
   const scope = {
     result: "success",
     steps: [],
@@ -108,46 +101,76 @@ function listOnly(candidate, environment, limits) {
       "cross-platform-exclude": "[]",
     },
   };
-  return new LocalRun({
+  const lane = { execute: () => scope };
+  const jobs = await new LocalRun({
     workflows: candidate.workflows,
     environment,
-    lanes: { linux: { execute: () => scope }, macos: { execute: () => scope } },
+    lanes: { linux: lane, macos: lane },
     monitor: { admits: () => true, sample: () => undefined, started: () => undefined },
-    parallel: limits.parallel,
-    directory: candidate.directory,
+    parallel: 1,
+    directory,
     timings: {},
     selects: () => true,
     print: () => undefined,
-  });
+  }).run();
+  rmSync(directory, { recursive: true });
+  return jobs;
+}
+
+/**
+ * Which jobs a run with `--job` executes: those whose name contains one of the texts, and every job
+ * they need, because they read its outputs.
+ */
+export function selection(wanted, plan, workflows) {
+  if (wanted.length === 0) return () => true;
+  const named = plan.filter(({ name }) => wanted.some((text) => name.toLowerCase().includes(text)));
+  const missing = wanted.find(
+    (text) => !named.some(({ name }) => name.toLowerCase().includes(text)),
+  );
+  if (missing !== undefined) {
+    throw new CandidateError(`no job of this pull request has "${missing}" in its name (--list).`);
+  }
+  const keys = new Set(named.map(({ key }) => key));
+  const needed = new Set();
+  for (const { key, id } of named) {
+    const workflow = workflows.find(({ file }) => key.startsWith(`${file}/`));
+    for (const need of ancestors(workflow, id)) needed.add(`${workflow.file}/${need}`);
+  }
+  return ({ key, id }) => keys.has(key) || needed.has(`${key.split("/")[0]}/${id}`);
 }
 
 function printPlan(jobs) {
-  const rows = jobs.map(
-    (job) =>
-      `${(job.lane ?? "not here").padEnd(9)}${job.name}${job.reason === undefined ? "" : `: ${job.reason}`}`,
-  );
+  const rows = jobs.map(({ lane = "not here", name, reason }) => {
+    const row = `${lane.padEnd(9)}${name}`;
+    return reason === undefined ? row : `${row}: ${reason}`;
+  });
   process.stdout.write(`${rows.join("\n")}\n`);
 }
 
-async function prepareLanes(candidate, context, directory, cacheRoot) {
+function createLanes(candidate, context, directory, cacheRoot) {
   const { contexts, limits, runId } = context;
-  const linux = new LinuxLane({ runId, directory, contexts, limits });
-  const macos = new MacLane({
-    directory,
-    origin: candidate.origin,
-    contexts,
-    cache: join(cacheRoot, "macos-cache"),
-  });
+  return {
+    linux: new LinuxLane({ runId, directory, contexts, limits }),
+    macos: new MacLane({
+      directory,
+      origin: candidate.origin,
+      contexts,
+      cache: join(cacheRoot, "macos-cache"),
+    }),
+  };
+}
+
+async function prepareLinux(candidate, lane) {
   sealOrigin(candidate.origin);
   const manifests = candidate.reader.fingerprint((path) =>
     /(?:^|\/)(?:package\.json|package-lock\.json|\.npmrc)$/u.test(path),
   );
-  await linux.prepare({ origin: candidate.origin, manifests, sha: candidate.identity.candidate });
-  return { linux, macos };
+  await lane.prepare({ origin: candidate.origin, manifests, sha: candidate.identity.candidate });
 }
 
 function disposeOnSignal(dispose) {
   for (const [signal, code] of [
+    ["SIGHUP", 129],
     ["SIGINT", 130],
     ["SIGTERM", 143],
   ]) {
@@ -160,7 +183,7 @@ async function measure(candidate, options, context, directory) {
   const timings = readTimings(timingFile);
   const monitor = new LoadMonitor();
   const started = Date.now();
-  const lanes = await prepareLanes(candidate, context, directory, options.directory);
+  const lanes = createLanes(candidate, context, directory, options.directory);
   const run = new LocalRun({
     workflows: candidate.workflows,
     environment: context.environment,
@@ -169,38 +192,41 @@ async function measure(candidate, options, context, directory) {
     parallel: context.limits.parallel,
     directory,
     timings,
-    selects: selection(options.jobs),
+    selects: context.selects,
     print: (line) => process.stdout.write(`${line}\n`),
   });
   const dispose = async () => {
     run.stop();
-    lanes.macos.dispose();
-    await lanes.linux.dispose();
+    await Promise.all([lanes.macos.dispose(), lanes.linux.dispose()]);
+    rmSync(candidate.origin, { recursive: true, force: true });
   };
+  // Before the first container starts: the preparation is the longest part of a first run.
   disposeOnSignal(dispose);
   try {
+    await prepareLinux(candidate, lanes.linux);
     const jobs = await run.run();
     writeFileSync(timingFile, JSON.stringify(timings, null, 2));
-    return {
-      identity: candidate.identity,
-      jobs,
-      elapsed: Date.now() - started,
-      peak: monitor.peak,
-      directory,
-    };
+    const { peak } = monitor;
+    return { identity: candidate.identity, jobs, elapsed: Date.now() - started, peak, directory };
   } finally {
     await dispose();
   }
 }
 
+/** `partial` is never a pass: a step of the job was not answered here. */
+function recordedResult(job) {
+  if (job.result === "success" && isPartial(job)) return "partial";
+  return job.result ?? "not-checked";
+}
+
 function writeRecord(run) {
-  const jobs = run.jobs.map(({ key, name, result, reason, elapsed, steps }) => ({
-    key,
-    name,
-    result: result ?? "not-checked",
-    reason,
-    elapsed,
-    steps,
+  const jobs = run.jobs.map((job) => ({
+    key: job.key,
+    name: job.name,
+    result: recordedResult(job),
+    reason: job.reason,
+    elapsed: job.elapsed,
+    steps: job.steps,
   }));
   const { identity, elapsed, peak } = run;
   const record = { version: 1, identity, elapsed, peak, jobs };
@@ -226,19 +252,20 @@ export async function main(argv) {
     host: { platform: process.platform, arch: process.arch, containerArch: machine.arch },
     readAction: (path) => candidate.reader.read(`${path}/action.yml`),
   };
+  const plan = await dryRun(candidate, environment, directory);
   if (options.list) {
-    printPlan(await listOnly({ ...candidate, directory }, environment, limits).run());
+    printPlan(plan);
     rmSync(directory, { recursive: true });
     return 0;
   }
+  const selects = selection(options.jobs, plan, candidate.workflows);
   const runId = directory.split("run-").at(-1).toLowerCase();
   const run = await measure(
     candidate,
     options,
-    { contexts, environment, limits, runId },
+    { contexts, environment, limits, runId, selects },
     directory,
   );
-  rmSync(candidate.origin, { recursive: true });
   writeRecord(run);
   process.stdout.write(`\n${renderReport(run)}`);
   return exitCode(summarize(run.jobs));

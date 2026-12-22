@@ -23,6 +23,11 @@ function uncheckedSteps(job) {
     .map((step) => `${job.name}: ${step.name} (${step.unchecked})`);
 }
 
+/** A job with a step this machine could not answer. It has no verdict, whatever else passed. */
+export function isPartial(job) {
+  return (job.steps ?? []).some((step) => step.unchecked !== undefined);
+}
+
 /** Jobs the caller left out share one line; every job this machine cannot answer has its own. */
 function uncheckedJobs(jobs) {
   const open = jobs.filter((job) => job.result === undefined);
@@ -38,9 +43,11 @@ function uncheckedJobs(jobs) {
 export function summarize(jobs) {
   const ran = jobs.filter((job) => job.result !== undefined);
   const failed = ran.filter((job) => job.result === "failure");
+  const green = ran.filter((job) => job.result === "success");
   return {
     failed,
-    passed: ran.filter((job) => job.result === "success"),
+    passed: green.filter((job) => !isPartial(job)),
+    partial: green.filter(isPartial),
     unchecked: [...uncheckedJobs(jobs), ...ran.flatMap(uncheckedSteps)],
     verdict: failed.length > 0 ? "failed" : "passed",
   };
@@ -84,7 +91,12 @@ export function renderReport(run) {
   if (summary.unchecked.length > 0) {
     rows.push("", "NOT CHECKED", ...summary.unchecked.map((entry) => `  ${entry}`));
   }
-  rows.push("", "PASSED");
-  for (const job of summary.passed) rows.push(`  ${job.name} (${minutes(job.elapsed)})`);
+  for (const [title, jobs] of [
+    ["PARTLY CHECKED (the missing steps are listed above)", summary.partial],
+    ["PASSED", summary.passed],
+  ]) {
+    if (jobs.length === 0) continue;
+    rows.push("", title, ...jobs.map((job) => `  ${job.name} (${minutes(job.elapsed)})`));
+  }
   return `${rows.join("\n")}\n`;
 }

@@ -156,7 +156,9 @@ function commonDirectory(paths) {
 
 /** The files an upload selects and the directory their names are relative to. */
 function selectUpload(inputs, workspace) {
-  const patterns = lines(inputs.path).map((path) => path.replace(/\/+$/u, ""));
+  const patterns = lines(inputs.path).map((path) =>
+    path.endsWith("/") ? path.slice(0, -1) : path,
+  );
   const roots = patterns.map((path) => {
     const segments = path.split("/");
     const wildcard = segments.findIndex((segment) => segment.includes("*"));

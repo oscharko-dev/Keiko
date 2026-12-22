@@ -2,7 +2,6 @@
 // (docs/qa/local-ci.md). The workflow files are the only source: this module holds no list of
 // checks. What it does hold is the short register below of what cannot be answered here.
 
-import { matchesGlob } from "node:path";
 import { parse } from "yaml";
 
 import { evaluateCondition, expressionScope, interpolate, withoutToken } from "./expressions.mjs";
@@ -39,6 +38,9 @@ export const STAND_INS = Object.freeze([
   },
 ]);
 
+/** Commands that judge the pull request's title and text, which do not exist before the push. */
+const PULL_REQUEST_TEXT_COMMANDS = ["node scripts/check-review-bot-suppression.mjs"];
+
 /** The dependency install the prepared image performs once (see job-agent.mjs). */
 export const INSTALL_COMMAND = "npm ci --ignore-scripts";
 
@@ -54,12 +56,23 @@ function pullRequestTrigger(workflow) {
   return Object.hasOwn(triggers, "pull_request") ? (triggers.pull_request ?? {}) : undefined;
 }
 
+const GLOB_PARTS = /\*\*\/|\*\*|\*|[^*]+/gu;
+const GLOB_MEANING = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*" };
+
+/** A path or branch pattern as GitHub reads it: hidden files match like any other. */
+function filterPattern(pattern) {
+  if (/[?+[\]]/u.test(pattern)) throw new Error(`Unsupported filter pattern ${pattern}`);
+  const parts = pattern.match(GLOB_PARTS) ?? [];
+  const source = parts.map((part) => GLOB_MEANING[part] ?? RegExp.escape(part)).join("");
+  return new RegExp(`^${source}$`, "u");
+}
+
 /** GitHub's ordered filter: the last matching pattern decides, `!` excludes. */
 function filterMatches(patterns, value) {
   let included = false;
   for (const pattern of patterns) {
     const excludes = pattern.startsWith("!");
-    if (matchesGlob(value, excludes ? pattern.slice(1) : pattern)) included = !excludes;
+    if (filterPattern(excludes ? pattern.slice(1) : pattern).test(value)) included = !excludes;
   }
   return included;
 }
@@ -93,13 +106,15 @@ function sameEntries(combination, subset) {
   return Object.entries(subset).every(([key, value]) => combination[key] === value);
 }
 
-/** An include entry extends the legs it agrees with; one that fits none becomes a leg of its own. */
-function applyInclude(legs, entry, axes) {
+/**
+ * An include entry extends every original leg whose axis values it does not contradict. One that
+ * fits none becomes a leg of its own.
+ */
+function applyInclude(legs, added, entry, axes) {
   const shared = Object.fromEntries(Object.entries(entry).filter(([key]) => key in axes));
   const extended = legs.filter((leg) => sameEntries(leg, shared));
-  if (Object.keys(shared).length === 0 || extended.length === 0) return [...legs, { ...entry }];
   for (const leg of extended) Object.assign(leg, entry);
-  return legs;
+  if (extended.length === 0) added.push({ ...entry });
 }
 
 /** Expands `strategy.matrix`; a job without one has a single leg `null`. */
@@ -117,8 +132,9 @@ export function expandMatrix(strategy, scope) {
     legs = legs.flatMap((leg) => values.map((value) => ({ ...leg, [key]: value })));
   }
   legs = legs.filter((leg) => !exclude.some((entry) => sameEntries(leg, entry)));
-  for (const entry of include) legs = applyInclude(legs, entry, axes);
-  return legs;
+  const added = [];
+  for (const entry of include) applyInclude(legs, added, entry, axes);
+  return [...legs, ...added];
 }
 
 // ---- lanes -------------------------------------------------------------------------------------
@@ -146,13 +162,15 @@ function needsAdministrator(steps) {
   );
 }
 
+/** Job settings that change what a step does and that this command does not implement. */
+const UNSUPPORTED_SETTINGS = ["container", "services", "defaults", "continue-on-error"];
+
 /** Where one leg runs: `{ lane }`, or `{ reason }` when this machine cannot answer it. */
 export function placement(job, leg, host) {
   const { lane, reason } = laneOf(job.runsOn);
   if (reason !== undefined) return { reason };
-  if (["container", "services"].some((key) => job.definition[key] !== undefined)) {
-    return { reason: "uses a job container" };
-  }
+  const unsupported = UNSUPPORTED_SETTINGS.find((key) => job.definition[key] !== undefined);
+  if (unsupported !== undefined) return { reason: `uses the job setting ${unsupported}` };
   if (lane === "linux") {
     const x64 = X64_ONLY_LEGS.find(
       (entry) =>
@@ -181,6 +199,9 @@ function stepLabel(step) {
 function resolveSteps(steps, readAction) {
   return steps.map((step) => {
     const labelled = { ...step, label: stepLabel(step) };
+    if (PULL_REQUEST_TEXT_COMMANDS.includes(step.run?.trim())) {
+      labelled.unavailable = "the pull request's title and text";
+    }
     if (step.uses === undefined || !step.uses.startsWith("./")) return labelled;
     const action = parse(readAction(step.uses.slice(2)));
     if (action.runs.using !== "composite") return labelled;
@@ -201,9 +222,21 @@ function needsContext(definition, finished) {
   );
 }
 
+/** Every job `id` depends on, directly or through another job. */
+export function ancestors(workflow, id) {
+  const found = new Set();
+  const visit = (job) => {
+    for (const need of neededJobs(workflow.definition.jobs[job])) {
+      if (!found.has(need)) visit(need);
+      found.add(need);
+    }
+  };
+  visit(id);
+  return [...found];
+}
+
 /** The scope a job's own `if`, matrix and name are evaluated in. */
-function jobScope(contexts, needs, extra = {}) {
-  const results = Object.values(needs).map(({ result }) => result);
+function jobScope(contexts, needs, results, extra = {}) {
   return expressionScope(
     { ...contexts, github: withoutToken(contexts.github), needs, ...extra },
     {
@@ -221,9 +254,9 @@ function register(entries, workflow, id) {
 }
 
 function legOf(workflow, id, leg, context) {
-  const { contexts, needs, steps } = context;
+  const { contexts, needs, results, steps } = context;
   const definition = workflow.definition.jobs[id];
-  const scope = jobScope(contexts, needs, { matrix: leg });
+  const scope = jobScope(contexts, needs, results, { matrix: leg });
   const job = {
     workflow: workflow.file,
     id,
@@ -231,10 +264,11 @@ function legOf(workflow, id, leg, context) {
     steps,
     runsOn: interpolate(definition["runs-on"], scope),
   };
-  const suffix = leg === null ? "" : ` (${Object.values(leg).join(", ")})`;
+  const values = Object.values(leg ?? {});
+  const suffix = leg === null ? "" : ` (${values.join(", ")})`;
   return {
     ...job,
-    key: `${workflow.file}/${id}${leg === null ? "" : `/${Object.values(leg).join("-")}`}`,
+    key: [workflow.file, id, ...(leg === null ? [] : [values.join("-")])].join("/"),
     name:
       definition.name === undefined
         ? `${id}${suffix}`
@@ -250,6 +284,17 @@ function legOf(workflow, id, leg, context) {
   };
 }
 
+/** True when the job's condition would read the answer of a job that was not checked. */
+function dependsOnUnchecked(condition, missing) {
+  const text = String(condition ?? "");
+  return missing.some((id) => text.includes(`needs.${id}.`)) || /\bfailure\s*\(/u.test(text);
+}
+
+function wholeJob(workflow, id, reason) {
+  const name = workflow.definition.jobs[id].name ?? id;
+  return [{ id, key: `${workflow.file}/${id}`, name: name.includes("${{") ? id : name, reason }];
+}
+
 /**
  * The legs of one job, once every job it needs has finished. An empty list means its `if` is false.
  */
@@ -257,19 +302,24 @@ export function planJob(workflow, id, finished, environment) {
   const definition = workflow.definition.jobs[id];
   const needs = needsContext(definition, finished);
   const { contexts, host, readAction } = environment;
-  const scope = jobScope(contexts, needs);
-  if (!evaluateCondition(definition.if, scope)) return [];
-  const missing = neededJobs(definition).filter((need) => finished.get(need).unchecked);
+  const before = ancestors(workflow, id);
+  const missing = before.filter((need) => finished.get(need).unchecked);
+  // Skipped ancestors further up are normal; only a job's own needs must all have succeeded.
+  const failed = before.map((need) => finished.get(need).result).filter((r) => r === "failure");
+  const results = [...failed, ...Object.values(needs).map(({ result }) => result)];
+  const scope = jobScope(contexts, needs, results);
+  const undecided = missing.length > 0 && dependsOnUnchecked(definition.if, missing);
+  if (!undecided && !evaluateCondition(definition.if, scope)) return [];
   if (missing.length > 0) {
-    const reason = `waits for ${missing.join(", ")}, not checked here`;
-    return [{ key: `${workflow.file}/${id}`, name: id, reason }];
+    return wholeJob(workflow, id, `waits for ${missing.join(", ")}, not checked here`);
   }
-  if (definition.uses !== undefined) {
-    return [{ key: `${workflow.file}/${id}`, name: id, reason: "calls another workflow" }];
+  if (definition.uses !== undefined) return wholeJob(workflow, id, "calls another workflow");
+  if (workflow.definition.defaults !== undefined) {
+    return wholeJob(workflow, id, "uses the workflow setting defaults");
   }
   const steps = resolveSteps(definition.steps, readAction);
   return expandMatrix(definition.strategy, scope).map((leg) =>
-    legOf(workflow, id, leg, { contexts, needs, steps, host }),
+    legOf(workflow, id, leg, { contexts, needs, results, steps, host }),
   );
 }
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { exitCode, logTail, renderReport, summarize } from "../lib/ci-local/report.mjs";
 import {
+  availableMemory,
   containerBudget,
   LoadMonitor,
   openFiles,
@@ -149,7 +150,35 @@ describe("the scheduler", () => {
     const jobs = byName(await localRun(lane, { selects }).run.run());
     expect(lane.order).toEqual(["scope", "quick"]);
     expect(jobs["Slow suite"].reason).toBe("not selected for this run");
-    expect(jobs.after.reason).toBe("waits for slow, not checked here");
+    expect(jobs["After the slow suite"].reason).toBe("waits for slow, not checked here");
+  });
+});
+
+describe("a run narrowed with --job", () => {
+  const change = { action: "synchronize", baseRef: "dev", paths: ["a.ts"] };
+  const workflows = triggeredWorkflows({ "ci.yml": WORKFLOW }, change);
+  const planOf = async () => localRun(recordingLane()).run.run();
+
+  it("runs the named job with everything it needs and lists the rest", async () => {
+    const selects = selection(["after the"], await planOf(), workflows);
+    const lane = recordingLane();
+    const jobs = await localRun(lane, { selects }).run.run();
+    expect(lane.order).toEqual(["scope", "slow", "after"]);
+    expect(jobs).toHaveLength(6);
+  });
+
+  it("lists every job even when nothing could run", async () => {
+    const jobs = await localRun(recordingLane(), { selects: () => false }).run.run();
+    expect(jobs).toHaveLength(6);
+  });
+
+  it("refuses a name no job has", async () => {
+    const plan = await planOf();
+    expect(() => selection(["slow", "typo"], plan, workflows)).toThrow('"typo"');
+  });
+
+  it("selects everything without --job", () => {
+    expect(selection([], [], [])({ id: "ui" })).toBe(true);
   });
 });
 
@@ -204,6 +233,13 @@ describe("the report", () => {
     }
   });
 
+  it("never lists a job with an unanswered step as passed", () => {
+    const text = render([passed, partial]);
+    expect(text.split("\nPASSED\n")[1]).toBe("  Lint (1.0 min)\n");
+    expect(text).toContain("PARTLY CHECKED (the missing steps are listed above)\n  Scan (1.0 min)");
+    expect(summarize([passed, partial])).toMatchObject({ passed: [passed], partial: [partial] });
+  });
+
   it("names the failed step, its log and everything that was not checked", () => {
     const text = render([passed, failed, windows, left, left, partial]);
     expect(text).toContain("RED: 1 job(s) failed.");
@@ -242,38 +278,79 @@ describe("the load limits", () => {
     expect(containerBudget({ cpuCount: 16, memoryBytes: 115 * GIB }).parallel).toBe(6);
     expect(containerBudget({ cpuCount: 4, memoryBytes: 115 * GIB }).parallel).toBe(1);
     expect(containerBudget({ cpuCount: 16, memoryBytes: 40 * GIB }).parallel).toBe(2);
-    expect(containerBudget({ cpuCount: 16, memoryBytes: 115 * GIB }, 3).parallel).toBe(3);
-    expect(containerBudget({ cpuCount: 2, memoryBytes: 15 * GIB }, 9)).toMatchObject({
-      cpus: 2,
-      parallel: 1,
+    expect(containerBudget({ cpuCount: 16, memoryBytes: 115 * GIB }, 3)).toMatchObject({
+      cpus: 4,
+      parallel: 3,
     });
   });
 
-  it("starts another job only when the last one has settled and the processors have room", () => {
-    let now = 0;
+  it("never gives all containers together more than 90 % of the machine", () => {
+    for (const cpuCount of [2, 4, 10, 12, 16, 24]) {
+      for (const memoryBytes of [18 * GIB, 64 * GIB, 115 * GIB]) {
+        const budget = containerBudget({ cpuCount, memoryBytes });
+        expect(budget.cpus * budget.parallel).toBeLessThanOrEqual(cpuCount * 0.9);
+        expect(budget.memory * budget.parallel).toBeLessThanOrEqual(memoryBytes * 0.9);
+      }
+    }
+  });
+
+  function monitorWith(state) {
     const times = { idle: 0, total: 0 };
-    const use = (busy) => {
-      times.idle += (1 - busy) * 100;
-      times.total += 100;
-    };
-    const monitor = new LoadMonitor({
-      now: () => now,
-      readCpu: () => ({ ...times }),
+    return new LoadMonitor({
+      now: () => state.now,
+      readCpu: () => {
+        times.idle += (1 - state.busy) * 100;
+        times.total += 100;
+        return { ...times };
+      },
       readFiles: () => 42,
+      readMemory: () => state.available,
+      memoryBytes: 128 * GIB,
     });
+  }
+
+  it("starts another job only when the last one has settled and the processors have room", () => {
+    const state = { now: 0, busy: 0.2, available: 100 * GIB };
+    const monitor = monitorWith(state);
     monitor.started();
-    use(0.2);
     monitor.sample();
     expect(monitor.admits(0, 4)).toBe(true);
     expect(monitor.admits(1, 4)).toBe(false);
-    now = 20_000;
+    state.now = 20_000;
     expect(monitor.admits(1, 4)).toBe(true);
     expect(monitor.admits(4, 4)).toBe(false);
-    use(0.8);
+    state.busy = 0.8;
     monitor.sample();
     expect(monitor.admits(1, 4)).toBe(false);
     expect(monitor.peak).toMatchObject({ openFiles: 42 });
     expect(monitor.peak.cpu).toBeCloseTo(0.8);
+  });
+
+  it("starts another job only when its memory fits below the reserve", () => {
+    const state = { now: 60_000, busy: 0.1, available: 28 * GIB };
+    const monitor = monitorWith(state);
+    monitor.sample();
+    expect(monitor.admits(1, 4)).toBe(false);
+    state.available = 30 * GIB;
+    monitor.sample();
+    expect(monitor.admits(1, 4)).toBe(true);
+    expect(monitor.peak.memory).toBeCloseTo(100 / 128);
+  });
+
+  it("counts what macOS can give back as available memory", () => {
+    const report = [
+      "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+      "Pages free:                               100.",
+      "Pages active:                          900000.",
+      "Pages inactive:                           200.",
+      "Pages speculative:                         30.",
+      "Pages purgeable:                            4.",
+    ].join("\n");
+    expect(availableMemory("darwin", () => report)).toBe(334 * 16_384);
+  });
+
+  it.skipIf(process.platform !== "linux")("reads the available memory of a Linux machine", () => {
+    expect(availableMemory("linux")).toBeGreaterThan(0);
   });
 
   it.skipIf(process.platform === "win32")("counts the open files of this machine", () => {
@@ -284,20 +361,12 @@ describe("the load limits", () => {
 
 describe("the options", () => {
   it("defaults to the whole pull request against dev", () => {
-    expect(readOptions([])).toMatchObject({ base: "origin/dev", jobs: [], list: false });
+    expect(readOptions([])).toMatchObject({ base: undefined, jobs: [], list: false });
+    expect(readOptions(["--job", "Core"]).jobs).toEqual(["core"]);
     expect(readOptions(["--max-parallel", "3"]).parallel).toBe(3);
   });
 
   it.each(["0", "x", "100", "-1", "1.5"])("refuses %s parallel jobs", (value) => {
     expect(() => readOptions([`--max-parallel=${value}`])).toThrow("--max-parallel");
-  });
-
-  it("keeps the scope jobs in a narrowed run", () => {
-    const { jobs } = readOptions(["--job", "Core"]);
-    const selects = selection(jobs);
-    expect(selects({ id: "change-scope", name: "Change scope" })).toBe(true);
-    expect(selects({ id: "core-quality", name: "Core quality" })).toBe(true);
-    expect(selects({ id: "ui", name: "ui" })).toBe(false);
-    expect(selection([])({ id: "ui", name: "ui" })).toBe(true);
   });
 });

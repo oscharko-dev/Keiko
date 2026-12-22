@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { hashFiles, parseCommandFile, runJob } from "../lib/ci-local/job-agent.mjs";
-import { createCandidate, gitIn, sealOrigin } from "../lib/ci-local/candidate.mjs";
+import { createCandidate, currentBase, gitIn, sealOrigin } from "../lib/ci-local/candidate.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
 let root;
@@ -136,6 +136,28 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect((await runJob(specOf(steps, { standIns }))).result).toBe("failure");
   });
 
+  it("does not run or skip a step that reads the answer of an unchecked step", async () => {
+    const result = await runJob(
+      specOf([
+        { id: "ask", run: "true", env: { TOKEN: "${{ secrets.X }}" } },
+        { if: "${{ steps.ask.outputs.scan == 'yes' }}", run: "true" },
+        { run: "echo ${{ steps.ask.outputs.file }}" },
+        { run: "true" },
+      ]),
+    );
+    expect(result.steps.map(({ unchecked }) => unchecked !== undefined)).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("does not answer a step the plan marks as unavailable", async () => {
+    const result = await runJob(specOf([{ run: "true", unavailable: "the title" }]));
+    expect(result.steps[0].unchecked).toContain("the title");
+  });
+
   it("does not turn an unknown action or shell into a pass", async () => {
     const steps = [{ uses: "some/action@v1" }, { shell: "pwsh", run: "exit 0" }];
     const result = await runJob(specOf(steps));
@@ -161,6 +183,12 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
   it("stops a step at its time limit", async () => {
     const result = await runJob(specOf([{ run: "sleep 30", "timeout-minutes": 0.005 }]));
     expect(result.result).toBe("failure");
+  });
+
+  it("counts the job's time limit over all its steps", async () => {
+    const steps = [{ run: "sleep 0.3" }, { run: "sleep 30", "timeout-minutes": 5 }];
+    const result = await runJob(specOf(steps, { timeoutMinutes: 0.01 }));
+    expect(outcomes(result)).toEqual(["success", "failure"]);
   });
 
   it("takes the prepared install once and repeats the command for real afterwards", async () => {
@@ -314,6 +342,16 @@ describe.skipIf(process.platform === "win32")("the merge candidate", () => {
     rmSync(join(root, "workspace", ".git"), { recursive: true });
     await runJob(spec);
     expect(existsSync(left)).toBe(false);
+  });
+
+  it("refuses a base that GitHub has already left behind", () => {
+    const { directory, git } = repository();
+    const clone = join(root, "clone");
+    execFileSync(resolveHostExecutable("git"), ["clone", "--quiet", directory, clone]);
+    expect(currentBase(clone, "dev")).toBe(git("rev-parse", "dev"));
+    git("checkout", "--quiet", "dev");
+    git("commit", "--quiet", "--allow-empty", "-m", "moved");
+    expect(() => currentBase(clone, "dev")).toThrow("git fetch origin dev");
   });
 
   it("refuses uncommitted changes, a conflict and a shallow clone with a clear instruction", () => {

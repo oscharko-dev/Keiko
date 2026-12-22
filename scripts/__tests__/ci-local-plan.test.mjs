@@ -98,6 +98,12 @@ describe("which workflows a pull request starts", () => {
     expect(runs({ branches: ["main"] })).toBe(false);
     expect(runs({ types: ["closed"] })).toBe(false);
     expect(() => runs({ "paths-ignore": ["docs/**"] })).toThrow("paths-ignore");
+    expect(runs({ paths: ["packages/**"] }, { paths: ["packages/ui/.stylelintrc.json"] })).toBe(
+      true,
+    );
+    expect(runs({ paths: ["**/a.md"] }, { paths: ["a.md"] })).toBe(true);
+    expect(runs({ paths: ["a.ts"] }, { paths: ["axts"] })).toBe(false);
+    expect(() => runs({ paths: ["docs/?.md"] })).toThrow("docs/?.md");
   });
 
   it("reads the short trigger forms", () => {
@@ -125,6 +131,14 @@ describe("matrix expansion", () => {
       { shard: 1, os: "y" },
       { shard: 2, os: "x", extra: true },
       { os: "z" },
+    ]);
+  });
+
+  it("adds an include entry without an axis to every leg, as GitHub does", () => {
+    const strategy = { matrix: { a: [1, 2], include: [{ extra: true }] } };
+    expect(expandMatrix(strategy, scope)).toEqual([
+      { a: 1, extra: true },
+      { a: 2, extra: true },
     ]);
   });
 
@@ -177,6 +191,12 @@ describe("the register of local answers", () => {
     expect(strategy.matrix.include.map((leg) => leg[entry.key])).toContain(entry.value);
   });
 
+  it("does not answer the check of a title and text that do not exist yet", () => {
+    const leg = planAll(workflow("ci.yml")).find(({ id }) => id === "verified-tree");
+    const step = leg.steps.find(({ run }) => run?.includes("check-review-bot-suppression"));
+    expect(step.unavailable).toContain("title and text");
+  });
+
   it("knows every action of the Linux jobs or lists it as answered only by GitHub", () => {
     const onlyOnGitHub = new Set();
     for (const found of triggeredWorkflows(FILES, CHANGE)) {
@@ -221,9 +241,10 @@ describe("placement", () => {
   it("refuses runners, containers and hosts it cannot reproduce", () => {
     expect(placement(job(["self-hosted"]), null, MAC).reason).toContain("does not offer");
     expect(placement(job("gpu-large"), null, MAC).reason).toContain("gpu-large");
-    expect(placement(job("ubuntu-latest", [], { services: {} }), null, MAC).reason).toContain(
-      "container",
-    );
+    for (const setting of ["container", "services", "defaults", "continue-on-error"]) {
+      const { reason } = placement(job("ubuntu-latest", [], { [setting]: {} }), null, MAC);
+      expect(reason).toContain(setting);
+    }
     const linuxHost = { platform: "linux", arch: "x64", containerArch: "x64" };
     expect(placement(job("macos-15"), null, linuxHost).reason).toContain("Apple silicon");
   });
@@ -244,6 +265,44 @@ describe("jobs that depend on others", () => {
   it("skips a job after a failed need, as GitHub does", () => {
     const finished = new Map([["first", { result: "failure", outputs: {}, unchecked: false }]]);
     expect(planJob(found, "second", finished, ENVIRONMENT)).toEqual([]);
+  });
+
+  it("lets a failure further up decide success() and failure(), as GitHub does", () => {
+    const chain = {
+      file: "w.yml",
+      definition: {
+        jobs: {
+          first: { steps: [] },
+          always: { needs: "first", steps: [] },
+          plain: { "runs-on": "ubuntu-latest", needs: "always", steps: [] },
+          alarm: { "runs-on": "ubuntu-latest", needs: "always", if: "failure()", steps: [] },
+        },
+      },
+    };
+    const finished = new Map([
+      ["first", { result: "failure", outputs: {}, unchecked: false }],
+      ["always", { result: "success", outputs: {}, unchecked: false }],
+    ]);
+    expect(planJob(chain, "plain", finished, ENVIRONMENT)).toEqual([]);
+    expect(planJob(chain, "alarm", finished, ENVIRONMENT)).toHaveLength(1);
+  });
+
+  it.each(["failure()", "needs.windows.outputs.x == 'y'"])(
+    "keeps a job in the report whose condition %s reads an unchecked job",
+    (condition) => {
+      const jobs = { ...definition.jobs, reader: { needs: "windows", if: condition, steps: [] } };
+      const workflowFile = { file: "w.yml", definition: { jobs } };
+      const finished = new Map([
+        ["windows", combineLegs(planJob(found, "windows", new Map(), ENVIRONMENT))],
+      ]);
+      const [leg] = planJob(workflowFile, "reader", finished, ENVIRONMENT);
+      expect(leg.reason).toContain("waits for windows");
+    },
+  );
+
+  it("does not run a workflow whose defaults change its steps", () => {
+    const changed = { file: "w.yml", definition: { ...definition, defaults: { run: {} } } };
+    expect(planJob(changed, "first", new Map(), ENVIRONMENT)[0].reason).toContain("defaults");
   });
 
   it("does not judge a gate over jobs that were not checked, nor a called workflow", () => {

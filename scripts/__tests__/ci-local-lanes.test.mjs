@@ -73,7 +73,9 @@ case "$1" in
       rm) exit 0 ;;
     esac
     [ -f "$state/$(echo "$3" | cut -d: -f1)" ] ;;
-  build) touch "$state/keiko-ci-runner" ;;
+  build)
+    if [ -f "$state/hang" ]; then touch "$state/hanging"; exec sleep 60; fi
+    touch "$state/keiko-ci-runner" ;;
   commit) touch "$state/keiko-ci-deps" ;;
   exec) case "$*" in *" bash "*) cat > "$state/install"; [ ! -f "$state/install-fails" ] ;; esac ;;
   run) case "$*" in *job-agent.mjs*) cat > "$state/spec"; [ ! -f "$state/crash" ] || exit 137 ;; esac ;;
@@ -188,6 +190,15 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     });
   });
 
+  it("ends a docker command that is still running, such as the first install", async () => {
+    state("hang");
+    const lane = linuxLane();
+    const refused = expect(lane.prepare(PREPARE)).rejects.toThrow("docker build failed");
+    await vi.waitUntil(() => existsSync(join(root, "state", "hanging")));
+    await lane.dispose();
+    await refused;
+  });
+
   it("removes only its own containers and volumes", async () => {
     state("leftover");
     await linuxLane().dispose();
@@ -226,13 +237,14 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     expect(result.steps).toMatchObject([{ outcome: "failure" }]);
   });
 
-  it("ends the processes of a running job when the run is aborted", async () => {
+  it.each(["dispose", "Ctrl-C"])("ends the processes of a running job on %s", async (how) => {
     const lane = macLane();
     const started = join(root, "started");
     const run = `touch "${started}"; while :; do sleep 0.05; done`;
     const pending = lane.execute(jobOf([{ run }]), logFile());
     await vi.waitUntil(() => existsSync(started));
-    lane.dispose();
+    if (how === "Ctrl-C") for (const agent of lane.agents.keys()) agent.kill("SIGINT");
+    else await lane.dispose();
     // The step inherits the agent's output, and the lane answers only once every holder closed it.
     expect(await pending).toMatchObject({ result: "failure" });
   });

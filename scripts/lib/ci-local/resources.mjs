@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { cpus, freemem, totalmem } from "node:os";
+import { cpus, totalmem } from "node:os";
 
 /**
  * A hosted runner has 4 cores and 16 GB, and so does every container. The memory limit is part of
@@ -18,12 +18,31 @@ const CEILING = 0.9;
 const ADMISSION_CPU = 0.7;
 const SETTLE_MS = 20_000;
 
-/** The size of one job container and how many may run at once inside this Docker machine. */
+/**
+ * The size of one job container and how many may run at once inside this Docker machine. Together
+ * they never get more than 90 % of its processors and memory. A job averages about two processors,
+ * so more jobs with a smaller share each finish earlier than fewer jobs with four.
+ */
 export function containerBudget({ cpuCount, memoryBytes }, requested) {
   const byMemory = Math.floor((memoryBytes * CEILING) / RUNNER_MEMORY_BYTES);
   const byCpu = Math.floor((cpuCount * CEILING) / (RUNNER_CPUS / 2));
   const parallel = Math.max(1, Math.min(byMemory, byCpu, requested ?? Number.POSITIVE_INFINITY));
-  return { cpus: Math.min(RUNNER_CPUS, cpuCount), memory: RUNNER_MEMORY_BYTES, parallel };
+  const share = Math.floor(((cpuCount * CEILING) / parallel) * 10) / 10;
+  return { cpus: Math.min(RUNNER_CPUS, share), memory: RUNNER_MEMORY_BYTES, parallel };
+}
+
+/** Memory a new program can use, in bytes. On macOS "free" leaves out what caches give back. */
+export function availableMemory(platform = process.platform, run = execFileSync) {
+  if (platform === "darwin") {
+    const report = run("/usr/bin/vm_stat", [], { encoding: "utf8" });
+    const pageSize = Number(/page size of (\d+) bytes/u.exec(report)?.[1]);
+    const pages = ["free", "inactive", "speculative", "purgeable"].map((kind) =>
+      Number(new RegExp(`Pages ${kind}: +(\\d+)`, "u").exec(report)?.[1]),
+    );
+    return pageSize * pages.reduce((sum, count) => sum + count, 0);
+  }
+  const kilobytes = /^MemAvailable: +(\d+) kB$/mu.exec(readFileSync("/proc/meminfo", "utf8"))?.[1];
+  return Number(kilobytes) * 1024;
 }
 
 function cpuTimes() {
@@ -49,13 +68,22 @@ export function openFiles(platform = process.platform) {
 
 /** Samples the machine and answers whether one more job may start. */
 export class LoadMonitor {
-  constructor({ now = Date.now, readCpu = cpuTimes, readFiles = openFiles } = {}) {
+  constructor({
+    now = Date.now,
+    readCpu = cpuTimes,
+    readFiles = openFiles,
+    readMemory = availableMemory,
+    memoryBytes = totalmem(),
+  } = {}) {
     this.now = now;
+    this.readMemory = readMemory;
+    this.memoryBytes = memoryBytes;
     this.readCpu = readCpu;
     this.readFiles = readFiles;
     this.previous = readCpu();
     this.lastStart = Number.NEGATIVE_INFINITY;
     this.busy = 1;
+    this.available = 0;
     this.peak = { cpu: 0, memory: 0, openFiles: 0 };
   }
 
@@ -65,7 +93,8 @@ export class LoadMonitor {
     if (total > 0) this.busy = 1 - (current.idle - this.previous.idle) / total;
     this.previous = current;
     this.peak.cpu = Math.max(this.peak.cpu, this.busy);
-    this.peak.memory = Math.max(this.peak.memory, 1 - freemem() / totalmem());
+    this.available = this.readMemory();
+    this.peak.memory = Math.max(this.peak.memory, 1 - this.available / this.memoryBytes);
     this.peak.openFiles = Math.max(this.peak.openFiles, this.readFiles());
   }
 
@@ -76,6 +105,7 @@ export class LoadMonitor {
   admits(running, parallel) {
     if (running === 0) return true;
     if (running >= parallel || this.now() - this.lastStart < SETTLE_MS) return false;
-    return this.busy < ADMISSION_CPU;
+    const reserve = this.memoryBytes * (1 - CEILING);
+    return this.busy < ADMISSION_CPU && this.available > RUNNER_MEMORY_BYTES + reserve;
   }
 }

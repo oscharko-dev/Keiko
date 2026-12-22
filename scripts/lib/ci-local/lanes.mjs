@@ -16,7 +16,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -148,6 +148,7 @@ export class LinuxLane {
     this.artifacts = `keiko-ci-artifacts-${runId}`;
     this.label = `keiko-ci-run=${runId}`;
     this.prepared = false;
+    this.clients = new Set();
   }
 
   static async machine(docker = resolveHostExecutable("docker")) {
@@ -165,8 +166,22 @@ export class LinuxLane {
     };
   }
 
+  /** Runs one docker command that `dispose` can end. */
+  async client(args, log, input) {
+    let client;
+    const started = (child) => {
+      client = child;
+      this.clients.add(child);
+    };
+    try {
+      return await runLogged(this.docker, args, { log, input, started });
+    } finally {
+      this.clients.delete(client);
+    }
+  }
+
   async run(args, log, input) {
-    const code = await runLogged(this.docker, args, { log, input });
+    const code = await this.client(args, log, input);
     if (code !== 0)
       throw new Error(`docker ${args[0]} failed (exit ${String(code)}); see ${log.path}`);
   }
@@ -236,7 +251,7 @@ export class LinuxLane {
 
   async install(name, image, sha, log) {
     const shell = ["exec", "-i", name, "bash", "-eo", "pipefail"];
-    const code = await runLogged(this.docker, shell, { log, input: installScript(sha) });
+    const code = await this.client(shell, log, installScript(sha));
     if (code === 0) await this.run(["commit", "--change", "CMD []", name, image], log);
     return code === 0;
   }
@@ -246,10 +261,7 @@ export class LinuxLane {
     const machine = { os: "Linux", arch: this.limits.arch.toUpperCase() };
     const tools = { git: "/usr/bin/git", node: "/usr/local/bin/node", prepared: this.prepared };
     const spec = agentSpec(job, this.contexts, LINUX_PATHS, machine, tools);
-    const code = await runLogged(this.docker, this.containerArguments(name), {
-      log,
-      input: JSON.stringify(spec),
-    });
+    const code = await this.client(this.containerArguments(name), log, JSON.stringify(spec));
     const result = join(this.directory, `${digest(job.key)}.json`);
     await capture(this.docker, ["cp", `${name}:${LINUX_PATHS.result}`, result]);
     await capture(this.docker, ["rm", "-f", name]);
@@ -284,6 +296,7 @@ export class LinuxLane {
 
   /** Removes what this run created. The runner and dependency images and the cache stay. */
   async dispose() {
+    for (const client of this.clients) client.kill("SIGTERM");
     const { text } = await capture(this.docker, ["ps", "-aq", "--filter", `label=${this.label}`]);
     if (text !== "") await capture(this.docker, ["rm", "-f", ...text.split("\n")]);
     await capture(this.docker, ["volume", "rm", "-f", this.artifacts, this.shared]);
@@ -308,12 +321,14 @@ export class MacLane {
     this.origin = origin;
     this.contexts = contexts;
     this.cache = cache;
-    this.agents = new Set();
+    this.agents = new Map();
   }
 
   /** Ends the running jobs with everything they started. */
-  dispose() {
-    for (const agent of this.agents) agent.kill("SIGTERM");
+  async dispose() {
+    const running = [...this.agents];
+    for (const [agent] of running) agent.kill("SIGTERM");
+    await Promise.all(running.map(([, ended]) => ended));
   }
 
   async execute(job, log) {
@@ -341,7 +356,10 @@ export class MacLane {
       log,
       input: JSON.stringify(spec),
       env: macEnvironment(home, scratch, this.cache),
-      started: (child) => this.agents.add((agent = child)),
+      started: (child) => {
+        agent = child;
+        this.agents.set(child, new Promise((ended) => child.once("exit", ended)));
+      },
     });
     this.agents.delete(agent);
     const result = readResult(paths.result, code);
@@ -362,6 +380,6 @@ function macEnvironment(home, temp, cache) {
     KEIKO_OS_KEYCHAIN: "off",
     // Its own browsers: an install removes the ones no known checkout uses.
     PLAYWRIGHT_BROWSERS_PATH: join(cache, "ms-playwright"),
-    npm_config_cache: join(homedir(), ".npm"),
+    npm_config_cache: join(cache, "npm"),
   };
 }

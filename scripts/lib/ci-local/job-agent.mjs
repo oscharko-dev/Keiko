@@ -33,16 +33,19 @@ const MINUTE = 60_000;
 export function parseCommandFile(content) {
   const values = {};
   const rows = content.split("\n");
-  for (let index = 0; index < rows.length; index += 1) {
-    const heredoc = /^(?<name>[^=<]+)<<(?<end>.+)$/u.exec(rows[index]);
-    const separator = rows[index].indexOf("=");
+  while (rows.length > 0) {
+    const row = rows.shift();
+    const heredoc = /^(?<name>[^=<]+)<<(?<end>.+)$/u.exec(row);
+    const separator = row.indexOf("=");
     if (heredoc !== null) {
-      const end = rows.indexOf(heredoc.groups.end, index + 1);
+      const end = rows.indexOf(heredoc.groups.end);
       if (end === -1) throw new Error("Unterminated multi-line value in a command file");
-      values[heredoc.groups.name] = rows.slice(index + 1, end).join("\n");
-      index = end;
+      values[heredoc.groups.name] = rows
+        .splice(0, end + 1)
+        .slice(0, -1)
+        .join("\n");
     } else if (separator > 0) {
-      values[rows[index].slice(0, separator)] = rows[index].slice(separator + 1);
+      values[row.slice(0, separator)] = row.slice(separator + 1);
     }
   }
   return values;
@@ -83,7 +86,9 @@ class Job {
     this.posts = [];
     this.failed = false;
     this.unchecked = false;
+    this.uncheckedIds = new Set();
     this.counter = 0;
+    this.deadline = Date.now() + spec.timeoutMinutes * MINUTE;
   }
 
   scope(extra = {}) {
@@ -112,12 +117,23 @@ class Job {
     const tolerated = outcome === "failure" && details.tolerated === true;
     const conclusion = tolerated ? "success" : outcome;
     if (conclusion === "failure") this.failed = true;
-    if (details.unchecked !== undefined) this.unchecked = true;
+    if (details.unchecked !== undefined) {
+      this.unchecked = true;
+      if (step.id !== undefined) this.uncheckedIds.add(step.id);
+    }
     if (step.id !== undefined) {
       this.steps[step.id] = { outcome, conclusion, outputs: details.outputs ?? {} };
     }
     const { unchecked, seconds, standIn } = details;
     this.results.push({ name: step.label, outcome: conclusion, unchecked, seconds, standIn });
+  }
+
+  /** Why this step cannot be answered here before it is even evaluated. */
+  unavailableReason(step) {
+    if (step.unavailable !== undefined) return step.unavailable;
+    const text = JSON.stringify(step);
+    const source = [...this.uncheckedIds].find((id) => text.includes(`steps.${id}.`));
+    return source === undefined ? undefined : `the answer of the unchecked step ${source}`;
   }
 
   async runStep(step, extra) {
@@ -128,6 +144,8 @@ class Job {
     }
     const started = Date.now();
     try {
+      const unavailable = this.unavailableReason(step);
+      if (unavailable !== undefined) throw new UnavailableHereError(unavailable);
       if (!evaluateCondition(step.if, this.scope(extra))) {
         this.record(step, "skipped");
         return;
@@ -231,7 +249,9 @@ class Job {
   }
 
   childEnvironment(stepEnv, files) {
-    const { script: _script, ...commandFiles } = files;
+    const commandFiles = Object.fromEntries(
+      Object.entries(files).filter(([name]) => name !== "script"),
+    );
     return {
       ...process.env,
       ...this.spec.environment,
@@ -243,13 +263,19 @@ class Job {
     };
   }
 
+  /** The time a step may take: its own limit, or what is left of the job's. */
+  timeLimit(step) {
+    const own = Number(step["timeout-minutes"] ?? Number.POSITIVE_INFINITY) * MINUTE;
+    return Math.max(0, Math.min(own, this.deadline - Date.now()));
+  }
+
   settle(child, step, files) {
-    const minutes = Number(step["timeout-minutes"] ?? this.spec.timeoutMinutes);
+    const limit = this.timeLimit(step);
     return new Promise((resolveStep, reject) => {
       const timer = setTimeout(() => {
-        console.error(`The step exceeded its ${String(minutes)} minute limit.`);
+        console.error(`Stopped after ${(limit / MINUTE).toFixed(1)} min: the step or job limit.`);
         killGroup(child.pid);
-      }, minutes * MINUTE);
+      }, limit);
       child.once("error", (error) => {
         clearTimeout(timer);
         reject(error);
@@ -290,10 +316,13 @@ async function main() {
   const spec = JSON.parse(await text(process.stdin));
   const job = new Job(spec);
   // Every step leads its own process group, so ending the agent alone would leave them running.
-  process.once("SIGTERM", () => {
-    for (const group of job.groups) killGroup(group);
-    process.exit(143);
-  });
+  // Ctrl-C reaches this process directly, together with the command that started it.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.once(signal, () => {
+      for (const group of job.groups) killGroup(group);
+      process.exit(1);
+    });
+  }
   const result = await job.run();
   if (!existsSync(dirname(spec.paths.result))) mkdirSync(dirname(spec.paths.result));
   writeFileSync(spec.paths.result, JSON.stringify(result));
