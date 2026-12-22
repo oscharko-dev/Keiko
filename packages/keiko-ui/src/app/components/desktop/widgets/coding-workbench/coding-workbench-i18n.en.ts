@@ -1822,9 +1822,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.leftover.inFolder":
     "An earlier edit left the temporary file {name} in the folder {folder}, and Keiko can’t remove it yet.",
   "codingWorkbench.activity.leftover.inProject":
-    "An earlier edit left the temporary file {name} in the project folder, and Keiko can’t remove it yet.",
+    "An earlier edit left the temporary file {name} in this project, and Keiko can’t remove it yet.",
   "codingWorkbench.activity.leftover.next":
-    "Close other programs that use this folder, then ask Keiko to try again. If this comes back, move the temporary file out of the folder. Don’t delete it: it can hold an earlier version of your file.",
+    "Close other programs that use its folder, then ask Keiko to try again. If this comes back, move the temporary file out of that folder. Don’t delete it: it can hold an earlier version of your file.",
   "codingWorkbench.activity.editOpenFileRestored":
     "Keiko restored the files. The file is open in another program. Close it there before retrying.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":

@@ -1872,7 +1872,7 @@ function refusedEditPreparation(
     });
   return editRefused(deps, correlationId, "EDIT_WRITE_NOT_APPLIED", {
     message:
-      "Keiko kept the files as they were. Close any program using the folder and retry. If cleanup is still pending, have the folder checked.",
+      "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. Close any program using the folder and retry.",
     affectedRelativePath: prepared.pendingCleanup,
     ...evidence,
   });

@@ -15,6 +15,8 @@ let programStart: string | undefined;
 let looking: Promise<void> | null = null;
 /** A close the server has not confirmed yet; the next look at the server repeats it. */
 let unsaved = false;
+/** That close already failed once, so Keiko may have been started again since the click. */
+let lost = false;
 /** How many Workbenches of this page show a run that needs the notice. */
 let affected = 0;
 const listeners = new Set<() => void>();
@@ -27,9 +29,10 @@ function publish(next: NoticeState): void {
 
 async function settle(): Promise<void> {
   const seen = await fetchProtectionNotice();
-  // A close made while the answer was on its way is newer than the answer. One that belongs to an
-  // earlier program start is over: Keiko was started again and the notice may show once more.
-  if (unsaved && (programStart === undefined || programStart === seen.start)) {
+  // A close made just now counts for the Keiko that answers. A lost one counts only for the start it
+  // was made in: once Keiko was started again, or nobody can tell, the notice may show once more.
+  const sameStart = programStart !== undefined && programStart === seen.start;
+  if (unsaved && (!lost || sameStart)) {
     programStart = seen.start;
     if (!seen.closed) await closeProtectionNotice();
     unsaved = false;
@@ -45,6 +48,7 @@ async function look(): Promise<void> {
   try {
     await settle();
   } catch (error) {
+    lost = unsaved;
     reportClientDiagnostic(
       `[keiko] coding workbench protection notice ${unsaved ? "close" : "read"} failed`,
       {
@@ -66,6 +70,7 @@ function refresh(): void {
 
 function close(): void {
   unsaved = true;
+  lost = false;
   publish("closed");
   // A look on its way settles this close itself, or leaves it to the next one.
   void (looking ?? Promise.resolve()).then(() => {
@@ -119,6 +124,7 @@ export function resetProtectionNoticeForTests(): void {
   programStart = undefined;
   looking = null;
   unsaved = false;
+  lost = false;
   affected = 0;
   listeners.clear();
 }

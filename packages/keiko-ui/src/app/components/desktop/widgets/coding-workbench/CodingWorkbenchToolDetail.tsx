@@ -161,6 +161,7 @@ function leftoverLead(
 ): string | undefined {
   const path = leftoverFile(tool);
   if (path === undefined) return undefined;
+  // A bare name is a file at the top level, or one whose folder the server does not show.
   const cut = path.lastIndexOf("/");
   const name = path.slice(cut + 1);
   const step = tool.presentation?.refusalReason === undefined ? "read" : "edit";

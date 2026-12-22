@@ -66,7 +66,7 @@ export function CodingWorkbenchProtectionNotice({
   const t = useCodingWorkbenchTranslate();
   const id = useId();
   useLayoutEffect(
-    () => () => {
+    () => (): void => {
       // Runs just before the notice is taken off the page, while the focus is still inside it.
       if (document.getElementById(id)?.contains(document.activeElement) === true)
         focusAfter.current?.focus();

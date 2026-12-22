@@ -214,6 +214,30 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(keiko.closed).toBe(false);
   });
 
+  it("closes at once when Keiko was started again before the click", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    keiko.restart();
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("does not guess which start a lost close belongs to", async () => {
+    keiko.failing = true;
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalledTimes(2));
+    keiko.failing = false;
+    keiko.restart();
+    await settled();
+    fireEvent.focus(window);
+    expect(await screen.findByTestId(NOTICE)).toBeVisible();
+    expect(keiko.requests).not.toContain("PUT");
+  });
+
   it("keeps following the server in one Workbench after another one has left", async () => {
     const { rerender } = render(
       <>
