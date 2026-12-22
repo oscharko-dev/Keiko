@@ -428,6 +428,7 @@ export function CodingWorkbenchRunStatus({
       {action}
       <RunStatusNotes
         state={state}
+        starting={starting}
         t={t}
         answeredWithoutTools={answeredWithoutTools}
         showReadiness={showReadiness}
@@ -438,11 +439,13 @@ export function CodingWorkbenchRunStatus({
 
 function RunStatusNotes({
   state,
+  starting,
   t,
   answeredWithoutTools,
   showReadiness,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
+  readonly starting: boolean;
   readonly t: CodingWorkbenchTranslate;
   readonly answeredWithoutTools: boolean;
   readonly showReadiness: boolean;
