@@ -1215,7 +1215,9 @@ function rollback(done: readonly CompletedWrite[], error: unknown): RollbackOutc
     }
   }
   if (!complete) return "incomplete";
-  return done.length === 0 ? "not-written" : "restored";
+  // Verify every retained snapshot above. Only published effects required restoration.
+  const published = done.some(({ retained }) => retained?.verificationOnly !== true);
+  return published ? "restored" : "not-written";
 }
 
 function commit(

@@ -87,9 +87,12 @@ it.each(["link", "source unlink"])(
     io.failLink = fault === "link";
     if (fault === "source unlink") io.failUnlink = "file.txt";
     const diff = "--- a/file.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-before\n";
-    expect(() =>
-      applyPatch(info, diff, { applyEnabled: true, signal: new AbortController().signal }),
-    ).toThrow("apply failed, rolled back");
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const signal = new AbortController().signal;
+    expect(() => applyPatch(info, diff, { applyEnabled: true, signal, onRollback })).toThrow(
+      "apply failed, rolled back",
+    );
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith("not-written");
     expect(readFileSync(target, "utf8")).toBe("before\n");
     expect(readdirSync(root).sort()).toEqual(["file.txt", "package.json"]);
   },
@@ -124,6 +127,69 @@ function replaceFile(name: string, before: string, after: string): string {
 function retainedNames(root: string): string[] {
   return readdirSync(root).filter((name) => name.startsWith(".keiko-remove."));
 }
+
+it.each([
+  ["a.txt", "not-written"],
+  ["b.txt", "restored"],
+] as const)(
+  "counts only published files when replacing %s fails after linking the original",
+  (failed, outcome) => {
+    const { root, info } = makeWorkspace();
+    roots.push(root);
+    for (const name of ["a.txt", "b.txt"]) writeFileSync(join(root, name), "before\n");
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const target = realpathSync(join(root, failed));
+    let linked = false;
+    io.beforeRename.mockImplementation((_from, to) => {
+      if (realpathSync(to) !== target) return;
+      linked = statSync(target).nlink === 2;
+      throw new Error("replacement unavailable");
+    });
+    const diff = ["a.txt", "b.txt"].map((name) => replaceFile(name, "before", "after")).join("");
+    expect(() => applyPatch(info, diff, { ...enabled, onRollback })).toThrow("apply failed");
+    expect(linked).toBe(true);
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith(outcome);
+    expect(io.afterRename).toHaveBeenCalledTimes(failed === "a.txt" ? 0 : 1);
+    expect(readdirSync(root).sort()).toEqual(["a.txt", "b.txt", "package.json"]);
+    for (const name of ["a.txt", "b.txt"]) {
+      expect(readFileSync(join(root, name), "utf8")).toBe("before\n");
+      expect(statSync(join(root, name)).nlink).toBe(1);
+    }
+  },
+);
+
+it("still checks an unpublished original at rollback and leaves a concurrent file alone", () => {
+  const { root, info } = makeWorkspace();
+  roots.push(root);
+  const target = join(root, "file.txt");
+  writeFileSync(target, "before\n");
+  io.failUnlink = "file.txt";
+  const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+  const base = createContainedNodeWorkspaceWriter(root);
+  const options: ApplyDeps = {
+    ...enabled,
+    onRollback,
+    writer: {
+      ...base,
+      remove(path, retention): void {
+        if (!retention) throw new Error("Missing retention");
+        base.remove(path, {
+          ...retention,
+          retain(change): void {
+            retention.retain(change);
+            renameSync(target, target + ".old");
+            writeFileSync(target, "concurrent\n");
+          },
+        });
+      },
+    },
+  };
+  const diff = "--- a/file.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-before\n";
+  expect(() => applyPatch(info, diff, options)).toThrow("rollback incomplete");
+  expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete");
+  expect(readFileSync(target, "utf8")).toBe("concurrent\n");
+  expect(readFileSync(target + ".old", "utf8")).toBe("before\n");
+});
 
 it("keeps all three writes and attempts every discard when the second original is locked", () => {
   const { root, info } = makeWorkspace();

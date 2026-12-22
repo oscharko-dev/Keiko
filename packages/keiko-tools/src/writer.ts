@@ -41,6 +41,8 @@ export interface CommittedOriginal extends StagedOriginal {
 }
 
 export interface RetainedChange {
+  /** Staging changed the snapshot, but the original still occupies its name. */
+  readonly verificationOnly?: true;
   readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
   readonly restore: () => void;
@@ -481,6 +483,7 @@ function finishLinkedOriginal(
       // intact original and verify it again during rollback.
       const untouched = linkedSnapshot(target, expected, 1);
       retain({
+        verificationOnly: true,
         restore(): void {
           checkParent();
           assertSnapshot(target, untouched);
