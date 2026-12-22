@@ -886,7 +886,7 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
         reasonCode: "workspace-read-cleanup-pending",
       });
       expect(codingToolReadCleanupPresentation(refused)).toMatchObject({
-        affectedRelativePath: pending,
+        affectedRelativePath: `src/${pending}`,
         failureOrigin: "keiko-refused",
       });
       expect(JSON.stringify(refused)).not.toContain(pending);

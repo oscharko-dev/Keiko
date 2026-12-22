@@ -217,6 +217,53 @@ it.each(["en", "de"] as const)(
   },
 );
 
+// Nothing holds the file here: Keiko refused the step because an earlier edit left a hidden file.
+it.each(["en", "de"] as const)(
+  "names a leftover file, its folder and the next step in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const name = ".keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp";
+    const failed = (
+      tool: string,
+      presentation: NonNullable<CodingSafeActivityTool["presentation"]>,
+    ): CodingSafeActivityTool => ({
+      callId: tool,
+      tool,
+      state: "failed",
+      occurredAt: AT,
+      presentation: { ...presentation, failureOrigin: "keiko-refused" },
+    });
+    const container = renderTools([
+      failed("keiko_changeset_edit", {
+        refusalReason: "EDIT_WRITE_NOT_APPLIED",
+        affectedRelativePath: `src/deep/${name}`,
+      }),
+      failed("keiko_workspace_read", { affectedRelativePath: name }),
+    ]);
+    const words =
+      locale === "en"
+        ? {
+            edit: `Keiko changed no files. An earlier edit left the hidden file ${name} in the folder src/deep,`,
+            read: `Keiko didn’t read the file. An earlier edit left the hidden file ${name} in the project folder,`,
+            next: "move the hidden file out of the folder. Don’t delete it",
+            wrong: /open in another program|did not allow|Affected file/u,
+          }
+        : {
+            edit: `Keiko hat keine Datei geändert. Eine frühere Änderung hat die versteckte Datei ${name} im Ordner src/deep hinterlassen,`,
+            read: `Keiko hat die Datei nicht gelesen. Eine frühere Änderung hat die versteckte Datei ${name} im Projektordner hinterlassen,`,
+            next: "verschiebe die versteckte Datei aus dem Ordner. Lösche sie nicht",
+            wrong: /anderen Programm geöffnet|nicht zugelassen|Betroffene Datei/u,
+          };
+    for (const [index, lead] of [words.edit, words.read].entries()) {
+      const entry = row(container, index);
+      expect(entry).toHaveTextContent(lead);
+      expect(entry).toHaveTextContent(words.next);
+      expect(entry).not.toHaveTextContent(words.wrong);
+    }
+  },
+);
+
 it.each(["en", "de"] as const)(
   "tells the person what to do for uncertain edits and missing reviews in %s",
   async (locale) => {

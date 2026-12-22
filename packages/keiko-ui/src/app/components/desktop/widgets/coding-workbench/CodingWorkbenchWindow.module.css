@@ -1565,6 +1565,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 /* Why a call ended as it did: a plain fact in the card's secondary text, not a second alarm. */
 .cmpToolOutcome {
+  overflow-wrap: anywhere;
   margin: var(--space-1) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-body-sm);

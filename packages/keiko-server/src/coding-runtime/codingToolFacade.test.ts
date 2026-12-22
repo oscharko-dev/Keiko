@@ -2257,6 +2257,30 @@ describe("CodingToolFacade", () => {
     expect(JSON.stringify(result)).not.toContain(name);
   });
 
+  it.each([
+    ["src/deep/.keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp", true],
+    ["src/.a.ts.keiko-write.42.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp", true],
+    [".ssh/.keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp", false],
+    ["../.keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp", false],
+    ["src\\.keiko-remove.913dc4e0-e201-4365-ad80-8020c8ccaa1d.tmp", false],
+    ["src/.keiko-remove.tmp", false],
+  ])("names the folder of a leftover only when the run may read it (%s)", async (path, shown) => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_WRITE_NOT_APPLIED",
+        affectedRelativePath: path,
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(codingToolEditPresentation(result).affectedRelativePath).toBe(shown ? path : undefined);
+    expect(JSON.stringify(result)).not.toContain(path);
+  });
+
   it("keeps a legacy mutation failure out of new edit answers", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>

@@ -225,13 +225,12 @@ function governedOutcome(
 
 export const WORKSPACE_READ_CLEANUP_PENDING = "workspace-read-cleanup-pending";
 
-// These exact names are denied to file tools. Only their basename can label a pending cleanup.
-export function patchCleanupPresentationName(name: unknown): string | undefined {
-  return isCodingSafeActivityPresentationPath(name) &&
-    !/[\\/]/u.test(name) &&
-    isWriterStagingName(name)
-    ? name
-    : undefined;
+// These exact names are denied to file tools. Only such a name, in a folder the run may read, can
+// label a pending cleanup: the person needs both to find the hidden file.
+export function patchCleanupPresentationName(path: unknown): string | undefined {
+  if (!isCodingSafeActivityPresentationPath(path) || !isWriterStagingName(path)) return undefined;
+  const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  return path.includes("\\") || (folder !== "" && isDenied(folder)) ? undefined : path;
 }
 
 function governedFailureOutcome(

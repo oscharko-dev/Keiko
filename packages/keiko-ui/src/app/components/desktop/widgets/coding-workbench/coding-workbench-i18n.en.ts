@@ -1817,6 +1817,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The final check rejected the edit. Review the current files.",
   "codingWorkbench.activity.editOpenFile":
     "Keiko changed no files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
+  "codingWorkbench.activity.leftover.edit": "Keiko changed no files.",
+  "codingWorkbench.activity.leftover.read": "Keiko didn’t read the file.",
+  "codingWorkbench.activity.leftover.inFolder":
+    "An earlier edit left the hidden file {name} in the folder {folder}, and Keiko can’t remove it yet.",
+  "codingWorkbench.activity.leftover.inProject":
+    "An earlier edit left the hidden file {name} in the project folder, and Keiko can’t remove it yet.",
+  "codingWorkbench.activity.leftover.next":
+    "Close other programs that use this folder, then ask Keiko to try again. If this comes back, move the hidden file out of the folder. Don’t delete it: it can hold an earlier version of your file.",
   "codingWorkbench.activity.editOpenFileRestored":
     "Keiko restored the files. The file is open in another program. Close it there before retrying. If Keiko reports pending cleanup, have the folder checked first.",
   "codingWorkbench.activity.editRefusal.EDIT_WRITE_NOT_APPLIED":

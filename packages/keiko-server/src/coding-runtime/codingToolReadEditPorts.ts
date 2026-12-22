@@ -2385,7 +2385,9 @@ function resumeAliases(
       current: () =>
         hasLiveWorkspaceAccess(deps) && discoveryPostflight(deps, root, binding, signal, guard),
     });
-    if (pending !== undefined) return pending;
+    // The hidden name lies beside its target; the person needs the folder to find it.
+    if (pending !== undefined)
+      return relativePath.slice(0, relativePath.lastIndexOf("/") + 1) + pending;
   }
   return undefined;
 }
