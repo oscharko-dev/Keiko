@@ -7504,4 +7504,102 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",
   "modelWait.tool": "{tool} antwortet noch. Keiko wartet weiter.",
+  // Texts that only lazily loaded windows and dialogs read. They live here rather than in the
+  // core catalog, which every page loads before it starts.
+  "grounded.uncertainty.memoryKind": "Gedächtniskontext",
+  "grounded.files.capabilityUnattached":
+    "Dieses Modell liefert selbst keine verlässlichen Quellenangaben. Dieser Antwort wurden keine Quellenangaben angehängt.",
+  "grounded.promptCounters.one":
+    "{citations} Quellenangabe · {inPrompt} Dateien im Prompt · {ranking} nach Relevanz oder Budget ausgelassen · {eligibility} nicht zulässig",
+  "grounded.promptCounters.other":
+    "{citations} Quellenangaben · {inPrompt} Dateien im Prompt · {ranking} nach Relevanz oder Budget ausgelassen · {eligibility} nicht zulässig",
+  "grounded.promptCounters.unrecorded": "nicht erfasst",
+  "grounded.retrieval.semantic": "Semantische Suche wurde verwendet.",
+  "grounded.retrieval.lexical": "Die Suche verwendete nur Textabgleiche.",
+  "grounded.retrieval.reranker":
+    "Die Relevanzverfeinerung war nicht verfügbar; die ursprüngliche Rangfolge wurde verwendet.",
+  "grounded.retrieval.scopeApplied": "Der Ordnerkontext wurde einbezogen.",
+  "grounded.retrieval.scopeOverflow": "Der Ordnerkontext überschritt die Kapazität der Anfrage.",
+  "grounded.retrieval.scopeRefused":
+    "Zusätzlicher Kontext aus dem gesamten Ordner wurde für diese Anfrage nicht verwendet.",
+  "grounded.retrieval.scopeIncomplete": "Der Ordner konnte nicht vollständig untersucht werden.",
+  "grounded.retrieval.lowConfidence": "Es wurde kein verlässlicher Belegtreffer gefunden.",
+  "grounded.files.inspection": "Verbundene Belege prüfen",
+  "grounded.files.inspect": "Dateien prüfen",
+  "grounded.files.assembled": "Für diese Antwort zusammengestellte Dateien",
+  "grounded.files.omitted": "Ausgelassene Dateien",
+  "grounded.files.path": "Datei relativ zum Scope",
+  "grounded.files.lines": "Zeilen",
+  "grounded.files.bytes": "Bytes der Ausschnitte",
+  "grounded.files.reason": "Grund",
+  "grounded.files.scope": "Scope: {scope}",
+  "grounded.files.root": "Verbundener Stammordner",
+  "grounded.files.loading": "Belege werden geladen…",
+  "grounded.files.failed":
+    "Belege konnten nicht geladen werden. Zum erneuten Versuch den Abschnitt schließen und wieder öffnen.",
+  "grounded.files.manifestBoundary":
+    "Dies sind die vor der Prompt-Anpassung erfassten Dateien der Suche. Der Prompt-Zähler oben erfasst, wie viele Dateien das Modell tatsächlich erreichten.",
+  "grounded.files.boundedDetail":
+    "Das Manifest enthält eine begrenzte Liste der Auslassungen. Die Zusammenfassung zeigt die vollständig erfasste Anzahl.",
+  "grounded.files.capability": "Dieses Modell zitiert nicht selbst; Keiko hängt Belege an.",
+  "grounded.files.copy": "Kopieren",
+  "grounded.files.copyPath": "Pfad kopieren: {path}",
+  "grounded.files.copied": "Pfad kopiert.",
+  "grounded.files.copyFailed": "Kopieren fehlgeschlagen. Den Pfad auswählen und manuell kopieren.",
+  "grounded.uncertainty.warningReference": "Siehe den Zitierhinweis oben.",
+  "grounded.uncertainty.memoryContext": "Die Antwort nutzte Gedächtniskontext ohne Quellenangabe.",
+  "grounded.coverage.file":
+    "Diese Antwort bezieht sich auf die verbundene Datei. Sie konnte nicht vollständig durchsucht werden (erfasste Ausschlüsse: {detail}).",
+  "grounded.reference.cited": "Zitierter Beleg",
+  "grounded.reference.readUncited": "Gelesen, nicht zitiert",
+  "grounded.reference.unknown": "Lesestatus unbekannt",
+  "grounded.reference.unread": "Nicht gelesen",
+  "common.on": "an",
+  "common.off": "aus",
+  "common.advanced": "erweitert",
+  "gatewaySetup.workflowEligibleModels": "Für Coding-Workflows freigegebene Modelle",
+  "gatewaySetup.workflowEligibleModelsPlaceholder":
+    "Ausdrücklich freigegebene Coding-Modellnamen einfügen, einen pro Zeile",
+  "gatewaySetup.unusable.unsupported":
+    " Nicht verwendet (vom Gateway deklarierter Modus): {models}.",
+  "gatewaySetup.unusable.dropped":
+    " Embedding-Prüfung fehlgeschlagen, nicht gespeichert: {models}.",
+  "gatewaySetup.unusable.unverified":
+    " Übernommen, aber als Embedding-Modell nicht verifiziert: {models}.",
+  "gatewaySetup.unusable.unverifiedChat":
+    " Übernommen, aber als Chat-Modell nicht verifiziert: {models}. Wähle eines in Chat oder im Coding Workbench, um es zu prüfen, oder verifiziere es unter Einstellungen > Modelle.",
+  "chat.grounding.sourceUpdatePending":
+    "Verbundene Quellen werden aktualisiert. Dein Entwurf bleibt erhalten.",
+  "chat.grounding.sourceUpdateFailed":
+    "Die Quellen konnten nicht aktualisiert werden. Verbinde die Quelle vor dem Senden erneut; dein Entwurf bleibt erhalten.",
+  "updates.versionUnknown": "unbekannt",
+  "updates.status.available": "Update verfügbar",
+  "updates.status.critical": "Kritisches Update verfügbar",
+  "updates.status.unavailable": "Update-Status nicht verfügbar",
+  "updates.status.releaseUnavailable": "Update-Prüfung nicht verfügbar",
+  "updates.status.installing": "Update wird installiert",
+  "updates.status.restart": "Neustart erforderlich",
+  "updates.status.success": "Update installiert",
+  "updates.status.failed": "Update fehlgeschlagen",
+  "updates.remediation.restart": "Neustart erforderlich",
+  "updates.remediation.repair": "Lokale Statusreparatur",
+  "updates.remediation.reindex": "Lokales Wissen neu einlesen",
+  "updates.remediation.migration": "Migration erforderlich",
+  "updates.remediation.manualReview": "Prüfung erforderlich",
+  "updates.actionStatus.pending": "Ausstehend",
+  "updates.actionStatus.running": "Läuft",
+  "updates.actionStatus.completed": "Abgeschlossen",
+  "updates.actionStatus.failed": "Fehlgeschlagen",
+  "updates.actionStatus.deferred": "Aufgeschoben",
+  "updates.actionStatus.manualReview": "Prüfung erforderlich",
+  "updates.featureState.ready": "Bereit",
+  "updates.featureState.degraded": "Eingeschränkt",
+  "updates.featureState.unavailable": "Nicht verfügbar",
+  "updates.featureState.manualReview": "Prüfung erforderlich",
+  "updates.phase.preparing": "Update wird vorbereitet",
+  "updates.phase.running": "Update wird installiert",
+  "updates.phase.restartRequired": "Neustart erforderlich",
+  "updates.phase.succeeded": "Update installiert",
+  "updates.phase.failed": "Update fehlgeschlagen",
+  "updates.phase.cancelled": "Update abgebrochen",
 } satisfies OptionalWidgetMessageCatalog;
