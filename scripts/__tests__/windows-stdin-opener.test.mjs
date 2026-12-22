@@ -1,18 +1,35 @@
+import { Buffer } from "node:buffer";
 import { URL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { resolveWindowsUrlOpener } from "../../packages/keiko-security/src/windows-url-opener.ts";
-import { resolveExternalOpener } from "../dev-start.mjs";
-import { browserOpener } from "../portable-manual-review.mjs";
+import { resolveExternalOpener } from "../lib/browser-opener.mjs";
+import { windowsStdinOpener } from "../lib/windows-stdin-opener.mjs";
 
 const ENV = { SystemRoot: String.raw`C:\Windows` };
 // Every opener by the line it would hand to PowerShell.
 const OPENERS = [
   ["the product", (url) => resolveWindowsUrlOpener(url, ENV).stdin],
-  ["dev:start", (url) => resolveExternalOpener(url, "win32").stdin],
-  ["the portable review", (url) => browserOpener(url, "win32").input],
+  ["the repository scripts", (url) => resolveExternalOpener(url, "win32").stdin],
 ];
+
+function programOf(args) {
+  return Buffer.from(args.at(-1), "base64").toString("utf16le");
+}
+
+it("runs the product's own statements, so neither copy calls .NET under script rules", () => {
+  const url = "http://127.0.0.1:1983/";
+  const program = programOf(windowsStdinOpener(url).args);
+  expect(program).not.toContain("::");
+  expect(programOf(resolveWindowsUrlOpener(url, ENV).args).endsWith(`}\n${program}`)).toBe(true);
+});
+
+it("ends a hung opener when the product does", () => {
+  const url = "http://127.0.0.1:1983/";
+  const { timeoutMs } = resolveWindowsUrlOpener(url, ENV);
+  expect(resolveExternalOpener(url, "win32").timeoutMs).toBe(timeoutMs);
+});
 
 describe.each(OPENERS)("the Windows opener of %s", (_name, line) => {
   it.each([

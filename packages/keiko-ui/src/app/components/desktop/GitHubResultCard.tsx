@@ -7,6 +7,7 @@ import {
   listGitHubPods,
   notifyGitHubConnectorsChanged,
 } from "@/lib/github-pods-api";
+import { requestCodingAppSessionReinspection } from "@/lib/coding-app-session-client";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
@@ -693,21 +694,39 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
 }
 
 type ScopeAddOutcome =
-  | { readonly state: "added" | "missing" | "disconnected" | "failed" }
+  | { readonly state: "added" | "missing" | "disconnected" | "failed" | "unconfirmed" }
   | { readonly state: "changed"; readonly revision: number };
 type ScopeAddState = ScopeAddOutcome["state"] | "available" | "pending";
 
 async function checkScopeAddTarget(
   target: GitHubScopeAdd,
-  conflict: boolean,
+  outcome: "conflict" | "failed" | "unacknowledged",
 ): Promise<ScopeAddOutcome> {
-  const pod = (await listGitHubPods()).find(({ id }) => id === target.podId);
+  const pods = await (outcome === "unacknowledged"
+    ? listGitHubPods(undefined, { repairSession: false })
+    : listGitHubPods());
+  const pod = pods.find(({ id }) => id === target.podId);
   if (pod === undefined) return { state: "missing" };
   if (!pod.connectionCurrent) return { state: "disconnected" };
   const repository = target.repository.toLowerCase();
   if (pod.repositories.some(({ owner, name }) => `${owner}/${name}`.toLowerCase() === repository))
     return { state: "added" };
-  return conflict ? { state: "changed", revision: pod.revision } : { state: "failed" };
+  if (outcome === "conflict") return { state: "changed", revision: pod.revision };
+  // A lost answer says nothing: the server may store the repository after this reading.
+  return { state: outcome === "unacknowledged" ? "unconfirmed" : "failed" };
+}
+
+function reportScopeAddFailure(message: string, error: unknown): void {
+  reportClientDiagnostic(message, {
+    kind: "other",
+    errorKind: bffRequestErrorKind(error),
+    correlationId: error instanceof ApiError ? error.correlationId : undefined,
+  });
+}
+
+/** The server said no and stored nothing; any other failure leaves open whether it did. */
+function refusedByServer(error: unknown): boolean {
+  return error instanceof ApiError && (error.status < 500 || error.code === "GITHUB_PODS_BUSY");
 }
 
 async function addAtRevision(target: GitHubScopeAdd, revision: number): Promise<ScopeAddOutcome> {
@@ -715,10 +734,21 @@ async function addAtRevision(target: GitHubScopeAdd, revision: number): Promise<
     const result = await addGitHubPodRepository({ id: target.podId, revision }, target.repository);
     if (result.status === "saved") return { state: "added" };
   } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== "GITHUB_POD_CHANGED") throw error;
-    return checkScopeAddTarget(target, true);
+    if (error instanceof ApiError && error.code === "GITHUB_POD_CHANGED")
+      return checkScopeAddTarget(target, "conflict");
+    if (refusedByServer(error)) throw error;
+    reportScopeAddFailure("GitHub repository scope addition was not acknowledged.", error);
+    requestCodingAppSessionReinspection();
+    // The server may have stored the change after the write settled here, so the other windows read
+    // once more when this reading is done.
+    return checkScopeAddTarget(target, "unacknowledged")
+      .catch((readError: unknown): ScopeAddOutcome => {
+        reportScopeAddFailure("GitHub Pods could not be read after a lost answer.", readError);
+        return { state: "unconfirmed" };
+      })
+      .finally(notifyGitHubConnectorsChanged);
   }
-  return checkScopeAddTarget(target, false);
+  return checkScopeAddTarget(target, "failed");
 }
 
 function useScopeAdd(target: GitHubScopeAdd): {
@@ -735,15 +765,10 @@ function useScopeAdd(target: GitHubScopeAdd): {
     void addAtRevision(target, revision.current)
       .then((next) => {
         if (next.state === "changed") revision.current = next.revision;
-        if (next.state === "added") notifyGitHubConnectorsChanged();
         setState(next.state);
       })
       .catch((error: unknown) => {
-        reportClientDiagnostic("GitHub repository scope addition failed.", {
-          kind: "other",
-          errorKind: bffRequestErrorKind(error),
-          correlationId: error instanceof ApiError ? error.correlationId : undefined,
-        });
+        reportScopeAddFailure("GitHub repository scope addition failed.", error);
         setState("failed");
       })
       .finally(() => {
@@ -771,6 +796,9 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
         {t("githubResults.addRepository", { repository: target.repository })}
       </button>
       {state === "failed" ? <p role="alert">{t("githubResults.scopeAddFailed")}</p> : null}
+      {state === "unconfirmed" ? (
+        <p role="alert">{t("githubResults.scopeAddUnconfirmed")}</p>
+      ) : null}
       {state === "changed" ? <p role="alert">{t("githubResults.scopeAddChanged")}</p> : null}
     </div>
   );

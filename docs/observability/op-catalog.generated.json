@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "fee48d11fd0adee044445b5a9d33cf56b02e89a3d42ea7e3e7293efe039b597c",
+    "catalogDigest": "4eecce7fd3e0f77e838e618e2d4a9cb5823f70b014c19538dbcb12ebdddd3a9e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9895,6 +9895,12 @@
             "dataClass": "closed-enum",
             "required": true,
             "values": ["opened", "busy", "unavailable", "failed"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
           }
         },
         "causal": "correlation",
@@ -9909,8 +9915,8 @@
         ],
         "proofIds": ["coding-app-session.browser-open.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/launcherBrowserRoutes.ts:12",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/launcherBrowserRoutes.ts:85"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/launcherBrowserRoutes.ts:17",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/launcherBrowserRoutes.ts:98"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13220,16 +13226,6 @@
             "dataClass": "count",
             "required": true
           },
-          "taskCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": false
-          },
-          "earlierPage": {
-            "type": "boolean",
-            "dataClass": "closed-enum",
-            "required": false
-          },
           "truncated": {
             "type": "boolean",
             "dataClass": "closed-enum",
@@ -13317,8 +13313,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:50",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:204"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:48",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:198"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13538,8 +13534,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.export.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:37",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskExport.ts:102"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:35",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskExport.ts:100"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13644,8 +13640,8 @@
         "failureClasses": ["coding-history-persistence"],
         "proofIds": ["coding-runtime.history.import.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:41",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskImport.ts:125"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:39",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingTaskImport.ts:123"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44437,7 +44433,7 @@
         "proofIds": ["http.gateway.egress.planned.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2050"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2059"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44480,7 +44476,7 @@
         "proofIds": ["http.gateway.fetch.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:161",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2270"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2279"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44529,7 +44525,7 @@
         "proofIds": ["http.gateway.fetch.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2327"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2336"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44588,7 +44584,7 @@
         "proofIds": ["http.gateway.fetch.started.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:140",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2229"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2238"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44631,7 +44627,7 @@
         "proofIds": ["http.gateway.tls.ca-bundle-fallback.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:92",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1805"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1814"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -44679,7 +44675,7 @@
         "proofIds": ["http.gateway.tls.trust-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:69",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1786"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1795"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57311,8 +57307,8 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:85",
-        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:147"]
+        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:99",
+        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:168"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57320,7 +57316,7 @@
         "op": "security.browser-handoff.delivery",
         "category": "security",
         "owner": "keiko-security",
-        "emitter": "browser-handoff-page.browserHandoffUrl",
+        "emitter": "browser-handoff-page.recordDelivery",
         "fields": {
           "completeness": {
             "type": "string",
@@ -57336,7 +57332,19 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["handoff-page", "opener-stdin"]
+            "values": ["handoff-page", "opener-stdin", "handoff-page-fallback"]
+          },
+          "openerFailure": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["not-started", "exit", "signal"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
           }
         },
         "causal": "none",
@@ -57345,8 +57353,11 @@
         "failureClasses": ["browser-handoff"],
         "proofIds": ["security.browser-handoff.delivery.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:113",
-        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:260"]
+        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:127",
+        "emitterSites": [
+          "packages/keiko-security/src/browser-handoff-page.ts:270",
+          "packages/keiko-security/src/browser-handoff-page.ts:282"
+        ]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58624,8 +58635,8 @@
         "failureClasses": ["windows-program-latency"],
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:154",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:302"]
+        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:157",
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:323"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -67542,6 +67553,7 @@
           "completeness-state",
           "count",
           "duration",
+          "error-kind",
           "loss-state",
           "opaque-id"
         ],
@@ -82316,9 +82328,21 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "openerFailure",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -89366,13 +89390,19 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -90623,12 +90653,6 @@
                   "required": false
                 },
                 {
-                  "name": "earlierPage",
-                  "type": "boolean",
-                  "dataClass": "closed-enum",
-                  "required": false
-                },
-                {
                   "name": "errorClass",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -90686,12 +90710,6 @@
                   "name": "status",
                   "type": "string",
                   "dataClass": "closed-enum",
-                  "required": false
-                },
-                {
-                  "name": "taskCount",
-                  "type": "integer",
-                  "dataClass": "count",
                   "required": false
                 },
                 {
@@ -145466,13 +145484,13 @@
     {
       "op": "security.browser-handoff.cleanup-failed",
       "category": "security",
-      "site": "packages/keiko-security/src/browser-handoff-page.ts:88",
+      "site": "packages/keiko-security/src/browser-handoff-page.ts:102",
       "package": "keiko-security"
     },
     {
       "op": "security.browser-handoff.delivery",
       "category": "security",
-      "site": "packages/keiko-security/src/browser-handoff-page.ts:116",
+      "site": "packages/keiko-security/src/browser-handoff-page.ts:130",
       "package": "keiko-security"
     },
     {
@@ -145604,7 +145622,7 @@
     {
       "op": "security.windows-program.run",
       "category": "diagnostic",
-      "site": "packages/keiko-security/src/windows-powershell-program.ts:157",
+      "site": "packages/keiko-security/src/windows-powershell-program.ts:160",
       "package": "keiko-security"
     },
     {
@@ -147056,7 +147074,7 @@
     {
       "op": "coding-app-session.browser-open",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/launcherBrowserRoutes.ts:15",
+      "site": "packages/keiko-server/src/coding-app-session/launcherBrowserRoutes.ts:20",
       "package": "keiko-server"
     },
     {
@@ -147456,7 +147474,7 @@
     {
       "op": "coding-runtime.history",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:53",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.ts:51",
       "package": "keiko-server"
     },
     {
@@ -147482,13 +147500,13 @@
     {
       "op": "coding-runtime.history.export",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:40",
+      "site": "packages/keiko-server/src/coding-runtime/codingTaskExport.ts:38",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.history.import",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:44",
+      "site": "packages/keiko-server/src/coding-runtime/codingTaskImport.ts:42",
       "package": "keiko-server"
     },
     {

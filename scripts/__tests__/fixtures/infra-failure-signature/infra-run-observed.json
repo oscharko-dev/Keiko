@@ -9,6 +9,7 @@
     "path": ".github/workflows/keiko-for-quality-action.yml",
     "event": "check_run",
     "run_attempt": 1,
+    "status": "completed",
     "conclusion": "failure"
   },
   "jobsTotal": 2,

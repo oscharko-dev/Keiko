@@ -507,15 +507,19 @@ describe("Coding Workbench composer", () => {
 
     it("cannot be changed while a run is active", async () => {
       const user = userEvent.setup();
+      const locked = connectors({ boundPodId: POD.id });
       render(
-        <TaskStartSection
-          {...composerProps("running", composerActions())}
-          connectors={connectors({ boundPodId: POD.id })}
-        />,
+        <TaskStartSection {...composerProps("running", composerActions())} connectors={locked} />,
       );
 
       const panel = await openMenu(user);
-      for (const row of within(panel).getAllByRole("switch")) expect(row).toBeDisabled();
+      // The rows stay focusable, so the keyboard is not thrown out of the menu; a press does nothing.
+      for (const row of within(panel).getAllByRole("switch")) {
+        expect(row).toHaveAttribute("aria-disabled", "true");
+        await user.click(row);
+      }
+      expect(locked.onServersChange).not.toHaveBeenCalled();
+      expect(locked.onPodChange).not.toHaveBeenCalled();
     });
 
     it.each(["running", "paused", "awaiting-approval"] as const)(
@@ -536,7 +540,7 @@ describe("Coding Workbench composer", () => {
         const panel = await openMenu(user);
         const toggle = within(panel).getByRole("switch", { name: "Administer the Jira instance" });
         expect(toggle).toBeChecked();
-        expect(toggle).toBeDisabled();
+        expect(toggle).toHaveAttribute("aria-disabled", "true");
         await user.click(toggle);
         expect(onJiraAdministrationChange).not.toHaveBeenCalled();
         expect(toggle).toBeChecked();

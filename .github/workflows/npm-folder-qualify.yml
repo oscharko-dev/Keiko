@@ -7,8 +7,10 @@ name: npm folder package qualification
 # Each leg uploads the ZIP it built and tested, its checksum and its evidence.
 #
 # The package cannot be built for a version npm does not hold yet (its lockfile needs the
-# integrity npm reports), so a pull request for an unpublished root version ends green with a
-# notice; a manual run and the publication workflow (npm-folder-publish.yml) require the version.
+# integrity npm reports), so a pull request for an unpublished root version ends green and says so
+# in its summary; a manual run and the publication workflow (npm-folder-publish.yml) require the
+# version. Only a confirmed absence skips: a failed registry or GitHub lookup fails the job
+# (scripts/resolve-npm-folder-version.mjs).
 #
 # The standard-account job (#4520) installs and starts the three macOS delivery forms of the same
 # version, the npm package, the npm folder package and the standalone folder package, as a standard
@@ -29,6 +31,7 @@ on:
       - "scripts/build-standalone-package.mjs"
       - "scripts/lib/customer-shape-litellm-twin.mjs"
       - "scripts/lib/npm-folder-qualification.mjs"
+      - "scripts/resolve-npm-folder-version.mjs"
       - "scripts/standalone/**"
       - "scripts/testing/coding-workbench-lab/lab-common.mjs"
       - "scripts/testing/coding-workbench-lab/wb-run.mjs"
@@ -71,43 +74,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Resolve the version and whether its release and npm package exist
         id: resolve
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -eu
-          version="${REQUESTED_VERSION:-}"
-          if [ -z "$version" ]; then version="$(node -p 'require("./package.json").version')"; fi
-          case "$version" in
-            [0-9]*.[0-9]*.[0-9]* ) ;;
-            * ) echo "version must be x.y.z" >&2; exit 1 ;;
-          esac
-          case "$version" in
-            *[!0-9.]* ) echo "version must be x.y.z" >&2; exit 1 ;;
-            * ) ;;
-          esac
-          published=true
-          if ! npm view "@oscharko-dev/keiko@$version" version --registry=https://registry.npmjs.org/ >/dev/null 2>&1; then
-            published=false
-            reason="npm does not hold @oscharko-dev/keiko@$version"
-          elif ! gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            published=false
-            reason="the product release v$version does not exist"
-          fi
-          if [ "$published" = false ]; then
-            if [ "$EVENT_NAME" != pull_request ]; then
-              echo "::error::$reason; an npm folder package can only be built for a published version"
-              exit 1
-            fi
-            echo "::notice::Skipped: $reason, so the builder cannot resolve this version. The qualification runs once the version is published."
-          fi
-          {
-            echo "version=$version"
-            echo "publishable=$published"
-          } >> "$GITHUB_OUTPUT"
+        run: node scripts/resolve-npm-folder-version.mjs
 
   qualify:
     name: Qualify ${{ matrix.target }} on ${{ matrix.runner }}

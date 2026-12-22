@@ -3000,8 +3000,8 @@ function ChatSourceTransitionStatus({
 
 // #4848: no activated model is a setup step while nothing was checked and failed (a first start,
 // an update, a changed connection): a calm hint that names the next step and opens Settings >
-// Models. A catalog that proves a failure (every model failed its check, or none could be read)
-// keeps the alert. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
+// Models. A catalog that proves a failure (a model failed its check, or none could be read) keeps
+// the alert, with the same way to Settings > Models. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
 function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): SetupCondition {
   return classifySetup({
     modelBlocker: chatModelBlocker(capabilities),
@@ -3024,8 +3024,15 @@ function NoModelAlert({
   }, [step]);
   if (step === null) {
     return (
-      <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
-        {t("chat.noModelAlert")}
+      <div className="gw-error cmp-no-model">
+        <span id={NO_MODEL_ALERT_ID} role="alert">
+          {t("chat.noModelAlert")}
+        </span>
+        {onOpenModelSettings === undefined ? null : (
+          <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
+            {t("chat.setupHint.action.activate-model")}
+          </button>
+        )}
       </div>
     );
   }

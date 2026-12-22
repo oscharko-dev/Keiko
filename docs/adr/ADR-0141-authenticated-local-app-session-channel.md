@@ -254,8 +254,9 @@ without recursively reporting them through the failing transport.
 The destination is an exact HTTP loopback origin on the server-owned public UI port; no supplied
 URL, path, executable, principal or additional arguments are admitted. Browser selection uses a
 closed target list and fixed native application identifiers/commands with no shell. Calls are
-serialized and limited to one per ten seconds per server graph, and native launch is bounded to
-five seconds. On Windows that bound applies to the launch itself (`Start-Process`), counted from the
+serialized and limited to one per ten seconds per server graph, and every native launch is bounded.
+A Linux browser has five seconds to start. The macOS opener has twenty seconds, and so has the one
+further attempt with the page when that opener failed. On Windows the bound is five seconds and applies to the launch itself (`Start-Process`), counted from the
 first statement of the fixed opener program and enforced inside it; the inbox PowerShell host that
 runs the program has a separate start allowance of sixty seconds, so the server waits at most
 sixty-five seconds for the opener (amended 2026-11-13, #4358, ADR-0182 D6: a host that needed
@@ -668,8 +669,8 @@ the browser exactly one single-use, freshness-bounded attestation
 in the boot URL **fragment** (`#keiko-app-session=…`). The fragment never travels over HTTP; the
 desktop shell redeems it against the pair endpoint on boot and immediately strips it from the
 address bar and history entry, whether or not it was well-formed. Accepted residual risk, named
-precisely: during the browser hand-off the fragment URL is transiently visible in local process
-arguments (`open`/`xdg-open`), so a same-user process racing the browser could redeem the
+precisely: during the browser hand-off the fragment URL can be transiently visible to another process
+of the same user (see **Opener delivery** below), which could race the browser and redeem the
 attestation first. The exposure is bounded by single-use redemption, the freshness window
 (`CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, 120 s after minting, sized for a slow cold browser start
 because the launcher mints before the browser starts, #4801; at most 30 s for a claim from a clock
@@ -711,25 +712,50 @@ project working directory, state directory, and gateway configuration environmen
 Platform browser openers receive only the allowlisted OS session environment. The launcher secret,
 launch identity, and provider credentials never enter the browser process tree.
 
-**Opener delivery (amended 2026-12-17).** No browser opener receives the pairing URL as an
-argument. One rule, `browserHandoffUrl` in keiko-security, decides what it receives instead, for
-`keiko start`/`restart`, the running UI's browser request, the server's Connect browser action,
-`dev:start` and the portable review harness alike. On macOS and Linux it is the `file:` URL of a
-one-shot owner-only page in Keiko's state that forwards to the pairing URL, because a confined run
-there can read other processes' arguments (`KERN_PROCARGS2`) but not that directory. On Windows it
-is the loopback URL itself, read by the fixed PowerShell opener from its standard input: managed
-browsers commonly refuse `file:` pages by policy, which left Keiko impossible to open, and the page
-added no protection there. A Windows Coding run is confined in an AppContainer without a network
-capability (ADR-0043 D21), which cannot open another process of the user to read its command line
-and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both
-against a canary, with an unconfined positive control). Accepted residual risk, named precisely: on
-Windows the URL is in the browser's own command line while that process starts, where a process of
-the same user running outside an AppContainer (a language server, a Git hook, a verification step
-without the step supervisor) could read it, exactly as it could read an owner-private page. Such a
-process obtains at most the one attestation, single-use and fresh for 120 s, and a stolen redemption
-leaves the person's window visibly unpaired. The opener itself still starts the inbox PowerShell
-host as since #4358; script-host restrictions of hardened hosts are measured in the hardened-browser
-lab. `security.browser-handoff.delivery` records the decision (`handoff-page` or `opener-stdin`).
+**Opener delivery (amended 2026-12-17 and 2026-12-22).** No browser opener receives the pairing URL
+as an argument. One rule, `browserHandoffUrl` in keiko-security, decides what it receives instead,
+for `keiko start`/`restart`, the running UI's browser request, the server's Connect browser action,
+`dev:start` and the portable review harness alike. Managed browsers commonly refuse `file:` pages by
+policy, which left Keiko impossible to open, so macOS and Windows write no page:
+
+- **macOS:** Apple's own `/usr/bin/osascript` runs a fixed program (`resolveMacUrlOpener`) that reads
+  the loopback URL from its standard input and gives it to Launch Services through `NSWorkspace`.
+  Launch Services delivers it to the browser as an Apple event, so no process carries the URL in its
+  arguments, which a confined native run can read (`KERN_PROCARGS2`). The program sends no command
+  to another application, so macOS asks for no Automation permission. It needs no administrator
+  right and installs or compiles nothing. Application control may refuse osascript: when it cannot
+  start, exits with an error or is killed, `deliverBrowserHandoff` makes one further attempt with the
+  one-shot page described for Linux, opened by `/usr/bin/open`. An opener that ran out of time gets
+  no second attempt, because it may still open its window. A Mac that refuses osascript and whose
+  browser refuses `file:` pages cannot be opened by Keiko itself; the second attempt also follows the
+  account's default application for HTML files, which may not be a browser. The repository's own `dev:start` and review
+  harness go through `deliverBrowserHandoff` as well.
+- **Windows:** the fixed PowerShell opener reads the loopback URL from its standard input. The page
+  added no protection there: a Windows Coding run is confined in an AppContainer without a network
+  capability (ADR-0043 D21), which cannot open another process of the user to read its command line
+  and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both
+  against a canary, with an unconfined positive control). Accepted residual risk, named precisely:
+  the URL is in the browser's own command line while that process starts, where a process of the same
+  user running outside an AppContainer (a language server, a Git hook, a verification step without
+  the step supervisor) could read it, exactly as it could read an owner-private page. Such a process
+  obtains at most the one attestation, single-use and fresh for 120 s, and a stolen redemption leaves
+  the person's window visibly unpaired. The opener loads the module of `Start-Process` before its
+  5 s limit starts, as part of the host coming up: PowerShell's first use of its modules can take
+  longer than that limit. Application control that enforces script rules puts PowerShell in
+  Constrained Language Mode, which refuses .NET methods such as those of `[Console]`. The opener's
+  own statements therefore use cmdlets and the pipeline only; the start marker and the inner limit,
+  which need such methods, run in Full Language Mode alone. An opener that hangs, before its inner
+  limit starts or without one, is ended by its caller after 65 s; `keiko start` has printed the
+  address before that.
+- **Linux:** the `file:` URL of a one-shot owner-only page in Keiko's state that forwards to the
+  pairing URL. `xdg-open` and the browsers it starts take a URL only as an argument, and a Coding
+  run's namespace backend may share the host's process list, so a direct URL would show the
+  attestation to that run. A Linux browser that refuses `file:` pages by policy, or that is packaged
+  without access to hidden folders, therefore still cannot be opened by Keiko (community tier,
+  ADR-0183).
+
+`security.browser-handoff.delivery` records the decision (`handoff-page`, `opener-stdin`, or
+`handoff-page-fallback` with how the macOS opener failed).
 
 `cli.lifecycle.browser-handoff` records the headless/requested/delegated/failed/refused/restart-required
 outcome and whether the hand-off
