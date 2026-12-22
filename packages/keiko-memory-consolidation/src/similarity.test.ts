@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { bigramTokens, jaccardSimilarity, normalizeBody } from "./similarity.js";
+import {
+  bigramTokens,
+  jaccardSimilarityPrepared,
+  normalizeBody,
+  prepareBody,
+} from "./similarity.js";
 
 describe("normalizeBody", () => {
   it("lowercases", () => {
@@ -53,26 +58,31 @@ describe("bigramTokens", () => {
   });
 });
 
-describe("jaccardSimilarity", () => {
+describe("jaccardSimilarityPrepared", () => {
   it("returns 1 for identical inputs", () => {
-    expect(jaccardSimilarity("hello world", "hello world")).toBe(1);
+    expect(jaccardSimilarityPrepared(prepareBody("hello world"), prepareBody("hello world"))).toBe(
+      1,
+    );
   });
 
   it("returns 1 for the empty/empty case (vacuously similar)", () => {
-    expect(jaccardSimilarity("", "")).toBe(1);
+    expect(jaccardSimilarityPrepared(prepareBody(""), prepareBody(""))).toBe(1);
   });
 
   it("returns 0 when one side is empty and the other is not", () => {
-    expect(jaccardSimilarity("", "hello")).toBe(0);
-    expect(jaccardSimilarity("hello", "")).toBe(0);
+    expect(jaccardSimilarityPrepared(prepareBody(""), prepareBody("hello"))).toBe(0);
+    expect(jaccardSimilarityPrepared(prepareBody("hello"), prepareBody(""))).toBe(0);
   });
 
   it("returns 0 for fully disjoint bigram sets", () => {
-    expect(jaccardSimilarity("ab", "xy")).toBe(0);
+    expect(jaccardSimilarityPrepared(prepareBody("ab"), prepareBody("xy"))).toBe(0);
   });
 
   it("returns a value strictly between 0 and 1 for partial overlap", () => {
-    const score = jaccardSimilarity("user prefers tabs", "user prefers spaces");
+    const score = jaccardSimilarityPrepared(
+      prepareBody("user prefers tabs"),
+      prepareBody("user prefers spaces"),
+    );
     expect(score).toBeGreaterThan(0);
     expect(score).toBeLessThan(1);
   });
@@ -80,12 +90,16 @@ describe("jaccardSimilarity", () => {
   it("is symmetric", () => {
     const a = "user prefers dark mode";
     const b = "the user likes dark mode";
-    expect(jaccardSimilarity(a, b)).toBe(jaccardSimilarity(b, a));
+    expect(jaccardSimilarityPrepared(prepareBody(a), prepareBody(b))).toBe(
+      jaccardSimilarityPrepared(prepareBody(b), prepareBody(a)),
+    );
   });
 
   it("is deterministic across calls", () => {
     const a = "the build always uses tabs";
     const b = "the build always uses spaces";
-    expect(jaccardSimilarity(a, b)).toBe(jaccardSimilarity(a, b));
+    expect(jaccardSimilarityPrepared(prepareBody(a), prepareBody(b))).toBe(
+      jaccardSimilarityPrepared(prepareBody(a), prepareBody(b)),
+    );
   });
 });

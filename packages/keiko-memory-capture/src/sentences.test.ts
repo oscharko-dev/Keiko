@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { endsSentenceAt, followsShortNumber, sentencesOf } from "./sentences.js";
+import { endsSentenceAt, followsShortNumber, sentenceHolding, sentencesOf } from "./sentences.js";
 
 describe("sentencesOf", () => {
   it.each([
@@ -49,4 +49,26 @@ describe("sentencesOf", () => {
     expect(endsSentenceAt("a.b", 1)).toBe(false);
     expect(endsSentenceAt("a b", 1)).toBe(false);
   });
+});
+
+describe("sentence boundaries (#4205 D8)", () => {
+  const cases = [
+    ["Spanish opening question mark", "Tomo té", "¿Y tú?", "té", "Tomo té"],
+    ["Arabic question mark", "هل تحب الشاي؟", "أحب القهوة", "القهوة", "أحب القهوة"],
+    ["Thai without a stop", "ฉันชอบชา", "ฉันไม่ชอบกาแฟ", "ชา", "ฉันชอบชา"],
+  ] as const;
+
+  it.fails.each(cases)(
+    "separates the two sentences in %s (known gap, #4205 S3)",
+    (_case, first, second) => {
+      expect(sentencesOf(`${first} ${second}`)).toEqual([first, second]);
+    },
+  );
+
+  it.fails.each(cases)(
+    "keeps a quote within its own sentence in %s (known gap, #4205 S3)",
+    (_case, first, second, quote, sentence) => {
+      expect(sentenceHolding(`${first} ${second}`, quote)?.text).toBe(sentence);
+    },
+  );
 });

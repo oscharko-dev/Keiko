@@ -54,14 +54,13 @@ import type {
   MemoryMetadata,
   MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
-import type { CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
+import { statesSameFact, type CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
 
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import {
   memoryEmbeddingEgressRefusal,
   memoryTextEgressConcern,
 } from "./memory-embedding-egress.js";
-import { statesOneFact } from "./memory-same-fact.js";
 import { emitServerDiagnostic } from "./diagnostics-log.js";
 import { configuredEmbeddingProviders } from "./local-knowledge-handlers.js";
 import {
@@ -620,7 +619,7 @@ export function retrievalRequestSignals(
       : {}),
     ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
     ...(signals.embeddingById.size > 0
-      ? { embeddingById: signals.embeddingById, sameFact: statesOneFact }
+      ? { embeddingById: signals.embeddingById, sameFact: statesSameFact }
       : {}),
     ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
   };

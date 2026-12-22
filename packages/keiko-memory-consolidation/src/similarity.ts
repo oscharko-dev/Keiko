@@ -66,13 +66,6 @@ export function jaccardSimilarityPrepared(a: PreparedBody, b: PreparedBody): num
   return intersectionSize / unionSize;
 }
 
-// Jaccard similarity of two strings over their normalized character-bigram sets. Returns 1 for
-// two empty inputs (vacuously similar — they map to the same equivalence class) and 0 when one
-// side is empty but the other is not (no overlap is possible). Output is in [0, 1].
-export function jaccardSimilarity(a: string, b: string): number {
-  return jaccardSimilarityPrepared(prepareBody(a), prepareBody(b));
-}
-
 export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number | null {
   if (a.length === 0 || a.length !== b.length) return null;
   let dot = 0;

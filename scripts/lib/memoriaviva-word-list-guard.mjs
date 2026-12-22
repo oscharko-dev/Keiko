@@ -40,6 +40,10 @@ export const WORD_RULE_ALLOWLIST = new Map([
     "Explicit remember and forget, until #4205 step 7 reads them through the model.",
   ],
   [
+    "packages/keiko-security/src/rule-override-request.ts",
+    "Capture checks rule overrides here until the model takes over in #4205 step 7.",
+  ],
+  [
     "packages/keiko-server/src/memory-target-resolver.ts",
     "What a forget names, part of explicit forget, until #4205 step 7.",
   ],
@@ -147,6 +151,7 @@ export function memoriaVivaSourceFiles(repoRoot) {
     }
   }
   files.push(
+    join(packages, "keiko-security", "src", "rule-override-request.ts"),
     ...sourceFiles(join(packages, "keiko-server", "src"), (name) => /^memory-[^/]*$/u.test(name)),
     ...sourceFiles(join(packages, "keiko-contracts", "src"), (name) => /^memory[^/]*$/u.test(name)),
   );

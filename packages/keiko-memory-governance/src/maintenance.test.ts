@@ -4,13 +4,11 @@ import { MEMORY_TYPE_DECAY_HALF_LIFE_MULTIPLIERS } from "@oscharko-dev/keiko-con
 import {
   acceptFreshMemoryCapture,
   effectiveStrength,
-  planAcknowledgedArchivedForgets,
   planMemoryMaintenance,
   MEMORY_MAINTENANCE_DEFAULTS,
   type MemoryAccessStatLike,
   type MemoryMaintenancePlan,
 } from "./maintenance.js";
-import { GovernanceError } from "./errors.js";
 import { makeRecord } from "./_support.js";
 
 const DAY = 864e5;
@@ -365,7 +363,7 @@ describe("planMemoryMaintenance — forget", () => {
     expect(planFor([r], emptyStats()).forget).toEqual([]);
   });
 
-  it("surfaces old archived records only through the acknowledged retention planner", () => {
+  it("keeps archived records out of unattended forgetting at every age", () => {
     const archived = makeRecord({
       id: "archived-old",
       status: "archived",
@@ -384,32 +382,7 @@ describe("planMemoryMaintenance — forget", () => {
       createdAt: NOW - 90 * DAY,
       updatedAt: NOW - 30 * DAY,
     });
-    const candidates = planAcknowledgedArchivedForgets([archived, recent, boundary], {
-      nowMs: NOW,
-      retentionAcknowledged: true,
-    });
-
-    expect(candidates).toEqual([
-      { id: "archived-boundary", reason: "archived-retention" },
-      { id: "archived-old", reason: "archived-retention" },
-    ]);
-    expect(planFor([archived], emptyStats()).forget).toEqual([]);
-  });
-
-  it("rejects missing runtime retention acknowledgement", () => {
-    const archived = makeRecord({ id: "archived-old", status: "archived" });
-    const untrustedOptions: unknown = { nowMs: NOW, retentionAcknowledged: false };
-
-    expect(() =>
-      planAcknowledgedArchivedForgets(
-        [archived],
-        untrustedOptions as Parameters<typeof planAcknowledgedArchivedForgets>[1],
-      ),
-    ).toThrow(
-      expect.objectContaining<Partial<GovernanceError>>({
-        code: "destructive-acknowledgement-required",
-      }),
-    );
+    expect(planFor([archived, recent, boundary], emptyStats()).forget).toEqual([]);
   });
 
   it("keeps a very faint, old, unaccessed proposal unchanged", () => {

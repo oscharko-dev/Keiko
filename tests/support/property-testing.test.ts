@@ -238,6 +238,23 @@ describe("measureScaling", () => {
     expect(scaling.size).toBe(4);
     expect(scaling.repetitions).toBe(1 << 20);
   });
+
+  it("does not count a pause of the thread as work of the rule", () => {
+    const gate = new Int32Array(new SharedArrayBuffer(4));
+    const scaling = measureScaling({
+      build: (size) => "x".repeat(size),
+      run: (input: string): number => {
+        // A busy runner pauses the longer run; the rule itself stays linear.
+        if (input.length > 1_000_000) Atomics.wait(gate, 0, 0, 200);
+        return linear(input);
+      },
+      size: 1_000_000,
+      maximumSize: 1_000_000,
+      minimumMs: 1,
+    });
+
+    expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+  });
 });
 
 describe("assertFrequencyFloor", () => {

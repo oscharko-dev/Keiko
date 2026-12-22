@@ -14,7 +14,7 @@ interface ContrastResult {
 interface Window {
   paletteWrites: number;
   axe: typeof import("axe-core");
-  LiftGlyph: { svg(name: string, size: number): string };
+  LiftGlyph: { render(root?: ParentNode): void; svg(name: string, size: number): string };
   KeikoA11y: {
     MODES: string[];
     measure(pair: ContrastPair): ContrastResult;

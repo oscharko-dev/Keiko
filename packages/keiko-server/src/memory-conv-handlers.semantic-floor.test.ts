@@ -1,8 +1,8 @@
+import { statesSameFact } from "@oscharko-dev/keiko-memory-capture";
 // #4228 — POST /api/memory/context hands the embedding model's semantic floor to retrieval together
 // with the semantic scores it judges, and hands none without scores.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { statesOneFact } from "./memory-same-fact.js";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -146,7 +146,7 @@ describe("POST /api/memory/context semantic floor (#4228)", () => {
       embeddingById: new Map([["m-1" as unknown as MemoryId, Float32Array.from([1, 0])]]),
     });
     await handleMemoryRetrieveContext(context(body), deps);
-    expect(lastRequest().sameFact).toBe(statesOneFact);
+    expect(lastRequest().sameFact).toBe(statesSameFact);
     expect(lastRequest().embeddingById?.size).toBe(1);
   });
 });

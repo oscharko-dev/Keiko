@@ -128,8 +128,6 @@ jobs:
         if: matrix.platform_target == 'windows-x64'
         shell: pwsh
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
-      - name: Run executable secure-read adversarial harness
-        run: node native/secure-workspace-read/test-protocol.mjs
       - name: Provision the pinned USearch native addon
         run: npm run provision:usearch
       - name: Provision the pinned ripgrep runtime
@@ -168,6 +166,49 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+
+  # #4931: the adversarial harness compiles the secure-read helper from source and attacks it. It
+  # shares nothing with staging, so it runs beside each target's stage instead of ahead of it
+  # (Windows: 4.8 minutes off the tag build's critical path); assemble still needs it.
+  secure-read-harness:
+    name: Secure-read adversarial harness (${{ matrix.platform_target }})
+    needs: rehearsal-readiness
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.ref == 'refs/heads/dev' && needs.rehearsal-readiness.outputs.ready == 'true')))) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform_target: windows-x64
+            runner: windows-2025
+          - platform_target: macos-arm64
+            runner: macos-15
+          - platform_target: macos-x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify checked-out commit
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Install the pinned Windows runtime toolchain
+        if: matrix.platform_target == 'windows-x64'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
+      - name: Run executable secure-read adversarial harness
+        run: node native/secure-workspace-read/test-protocol.mjs
 
   release-inputs:
     name: Validate the release inputs once
@@ -222,8 +263,8 @@ jobs:
 
   assemble:
     name: Assemble portable release-trust bundle
-    needs: [stage, release-inputs]
-    if: ${{ !cancelled() && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || github.ref == 'refs/heads/dev') && needs.stage.result == 'success' && (needs.release-inputs.result == 'success' || (github.ref == 'refs/heads/dev' && needs.release-inputs.result == 'skipped')) }}
+    needs: [stage, secure-read-harness, release-inputs]
+    if: ${{ !cancelled() && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || github.ref == 'refs/heads/dev') && needs.stage.result == 'success' && needs.secure-read-harness.result == 'success' && (needs.release-inputs.result == 'success' || (github.ref == 'refs/heads/dev' && needs.release-inputs.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       attestations: write
@@ -316,3 +357,67 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
+
+  # #4931: the stable tag build stages the one npm root tarball and qualifies it on every native
+  # target in parallel with the portable assets, after release-inputs validated the stable tag. The
+  # release's publish job (release-publish.mjs) binds the root and its receipts to this run, the
+  # one its authorize job names, so the publish no longer waits twelve minutes for its own copy.
+  stage-npm-root:
+    name: Stage the single root npm tarball
+    needs: release-inputs
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-inputs.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.stage.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build and verify the governed package
+        run: npm run prepack
+      - name: Stage the checked root release tarball
+        id: stage
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: |
+          node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
+          sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
+          test -n "$sha256"
+          printf 'Staged npm archive SHA-256: %s\n' "$sha256"
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+      - name: Retain the immutable root tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-root-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/keiko-root.tgz
+          # One regular file; the flag keeps this workflow's every upload under one rule.
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+
+  qualify-npm-runtime:
+    name: Qualify the selected npm runtimes on their native targets
+    needs: [release-inputs, stage-npm-root]
+    if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.stage-npm-root.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/coding-workbench-customer-shape.yml
+    with:
+      qualify_npm_runtime: true
+      staged_root_artifact_id: ${{ needs.stage-npm-root.outputs.artifact-id }}
+      staged_root_sha256: ${{ needs.stage-npm-root.outputs.sha256 }}

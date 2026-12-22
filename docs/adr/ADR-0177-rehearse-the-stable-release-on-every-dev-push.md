@@ -225,6 +225,16 @@ publishes; it only has to be verifiable by it.
 - **Proven macOS qualifications are reused.** The customer-shape journey and the macOS native
   boundary that the pull request passed on the tag's tree are not executed again; ADR-0178 D7
   defines the binding and its fail-closed fallback (#4804).
+- **The tag build qualifies the npm root (#4931).** The stable tag build stages the one npm root
+  tarball and qualifies it on every native target in parallel with the portable assets, after its
+  `release-inputs` job validated the stable tag. The publish no longer stages and qualifies a copy
+  of its own after the tag build finished. The publisher binds the root and its receipts to the
+  successful tag build that `authorize` names, the run whose portable assets ship, and binds the
+  publish to the authorized release run and its active `npm-publish` job and to the tag build
+  attempt `authorize` named. The stage job's digest reaches the publisher through the receipts:
+  each native job admits the root only against that digest and records it, and the publisher
+  requires every receipt to name the digest of the bytes it downloaded. Signing and provenance are
+  unchanged.
 - **A partial re-run publishes the staged tarball.** "Re-run failed jobs" copies every job that already
   succeeded into the new attempt with its original start and completion times, while the artifacts of
   that execution keep the earlier attempt in their names. The publisher therefore binds the staged
