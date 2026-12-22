@@ -209,6 +209,9 @@ describe("doctor", () => {
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko doctor");
     expect(c.out()).toContain("Diagnosis:");
+    // A plain `npm uninstall -g` acts on the active npm folder, usually the newer install.
+    expect(c.out()).toContain("npm folder as `--prefix`");
+    expect(c.out()).not.toContain("run `npm uninstall -g @oscharko-dev/keiko`");
     expect(c.err()).toBe("");
   });
 

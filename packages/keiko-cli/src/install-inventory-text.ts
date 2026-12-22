@@ -82,7 +82,7 @@ const RECOMMENDATIONS: Readonly<Record<InstallInventoryReason, string | undefine
 // install is removed or updated with the npm prefix it lives in: plain `npm -g` acts on the active
 // prefix, which is usually the newer install that hides this one.
 const GLOBAL_UPDATE =
-  "Update it, or remove it if you no longer use it, with npm's `--prefix` set to the npm folder of this install, for example `npm uninstall -g --prefix <folder> @oscharko-dev/keiko`.";
+  "Update it, or remove it if you no longer use it, with npm's `--prefix` set to the npm folder of this install (its location without `node_modules/@oscharko-dev/keiko`, and on macOS and Linux also without `lib`), for example `npm uninstall -g --prefix <folder> @oscharko-dev/keiko`.";
 const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "running-entry": "Start the newest install instead, or update this one.",
   "project-package": "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
@@ -93,7 +93,7 @@ const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
 // A damaged or half-installed npm install is reinstalled where it lives, for the same reason: plain
 // `npm -g` would install into the active prefix, and the damaged copy would keep starting.
 const GLOBAL_REINSTALL =
-  "Reinstall it with npm's `--prefix` set to the npm folder of this install, for example `npm install -g --prefix <folder> @oscharko-dev/keiko`.";
+  "Reinstall it with npm's `--prefix` set to the npm folder of this install (its location without `node_modules/@oscharko-dev/keiko`, and on macOS and Linux also without `lib`), for example `npm install -g --prefix <folder> @oscharko-dev/keiko`.";
 const REINSTALL_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "project-package": "Reinstall it in this project: `npm install @oscharko-dev/keiko`.",
   "path-shim": GLOBAL_REINSTALL,

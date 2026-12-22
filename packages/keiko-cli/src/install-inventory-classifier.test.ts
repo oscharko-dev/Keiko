@@ -126,6 +126,19 @@ describe("classifyInstallFolder", () => {
     expect(result.recommendation).toContain("npm uninstall -g --prefix <folder>");
   });
 
+  it("gives a current global npm install no next step", () => {
+    const root = makeRoot();
+    const prefix = join(root, "npm-global");
+    const packageRoot = writeGlobalPrefix(prefix, "1.7.2");
+    for (const folder of [packageRoot, prefix]) {
+      expect(classifyInstallFolder(folder, context(root))).toMatchObject({
+        status: "current",
+        reason: "newest-found",
+        recommendation: undefined,
+      });
+    }
+  });
+
   it("tells a damaged global npm install to reinstall it into its own npm folder", () => {
     const root = makeRoot();
     const prefix = join(root, "npm-global");

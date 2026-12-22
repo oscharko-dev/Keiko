@@ -271,6 +271,22 @@ describe("inventory status rules", () => {
     },
   );
 
+  it("shows one install reached twice on PATH once, under the folder that wins", () => {
+    // Merged-usr `/bin` and `/usr/bin`, or a Windows junction: the same package behind two folders.
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ version: "1.7.2", identity: "same", pathRole: "winner" }),
+          candidate({ version: "1.7.2", identity: "same", pathRole: "shadowed" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({ sources: ["path-shim"], pathRole: "winner", status: "current" }),
+    ]);
+  });
+
   it("calls a single old install current, never stale", () => {
     const inventory = inventoryFrom([
       { candidates: [candidate({ version: "0.9.0", identity: "a" })], skipped: [] },
