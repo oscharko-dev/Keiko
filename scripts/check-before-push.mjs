@@ -237,7 +237,10 @@ async function runReadingTests({ reading, others, marked }, context) {
   const lines = stripVTControlCharacters(result.output).split("\n");
   const failures = lines.filter((line) => /^\s*FAIL /u.test(line));
   if (result.code !== 0) console.log([...new Set(failures)].slice(0, 20).join("\n"));
-  report({ ...result, command: label });
+  // With the runner's variables Vitest repeats every error as one long annotation line, which would
+  // push its summary out of the tail that is printed.
+  const output = lines.filter((line) => !line.startsWith("::")).join("\n");
+  report({ ...result, output, command: label });
   return result.code === 0 ? [] : [label];
 }
 

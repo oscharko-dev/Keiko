@@ -424,6 +424,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       'writeFileSync("started", told.join("\\n"));',
       'console.log("\\u001B[41m FAIL \\u001B[49m scripts/__tests__/a.test.mjs > breaks");',
       'console.log("more\\n".repeat(60));',
+      'console.log("Tests  1 failed");',
+      'console.log("::error file=a.test.mjs::breaks\\n".repeat(30));',
       "process.exit(process.env.FAKE_RED ? 1 : 0);",
     ];
     writeFileSync(join(runner, "vitest.mjs"), script.join("\n"));
@@ -455,6 +457,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     // Sixty lines follow it, so only the search for failed tests can have printed it.
     expect(printed).toContain("FAIL  scripts/__tests__/a.test.mjs > breaks");
     expect(printed).toContain("RED:\n  the 1 test files");
+    expect(printed).toContain("Tests  1 failed");
+    expect(printed).not.toContain("::error");
   }, 30_000);
 
   it("names the reading tests as not checked on Windows", async () => {
