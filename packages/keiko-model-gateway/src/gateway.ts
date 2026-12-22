@@ -1039,7 +1039,7 @@ function withDiscardedUsage(
 // A catalog rejection is retried only WITH its schema correction (`requestAfterToolSchemaRejection`):
 // one that carries no repair would replay the identical request.
 function unrepairableCatalogRejection(error: Error): boolean {
-  return error instanceof GatewayToolCatalogError && error.repair === undefined;
+  return error instanceof GatewayToolCatalogError && !error.hasCorrection();
 }
 
 // A failure the call's retry loop can still act on after its stream delivered nothing but
@@ -1992,7 +1992,7 @@ export class Gateway {
       attempt.state.correctionPending = true;
       return;
     }
-    if (previousError instanceof GatewayToolCatalogError && previousError.repair !== undefined) {
+    if (previousError instanceof GatewayToolCatalogError && previousError.hasCorrection()) {
       attempt.state.repair = previousError.repair;
       attempt.state.correctionPending = true;
       attempt.state.request = this.requestAfterToolSchemaRejection(
@@ -2030,10 +2030,7 @@ export class Gateway {
       state.outputRepair.steered = granted;
       attempts.request = steeredRepairRequest(state.prepared, granted.reason);
       attempts.correctionPending = true;
-    } else if (
-      previousError instanceof GatewayToolCatalogError &&
-      previousError.repair !== undefined
-    ) {
+    } else if (previousError instanceof GatewayToolCatalogError && previousError.hasCorrection()) {
       attempts.schemaRepair = previousError.repair;
       attempts.correctionPending = true;
       attempts.request = this.requestAfterToolSchemaRejection(

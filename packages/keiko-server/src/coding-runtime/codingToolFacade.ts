@@ -1378,7 +1378,7 @@ function forwardsReasonCode(request: CodingToolActionRequest, reasonCode: string
 // Git service refusals that are the model's to repair (runtimeGitService.ts) — a stale proposal id
 // and a thrown Git failure — which used to reach it as a revoked authority (run 13, 2026-09-10).
 const REPOSITORY_REQUIRED_GUIDANCE =
-  "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits, commands and verification, and report the result; do not try to initialize a repository or run Git another way.";
+  "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits and verification, and report the result; do not try to initialize a repository or run Git another way.";
 
 const VERIFICATION_LIMIT_GUIDANCE =
   "A verification step was ended because it reached a resource limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: for output-limit the command wrote an endless stream of output (a runaway loop, not an ordinary verbose test log), so find and stop what prints without end; for memory-limit narrow the check to the changed code.";
