@@ -119,6 +119,7 @@ export class CodingRuntimeOrchestratorState {
       state: snapshot.state,
       revision: snapshot.revision,
       updatedAt: snapshot.updatedAt,
+      ...settlementTime(snapshot),
       runId: snapshot.runId,
       requestedMode: snapshot.requestedMode,
       ...(effectiveMode === undefined ? {} : { effectiveMode }),
@@ -269,6 +270,14 @@ function contextUsageProjection(
   contextUsage: CodingWorkbenchContextUsage | undefined,
 ): Partial<Pick<PublicSnapshot, "contextUsage">> {
   return contextUsage === undefined ? {} : { contextUsage };
+}
+
+// An undo or a cleanup after the run moves `updatedAt`; the settlement time stays its own fact.
+function settlementTime(snapshot: CodingRuntimeSnapshot): Pick<PublicSnapshot, "settledAt"> {
+  const { terminalAt, updatedAt, state } = snapshot;
+  return terminalAt === undefined || terminalAt === updatedAt || state === "recovery-required"
+    ? {}
+    : { settledAt: terminalAt };
 }
 
 function terminalResult(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot["result"] {

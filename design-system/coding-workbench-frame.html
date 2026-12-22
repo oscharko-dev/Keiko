@@ -1466,10 +1466,11 @@
             <ul>
               <li>"N files changed" with +added −removed, each file one line, opening its diff.</li>
               <li>
-                Checks: passed, failed, not checked; a check that did not run is a warning that
-                names why in words, and the turn is never called verified. After a reload the check
-                reports are gone and only the calls remain: the row then says "passed" or "failed"
-                without step counts, and a later call that checked nothing replaces an earlier pass.
+                Checks: passed, failed, not checked, each only when it is not zero; a check that did
+                not run is a warning that names why in words, and the turn is never called verified.
+                After a reload the check reports are gone and only the calls remain: the row then
+                says "passed" or "failed" without step counts, and a later call that checked nothing
+                replaces an earlier pass.
               </li>
               <li>The duration from the run's own start and settle times.</li>
               <li>

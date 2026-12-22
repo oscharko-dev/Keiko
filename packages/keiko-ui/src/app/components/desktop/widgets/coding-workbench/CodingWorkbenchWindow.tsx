@@ -561,6 +561,10 @@ const TASK_INTENT_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind> = new Set(
   "retry",
 ]);
 
+function isStarting(state: CodingWorkbenchRuntimeState): boolean {
+  return state.mutation.kind === "start" && state.mutation.status === "pending";
+}
+
 function consumesTaskIntent(mutation: CodingWorkbenchMutationState): boolean {
   return (
     mutation.status === "pending" &&
@@ -1107,7 +1111,7 @@ function sessionRepositoryTrustBinding(
   runWorkspace: CodingWorkbenchRunWorkspaceBinding,
   activeWorkspace: WorkbenchWorkspaceApi,
 ): CodingWorkbenchRepositoryTrustBinding | null {
-  if (state.mutation.kind === "start" && state.mutation.status === "pending") return null;
+  if (isStarting(state)) return null;
   if (!activeRunState(state.run.value?.state)) {
     return liveRepositoryTrustBindingOf(activeWorkspace, state.workspace.value);
   }
@@ -1682,7 +1686,8 @@ export function CodingWorkbenchWindow({
     },
     [dismissRefusal, onLeftRun],
   );
-  const [composerHasFiles, setComposerHasFiles] = useState(false);
+  const composerFiles = useComposerFiles();
+  const composerHasFiles = composerFiles.present;
   const draftEmpty = nothingDrafted(draftIntent, composerHasFiles, draftPersistence);
   const selectedHistory = useCodingTaskSession({
     snapshot: runtimeState.run.value,
@@ -1716,6 +1721,7 @@ export function CodingWorkbenchWindow({
     draftPersistence,
     onDraftHoldChange,
   );
+  useFilesKeptWhileHidden(composerFiles, selectedHistory.preview !== undefined);
   const history = holdPreviousDraft(selectedHistory, heldDraftTaskId, draftEmpty);
   useDismissRefusalOnTaskSwitch(actions.dismissRefusal, selectedRoot, history.detail);
   const taskSeedWaiting = useCodingWorkbenchTaskSeed(
@@ -1892,7 +1898,7 @@ export function CodingWorkbenchWindow({
             taskIntent={taskIntent}
             draftOwner={draftOwner}
             composerHasFiles={composerHasFiles}
-            onComposerFiles={setComposerHasFiles}
+            onComposerFiles={composerFiles.report}
             draftPersistence={draftPersistence}
             onTaskIntentChange={activeRunConflict.onTaskIntentChange}
             refusedTask={activeRunConflict.superseded}
@@ -1927,6 +1933,42 @@ export function CodingWorkbenchWindow({
     </CodingWorkbenchOpenFileProvider>
   );
   return workbenchWithHistory(content, history, activeWorkspace, onSelectRepository, onOpenHistory);
+}
+
+interface ComposerFiles {
+  readonly present: boolean;
+  readonly report: (present: boolean) => void;
+  readonly hold: (hidden: boolean) => void;
+  readonly settle: () => void;
+}
+
+/**
+ * Whether the draft holds files. The composer reports it and takes it back when it goes away. While
+ * a read-only preview hides the live surface the files stay the draft's, so the last report counts:
+ * a draft of files alone would otherwise lose the task it belongs to.
+ */
+function useComposerFiles(): ComposerFiles {
+  const [present, setPresent] = useState(false);
+  const reported = useRef(false);
+  const hidden = useRef(false);
+  const report = useCallback((next: boolean): void => {
+    reported.current = next;
+    if (!hidden.current) setPresent(next);
+  }, []);
+  const hold = useCallback((next: boolean): void => {
+    hidden.current = next;
+  }, []);
+  const settle = useCallback((): void => {
+    if (!hidden.current) setPresent(reported.current);
+  }, []);
+  return { present, report, hold, settle };
+}
+
+// The layout effect runs before the hidden composer takes its report back. The passive effect runs
+// after a composer that is shown again has reported, so one that is gone no longer counts.
+function useFilesKeptWhileHidden({ hold, settle }: ComposerFiles, hidden: boolean): void {
+  useLayoutEffect(() => hold(hidden), [hold, hidden]);
+  useEffect(() => settle(), [settle, hidden]);
 }
 
 function workbenchWithHistory(
@@ -3128,7 +3170,11 @@ function WorkbenchHeaderMenu({
       runIsActive={runIsActive}
       disclosures={
         <>
-          <ReadinessDetails state={state} protection={runProtection(state)} t={t} />
+          <ReadinessDetails
+            state={state}
+            protection={runProtection(state, isStarting(state))}
+            t={t}
+          />
           <ApprovedSkillsDisclosure
             status={skills.status}
             skills={skills.skills ?? undefined}
@@ -5620,7 +5666,7 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
   return (
     <section className={recovery.className} aria-labelledby={titleId}>
       <PanelTitle eyebrow={t(recovery.eyebrow)} id={titleId}>
-        <RecoveryMark acknowledged={recovery.acknowledged} />
+        <RecoveryMark acknowledged={recovery.acknowledged} cleanup={cleanup} />
         {t(recovery.title)}
       </PanelTitle>
       {notice && <output className={styles.summary}>{notice}</output>}
@@ -5656,8 +5702,16 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
 
 const RecoveryIcon = Icons.warning;
 
-function RecoveryMark({ acknowledged }: { readonly acknowledged: boolean }): ReactNode {
-  return acknowledged ? null : <RecoveryIcon size={16} aria-hidden="true" />;
+// A pending Windows process check is a calm state of the card, without the warning mark.
+function RecoveryMark({
+  acknowledged,
+  cleanup,
+}: {
+  readonly acknowledged: boolean;
+  readonly cleanup: CodingWorkbenchRuntimeSnapshot["windowsCleanup"];
+}): ReactNode {
+  if (acknowledged || cleanup === "pending") return null;
+  return <RecoveryIcon size={16} aria-hidden="true" />;
 }
 
 function RecoveryPanelFooter({

@@ -1636,6 +1636,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** When the run settled. Present only when `updatedAt` has moved on since, as after an undo. */
+  readonly settledAt?: string | undefined;
   /** Latest measured attempts by verifier in this live server's completed run. No delivery authority. */
   readonly latestChecks?: readonly CodingWorkbenchVerificationSummary[] | undefined;
   /** Present only on the owning paired browser's status read for its pending admission. */
@@ -2434,6 +2436,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "settledAt",
   "latestChecks",
   "startupMemoryWait",
   "processGuardUnavailable",
@@ -3094,6 +3097,9 @@ function validateSnapshotFields(value: Record<string, unknown>, errors: string[]
     errors.push("revision must be a non-negative safe integer");
   }
   validateStrictUtcInstant(value.updatedAt, "updatedAt", errors);
+  if (value.settledAt !== undefined) {
+    validateStrictUtcInstant(value.settledAt, "settledAt", errors);
+  }
   validateOptionalSnapshotFields(value, errors);
   validateFailureCode(value.failureCode, errors);
   validateVerificationGap(value, errors);

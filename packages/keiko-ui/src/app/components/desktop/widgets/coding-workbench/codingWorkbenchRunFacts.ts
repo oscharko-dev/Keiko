@@ -278,7 +278,10 @@ export function runStartedAt(
   return start === undefined ? null : instant(start.occurredAt);
 }
 
-/** When a settled run settled: its terminal status event, else the settled snapshot's update. */
+/**
+ * When a settled run settled: its terminal status event, else the time the snapshot names. An undo
+ * after the run moves `updatedAt`, so a snapshot changed since carries its own `settledAt`.
+ */
 export function runSettledAt(
   snapshot: CodingWorkbenchRuntimeSnapshot | null,
   events: readonly CodingWorkbenchRuntimeSseEvent[],
@@ -287,7 +290,7 @@ export function runSettledAt(
   const terminal = runEvents(events, snapshot.runId).find(
     (event) => event.kind === "status" && TERMINAL_RUN_STATES.has(event.state),
   );
-  return instant(terminal?.occurredAt ?? snapshot.updatedAt);
+  return instant(terminal?.occurredAt ?? snapshot.settledAt ?? snapshot.updatedAt);
 }
 
 /** A run duration in the operator's language: "45 s", "2 min 14 s", "1 h 3 min". */

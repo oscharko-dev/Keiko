@@ -2834,14 +2834,15 @@ describe("CodingWorkbenchTimeline native tool labels", () => {
         expect(shown[index]).not.toBe(fallback);
       }
     });
-    expect(shown).toContain("Dateien ändern");
+    expect(shown).toContain("Datei bearbeiten");
+    expect(shown).toContain("Prüfung ausführen");
     expect(shown).toContain("Git-Commit");
   });
 
   it("keeps the existing Keiko tool labels", async () => {
     const container = await renderIn("en", ["keiko_git_status", "keiko_workspace_read"]);
 
-    expect(titles(container)).toEqual(["Git status", "Workspace read"]);
+    expect(titles(container)).toEqual(["Git status", "Read file"]);
   });
 
   // #3907: the governed task-branch tool reads as what it does, in both languages.

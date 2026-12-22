@@ -882,7 +882,26 @@ describe("CodingWorkbenchWindow", () => {
       clipboardData: { files, items: [], getData: (): string => "" },
     });
     await screen.findByText("notes.txt");
+    // A preview from History hides the composer for a while; the files stay this task's (review of
+    // 005a6d5c5: they were sent as a new task afterwards).
+    const chosen = shown("chat-one");
+    if (chosen.detail === null) throw new TypeError("Missing shown task");
     onDraftHoldChange.mockClear();
+    taskSessionHookMock.mockClear();
+    taskSessionHookMock.mockReturnValue({
+      ...chosen,
+      preview: { detail: chosen.detail, close: vi.fn() },
+    });
+    view.rerender(cloneElement(window));
+    expect(screen.getByText(/read-only/iu)).toBeVisible();
+    taskSessionHookMock.mockReturnValue(chosen);
+    view.rerender(cloneElement(window));
+    expect(screen.getByText("notes.txt")).toBeVisible();
+    expect(onDraftHoldChange).not.toHaveBeenCalled();
+    const emptySeen = taskSessionHookMock.mock.calls.map(
+      ([input]: readonly { readonly draftEmpty: boolean }[]) => input?.draftEmpty,
+    );
+    expect(new Set(emptySeen)).toEqual(new Set([false]));
     taskSessionHookMock.mockReturnValue(shown("chat-two"));
     view.rerender(cloneElement(window));
     expect(onDraftHoldChange).not.toHaveBeenCalled();
@@ -3062,6 +3081,7 @@ describe("CodingWorkbenchWindow", () => {
             schemaVersion: "1",
             state: "running",
             revision: 2,
+            updatedAt: "2026-12-22T10:00:00.000Z",
             runId: "run-unprotected",
             processGuardUnavailable: true,
             windowsProcessTracking: true,
@@ -3071,6 +3091,32 @@ describe("CodingWorkbenchWindow", () => {
     );
     const fact = within(openWorkbenchInformation()).getByTestId("coding-runtime-protection");
     expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
+  });
+
+  // Review of 005a6d5c5: the details named the previous run's missing protection during a new Start.
+  it("names no missing protection in the information panel while a new start is pending", (): void => {
+    const state = liveState();
+    renderWorkbench(
+      liveState({
+        run: {
+          ...state.run,
+          status: "ready",
+          value: {
+            schemaVersion: "1",
+            state: "succeeded",
+            revision: 2,
+            updatedAt: "2026-12-22T10:00:00.000Z",
+            runId: "run-unprotected",
+            processGuardUnavailable: true,
+            windowsProcessTracking: true,
+          },
+        },
+        mutation: { status: "pending", kind: "start", requestId: "start-1", error: null },
+      }),
+    );
+    expect(
+      within(openWorkbenchInformation()).queryByTestId("coding-runtime-protection"),
+    ).toBeNull();
   });
 
   // #3873 live review: the run status region opened with "Model source ready. Subscription
@@ -6089,6 +6135,8 @@ describe("CodingWorkbenchWindow", () => {
       show("pending");
       const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
       const acknowledge = screen.getByRole("button", { name: "Acknowledge recovery" });
+      const title = screen.getByRole("heading", { name: "Reconcile before retrying" });
+      expect(title.querySelector("svg")).toBeNull();
       expect(acknowledge).toBeDisabled();
       expect(
         screen.getByText(/The result of the Windows process check is still pending/u),
@@ -6099,6 +6147,7 @@ describe("CodingWorkbenchWindow", () => {
       show("unconfirmed");
       view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
       const notice = screen.getByText(/Files in this folder may still change/u);
+      expect(title.querySelector("svg")).not.toBeNull();
       expect(notice).toHaveTextContent(
         "Keiko could not confirm that the earlier process has ended.",
       );

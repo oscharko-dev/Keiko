@@ -15542,6 +15542,11 @@ describe("post-completion undo window", () => {
       revision: revision + 1,
       terminalAt,
     });
+    // The undo moved the row's own time, so the snapshot names when the run itself settled.
+    const moved = run.f.rows.get("run-1");
+    if (moved === undefined || terminalAt === undefined) throw new Error("Missing settled row");
+    run.f.rows.set("run-1", { ...moved, updatedAt: "2099-01-01T00:00:00.000Z" });
+    expect(run.f.orchestrator.snapshot()).toMatchObject({ settledAt: terminalAt });
     // A second request at the revision the undo consumed reverts nothing.
     await expect(
       run.f.orchestrator.submitRevert("run-1", {

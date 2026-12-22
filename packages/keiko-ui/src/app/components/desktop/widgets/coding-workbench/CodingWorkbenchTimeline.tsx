@@ -100,6 +100,7 @@ import { formatWaitDuration } from "@/lib/model-speed";
 import {
   fileChangeStats,
   isFileChangeTool,
+  changesetFiles,
   toolArgumentSubject,
 } from "./codingWorkbenchToolSubject";
 import {
@@ -3190,6 +3191,8 @@ function humanizeToolName(
   redeemed: CodingWorkbenchMessageKey | undefined,
   t: CodingWorkbenchTranslate,
 ): string {
+  const files = changesetFiles(tool).length;
+  if (files > 1) return t("codingWorkbench.timeline.tool.changeset_edit.many", { count: files });
   const key = redeemed ?? proposalLabelKey(tool);
   return t(key ?? "codingWorkbench.timeline.tool.unknown");
 }

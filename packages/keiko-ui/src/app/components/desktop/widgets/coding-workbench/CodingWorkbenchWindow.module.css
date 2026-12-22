@@ -1480,6 +1480,8 @@ output.summary {
 
 .timelineBody[data-message-role="assistant"] {
   --workbench-answer-prose-width: 72ch;
+  position: relative;
+  padding-inline-end: var(--space-10);
 }
 
 .timelineBody[data-message-role="user"] {
@@ -2723,10 +2725,12 @@ fieldset.questionOptions {
   outline-offset: 2px;
 }
 
+/* Copy sits at the end of the answer, beside its last line, never on a line of its own. */
 .cmpMessageActions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-1);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  background: var(--surface-primary);
 }
 
 @media (hover: hover) {

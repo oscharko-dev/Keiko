@@ -146842,7 +146842,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationExecution.ts:1102",
+      "site": "packages/keiko-server/src/editor/verificationExecution.ts:1103",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -152766,14 +152766,14 @@
     {
       "op": "verification.step-node-copy",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationExecution.ts:1097",
+      "site": "packages/keiko-server/src/editor/verificationExecution.ts:1098",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "verification.step-node-copy",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/verificationExecution.ts:1114",
+      "site": "packages/keiko-server/src/editor/verificationExecution.ts:1115",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

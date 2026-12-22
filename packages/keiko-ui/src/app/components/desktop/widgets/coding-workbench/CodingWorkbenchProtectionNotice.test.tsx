@@ -52,7 +52,7 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
 
 function status(
   run: Partial<CodingWorkbenchRuntimeSnapshot>,
-  extra: { readonly starting?: boolean } = {},
+  extra: { readonly starting?: boolean; readonly showReadiness?: boolean } = {},
 ): React.JSX.Element {
   const value = {
     schemaVersion: "1",

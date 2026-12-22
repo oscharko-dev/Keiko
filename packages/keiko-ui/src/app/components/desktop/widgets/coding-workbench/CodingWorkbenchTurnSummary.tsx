@@ -21,6 +21,7 @@ import {
   verificationDidNotStart,
 } from "./codingWorkbenchRunFacts";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { cx } from "./codingWorkbenchLabels";
 import { toolArgumentSubject } from "./codingWorkbenchToolSubject";
 import styles from "./CodingWorkbenchWindow.module.css";
 
@@ -362,7 +363,7 @@ function TurnActions({
   if (fileCount === 0 && onPrepareCommit === undefined) return null;
   return (
     <div className={styles.cmpTurnSummaryActions}>
-      <button type="button" className={styles.button} onClick={onReview}>
+      <button type="button" className={cx(styles.button, styles.buttonPrimary)} onClick={onReview}>
         {t("codingWorkbench.turnSummary.review")}
       </button>
       {onPrepareCommit === undefined ? null : (
@@ -413,7 +414,14 @@ function checkResultText(
   t: ReturnType<typeof useCodingWorkbenchTranslate>,
 ): string {
   if (recalled !== true) {
-    return t("codingWorkbench.turnSummary.checks", { passed, failed, unchecked });
+    // A count of zero says nothing about this check, so only what happened is named.
+    return [
+      passed > 0 ? t("codingWorkbench.turnSummary.checks.passed", { count: passed }) : "",
+      failed > 0 ? t("codingWorkbench.turnSummary.checks.failed", { count: failed }) : "",
+      unchecked > 0 ? t("codingWorkbench.turnSummary.checks.unchecked", { count: unchecked }) : "",
+    ]
+      .filter((part) => part !== "")
+      .join(" · ");
   }
   return t(
     failed > 0

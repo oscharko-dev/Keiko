@@ -566,7 +566,7 @@ async function proveScriptedWorkspaceRead(timeline: Locator): Promise<void> {
   await expect(toolActivity(timeline, "keiko_workspace_read")).toHaveCount(1);
 }
 
-// A row names a known tool by its localized label ("Workspace read") and keeps the raw tool id as
+// A row names a known tool by its localized label ("Read file") and keeps the raw tool id as
 // the title's tooltip; a tool without a label, or a command row, still shows the raw id as text.
 function toolActivity(timeline: Locator, tool: string): Locator {
   const page = timeline.page();
