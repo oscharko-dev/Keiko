@@ -19,7 +19,7 @@ const PROGRAM = [
 const LOOPBACK_URL =
   /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/#][\w.~:/?#[\]@!$&()*+,;=%-]*)?$/u;
 
-/** The arguments of PowerShell that opens `url`, and the line it reads from standard input. */
+/** PowerShell's arguments to open `url`, its standard input, and after what time to end it. */
 export function windowsStdinOpener(url) {
   if (!LOOPBACK_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
   return {
@@ -30,5 +30,6 @@ export function windowsStdinOpener(url) {
       Buffer.from(PROGRAM, "utf16le").toString("base64"),
     ],
     stdin: `${url}\n`,
+    timeoutMs: 65_000,
   };
 }

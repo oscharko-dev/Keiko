@@ -439,6 +439,23 @@ describe("openBrowserIfRequested", () => {
     }).toThrow(/browser opener failed \(.+, exit 3\)/u);
   });
 
+  it("bounds an opener that reads its URL, and names one that ran out of time", () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      vi.mocked(spawnSync).mockImplementationOnce(() => ({
+        status: null,
+        signal: "SIGTERM",
+        error: Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT" }),
+      }));
+      expect(() => {
+        openBrowserIfRequested("http://127.0.0.1:19830", true);
+      }).toThrow(/browser opener did not finish in time/u);
+      expect(vi.mocked(spawnSync).mock.calls[0][2].timeout).toBe(65_000);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("raises a clear failure when the opener cannot start", () => {
     vi.mocked(spawnSync).mockImplementationOnce(() => ({
       status: null,

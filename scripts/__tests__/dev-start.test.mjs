@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "../../packages/keiko-contracts/src/coding-app-session.ts";
+
 // Default seams must never observe or stop the developer's running application.
 const stateDirectory = mkdtempSync(join(tmpdir(), "keiko-dev-start-test-"));
 vi.stubEnv("KEIKO_STATE_DIR", stateDirectory);
@@ -660,10 +662,12 @@ describe("dev-start app-session pairing launcher", () => {
   });
 
   // The opener answers through events; what the terminal says has to follow them.
+  const kill = vi.fn();
   function openerProcess(answer) {
     const child = Object.assign(new EventEmitter(), {
       stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
       unref: vi.fn(),
+      kill,
     });
     if (answer !== undefined) process.nextTick(() => child.emit(...answer));
     return child;
@@ -674,6 +678,7 @@ describe("dev-start app-session pairing launcher", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     log.mockClear();
     error.mockClear();
+    kill.mockClear();
     const spawnImpl = vi.fn(() => openerProcess(answer));
     await maybeOpenPairedBrowser("secret", {
       requested: true,
@@ -717,6 +722,23 @@ describe("dev-start app-session pairing launcher", () => {
   it("keeps a console for the Windows opener and detaches the others", async () => {
     expect((await reported(["close", 0, null], "win32")).options.detached).toBe(false);
     expect((await reported(["close", 0, null], "darwin")).options.detached).toBe(true);
+  });
+
+  it.each([
+    ["win32", 65_000],
+    ["darwin", 20_000],
+  ])("ends a hung %s opener after %i ms and reports it as failed", async (platform, limitMs) => {
+    vi.useFakeTimers();
+    try {
+      const pending = reported(undefined, platform);
+      await vi.advanceTimersByTimeAsync(limitMs - 1);
+      expect(kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toMatchObject({ log: [], error: [`${FAILED} did not finish in time`] });
+      expect(kill).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("claims neither success nor failure while the opener is still running", async () => {
@@ -932,6 +954,15 @@ describe("reopening the running dev browser", () => {
         headers: expect.objectContaining({ Origin: "http://localhost:1983", "X-Keiko-CSRF": "1" }),
       }),
     );
+  });
+  it("waits longer than the server lets the opener run", async () => {
+    const timeout = vi.spyOn(globalThis.AbortSignal, "timeout");
+    try {
+      await reopenDevBrowser(1983, async () => ({ ok: true, json: async () => ({}) }));
+      expect(timeout).toHaveBeenCalledWith(CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS);
+    } finally {
+      timeout.mockRestore();
+    }
   });
   it.each(["busy", "unavailable", "failed"])("keeps a %s outcome unsuccessful", async (state) => {
     expect(

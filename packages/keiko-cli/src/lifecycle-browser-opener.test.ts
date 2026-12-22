@@ -91,6 +91,44 @@ it("starts the detached macOS opener and hands it the URL on standard input", as
   expect(args.join(" ")).not.toContain("127.0.0.1:1983");
 });
 
+// A script host that hangs before its own limit starts, or has none (Constrained Language Mode).
+it.each([
+  ["win32", 65_000, true],
+  ["darwin", 20_000, true],
+  // xdg-open may be the browser it started.
+  ["linux", 5_000, false],
+] as const)("reports a hung %s opener after %i ms, ended: %s", async (platform, limitMs, ended) => {
+  vi.useFakeTimers();
+  try {
+    const kill = vi.fn();
+    spawnMock.mockImplementation(() =>
+      Object.assign(new EventEmitter(), {
+        unref: (): void => undefined,
+        stdin: Object.assign(new EventEmitter(), { end: (): void => undefined }),
+        kill,
+      }),
+    );
+    let failure: unknown;
+    const opening = defaultOpenExternal("http://127.0.0.1:1983", platform, process.env).catch(
+      (error: unknown) => {
+        failure = error;
+      },
+    );
+    await vi.waitFor(() => {
+      expect(spawnMock).toHaveBeenCalledOnce();
+    });
+    await vi.advanceTimersByTimeAsync(limitMs - 1_000);
+    expect(failure).toBeUndefined();
+    expect(kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await opening;
+    expect(failure).toMatchObject({ failure: "timeout" });
+    expect(kill).toHaveBeenCalledTimes(ended ? 1 : 0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   ["throws", thrownRefusal],
   ["is reported by the child", reportedRefusal],

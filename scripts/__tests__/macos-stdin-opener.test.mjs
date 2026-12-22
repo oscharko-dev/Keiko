@@ -10,8 +10,8 @@ const OPENERS = [
   [
     "the portable review",
     (url) => {
-      const { command, args, input } = browserOpener(url, "darwin");
-      return { command, args, stdin: input };
+      const { command, args, input, timeoutMs } = browserOpener(url, "darwin");
+      return { command, args, stdin: input, timeoutMs };
     },
   ],
 ];
@@ -22,8 +22,7 @@ describe.each(OPENERS)("the macOS opener of %s", (_name, open) => {
     "http://localhost:1983/#keiko-app-session=%7B%22requestId%22%3A%22r%22%7D",
     "http://127.0.0.1/#keiko-app-session=x",
   ])("runs the product's own command for %s", (url) => {
-    const { command, args, stdin } = resolveMacUrlOpener(url);
-    expect(open(url)).toEqual({ command, args, stdin });
+    expect(open(url)).toEqual(resolveMacUrlOpener(url));
   });
 
   it.each([

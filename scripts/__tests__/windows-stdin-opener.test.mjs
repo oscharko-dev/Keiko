@@ -27,6 +27,13 @@ it("runs the product's own statements, so neither copy calls .NET under script r
   expect(programOf(resolveWindowsUrlOpener(url, ENV).args).endsWith(`}\n${program}`)).toBe(true);
 });
 
+it("ends a hung opener when the product does", () => {
+  const url = "http://127.0.0.1:1983/";
+  const { timeoutMs } = resolveWindowsUrlOpener(url, ENV);
+  expect(resolveExternalOpener(url, "win32").timeoutMs).toBe(timeoutMs);
+  expect(browserOpener(url, "win32").timeoutMs).toBe(timeoutMs);
+});
+
 describe.each(OPENERS)("the Windows opener of %s", (_name, line) => {
   it.each([
     "http://127.0.0.1:1983/",

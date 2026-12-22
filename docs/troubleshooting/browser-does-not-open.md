@@ -57,8 +57,8 @@ On macOS a `security.browser-handoff.delivery` line with `handoff-page-fallback`
    run `keiko stop` and then `keiko start`: a fresh start prints the failure.
 
 Application control that enforces PowerShell script rules (Constrained Language Mode) also refused the
-opener itself in versions up to 1.7.2, reported as `browser-opener-exit`. Later versions open the
-browser there; update Keiko on such a computer.
+opener itself in versions up to 1.7.2, reported as `browser-opener-exit`. Later
+versions installed with npm open the browser there; update Keiko on such a computer.
 
 Do not weaken a browser or application-control policy for this, and do not copy Keiko's one-time
 pages: each is valid once and for two minutes.

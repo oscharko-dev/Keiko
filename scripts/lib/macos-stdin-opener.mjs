@@ -18,12 +18,13 @@ function run() {
 const LOOPBACK_URL =
   /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/#][\w.~:/?#[\]@!$&()*+,;=%-]*)?$/u;
 
-/** The osascript command that opens `url`, and the line it reads from standard input. */
+/** The osascript command that opens `url`, its standard input, and after what time to end it. */
 export function macosStdinOpener(url) {
   if (!LOOPBACK_URL.test(url)) throw new TypeError("macos-url-opener-url-invalid");
   return {
     command: "/usr/bin/osascript",
     args: ["-l", "JavaScript", "-e", PROGRAM],
     stdin: `${url}\n`,
+    timeoutMs: 20_000,
   };
 }

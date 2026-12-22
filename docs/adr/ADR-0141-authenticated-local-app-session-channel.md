@@ -741,9 +741,11 @@ policy, which left Keiko impossible to open, so macOS and Windows write no page:
   the person's window visibly unpaired. The opener loads the module of `Start-Process` before its
   5 s limit starts, as part of the host coming up: PowerShell's first use of its modules can take
   longer than that limit. Application control that enforces script rules puts PowerShell in
-  Constrained Language Mode, which refuses .NET method calls. The opener's own statements therefore
-  use cmdlets and the pipeline only; the start marker and the inner limit, which need .NET, run in
-  Full Language Mode alone, and elsewhere the caller's outer limit bounds the opener.
+  Constrained Language Mode, which refuses .NET methods such as those of `[Console]`. The opener's
+  own statements therefore use cmdlets and the pipeline only; the start marker and the inner limit,
+  which need such methods, run in Full Language Mode alone. An opener that hangs, before its inner
+  limit starts or without one, is ended by its caller after 65 s; `keiko start` has printed the
+  address before that.
 - **Linux:** the `file:` URL of a one-shot owner-only page in Keiko's state that forwards to the
   pairing URL. `xdg-open` and the browsers it starts take a URL only as an argument, and a Coding
   run's namespace backend may share the host's process list, so a direct URL would show the

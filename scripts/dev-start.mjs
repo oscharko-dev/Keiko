@@ -122,9 +122,9 @@ export function resolveExternalOpener(url, platform = process.platform) {
   return { command: "xdg-open", args: [url] };
 }
 
-// How long `dev:start` waits for the opener's answer. An opener may live as long as the browser it
-// started, so one that still runs then is reported as such, neither as opened nor as failed.
-const OPENER_ANSWER_LIMIT_MS = 15_000;
+// `xdg-open` may live as long as the browser it started, so one that still runs after this time is
+// reported as such, neither as opened nor as failed. The other openers name their own limit.
+const XDG_OPEN_ANSWER_LIMIT_MS = 15_000;
 
 /** Resolves to "opened" or "running"; rejects when the opener does not start or fails. */
 export function openExternal(url, seams = {}) {
@@ -138,7 +138,14 @@ export function openExternal(url, seams = {}) {
       windowsHide: true,
       stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
     });
-    const timer = globalThis.setTimeout(() => resolveOpened("running"), OPENER_ANSWER_LIMIT_MS);
+    const timer = globalThis.setTimeout(() => {
+      if (opener.timeoutMs === undefined) {
+        resolveOpened("running");
+        return;
+      }
+      child.kill();
+      reject(new Error("the browser opener did not finish in time"));
+    }, opener.timeoutMs ?? XDG_OPEN_ANSWER_LIMIT_MS);
     child.once("error", (error) => {
       globalThis.clearTimeout(timer);
       reject(new Error(`the browser opener could not start (${error.code ?? "unknown"})`));
@@ -558,6 +565,9 @@ function validatePublicPort() {
 
 // Ask the running launcher to deliver proof directly through the OS opener. The response is
 // content-free and contains no launcher secret, attestation, or session cookie.
+// The product's CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS: longer than the server lets an opener run.
+const REOPEN_WAIT_MS = 90_000;
+
 export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
   const origin = publicBrowserUrl(port);
   try {
@@ -566,7 +576,7 @@ export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
       cache: "no-store",
       headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1", Origin: origin },
       body: JSON.stringify({ origin }),
-      signal: globalThis.AbortSignal.timeout(10_000),
+      signal: globalThis.AbortSignal.timeout(REOPEN_WAIT_MS),
     });
     return response.ok && (await response.json())?.state === "opened";
   } catch {

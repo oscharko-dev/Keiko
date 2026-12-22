@@ -34,8 +34,8 @@ describe("resolveWindowsUrlOpener", () => {
     ]);
   });
 
-  // AppLocker and WDAC script rules put PowerShell into Constrained Language Mode, which refuses every
-  // .NET call: `[Console]::In.ReadLine()` read nothing there, and no browser ever opened.
+  // AppLocker and WDAC script rules put PowerShell into Constrained Language Mode, which refuses
+  // methods of non-core types: `[Console]::In.ReadLine()` read nothing, and no browser ever opened.
   it.each([undefined, "msedge.exe"] as const)(
     "uses no .NET call outside the block that only full language mode runs (%s)",
     (app) => {

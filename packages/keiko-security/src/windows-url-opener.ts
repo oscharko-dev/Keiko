@@ -7,13 +7,14 @@
 // `cmd /c start` percent-expands its argument and would corrupt a percent-encoded pairing fragment
 // (#2478), so the URL never travels through cmd.exe. It does not travel in the opener's arguments
 // either: the fixed program reads it from the opener's standard input, so a pairing URL never
-// appears in the PowerShell host's command line (ADR-0141). The program is framed like every other
-// fixed program: `Start-Process` keeps its own limit, counted from the program's first statement,
-// and the host start is bounded separately.
+// appears in the PowerShell host's command line (ADR-0141). `Start-Process` keeps its own limit,
+// counted from the program's first statement, and the host start is bounded separately.
 //
 // Application control with script rules (AppLocker, WDAC) runs PowerShell in Constrained Language
-// Mode, which refuses every .NET method call. The program therefore uses only what that mode allows:
-// it reads its input through PowerShell's own `$input`, never through `[Console]::In`.
+// Mode, which refuses methods of `[Console]` and of every other type outside a short core list. The
+// program therefore reads its input through PowerShell's own `$input`, never through `[Console]::In`.
+// The inner limit needs such methods too: there only the caller's `timeoutMs` bounds the opener, and
+// every caller ends it then.
 import { isLoopbackBrowserUrl } from "./loopback-browser-url.js";
 import {
   boundedConstrainedPowerShellProgram,
@@ -28,7 +29,10 @@ import { resolveWindowsPowerShellExecutable } from "./windows-system-directory.j
 // module is loaded before the start marker, as part of the host coming up.
 const PREPARATION = "Import-Module Microsoft.PowerShell.Management -ErrorAction Stop";
 
-/** The limit on `Start-Process` itself, counted from the program's first statement. */
+/**
+ * The limit on `Start-Process` itself, counted from the program's first statement. It applies in Full
+ * Language Mode only.
+ */
 export const WINDOWS_URL_OPENER_TIMEOUT_MS = 5_000;
 
 export type WindowsBrowserApp = "chrome.exe" | "firefox.exe" | "msedge.exe";
@@ -41,7 +45,7 @@ export interface WindowsUrlOpener {
    * The opener reads the URL only from there, so a caller that does not write it opens nothing.
    */
   readonly stdin: string;
-  /** How long a caller waits for the opener to end: host start allowance plus its own limit. */
+  /** After this the caller ends the opener: host start allowance plus its own limit. */
   readonly timeoutMs: number;
 }
 

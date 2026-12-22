@@ -1782,19 +1782,25 @@ export async function pairedReviewHandoff(
 export function browserOpener(url, platform = process.platform) {
   const command = browserOpenCommand(platform);
   if (platform !== "win32" && platform !== "darwin") return { command, args: [url] };
-  const { args, stdin } = platform === "win32" ? windowsStdinOpener(url) : macosStdinOpener(url);
-  return { command, args, input: stdin };
+  const { args, stdin, timeoutMs } =
+    platform === "win32" ? windowsStdinOpener(url) : macosStdinOpener(url);
+  return { command, args, input: stdin, timeoutMs };
 }
 
 export function openBrowserIfRequested(url, open) {
   if (!open) return;
-  const { command, args, input } = browserOpener(url);
+  const { command, args, input, timeoutMs } = browserOpener(url);
   const result =
     input === undefined
       ? spawnSync(command, args, { stdio: "ignore", detached: true })
-      : spawnSync(command, args, { input, stdio: ["pipe", "ignore", "ignore"] });
+      : spawnSync(command, args, {
+          input,
+          stdio: ["pipe", "ignore", "ignore"],
+          timeout: timeoutMs,
+        });
   if (result.error !== undefined) {
-    throw new Error(`portable-manual-review: the browser opener could not start (${command})`, {
+    const failed = result.error.code === "ETIMEDOUT" ? "did not finish in time" : "could not start";
+    throw new Error(`portable-manual-review: the browser opener ${failed} (${command})`, {
       cause: result.error,
     });
   }

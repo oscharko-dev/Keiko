@@ -225,10 +225,10 @@ ${source}`;
 
 /**
  * The same framing for a program that must also run where application control enforces script rules.
- * PowerShell then runs it in Constrained Language Mode, which refuses the .NET calls the marker and
- * the watchdog are made of. There both are skipped and the caller's outer limit alone bounds the
- * program, so its `source` may use cmdlets and language elements only, and a caller must not rely on
- * the start marker.
+ * PowerShell then runs it in Constrained Language Mode, which refuses the .NET methods the marker
+ * and the watchdog are made of. There both are skipped and only the caller's outer limit bounds the
+ * program: the caller must end it then. The `source` may use cmdlets and language elements only, and
+ * a caller must not rely on the start marker.
  */
 export function boundedConstrainedPowerShellProgram(
   source: string,

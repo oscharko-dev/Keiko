@@ -787,7 +787,15 @@ const BROWSER_OPENER_ENVIRONMENT = [
   "LC_ALL",
 ] as const;
 
-function waitForExternalOpener(child: ChildProcess, timeoutMs: number): Promise<void> {
+/**
+ * Waits for the opener's result. With `endOnTimeout` an opener that ran out of time is ended, so
+ * none is left behind in a running Keiko. `xdg-open` is not: it may be the browser it started.
+ */
+function waitForExternalOpener(
+  child: ChildProcess,
+  timeoutMs: number,
+  endOnTimeout: boolean,
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const finish = (error?: Error): void => {
       clearTimeout(timer);
@@ -804,6 +812,7 @@ function waitForExternalOpener(child: ChildProcess, timeoutMs: number): Promise<
       else finish(new BrowserOpenerError(browserOpenerExitFailure(code, signal)));
     };
     const timer = setTimeout(() => {
+      if (endOnTimeout) child.kill();
       finish(new BrowserOpenerError("timeout"));
     }, timeoutMs);
     child.once("error", onError);
@@ -862,7 +871,11 @@ export async function defaultOpenExternal(
       ),
     );
     writeOpenerInput(child, opener.stdin);
-    await waitForExternalOpener(child, opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS);
+    await waitForExternalOpener(
+      child,
+      opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS,
+      opener.stdin !== undefined,
+    );
   };
   // A pairing URL never goes into an opener's argument list: what the opener gets instead is
   // decided in one place, `deliverBrowserHandoff` (ADR-0141).
