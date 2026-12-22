@@ -156,7 +156,7 @@ export interface UnguardedProcessHost {
   /** Every process with its parent and creation time, or undefined when the table is unreadable. */
   listProcesses(final?: boolean): Promise<readonly UnguardedProcessEntry[] | undefined>;
   releaseProcessTable?(): void;
-  /** True only when every reader was refused by policy before creating a process. */
+  /** True only when Windows explicitly denied every reader launch or WMI query. */
   onlyProcessTablePolicyRefusals?(): boolean;
 }
 
@@ -365,7 +365,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private recordObservation(proven: boolean, rootEnded: boolean, killed: number): void {
     // Keep returning false for complete-tree proof. Only this narrower observation may
-    // settle the revoked plain runtime when no reader was ever created.
+    // settle the revoked plain runtime when Windows refused every process list.
     this.rootOnly = !proven && rootEnded && this.confirmedRootOnly();
     this.activityLog.write(
       activityLogEvent(
@@ -580,10 +580,10 @@ export function windowsUnguardedProcessHost(): UnguardedProcessHost {
       } finally {
         // Any partial response, live reader, other error or successful read permanently
         // excludes the policy-only case for this tree, including across reader restarts.
-        policyOnly = policyOnly !== false && current.creationPolicyRefused;
+        policyOnly = policyOnly !== false && current.policyRefused;
       }
     },
-    onlyProcessTablePolicyRefusals: () => policyOnly === true && reader.creationPolicyRefused,
+    onlyProcessTablePolicyRefusals: () => policyOnly === true && reader.policyRefused,
     releaseProcessTable: (): void => {
       reader.release();
     },

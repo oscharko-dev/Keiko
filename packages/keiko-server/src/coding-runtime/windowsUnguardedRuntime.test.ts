@@ -1590,6 +1590,49 @@ describe("the production Windows process table", () => {
     expect(proven).toBe(true);
   });
 
+  it.each([
+    ["denied 1", 5, true],
+    ["denied 2", 5, false],
+    ["denied 1", 0, false],
+    ["denied 1 extra", 5, false],
+    ["", 5, false],
+  ] as const)(
+    "identifies an explicit WMI refusal only on a matching frame and exit (%s, %i)",
+    async (line, code, expected) => {
+      const child = new ProcessTableChild(() => {
+        child.stdout.write(line + "\r\n");
+      }, code);
+      createProcess.mockReturnValue(child);
+      const host = windowsUnguardedProcessHost();
+      await expect(host.listProcesses(true)).resolves.toBeUndefined();
+      expect(host.onlyProcessTablePolicyRefusals?.()).toBe(expected);
+    },
+  );
+
+  it("limits an explicit WMI refusal to root-only evidence on a plain run", async () => {
+    createProcess.mockImplementation(() => {
+      const reader = new ProcessTableChild(() => {
+        reader.stdout.write("denied 1\r\n");
+      }, 5);
+      return reader;
+    });
+    const os = fakeHost([]);
+    const setup = windowsSetup("spawn-refused", {
+      ...windowsUnguardedProcessHost(),
+      startProcess: (...args) => os.host.startProcess(...args),
+    });
+    const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!launched?.ok) throw new Error("expected fallback");
+    os.child().stopRoot.mockImplementation(() => {
+      os.child().emit("exit", 0);
+    });
+    expect((await setup.supervisor.reconcile(launched.tree)).status).toBe("root-exited");
+    const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
+    expect(
+      expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
+    ).toMatchObject({ outcome: "root-only", trackedDescendantCount: 0 });
+  });
+
   it("normalizes offset and leap-day timestamps without merging adjacent microseconds", async () => {
     const child = new ProcessTableChild((n) => {
       const rows = [

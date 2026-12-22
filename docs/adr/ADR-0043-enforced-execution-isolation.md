@@ -1502,11 +1502,13 @@ A failed reader belongs to the server, outside the runtime's descendant tree. No
 or positive cleanup receipt is possible until the reader closes. A refused launch without a
 process ID creates no such obligation.
 
-When every reader launch was denied with `EACCES` or `EPERM` before process creation, the server
-can observe only the plain child's exit. A distinct `root-exited` receipt binds that observation
+When Windows denies every process list, the server can observe only the plain child's exit.
+A refusal requires `EACCES` or `EPERM` before process creation or an explicit `AccessDenied`
+from the WMI query. The latter requires a matching sequence, drained pipes and the reader's
+designated exit code within the original deadline. A distinct `root-exited` receipt binds that observation
 to the exact revoked run and tree. Stream drain, disposal and authority revocation must still
 complete before release. This result never proves descendant absence. Unobserved children may
-survive. A reader that ever ran, another failure, a missing root exit or a known descendant
+survive. A successful read, another failure, a missing root exit or a known descendant
 excludes this path. Guarded runtimes always require their normal proof. The graceful and forced
 shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never

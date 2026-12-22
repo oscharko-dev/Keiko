@@ -23,7 +23,9 @@ const QUERY =
   [
     "$ErrorActionPreference = 'Stop'",
     "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",
-    "$rows = @(Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate)",
+    "try { $rows = @(Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate) } catch { " +
+      "if ($_.FullyQualifiedErrorId -eq 'GetWMIManagementException,Microsoft.PowerShell.Commands.GetWmiObjectCommand' -and $_.Exception.ErrorCode -eq 'AccessDenied') " +
+      '{ Write-Output "denied $global:keikoSnapshotSequence"; exit 5 }; throw }',
     '$tag = "$global:keikoSnapshotSequence $($rows.Count)"',
     '$lines = foreach ($row in $rows) { "$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate)" }',
     'Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
@@ -168,6 +170,7 @@ interface Request {
   readonly chunks: Buffer[];
   size: number;
   rows?: Snapshot;
+  refused?: true;
 }
 
 /** One outstanding request on one private pipe pair for one unguarded tree. */
@@ -179,7 +182,7 @@ export class WindowsProcessTable {
   private released = false;
   private denied = false;
 
-  public get creationPolicyRefused(): boolean {
+  public get policyRefused(): boolean {
     return this.denied && this.child === undefined;
   }
 
@@ -250,21 +253,31 @@ export class WindowsProcessTable {
       this.receive(chunk);
     });
     child.stdout.once("end", () => {
-      if (!this.pending?.final || !this.pending.rows) fail();
+      if (this.pending?.refused !== true && (!this.pending?.final || !this.pending.rows)) fail();
     });
     child.once("close", (code) => {
       this.child = undefined;
       this.stopped = true;
       // Only a full final reply followed by a clean child close proves absence.
-      const clean = code === 0 && child.stdout.readableEnded && child.stderr.readableEnded;
-      this.finish(clean && this.pending?.final ? this.pending.rows : undefined);
+      const drained = child.stdout.readableEnded && child.stderr.readableEnded;
+      this.closed(code, drained);
     });
     return child;
   }
 
+  private closed(code: number | null, drained: boolean): void {
+    const request = this.pending;
+    if (!request) return;
+    // A query refusal is conclusive only on its own complete, timely, cleanly drained reply.
+    // It does not confirm the absence of descendants.
+    this.denied =
+      drained && code === 5 && request.refused === true && performance.now() < request.deadline;
+    this.finish(drained && code === 0 && request.final ? request.rows : undefined);
+  }
+
   private receive(chunk: Buffer): void {
     const request = this.pending;
-    if (!request || request.rows || request.size + chunk.length > MAX_BYTES) {
+    if (!request || request.rows || request.refused || request.size + chunk.length > MAX_BYTES) {
       this.stop();
       return;
     }
@@ -276,7 +289,16 @@ export class WindowsProcessTable {
       this.stop();
       return;
     }
-    request.rows = decodeFrame(Buffer.concat(request.chunks), this.sequence, this.child?.pid);
+    this.completeFrame(request, Buffer.concat(request.chunks));
+  }
+
+  private completeFrame(request: Request, frame: Buffer): void {
+    if (frame.equals(Buffer.from(`denied ${String(this.sequence)}\r\n`))) {
+      request.refused = true;
+      if (!request.final) this.child?.stdin.end();
+      return;
+    }
+    request.rows = decodeFrame(frame, this.sequence, this.child?.pid);
     if (request.rows === undefined) this.stop();
     else if (!request.final) this.finish(request.rows);
   }
