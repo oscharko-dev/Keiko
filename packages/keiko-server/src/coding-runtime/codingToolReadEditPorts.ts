@@ -2401,7 +2401,8 @@ function registerMutationLease(
   const registered = coordinator.register({
     ...request,
     requiresReview,
-    mutationGuard: (): boolean => checkGuard(mutationGuard),
+    // The coordinator denies and records exceptions at claim and before every write.
+    mutationGuard: (): boolean => mutationGuard.check(),
   });
   return registered ? request : undefined;
 }

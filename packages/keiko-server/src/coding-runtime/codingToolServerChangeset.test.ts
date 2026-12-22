@@ -97,7 +97,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "../store/index.js";
-import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
 
 const RUN_ID = "run-4933";
 const ENVELOPE_DIGEST = "a".repeat(64);
@@ -493,6 +493,39 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     });
     expect(await runEdit(fixture)).toMatchObject({ status: "failed" });
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+  });
+
+  it("records a guard exception during a real lease claim and refuses the edit", async () => {
+    let dispatching = false;
+    const fixture = portFixture({
+      beforeApply: (): void => {
+        dispatching = true;
+      },
+    });
+    const diagnostic = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation(() => undefined);
+    try {
+      const result = await runEdit(fixture, undefined, (): boolean => {
+        if (dispatching) throw new TypeError("PRIVATE_GUARD_BODY");
+        return true;
+      });
+      expect(dispatching).toBe(true);
+      expect(result).toMatchObject({ status: "failed" });
+      expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+      expect(diagnostic).toHaveBeenCalledWith(
+        expect.objectContaining({
+          correlationId: RUN_ID,
+          source: "coding-runtime.edit-lease.guard",
+          errorClass: "TypeError",
+        }),
+      );
+      expect(JSON.stringify([diagnostic.mock.calls, result, fixture.events])).not.toContain(
+        "PRIVATE_GUARD_BODY",
+      );
+    } finally {
+      diagnostic.mockRestore();
+    }
   });
 
   it("gives the model and log the cause of a refused lease", async () => {

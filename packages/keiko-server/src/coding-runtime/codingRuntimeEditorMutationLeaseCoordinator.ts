@@ -1,3 +1,5 @@
+import { correlationIdOrUnknown } from "../correlation.js";
+import { describeError, emitServerDiagnostic } from "../diagnostics-log.js";
 import type {
   EditorAgentConflictCode,
   EditorAgentFailureCode,
@@ -178,10 +180,33 @@ function reviewRequirement(
 ): boolean | undefined {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return undefined;
+  return guardedLease(request, "requiresReview", undefined, () => port.requiresReview(request));
+}
+
+function guardedLease<T>(
+  request: Pick<EditIdentity, "runId">,
+  stage:
+    "guard" | "matches" | "requiresReview" | "claim" | "effect" | "complete" | "reject" | "discard",
+  denied: T,
+  perform: () => T,
+): T {
+  let runId: string | undefined;
   try {
-    return port.requiresReview(request);
-  } catch {
-    return undefined;
+    runId = request.runId;
+    return perform();
+  } catch (error) {
+    const { errorClass, frames, causeChain } = describeError(error);
+    emitServerDiagnostic(undefined, {
+      correlationId: correlationIdOrUnknown(runId),
+      timestamp: new Date().toISOString(),
+      operation: "coding-runtime.edit-lease",
+      source: `coding-runtime.edit-lease.${stage}`,
+      errorClass,
+      frames,
+      causeChain,
+      message: "server-operation-failed",
+    });
+    return denied;
   }
 }
 
@@ -193,11 +218,9 @@ function checkMatchingPort(
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
-  try {
-    return port[method](request);
-  } catch {
-    return false;
-  }
+  return guardedLease(request, method === "claim" ? "claim" : "effect", false, () =>
+    port[method](request),
+  );
 }
 
 // Settling a lease is one operation whichever way it ended, so a rejection takes the same path to
@@ -210,14 +233,12 @@ function completeMatchingPort(
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
-  try {
+  return guardedLease(request, completion === "rejected" ? "reject" : "complete", false, () => {
     if (completion === "rejected") return port.reject(request);
     if (typeof completion === "object" || completion === "rollback-incomplete")
       return port.complete(request, false, completion);
     return port.complete(request, completion === "succeeded");
-  } catch {
-    return false;
-  }
+  });
 }
 
 function discardMatchingPort(
@@ -227,11 +248,7 @@ function discardMatchingPort(
 ): boolean {
   const port = uniqueMatchingPort(ports, request, disposed);
   if (port === undefined) return false;
-  try {
-    return port.discard(request);
-  } catch {
-    return false;
-  }
+  return guardedLease(request, "discard", false, () => port.discard(request));
 }
 
 function uniqueMatchingPort(
@@ -240,17 +257,15 @@ function uniqueMatchingPort(
   disposed: boolean,
 ): CodingRuntimeEditorMutationLeasePort | undefined {
   if (disposed) return undefined;
-  let matched: CodingRuntimeEditorMutationLeasePort | undefined;
-  try {
+  return guardedLease(request, "matches", undefined, () => {
+    let matched: CodingRuntimeEditorMutationLeasePort | undefined;
     for (const port of ports) {
       if (!port.matches(request)) continue;
       if (matched !== undefined) return undefined;
       matched = port;
     }
-  } catch {
-    return undefined;
-  }
-  return matched;
+    return matched;
+  });
 }
 
 export function createCodingRuntimeEditorMutationLeaseCoordinator(
@@ -342,11 +357,10 @@ function claimedAndLive(record: LeaseRecord | undefined, outcome: MutationOutcom
 }
 
 function liveMutation(record: LeaseRecord, outcome: MutationOutcome): boolean {
-  try {
-    return !outcome.rollbackIncomplete && record.mutationGuard();
-  } catch {
-    return false;
-  }
+  return (
+    !outcome.rollbackIncomplete &&
+    guardedLease(record, "guard", false, () => record.mutationGuard())
+  );
 }
 
 function claimRecord(

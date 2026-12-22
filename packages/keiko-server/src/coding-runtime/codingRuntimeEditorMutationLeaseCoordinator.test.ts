@@ -1,3 +1,4 @@
+import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
 import { privateWorkspaceId, editSessionId } from "./runtimeIdentifiers.js";
 import type { CodingToolProducerBinding } from "./codingToolFacadePorts.js";
 import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
@@ -554,6 +555,74 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     expect(coordinator.lease.matches(request())).toBe(false);
     expect(coordinator.lease.requiresReview(request())).toBeUndefined();
     expect(coordinator.lease.claim(request())).toBe(false);
+  });
+
+  it.each(["matches", "requiresReview", "complete", "reject", "discard"] as const)(
+    "reports a failure in the matching lease port's %s stage",
+    (stage) => {
+      const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        invocationRegistry: createCodingToolInvocationRegistry(),
+        cancelPendingByAuthorityRun: (): number => 0,
+      });
+      const broker = createCodingRuntimeEditorMutationLeaseBroker();
+      const fail = vi.fn((): never => {
+        throw new TypeError("private-lease-body");
+      });
+      broker.attach({ ...coordinator.lease, matches: () => true, [stage]: fail });
+      const record = vi
+        .spyOn(defaultServerDiagnosticSink, "record")
+        .mockImplementation(() => undefined);
+      try {
+        const result =
+          stage === "complete" ? broker.complete(request(), true) : broker[stage](request());
+        expect(result).toBe(stage === "requiresReview" ? undefined : false);
+        expect(fail).toHaveBeenCalledOnce();
+        expect(record).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            source: `coding-runtime.edit-lease.${stage}`,
+            correlationId: RUN_ID,
+            errorClass: "TypeError",
+          }),
+        );
+        expect(JSON.stringify(record.mock.calls)).not.toContain("private-lease-body");
+      } finally {
+        record.mockRestore();
+      }
+    },
+  );
+
+  it("reports failed guards and lease ports without including edit content", () => {
+    const fail = (): never => {
+      throw new TypeError("private-lease-body");
+    };
+    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+      invocationRegistry: createCodingToolInvocationRegistry(),
+      cancelPendingByAuthorityRun: (): number => 0,
+    });
+    const broker = createCodingRuntimeEditorMutationLeaseBroker();
+    broker.attach({ ...coordinator.lease, matches: () => true, claim: fail, allowsEffect: fail });
+    const record = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation(() => undefined);
+    try {
+      expect(coordinator.register(registration(fail))).toBe(true);
+      expect(coordinator.lease.claim(request())).toBe(false);
+      expect(broker.claim(request())).toBe(false);
+      expect(broker.allowsEffect(request())).toBe(false);
+      expect(record).toHaveBeenCalledTimes(3);
+      for (const stage of ["guard", "claim", "effect"]) {
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            source: `coding-runtime.edit-lease.${stage}`,
+            correlationId: RUN_ID,
+            errorClass: "TypeError",
+          }),
+        );
+      }
+      expect(JSON.stringify(record.mock.calls)).not.toContain("private-lease-body");
+    } finally {
+      record.mockRestore();
+    }
   });
 
   it("rejects old leases after restart or dispose, including a guard that throws", () => {
