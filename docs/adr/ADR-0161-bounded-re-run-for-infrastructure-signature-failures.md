@@ -161,7 +161,7 @@ job itself, and `continue-on-error` would also hide a real failure.
 tag build follow each other at once and cover about an hour; the shortage above lasted longer. The
 sweep therefore also takes up the newest stable tag build, one attempt at a time, up to eight attempts
 in all; then it stays red and a person decides. The conditions are unchanged: only jobs that never got
-a runner, never a cancelled run, never after the tag moved, always the whole run, so the attestation
+a runner, never a cancelled run, never after the tag moved or was deleted, always the whole run, so the attestation
 and the one-attempt rule are those of any tag build. A tag build does not wait for pull requests, and a
 rehearsal waits for it.
 

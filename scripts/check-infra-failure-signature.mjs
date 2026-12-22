@@ -451,6 +451,20 @@ function isHeadOfDev(run, repository, request) {
   return COMMIT_SHA.test(String(run.head_sha)) && ref?.object?.sha === run.head_sha;
 }
 
+/** Whether the tag still names the commit its build was made from. A deleted tag names none. */
+function isHeadOfTag(run, repository, request) {
+  const tag = String(run.head_branch);
+  const refs = request(`repos/${repository}/git/matching-refs/tags/${tag}`);
+  const named = Array.isArray(refs)
+    ? refs.find((ref) => ref?.ref === `refs/tags/${tag}`)
+    : undefined;
+  const annotated = named?.object?.type === "tag";
+  const target = annotated
+    ? request(`repos/${repository}/git/tags/${String(named.object.sha)}`)?.object
+    : named?.object;
+  return COMMIT_SHA.test(String(run.head_sha)) && target?.sha === run.head_sha;
+}
+
 /**
  * Whether the judged attempt is still the last word. A later run can replace a pull-request run and
  * the build of a tag that was moved. A re-run keeps the event payload of its run: for a pull request
@@ -462,7 +476,9 @@ function isCurrent(run, repository, request) {
   if (pullRequest && !hasOpenPullRequest(run, repository, request)) return false;
   // A re-run asks the release planner again, which gives a commit that dev left behind no build.
   if (isDevRehearsal(run) && !isHeadOfDev(run, repository, request)) return false;
-  const replaceable = pullRequest || STABLE_TAG.test(String(run.head_branch));
+  const tagBuild = STABLE_TAG.test(String(run.head_branch));
+  if (tagBuild && !isHeadOfTag(run, repository, request)) return false;
+  const replaceable = pullRequest || tagBuild;
   if (replaceable && !isNewestRun(run, repository, request)) return false;
   return isJudgedAttempt(run, repository, request);
 }

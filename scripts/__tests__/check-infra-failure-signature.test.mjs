@@ -489,7 +489,14 @@ describe("a run that a newer one replaced", () => {
   own.head_repository = { full_name: "o/r" };
 
   // Answers the REST reads of the production collector; an unexpected path fails the test.
-  function observe({ run = {}, pulls = [pull], runs, jobs = ciRunnerNotAcquired.jobs, now } = {}) {
+  function observe({
+    run = {},
+    pulls = [pull],
+    runs,
+    jobs = ciRunnerNotAcquired.jobs,
+    now,
+    tagged = [{ ref: "refs/tags/v1.7.2", object: { type: "commit", sha: head } }],
+  } = {}) {
     const observed = { ...own, ...run };
     let reads = 0;
     const request = vi.fn((path) => {
@@ -499,6 +506,8 @@ describe("a run that a newer one replaced", () => {
       }
       if (path.includes("/jobs?")) return { total_count: jobs.length, jobs };
       if (path.endsWith("/pulls?per_page=100")) return pulls;
+      if (path === "repos/o/r/git/matching-refs/tags/v1.7.2") return tagged;
+      if (path === "repos/o/r/git/tags/annotated") return { object: { sha: head } };
       if (path.includes("/actions/workflows/")) return { workflow_runs: runs ?? [observed] };
       expect(path).toBe(`repos/o/r/actions/runs/${String(own.id)}`);
       reads += 1;
@@ -581,6 +590,30 @@ describe("a run that a newer one replaced", () => {
     );
   });
 
+  it("does not repeat a tag build whose tag was deleted or names another commit", () => {
+    const run = {
+      path: ".github/workflows/portable-assets.yml",
+      event: "push",
+      head_branch: "v1.7.2",
+    };
+    const jobs = ciRunnerNotAcquired.jobs.filter(({ name }) => name !== "ci");
+    const at = (object, ref = "refs/tags/v1.7.2") => [{ ref, object }];
+    const annotated = at({ type: "tag", sha: "annotated" });
+    expect(observe({ run, jobs, tagged: annotated }).decision.classification).toBe(
+      CLASSIFICATION.infra,
+    );
+    for (const tagged of [
+      [],
+      { message: "Not Found" },
+      at({ type: "commit", sha: "b".repeat(40) }),
+      at({ type: "commit", sha: head }, "refs/tags/v1.7.20"),
+    ]) {
+      expect(observe({ run, jobs, tagged }).decision.classification).toBe(
+        CLASSIFICATION.superseded,
+      );
+    }
+  });
+
   it("asks only for a run whose jobs qualify", () => {
     for (const { decision, paths } of [
       observe({ jobs: genuineRun.jobs }),
@@ -653,6 +686,13 @@ describe("the dev rehearsal", () => {
   const ACTIVE =
     /actions\/runs\?event=pull_request&status=(requested|waiting|queued|pending|in_progress)&/u;
 
+  const refs = (head) => ({
+    "repos/o/r/git/ref/heads/dev": { object: { sha: head } },
+    "repos/o/r/git/matching-refs/tags/v1.7.3": [
+      { ref: "refs/tags/v1.7.3", object: { type: "commit", sha: own.head_sha } },
+    ],
+  });
+
   // Answers the REST reads of the production collector; an unexpected path fails the test.
   function sweep({
     active = {},
@@ -673,7 +713,7 @@ describe("the dev rehearsal", () => {
       if (status !== undefined) return active[status] ?? { total_count: 0, workflow_runs: [] };
       if (requested.endsWith("event=push&per_page=100")) return { workflow_runs: tagRuns };
       if (requested.includes("/actions/workflows/")) return { workflow_runs: runs };
-      if (requested === "repos/o/r/git/ref/heads/dev") return { object: { sha: head } };
+      if (requested.startsWith("repos/o/r/git/")) return refs(head)[requested];
       const read = [...runs, ...tagRuns].find(
         ({ id }) => requested === `repos/o/r/actions/runs/${String(id)}`,
       );
