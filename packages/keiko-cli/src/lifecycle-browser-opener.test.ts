@@ -129,6 +129,37 @@ it.each([
   }
 });
 
+it("ends a hung second attempt of the macOS opener too", async () => {
+  const directory = join(mkdtempSync(join(tmpdir(), "keiko-mac-hung-")), "browser-handoff");
+  const kill = vi.fn();
+  spawnMock
+    .mockImplementationOnce(thrownRefusal)
+    .mockImplementationOnce(() =>
+      Object.assign(new EventEmitter(), { unref: (): void => undefined, kill }),
+    );
+  vi.useFakeTimers();
+  try {
+    const pairing = "http://127.0.0.1:1983/#keiko-app-session=synthetic";
+    let failure: unknown;
+    const opening = defaultOpenExternal(pairing, "darwin", process.env, directory).catch(
+      (error: unknown) => {
+        failure = error;
+      },
+    );
+    await vi.waitFor(() => {
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await opening;
+    expect(spawnMock.mock.calls[1]?.[0]).toBe("/usr/bin/open");
+    expect(failure).toMatchObject({ failure: "timeout" });
+    expect(kill).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    rmSync(dirname(directory), { recursive: true, force: true });
+  }
+});
+
 it.each([
   ["throws", thrownRefusal],
   ["is reported by the child", reportedRefusal],

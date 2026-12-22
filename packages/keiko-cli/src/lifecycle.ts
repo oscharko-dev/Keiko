@@ -874,7 +874,7 @@ export async function defaultOpenExternal(
     await waitForExternalOpener(
       child,
       opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS,
-      opener.stdin !== undefined,
+      opener.timeoutMs !== undefined,
     );
   };
   // A pairing URL never goes into an opener's argument list: what the opener gets instead is

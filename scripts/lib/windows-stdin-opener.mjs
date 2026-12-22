@@ -4,8 +4,8 @@
 //
 // `cmd /c start` percent-expands its argument and would corrupt a pairing fragment (#2478), and an
 // argument list is readable by every process of the user: the fixed program reads the URL from
-// standard input instead. It calls no .NET method, because PowerShell refuses those where application
-// control enforces script rules.
+// standard input instead. It calls no method of a .NET type such as `[Console]`, because PowerShell
+// refuses those where application control enforces script rules.
 import { Buffer } from "node:buffer";
 
 const PROGRAM = [
