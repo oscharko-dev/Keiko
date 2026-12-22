@@ -140,6 +140,29 @@ describe("Workbench text when the optional reader is absent", () => {
     });
   });
 
+  it("names the system error of a read that stays closed, never the file", async () => {
+    const path = join(root, request.relativePath);
+    const originalOpen = fs.openSync;
+    const open = vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
+      if (target === path) throw Object.assign(new Error(`EBUSY: ${path}`), { code: "EBUSY" });
+      return originalOpen(target, flags, mode);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(contained().readText(request)).resolves.toEqual({ ok: false, reason: "denied" });
+    } finally {
+      open.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+      expect.objectContaining({ code: "TEXT_REFUSED_EBUSY", message: "secure-read-contained" }),
+    );
+    expect(JSON.stringify(vi.mocked(diagnostics.emitServerDiagnostic).mock.calls)).not.toContain(
+      request.relativePath,
+    );
+  });
+
   it("retains the existing path decisions and absence proof before edit materialization", async () => {
     const resolveWorkspaceRoot = vi.fn(() => root);
     const port = contained(resolveWorkspaceRoot);

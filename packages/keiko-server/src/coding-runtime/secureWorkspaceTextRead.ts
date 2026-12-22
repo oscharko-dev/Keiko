@@ -10,7 +10,7 @@ import {
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic } from "../diagnostics-log.js";
 import { isWindowsLocalDriveFilePath } from "../windowsHostPath.js";
-import type { WindowsLaunchRefusal } from "./windowsProgramProbe.js";
+import { errorCodeSuffix, type WindowsLaunchRefusal } from "./windowsProgramProbe.js";
 
 import {
   resolveWithinWorkspace,
@@ -294,6 +294,7 @@ function recordContainedRead(
   input: Pick<ContainedTextInput, "runId" | "unavailable">,
   result: { readonly ok: boolean },
   operation: "TEXT" | "BYTES" | "STAT" | "LIST" = "TEXT",
+  cause?: unknown,
 ): void {
   emitServerDiagnostic(undefined, {
     correlationId: correlationIdOrUnknown(input.runId),
@@ -302,7 +303,8 @@ function recordContainedRead(
     source: "secure-workspace-text-read.contained",
     errorClass: READER_UNAVAILABLE[input.unavailable],
     message: "secure-read-contained",
-    code: operation + (result.ok ? "_READ" : "_REFUSED"),
+    // The reply says no more than "denied"; a busy or unreadable file is told apart here.
+    code: operation + (result.ok ? "_READ" : `_REFUSED${errorCodeSuffix(cause)}`),
     diagnosticOutcome: "routine",
   });
 }
@@ -477,7 +479,7 @@ async function readContainedText(input: ContainedTextInput): Promise<ContainedTe
     return result;
   } catch (cause) {
     const failure = descriptorFailure(cause);
-    recordContainedRead(input, failure);
+    recordContainedRead(input, failure, "TEXT", cause);
     return failure;
   }
 }
@@ -717,6 +719,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
       byteCap: secureWorkspaceReadArtifactByteCap(verified),
     };
     let result: SecureWorkspaceNativeBytesResult;
+    let failure: unknown;
     try {
       const data =
         operation === "list"
@@ -724,9 +727,10 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
           : await readContainedDescriptor(input);
       result = await this.finishContainedNative(request, operation, signal, root, data);
     } catch (cause) {
+      failure = cause;
       result = descriptorFailure(cause);
     }
-    recordContainedRead(input, result, CONTAINED_NATIVE_LOG_OPERATION[operation]);
+    recordContainedRead(input, result, CONTAINED_NATIVE_LOG_OPERATION[operation], failure);
     return result;
   }
 

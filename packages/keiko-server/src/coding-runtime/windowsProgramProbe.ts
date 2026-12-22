@@ -129,7 +129,8 @@ function startProbe(
     },
     (error: unknown) => {
       forget();
-      recordProbeFailure(probe, error);
+      // A person who ends the read is no failure of the program.
+      if (!lifetime.aborted) recordProbeFailure(probe, error);
       reject(error);
     },
   );
@@ -169,11 +170,15 @@ function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): 
   });
 }
 
+/** `_EBUSY` for a system error, nothing for any other: a closed diagnostic code may name it. */
+export function errorCodeSuffix(error: unknown): string {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/u.test(code) ? `_${code}` : "";
+}
+
 // The callers go on with a closed `probe-failed`; the cause stays here.
 function recordProbeFailure(probe: WindowsProbe, error: unknown): void {
-  const code = error instanceof Error && "code" in error ? error.code : undefined;
-  const cause = typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/u.test(code) ? `_${code}` : "";
-  recordProbe(probe, `FAILED${cause}`);
+  recordProbe(probe, `FAILED${errorCodeSuffix(error)}`);
 }
 
 async function probeProgramOnce(

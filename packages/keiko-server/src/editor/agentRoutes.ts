@@ -2209,6 +2209,7 @@ export function applyChangesetErrorMessage(error: unknown): string {
 // Timers cannot interrupt synchronous planning or a multi-file commit. Capture the guard
 // that actually refused the write, without consulting the lease again during restoration.
 function changesetGuards(
+  action: EditorAgentAction,
   mutation: RuntimeMutationClassification,
   deps: EditorAgentRouteDeps | undefined,
   write: RuntimeWrite | undefined,
@@ -2224,8 +2225,16 @@ function changesetGuards(
       write.leaseRefused = true;
       return false;
     },
-    onRollback: (outcome): void => {
+    onRollback: (outcome, restorationError): void => {
       write.rollback = outcome;
+      if (restorationError !== undefined)
+        emitChangesetDiagnostic(
+          action,
+          "editor.agent.restoreChangeset",
+          restorationError,
+          ROLLBACK_INCOMPLETE_MESSAGE,
+          deps?.diagnostics,
+        );
     },
   };
 }
@@ -2296,7 +2305,7 @@ function applyProjectedChangeset(
       applyEnabled: true,
       signal: signal ?? new AbortController().signal,
       fs,
-      ...changesetGuards(runtimeMutation, deps, write),
+      ...changesetGuards(action, runtimeMutation, deps, write),
       ...changesetCleanup(action, runtimeMutation, deps, write),
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,

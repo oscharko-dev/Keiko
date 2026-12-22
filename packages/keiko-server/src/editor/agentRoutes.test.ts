@@ -87,7 +87,7 @@ import { STREAMING, type RouteContext } from "../routes.js";
 import { SSE_HEARTBEAT_INTERVAL_MS } from "../sse.js";
 import { SSE_STALLED_READER_TIMEOUT_MS } from "../sse-write.js";
 import type { UiHandlerDeps } from "../deps.js";
-import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "../diagnostics-log.js";
 import * as workspaceSearchRoutes from "./workspaceSearchRoutes.js";
 import * as languageRoutes from "./languageRoutes.js";
 import { EDITOR_AGENT_ACTION_TIMEOUT_MS, editorAgentRegistry } from "./agentSessionRegistry.js";
@@ -5182,7 +5182,8 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       reject: vi.fn(() => true),
       discard: vi.fn(() => true),
     } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
-    const deps = runtimeMutationDeps(lease);
+    const diagnostics = { record: vi.fn<ServerDiagnosticSink["record"]>() };
+    const deps = { ...runtimeMutationDeps(lease), diagnostics };
     const { action } = arranged;
     expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
     const committed = await postActionResult(
@@ -5201,6 +5202,12 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       "rollback-incomplete",
     );
     expect(JSON.stringify(committed.body)).not.toContain("private write failure");
+    // Why the first file could not be put back is a second fact beside the failed write.
+    expect(diagnostics.record.mock.calls.map(([event]) => event.source)).toEqual([
+      "editor.agent.restoreChangeset",
+      "editor.agent.commitChangeset",
+    ]);
+    expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("private write failure");
   });
 
   it("uses a true runtime mutation claim exactly once immediately before atomic apply", async () => {

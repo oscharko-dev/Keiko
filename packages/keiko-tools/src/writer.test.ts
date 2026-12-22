@@ -207,7 +207,7 @@ it("still checks an unpublished original at rollback and leaves a concurrent fil
   };
   const diff = "--- a/file.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-before\n";
   expect(() => applyPatch(info, diff, options)).toThrow("rollback incomplete");
-  expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete");
+  expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete", expect.any(Error));
   expect(readFileSync(target, "utf8")).toBe("concurrent\n");
   expect(readFileSync(target + ".old", "utf8")).toBe("before\n");
 });
@@ -698,7 +698,12 @@ it.each(["restored", "refused"])(
     expect(() => applyPatch(info, diff, { ...enabled, onRollback })).toThrow(
       restored ? "apply failed, rolled back" : "rollback incomplete",
     );
-    expect(onRollback).toHaveBeenCalledExactlyOnceWith(restored ? "restored" : "incomplete");
+    // The caller learns why the file could not be put back, not only that it was not.
+    expect(onRollback.mock.calls).toEqual([
+      restored
+        ? ["restored"]
+        : ["incomplete", expect.objectContaining({ message: "restore refused" })],
+    ]);
     expect(readFileSync(target, "utf8")).toBe(restored ? "before\n" : "after\n");
     expect(readFileSync(second, "utf8")).toBe("unchanged\n");
     expect(observed).toEqual([["after\n", "before\n"]]);

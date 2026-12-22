@@ -146814,14 +146814,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3927",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3936",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:4025",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:4034",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149378,7 +149378,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:163",
+      "site": "packages/keiko-server/src/coding-runtime/windowsProgramProbe.ts:164",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149436,7 +149436,7 @@
     {
       "op": "coding-runtime.workspace-read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:301",
+      "site": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:302",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

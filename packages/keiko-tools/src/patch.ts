@@ -1029,8 +1029,12 @@ export function buildRestorePatch(
 type RollbackOutcome = "not-written" | "restored" | "incomplete";
 
 export interface ApplyDeps {
-  /** Invoked after all restoration attempts, only on a failed commit. */
-  readonly onRollback?: ((outcome: RollbackOutcome) => void) | undefined;
+  /**
+   * Invoked after all restoration attempts, only on a failed commit. `restorationError` is why a
+   * file could not be restored; the thrown error keeps the cause of the failed commit itself.
+   */
+  readonly onRollback?:
+    ((outcome: RollbackOutcome, restorationError?: unknown) => void) | undefined;
   readonly cleanupStore?: PatchCleanupStore | undefined;
   readonly onCleanup?: PatchCleanupReporter | undefined;
   /** Trusted live admission check for forward effects; rollback is required remediation. */
@@ -1293,13 +1297,15 @@ function commit(
   } catch (error) {
     // Restoration must remain possible after authority expiry or cancellation.
     let outcome: RollbackOutcome;
+    let report = onRollback;
     try {
       outcome = rollback(done, error);
-    } catch {
+    } catch (restorationError) {
       outcome = "incomplete";
+      report = (failed): void => onRollback?.(failed, restorationError);
     }
     reportPendingAliases(done, root, cleanupStore, onCleanup, outcome === "incomplete");
-    return reportRollback(error, path, outcome, onRollback);
+    return reportRollback(error, path, outcome, report);
   }
 }
 

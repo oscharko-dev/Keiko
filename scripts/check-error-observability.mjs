@@ -226,7 +226,7 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.nativeRun":
       "The private one-shot process failure becomes the existing closed processRunFailure result. The guarded native primitive owner in codingToolReadEditPorts records that actual refusal on coding-runtime.workspace-read; the new path has no model-facing or native-host ingress.",
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.nativeContainedRead":
-      "A contained read that throws becomes the closed descriptorFailure result (too-large, unstable or denied). recordContainedRead writes the refusal on the coding-runtime.workspace-read line in the same call, and the governed read owner returns the closed reason; nothing is read past the refusal (#4931).",
+      "A contained read that throws becomes the closed descriptorFailure result (too-large, unstable or denied). recordContainedRead writes the refusal, with the code of a system error, on the coding-runtime.workspace-read line in the same call, and the governed read owner returns the closed reason; nothing is read past the refusal (#4931).",
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.readWithHelper":
       "A helper process failure is passed unchanged to readAfterLoss: a proven non-start selects the contained read, which recordContainedRead writes with its closed cause, and every other error becomes the closed processRunFailure result that the governed read owner persists on coding-runtime.workspace-read (#4931).",
     "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:readerStartRefusal":
@@ -238,7 +238,7 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
     "packages/keiko-tools/src/patch.ts:confirmedVacancy":
       "A predicate about one path: only ENOENT proves that nothing was written there. Every other error answers no, which reports the edit as incomplete instead of not written; the original write error is what the caller throws (#4931).",
     "packages/keiko-tools/src/patch.ts:commit":
-      "A restoration that throws makes the closed outcome incomplete. PatchApplyError carries it as rollbackIncomplete with the original error as its cause, and the onRollback port tells the caller, whose failure path records the edit as EDIT_ROLLBACK_INCOMPLETE (#4931).",
+      "A restoration that throws makes the closed outcome incomplete. PatchApplyError carries it as rollbackIncomplete with the original error as its cause, and the onRollback port gives the caller the restoration error, which the editor route writes as its own diagnostic beside EDIT_ROLLBACK_INCOMPLETE (#4931).",
     "packages/keiko-tools/src/patch.ts:cleanupWarning":
       "The edit is already durable. The failure goes to the onCleanup port with its error; if that observer throws as well, the result says so (cleanup.reportFailed) instead of turning a completed edit into a failed one (#4931).",
     "packages/keiko-tools/src/patch.ts:preservePublicationFailure":
