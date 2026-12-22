@@ -777,17 +777,27 @@ function closingSettlement(
 }
 
 /** Ends asking in a run: the open request settles; a run already closed this way is unchanged. */
+/** The run's open request while it is still unsettled. */
+async function readUnsettledOpen(
+  deps: Deps,
+  run: AskHumanRunRecord,
+): Promise<AskHumanRequestRecord | undefined> {
+  if (run.openRequestId === undefined) return undefined;
+  const open = await deps.store.readRequest(run.openRequestId);
+  return open?.settlement === undefined ? open : undefined;
+}
 async function closeRun(
   deps: Deps,
   context: AskHumanCallContext,
   state: "stopped_asking" | "ended",
+  matched: { scope: AskHumanLogScope },
 ): Promise<Attempt<RunClosure>> {
   const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
   if (run.state === "ended" || run.state === state) return { changed: false };
-  const open =
-    run.openRequestId === undefined ? undefined : await deps.store.readRequest(run.openRequestId);
+  const settled = await readUnsettledOpen(deps, run);
   const settlement = closingSettlement(state, deps.clock.now());
-  const settled = open?.settlement === undefined ? open : undefined;
+  // A failure after the open request was read is logged on that request's lines.
+  if (settled !== undefined) matched.scope = recordScope(settled, context);
   const { openRequestId: _closed, ...closedRun } = run;
   const outcome = await deps.store.commit({
     run: runWrite(run, { ...closedRun, revision: run.revision + 1, state }),
@@ -812,8 +822,12 @@ async function finishRun(
   context: AskHumanCallContext,
   state: "stopped_asking" | "ended",
 ): Promise<void> {
-  const closure = await guarded(deps, callScope(context), "call", () =>
-    retrying(() => closeRun(deps, context, state)),
+  const matched = { scope: callScope(context) };
+  const closure = await guarded(
+    deps,
+    () => matched.scope,
+    "call",
+    () => retrying(() => closeRun(deps, context, state, matched)),
   );
   if (!closure.changed) return;
   const { settled } = closure;
@@ -835,8 +849,10 @@ async function finishRun(
 
 async function recover(
   deps: Deps,
-  scope: { readonly surface: AskHumanSurface; readonly correlationId: string },
+  given: { readonly surface: AskHumanSurface; readonly correlationId: string },
 ): Promise<AskHumanRecovery> {
+  // Only the two named fields reach a line, whatever object the composition passes.
+  const scope = { surface: given.surface, correlationId: given.correlationId };
   const open = await guarded(deps, scope, "call", () => deps.store.listOpen(scope.surface));
   let presented = 0;
   for (const record of open) {

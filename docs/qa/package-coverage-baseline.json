@@ -21,11 +21,11 @@
       "files": 14,
       "uncoveredFiles": 0,
       "uncoveredLines": 1,
-      "totalLines": 592,
+      "totalLines": 598,
       "coverage": {
         "lines": 99.83,
-        "statements": 99.42,
-        "branches": 97.8,
+        "statements": 99.43,
+        "branches": 97.81,
         "functions": 100
       }
     },

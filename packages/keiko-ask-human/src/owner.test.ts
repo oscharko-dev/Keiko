@@ -386,6 +386,28 @@ describe("responding and resuming", () => {
     },
   );
 
+  it("takes only the correlation id from a target or recovery scope, never extra fields", async () => {
+    const { owner, log } = ownerFixture();
+    await askPending(owner, GUIDE);
+    // Wider objects than the types allow, as a careless composition might pass at runtime.
+    const wide = { parentCorrelationId: "corr-foreign-0001", requestId: "chosen-by-caller" };
+    const wideTarget = {
+      ...target("ask-request-1"),
+      parentCorrelationId: wide.parentCorrelationId,
+    };
+    const wideScope = { surface: "chat" as const, correlationId: "corr-recover-0001", ...wide };
+    await owner.resume(wideTarget);
+    await owner.recover(wideScope);
+    await owner.respond(wideTarget, { action: "dismiss" });
+    const text = JSON.stringify(log.lines);
+    expect(text).not.toContain("corr-foreign-0001");
+    expect(text).not.toContain("chosen-by-caller");
+    expect(log.lines.at(-1)).toMatchObject({
+      correlationId: "corr-target-0001",
+      parentCorrelationId: RUN.correlationId,
+    });
+  });
+
   it("never turns a free-text yes to needs_permission into consent", async () => {
     const { owner } = ownerFixture();
     const id = await askPending(owner, {

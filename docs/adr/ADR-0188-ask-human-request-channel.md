@@ -167,7 +167,8 @@ that call's own parent, so every line of a turn stays in the turn's closure. A c
 that another call asked and that has no parent of its own (respond, resume, recover, or a run change
 outside a turn) takes the asking call's correlation id as parent, so the request's later lines join
 the turn that asked. The asking call, recognised by its correlation id, keeps the parent stored with
-the request. A failure of a call that has matched its request is logged on that request's lines;
+the request. A failure of a call that has read its request (respond, resume, stop asking, end run)
+is logged on that request's lines, and a target or recovery scope lends only its correlation id;
 `requestId` joins every line of one request. A failing log sink never fails the request; the loss is
 counted as `port-sink-failed`. A hostile error only shortens the cause chain; the failure line is
 still written. The failure class `ask-human-request` binds both operations, and a fault-injection

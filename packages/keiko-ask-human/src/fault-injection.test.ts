@@ -275,6 +275,31 @@ describe("ask-human.request.failed lines", () => {
     });
   });
 
+  it("store-write: a failed run change about an open request is logged on that request's lines", async () => {
+    const inner = createInMemoryAskHumanStore();
+    let failCommits = false;
+    const store: AskHumanStore = {
+      ...inner,
+      commit: (change) =>
+        failCommits ? Promise.reject(new Error("close failed")) : inner.commit(change),
+    };
+    const { owner, log } = ownerFixture({ store });
+    await owner.ask(RUN, GUIDE);
+    failCommits = true;
+    await expect(owner.endRun({ ...RUN, correlationId: "corr-end-0002" })).rejects.toBeInstanceOf(
+      AskHumanUnavailableError,
+    );
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.store-write", text),
+      failureLine(log.lines, "store-write"),
+    );
+    expect(record).toMatchObject({
+      correlationId: "corr-end-0002",
+      parentCorrelationId: RUN.correlationId,
+      requestId: "ask-request-1",
+    });
+  });
+
   it("material-rejected: a too-large material keeps the request open and logs only counts", async () => {
     const { owner, log } = ownerFixture({ limits: { materialMaxItems: 1 } });
     await owner.ask(RUN, GUIDE);
