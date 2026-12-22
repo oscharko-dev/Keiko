@@ -955,8 +955,15 @@ output.summary {
   color: var(--text-tertiary);
 }
 
-.cmpRepositorySelectorNotice[data-tone="danger"] {
+.cmpRepositorySelectorNotice[data-tone="danger"],
+.cmpRepositorySelectorNotice[data-tone="info"] {
   color: var(--text-primary);
+}
+
+.cmpRepositorySelectorNotice[data-tone="info"] > p > svg {
+  margin-inline-end: var(--space-2);
+  color: var(--feedback-info);
+  vertical-align: text-bottom;
 }
 
 .cmpRepositorySelectorNotice[data-tone="danger"] > p > svg,

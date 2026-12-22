@@ -50,6 +50,7 @@ export function LocationBindingNotices({
       text={t(locationBlockerKey(locationState))}
       className={styles.cmpRepositorySelectorNotice}
       role="alert"
+      tone={locationState.reason === undefined ? "danger" : "info"}
       retry={{
         label: t("codingWorkbench.repository.retryLoad"),
         onRetry: locationState.retrySelection,

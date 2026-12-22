@@ -24,7 +24,11 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { workbenchNoticeMarks } from "./codingWorkbenchNotice";
+import noticeStyles from "./CodingWorkbenchNotice.module.css";
 import styles from "./CodingHistory.module.css";
+
+const ErrorMark = workbenchNoticeMarks.error;
 
 /**
  * A scheduled wake is started by the server, not by this window, so no run of this window changes
@@ -127,10 +131,11 @@ function ScheduleList({
         ))}
       </ul>
       {failed ? (
-        <p role="alert">
-          {t("codingWorkbench.schedules.error")}
+        <div className={noticeStyles.cmpNotice} data-tone="error" role="alert">
+          <ErrorMark size={16} aria-hidden="true" />
+          <span>{t("codingWorkbench.schedules.error")}</span>
           <Button onClick={retry}>{t("codingWorkbench.schedules.retry")}</Button>
-        </p>
+        </div>
       ) : null}
       {!failed && waiting !== undefined ? (
         <output>{t(`codingWorkbench.schedules.waitsFor.${waiting}`)}</output>
