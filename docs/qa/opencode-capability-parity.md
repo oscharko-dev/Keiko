@@ -270,7 +270,7 @@ action, and the policy must classify each permission action or the hook refuses 
 
 ## 3. Capability matrix
 
-In 1.7.3 Windows direct runs use `keiko_verification` for T10. T11 is unavailable in every
+In 1.8.0 Windows direct runs use `keiko_verification` for T10. T11 is unavailable in every
 mode, with or without the supervisor. C01 offers Build and Plan. The server denies writes
 during the switch to Plan and in Plan itself. C04 includes the Knowledge Pods selected for
 the run. These Windows entries

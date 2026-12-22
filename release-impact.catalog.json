@@ -6051,6 +6051,107 @@
         "reviewedAt": "2026-12-21",
         "rationale": "On 2026-12-21 the repository owner approved hotfix 1.7.2 for the defect reported in #4931 comment 7903415271: every Chat tool turn kept its authority until it expired 480 minutes later, so after 64 turns in one process every further turn was refused with 403; Coding runs shared the class. At 09:21 the owner added two Coding Workbench defects reported on 1.7.1 for the same hotfix (#4931 comments 7906718749 and 7907262382): an interrupted run withheld the model check installation-wide, and Windows application control that blocks the supervisor copy blocked every run; the owner decided that such a run proceeds without the supervisor, guarded by Keiko's own controls. Since v1.7.1, dev also carries #4922 (feat(site)), which changes only the website sources, design-system evidence and test configuration, and this PR carries feat(qa) tooling for generated values (hooks, CI, scripts, docs); neither changes anything in the published packages; by the release policy's content rule the release is therefore a patch. By the owner's rule of 2026-12-20 the hotfix PR carries the release cut itself. The fix was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-22-keiko-1.8.0-coding-workbench-frame-and-managed-windows",
+      "packageVersion": "1.8.0",
+      "releaseTag": "v1.8.0",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1",
+        "1.7.2"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "high",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "The Coding Workbench has a new frame with Changes, History and New task in the header and one summary for every finished turn. On Windows computers with application control or restricted PowerShell scripts, Keiko starts, stops and completes coding tasks. Stop Keiko and copy your data folder before you update: Keiko 1.7.2 or older cannot open the upgraded database.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": ["ui-store-schema"],
+      "stateImpact": [
+        {
+          "store": "ui-store-schema",
+          "description": "UI store schema 107 to 112 records for a Coding Workbench run whether its process guard was unavailable, how its Windows processes were tracked, why a session could not be read, which file changes still have to be cleaned up and whether an edit could not be fully put back. Existing Chats, tasks and history carry forward. The change is forward-only: an earlier Keiko refuses a schema-112 UI store as newer than it supports, so a downgrade needs a copy of the data folder made before the update.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        }
+      ],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Before you update: stop Keiko and copy your data folder before you update. The first start of this version upgrades the database, and Keiko 1.7.2 or older cannot open it afterwards. The folder is called `.keiko` and is in the folder you start Keiko from or in your home folder; if you find both, copy both. If you set another data folder, copy that one. To go back, restore the copy and the keys that belong to it. #4931",
+        "Before you update: if you installed Keiko 1.7.1 or 1.7.2 globally with npm on Windows, update it by hand, because these versions cannot install a newer one from the app: stop Keiko, run `npm.cmd install --global --ignore-scripts @oscharko-dev/keiko@1.8.0` with the same Windows account, and check `keiko.cmd --version` before you start Keiko. If your organization manages the installation, ask your administrator. #4931",
+        "Before you update: on a Windows computer where application control blocks Keiko's process supervisor, a Coding Workbench run works without the Windows sandbox: your account's file permissions and your network policy apply. The Workbench now says so in a notice you can close. Keiko still checks every tool request against the mode you chose. #4931",
+        "New: the Coding Workbench has a new frame. Changes, History and New task are in the header, the conversation gets most of the height, and the open question, one status line and the same input as in Chat stay at the bottom. #4876 #4923",
+        "New: every finished turn ends with one summary: the changed files, the checks and their result, the duration, and undo. #4876 #4923",
+        "New: you can search the text of a Coding Workbench conversation, and stop a run with Escape. Keiko asks first when the run could be writing. #4876 #4923",
+        "New: on Windows, the Coding Workbench offers Plan, which reads the project and changes nothing, and answers from the Knowledge Pods you select for a run. #4931",
+        "Improved: on Windows, a change to several files is written completely or taken back, and an interrupted change is cleaned up after the next start. When something cannot be put back, the Workbench names it instead of calling the run done. #4931",
+        "Improved: when neither a container nor Keiko's step supervisor can run on Windows, the project's checks can run on a private copy of the project after you allowed it. #4931",
+        "Improved: Files keeps every control large enough to click in small windows, and when Git takes too long the Git window, Files and the editor say so and offer Retry. #4952",
+        "Improved: the connector menus in Chat and the Coding Workbench say whether a list is loading, could not be loaded or is empty, and Retry keeps your place. #4931 #4959",
+        "Fixed: Coding tasks from History open again after a recovered run, and a finished recovery no longer blocks new messages. #4944",
+        "Fixed: Keiko opens in the browser on managed computers: on a Mac also when the browser refuses local files, on Windows also when PowerShell scripts are restricted. #4794 #4959",
+        "Fixed: on Windows computers that restrict PowerShell scripts, Keiko recognizes an instance that already runs, stops it, and keeps its remembered models. #4794 #4923",
+        "Fixed: on a Mac, a Coding Workbench run starts also when Keiko's own process supervisor cannot run. The macOS sandbox still applies, and a notice says what Keiko cannot confirm. #4941",
+        "Fixed: drafts, attachments and answers in the Coding Workbench stay with the task they belong to. #4923",
+        "Fixed: before Keiko replaces the search model of your Knowledge Pods, it asks and shows which pods have to be processed again. #4928",
+        "Fixed: Chat keeps queued messages and their order when the computer's clock changes, and warns before it leaves out a file. #4928",
+        "Fixed: you can save a problem report while Keiko's server is not reachable. #4959",
+        "Fixed: Model requests follow `NO_PROXY` also for IPv6 addresses and ranges. #4959"
+      ],
+      "review": {
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4931#7960462436",
+        "humanApproved": true,
+        "reviewer": "release-owner",
+        "status": "reviewed",
+        "reviewedAt": "2026-12-22",
+        "rationale": "On 2026-12-22 the repository owner decided to release the finished Coding Workbench repairs once they are merged and every required check is green, and chose the number 1.8.0 on a decision card: dev holds a feat merge since v1.7.2 (#4923), so the release policy derives a minor. The release carries #4895, #4928, #4941, #4945, #4952, #4959, #4923 and the Workbench repairs of this pull request (#4931, #4944). Every part was reviewed independently before its push. The approval comment names its condition: every required check green on the final commit and no blocking defect in the customer environment checks. The entry is approved under the owner's standing release mandate; the owner did not read it line by line."
+      }
     }
   ]
 }

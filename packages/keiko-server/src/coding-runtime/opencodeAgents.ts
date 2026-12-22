@@ -22,7 +22,7 @@ export function isWindowsMappedWorkbench(
   return profile === "direct" && target === "windows-x64";
 }
 
-// On Windows, 1.7.3 limits project commands to governed checks. The mode and supervisor
+// On Windows, 1.8.0 limits project commands to governed checks. The mode and supervisor
 // cannot enable general commands. Keep the binding code for separate qualification.
 export function windowsWorkbenchShellEnabled(): boolean {
   return false;

@@ -5,6 +5,67 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.8.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before you update. The first start of this version upgrades
+  the database, and Keiko 1.7.2 or older cannot open it afterwards. The folder is called `.keiko`
+  and is in the folder you start Keiko from or in your home folder; if you find both, copy both. If
+  you set another data folder, copy that one. To go back, restore the copy and the keys that belong
+  to it. #4931
+- If you installed Keiko 1.7.1 or 1.7.2 globally with npm on Windows, update it by hand, because
+  these versions cannot install a newer one from the app: stop Keiko, run
+  `npm.cmd install --global --ignore-scripts @oscharko-dev/keiko@1.8.0` with the same Windows
+  account, and check `keiko.cmd --version` before you start Keiko. If your organization manages the
+  installation, ask your administrator. #4931
+- On a Windows computer where application control blocks Keiko's process supervisor, a Coding
+  Workbench run works without the Windows sandbox: your account's file permissions and your network
+  policy apply. The Workbench now says so in a notice you can close. Keiko still checks every tool
+  request against the mode you chose. #4931
+
+### New
+
+- The Coding Workbench has a new frame. Changes, History and New task are in the header, the
+  conversation gets most of the height, and the open question, one status line and the same input
+  as in Chat stay at the bottom. #4876 #4923
+- Every finished turn ends with one summary: the changed files, the checks and their result, the
+  duration, and undo. #4876 #4923
+- You can search the text of a Coding Workbench conversation, and stop a run with Escape. Keiko asks
+  first when the run could be writing. #4876 #4923
+- On Windows, the Coding Workbench offers Plan, which reads the project and changes nothing, and
+  answers from the Knowledge Pods you select for a run. #4931
+
+### Improved
+
+- On Windows, a change to several files is written completely or taken back, and an interrupted
+  change is cleaned up after the next start. When something cannot be put back, the Workbench names
+  it instead of calling the run done. #4931
+- When neither a container nor Keiko's step supervisor can run on Windows, the project's checks can
+  run on a private copy of the project after you allowed it. #4931
+- Files keeps every control large enough to click in small windows, and when Git takes too long the
+  Git window, Files and the editor say so and offer Retry. #4952
+- The connector menus in Chat and the Coding Workbench say whether a list is loading, could not be
+  loaded or is empty, and Retry keeps your place. #4931 #4959
+
+### Fixed
+
+- Coding tasks from History open again after a recovered run, and a finished recovery no longer
+  blocks new messages. #4944
+- Keiko opens in the browser on managed computers: on a Mac also when the browser refuses local
+  files, on Windows also when PowerShell scripts are restricted. #4794 #4959
+- On Windows computers that restrict PowerShell scripts, Keiko recognizes an instance that already
+  runs, stops it, and keeps its remembered models. #4794 #4923
+- On a Mac, a Coding Workbench run starts also when Keiko's own process supervisor cannot run. The
+  macOS sandbox still applies, and a notice says what Keiko cannot confirm. #4941
+- Drafts, attachments and answers in the Coding Workbench stay with the task they belong to. #4923
+- Before Keiko replaces the search model of your Knowledge Pods, it asks and shows which pods have
+  to be processed again. #4928
+- Chat keeps queued messages and their order when the computer's clock changes, and warns before it
+  leaves out a file. #4928
+- You can save a problem report while Keiko's server is not reachable. #4959
+- Model requests follow `NO_PROXY` also for IPv6 addresses and ranges. #4959
+
 ## 1.7.2
 
 ### Fixed

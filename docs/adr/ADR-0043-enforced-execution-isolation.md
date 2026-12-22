@@ -1443,7 +1443,7 @@ before mapping them. It keeps the same project, runtime, Maven repository and pr
 A second refusal ends the step. The tool result names the omitted variables and preserves
 the second outcome. The log records how many folders were omitted without paths.
 
-After 1.7.3, extend the helper receipt to identify the refused folder by grant index.
+After 1.8.0, extend the helper receipt to identify the refused folder by grant index.
 The current protocol does not identify it. No diagnostic attributes the refusal to
 a particular folder. A new helper will require its own qualification.
 
@@ -1624,7 +1624,7 @@ row continues to hold the slot and refuses acknowledgment. Confirmation of an un
 result requires the revision of the notice shown to the person. A pending view or an older
 window cannot confirm a notice disclosed while the server reads the acknowledgment request.
 
-**Follow-up after 1.7.3.** Windows can reuse the PID between the last observation and
+**Follow-up after 1.8.0.** Windows can reuse the PID between the last observation and
 `taskkill`. The two operations are not atomic. A later change must bind the stop itself to
 the verified process object, for example by checking creation time on a retained process
 handle and establishing tree membership for descendants. Verify that design as a standard
@@ -1834,7 +1834,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Other callers and unconfirmed checks stay protected and explain why the check did not start.
     This is a check on the copied image; the supervisor's process receipt reports ownership of the subsequent
     step, and does not identify a Node.js process launched in that step.
-    This preflight is sufficient for 1.7.3. Confirmation from the Node.js instance inside the step
+    This preflight is sufficient for 1.8.0. Confirmation from the Node.js instance inside the step
     is planned for the next runtime version.
   - **Maven projects (#4492).** Without a container runtime a Maven project had no verification
     step, so its tests never ran. On the step backend the verifier now plans one step for the

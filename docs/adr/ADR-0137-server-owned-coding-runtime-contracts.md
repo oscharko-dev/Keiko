@@ -2997,7 +2997,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   authority boundary does not rest on either check alone. The macOS child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
   agent's shell finds the project's toolchains the way it does standalone.
-  On Windows the direct profile offers no general shell in 1.7.3. The server withholds the
+  On Windows the direct profile offers no general shell in 1.8.0. The server withholds the
   gateway binding, shell permission and shell toolchain in every mode, with or without the
   supervisor. Plan stays read-only. Build uses `keiko_verification` for project checks with
   the existing authority and script-trust checks. Selected Knowledge Pods remain available.

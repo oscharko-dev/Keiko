@@ -29,8 +29,8 @@ copying the entire data folder to a secure location. Keep access to the keys use
 installation. If you have more than one Keiko data folder, back up each one you plan to use.
 The updater's recovery record cannot restore your data.
 
-Keiko 1.7.1 and 1.7.2 support database version 107. Opening the data folder with the Workbench
-update upgrades it to version 111. To return to either older release, stop Keiko and restore
+Keiko 1.7.0 to 1.7.2 support database version 107. Opening the data folder with Keiko 1.8.0
+upgrades it to version 112. To return to an older release, stop Keiko and restore
 the matching pre-update data and keys. Changes made after the backup will be missing from the
 restored copy.
 
