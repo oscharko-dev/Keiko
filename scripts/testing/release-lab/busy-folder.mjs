@@ -39,19 +39,37 @@ export function startBusyFolder(repository, folders) {
   };
 }
 
+/** Windows refuses a file for a moment while somebody else reads it; the next turn tries again. */
+function attempt(change) {
+  try {
+    change();
+    return true;
+  } catch (error) {
+    if (["EBUSY", "EPERM", "EACCES"].includes(error.code)) return false;
+    throw error;
+  }
+}
+
 function runNeighbour(folders) {
   const files = folders.map((folder) => join(folder, `file${SUFFIX}`));
+  let turn = 0;
   let made = 0;
   const timer = setInterval(() => {
-    const file = files[(made >> 1) % files.length];
-    if (made % 2 === 0) writeFileSync(file, "");
-    else rmSync(file, { force: true });
-    made += 1;
+    const file = files[(turn >> 1) % files.length];
+    if (turn % 2 === 0) made += attempt(() => writeFileSync(file, "")) ? 1 : 0;
+    else attempt(() => rmSync(file, { force: true }));
+    turn += 1;
   }, PAUSE_MS);
   process.stdin.resume().once("end", () => {
     clearInterval(timer);
-    for (const file of files) rmSync(file, { force: true });
-    process.stdout.write(String(Math.ceil(made / 2)));
+    process.stdout.write(String(made));
+    let left = files;
+    let tries = 200;
+    const cleaning = setInterval(() => {
+      left = left.filter((file) => !attempt(() => rmSync(file, { force: true })));
+      tries -= 1;
+      if (left.length === 0 || tries === 0) clearInterval(cleaning);
+    }, PAUSE_MS);
   });
 }
 

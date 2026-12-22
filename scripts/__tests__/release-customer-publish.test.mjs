@@ -58,9 +58,10 @@ describe("repeating the task", () => {
     mkdirSync(src);
     writeFileSync(join(src, "sum.js"), "kept");
     const neighbour = startBusyFolder(folder, [src, folder]);
+    const appears = { timeout: 15_000, interval: 3 };
     await vi.waitFor(() => {
       expect(readdirSync(src)).toHaveLength(2);
-    });
+    }, appears);
     expect(execFileSync("git", ["status", "--short"], { cwd: folder, encoding: "utf8" })).toBe(
       "?? src/\n",
     );
