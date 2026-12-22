@@ -39,6 +39,7 @@ const LINUX_PATHS = Object.freeze({
   origin: `file://${ORIGIN}`,
   result: `${HOME}/work/_temp/result.json`,
 });
+const KEPT_IMAGES = 3;
 const CACHE_VOLUME = "keiko-ci-cache";
 // bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both,
 // a hosted runner does not. Local containers only (docs/qa/local-gates.md).
@@ -216,7 +217,21 @@ export class LinuxLane {
       if (!this.prepared) this.prepared = await this.install(name, dependencies, sha, log);
     });
     this.image = this.prepared ? dependencies : runner;
+    await this.removeOldImages();
     await closeLog(log);
+  }
+
+  /** Every changed manifest makes a new image of several gigabytes; only the newest ones stay. */
+  async removeOldImages() {
+    for (const name of ["keiko-ci-deps", "keiko-ci-runner"]) {
+      const list = ["image", "ls", "--filter", `reference=${name}`, "--format"];
+      const { text } = await capture(this.docker, [...list, "{{.Repository}}:{{.Tag}}"]);
+      const old = text.split("\n").filter((image) => image !== this.image);
+      // Docker lists the newest first and refuses to remove an image a container still uses.
+      for (const image of old.slice(KEPT_IMAGES)) {
+        await capture(this.docker, ["image", "rm", image]);
+      }
+    }
   }
 
   async install(name, image, sha, log) {

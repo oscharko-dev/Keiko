@@ -86,8 +86,8 @@ runner.
 ## What it leaves behind
 
 Each run writes its logs and `result.json` to `~/keiko-ci-local/run-*`. It removes its containers and
-volumes at the end and on Ctrl-C. The images `keiko-ci-runner` and `keiko-ci-deps` and the volume
-`keiko-ci-cache` stay for the next run. To remove them:
+volumes at the end and on Ctrl-C. The volume `keiko-ci-cache` and the newest images of `keiko-ci-runner` and
+`keiko-ci-deps` (about 3.5 GB each) stay for the next run. To remove them:
 
 ```bash
 docker image ls --filter reference='keiko-ci-*' --quiet | xargs docker image rm

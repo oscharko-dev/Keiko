@@ -67,7 +67,12 @@ state="${join(root, "state")}"
 printf '%s\\n' "$*" >> "$state/calls"
 case "$1" in
   info) [ -f "$state/down" ] && exit 1; echo "\${FAKE_INFO:-12 100 aarch64}" ;;
-  image) [ -f "$state/$(echo "$3" | cut -d: -f1)" ] ;;
+  image)
+    case "$2" in
+      ls) cat "$state/images" 2>/dev/null; exit 0 ;;
+      rm) exit 0 ;;
+    esac
+    [ -f "$state/$(echo "$3" | cut -d: -f1)" ] ;;
   build) touch "$state/keiko-ci-runner" ;;
   commit) touch "$state/keiko-ci-deps" ;;
   exec) case "$*" in *" bash "*) cat > "$state/install"; [ ! -f "$state/install-fails" ] ;; esac ;;
@@ -133,6 +138,14 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     await first.prepare(PREPARE);
     await second.prepare({ ...PREPARE, manifests: "changed" });
     expect(second.image).not.toBe(first.image);
+  });
+
+  it("removes old images and keeps the newest", async () => {
+    const images = ["e", "d", "c", "b", "a"].map((tag) => `keiko-ci-deps:${tag}`);
+    state("images", images.join("\n"));
+    await linuxLane().prepare(PREPARE);
+    const removed = calls().filter((call) => call.startsWith("image rm"));
+    expect([...new Set(removed)]).toEqual(["image rm keiko-ci-deps:b", "image rm keiko-ci-deps:a"]);
   });
 
   it("lets the jobs install themselves when the shared install fails", async () => {
