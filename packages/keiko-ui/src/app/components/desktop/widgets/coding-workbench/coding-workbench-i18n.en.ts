@@ -1618,6 +1618,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
   "codingWorkbench.protection.windows.body":
+    "It has your account’s file and network access, and approvals still apply. Your IT team can allow Keiko’s helper.",
+  "codingWorkbench.protection.windows.detail":
     "Keiko’s sandbox helper isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. If your organization blocks the helper, your IT team can allow it.",
   "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
   "codingWorkbench.protection.macos.body":

@@ -108,8 +108,9 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(notice).toHaveAttribute("data-tone", "info");
     expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
     const words = within(notice).getByRole("status");
-    expect(words).toHaveTextContent("the file and network access of your account");
-    expect(words).toHaveTextContent("Your mode, approvals and the audit trail still apply.");
+    expect(words).toHaveTextContent(
+      "It has your account’s file and network access, and approvals still apply. Your IT team can allow Keiko’s helper.",
+    );
     expect(words).not.toHaveTextContent(/macOS|supervisor|AppContainer/u);
     expect(within(words).queryByRole("button")).toBeNull();
     expect(within(words).queryByRole("link")).toBeNull();
@@ -360,7 +361,7 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(reportClientDiagnostic).toHaveBeenCalledTimes(1);
   });
 
-  it("moves the focus to the run's details, which keep the words and the link", async () => {
+  it("moves the focus to the run's details, which explain it in full with the same link", async () => {
     render(status(WINDOWS));
     await screen.findByTestId(NOTICE);
     closeButton().focus();
@@ -371,6 +372,8 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     const fact = screen.getByTestId("coding-runtime-protection");
     expect(fact).toBeVisible();
     expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
+    expect(fact).toHaveTextContent("Keiko’s sandbox helper isn’t available on this computer");
+    expect(fact).toHaveTextContent("Your mode, approvals and the audit trail still apply.");
     expect(within(fact).getByRole("link")).toHaveAttribute(
       "href",
       expect.stringContaining("#without-the-windows-sandbox"),

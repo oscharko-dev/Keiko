@@ -1677,6 +1677,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
+    "Er hat die Datei- und Netzwerkrechte deines Kontos, Freigaben gelten weiter. Deine IT kann Keikos Hilfsprogramm freigeben.",
+  "codingWorkbench.protection.windows.detail":
     "Keikos Hilfsprogramm für die Sandbox ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Falls deine Organisation das Programm blockiert, kann deine IT es freigeben.",
   "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
   "codingWorkbench.protection.macos.body":
