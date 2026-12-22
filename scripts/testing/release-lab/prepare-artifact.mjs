@@ -13,6 +13,7 @@
 // script. The result is `<dir>/artifact.json`, read by the Playwright config
 // (KEIKO_E2E_ARTIFACT=<dir>/artifact.json).
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -24,6 +25,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sha256FileChunked } from "../../lib/digest.mjs";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -154,7 +156,16 @@ function lstatExists(path) {
 function stageTarball(options, workDir) {
   if (options.from === "tarball") return resolve(options.source);
   if (options.from === "npm") {
-    run("npm", ["pack", `${PACKAGE_NAME}@${options.source}`, "--silent"], workDir);
+    run(
+      "npm",
+      [
+        "pack",
+        `${PACKAGE_NAME}@${options.source}`,
+        "--registry=https://registry.npmjs.org/",
+        "--silent",
+      ],
+      workDir,
+    );
     const packed = readdirSync(workDir).find((name) => name.endsWith(".tgz"));
     if (packed === undefined) throw new Error("npm pack produced no tarball");
     return join(workDir, packed);
@@ -185,21 +196,54 @@ export function prepareArtifact(options) {
   mkdirSync(workDir, { recursive: true });
   mkdirSync(installDir, { recursive: true });
   const tarball = stageTarball(options, workDir);
+  const tarballSha256 = sha256FileChunked(tarball);
+  if (options.sha256 !== undefined && options.sha256 !== tarballSha256) {
+    throw new Error("release lab tarball does not match the staged SHA-256");
+  }
   run("npm", ["init", "-y"], installDir);
-  run("npm", ["install", tarball, "--ignore-scripts", "--no-audit", "--no-fund"], installDir);
+  run(
+    "npm",
+    [
+      "install",
+      tarball,
+      "--include=optional",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--registry=https://registry.npmjs.org/",
+    ],
+    installDir,
+  );
   const packageRoot = join(installDir, "node_modules", "@oscharko-dev", "keiko");
   const bin = join(packageRoot, "dist", "cli", "index.js");
   if (!existsSync(bin)) throw new Error(`installed package has no CLI at ${bin}`);
   const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
+  assertInstalledArchive({ installDir, tarball, tarballSha256, version });
   const record = {
     schemaVersion: 1,
     from: options.from,
     productVersion: version,
+    tarballSha256,
     bin,
     installDir,
   };
   writeFileSync(join(out, "artifact.json"), `${JSON.stringify(record, null, 2)}\n`);
   return record;
+}
+
+function assertInstalledArchive({ installDir, tarball, tarballSha256, version }) {
+  const { packages } = JSON.parse(readFileSync(join(installDir, "package-lock.json"), "utf8"));
+  const installed = packages?.[`node_modules/${PACKAGE_NAME}`];
+  const archive = readFileSync(tarball);
+  const actualSha256 = createHash("sha256").update(archive).digest("hex");
+  const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+  if (
+    actualSha256 !== tarballSha256 ||
+    installed?.version !== version ||
+    installed.integrity !== integrity
+  ) {
+    throw new Error("release lab could not verify the installed archive's npm integrity");
+  }
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

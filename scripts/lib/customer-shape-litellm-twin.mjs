@@ -11,6 +11,8 @@ import {
 import { decodeGovernedToolModelContent } from "../../packages/keiko-server/dist/coding-runtime/governedToolModelContent.js";
 
 export const CUSTOMER_SHAPE_MODEL = "gemma-4-31b-it";
+const EMBEDDING_MODEL = "synthetic-pod-embedding";
+export const CUSTOMER_SHAPE_RECOVERY_MODEL = "synthetic-recovery-chat";
 export const CUSTOMER_SHAPE_REPLY = "Synthetic Workbench reply.";
 export const CUSTOMER_SHAPE_API_KEY = "synthetic-local-key";
 
@@ -19,7 +21,11 @@ export const CUSTOMER_SHAPE_API_KEY = "synthetic-local-key";
  * model whose tool calling is recorded as verified for exactly this provider shape. The key is not
  * in the file; the server reads it from `KEIKO_DEFAULT_API_KEY` (`CUSTOMER_SHAPE_API_KEY`).
  */
-export function writeCustomerShapeGatewayConfig(path, baseUrl) {
+export function writeCustomerShapeGatewayConfig(
+  path,
+  baseUrl,
+  { pod = false, recovery = false } = {},
+) {
   const provider = {
     modelId: CUSTOMER_SHAPE_MODEL,
     baseUrl,
@@ -59,7 +65,52 @@ export function writeCustomerShapeGatewayConfig(path, baseUrl) {
       },
     ],
   };
+  if (pod) configurePodEmbedding(config, provider);
+  if (recovery) configureRecoveryModel(config, provider);
   writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+}
+
+function configurePodEmbedding(config, provider) {
+  config.providers.push({ ...provider, modelId: EMBEDDING_MODEL });
+  config.capabilities.push({
+    ...config.capabilities[0],
+    id: EMBEDDING_MODEL,
+    kind: "embedding",
+    maxOutputTokens: 0,
+    toolCalling: false,
+    toolCallingVerification: undefined,
+    structuredOutput: false,
+    streaming: false,
+    workflowEligible: false,
+  });
+}
+
+function configureRecoveryModel(config, provider) {
+  config.providers.push({ ...provider, modelId: CUSTOMER_SHAPE_RECOVERY_MODEL });
+  config.capabilities.push({
+    ...config.capabilities[0],
+    id: CUSTOMER_SHAPE_RECOVERY_MODEL,
+    toolCallingVerification: undefined,
+  });
+}
+
+async function answerPodEmbedding(request, response) {
+  try {
+    const body = await requestBody(request);
+    if (body.model !== EMBEDDING_MODEL) throw new Error("unexpected embedding alias");
+    const inputs = Array.isArray(body.input) ? body.input : [body.input];
+    sendJson(response, {
+      object: "list",
+      model: EMBEDDING_MODEL,
+      data: inputs.map((value, index) => {
+        if (typeof value !== "string") throw new Error("unexpected embedding input");
+        return { object: "embedding", index, embedding: [1, 0, 0, 0, 0, 0, 0, 0] };
+      }),
+      usage: { prompt_tokens: inputs.length, total_tokens: inputs.length },
+    });
+  } catch {
+    sendJson(response, { error: { type: "invalid_request_error" } }, 400);
+  }
 }
 
 function sendJson(response, payload, status = 200) {
@@ -73,7 +124,10 @@ function forcedToolName(body) {
 }
 
 function answerText(body) {
-  return JSON.stringify(body).includes("KEIKO_LONG_CONTEXT_SENTINEL")
+  const messages = JSON.stringify(body);
+  if (messages.includes("The laboratory sample is named Cobalt."))
+    return "The sample is named Cobalt.";
+  return messages.includes("KEIKO_LONG_CONTEXT_SENTINEL")
     ? "KEIKO_LONG_CONTEXT_SENTINEL"
     : CUSTOMER_SHAPE_REPLY;
 }
@@ -157,7 +211,7 @@ function plannedWorkspaceDiscovery(body, behavior) {
 
 // A native tool result is the runtime's own text; it names the matched file. A governed result
 // is the decoded completed read of the same file.
-function completedDiscoveryResult(content) {
+function completedDiscoveryResult(content, expectedPath) {
   if (typeof content !== "string") return false;
   try {
     const result = decodeGovernedToolModelContent(content);
@@ -167,18 +221,27 @@ function completedDiscoveryResult(content) {
       result.read.text.split("\n").includes("README.md")
     );
   } catch {
-    return content.split("\n").some((line) => line.trim().endsWith("README.md"));
+    return nativeDiscoveryPath(content.trim(), expectedPath);
   }
 }
 
-function hasCompletedWorkspaceDiscoveryResult(body) {
+function nativeDiscoveryPath(line, expectedPath) {
+  // Native glob returns paths as text. A diagnostic ending in a basename is never a match.
+  if (line.includes("\n") || line.includes("\r")) return false;
+  if (expectedPath !== undefined) return line === "README.md" || line === expectedPath;
+  return (
+    line === "README.md" || (/^(?:[A-Za-z]:[\\/]|\/)/u.test(line) && /[\\/]README\.md$/u.test(line))
+  );
+}
+
+function hasCompletedWorkspaceDiscoveryResult(body, expectedPath) {
   return (
     Array.isArray(body.messages) &&
     body.messages.some(
       (message) =>
         message?.role === "tool" &&
         message.tool_call_id === "call-twin" &&
-        completedDiscoveryResult(message.content),
+        completedDiscoveryResult(message.content, expectedPath),
     )
   );
 }
@@ -242,13 +305,17 @@ async function handleTwinChat(request, response, requests, behavior) {
       delayed: false,
       truncated: false,
       deliveredToolCall: false,
-      completedDiscoveryResult: hasCompletedWorkspaceDiscoveryResult(body),
+      completedDiscoveryResult: hasCompletedWorkspaceDiscoveryResult(
+        body,
+        behavior.expectedDiscoveryPath,
+      ),
     };
     requests.push(observed);
     if (rejectsStreaming(body, behavior)) {
       sendJson(response, { error: streamRejection(behavior) }, 400);
       return;
     }
+    await holdModelRequest(behavior, body.model);
     if (body.stream === true) {
       if (behavior.truncateNextAcceptedStream) {
         behavior.truncateNextAcceptedStream = false;
@@ -267,6 +334,27 @@ async function handleTwinChat(request, response, requests, behavior) {
   } catch {
     sendJson(response, { error: { type: "invalid_request_error" } }, 400);
   }
+}
+
+async function holdModelRequest(behavior, model) {
+  const held = behavior.held;
+  if (held === undefined || held.model !== model) return;
+  held.entered = true;
+  await held.resume;
+}
+
+function holdNextModelRequest(behavior, model) {
+  if (behavior.held !== undefined) throw new Error("the synthetic gateway already holds a model");
+  const { promise: resume, resolve } = Promise.withResolvers();
+  const hold = { model, resume, entered: false };
+  behavior.held = hold;
+  return {
+    entered: () => hold.entered,
+    release: () => {
+      if (behavior.held === hold) behavior.held = undefined;
+      resolve();
+    },
+  };
 }
 
 const TRANSPORT_CASES = new Set([
@@ -463,8 +551,14 @@ function handleTwinRequest(request, response, requests, behavior) {
     handleTransportRequest(request, response, requests, behavior.transport);
     return;
   }
+  if (request.method === "GET" && answerTwinMetadata(request, response, behavior.aliases)) return;
+  if (request.method === "POST" && handleTwinPost(request, response, requests, behavior)) return;
+  sendJson(response, { error: { type: "not_found" } }, 404);
+}
+
+function answerTwinMetadata(request, response, aliases) {
   const url = request.url ?? "";
-  if (request.method === "GET" && url.endsWith("/model/info")) {
+  if (url.endsWith("/model/info")) {
     sendJson(response, {
       data: [
         {
@@ -474,22 +568,33 @@ function handleTwinRequest(request, response, requests, behavior) {
         },
       ],
     });
-    return;
+    return true;
   }
-  if (request.method === "GET" && url.endsWith("/models")) {
-    sendJson(response, { data: [{ id: CUSTOMER_SHAPE_MODEL, object: "model" }] });
-    return;
+  if (!url.endsWith("/models")) return false;
+  sendJson(response, { data: aliases.map((id) => ({ id, object: "model" })) });
+  return true;
+}
+
+function handleTwinPost(request, response, requests, behavior) {
+  const url = request.url ?? "";
+  if (behavior.pod && url.endsWith("/embeddings")) {
+    if (acceptChatAuthentication(request, response)) void answerPodEmbedding(request, response);
+    return true;
   }
-  if (request.method === "POST" && url.endsWith("/chat/completions")) {
-    if (!acceptChatAuthentication(request, response)) return;
+  if (!url.endsWith("/chat/completions")) return false;
+  if (acceptChatAuthentication(request, response))
     void handleTwinChat(request, response, requests, behavior);
-    return;
-  }
-  sendJson(response, { error: { type: "not_found" } }, 404);
+  return true;
 }
 
 function twinBehavior(options) {
   return {
+    pod: options.pod === true,
+    aliases: [
+      CUSTOMER_SHAPE_MODEL,
+      ...(options.pod ? [EMBEDDING_MODEL] : []),
+      ...(options.recovery ? [CUSTOMER_SHAPE_RECOVERY_MODEL] : []),
+    ],
     rejectAllStreams: false,
     reinsertStreamOptions: false,
     acceptedStreamDelayMs: 0,
@@ -526,6 +631,7 @@ function twinControls(server, requests, behavior, port) {
   return {
     baseUrl: `http://127.0.0.1:${String(port)}${behavior.transport ? "/immediate" : ""}/v1`,
     requests,
+    holdNextModelRequest: (model) => holdNextModelRequest(behavior, model),
     rejectAllStreaming: () => {
       behavior.rejectAllStreams = true;
     },
@@ -538,7 +644,8 @@ function twinControls(server, requests, behavior, port) {
     delayAcceptedStreamingBy: (milliseconds) => {
       behavior.acceptedStreamDelayMs = milliseconds;
     },
-    planSingleWorkspaceDiscovery: () => {
+    planSingleWorkspaceDiscovery: (expectedPath) => {
+      behavior.expectedDiscoveryPath = expectedPath;
       behavior.workspaceDiscoveryPending = true;
     },
     truncateNextAcceptedStream: () => {

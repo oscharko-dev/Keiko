@@ -1,0 +1,102 @@
+import { Buffer } from "node:buffer";
+import { randomFillSync } from "node:crypto";
+import { availableMemory } from "node:process";
+import { totalmem } from "node:os";
+import { clearInterval, setInterval as schedule } from "node:timers";
+import { setInterval, setTimeout as sleep } from "node:timers/promises";
+import { URL } from "node:url";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+
+const GIB = 1024 ** 3;
+const CHUNK = GIB / 8;
+const TARGET = 3.75 * GIB;
+const MIN_FREE = 3.125 * GIB;
+const MAX_FREE = 4.25 * GIB;
+const MAX_CHUNKS = 88;
+
+function assertPressure() {
+  const available = availableMemory();
+  if (available < MIN_FREE || available > MAX_FREE) {
+    throw new Error("physical available memory left the qualifying range");
+  }
+}
+
+async function holdPressure() {
+  const chunks = [];
+  for await (const _tick of setInterval(250)) {
+    const available = availableMemory();
+    if (available > TARGET && chunks.length < MAX_CHUNKS) {
+      chunks.push(randomFillSync(Buffer.allocUnsafe(CHUNK)));
+    } else if (available < MIN_FREE + CHUNK) {
+      chunks.pop();
+      globalThis.gc();
+    }
+  }
+}
+
+async function awaitPressure(health) {
+  const deadline = Date.now() + 120_000;
+  let inRange = 0;
+  while (Date.now() < deadline) {
+    health();
+    const available = availableMemory();
+    inRange = available >= MIN_FREE + CHUNK && available <= MAX_FREE - CHUNK ? inRange + 1 : 0;
+    if (inRange === 8) return;
+    await sleep(250);
+  }
+  throw new Error("the standard runner did not reach sustained physical memory pressure");
+}
+
+export async function withMemoryPressure(exercise) {
+  if (
+    process.platform !== "win32" ||
+    process.arch !== "x64" ||
+    totalmem() < 15 * GIB ||
+    totalmem() > 17 * GIB ||
+    typeof globalThis.gc !== "function"
+  ) {
+    throw new Error("memory case requires the Windows 16 GiB standard runner and --expose-gc");
+  }
+  const worker = new Worker(new URL(import.meta.url), { workerData: "release-lab-memory" });
+  let alive = true;
+  worker.on("error", () => {
+    alive = false;
+  });
+  worker.on("exit", () => {
+    alive = false;
+  });
+  const health = () => {
+    if (!alive) throw new Error("the memory pressure worker exited before the case settled");
+  };
+  try {
+    await awaitPressure(health);
+    return await observePressure(exercise, health);
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function observePressure(exercise, health) {
+  let drifted = false;
+  const monitor = schedule(() => {
+    const available = availableMemory();
+    drifted ||= available < MIN_FREE || available > MAX_FREE;
+  }, 250);
+  const assertStable = () => {
+    if (drifted) throw new Error("physical available memory drifted during the Workbench run");
+    health();
+    assertPressure();
+  };
+  try {
+    assertStable();
+    const result = await exercise(assertStable);
+    assertStable();
+    return result;
+  } finally {
+    clearInterval(monitor);
+  }
+}
+
+if (!isMainThread && workerData === "release-lab-memory" && parentPort !== null) {
+  await holdPressure();
+}

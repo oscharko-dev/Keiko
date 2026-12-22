@@ -91,7 +91,7 @@ function run(command, args, options) {
   });
 }
 
-async function reservePort() {
+export async function reservePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -103,7 +103,7 @@ async function reservePort() {
   return address.port;
 }
 
-function createRepository(root, remote) {
+export function createRepository(root, remote) {
   mkdirSync(root, { recursive: true });
   run("git", ["init", "-b", "main", root]);
   writeFileSync(join(root, "README.md"), "Synthetic release qualification repository.\n");
@@ -124,7 +124,7 @@ function createRepository(root, remote) {
   run("git", ["remote", "add", "origin", remote], { cwd: root });
 }
 
-function lifecycle(
+export function lifecycle(
   project,
   stateDir,
   port,

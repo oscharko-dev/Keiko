@@ -78,6 +78,15 @@ A train does not leave while a required check is red, a hard blocker is open, or
 finding of severity `high` that the train's changes introduced is unrepaired, whether a reviewer,
 CodeQL or the dependency review reported it.
 
+## Customer environment qualification
+
+The stable npm workflow requires the [customer environment release gate](customer-environment-gate.md)
+on the exact staged npm tarball before publishing. Release review covers each executable, download
+and installation Keiko introduces on a customer machine. Record the managed path or publisher an IT
+operator can permit, the behavior under a standard account and enforced application control, and
+the user-visible outcome if IT policy refuses it. Add the corresponding case to the existing release
+lab when the gate cannot already prove the new behavior.
+
 ## Changelog
 
 Every release from 1.6.0 on has one curated, user-facing entry in the root `CHANGELOG.md`, written

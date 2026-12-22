@@ -1109,6 +1109,10 @@ const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
 const STAGE_AUTHORIZATION_JOB = "Validate the release inputs once";
 const ROOT_STAGING_JOB = "Stage the single root npm tarball";
 const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
+const CUSTOMER_GATE_JOB =
+  "Customer environment release gate / Require all customer environment results";
+const CUSTOMER_CONTROLS_JOB =
+  "Customer environment reference controls / Require all customer environment results";
 const OTHER_PRODUCT_QUALIFICATION_JOBS = [
   "Qualify staged Coding Workbench on customer shape",
   "Prove the macOS native boundary / macOS native boundary from the model's shell",
@@ -1383,6 +1387,40 @@ function assertReleaseRunQualifications(input) {
   }
 }
 
+function hasRecordedCustomerExecution(job) {
+  if (typeof job?.started_at !== "string" || typeof job.completed_at !== "string") return false;
+  const start = Date.parse(job.started_at);
+  const end = Date.parse(job.completed_at);
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start;
+}
+
+function qualifiedCustomerGate({ artifacts, jobs, run, stage, receiptLimit }) {
+  for (const name of [CUSTOMER_CONTROLS_JOB, CUSTOMER_GATE_JOB]) {
+    const job = latestQualificationJob(jobs, run, name);
+    if (
+      !successfulQualificationJob(job) ||
+      !hasRecordedCustomerExecution(job) ||
+      executedQualificationAttempt(jobs, run, job) !== run.run_attempt
+    ) {
+      throw new Error(
+        "the stable tag build has no successful customer environment gate for this attempt",
+      );
+    }
+  }
+  const name = "customer-qualified-npm-root-" + String(stage.id) + "-" + String(run.run_attempt);
+  const matches = artifacts.filter(
+    (artifact) => artifact.name === name && artifact.expired === false,
+  );
+  if (matches.length !== 1) {
+    throw new Error(
+      "the stable tag build has no unique customer environment receipt for its staged npm root",
+    );
+  }
+  const [receipt] = matches;
+  assertNpmQualificationArtifact(receipt, run, receiptLimit);
+  return receipt;
+}
+
 /** Match each immutable artifact to the successful job in the attempt that produced it. */
 export function qualifiedNpmArtifactSet(input) {
   if (
@@ -1407,7 +1445,7 @@ export function qualifiedNpmArtifactSet(input) {
       target,
     }),
   );
-  return { stage: input.stage, receipts };
+  return { stage: input.stage, receipts, customerGate: qualifiedCustomerGate(input) };
 }
 
 /** Find the one npm-resolved runtime in the fresh consumer of the exact staged root tarball. */
@@ -1433,24 +1471,29 @@ export function npmRuntimeInstalledPath({ lockfile, product, productIntegrity, r
 
 /** Prove installed-lane activation and settlement from the same server's persisted log. */
 export function assertNpmRuntimeAdmission(lines, target, runId) {
-  const activated = lines.find(
-    (line) =>
-      line.op === "coding-runtime.dev-lane.activated" &&
-      line.lane === "npm-runtime-package" &&
-      line.target === target &&
-      line.evidenceClass === "functional-not-platform-qualified",
+  const activated = new Set(
+    lines
+      .filter(
+        (line) =>
+          line.op === "coding-runtime.dev-lane.activated" &&
+          line.lane === "npm-runtime-package" &&
+          line.target === target &&
+          line.evidenceClass === "functional-not-platform-qualified" &&
+          typeof line.instanceId === "string",
+      )
+      .map(({ instanceId }) => instanceId),
   );
   const settled = lines.some(
     (line) =>
       line.op === "coding-runtime.run.settled" &&
-      line.instanceId === activated?.instanceId &&
+      activated.has(line.instanceId) &&
       line.correlationId === runId &&
       line.runtimeSource === "keiko-sidecar" &&
       line.modelSource === "keiko-model-gateway" &&
       line.state === "succeeded" &&
       line.terminal === true,
   );
-  if (activated === undefined || typeof activated.instanceId !== "string" || !settled) {
+  if (!settled) {
     throw new Error("the installed npm runtime did not produce native activation and run evidence");
   }
 }

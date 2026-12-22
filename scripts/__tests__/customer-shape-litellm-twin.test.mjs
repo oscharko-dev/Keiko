@@ -10,6 +10,8 @@ import { OpenAiAdapter } from "../../packages/keiko-model-gateway/dist/openai-ad
 import { openCodeGatewayCatalogAdvertisement } from "../../packages/keiko-model-gateway/src/__fixtures__/toolCatalog.js";
 import {
   CUSTOMER_SHAPE_API_KEY,
+  CUSTOMER_SHAPE_MODEL,
+  CUSTOMER_SHAPE_RECOVERY_MODEL,
   failTransportResponse,
   transportWait,
   startCustomerShapeLiteLlmTwin,
@@ -29,6 +31,30 @@ import {
 const { URL, fetch, TextDecoder, setTimeout } = globalThis;
 
 describe("customer-shape LiteLLM twin", () => {
+  it("holds the recovery model request without holding another model", async () => {
+    const twin = await startCustomerShapeLiteLlmTwin({ recovery: true });
+    const hold = twin.holdNextModelRequest(CUSTOMER_SHAPE_RECOVERY_MODEL);
+    const send = (model) =>
+      fetch(twin.baseUrl + "/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-litellm-key": apiKeyHeaderValue("x-litellm-key", CUSTOMER_SHAPE_API_KEY),
+        },
+        body: JSON.stringify({ model, messages: [], stream: false }),
+      });
+    const recovery = send(CUSTOMER_SHAPE_RECOVERY_MODEL);
+    try {
+      await vi.waitFor(() => expect(hold.entered()).toBe(true));
+      expect((await send(CUSTOMER_SHAPE_MODEL)).status).toBe(200);
+      hold.release();
+      expect((await recovery).status).toBe(200);
+    } finally {
+      hold.release();
+      await twin.close();
+    }
+  });
+
   it("requires the configured custom authentication header for chat", async () => {
     const twin = await startCustomerShapeLiteLlmTwin();
     try {
@@ -109,7 +135,7 @@ describe("customer-shape LiteLLM twin", () => {
   it("streams a native glob call when the run offers OpenCode's own tools", async () => {
     const twin = await startCustomerShapeLiteLlmTwin();
     try {
-      twin.planSingleWorkspaceDiscovery();
+      twin.planSingleWorkspaceDiscovery("/workspace/README.md");
       const headers = {
         "content-type": "application/json",
         "x-litellm-key": apiKeyHeaderValue("x-litellm-key", CUSTOMER_SHAPE_API_KEY),
@@ -151,19 +177,23 @@ describe("customer-shape LiteLLM twin", () => {
       expect(await second.text()).toContain("Synthetic Workbench reply.");
       expect(twin.requests[0]).toMatchObject({ deliveredToolCall: true });
       expect(twin.requests[1]).toMatchObject({ completedDiscoveryResult: true });
-      const unrelated = await globalThis.fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          ...request,
-          messages: [
-            ...request.messages,
-            { role: "tool", tool_call_id: "call-twin", content: "/workspace/other.md\n" },
-          ],
-        }),
-      });
-      await unrelated.text();
-      expect(twin.requests[2]).toMatchObject({ completedDiscoveryResult: false });
+      for (const content of [
+        "/other/README.md",
+        "Error: could not read README.md",
+        "Error: could not read the file below\n/workspace/README.md",
+        "/workspace/other.md",
+      ]) {
+        const response = await globalThis.fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            ...request,
+            messages: [...request.messages, { role: "tool", tool_call_id: "call-twin", content }],
+          }),
+        });
+        await response.text();
+        expect(twin.requests.at(-1)).toMatchObject({ completedDiscoveryResult: false });
+      }
     } finally {
       await twin.close();
     }

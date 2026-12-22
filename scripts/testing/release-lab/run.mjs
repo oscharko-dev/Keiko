@@ -57,11 +57,15 @@ export function splitArgs(argv, platform = process.platform) {
  * The lab's own version: the catalogue's number plus a digest of the tracked journey and lab
  * sources (line endings normalised), so a lab change never reads as a product change.
  */
-export function labVersion() {
-  const listed = spawnSync("git", ["ls-files", "-z", "--", ...LAB_SOURCE_ROOTS], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
+export function labVersion(extraSourceRoots = []) {
+  const listed = spawnSync(
+    "git",
+    ["ls-files", "-z", "--", ...LAB_SOURCE_ROOTS, ...extraSourceRoots],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+    },
+  );
   if (listed.status !== 0) throw new Error("git ls-files failed; the lab needs a git checkout");
   const hash = createHash("sha256");
   for (const file of listed.stdout.split("\0").filter(Boolean).sort()) {

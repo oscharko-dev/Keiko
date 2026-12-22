@@ -1,0 +1,414 @@
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  activityLogLines,
+  assertCustomerShapeModelActivation,
+  assertNpmRuntimeAdmission,
+  completedToolRoundTripEvidence,
+} from "../../lib/customer-shape-evidence.mjs";
+import {
+  CUSTOMER_SHAPE_MODEL,
+  CUSTOMER_SHAPE_RECOVERY_MODEL,
+} from "../../lib/customer-shape-litellm-twin.mjs";
+import {
+  beforeLabRequestDeadline,
+  openApiSession,
+  selectLabCheckout,
+  stopUnfinishedRun,
+} from "../coding-workbench-lab/lab-common.mjs";
+import { requestRunStart, watchRunWithCleanup } from "../coding-workbench-lab/wb-run.mjs";
+import { withMemoryPressure } from "./customer-memory.mjs";
+
+const MODE = { id: "supervised-coding", label: "Supervised workspace" };
+const RUNS = "/api/coding-workbench/runtime/runs";
+const RUN_BUDGET_MS = 180_000;
+
+export async function until(observe, durationMs, failure) {
+  const end = Date.now() + durationMs;
+  do {
+    const value = await observe();
+    if (value) return value;
+    await sleep(250);
+  } while (Date.now() < end);
+  throw new Error(failure);
+}
+
+export async function pairCustomerProduct({ port, pairingSecret }) {
+  return beforeLabRequestDeadline(Date.now() + 15_000, (options) =>
+    openApiSession(
+      `http://127.0.0.1:${port}`,
+      { KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret },
+      options,
+    ),
+  );
+}
+
+export async function activateCustomerModel(session, modelId = CUSTOMER_SHAPE_MODEL, probes) {
+  const activated = await session.request("POST", "/api/gateway/readiness", {
+    modelId,
+    ...(probes === undefined ? {} : { options: { probes } }),
+  });
+  await assertCustomerShapeModelActivation(activated.status, modelId, () => activated.json);
+}
+
+async function startWorkbench(session, repository, taskIntent, model = CUSTOMER_SHAPE_MODEL) {
+  return requestRunStart(session, {
+    repository: realpathSync(repository),
+    text: taskIntent,
+    mode: MODE,
+    model,
+  });
+}
+
+function admitted(result) {
+  const snapshot = result.json.snapshot ?? result.json;
+  if (result.status >= 300 || typeof snapshot.runId !== "string") {
+    throw new Error(`the Workbench did not admit its run (HTTP ${result.status})`);
+  }
+  return snapshot;
+}
+
+async function observeRun(session, runId) {
+  const result = await session.request("GET", `${RUNS}/${runId}`);
+  const snapshot = result.json.snapshot ?? result.json;
+  if (result.status !== 200 || snapshot.runId !== runId) {
+    throw new Error("the installed Workbench did not return the named run");
+  }
+  return snapshot;
+}
+
+function watch(session, runId) {
+  return watchRunWithCleanup(session, runId, {
+    approve: "none",
+    deadline: Date.now() + RUN_BUDGET_MS,
+  });
+}
+
+async function selectRepository(session, repository) {
+  await selectLabCheckout(
+    (path, body) => session.request("POST", path, body),
+    realpathSync(repository),
+    "main",
+  );
+}
+
+function runLine(context, runId, op, fields) {
+  return activityLogLines(context.stateDir).some(
+    (line) =>
+      line.op === op &&
+      line.correlationId === runId &&
+      Object.entries(fields).every(([key, value]) => (line[key] ?? line.extra?.[key]) === value),
+  );
+}
+
+async function prepareWorkbench(context) {
+  const session = await pairCustomerProduct(context);
+  await activateCustomerModel(session);
+  await selectRepository(session, context.repository);
+  return session;
+}
+
+const SIMPLE_TASK = "Reply briefly without using a tool or changing any file.";
+
+export async function qualifyWorkbenchBoundary(context) {
+  const session = await prepareWorkbench(context);
+  const firstModelRequest = context.twin.requests.length;
+  const seatbelt = context.profile === "macos-seatbelt";
+  if (seatbelt)
+    context.twin.planSingleWorkspaceDiscovery(join(realpathSync(context.repository), "README.md"));
+  const task = seatbelt ? "Find README.md with a read-only tool and report back." : SIMPLE_TASK;
+  const started = admitted(await startWorkbench(session, context.repository, task));
+  const finished = await watch(session, started.runId);
+  context.stop();
+  if (context.profile === "windows-application-control") {
+    return windowsBoundaryVerdict(context, finished);
+  }
+  assertNpmRuntimeAdmission(
+    activityLogLines(context.stateDir),
+    `macos-${process.arch}`,
+    finished?.runId,
+  );
+  if (
+    !runLine(context, finished.runId, "runtime.confinement.spawned", {
+      backend: "seatbelt",
+      profile: "keiko-native",
+      egressDisposition: "loopback-only",
+    })
+  )
+    throw new Error("the installed Workbench has no run-bound Seatbelt evidence");
+  const toolRoundTrip = completedToolRoundTripEvidence(context.twin.requests, firstModelRequest);
+  if (!toolRoundTrip) {
+    throw new Error("the installed Seatbelt run did not complete its workspace discovery");
+  }
+  return "seatbelt";
+}
+
+function assertWindowsIsolation(context, runId) {
+  if (typeof runId !== "string" || !/^[a-zA-Z0-9_-]+$/u.test(runId)) {
+    throw new Error("the Windows run has no valid evidence identity");
+  }
+  const manifest = JSON.parse(
+    readFileSync(join(context.stateDir, "evidence", "coding-workbench", `${runId}.json`), "utf8"),
+  );
+  const attestations = manifest.sandboxAttestations ?? [];
+  if (
+    manifest.run?.runId !== runId ||
+    attestations.length === 0 ||
+    attestations.some(({ isolation }) => isolation !== "process-guard-unavailable")
+  )
+    throw new Error("the Windows runtime evidence did not mark its unavailable process guard");
+  if (!runLine(context, runId, "runtime.process-guard.unguarded-reap", { outcome: "proven" })) {
+    throw new Error("the Windows fallback did not record successful process cleanup");
+  }
+}
+
+function windowsBoundaryVerdict(context, finished) {
+  const runId = finished?.runId;
+  if (finished?.state === "succeeded") {
+    assertNpmRuntimeAdmission(activityLogLines(context.stateDir), "windows-x64", runId);
+    if (
+      !runLine(context, runId, "runtime.process-guard.unavailable", { reason: "spawn-refused" })
+    ) {
+      throw new Error("the successful Windows run did not report process guard unavailable");
+    }
+    if (runLine(context, runId, "runtime.confinement.spawned", {})) {
+      throw new Error("the Windows fallback reported contradictory sandbox evidence");
+    }
+    assertWindowsIsolation(context, runId);
+    return "process-guard-unavailable";
+  }
+  if (finished?.state === "failed" && runLine(context, runId, "runtime.confinement.failed", {})) {
+    // The controlling Windows job also requires the OS denial for this exact supervisor name.
+    return "supervisor-blocked";
+  }
+  throw new Error("the Windows run did not expose a closed application-control outcome");
+}
+
+async function crashInterruptedRun(context, session) {
+  context.twin.delayAcceptedStreamingBy(20_000);
+  const from = context.twin.requests.length;
+  const started = admitted(await startWorkbench(session, context.repository, SIMPLE_TASK));
+  await until(
+    async () => {
+      const current = await observeRun(session, started.runId);
+      return (
+        current.state === "running" &&
+        context.twin.requests.slice(from).some((entry) => entry.delayed)
+      );
+    },
+    60_000,
+    "the interrupted run never reached an active model turn",
+  );
+  // This fresh, private state directory belongs to just the installed CLI just launched here.
+  const [pidText, launchId] = readFileSync(join(context.stateDir, "ui.pid"), "utf8").split(
+    /\r?\n/u,
+  );
+  const pid = Number(pidText);
+  if (
+    !Number.isSafeInteger(pid) ||
+    pid <= 1 ||
+    pid === process.pid ||
+    !/^[a-f0-9]{32}$/u.test(launchId)
+  ) {
+    throw new Error("the installed app did not publish its owned process identity");
+  }
+  process.kill(pid, "SIGKILL");
+  context.twin.delayAcceptedStreamingBy(0);
+  await until(
+    async () => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+        return true;
+      }
+    },
+    15_000,
+    "the interrupted app did not exit",
+  );
+  context.start();
+  return started;
+}
+
+export async function qualifyRecovery(context) {
+  const session = await prepareWorkbench(context);
+  const baseline = admitted(await startWorkbench(session, context.repository, SIMPLE_TASK));
+  if ((await watch(session, baseline.runId))?.state !== "succeeded") {
+    throw new Error("the pre-interruption Workbench run did not succeed");
+  }
+  const interrupted = await crashInterruptedRun(context, session);
+  const resumed = await pairCustomerProduct(context);
+  const retained = await observeRun(resumed, interrupted.runId);
+  if (retained.state !== "recovery-required" || typeof retained.conversationId !== "string") {
+    throw new Error("missing recovered interruption");
+  }
+  const acknowledgement = await resumed.request("POST", `${RUNS}/${retained.runId}/recovery-ack`, {
+    requestId: retained.runId,
+    acknowledged: true,
+  });
+  const held = await observeRun(resumed, retained.runId);
+  if (
+    acknowledgement.status >= 300 ||
+    held.state !== "recovery-required" ||
+    held.recoveryAcknowledged !== true
+  ) {
+    throw new Error("the recovery acknowledgement did not preserve the interrupted run");
+  }
+  return qualifySuccessor(context, resumed, held);
+}
+
+function recoveryWithheldReadiness(context, correlationId) {
+  return (
+    typeof correlationId === "string" &&
+    runLine(context, correlationId, "gateway.readiness.automatic.withheld", { reason: "live-run" })
+  );
+}
+
+function recoveryProfilePath(check) {
+  return (
+    "/api/coding-sidecar/gateway/profile?check=" +
+    check +
+    "&modelId=" +
+    encodeURIComponent(CUSTOMER_SHAPE_RECOVERY_MODEL)
+  );
+}
+
+async function startRecoveryReadiness(context, session) {
+  await activateCustomerModel(session, CUSTOMER_SHAPE_RECOVERY_MODEL, ["chat"]);
+  const held = context.twin.holdNextModelRequest(CUSTOMER_SHAPE_RECOVERY_MODEL);
+  // Save a real gateway timeout change while the initial model proof is in flight.
+  // This invalidates its generation while retaining the model's activated connection.
+  const profileRead = session.request("GET", recoveryProfilePath("1")).catch(() => undefined);
+  try {
+    await until(held.entered, 10_000, "the successor Workbench did not start its model proof");
+    const timeoutMs = 31_000;
+    const updated = await session.request("POST", "/api/gateway/setup", {
+      preserveExisting: true,
+      timeoutMs,
+    });
+    if (
+      updated.status !== 200 ||
+      updated.json.ok !== true ||
+      !updated.json.config?.providers?.some(
+        (provider) =>
+          provider.modelId === CUSTOMER_SHAPE_RECOVERY_MODEL && provider.timeoutMs === timeoutMs,
+      )
+    )
+      throw new Error("the concurrent configuration update failed");
+  } finally {
+    held.release();
+    await profileRead;
+  }
+  const profile = await profileRead;
+  if (profile?.status !== 200 || typeof profile.correlationId !== "string") {
+    throw new Error("the successor Workbench profile read failed");
+  }
+  return profile.correlationId;
+}
+
+async function qualifySuccessor(context, session, retained) {
+  const checkId = await startRecoveryReadiness(context, session);
+  const ready = await until(
+    async () => {
+      if (recoveryWithheldReadiness(context, checkId)) return { withheld: true };
+      const profile = await session.request("GET", recoveryProfilePath("use"));
+      if (profile.status === 200 && profile.json.status === "available") return { withheld: false };
+      return undefined;
+    },
+    45_000,
+    "the successor model proof did not settle",
+  );
+  if (ready.withheld) {
+    context.stop();
+    return "successor-refused";
+  }
+  const result = await startWorkbench(
+    session,
+    context.repository,
+    "Complete a new synthetic task.",
+    CUSTOMER_SHAPE_RECOVERY_MODEL,
+  );
+  const successor = admitted(result);
+  if (successor.runId === retained.runId) {
+    throw new Error("the successor did not start a distinct Workbench task");
+  }
+  const finished = await watch(session, successor.runId);
+  if (
+    finished?.state !== "succeeded" ||
+    typeof finished.conversationId !== "string" ||
+    finished.conversationId === retained.conversationId
+  ) {
+    throw new Error("the independent Workbench successor did not succeed");
+  }
+  context.stop();
+  assertNpmRuntimeAdmission(
+    activityLogLines(context.stateDir),
+    `macos-${process.arch}`,
+    successor.runId,
+  );
+  if (
+    !runLine(context, retained.runId, "coding-runtime.run.recovery-pending", {
+      origin: "interrupted",
+    })
+  ) {
+    throw new Error("the interrupted run lacks startup recovery evidence");
+  }
+  return "successor-succeeded";
+}
+
+export async function qualifySmallMachine(context) {
+  const session = await prepareWorkbench(context);
+  const baseline = admitted(await startWorkbench(session, context.repository, SIMPLE_TASK));
+  if ((await watch(session, baseline.runId))?.state !== "succeeded") {
+    throw new Error("the unconstrained memory control did not succeed");
+  }
+  const { verdict, runId } = await withMemoryPressure(async (assertPressure) => {
+    const started = admitted(await startWorkbench(session, context.repository, SIMPLE_TASK));
+    const verdict = await observeMemoryAdmission(session, started.runId, assertPressure);
+    return { verdict, runId: started.runId };
+  });
+  context.stop();
+  if (verdict === "low-memory-succeeded") {
+    assertNpmRuntimeAdmission(activityLogLines(context.stateDir), "windows-x64", runId);
+    if (!runLine(context, runId, "coding-runtime.host-memory-admission", { state: "admitted" })) {
+      throw new Error("the memory run has no production admission evidence");
+    }
+  } else if (
+    !runLine(context, runId, "coding-runtime.host-memory-admission", {
+      state: "queued",
+      reason: "memory-pressure",
+    })
+  ) {
+    throw new Error("the memory run has no production pressure-wait evidence");
+  }
+  return verdict;
+}
+
+async function observeMemoryAdmission(session, runId, assertPressure) {
+  let waiting = 0;
+  try {
+    return await until(
+      async () => {
+        const current = await observeRun(session, runId);
+        assertPressure();
+        waiting = current.startupMemoryWait === "memory-pressure" ? waiting + 1 : 0;
+        if (waiting >= 12) return "memory-admission-wait";
+        if (current.state === "succeeded") return "low-memory-succeeded";
+        if (["failed", "cancelled", "recovery-required"].includes(current.state)) {
+          throw new Error("the memory run ended without an admission verdict");
+        }
+        return undefined;
+      },
+      RUN_BUDGET_MS,
+      "missing Workbench memory admission outcome",
+    );
+  } finally {
+    await stopUnfinishedRun(
+      (path, body) => session.request("POST", path, body),
+      runId,
+      await observeRun(session, runId),
+    );
+  }
+}

@@ -415,9 +415,36 @@ jobs:
     needs: [release-inputs, stage-npm-root]
     if: ${{ !cancelled() && needs.release-inputs.result == 'success' && needs.stage-npm-root.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     permissions:
+      # The nested, dispatch-only calibration summary reads its own runner timings.
+      actions: read
       contents: read
     uses: ./.github/workflows/coding-workbench-customer-shape.yml
     with:
       qualify_npm_runtime: true
+      staged_root_artifact_id: ${{ needs.stage-npm-root.outputs.artifact-id }}
+      staged_root_sha256: ${{ needs.stage-npm-root.outputs.sha256 }}
+
+  customer-controls:
+    name: Customer environment reference controls
+    needs: release-inputs
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-inputs.result == 'success' }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/customer-environment-release-gate.yml
+    with:
+      qualify_stage: false
+      tag_controls: true
+
+  customer-environment:
+    name: Customer environment release gate
+    needs: [release-inputs, stage-npm-root]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release-inputs.result == 'success' && needs.stage-npm-root.result == 'success' }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/customer-environment-release-gate.yml
+    with:
+      qualify_stage: true
       staged_root_artifact_id: ${{ needs.stage-npm-root.outputs.artifact-id }}
       staged_root_sha256: ${{ needs.stage-npm-root.outputs.sha256 }}

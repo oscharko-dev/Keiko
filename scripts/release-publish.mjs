@@ -37,6 +37,7 @@ import {
   validatePortablePublishedManifest,
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
 } from "./portable-runtime.mjs";
+import { assertCustomerTagReceipt } from "./testing/release-lab/customer-tag-evidence.mjs";
 import { internalDependencyEntries, scope } from "./release-workspace-policy.mjs";
 import {
   extractZipArchiveEntries,
@@ -2192,9 +2193,34 @@ function extractNpmQualificationFile({
   return join(directory, file);
 }
 
+function verifyCustomerNpmRoot(
+  { repository, commit, stage, runId, runAttempt, customerGate },
+  version,
+  productSha256,
+  token,
+  root,
+) {
+  const customerReceipt = extractNpmQualificationFile({
+    repository,
+    artifact: customerGate,
+    token,
+    directory: join(root, "customer-environment"),
+    file: "qualified-npm-root.json",
+    maximumBytes: maxPortableEvidenceBytes,
+  });
+  assertCustomerTagReceipt(readJsonFile(customerReceipt), {
+    commit,
+    runId,
+    attempt: runAttempt,
+    artifactId: stage.id,
+    version,
+    sha256: productSha256,
+  });
+}
+
 function readQualifiedNpmRoot(
   manifest,
-  { repository, commit, stage, receipts: receiptArtifacts },
+  { repository, commit, stage, runId, runAttempt, receipts: receiptArtifacts, customerGate },
   root,
 ) {
   const token = npmQualificationToken();
@@ -2236,6 +2262,13 @@ function readQualifiedNpmRoot(
     productSha256,
     receipts,
   });
+  verifyCustomerNpmRoot(
+    { repository, commit, stage, runId, runAttempt, customerGate },
+    manifest.version,
+    productSha256,
+    token,
+    root,
+  );
   const sha512 = createHash("sha512").update(readFileSync(tarballPath)).digest("base64");
   return { tarballPath, sha256: productSha256, integrity: `sha512-${sha512}` };
 }
@@ -2640,6 +2673,7 @@ try {
   if (!options.dryRun) {
     for (const pkg of publishPlan) {
       verifyPackage(pkg, npmEnv, options.registry, options.tag);
+      if (pkg === rootPackage) console.log("release-publish: npm root verified in the registry.");
     }
   }
   runRegistrySmoke(rootPackage, options, npmEnv);

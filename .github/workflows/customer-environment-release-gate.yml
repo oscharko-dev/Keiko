@@ -1,0 +1,169 @@
+name: Customer environment release gate
+
+on:
+  workflow_call:
+    inputs:
+      qualify_stage:
+        type: boolean
+        required: true
+      tag_controls:
+        type: boolean
+        default: false
+      staged_root_artifact_id:
+        type: string
+      staged_root_sha256:
+        type: string
+
+permissions: {}
+
+jobs:
+  exercise:
+    name: Customer case (${{ matrix.profile }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: windows-application-control, runner: windows-2025 }
+          - { profile: macos-seatbelt, runner: macos-15 }
+          - { profile: workbench-recovery, runner: macos-15 }
+          - { profile: pod-turns, runner: ubuntu-24.04 }
+          - { profile: workbench-memory, runner: windows-2025 }
+    env:
+      CUSTOMER_PROFILE: ${{ matrix.profile }}
+      STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify the exact lab checkout and toolchain
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected lab checkout' }
+          node scripts/check-runtime-toolchain.mjs --exact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build the release lab API client and synthetic gateway
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - name: Download the exact npm release archive
+        if: inputs.qualify_stage || (startsWith(github.ref, 'refs/tags/') && !inputs.tag_controls)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.staged_root_artifact_id }}
+          path: ${{ runner.temp }}/customer-release
+          merge-multiple: true
+      - name: Require the stage identity on a release
+        if: inputs.qualify_stage || (startsWith(github.ref, 'refs/tags/') && !inputs.tag_controls)
+        env:
+          STAGED_ARTIFACT_ID: ${{ inputs.staged_root_artifact_id }}
+        shell: pwsh
+        run: |
+          if ($env:STAGED_ARTIFACT_ID -notmatch '^[1-9][0-9]*$' -or
+              $env:STAGED_SHA256 -notmatch '^[0-9a-f]{64}$' -or
+              !(Test-Path (Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz') -PathType Leaf)) {
+            throw 'The release must qualify its exact staged npm tarball'
+          }
+      - name: Provision a standard macOS account
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-standard-account
+      - name: Run installed cases on macOS as the standard account
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp="$(sudo -u keikoqa getconf DARWIN_USER_TEMP_DIR)"
+          args=()
+          if [ -n "${STAGED_SHA256}" ]; then
+            sudo install -m 0444 "$RUNNER_TEMP/customer-release/keiko-root.tgz" /Users/keikoqa/customer.tgz
+            args=(/Users/keikoqa/customer.tgz "$STAGED_SHA256")
+          fi
+          cd /Users/keikoqa/keiko
+          sudo -u keikoqa -H /usr/bin/env -i \
+            HOME=/Users/keikoqa USER=keikoqa LOGNAME=keikoqa LANG=en_US.UTF-8 CI=true \
+            TMPDIR="$temp" PATH=/Users/keikoqa/.local/node/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            node scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" /Users/keikoqa/customer-receipts "${args[@]}"
+          cp -R /Users/keikoqa/customer-receipts "$RUNNER_TEMP/customer-receipts"
+      - name: Enforce AppLocker and qualify the installed Windows Workbench
+        if: matrix.profile == 'windows-application-control'
+        shell: powershell
+        run: |
+          $params = @{ OutputPath = (Join-Path $env:RUNNER_TEMP 'customer-receipts') }
+          if ($env:STAGED_SHA256) {
+            $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
+            $params.Sha256 = $env:STAGED_SHA256
+          }
+          ./scripts/testing/release-lab/customer-applocker.ps1 @params
+      - name: Restore stock Windows sandbox prerequisites
+        if: matrix.profile == 'workbench-memory'
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Run installed Pod turns or the small-machine Workbench profile
+        if: matrix.profile == 'pod-turns' || matrix.profile == 'workbench-memory'
+        shell: pwsh
+        run: |
+          $argsForCase = @($env:CUSTOMER_PROFILE, (Join-Path $env:RUNNER_TEMP 'customer-receipts'))
+          if ($env:STAGED_SHA256) {
+            $argsForCase += @((Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'), $env:STAGED_SHA256)
+          }
+          node --expose-gc scripts/testing/release-lab/customer-environment.mjs @argsForCase
+          exit $LASTEXITCODE
+      - name: Retain the checked profile outcomes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: customer-${{ inputs.qualify_stage && 'staged' || 'controls' }}-${{ github.run_attempt }}-${{ matrix.profile }}
+          path: ${{ runner.temp }}/customer-receipts/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  required:
+    name: Require all customer environment results
+    if: ${{ !cancelled() }}
+    needs: exercise
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Refuse incomplete profile runs
+        env:
+          PROFILE_JOBS: ${{ needs.exercise.result }}
+        run: test "$PROFILE_JOBS" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: customer-${{ inputs.qualify_stage && 'staged' || 'controls' }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/customer-results
+      - name: Verify the exact result set and report runner minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED_ARTIFACT_ID: ${{ inputs.staged_root_artifact_id }}
+          STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
+        run: node scripts/testing/release-lab/customer-summary.mjs "$RUNNER_TEMP/customer-results" "$STAGED_SHA256" "$STAGED_ARTIFACT_ID"
+      - name: Retain the tag-build approval of the staged npm root
+        if: inputs.qualify_stage || (startsWith(github.ref, 'refs/tags/') && !inputs.tag_controls)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: customer-qualified-npm-root-${{ inputs.staged_root_artifact_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-npm-root.json
+          if-no-files-found: error
+          retention-days: 7

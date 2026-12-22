@@ -138,6 +138,8 @@ function nativeArtifactFixture() {
   const jobs = [
     "Validate the release inputs once",
     "Stage the single root npm tarball",
+    "Customer environment release gate / Require all customer environment results",
+    "Customer environment reference controls / Require all customer environment results",
     ...names.map(
       (name) =>
         `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${name}`,
@@ -149,6 +151,8 @@ function nativeArtifactFixture() {
     head_sha: run.head_sha,
     status: "completed",
     conclusion: "success",
+    started_at: "2026-12-17T06:50:00Z",
+    completed_at: "2026-12-17T07:00:00Z",
   }));
   const stage = artifactForRun(run, 60, "npm-root-release-1");
   const receipts = names.map((name, index) =>
@@ -167,7 +171,8 @@ function nativeArtifactFixture() {
     status: "completed",
     conclusion: "success",
   }));
-  return { run, jobs, stage, receipts, release: { releaseRun, releaseJobs } };
+  const customerGate = artifactForRun(run, 64, "customer-qualified-npm-root-60-1");
+  return { run, jobs, stage, receipts, customerGate, release: { releaseRun, releaseJobs } };
 }
 
 const ADMISSION_TIMESTAMP = Date.parse("2026-12-16T03:05:31Z");
@@ -1122,7 +1127,7 @@ describe("native npm runtime qualification", () => {
   });
 
   it("does not accept failed native attempts even when they published diagnostics", () => {
-    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
+    const { run, jobs, stage, receipts, customerGate, release } = nativeArtifactFixture();
     const diagnostic = artifactForRun(run, 99, "npm-runtime-failure-1-windows-x64");
     const input = {
       ...release,
@@ -1130,7 +1135,7 @@ describe("native npm runtime qualification", () => {
       jobs,
       stage,
       artifactId: stage.id,
-      artifacts: [stage, ...receipts, diagnostic],
+      artifacts: [stage, ...receipts, customerGate, diagnostic],
       archiveLimit: 10_000,
       receiptLimit: 10_000,
     };
@@ -1158,8 +1163,8 @@ describe("native npm runtime qualification", () => {
   // #4804: "Re-run failed jobs" copies each job that already succeeded into the new attempt with its
   // original times, while its artifacts keep the attempt that executed it (1.5.16 run 49995429997).
   // GitHub is the producer of this shape, so the fixture restates it from that run's jobs payload.
-  function partialRerunFixture({ restageInSecondAttempt = false } = {}) {
-    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
+  function partialRerunFixture({ restageInSecondAttempt = false, reuseCustomerGate = false } = {}) {
+    const { run, jobs, stage, receipts, customerGate, release } = nativeArtifactFixture();
     const executed = jobs.map((job, index) => ({
       ...job,
       id: 1_000 + index,
@@ -1169,11 +1174,14 @@ describe("native npm runtime qualification", () => {
     const failedTarget = (job) => job.name.endsWith("macos-x64");
     const restaged = (job) =>
       restageInSecondAttempt && job.name === "Stage the single root npm tarball";
+    const customer = (job) => job.name.startsWith("Customer environment");
     const firstAttempt = executed.map((job) =>
-      failedTarget(job) ? { ...job, conclusion: "failure" } : job,
+      failedTarget(job) || (customer(job) && !reuseCustomerGate)
+        ? { ...job, conclusion: "failure" }
+        : job,
     );
     const secondAttempt = executed.map((job, index) =>
-      failedTarget(job) || restaged(job)
+      failedTarget(job) || restaged(job) || (customer(job) && !reuseCustomerGate)
         ? {
             ...job,
             id: 2_000 + index,
@@ -1194,6 +1202,8 @@ describe("native npm runtime qualification", () => {
         stage,
         ...receipts.filter((receipt) => !receipt.name.endsWith("macos-x64")),
         rerunReceipt,
+        customerGate,
+        artifactForRun(run, 71, "customer-qualified-npm-root-60-2"),
       ],
       archiveLimit: 10_000,
       receiptLimit: 10_000,
@@ -1207,6 +1217,38 @@ describe("native npm runtime qualification", () => {
       "npm-runtime-release-60-2-macos-x64",
       "npm-runtime-release-60-1-windows-x64",
     ]);
+  });
+
+  it("requires both customer matrices and the exact staged root receipt without evidence reuse", () => {
+    const input = partialRerunFixture();
+    const reused = partialRerunFixture({ reuseCustomerGate: true });
+    const requirement = "no successful customer environment gate";
+    expect(() => qualifiedNpmArtifactSet(reused)).toThrow(requirement);
+    for (const lane of [
+      "Customer environment reference controls",
+      "Customer environment release gate",
+    ]) {
+      const jobs = input.jobs.map((job) =>
+        job.name.startsWith(lane) ? { ...job, conclusion: "skipped" } : job,
+      );
+      expect(() =>
+        qualifiedNpmArtifactSet({ ...input, jobs, treeProvenJobs: new Set([lane]) }),
+      ).toThrow(requirement);
+    }
+    for (const timestamp of [null, ["2026-12-17T07:19:45Z"]]) {
+      const malformedJobs = input.jobs.map((job) =>
+        job.name.startsWith("Customer environment reference controls")
+          ? { ...job, completed_at: timestamp }
+          : job,
+      );
+      expect(() => qualifiedNpmArtifactSet({ ...input, jobs: malformedJobs })).toThrow(requirement);
+    }
+    const artifacts = input.artifacts.filter(
+      (artifact) => artifact.name !== "customer-qualified-npm-root-60-2",
+    );
+    expect(() => qualifiedNpmArtifactSet({ ...input, artifacts })).toThrow(
+      "no unique customer environment receipt",
+    );
   });
 
   it("binds every artifact to the attempt that executed its job after a partial re-run", () => {
@@ -1266,11 +1308,22 @@ describe("native npm runtime qualification", () => {
     const input = partialRerunFixture();
     const thirdAttempt = input.jobs
       .filter((job) => job.run_attempt === 2)
-      .map((job) => ({ ...job, id: job.id + 1_000, run_attempt: 3 }));
+      .map((job) => ({
+        ...job,
+        id: job.id + 1_000,
+        run_attempt: 3,
+        ...(job.name.startsWith("Customer environment")
+          ? { started_at: "2026-12-17T08:00:00Z", completed_at: "2026-12-17T08:20:00Z" }
+          : {}),
+      }));
     const set = qualifiedNpmArtifactSet({
       ...input,
       run: { ...input.run, run_attempt: 3 },
       jobs: [...input.jobs, ...thirdAttempt],
+      artifacts: [
+        ...input.artifacts,
+        artifactForRun(input.run, 72, "customer-qualified-npm-root-60-3"),
+      ],
     });
     expect(set.receipts.map(({ artifact }) => artifact.name)).toEqual([
       "npm-runtime-release-60-1-macos-arm64",
@@ -1282,7 +1335,7 @@ describe("native npm runtime qualification", () => {
   // #4804: the release skips a macOS qualification the pull request proved on the same tree. The
   // publisher accepts that skip only for a job its own fresh derivation names as proven.
   it("accepts a skipped macOS qualification only when the publisher proved it from the pull request", () => {
-    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
+    const { run, jobs, stage, receipts, customerGate, release } = nativeArtifactFixture();
     const boundary =
       "Prove the macOS native boundary / macOS native boundary from the model's shell";
     const customer = "Qualify staged Coding Workbench on customer shape";
@@ -1295,7 +1348,7 @@ describe("native npm runtime qualification", () => {
       ),
       stage,
       artifactId: stage.id,
-      artifacts: [stage, ...receipts],
+      artifacts: [stage, ...receipts, customerGate],
       archiveLimit: 10_000,
       receiptLimit: 10_000,
       ...(treeProvenJobs === undefined ? {} : { treeProvenJobs }),
@@ -1328,7 +1381,7 @@ describe("native npm runtime qualification", () => {
 
   // #4931: the qualification and the publisher are two runs; each is bound on its own facts.
   it("binds the qualification to the successful stable tag build and the publish to its release", () => {
-    const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
+    const { run, jobs, stage, receipts, customerGate, release } = nativeArtifactFixture();
     const repository = { id: 7, full_name: "oscharko-dev/Keiko" };
     const expected = {
       runId: 101,
@@ -1385,7 +1438,7 @@ describe("native npm runtime qualification", () => {
       jobs,
       stage,
       artifactId: stage.id,
-      artifacts: [stage, ...receipts],
+      artifacts: [stage, ...receipts, customerGate],
       archiveLimit: 10_000,
       receiptLimit: 10_000,
     };

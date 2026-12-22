@@ -195,6 +195,8 @@ describe("portable release-trust workflow", () => {
       "assemble",
       "stage-npm-root",
       "qualify-npm-runtime",
+      "customer-controls",
+      "customer-environment",
     ]);
     expect(portableWorkflow).not.toMatch(
       /AZURE_|APPLE_|artifact-signing-action|notarytool|codesign/u,

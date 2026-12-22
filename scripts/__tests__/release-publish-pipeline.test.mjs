@@ -184,6 +184,16 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         "qualification did not succeed for Prove the macOS native boundary",
       ],
       [
+        "skipped customer environment gate",
+        { jobs: { customerEnvironment: { conclusion: "skipped" } } },
+        "no successful customer environment gate",
+      ],
+      [
+        "customer profiles qualified different npm bytes",
+        { customerReceipt: { sha256: "f".repeat(64) } },
+        "does not match the authorized tag-build npm root",
+      ],
+      [
         "tampered archive",
         { archive: { tamper: true } },
         "does not match GitHub's artifact identity",

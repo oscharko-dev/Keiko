@@ -23,6 +23,10 @@ on:
       - "src/**"
   workflow_dispatch:
     inputs:
+      calibrate_customer_environment:
+        description: "Run the installed npm customer environment controls on this branch"
+        type: boolean
+        default: false
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
         type: boolean
@@ -47,7 +51,7 @@ permissions: {}
 
 jobs:
   published-install:
-    if: github.event_name == 'workflow_dispatch' && inputs.published_install && !inputs.qualify_npm_runtime
+    if: github.event_name == 'workflow_dispatch' && inputs.published_install && !inputs.qualify_npm_runtime && !inputs.calibrate_customer_environment
     name: Published package on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -108,7 +112,7 @@ jobs:
           } finally { Pop-Location }
   qualify:
     name: Qualify staged Coding Workbench on macOS 15
-    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate && !inputs.calibrate_customer_environment }}
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -152,7 +156,7 @@ jobs:
     # Seatbelt boundary and the repository credential relay (ADR-0184). A wrong login never passes.
     # #4519: the whole acceptance task runs as a standard account the job creates.
     name: Coding acceptance with a password-protected repository on macOS 15
-    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate && !inputs.calibrate_customer_environment }}
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -221,7 +225,7 @@ jobs:
 
   qualify-npm-runtime:
     name: Qualify fresh npm runtime admission on ${{ matrix.target }}
-    if: ${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate }}
+    if: ${{ (inputs.qualify_npm_runtime || inputs.npm_runtime_candidate) && !inputs.calibrate_customer_environment }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -352,3 +356,13 @@ jobs:
           name: ${{ inputs.qualify_npm_runtime && format('npm-runtime-release-{0}-{1}-{2}', inputs.staged_root_artifact_id, github.run_attempt, matrix.target) || format('npm-runtime-qualification-{0}', matrix.target) }}
           path: ${{ runner.temp }}/npm-runtime-receipt.json
           if-no-files-found: error
+
+  calibrate-customer-environment:
+    name: Calibrate customer environment controls
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/customer-environment-release-gate.yml
+    with:
+      qualify_stage: false

@@ -1721,6 +1721,49 @@ function writeNpmQualificationState(
   return path;
 }
 
+function fixtureCustomerGate(directory, archive, attempt, options, downloads) {
+  const execution = {
+    started_at: "2026-12-17T06:50:00Z",
+    completed_at: "2026-12-17T07:00:00Z",
+  };
+  const jobs = [
+    npmQualificationJob(
+      "Customer environment reference controls / Require all customer environment results",
+      attempt,
+      execution,
+    ),
+    npmQualificationJob(
+      "Customer environment release gate / Require all customer environment results",
+      attempt,
+      { ...execution, ...options.jobs?.customerEnvironment },
+    ),
+  ];
+  const artifact = writeNpmQualificationZip(
+    directory,
+    {
+      id: npmRootArtifactId + 50,
+      name: "customer-qualified-npm-root-" + npmRootArtifactId + "-" + attempt,
+    },
+    "qualified-npm-root.json",
+    Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        commit: HEAD_SHA,
+        runId: String(npmTagBuildRunId),
+        attempt: String(attempt),
+        labVersion: "1+" + "a".repeat(12),
+        version: RELEASE_VERSION,
+        artifactId: String(npmRootArtifactId),
+        sha256: sha256(archive),
+        ...options.customerReceipt,
+      }),
+    ),
+    {},
+    downloads,
+  );
+  return { jobs, artifact };
+}
+
 function writeNpmQualificationFixture(directory, archive, receipts, options) {
   const downloads = {};
   const stage = writeNpmQualificationZip(
@@ -1743,11 +1786,12 @@ function writeNpmQualificationFixture(directory, archive, receipts, options) {
     attempt(jobs),
     ...Object.values(options.receiptAttempts ?? {}),
   );
+  const customer = fixtureCustomerGate(directory, archive, authorizedAttempt, options, downloads);
   const path = writeNpmQualificationState(directory, {
     downloads,
     stage,
-    receipts: native.artifacts,
-    jobs,
+    receipts: [...native.artifacts, customer.artifact],
+    jobs: [...jobs, ...customer.jobs],
     releaseJobs,
     tagBuild: fixtureTagBuildRun(authorizedAttempt, options.tagBuild),
     run: fixtureReleaseRun(attempt(releaseJobs), options.run),
