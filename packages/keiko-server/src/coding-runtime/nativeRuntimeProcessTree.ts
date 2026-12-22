@@ -374,6 +374,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     if (!this.launched || this.responseBytes.length !== 0) return false;
     const proof = decodeReapProof(payload);
     if (!proof || (proof.resourceLimit !== undefined && this.supervisor === "linux")) return false;
+    // Both POSIX helpers encode WEXITSTATUS or the signal sentinel 137.
+    if (this.supervisor !== "win32" && proof.rootExitCode > 255) return false;
     this.pendingReap = proof;
     return true;
   }
@@ -399,9 +401,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     if (!proof || this.terminalCode !== 0) return;
     this.resourceLimit = proof.resourceLimit;
     this.proved = true;
-    if (this.supervisor !== "win32") return;
     this.rootExit = proof.rootExitCode;
-    this.observer.reaped?.(this.rootExit);
+    if (this.supervisor === "win32") this.observer.reaped?.(this.rootExit);
   }
 
   // A launch response is the bare header or, on a confined Windows launch, the header and the
@@ -421,12 +422,12 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
 
   /** The root's exit code from the Windows supervisor's reap proof, once it arrived (#4495). */
   public rootExitCode(): number | undefined {
-    return this.rootExit;
+    return this.supervisor === "win32" ? this.rootExit : undefined;
   }
 
   public runtimeExitCode(observed: number | null): number | null {
-    if (this.supervisor !== "win32" || observed !== 0) return observed;
-    // The Windows helper returns zero for a delivered receipt. Only the original
+    if (observed !== 0) return observed;
+    // All launch helpers return zero for a delivered receipt. Only that original
     // receipt carries the runtime result. An empty reconciled job has no such code.
     return this.launched && this.proved ? (this.rootExit ?? null) : null;
   }

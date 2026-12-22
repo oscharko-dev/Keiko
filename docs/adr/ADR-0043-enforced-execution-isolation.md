@@ -1456,7 +1456,10 @@ identity verification and signalling atomic.
 
 For Windows, macOS and Linux launch helpers the normal receipt requires one launch followed
 by one final reap with no live processes, a clean end of the control stream and a successful
-supervisor exit. The separate reconciliation command has its own protocol. Malformed or repeated
+supervisor exit. A successful supervisor exit confirms receipt delivery. The first word
+of the receipt gives the actual runtime exit code, including on macOS and Linux where it
+must fit in eight bits. The Windows-specific observer remains separate. The reconciliation
+command has its own protocol. Malformed or repeated
 records cannot prove cleanup. A pre-launch refusal must stand alone, with a clean end of
 the control stream and the supervisor's refusal exit code 1. This also applies to the macOS
 monitor refusal before a Seatbelt launch.

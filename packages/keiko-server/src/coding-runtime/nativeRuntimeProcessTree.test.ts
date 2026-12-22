@@ -798,22 +798,43 @@ describe("NativeRuntimeTree root exit codes", () => {
     expect(tree.runtimeExitCode(0)).toBeNull();
   });
 
-  it("keeps the macOS and Linux supervisors' reap words to themselves", async () => {
-    for (const platform of ["darwin", "linux"] as const) {
-      const h = harness();
-      const reaped: number[] = [];
-      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform, {
-        reaped: (rootExitCode): number => reaped.push(rootExitCode),
-      });
-      h.controlOutput.write(launchedPacket(Buffer.alloc(0)));
-      h.controlOutput.end(proofPacket(0xc0000142));
-      h.emitExit(0);
-      await expect(tree.waitForProof(1_000)).resolves.toBe(true);
-      expect(reaped).toEqual([]);
-      expect(tree.rootExitCode()).toBeUndefined();
-      expect(tree.runtimeExitCode(0)).toBe(0);
-      expect(tree.failureReason()).toBeUndefined();
-      expect(tree.hasReapProof()).toBe(true);
-    }
+  describe.each(["darwin", "linux"] as const)("%s POSIX runtime exit", (platform) => {
+    it.each([0, 7, 137, 255])(
+      "reports root code %i only after clean helper completion",
+      async (code) => {
+        const h = harness();
+        const reaped = vi.fn();
+        const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform, { reaped });
+        h.controlOutput.write(launchedPacket(Buffer.alloc(0)));
+        h.controlOutput.end(proofPacket(code));
+        expect.soft(tree.runtimeExitCode(0)).toBeNull();
+        h.emitExit(0);
+        await expect(tree.waitForProof(1_000)).resolves.toBe(true);
+        expect(tree.runtimeExitCode(0)).toBe(code);
+        expect(tree.runtimeExitCode(null)).toBeNull();
+        expect(tree.runtimeExitCode(1)).toBe(1);
+        expect(reaped).not.toHaveBeenCalled();
+        expect(tree.rootExitCode()).toBeUndefined();
+        expect(tree.failureReason()).toBeUndefined();
+        expect(tree.hasReapProof()).toBe(true);
+      },
+    );
+
+    it.each([256, 0xc0000142])(
+      "rejects foreign exit word %i without a Windows event",
+      async (code) => {
+        const h = harness();
+        const reaped = vi.fn();
+        const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform, { reaped });
+        h.controlOutput.write(launchedPacket(Buffer.alloc(0)));
+        h.controlOutput.end(proofPacket(code));
+        h.emitExit(0);
+        await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+        expect(reaped).not.toHaveBeenCalled();
+        expect(tree.rootExitCode()).toBeUndefined();
+        expect(tree.runtimeExitCode(0)).toBeNull();
+        expect(tree.hasReapProof()).toBe(false);
+      },
+    );
   });
 });
