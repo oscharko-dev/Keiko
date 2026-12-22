@@ -95,9 +95,14 @@ function Set-ReplacedPrograms {
     Add-Type -OutputAssembly $standIn -OutputType ConsoleApplication -Language CSharp -TypeDefinition @'
 using System; using System.IO; using System.Threading;
 public static class MessageProgram {
+    // Keiko's own copy for project checks has the file name of every Node.js, but a folder of its own.
+    static string Name(string image) {
+        string folder = Path.GetFileName(Path.GetDirectoryName(image) ?? "") ?? "";
+        return (folder.StartsWith("keiko-step-node-") ? "step-" : "") + Path.GetFileName(image);
+    }
     static void Note(string file, string what, string image) {
         for (int i = 0; i < 50; i++) {
-            try { File.AppendAllText(file, DateTime.UtcNow.ToString("o") + " " + what + " " + Path.GetFileName(image) + "\r\n"); return; }
+            try { File.AppendAllText(file, DateTime.UtcNow.ToString("o") + " " + what + " " + Name(image) + "\r\n"); return; }
             catch (Exception) { Thread.Sleep(20); }
         }
     }
@@ -142,6 +147,7 @@ function Set-PersonsNode([string]$Attempts) {
     $replaced = "$(& $elsewhere --version)"
     Remove-Item -LiteralPath $elsewhere -Force
     if ($answer -notmatch '^v\d' -or $replaced) { throw 'Windows did not replace exactly the other Node.js' }
+    if (!(Select-String -LiteralPath $Attempts -SimpleMatch 'started node.exe' -Quiet)) { throw 'The stand-in did not take the place of the other Node.js' }
     # That proof is no start by Keiko.
     Clear-Content -LiteralPath $Attempts
 }
@@ -448,6 +454,7 @@ try {
             Get-Content $attempts | ForEach-Object { Write-Host "stand-in $_" }
         }
         if (!(Get-Content $attempts)) { throw 'The stand-in never started, so nothing was replaced' }
+        if ($Replaced -eq 'step-node' -and !(Select-String -LiteralPath $attempts -SimpleMatch 'started step-node.exe' -Quiet)) { throw "Keiko's own Node.js was never tried, so nothing was replaced" }
         return
     }
     if ($WithoutPolicy) {
