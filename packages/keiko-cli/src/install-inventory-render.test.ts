@@ -113,6 +113,22 @@ describe("text for people", () => {
     );
   });
 
+  it("reinstalls a damaged npm install where it lives", () => {
+    for (const reason of ["package-json-damaged", "install-incomplete"] as const) {
+      expect(installRecommendation("path-shim", reason)).toContain(
+        "npm install -g --prefix <folder> @oscharko-dev/keiko",
+      );
+      expect(installRecommendation("path-shim", reason, "project-bin")).toBe(
+        "Reinstall it in the project that holds this folder: `npm install @oscharko-dev/keiko`.",
+      );
+      expect(installRecommendation("project-package", reason)).toBe(
+        "Reinstall it in this project: `npm install @oscharko-dev/keiko`.",
+      );
+      // Where Keiko does not know how the install was made, both ways are named.
+      expect(installRecommendation("running-entry", reason)).toContain("in a project, or");
+    }
+  });
+
   it("gives a portable root portable steps, never npm", () => {
     expect(installRecommendation("path-shim", "older-than-newest", "portable-root")).toBe(
       "Update this portable Keiko with the newest portable package, or take its folder off PATH if you no longer use it.",

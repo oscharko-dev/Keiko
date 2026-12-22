@@ -90,9 +90,39 @@ const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "path-shim": GLOBAL_UPDATE,
 };
 
+// A damaged or half-installed npm install is reinstalled where it lives, for the same reason: plain
+// `npm -g` would install into the active prefix, and the damaged copy would keep starting.
+const GLOBAL_REINSTALL =
+  "Reinstall it with npm's `--prefix` set to the npm folder of this install, for example `npm install -g --prefix <folder> @oscharko-dev/keiko`.";
+const REINSTALL_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
+  "project-package": "Reinstall it in this project: `npm install @oscharko-dev/keiko`.",
+  "path-shim": GLOBAL_REINSTALL,
+};
+
 // A `keiko` on PATH from another project's `node_modules/.bin` belongs to that project.
 const OTHER_PROJECT_UPDATE =
   "Update it in the project that holds this folder: `npm install @oscharko-dev/keiko@latest`.";
+const OTHER_PROJECT_REINSTALL =
+  "Reinstall it in the project that holds this folder: `npm install @oscharko-dev/keiko`.";
+
+function needsReinstall(reason: InstallInventoryReason): boolean {
+  return reason === "package-json-damaged" || reason === "install-incomplete";
+}
+
+// The npm command for a stale or damaged npm install, bound to where that install lives.
+function npmRecommendation(
+  kind: InstallInventoryKind,
+  reason: InstallInventoryReason,
+  installedAs: InstalledAs | undefined,
+): string | undefined {
+  const projectBin = kind === "path-shim" && installedAs === "project-bin";
+  if (reason === "older-than-newest") {
+    if (projectBin) return OTHER_PROJECT_UPDATE;
+    return STALE_RECOMMENDATIONS[kind] ?? RECOMMENDATIONS["older-than-newest"];
+  }
+  if (projectBin) return OTHER_PROJECT_REINSTALL;
+  return REINSTALL_RECOMMENDATIONS[kind] ?? RECOMMENDATIONS[reason];
+}
 
 // A portable root has no npm folder: it is updated or restored with the portable package.
 const PORTABLE_RESTORE = "Run the portable setup again to restore this portable Keiko.";
@@ -102,7 +132,7 @@ function portableRecommendation(
   kind: InstallInventoryKind,
   reason: InstallInventoryReason,
 ): string | undefined {
-  if (reason === "package-json-damaged" || reason === "install-incomplete") return PORTABLE_RESTORE;
+  if (needsReinstall(reason)) return PORTABLE_RESTORE;
   if (reason !== "older-than-newest") return undefined;
   return kind === "path-shim"
     ? `${PORTABLE_UPDATE}, or take its folder off PATH if you no longer use it.`
@@ -137,9 +167,8 @@ export function installRecommendation(
   const portable =
     installedAs === "portable-root" ? portableRecommendation(kind, reason) : undefined;
   if (portable !== undefined) return portable;
-  if (reason === "older-than-newest") {
-    if (kind === "path-shim" && installedAs === "project-bin") return OTHER_PROJECT_UPDATE;
-    return STALE_RECOMMENDATIONS[kind] ?? RECOMMENDATIONS["older-than-newest"];
+  if (reason === "older-than-newest" || needsReinstall(reason)) {
+    return npmRecommendation(kind, reason, installedAs);
   }
   if (reason === "package-name-mismatch" && kind !== "path-shim") return OTHER_PROGRAM_IN_FOLDER;
   return RECOMMENDATIONS[reason];
@@ -182,6 +211,9 @@ export function installFolderRecommendation(
   reason: InstallInventoryReason,
 ): string | undefined {
   if (layout === "unrecognized") return "Choose the folder that holds the Keiko install.";
-  if (reason === "older-than-newest" && layout === "global-package") return GLOBAL_UPDATE;
+  if (layout === "global-package") {
+    if (reason === "older-than-newest") return GLOBAL_UPDATE;
+    if (needsReinstall(reason)) return GLOBAL_REINSTALL;
+  }
   return installRecommendation(kind, reason, FOLDER_INSTALLED_AS[layout]);
 }

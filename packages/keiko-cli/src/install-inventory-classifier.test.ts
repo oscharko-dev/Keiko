@@ -28,6 +28,25 @@ function makeRoot(): string {
   return root;
 }
 
+// A global npm prefix as npm lays it out on this host: the package and its command.
+function writeGlobalPrefix(prefix: string, version: string): string {
+  if (process.platform === "win32") {
+    const packageRoot = writePackage(
+      join(prefix, "node_modules", "@oscharko-dev", "keiko"),
+      version,
+    );
+    writeFileSync(join(prefix, "keiko.cmd"), "", "utf8");
+    return packageRoot;
+  }
+  const packageRoot = writePackage(
+    join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"),
+    version,
+  );
+  mkdirSync(join(prefix, "bin"), { recursive: true });
+  writeFileSync(join(prefix, "bin", "keiko"), "", "utf8");
+  return packageRoot;
+}
+
 // A built Keiko source checkout: the package plus the workspace sources npm does not ship.
 function writeCheckout(root: string, version: string): string {
   writePackage(root, version);
@@ -97,13 +116,7 @@ describe("classifyInstallFolder", () => {
 
   it("recognizes a package root under a global npm prefix and names the prefix command", () => {
     const root = makeRoot();
-    const prefix = join(root, "npm-global");
-    const packageRoot =
-      process.platform === "win32"
-        ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
-        : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
-    writePackage(packageRoot, "1.6.0");
-    if (process.platform === "win32") writeFileSync(join(prefix, "keiko.cmd"), "", "utf8");
+    const packageRoot = writeGlobalPrefix(join(root, "npm-global"), "1.6.0");
     const result = classifyInstallFolder(packageRoot, context(root));
     expect(result).toMatchObject({
       layout: "global-package",
@@ -112,6 +125,32 @@ describe("classifyInstallFolder", () => {
     });
     expect(result.recommendation).toContain("npm uninstall -g --prefix <folder>");
   });
+
+  it("tells a damaged global npm install to reinstall it into its own npm folder", () => {
+    const root = makeRoot();
+    const prefix = join(root, "npm-global");
+    const packageRoot = writeGlobalPrefix(prefix, "1.7.2");
+    writeFileSync(join(packageRoot, "package.json"), "{ broken", "utf8");
+    for (const folder of [packageRoot, prefix]) {
+      const result = classifyInstallFolder(folder, context(root));
+      expect(result).toMatchObject({ status: "repair-required", reason: "package-json-damaged" });
+      expect(result.recommendation).toContain("npm install -g --prefix <folder>");
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not take a project in a folder named lib for a global npm prefix",
+    () => {
+      const root = makeRoot();
+      const packageRoot = join(root, "lib", "node_modules", "@oscharko-dev", "keiko");
+      writePackage(packageRoot, "1.7.2");
+      expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
+        layout: "project",
+      });
+      // Without its command in `bin` the folder above `lib` is no npm prefix either.
+      expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
+    },
+  );
 
   it("calls a project node_modules/.bin folder a project", () => {
     const root = makeRoot();
@@ -169,7 +208,7 @@ describe("classifyInstallFolder", () => {
     () => {
       const root = makeRoot();
       const prefix = join(root, "prefix");
-      writePackage(join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+      writeGlobalPrefix(prefix, "1.7.2");
       const prefixFolder = classifyInstallFolder(prefix, context(root), "1.8.0");
       expect(prefixFolder).toMatchObject({ layout: "global-package", status: "stale" });
       expect(prefixFolder.recommendation).toContain("--prefix");
@@ -281,6 +320,20 @@ describe("classifyInstallFolder", () => {
         status: "stale",
         recommendation:
           "Update this portable Keiko with the newest portable package, or remove it if you no longer use it.",
+      });
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "does not take another folder inside a portable root for that portable install",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
+      writePackage(layout.appRoot, "1.7.2");
+      const other = join(layout.installRoot, "other");
+      mkdirSync(other, { recursive: true });
+      expect(classifyInstallFolder(other, context(root))).toMatchObject({
+        layout: "unrecognized",
       });
     },
   );

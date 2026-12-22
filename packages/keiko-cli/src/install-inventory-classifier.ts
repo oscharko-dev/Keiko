@@ -63,6 +63,17 @@ function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): bool
   );
 }
 
+// A POSIX npm global prefix: the package in `<prefix>/lib/node_modules` and its command in
+// `<prefix>/bin`. A folder named `lib` alone is no evidence, since projects use that name too.
+function isPosixGlobalPrefix(
+  prefix: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): boolean {
+  const bin = pathApiFor(platform).join(prefix, "bin");
+  return hasShim(bin, platform, regularFileProbe(readFailureLog));
+}
+
 // npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`
 // beside the shims on Windows; anything else is a project's `node_modules`.
 function installedPackageLayout(
@@ -71,11 +82,12 @@ function installedPackageLayout(
   readFailureLog: InstallReadFailureLog,
 ): InstallFolderLayout {
   const api = pathApiFor(platform);
-  const prefix = api.dirname(api.dirname(api.dirname(folder)));
+  const modulesParent = api.dirname(api.dirname(api.dirname(folder)));
   const globalPrefix =
     platform === "win32"
-      ? hasShim(prefix, platform, regularFileProbe(readFailureLog))
-      : baseName(prefix, platform) === "lib";
+      ? hasShim(modulesParent, platform, regularFileProbe(readFailureLog))
+      : baseName(modulesParent, platform) === "lib" &&
+        isPosixGlobalPrefix(api.dirname(modulesParent), platform, readFailureLog);
   return globalPrefix ? "global-package" : "project";
 }
 
@@ -145,6 +157,7 @@ function globalPrefixFolder(
   context: InstallInventoryScope,
 ): ClassifiedFolder | undefined {
   if (context.platform === "win32") return undefined;
+  if (!isPosixGlobalPrefix(folder, context.platform, context.readFailureLog)) return undefined;
   const root = pathApiFor(context.platform).join(
     folder,
     "lib",
