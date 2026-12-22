@@ -228,12 +228,13 @@ function flowChart([id, { title, ...limits }], judged, { ownLimits, handled, wai
       .map(({ label }) => label),
   }));
   const listed = new Set(waiting.get(`flow-${id}`) ?? []);
-  const isShown = (index, last) => index >= groups.length - RECENT_GROUPS || listed.has(last);
+  const isNew = (index, signals) => index >= groups.length - RECENT_GROUPS && signals.length > 0;
   // An answer covers the five pull requests its alarm listed, not five others merged before it. Until
-  // then the alarm keeps every group it has listed, also when newer ones follow.
+  // then the alarm keeps every group it has listed, also when newer ones follow or when the groups
+  // before it have left the window and its row is no longer long enough for a signal.
   const raised = groups.filter(
     ({ signals, pulls }, index) =>
-      signals.length > 0 && isShown(index, pulls.at(-1)) && !answered.has(pulls.at(-1)),
+      (isNew(index, signals) || listed.has(pulls.at(-1))) && !answered.has(pulls.at(-1)),
   );
   return { id, title, ...walked, raised };
 }
@@ -277,6 +278,16 @@ function flowLimitAlarms(plan, flow, { pullsBefore }, now) {
   ];
 }
 
+/** What one group looked like; one that was listed earlier stays, also without a signal or a reading. */
+function flowEvidence({ mean, action, signals, pulls }) {
+  const reason = signals.join("; ") || "listed earlier, waits for an answer";
+  const state =
+    mean === null
+      ? `The readings of these five pull requests are no longer complete (${reason}).`
+      : `Mean of five pull requests: ${accountText(mean)}, action limit ${action.toFixed(2)} (${reason}).`;
+  return [state, `Pull requests: ${pulls.join(", ")}`];
+}
+
 function flowAlarms(flow) {
   return flow
     .filter(({ raised }) => raised.length > 0)
@@ -284,10 +295,7 @@ function flowAlarms(flow) {
       key: `flow-${id}`,
       title,
       stopsReuse: false,
-      evidence: raised.flatMap(({ mean, action, signals, pulls }) => [
-        `Mean of five pull requests: ${accountText(mean)}, action limit ${action.toFixed(2)} (${signals.join("; ")}).`,
-        `Pull requests: ${pulls.join(", ")}`,
-      ]),
+      evidence: raised.flatMap(flowEvidence),
       reaction: "Say what made these pull requests slower or more expensive, and remove it.",
       clears: "handled",
     }));

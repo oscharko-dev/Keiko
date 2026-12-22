@@ -15,10 +15,12 @@ deliveries the grid error is about one percent at the largest number.
 
 ## Right source
 
-The control reads the GitHub API itself, not a copy. For the 12 pull requests merged from
-2026-12-20 04:18Z to 2026-12-22 its hours to merge, CI runs, review threads and attempts on the merged
-head were compared with an independently written collector (another language, another pass over the
-API): all 48 values were identical. That collector is not part of the repository. A refused or malformed answer about the data of the charts, and a list that is shorter than GitHub says, fail the whole measurement (exit 2) and are never read as "nothing happened". Only the table of the automated reviewer may be missing.
+The control reads the GitHub API itself, not a copy. For the 12 pull requests merged from 2026-12-20
+04:18Z to 2026-12-22 its hours to merge, CI runs, review threads and attempts on the merged head were
+compared with an independently written collector (another language, another pass over the API): all 48
+values were identical. That collector is not part of the repository. A refused or malformed answer about
+the data of the charts, and a list that is shorter than GitHub says, fail the whole measurement (exit 2)
+and are never read as "nothing happened". Only the table of the automated reviewer may be missing.
 
 ## Repeatability
 
@@ -102,4 +104,6 @@ answer could close events its author had not seen. Each is repaired with a test 
   chart says that defects rise; which change caused them is the work of the reaction.
 - **Label discipline.** A user finding without the label `type: user-finding` is not counted.
 
-**Status: provisional** until the control has judged 40 merges on its own data. No local proof replaces a check yet; once one may, an open stopping alarm of this control switches that off even while the status is provisional, because that direction is the safe one.
+**Status: provisional** until the control has judged 40 merges on its own data. No local proof replaces
+a check yet; once one may, an open stopping alarm of this control switches that off even while the
+status is provisional, because that direction is the safe one.

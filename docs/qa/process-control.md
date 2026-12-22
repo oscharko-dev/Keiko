@@ -39,19 +39,23 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
   stays red when the same commit is judged again.
 
 **A run without a runner is no verdict.** When GitHub has no machine for a job, the run turns red
-although nothing was judged, and [ADR-0161](../adr/ADR-0161-bounded-re-run-for-infrastructure-signature-failures.md)
-starts it again. The control applies that same rule to every attempt: such a red is neither an escaped
-defect nor an unstable test, and a scheduled run that got no runner counts as missing. A run that was
-started again is still one run, so a restart never adds a second red. The newest attempt that judged
-the commit gives the verdict: a real red stays one while its new attempt is running, when that attempt
-is cancelled, and when it gets no runner. Whatever the rule does not recognise stays red. One gap remains: a pull-request run without a runner that was never started again
-counts as red, because asking about every red run would spend most of the hourly request limit.
+although nothing was judged, and
+[ADR-0161](../adr/ADR-0161-bounded-re-run-for-infrastructure-signature-failures.md) starts it again. The
+control applies that same rule to every attempt: such a red is neither an escaped defect nor an unstable
+test, and a scheduled run that got no runner counts as missing. A run that was started again is still
+one run, so a restart never adds a second red. The newest attempt that judged the commit gives the
+verdict: a real red stays one while its new attempt is running, when that attempt is cancelled, and when
+it gets no runner. Whatever the rule does not recognise stays red. One gap remains: a pull-request run
+without a runner that was never started again counts as red, because asking about every red run would
+spend most of the hourly request limit.
 
-Four **flow** charts (hours to merge, CI runs, review findings, attempts on the merged head) use
-means of five pull requests with X̄-R limits. They alarm, but never stop anything. The groups of five
-are counted from the start of the phase, so they stay the same when older merges leave the window of
-sixty days. A chart skips a group with a missing reading, and its rules look at the groups that it judged. Each of the newest three groups can raise the alarm, so a slow one is still named when five more
-merges follow before the next measurement. Until somebody answers, the alarm keeps every group it has listed.
+Four **flow** charts (hours to merge, CI runs, review findings, attempts on the merged head) use means
+of five pull requests with X̄-R limits. They alarm, but never stop anything. The groups of five are
+counted from the start of the phase, so they stay the same when older merges leave the window of sixty
+days. A chart skips a group with a missing reading, and its rules look at the groups that it judged.
+Each of the newest three groups can raise the alarm, so a slow one is still named when five more merges
+follow before the next measurement. Until somebody answers, the alarm keeps every group it has listed,
+as long as its pull requests are in the window.
 
 Shown, but never an alarm: **what the automated reviewer still found** after our own review. Every
 inline finding of CodeRabbit arrives after the first push, so each valid one is a defect that our review
@@ -69,17 +73,18 @@ the newest twenty merges next to the number of changed files, because a larger c
 findings.
 
 Zero says something only when the reviewer saw the merged commit. A merge that it did not see and in
-which it found nothing valid or undecided is left out, and a finding without a verdict counts like a valid one. Ten merges in
-a row without a valid finding are the condition for switching the reviewer off; the decision stays with
-the owner. The row is followed through at most sixty merges. If the findings cannot be read, the board
-says so and the measurement goes on.
+which it found nothing valid or undecided is left out, and a finding without a verdict counts like a
+valid one. Ten merges in a row without a valid finding are the condition for switching the reviewer off;
+the decision stays with the owner. The row is followed through at most sixty merges. If the findings
+cannot be read, the board says so and the measurement goes on.
 
 The starting point, read by hand from the answers of the 13 merges from 2026-12-20 04:18Z to 2026-12-22
 04:48Z: 71 inline findings, 70 valid (one of them older than its pull request) and 1 refuted. The reviewer
 found something in nine of the 13, saw the merged commit of five, and never looked at four.
 
-Not measured, on purpose: findings of the local review before a push leave no trace on GitHub. A nightly run that is red again is
-no new alarm either: the board shows its last verdict, and only the full control stops anything.
+Not measured, on purpose: findings of the local review before a push leave no trace on GitHub. A nightly
+run that is red again is no new alarm either: the board shows its last verdict, and only the full
+control stops anything.
 
 ### Why this chart
 
@@ -126,21 +131,22 @@ From that moment the accounts start at half their limit, so a harmful change is 
 account that already stands higher stays where it is: a change cannot hide what was counted before
 it. The board shows the rates before and after side by side.
 
-Accepted rates and limits only tighten. A test pins them, together with the start, the watched runs
-and what stops proof reuse; relaxing one is an owner decision. The flow limits also follow their own
-means from the twentieth to the fiftieth, but never above the plan and never closer to the centre than
-one step of one pull request in a group, warning limit included. That works only while the window still reaches back to the
-start of the phase. When every chart has reached its fiftieth mean, and at the latest two weeks before the window
-moves on, the alarm `flow-limits` lists the values: write the lower ones into the plan and set
-`flowLimitsSettled` to `true`. From then on the plan alone judges.
+Accepted rates and limits only tighten. A test pins them, together with the start, the watched runs and
+what stops proof reuse; relaxing one is an owner decision. The flow limits also follow their own means
+from the twentieth to the fiftieth, but never above the plan and never closer to the centre than one
+step of one pull request in a group, warning limit included. That works only while the window still
+reaches back to the start of the phase. When every chart has reached its fiftieth mean, and at the
+latest two weeks before the window moves on, the alarm `flow-limits` lists the values: write the lower
+ones into the plan and set `flowLimitsSettled` to `true`. From then on the plan alone judges.
 
 ## When it alarms
 
 1. **Stop.** While an alarm marked "no local proof replaces a check on GitHub" is open, the workflow
    ends red, which keeps local proofs from counting (below). Start no further gate change.
-2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest one that is older than the newest defect: the time a finding was reported, not the merge it is counted at, and for a red full control its first red run.
-3. **Find the cause.** For each listed defect: which gate should have stopped it, and why did it
-   not?
+2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest
+   one that is older than the newest defect: the time a finding was reported, not the merge it is
+   counted at, and for a red full control the start of its first red run.
+3. **Find the cause.** For each listed defect: which gate should have stopped it, and why did it not?
 4. **Prevent.** Add the missing case to that gate, with a test that fails without it.
 5. **Answer** the comment on the board. These three lines close the alarm; without a cause and a
    countermeasure it stays open, even when the numbers recover:
@@ -151,33 +157,44 @@ Cause: the selection skipped the workspaces that import the changed package
 Countermeasure: the selection reads the import graph, #1234
 ```
 
-Only people who may write to the repository can answer. One comment may answer several alarms when each `Handled:` line is followed by its own cause and countermeasure. An alarm that is still open is updated in
-place, never posted twice. The answer closes exactly the defects that the alarm lists. If the list grew after the answer was written, or less than a minute before it, the answer closes nothing and the alarm stays open: read the longer list
-and post a new answer. A list longer than 300 entries says how many are missing. Whatever an answer did not cover stays counted, also a result that arrives late, and the account continues at half its limit or higher, so a countermeasure that does not work
-alarms again soon. Alarms about a missing run, a red full control or a failed measurement close by
-themselves when the condition ends.
+Only people who may write to the repository can answer. One comment may answer several alarms when each
+`Handled:` line is followed by its own cause and countermeasure. An alarm that is still open is updated
+in place, never posted twice. The answer closes exactly the defects that the alarm lists. If the list
+grew after the answer was written, or less than a minute before it, the answer closes nothing and the
+alarm stays open: read the longer list and post a new answer. A list longer than 300 entries says how
+many are missing. Whatever an answer did not cover stays counted, also a result that arrives late, and
+the account continues at half its limit or higher, so a countermeasure that does not work alarms again
+soon. Alarms about a missing run, a red full control or a failed measurement close by themselves when
+the condition ends.
 
 ## When it goes silent
 
 A control that stops working must not look like a calm process:
 
 - **A scheduled quality run is missing.** Daily runs are overdue after 36 hours, weekly ones after 8
-  days, counted from their start. The longest distance between two starts of a daily run from
-  2026-10-22 to 2026-12-22 was 32.4 hours, so the usual delay raises no alarm. A run that was cancelled or got no runner counts as missing, and re-running an old night does not make it fresh. A run by hand counts only if it did the
-  watched work: `e2e-extended.yml` can also be started for another proof alone. For `codeql.yml` a run
-  after a merge is as good as the weekly one.
-- **The measurement fails.** Exit 0 means no stopping alarm, exit 3 a stopping alarm, anything else
-  not measured. A program that crashes ends with 1, so that is never a verdict. A separate shell
-  step posts the alarm and says on the board that everything below is older, because the program itself
-  or the checkout may be broken.
-- **GitHub answers only in part.** A list of runs or jobs that is shorter than GitHub says, a record without a field that the charts need, a merge that the search knows and the list lacks, or a comment missing from the notice board is a failed measurement, never a calmer process. GitHub gives no number for labelled issues, review comments and releases; there the control reads on as long as GitHub names a next page.
+  days, counted from their start. The longest distance between two starts of a daily run from 2026-10-22
+  to 2026-12-22 was 32.4 hours, so the usual delay raises no alarm. A run that was cancelled or got no
+  runner counts as missing, and re-running an old night does not make it fresh. A run by hand counts
+  only if it did the watched work: `e2e-extended.yml` can also be started for another proof alone. For
+  `codeql.yml` a run after a merge is as good as the weekly one.
+- **The measurement fails.** Exit 0 means no stopping alarm, exit 3 a stopping alarm, anything else not
+  measured. A program that crashes ends with 1, so that is never a verdict. A separate shell step posts
+  the alarm and says on the board that everything below is older, because the program itself or the
+  checkout may be broken.
+- **GitHub answers only in part.** A list of runs or jobs that is shorter than GitHub says, a record
+  without a field that the charts need, a merge that the search knows and the list lacks, or a comment
+  missing from the notice board is a failed measurement, never a calmer process. GitHub gives no number
+  for labelled issues, review comments and releases; there the control reads on as long as GitHub names
+  a next page.
 - **GitHub refuses the requests.** All workflows of the repository share 1,000 requests an hour. One
-  measurement takes about 55 at the start of a phase, 270 for 20 days, 510 for 45 and 640 for the full window of sixty. The table of the automated reviewer adds two for each merge it reads, about 40 as a rule and 120 at most, once the alarms are out. The board shows the number of the last one. A merge therefore starts only one
-  measurement. Two merges within the same hour can still exceed the limit once the window is full. That
-  run ends red, so it permits nothing; if GitHub refuses the alarm as well, the board is simply not
-  updated. The next measurement judges both merges.
-- **The workflow does not run at all.** The board says when it was last measured, and a local proof
-  may count only after a recent success (below).
+  measurement takes about 55 at the start of a phase, 270 for 20 days, 510 for 45 and 640 for the full
+  window of sixty. The table of the automated reviewer adds two for each merge it reads, about 40 as a
+  rule and 120 at most, once the alarms are out. The board shows the number of the last one. A merge
+  therefore starts only one measurement. Two merges within the same hour can still exceed the limit once
+  the window is full. That run ends red, so it permits nothing; if GitHub refuses the alarm as well, the
+  board is simply not updated. The next measurement judges both merges.
+- **The workflow does not run at all.** The board says when it was last measured, and a local proof may
+  count only after a recent success (below).
 
 ### The lock on proof reuse
 

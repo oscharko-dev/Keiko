@@ -37,9 +37,10 @@ const isId = Number.isSafeInteger;
 const isTime = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
 const isText = (value) => typeof value === "string" && value !== "";
 const isCount = (value) => isId(value) && value >= 1;
+/** GitHub may send null here, for example for a deleted account. A missing field is a broken answer. */
+const isSent = (value) => value !== undefined;
 /** What finished must say how; before that GitHub sends null. */
-const isOutcome = (value, { status }) =>
-  status === "completed" ? isText(value) : value !== undefined;
+const isOutcome = (value, { status }) => (status === "completed" ? isText(value) : isSent(value));
 /**
  * What every record must carry, by kind; the first field tells two records apart. These are the fields
  * the charts are built from: a record without one of them would drop out of a chart without a word.
@@ -54,9 +55,10 @@ const RECORDS = {
     conclusion: isOutcome,
     run_attempt: isCount,
     head_sha: isText,
+    head_branch: isSent,
     path: isText,
   },
-  job: { id: isId, name: isText, conclusion: (value) => value !== undefined },
+  job: { id: isId, name: isText, conclusion: isSent },
   pull: {
     number: isId,
     created_at: isTime,
@@ -67,8 +69,13 @@ const RECORDS = {
   },
   match: { number: isId },
   issue: { number: isId, created_at: isTime },
-  comment: { id: isId, created_at: isTime },
-  review: { id: isId, state: isText },
+  comment: {
+    id: isId,
+    created_at: isTime,
+    user: isSent,
+    body: (value) => typeof value === "string",
+  },
+  review: { id: isId, state: isText, user: isSent, commit_id: isSent },
   release: {
     id: isId,
     tag_name: (value, { draft }) => draft === true || isText(value),
@@ -85,12 +92,18 @@ function requireRecord(record, kind, path) {
   throw new TypeError(`GitHub answered ${path} with a ${kind} without a valid ${broken[0]}`);
 }
 
+function requireList(value, path) {
+  if (Array.isArray(value)) return value;
+  throw new TypeError(`GitHub answered ${path} without a list`);
+}
+
 /** The records of one page and how many the whole list has, where GitHub says so. */
 function readPage(body, kind, path) {
   const isWrapped = kind in WRAPPED;
   const records = isWrapped ? body?.[WRAPPED[kind]] : body;
-  if (!Array.isArray(records)) throw new TypeError(`GitHub answered ${path} without a list`);
-  if (isWrapped && !(isId(body.total_count) && body.incomplete_results !== true)) {
+  requireList(records, path);
+  const isComplete = kind !== "match" || body.incomplete_results === false;
+  if (isWrapped && !(isId(body.total_count) && isComplete)) {
     throw new TypeError(`GitHub did not say how many entries ${path} has`);
   }
   return {
@@ -101,9 +114,10 @@ function readPage(body, kind, path) {
 
 /**
  * Adds one page to `list` and says whether it was the last one needed. A page that is not full ends the
- * list only when GitHub names no other and everything it counted has arrived.
+ * list only when GitHub names no other and everything it counted has arrived; `mayShift` leaves that
+ * last question to the caller, who can read again.
  */
-function takePage(list, { body, more }, { kind, path, until }) {
+function takePage(list, { body, more }, { kind, path, until, mayShift }) {
   const { records, total } = readPage(body, kind, path);
   const [id] = Object.keys(RECORDS[kind]);
   for (const record of records) list.found.set(record[id], record);
@@ -111,6 +125,7 @@ function takePage(list, { body, more }, { kind, path, until }) {
   const isFull = records.length === PAGE_SIZE;
   const isWhole = isFull || list.found.size >= list.total;
   if (!isWhole && !more) {
+    if (mayShift) return true;
     throw new RangeError(
       `GitHub sent ${String(list.found.size)} of ${String(list.total)} entries of ${path}`,
     );
@@ -142,6 +157,13 @@ function atMost(width, task) {
   };
 }
 
+/** The search for pull requests merged into `dev` after `start` and not after `end`. */
+function mergesQuery(repo, start, end) {
+  const range = `${wholeSecond(Date.parse(start) + 1000)}..${wholeSecond(Date.parse(end))}`;
+  const query = `repo:${repo} is:pr is:merged base:${DEV} merged:${range}`;
+  return `/search/issues?q=${encodeURIComponent(query)}&sort=created&order=asc`;
+}
+
 /** A reader bound to one repository; every list is checked before anything is counted. */
 export function githubReader(repo, token, options = {}) {
   const { fetch = globalThis.fetch } = options;
@@ -161,13 +183,14 @@ export function githubReader(repo, token, options = {}) {
   // `accept` reads the answer in here, so a malformed one stops the waiting requests like a refusal.
   const ask = atMost(PARALLEL_REQUESTS, async (path, accept) => accept(await send(path)));
   const get = (path) => ask(`/repos/${repo}/${path}`, ({ body }) => body);
+  const plainList = (path) => ask(`/repos/${repo}/${path}`, ({ body }) => requireList(body, path));
   const one = (path, kind) =>
     ask(`/repos/${repo}/${path}`, ({ body }) => requireRecord(body, kind, path));
   /** Every record of a list, once, up to the page on which `until` holds. */
-  async function list(path, kind, until = () => false) {
-    const read = { found: new Map(), total: 0 };
+  async function list(path, kind, until = () => false, read = { found: new Map(), total: 0 }) {
     const separator = path.includes("?") ? "&" : "?";
-    const accept = (answer) => takePage(read, answer, { kind, path, until });
+    const accept = (answer) =>
+      takePage(read, answer, { kind, path, until, mayShift: kind === "match" });
     const readFrom = async (page) => {
       const isLast = await ask(
         `${path}${separator}per_page=${String(PAGE_SIZE)}&page=${String(page)}`,
@@ -178,19 +201,20 @@ export function githubReader(repo, token, options = {}) {
     return readFrom(1);
   }
   const pages = (path, kind, until) => list(`/repos/${repo}/${path}`, kind, until);
-  /** The search for pull requests merged into `dev` after `start` and not after `end`. */
-  const mergesQuery = (start, end) => {
-    const range = `${wholeSecond(Date.parse(start) + 1000)}..${wholeSecond(Date.parse(end))}`;
-    const query = `repo:${repo} is:pr is:merged base:${DEV} merged:${range}`;
-    return `/search/issues?q=${encodeURIComponent(query)}&sort=created&order=asc`;
-  };
-  const mergesBetween = (start, end) => list(mergesQuery(start, end), "match");
+  /** What the search named and how many it counted: a new entry can move another off its page. */
+  async function mergesBetween(start, end) {
+    const read = { found: new Map(), total: 0 };
+    return {
+      merges: await list(mergesQuery(repo, start, end), "match", undefined, read),
+      total: read.total,
+    };
+  }
   const countMerges = (start, end) =>
     ask(
-      `${mergesQuery(start, end)}&per_page=1`,
+      `${mergesQuery(repo, start, end)}&per_page=1`,
       ({ body }) => readPage(body, "match", "search").total,
     );
-  return { get, one, pages, mergesBetween, countMerges, requests: () => sent };
+  return { get, one, pages, plainList, mergesBetween, countMerges, requests: () => sent };
 }
 
 const WRITERS = new Set(["admin", "write"]);
@@ -241,12 +265,13 @@ async function listedPulls(reader, from) {
 async function mergedPulls(reader, from, now, attempts = 3) {
   const pulls = await listedPulls(reader, from);
   const listed = new Set(pulls.map(({ number }) => number));
-  const merges = await reader.mergesBetween(from, now.toISOString());
+  const { merges, total } = await reader.mergesBetween(from, now.toISOString());
   const missing = merges.filter(({ number }) => !listed.has(number));
-  if (missing.length === 0) return pulls;
+  if (missing.length === 0 && merges.length >= total) return pulls;
   if (attempts > 1) return mergedPulls(reader, from, now, attempts - 1);
   const names = missing.map(({ number }) => `#${String(number)}`).join(", ");
-  throw new RangeError(`GitHub left merged pull requests out three times in a row: ${names}`);
+  const left = names || `the search sent ${String(merges.length)} of ${String(total)}`;
+  throw new RangeError(`GitHub left merged pull requests out three times in a row: ${left}`);
 }
 
 const neverStarted = (job) => (job.steps ?? []).every(({ conclusion }) => !conclusion);
@@ -259,7 +284,7 @@ async function startFailures(reader, jobs) {
     .filter(([, checkRun]) => checkRun !== undefined)
     .map(async ([id, checkRun]) => [
       id,
-      await reader.get(`check-runs/${checkRun}/annotations?per_page=${PAGE_SIZE}`),
+      await reader.plainList(`check-runs/${checkRun}/annotations?per_page=${PAGE_SIZE}`),
     ]);
   return Object.fromEntries(await Promise.all(entries));
 }
@@ -469,12 +494,17 @@ function controlEscapes(controlRuns) {
   );
   return runs
     .filter((run, index) => index > 0 && isRed(run) && !isRed(runs[index - 1]))
-    .map((run) => ({ at: run.updated_at, event: `red full control run ${String(run.id)}` }));
+    .map((run) => ({
+      at: run.updated_at,
+      // It judged the state it started from: a gate change merged while it ran is not in it.
+      since: run.created_at,
+      event: `red full control run ${String(run.id)}`,
+    }));
 }
 
 const named = (dated) => ({
   events: dated.map(({ event }) => event),
-  times: Object.fromEntries(dated.map(({ at, event }) => [event, at])),
+  times: Object.fromEntries(dated.map(({ at, since, event }) => [event, since ?? at])),
 });
 
 function redPushEvents(devRuns, pull) {
