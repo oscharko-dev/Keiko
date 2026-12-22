@@ -524,6 +524,7 @@ interface OpenCodeRuntimeCompositionModule {
     readonly toolResultCorrelationId?: string;
     readonly mappedMcp?: boolean | undefined;
     readonly gatewayReadiness: {
+      readonly bindWindowsShell?: ((runId: string) => void) | undefined;
       readonly bindMappedMcpTools?:
         ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
       readonly waitForObservedRequest: (runId: string, signal: AbortSignal) => Promise<boolean>;
@@ -812,6 +813,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly bindWindowsShell?: ((runId: string) => void) | undefined;
   readonly portableTarget?: "windows-x64";
   readonly runId?: string;
   readonly buildSettingsHome?: string;
@@ -1539,6 +1541,7 @@ function fixtureGatewayReadiness(
 >[0]["gatewayReadiness"] {
   return (
     control?.challengeRegistry ?? {
+      bindWindowsShell: control?.bindWindowsShell,
       bindMappedMcpTools: control?.bindMappedMcpTools,
       waitForObservedRequest: (): Promise<boolean> =>
         Promise.resolve(control?.gatewayRefused !== true),
@@ -4031,6 +4034,51 @@ describe("private OpenCode run control", () => {
       });
     }
 
+    it.each([false, true])(
+      "binds the Windows Workbench shell to the live authority with MCP %s",
+      async (mcp) => {
+        const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
+        const bindWindowsShell = vi.fn();
+        const fixture = await startBridgeFixture(
+          { ...facade, nativeEffect: { admit } },
+          undefined,
+          {
+            ...(mcp ? mappedDocsControl() : {}),
+            readToolProfile: () => "direct",
+            pluginEntries: mappedPluginEntries,
+            portableTarget: "windows-x64",
+            mode: "autonomous-delivery",
+            bindWindowsShell,
+          },
+        );
+        try {
+          expect(bindWindowsShell).toHaveBeenCalledExactlyOnceWith(FIXTURE_RUN_ID);
+          const post = async (command: string, id: string): Promise<unknown> => {
+            const response = await fixture.runtime.toolBridge.handle({
+              method: "POST",
+              headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+              body: JSON.stringify({
+                action: "native-policy",
+                runId: FIXTURE_RUN_ID,
+                sessionID: "ses_tool",
+                permission: "shell",
+                configured: "allow",
+                resources: [command],
+                source: { type: "tool", messageID: "msg_assistant", id },
+              }),
+            });
+            return JSON.parse(response.body) as unknown;
+          };
+          expect(await post("npm test", "call_check")).toMatchObject({ effect: "allow" });
+          expect(await post("git push", "call_reserved")).toMatchObject({ effect: "deny" });
+          expect(admit).toHaveBeenCalledOnce();
+          expect(admit.mock.calls[0]).toMatchObject([{ actionClass: "command-execution" }]);
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
     it.each(["read", "write"] as const)(
       "checks the declared MCP risk %s in Windows Plan before effects",
       async (risk) => {
@@ -4040,6 +4088,7 @@ describe("private OpenCode run control", () => {
           undefined,
           {
             ...mappedDocsControl(),
+            bindWindowsShell: vi.fn(),
             portableTarget: "windows-x64",
             mode: "autonomous-delivery",
             mcpServers: () => [{ ...DOCS_SERVER, tools: { search: risk } }],

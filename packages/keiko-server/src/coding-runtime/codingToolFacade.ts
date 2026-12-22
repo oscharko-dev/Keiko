@@ -201,8 +201,9 @@ import {
 // this file's own composition function, so every existing caller that passes a plain
 // CodingToolFacadeOptions (no `catalogBridge`) keeps its exact prior behaviour unchanged.
 export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
-  /** Server-selected execution profile. Only native runs have the governed shell. */
+  /** Server-selected catalog and shell capability used for verification and delivery guidance. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly windowsMappedShell?: boolean | undefined;
   /** Resolves a catalog binding per covered tool call and settles it around the existing handler
    * execution (descriptor, disposition, budget, tool-catalog.* lifecycle log lines). Actions the
    * catalog does not cover dispatch exactly as before -- no behaviour change, no log line. */
@@ -211,13 +212,23 @@ export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
 }
 
+/** The facade's guidance, verification evidence and host dependency checks share this decision. */
+export function runHasShell(
+  input: Pick<CodingToolFacadeCreateOptions, "toolProfile" | "windowsMappedShell">,
+): boolean {
+  return (
+    input.toolProfile === "native" ||
+    (input.toolProfile === "direct" && input.windowsMappedShell === true)
+  );
+}
+
 export function createCodingToolFacade(
   ports: CodingToolFacadePorts,
   options: CodingToolFacadeCreateOptions = {},
 ): CodingToolFacade {
   const context: ExecutionContext = {
     ports,
-    hasShell: options.toolProfile === "native",
+    hasShell: runHasShell(options),
     maxBodyBytes: boundedOption(options.maxBodyBytes, CODING_TOOL_MAX_REQUEST_BODY_BYTES),
     maxInFlight: boundedOption(options.maxInFlight, CODING_TOOL_MAX_IN_FLIGHT),
     invocationRegistry: options.invocationRegistry,
@@ -1315,7 +1326,7 @@ function verificationNotRunDetail(
 const SHELL_DEPENDENCIES_INSTALLED =
   "Keiko has now installed this project's npm dependencies for your shell, without install scripts: run the project's check in your shell again, where its result counts as the verification. Do not replace, remove or reimplement a dependency to make the check pass.";
 
-// Only the native profile can carry this check in its own confined shell.
+// A run with a shell can carry this check under its own command policy.
 const ISOLATION_UNAVAILABLE_WITH_SHELL = `${NOT_RUN_WORDS["isolation-unavailable"]}, so run this check in your own shell`;
 
 function notRunWords(reason: VerificationNotRunReason, shell: boolean): string {

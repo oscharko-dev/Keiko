@@ -67,12 +67,14 @@ const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_N
 interface HistoryTools {
   readonly profile: OpenCodeToolProfile;
   readonly mappedMcpToolNames: ReadonlySet<string>;
+  readonly windowsShell: boolean;
   readonly memoryRecallRows: "managed" | "configured";
 }
 
 function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
   if (tools.profile === "native") return isAdmissibleOpenCodeToolName(name);
   if (HISTORY_TOOLS.has(name)) return true;
+  if (tools.profile === "direct" && name === "shell") return tools.windowsShell;
   return tools.profile === "code-mode" ? name === "execute" : tools.mappedMcpToolNames.has(name);
 }
 const NATIVE_RETRY_FIELDS: ReadonlySet<string> = new Set(["attempt", "at", "error"]);
@@ -189,6 +191,7 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   readonly mappedMcpToolNames?: Iterable<string> | undefined;
+  readonly windowsShell?: boolean | undefined;
   /**
    * Whether a `keiko-memory_` tool row is Keiko's own recall (#4698 review): its row then shows the
    * closed status and the memory count only, never the recalled text, which the person reads through
@@ -1978,6 +1981,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
     this.tools = {
       profile: activity?.toolProfile ?? "direct",
       mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
+      windowsShell: activity?.windowsShell === true,
       memoryRecallRows: activity?.memoryRecallRows ?? "managed",
     };
     openCodeVisibleToolNames(this.tools.profile);

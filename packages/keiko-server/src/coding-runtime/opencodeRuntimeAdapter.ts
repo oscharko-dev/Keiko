@@ -1660,9 +1660,11 @@ const cachedV2PluginSources = new Map<OpenCodeToolProfile, Readonly<Record<strin
 export function createGeneratedOpenCodeV2Plugins(
   profile: OpenCodeToolProfile = "direct",
   mappedMcp = false,
+  windowsShell = false,
 ): Readonly<Record<string, string>> {
   openCodeVisibleToolNames(profile);
-  if (mappedMcp && profile === "direct") return mappedMcpV2PluginSources();
+  if (profile === "direct" && (mappedMcp || windowsShell))
+    return mappedV2PluginSources(mappedMcp, windowsShell);
   const cached = cachedV2PluginSources.get(profile);
   if (cached !== undefined) return cached;
   const plugins: Record<string, string> =
@@ -1687,15 +1689,25 @@ export function createGeneratedOpenCodeV2Plugins(
   return sources;
 }
 
-let mappedMcpV2Plugins: Readonly<Record<string, string>> | undefined;
+const mappedPlugins = new Map<string, Readonly<Record<string, string>>>();
 
-function mappedMcpV2PluginSources(): Readonly<Record<string, string>> {
-  mappedMcpV2Plugins ??= Object.freeze({
+function mappedV2PluginSources(
+  mappedMcp: boolean,
+  windowsShell: boolean,
+): Readonly<Record<string, string>> {
+  const key = windowsShell ? (mappedMcp ? "both" : "shell") : "mcp";
+  const cached = mappedPlugins.get(key);
+  if (cached) return cached;
+  const plugins = Object.freeze({
     ...createGeneratedOpenCodeV2Plugins("direct"),
-    keiko_native_policy: createGeneratedOpenCodeNativePolicyPlugin({ mcpOnly: true }),
+    keiko_native_policy: createGeneratedOpenCodeNativePolicyPlugin({
+      mcpOnly: mappedMcp,
+      windowsShell,
+    }),
     [OPENCODE_NATIVE_LAUNCH_SECRETS_PLUGIN_FILE]: createGeneratedOpenCodeLaunchSecretsPlugin(),
   });
-  return mappedMcpV2Plugins;
+  mappedPlugins.set(key, plugins);
+  return plugins;
 }
 
 type OpenCodeToolSourceDefinition = (typeof OPENCODE_TOOL_SOURCE_DEFINITIONS)[number];

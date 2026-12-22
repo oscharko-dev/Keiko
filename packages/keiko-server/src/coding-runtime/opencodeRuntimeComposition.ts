@@ -865,6 +865,7 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly gatewayReadiness: {
     readonly waitForObservedRequest: (runId: string, signal: AbortSignal) => Promise<boolean>;
     readonly verifyObserved: (runId: string) => void;
+    readonly bindWindowsShell?: ((runId: string) => void) | undefined;
     readonly bindMappedMcpTools?:
       ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
     readonly mappedMcpReadinessRejected?: ((runId: string) => boolean) | undefined;
@@ -1109,6 +1110,7 @@ interface PreparedRun {
    */
   agent?: CodingWorkbenchAgent | undefined;
   windowsMapped?: boolean | undefined;
+  windowsShell?: boolean | undefined;
   /** The read-only restriction also covers a pending switch to Plan. */
   selectingPlan?: boolean | undefined;
   /** What the references of this run's accepted prompts added up to (`opencodePromptInputs.ts`). */
@@ -2740,9 +2742,11 @@ function preparedFacts(
   readonly media: PromptMediaInputs | undefined;
   readonly refusedAgentModels?: number;
   readonly windowsMapped: boolean;
+  readonly windowsShell: boolean;
 } {
   return {
     windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
+    windowsShell: windowsShellBinding(input) !== undefined,
     media: promptMedia(input),
     ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refusedCount }),
   };
@@ -2816,6 +2820,7 @@ function runLaunchProfile(
     stateRoot: runRoot,
     contextGeometry: input.contextGeometry,
     toolProfile: input.toolProfile,
+    windowsShell: windowsShellBinding(input) !== undefined,
     mode: request.env.KEIKO_CODING_MODE,
     ...(configured.documents === undefined ? {} : { formatterDocuments: configured.documents }),
     ...(configured.agentModels === undefined ? {} : { agentModels: configured.agentModels }),
@@ -2831,6 +2836,16 @@ function runLaunchProfile(
   return { profile, mcp };
 }
 
+// Only a direct run on the server-selected Windows runtime can bind this public OpenCode
+// action. A test host without the gateway port keeps the original mapped contract.
+function windowsShellBinding(
+  input: OpenCodeRuntimeCompositionInput,
+): ((runId: string) => void) | undefined {
+  return isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target)
+    ? input.gatewayReadiness.bindWindowsShell
+    : undefined;
+}
+
 function materializeRunConfiguration(
   input: OpenCodeRuntimeCompositionInput,
   runId: string,
@@ -2838,11 +2853,13 @@ function materializeRunConfiguration(
   config: string,
   mcp: OpenCodeNativeMcpAdmission | undefined,
 ): void {
+  const bindShell = windowsShellBinding(input);
+  bindShell?.(runId);
   if (input.mappedMcp === true) bindMappedMcpToolOffer(input, runId, mcp);
   materialize(
     runRoot,
     config,
-    createGeneratedOpenCodeV2Plugins(input.toolProfile, input.mappedMcp),
+    createGeneratedOpenCodeV2Plugins(input.toolProfile, input.mappedMcp, bindShell !== undefined),
   );
 }
 
@@ -3292,6 +3309,7 @@ function persistPreparedRun(
     readonly mcp?: OpenCodeNativeMcpAdmission | undefined;
     readonly mappedMcp?: boolean | undefined;
     readonly windowsMapped?: boolean | undefined;
+    readonly windowsShell?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: number | undefined;
   } = {},
@@ -3307,6 +3325,7 @@ function persistPreparedRun(
     request.env.KEIKO_CODING_MODE,
   );
   run.windowsMapped = extras.windowsMapped;
+  run.windowsShell = extras.windowsShell;
   if (continuation !== undefined) run.continuation = continuation;
   if (mcp !== undefined) {
     run.mcp = mcp.grants;
@@ -3458,6 +3477,7 @@ function historyOwnsCall(
   if (profile === "native") return true;
   if (profile !== "direct" || tool === undefined) return false;
   if (tool === "question") return true;
+  if (tool === "shell") return run.windowsShell === true;
   return (
     run.mappedMcp === true &&
     !isOpenCodeFacadeDispatchedTool(tool) &&
@@ -3815,6 +3835,7 @@ function readinessV2Ports(
   const history = createOpenCodeV2HistoryProjection({
     toolProfile: input.toolProfile,
     mappedMcpToolNames: run.mappedMcp === true ? run.mcp?.actions.keys() : undefined,
+    windowsShell: run.windowsShell,
     memoryRecallRows: input.memoryRecallRows,
     runId: run.runId,
     activityLog: input.activityLog,
@@ -3852,7 +3873,7 @@ function readinessV2Ports(
         : unauthenticatedV2Health(startupFetch, endpoint),
     openApiDigest: async (): Promise<string> =>
       projectOpenCodeV2ProtocolSurface(await client.document()).digest,
-    ...(input.toolProfile === "native" || run.mappedMcp === true
+    ...(input.toolProfile === "native" || run.mappedMcp === true || run.windowsShell === true
       ? {
           policyPluginActive: (): Promise<boolean> =>
             awaitOpenCodeNativePlugins(
@@ -3860,7 +3881,7 @@ function readinessV2Ports(
               join(openCodeConfigDirectory(run.runRoot), "plugins"),
               request.signal,
               undefined,
-              run.mappedMcp === true ? OPENCODE_MAPPED_MCP_REQUIRED_PLUGINS : undefined,
+              input.toolProfile === "native" ? undefined : OPENCODE_MAPPED_MCP_REQUIRED_PLUGINS,
             ),
         }
       : {}),
@@ -5368,7 +5389,10 @@ async function handleNativePolicyRequest(
     approvals,
     sessionRelation,
     // A human may take minutes to decide; the files may change meanwhile (a link swapped in).
-    recheck: () => decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() }),
+    recheck: () =>
+      mappedActionUnavailable(run, request.permission)
+        ? { effect: "deny", reason: "unsupported-action", message: MAPPED_PLAN_GUIDANCE }
+        : decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() }),
   });
   return answerNativePolicy(run, request, decision, { ...settled, sessionRelation }, deps);
 }
@@ -5378,7 +5402,8 @@ async function handleNativePolicyRequest(
 function mappedActionUnavailable(run: PreparedRun, permission: string): boolean {
   const action = run.mcp?.actions.get(permission);
   if (inMappedPlan(run)) return action?.risk !== "read";
-  return run.mappedMcp === true && action === undefined;
+  if (run.windowsMapped === true && permission === "shell") return run.windowsShell !== true;
+  return (run.mappedMcp === true || run.windowsShell === true) && action === undefined;
 }
 
 function nativePolicyInput(
@@ -6117,7 +6142,10 @@ function observeNativeStepChanges(
   run: PreparedRun,
   messages: readonly Readonly<Record<string, unknown>>[],
 ): void {
-  const settlement = input.toolProfile === "native" ? input.toolFacade.nativeSettlement : undefined;
+  const settlement =
+    input.toolProfile === "native" || run.windowsShell === true
+      ? input.toolFacade.nativeSettlement
+      : undefined;
   if (settlement?.unsettledEdit === undefined) return;
   run.seenStepChanges ??= new Set();
   const seen = run.seenStepChanges;

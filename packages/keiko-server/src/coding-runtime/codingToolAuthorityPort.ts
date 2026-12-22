@@ -171,6 +171,7 @@ interface CodingToolAuthorityPortOptions {
 
 interface RuntimeCodingToolFacadeOptions extends CodingToolFacadeOptions {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly windowsMappedShell?: boolean | undefined;
   readonly nativeTextRead?: CodingToolReadEditPorts["nativeTextRead"] | undefined;
   readonly nativeFileIO?: GovernedNativeFileIO | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;

@@ -943,6 +943,7 @@ describe("production coding runtime resolver", () => {
       toolProfile: OpenCodeToolProfile,
       configuredMcpSelection?: "unavailable",
       portableTarget?: "windows-x64",
+      windowsMappedShell?: boolean,
     ) {
       const fixture = workspaceFixture();
       const confirmations = confirmationFixture();
@@ -951,7 +952,13 @@ describe("production coding runtime resolver", () => {
       );
       const host = createProductionCodingRuntimeHost(
         resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile, configuredMcpSelection, portableTarget },
+          backend: {
+            createRun,
+            toolProfile,
+            configuredMcpSelection,
+            portableTarget,
+            windowsMappedShell,
+          },
         }),
       );
       if (host === undefined) throw new Error("expected qualified host");
@@ -970,6 +977,15 @@ describe("production coding runtime resolver", () => {
       ["code-mode", false],
     ] as const)("reports whether the %s profile hands the model a shell tool", (profile, shell) => {
       expect(agentHost(profile).host.taskHasShellTool).toBe(shell);
+    });
+
+    it("reports shell capability only for an explicitly bound Windows mapped backend", () => {
+      expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(true);
+      expect(agentHost("direct", undefined, "windows-x64").host.taskHasShellTool).toBe(false);
+      expect(agentHost("direct", undefined, undefined, true).host.taskHasShellTool).toBe(false);
+      expect(agentHost("code-mode", undefined, "windows-x64", true).host.taskHasShellTool).toBe(
+        false,
+      );
     });
 
     it("accepts Plan on the Windows mapped runtime without admitting custom agents", () => {

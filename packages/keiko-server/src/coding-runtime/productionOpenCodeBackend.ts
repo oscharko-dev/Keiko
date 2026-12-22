@@ -47,7 +47,15 @@ import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
 import { homedir, totalmem } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { darwinMemoryPressured } from "./hostMemoryPressure.js";
-import { delimiter, dirname, join, win32 } from "node:path";
+import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
+import {
+  environmentVariableNames,
+  environmentVariableValue,
+} from "@oscharko-dev/keiko-contracts/runtime/process-environment";
+import {
+  resolveWindowsSystemBinary,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
 
 import type {
   CodingWorkbenchSidecarGatewayRunMetadata,
@@ -243,10 +251,13 @@ export interface ProductionOpenCodeBackendInput {
     "waitForObservedRequest" | "verifyObserved" | "clear" | "toolProfile" | "bindContinuationRoute"
   > &
     Partial<
-      Pick<OpenCodeGatewayReadinessRegistry, "bindMappedMcpTools" | "mappedMcpReadinessRejected">
+      Pick<
+        OpenCodeGatewayReadinessRegistry,
+        "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
+      >
     >;
   readonly fetch?: typeof globalThis.fetch | undefined;
-  /** The host environment the native profile inherits its allowlisted names from (#3897). */
+  /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   /**
    * The runtime host's secure workspace read port, which the native profile reads the workspace's
@@ -356,10 +367,14 @@ export function createProductionOpenCodeBackend(
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);
-  const backend = { ...input, configuredMcpSelection };
+  const windowsMappedShell =
+    isWindowsMappedWorkbench(toolProfile, input.portable.target) &&
+    input.gatewayReadiness.bindWindowsShell !== undefined;
+  const backend = { ...input, configuredMcpSelection, windowsMappedShell };
   return Object.freeze({
     toolProfile,
     portableTarget: input.portable.target,
+    windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
     safeActivityProjection,
@@ -496,8 +511,8 @@ function createOpenCodeRun(
     input.historyCapture,
     run.onRuntimeEvent,
   );
-  const launchInput = withVerifiedRipgrep(input, run, toolProfile);
   try {
+    const launchInput = withVerifiedRipgrep(input, run, toolProfile);
     input.gatewayReadiness.bindContinuationRoute(
       run.minted.authorityRef.runId,
       contextGeometry.continuationRouteDigest,
@@ -537,6 +552,7 @@ type ConfiguredMcpSelection = NonNullable<
 >;
 type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
   readonly configuredMcpSelection: ConfiguredMcpSelection;
+  readonly windowsMappedShell: boolean;
 };
 
 /**
@@ -589,7 +605,10 @@ function withVerifiedRipgrep(
     native,
     ripgrep,
   );
-  const processEnv = ripgrepLaunchEnvironment(input.processEnv, ripgrep, native);
+  const host = input.windowsMappedShell
+    ? windowsShellEnvironment(input.processEnv ?? {})
+    : input.processEnv;
+  const processEnv = ripgrepLaunchEnvironment(host, ripgrep, native || input.windowsMappedShell);
   return { ...input, ...(processEnv === undefined ? {} : { processEnv }), ripgrep };
 }
 
@@ -1942,10 +1961,61 @@ function correlationBytes(callId: string, value: unknown): number {
   return Buffer.byteLength(callId, "utf8") + Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
+// Only executable lookup, locale and tool homes reach a Windows mapped shell. The supervisor
+// pins SystemRoot itself. The plain child needs it too. Both use the OS-owned command interpreter
+// and private launch profile, without the caller's shell, package, proxy or startup overrides.
+function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const resolved = { ...source };
+  const inherited = environmentVariableValue(source, "PATH", "win32");
+  const path = inherited
+    ?.split(delimiter)
+    .filter((entry) => isAbsolute(entry))
+    .join(delimiter);
+  for (const name of ["PATH", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT"]) {
+    for (const alias of environmentVariableNames(source, name, "win32"))
+      Reflect.deleteProperty(resolved, alias);
+  }
+  try {
+    const root = resolveWindowsSystemDirectory(source);
+    const command = resolveWindowsSystemBinary("cmd.exe", source);
+    return {
+      ...resolved,
+      PATH: path === undefined || path === "" ? win32.dirname(command) : path,
+      SystemRoot: root,
+      WINDIR: root,
+      ComSpec: command,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    };
+  } catch {
+    throw new CodingRuntimeLaunchRejectedError(
+      "host-unavailable",
+      false,
+      "windows-system-shell-unavailable",
+    );
+  }
+}
+
+function windowsShellInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly string[] {
+  const homes = new Set(["JAVA_HOME", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME"]);
+  return [
+    "PATH",
+    "SystemRoot",
+    "WINDIR",
+    "ComSpec",
+    "PATHEXT",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    ...nativeBuildInheritedEnvNames(env).filter((name) => homes.has(name)),
+  ];
+}
+
 /**
  * The environment names the native profile (#3897) inherits from the launcher: the toolchain
  * search path and locale facts a standalone shell would see. Never a credential name
- * (`buildRuntimeEnv` refuses those), and the mapped profiles inherit nothing.
+ * (`buildRuntimeEnv` refuses those). The Windows mapped shell has a narrower allowlist above.
  */
 const NATIVE_INHERITED_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   "PATH",
@@ -1970,6 +2040,15 @@ function nativeInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly string[] 
   return nativeOpenSslNodeOptions(env.NODE_OPTIONS) ? [...base, "NODE_OPTIONS"] : base;
 }
 
+function launchEnvAllowlist(
+  input: LaunchInput,
+  toolProfile: OpenCodeToolProfile,
+): readonly string[] {
+  if (toolProfile === "native") return nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
+  if (input.windowsMappedShell) return windowsShellInheritedEnvAllowlist(input.processEnv ?? {});
+  return ripgrepMappedInheritedEnvNames(input.ripgrep);
+}
+
 function openCodeLaunchMaterial(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
@@ -1985,10 +2064,7 @@ function openCodeLaunchMaterial(
     gatewayUrl: input.gatewayUrl,
     modelProfileId: run.context.modelProfile.profileId,
     args: [],
-    inheritedEnvAllowlist:
-      toolProfile === "native"
-        ? nativeInheritedEnvAllowlist(input.processEnv ?? process.env)
-        : ripgrepMappedInheritedEnvNames(input.ripgrep),
+    inheritedEnvAllowlist: launchEnvAllowlist(input, toolProfile),
     shutdownTimeoutMs: 5_000,
     startTimeoutMs:
       OPEN_CODE_START_TIMEOUT_MS +
@@ -2288,7 +2364,7 @@ export function windowsFilesystemGrants(
     { path: runtimeRoot, access: "read", principal: "tree" },
     { path: nativePrivateStateRoot(input, run), access: "modify", principal: "tree" },
   ];
-  // The verified ripgrep directory is the only entry on the runtime's PATH. A checkout keeps it
+  // Only the verified ripgrep directory can get a PATH-derived grant. A checkout keeps it
   // in its own `.ripgrep`, outside the runtime root, where the tree could not run it (#4068).
   // The developer override may name any directory whose `rg` verifies; granting the AppContainer a
   // read of that whole directory (say a user's bin folder) would expose it, so only the Keiko-owned

@@ -674,18 +674,23 @@ describe("production managed worktree tools", () => {
   });
   // PR #4064 review (6390703192): the verifier's container backend on macOS installed Linux
   // bindings into the tree the native runtime's shell uses. A native run's verification names the
-  // host platform, so the bootstrap refuses an install for another one; a mapped run names none.
+  // host platform, so the bootstrap refuses an install for another one. The Windows mapped
+  // shell shares the same installed dependencies.
   it.each([
-    ["native", { os: process.platform, cpu: process.arch }],
-    [undefined, undefined],
+    ["native", false, { os: process.platform, cpu: process.arch }],
+    ["direct", true, { os: process.platform, cpu: process.arch }],
+    ["direct", false, undefined],
+    ["code-mode", true, undefined],
+    [undefined, false, undefined],
   ] as const)(
-    "hands a %s run's host platform to the verifier's bootstrap",
-    async (profile, host) => {
+    "hands a %s run's host platform to the verifier's bootstrap with mapped shell %s",
+    async (profile, windowsMappedShell, host) => {
       const inputs: VerificationRunInput[] = [];
       const notify = vi.fn();
       const facade = verificationFacade({
         records: [],
         onWindowsWorkbenchHost: notify,
+        windowsMappedShell,
         ...(profile === undefined ? {} : { toolProfile: profile }),
         runToReport: (input) => {
           expect(input.beforeEffect?.()).toBe(true);
@@ -2448,49 +2453,59 @@ describe("production managed worktree tools", () => {
     }
   });
 
-  // A run whose model has a shell of its own (the native profile) keeps the way it always had on
+  // A run whose model has a shell of its own keeps the way it always had on
   // such a host: the repository's check in that shell counts as the verification. Naming the host
   // condition a blocker for that run told the model to stop and settled the run as not verified,
   // although its shell could have verified it. The step still names the true cause, and nothing
   // runs in the isolated verifier.
-  it("leaves a run with its own shell the shell when the host cannot isolate the verifier", async () => {
-    const { report, spawn } = await noBackendReport();
-    const verificationBlocked = vi.fn();
-    const log: ServerLogEvent[] = [];
-    const facade = verificationFacade({
-      runToReport: () => Promise.resolve(report),
-      records: [],
-      log,
-      verificationBlocked,
-      toolProfile: "native",
-    });
-    const result = await executeVerification(facade, "verification-no-backend-shell");
-    expect(result).toMatchObject({
-      status: "failed",
-      reasonCode: "VERIFICATION_NOT_RUN",
-      detail:
-        "These verification steps did not run: test (the verifier could not run this check in a protected environment, so run this check in your own shell).",
-    });
-    expect(result).toHaveProperty("guidance", expect.stringContaining("in your shell") as unknown);
-    expect(codingToolVerificationPresentation(result)).not.toEqual({
-      verificationOutcome: "isolation-unavailable",
-    });
-    expect(verificationBlocked).toHaveBeenCalledTimes(1);
-    // #4519: the check that ran no step is no evidence either way and blocks no repair.
-    expect(verificationBlocked).toHaveBeenCalledWith(
-      "VERIFICATION_NOT_RUN",
-      expect.any(String) as unknown,
-      "evidence-only",
-    );
-    expect(spawn).not.toHaveBeenCalled();
-    const observed = log.find((entry) => entry.op === "coding-runtime.verification");
-    expect(
-      expectActivityLogProof(
-        "coding-runtime.verification.emitted-line",
-        formatActivityLogProofLine(observed ?? {}),
-      ),
-    ).toMatchObject({ state: "not-run", steps: ["test:isolation-unavailable"] });
-  });
+  it.each([
+    ["native", false],
+    ["direct", true],
+  ] as const)(
+    "leaves a %s run its own shell when the host cannot isolate the verifier",
+    async (toolProfile, windowsMappedShell) => {
+      const { report, spawn } = await noBackendReport();
+      const verificationBlocked = vi.fn();
+      const log: ServerLogEvent[] = [];
+      const facade = verificationFacade({
+        runToReport: () => Promise.resolve(report),
+        records: [],
+        log,
+        verificationBlocked,
+        toolProfile,
+        windowsMappedShell,
+      });
+      const result = await executeVerification(facade, "verification-no-backend-shell");
+      expect(result).toMatchObject({
+        status: "failed",
+        reasonCode: "VERIFICATION_NOT_RUN",
+        detail:
+          "These verification steps did not run: test (the verifier could not run this check in a protected environment, so run this check in your own shell).",
+      });
+      expect(result).toHaveProperty(
+        "guidance",
+        expect.stringContaining("in your shell") as unknown,
+      );
+      expect(codingToolVerificationPresentation(result)).not.toEqual({
+        verificationOutcome: "isolation-unavailable",
+      });
+      expect(verificationBlocked).toHaveBeenCalledTimes(1);
+      // #4519: the check that ran no step is no evidence either way and blocks no repair.
+      expect(verificationBlocked).toHaveBeenCalledWith(
+        "VERIFICATION_NOT_RUN",
+        expect.any(String) as unknown,
+        "evidence-only",
+      );
+      expect(spawn).not.toHaveBeenCalled();
+      const observed = log.find((entry) => entry.op === "coding-runtime.verification");
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.verification.emitted-line",
+          formatActivityLogProofLine(observed ?? {}),
+        ),
+      ).toMatchObject({ state: "not-run", steps: ["test:isolation-unavailable"] });
+    },
+  );
 
   // #4530 real-model lab (case 5): Keiko installed the shell's missing dependencies in this call,
   // and the answer said nothing about it. The model, whose shell check had failed for want of them,
@@ -6078,6 +6093,7 @@ function verificationFacadeMode(options: {
 }
 
 function verificationFacade(options: {
+  readonly windowsMappedShell?: boolean | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   readonly verificationBlocked?: ProductionManagedWorktreeToolInput["verificationBlocked"];
   readonly verificationAdmitted?: ProductionManagedWorktreeToolInput["verificationAdmitted"];
@@ -6106,6 +6122,7 @@ function verificationFacade(options: {
 }): ReturnType<typeof createProductionManagedWorktreeToolFacade> {
   return createProductionManagedWorktreeToolFacade({
     toolProfile: options.toolProfile,
+    windowsMappedShell: options.windowsMappedShell,
     onWindowsWorkbenchHost: options.onWindowsWorkbenchHost,
     ...folderKindOption(options.workspaceKind),
     verificationRevision: options.verificationRevision,

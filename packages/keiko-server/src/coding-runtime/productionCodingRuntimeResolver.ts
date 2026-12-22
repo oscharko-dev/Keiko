@@ -19,6 +19,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   isAgentAdmitted,
+  isWindowsMappedWorkbench,
   openCodeSelectableAgents,
   runtimeServesMappedKnowledge,
   runtimeServesPods,
@@ -255,6 +256,8 @@ export interface ProductionRuntimeBackendResolver {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   /** Runtime target selected by the server from the activated portable runtime. */
   readonly portableTarget?: UpdatePortableTarget | undefined;
+  /** A direct Windows backend equipped to bind OpenCode's shell at launch. */
+  readonly windowsMappedShell?: boolean | undefined;
   /** The same configured MCP selection policy this backend enforces at start. */
   readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
@@ -632,6 +635,13 @@ function backendOptionalPorts(
   };
 }
 
+function hasWindowsMappedShell(backend: ProductionRuntimeBackendResolver): boolean {
+  return (
+    backend.windowsMappedShell === true &&
+    isWindowsMappedWorkbench(backend.toolProfile ?? "direct", backend.portableTarget)
+  );
+}
+
 // F9 (#3873): the run-bound facts a run's settlement reports: the cause a failed run names, read
 // from the runtime authority that enforces both bounds on the composition's own clock, and the
 // run's effort roll-up from the shared run composition that counts it. Grouped here so
@@ -646,9 +656,7 @@ function runBoundFacts(
 > {
   return {
     runEffort: { read: runEffort.read },
-    // Only OpenCode's own (native) profile runs a shell; the mapped profiles' sole command runner
-    // is the governed verifier.
-    taskHasShellTool: toolProfile === "native",
+    taskHasShellTool: toolProfile === "native" || hasWindowsMappedShell(input.backend),
     envelopeDurationExhausted: (runId) =>
       authorities.known(runId)?.envelopeDurationExhausted(runId, runtimeNow(input).getTime()) ===
       true,
@@ -2156,9 +2164,10 @@ function managedVerificationOptions(
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
 ): Pick<
   import("./productionManagedWorktreeTools.js").ProductionManagedWorktreeToolInput,
-  "verificationRunner" | "requestOperatorDecision" | "onWindowsWorkbenchHost"
+  "verificationRunner" | "requestOperatorDecision" | "onWindowsWorkbenchHost" | "windowsMappedShell"
 > {
   return {
+    windowsMappedShell: hasWindowsMappedShell(input.backend),
     verificationRunner: input.verificationRunner,
     onWindowsWorkbenchHost: (): void => {
       input.onWindowsWorkbenchHost?.(minted.authorityRef.runId);

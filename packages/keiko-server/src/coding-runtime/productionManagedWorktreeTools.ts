@@ -77,6 +77,7 @@ import {
 } from "./codingToolAuthorityPort.js";
 import {
   blockedBranchToolResult,
+  runHasShell,
   type GovernedVerificationReasonCode,
 } from "./codingToolFacade.js";
 import type { CodingToolApprovalProofVerifier } from "./codingToolApprovalBridge.js";
@@ -554,6 +555,8 @@ export interface ProductionManagedWorktreeToolInput {
   readonly initializationAuthority?: CodingAcceptedInitializationAuthority | undefined;
   /** Server-captured catalog projection; legacy compositions retain direct tools. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** The backend's server-owned shell capability, independent of the verification command backend. */
+  readonly windowsMappedShell?: boolean | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
   readonly ciObservationService?: CiObservationService;
   readonly draftDeliveryService?: DraftDeliveryService;
@@ -801,6 +804,7 @@ export function createProductionManagedWorktreeToolFacade(
     governedPorts(input, readEdit),
     {
       toolProfile: input.toolProfile,
+      windowsMappedShell: input.windowsMappedShell,
       nativeTextRead: readEdit.nativeTextRead,
       nativeFileIO: readEdit.nativeFileIO,
       invocationRegistry: input.invocationRegistry,
@@ -2411,21 +2415,14 @@ function isolationUnavailable(
   return status === "denied" && report.results.some(isIsolationUnavailableDenial);
 }
 
-// Only the native profile brings the model a shell of its own, and that shell runs inside the
-// runtime's own confinement.
-function runHasShell(input: Pick<ProductionManagedWorktreeToolInput, "toolProfile">): boolean {
-  return input.toolProfile === "native";
-}
+type RunShell = Pick<ProductionManagedWorktreeToolInput, "toolProfile" | "windowsMappedShell">;
 
 // The host cannot isolate the governed verifier. A run whose model has no shell has no way left to
 // verify, so the run itself is blocked and the model is told to stop looking for one. A run with a
 // shell keeps the way it always had: the repository's own check in that shell counts as the
 // verification (SHELL_VERIFICATION_STATUS_RULE), exactly as for a step the verifier cannot install
 // for. One predicate for the model's reason and for the run's blocker, so they cannot disagree.
-function isolationBlocksRun(
-  input: Pick<ProductionManagedWorktreeToolInput, "toolProfile">,
-  report: VerificationReport,
-): boolean {
+function isolationBlocksRun(input: RunShell, report: VerificationReport): boolean {
   return !runHasShell(input) && isolationUnavailable(report, modelFacingStatus(report));
 }
 
@@ -2438,10 +2435,7 @@ const SHELL_CARRIED_NOT_RUN_REASONS: ReadonlySet<VerificationNotRunReason> = new
   "native-shell-required",
 ]);
 
-function shellCarriesCheck(
-  input: Pick<ProductionManagedWorktreeToolInput, "toolProfile">,
-  report: VerificationReport,
-): boolean {
+function shellCarriesCheck(input: RunShell, report: VerificationReport): boolean {
   if (!runHasShell(input)) return false;
   const dependencies = dependenciesNotRunReason(report);
   const notRun = report.results.filter((result) => NOT_RUN_STATUSES.has(result.status));
@@ -2738,7 +2732,7 @@ function verificationRunInput(
 ): VerificationRunInput {
   const correlationId = toolRunCorrelationId(input);
   recordVerificationTarget(input, request, kind);
-  const sharedHostPlatform = input.toolProfile === "native" ? nativeHostPlatform() : undefined;
+  const sharedHostPlatform = runHasShell(input) ? nativeHostPlatform() : undefined;
   return {
     projectId: input.workspaceRoot,
     kinds: [kind],
@@ -2758,7 +2752,7 @@ function verificationRunInput(
 }
 
 /**
- * The native runtime's shell runs on this host and uses the workspace's installed dependencies, so
+ * The run's own shell runs on this host and uses the workspace's installed dependencies, so
  * the governed verifier must not replace them with another platform's (its container backend on
  * macOS is Linux): the bootstrap then refuses that install instead (`install-target-foreign`).
  */

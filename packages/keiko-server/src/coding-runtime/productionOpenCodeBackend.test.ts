@@ -21,6 +21,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import {
+  resolveWindowsSystemBinary,
+  resolveWindowsSystemDirectory,
+} from "@oscharko-dev/keiko-security";
 
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
@@ -3117,6 +3121,125 @@ describe("ripgrep on the OpenCode launch", () => {
       expect(result.events[0]).toMatchObject({
         extra: { outcome: "unverified", layout: "portable", reason: "missing" },
       });
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it.each(["pinned", "missing"] as const)(
+    "projects the Windows shell toolchain with a %s supervisor and no ambient overrides",
+    (helper) => {
+      const root = tmpRoot();
+      try {
+        const runtime = windowsDevLaneRuntime(root);
+        const portable =
+          helper === "pinned"
+            ? runtime
+            : {
+                ...runtime,
+                nativeHelperPath: undefined,
+                nativeHelperSha256: undefined,
+                windowsSupervisorUnavailable: "missing" as const,
+              };
+        const pinned = stage(
+          join(
+            devLaneCheckoutRoot(runtime) ?? root,
+            ".ripgrep",
+            "0.0.0-test",
+            "win32-x64",
+            "rg.exe",
+          ),
+        );
+        const tools = join(root, "host-tools");
+        const system = resolveWindowsSystemDirectory();
+        const result = launch(root, portable, {
+          native: false,
+          key: "win32-x64",
+          processEnv: {
+            ...CONTENT_ENV,
+            Path: tools,
+            PATH: tools,
+            SystemRoot: system,
+            COMSPEC: "untrusted",
+            SHELL: "untrusted",
+            PATHEXT: ".JS",
+            JAVA_HOME: join(root, "jdk"),
+            MAVEN_OPTS: "private-option",
+            NODE_OPTIONS: "private-option",
+            NPM_CONFIG_REGISTRY: "private-registry",
+            HTTPS_PROXY: "private-proxy",
+            HOME: root,
+            USERPROFILE: root,
+          },
+        });
+        const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
+        expect(child).toEqual({
+          PATH: [pinned, tools].join(delimiter),
+          SystemRoot: system,
+          WINDIR: system,
+          ComSpec: resolveWindowsSystemBinary("cmd.exe"),
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          JAVA_HOME: join(root, "jdk"),
+          LANG: CONTENT_ENV.LANG,
+        });
+        expect(result.events[0]).toMatchObject({
+          extra: { toolProfile: "mapped", outcome: "verified" },
+        });
+        expect(JSON.stringify(result.events)).not.toContain(root);
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it("keeps the Windows shell toolchain without an unverified ripgrep provider", () => {
+    const root = tmpRoot();
+    try {
+      const provider = stage(join(root, "host", WINDOWS_HOST ? "rg.exe" : "rg"));
+      const tools = join(root, "tools");
+      const result = launch(root, windowsDevLaneRuntime(root), {
+        native: false,
+        key: "win32-x64",
+        processEnv: {
+          Path: [provider, tools].join(delimiter),
+          SystemRoot: resolveWindowsSystemDirectory(),
+        },
+      });
+      expect(result.ripgrepVerified).toBe(false);
+      expect(buildSandboxEnv(result.processEnv ?? {}, result.allowlist).PATH).toBe(tools);
+      expect(result.events[0]).toMatchObject({
+        extra: { toolProfile: "mapped", outcome: "unverified" },
+      });
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("requires the server's shell binding port for Windows mapped shell capabilities and inheritance", () => {
+    const root = tmpRoot();
+    try {
+      const base = backendInput(root, windowsDevLaneRuntime(root));
+      const { bindWindowsShell: _shell, ...gatewayReadiness } = base.gatewayReadiness;
+      const unbound = createProductionOpenCodeBackend({
+        ...base,
+        gatewayReadiness,
+        processEnv: CONTENT_ENV,
+      });
+      expect(unbound.windowsMappedShell).toBe(false);
+      expect(unbound.createRun(runInput(root)).launch.inheritedEnvAllowlist).toEqual([]);
+      expect(createProductionOpenCodeBackend(base).windowsMappedShell).toBe(true);
+      expect(
+        createProductionOpenCodeBackend(backendInput(root, npmLaneMacRuntime(root)))
+          .windowsMappedShell,
+      ).toBe(false);
+      for (const profile of ["native", "code-mode"] as const) {
+        expect(
+          createProductionOpenCodeBackend({
+            ...base,
+            gatewayReadiness: createOpenCodeGatewayReadinessRegistry(profile),
+          }).windowsMappedShell,
+        ).toBe(false);
+      }
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

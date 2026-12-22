@@ -3614,6 +3614,26 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     metadata: { status: "completed", truncated: false, exit },
   });
 
+  it("only credits the shell bound to this direct Windows run", () => {
+    const history = shellHistory(completed(3));
+    const project = (windowsShell: boolean): readonly unknown[] => {
+      const projection = createOpenCodeV2HistoryProjection({
+        runId: "run-shell",
+        activityLog: undefined,
+        toolProfile: "direct",
+        windowsShell,
+      });
+      return projection
+        .project("ses_shell", history, undefined)
+        .flatMap((event) => projection.takeSignal(event) ?? [])
+        .filter((signal) => signal.kind === "tool");
+    };
+    expect(() => project(false)).toThrow("opencode-v2-tool-invalid");
+    expect(project(true)).toEqual([
+      expect.objectContaining({ callId: "call_shell", state: "failed", exitCode: 3 }),
+    ]);
+  });
+
   it("projects a command that exited non-zero as a failed call carrying its exit status", () => {
     expect(toolSignals(shellHistory(completed(3)))).toEqual([
       expect.objectContaining({ kind: "tool", callId: "call_shell", state: "failed", exitCode: 3 }),
