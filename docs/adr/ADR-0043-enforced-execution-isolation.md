@@ -1520,11 +1520,16 @@ from the WMI query. The latter requires a matching sequence, drained pipes and t
 designated exit code within the original deadline. When the first reader is conclusively refused,
 the same plain run keeps that decision through Stop. It never respawns a refused reader on a
 poll or spends the shutdown budget asking the same question. A new run checks again.
-A distinct `root-exited` receipt binds that observation
-to the exact revoked run and tree. Stream drain, disposal and authority revocation must still
-complete before release. This result never proves descendant absence. Unobserved children may
-survive. A successful read, another failure, a missing root exit or a known descendant
-excludes this path. Guarded runtimes always require their normal proof. The graceful and forced
+
+A plain child may also exit before the first list identifies it. Its confirmed exit can settle
+the run when every snapshot, including the final one confirmed by a clean reader exit, excludes both
+the root PID and any process naming it as parent. A late PID, a possible child or an unreadable
+snapshot rules out this early-exit path even after a later clean list.
+
+A distinct `root-exited` receipt binds either observation to the exact revoked run and tree.
+Stream drain, disposal and authority revocation must still complete before release. This result
+never proves descendant absence. Unobserved children may survive. A missing root exit or a known
+descendant excludes both paths. Guarded runtimes always require their normal proof. The graceful and forced
 shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
 observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.

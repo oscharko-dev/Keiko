@@ -1670,8 +1670,10 @@ the native images actually verified.
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
 were tracked and how many successfully signalled descendants disappeared from the final table.
 A final list still containing the original root or any observed descendant leaves the outcome
-unproven. The informational `root-only` outcome means the plain Windows child exited and policy
-denied every reader launch or WMI query. The state of unobserved descendants is unknown.
+unproven. The informational `root-only` outcome confirms the plain Windows child exited.
+Either policy denied every reader launch or WMI query, or the child exited before identification
+and every snapshot omitted both its PID and any possible child. The state of unobserved
+descendants is unknown.
 Only `proven` confirms complete cleanup of the observed tree.
 
 `runtime.confinement.job-reconciled` records one cleanup attempt on the original Windows job

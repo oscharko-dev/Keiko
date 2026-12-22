@@ -1561,6 +1561,79 @@ describe("the process table", () => {
 });
 
 describe("the unguarded tree's root exit", () => {
+  it.each(["readable", "delayed", "denied"] as const)(
+    "reports only the confirmed early exit with a %s first list",
+    async (first) => {
+      const os = fakeHost([{ pid: 900, parentPid: 1, createdAt: "900" }]);
+      const pending = deferred<readonly UnguardedProcessEntry[] | undefined>();
+      const listProcesses = vi.fn((final?: boolean) => os.host.listProcesses(final));
+      if (first !== "readable") listProcesses.mockImplementationOnce(() => pending.promise);
+      const setup = windowsSetup("spawn-refused", {
+        ...os.host,
+        listProcesses,
+        onlyProcessTablePolicyRefusals: () => first === "denied",
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().emit("exit", 1);
+      const settling = setup.supervisor.reconcile(launched.tree);
+      pending.resolve(first === "denied" ? undefined : os.table);
+      const result = await settling;
+      expect(result.status).toBe("root-exited");
+      if (result.status !== "root-exited") throw new Error("missing root exit");
+      const { runId, treeBindingId } = setup.request;
+      expect(verifyRuntimeRootExitReceipt(result.receipt, runId, treeBindingId)).toBe(true);
+      expect(verifyRuntimeReapReceipt(result.receipt, runId, treeBindingId)).toBe(false);
+      expect(await setup.supervisor.reconcile(launched.tree)).toEqual(result);
+      if (first === "denied") expect(listProcesses).toHaveBeenCalledOnce();
+      else expect(listProcesses).toHaveBeenLastCalledWith(true);
+      expect(os.child().stopRoot).not.toHaveBeenCalled();
+      expect(os.killed).toEqual([]);
+      const event = proofOf(setup, "runtime.process-guard.unguarded-reap");
+      expect(
+        expectActivityLogProof("runtime.process-guard.unguarded-reap.emitted-line", event.line),
+      ).toMatchObject({
+        outcome: "root-only",
+        correlationId: runId,
+        trackedDescendantCount: 0,
+        killedDescendantCount: 0,
+      });
+    },
+  );
+
+  it.each(["unknown", "late PID", "possible child", "failed sweep", "final child"] as const)(
+    "keeps an uncertain early exit unresolved across fresh lists (%s)",
+    async (reason) => {
+      const os = fakeHost([{ pid: 900, parentPid: 1, createdAt: "900" }]);
+      const first = deferred<readonly UnguardedProcessEntry[] | undefined>();
+      const child = { pid: 200, parentPid: 100, createdAt: "200" };
+      os.setListing((call) => {
+        if (reason === "failed sweep" && call === 2) return undefined;
+        if (reason === "final child" && call === 3) return [...os.table, child];
+        return os.table;
+      });
+      const setup = windowsSetup("spawn-refused", {
+        ...os.host,
+        listProcesses: vi.fn(() => os.host.listProcesses()).mockImplementationOnce(() => first.promise),
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().emit("exit", 0);
+      if (reason === "unknown") first.resolve(undefined);
+      else if (reason === "late PID") first.resolve([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      else if (reason === "possible child") first.resolve([child]);
+      else first.resolve(os.table);
+      const reconcile = (): ReturnType<RuntimeProcessSupervisor["reconcile"]> =>
+        setup.supervisor.reconcile(launched.tree);
+      await expect(reconcile()).resolves.toEqual({ status: "recovery-required" });
+      os.setListing(() => os.table);
+      await expect(reconcile()).resolves.toEqual({ status: "recovery-required" });
+      expectReapReceipt(setup.activityLog, "unproven");
+      expect(os.child().stopRoot).not.toHaveBeenCalled();
+      expect(os.killed).toEqual([]);
+    },
+  );
+
   it("waits for a root that exits only after the tree kill returned", async () => {
     const child = new FakeChild(100);
     const table: UnguardedProcessEntry[] = [{ pid: 100, parentPid: 1, createdAt: "100" }];

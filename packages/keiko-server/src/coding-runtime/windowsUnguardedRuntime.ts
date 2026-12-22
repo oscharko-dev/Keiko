@@ -184,6 +184,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   private readonly absentParents = new Set<number>();
   private readonly ambiguous = new Set<number>();
   private rootCreatedAt: string | undefined;
+  private unobservedRoot: "absent" | "uncertain" | undefined;
   private readonly child: UnguardedChildProcess;
   private poll: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
@@ -297,9 +298,8 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     });
     try {
       const table = await Promise.race([this.listBeforeStop(), expired]);
-      if (table === undefined) return false;
       this.observe(table);
-      return true;
+      return table !== undefined;
     } finally {
       clearTimeout(timer);
       this.stopRootByHandle();
@@ -370,21 +370,19 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       remaining === undefined ? 0 : signalled.filter((pid) => !remaining.includes(pid)).length;
     // Proof needs the root's identity seen while it ran and a readable table now: an empty list
     // that was never read is not an absence.
-    const proven =
-      rootChecked &&
-      rootEnded &&
-      observed &&
-      this.rootCreatedAt !== undefined &&
-      remaining?.length === 0;
-    this.recordObservation(proven, rootEnded, killed);
+    const clean = rootChecked && rootEnded && observed && remaining?.length === 0;
+    const proven = clean && this.rootCreatedAt !== undefined;
+    this.recordObservation(proven, clean, killed);
     return proven;
   }
 
-  private recordObservation(proven: boolean, rootEnded: boolean, killed: number): void {
-    // Keep returning false for complete-tree proof. Only this narrower observation may
-    // settle the revoked plain runtime when Windows refused every process list.
+  private recordObservation(proven: boolean, confirmedExit: boolean, killed: number): void {
+    // A real child exit without a live root identity never proves a complete tree exit.
     this.rootOnly =
-      !proven && rootEnded && this.rootExit !== undefined && this.processTableDenied();
+      !proven &&
+      confirmedExit &&
+      this.rootExit !== undefined &&
+      (this.processTableDenied() || this.unobservedRoot === "absent");
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
@@ -409,7 +407,7 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private async stopTree(): Promise<boolean> {
     const table = await this.listBeforeStop();
-    if (table) this.observe(table);
+    this.observe(table);
     if (this.rootExit) return table !== undefined;
     const root = this.child.pid;
     if (
@@ -441,22 +439,29 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
 
   private async pollDescendants(): Promise<void> {
     const table = await this.host.listProcesses().catch(() => undefined);
-    if (table !== undefined) this.observe(table);
+    this.observe(table);
     // Only an inconclusive poll can try a new reader. A failed cleanup read never
     // establishes absence, even if an earlier snapshot succeeded.
-    else {
+    if (table === undefined) {
       this.host.releaseProcessTable?.();
       if (this.processTableDenied()) clearInterval(this.poll);
     }
   }
 
-  private observe(table: readonly UnguardedProcessEntry[]): void {
+  private observe(table: readonly UnguardedProcessEntry[] | undefined): void {
+    if (table === undefined) {
+      this.unobservedRoot = "uncertain";
+      return;
+    }
     const root = this.child.pid;
     if (root === undefined) return;
     if (this.rootCreatedAt === undefined && this.rootExit === undefined) {
       this.rootCreatedAt = table.find((entry) => entry.pid === root)?.createdAt;
     }
-    if (this.rootCreatedAt === undefined) return;
+    if (this.rootCreatedAt === undefined) {
+      this.observeMissingRoot(root, table);
+      return;
+    }
     this.retireReusedParents(root, table);
     const known = new Map([[root, this.rootCreatedAt], ...this.descendants]);
     const eligible = this.rootReused ? table.filter((item) => item.parentPid !== root) : table;
@@ -467,6 +472,14 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       if (!present.has(pid)) this.absentParents.add(pid);
     }
     this.trackCandidates(descendantsOf(root, eligible, known));
+  }
+
+  private observeMissingRoot(root: number, table: readonly UnguardedProcessEntry[]): void {
+    // A late PID could belong to another process. A possible child or failed read also
+    // prevents early settlement, even if a later list no longer shows the ambiguity.
+    if (table.some((entry) => entry.pid === root || entry.parentPid === root))
+      this.unobservedRoot = "uncertain";
+    else this.unobservedRoot ??= "absent";
   }
 
   private trackCandidates(entries: readonly UnguardedProcessEntry[]): void {
@@ -511,9 +524,9 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
   /** The tracked descendants still alive, or undefined when the table cannot be read. */
   private async liveDescendants(requireRootGone = false): Promise<readonly number[] | undefined> {
     const table = await this.host.listProcesses(requireRootGone).catch(() => undefined);
-    if (table === undefined) return undefined;
     // Scan the proof snapshot too. A new descendant can outlive a previously tracked parent.
     this.observe(table);
+    if (table === undefined) return undefined;
     if (
       requireRootGone &&
       table.some((entry) => entry.pid === this.child.pid && entry.createdAt === this.rootCreatedAt)
