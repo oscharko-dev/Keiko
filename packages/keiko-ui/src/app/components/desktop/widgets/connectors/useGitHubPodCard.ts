@@ -19,7 +19,11 @@ import {
   rotateGitHubToken,
   verifyGitHubConnection,
 } from "@/lib/github-connectors-api";
-import { removeGitHubPod, updateGitHubPod } from "@/lib/github-pods-api";
+import {
+  notifyGitHubConnectorsChanged,
+  removeGitHubPod,
+  updateGitHubPod,
+} from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 
 type GitHubPodOperation = "verify" | "rotate" | "resume" | "end" | "rebind" | "remove";
@@ -124,6 +128,7 @@ function useCardRunner(): {
       .then((outcome) => {
         locked.current = false;
         setState((current) => ({ ...current, ...outcome, operation: undefined }));
+        notifyGitHubConnectorsChanged();
       });
   };
   return {

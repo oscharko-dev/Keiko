@@ -1,24 +1,40 @@
+# Quality-gate hardening plan 2026-11-21, P6: the gates' own health, measured on a schedule.
+#
+# The plan's baseline (cancelled runs, failed verdicts, heads measured twice, verdict times, the
+# jobs that fail most) was taken once, by hand, from the Actions API. Nothing re-asked the question,
+# so a gate drifting back towards that state would only surface when it broke someone's pull
+# request. This lane re-measures the last seven days of ci.yml pull-request runs every week, writes
+# the report to the job summary, and fails when a no-regression ceiling in
+# scripts/report-ci-health.mjs is crossed.
+#
+# Detection only: it reads run and job metadata (no log, artifact or code), changes nothing and
+# files nothing. No `npm ci`: the report imports only Node builtins and `scripts/lib`.
 name: CI gate health
 
 on:
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+  group: ci-health
+  cancel-in-progress: false
+
 jobs:
-  sonar-early:
-    name: Sonar early signal
+  report:
+    name: Measure the pull-request gates
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # A red signal must not turn the workflow run red: the integration run reuses only a successful
-    # pull-request run (ADR-0178), and SonarCloud, not this job, decides.
-    continue-on-error: true
+    # A healthy report reads about a thousand runs and forty job lists in under two minutes; 10
+    # bounds a stalled API without truncating a healthy run.
+    timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -26,24 +42,8 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - name: Restore the npm download cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-cache-${{ runner.os }}-node26.13.1-${{ hashFiles('package-lock.json') }}
-      - run: npm ci --ignore-scripts
-      # The analyzer resolves workspace imports through the built type declarations.
-      - run: npm run build:packages
-      - name: Report Sonar findings on new lines
+      - name: Report gate health against its ceilings
         env:
-          BASE_REF: origin/dev
-        run: |
-          set +e
-          sudo sysctl -w vm.max_map_count=262144
-          ./docker/gates/run-sonar.sh --base "$(git merge-base "$BASE_REF" HEAD)" --new-lines 2>&1 | tee "$RUNNER_TEMP/local-sonar.log"
-          status=${PIPESTATUS[0]}
-          if grep -Eq '^local-sonar: (PASS|[0-9]+ finding)' "$RUNNER_TEMP/local-sonar.log"; then
-            exit "$status"
-          fi
-          echo "::warning title=Sonar early signal::Not measured, the analyzer did not finish. SonarCloud still decides."
-
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/report-ci-health.mjs --days 7

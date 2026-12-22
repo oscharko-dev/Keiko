@@ -4,17 +4,17 @@ import type {
   GitHubConnectionView,
   GitHubTokenRotationResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { mutateGitHubConnectors } from "./github-pods-api";
 import { bffFetchJson } from "./http";
-import { withList } from "./list-answer";
 
 type Identity = Pick<GitHubConnectionView, "id" | "generation">;
 const BASE = "/api/github-connectors/connections";
 
 export function listGitHubConnections(signal?: AbortSignal): Promise<GitHubConnectionListResponse> {
-  return bffFetchJson(BASE, signal === undefined ? undefined : { signal }, {
-    validator: (_path, value) => withList<GitHubConnectionListResponse>(value, "connections", "id"),
-  });
+  return bffFetchJson(BASE, signal === undefined ? undefined : { signal });
+}
+
+function mutate<T>(route: string, method: "POST" | "PATCH" | "DELETE", input: object): Promise<T> {
+  return bffFetchJson(route, { method, body: JSON.stringify(input) }, { repairSession: false });
 }
 
 function route(identity: Identity): string {
@@ -26,18 +26,12 @@ export function saveGitHubConnection(
   token: string,
   identity?: Identity,
 ): Promise<GitHubConnectionSaveResponse> {
-  if (identity === undefined) return mutateGitHubConnectors(BASE, "POST", { baseUrl, token });
-  return mutateGitHubConnectors(route(identity), "PATCH", {
-    baseUrl,
-    token,
-    generation: identity.generation,
-  });
+  if (identity === undefined) return mutate(BASE, "POST", { baseUrl, token });
+  return mutate(route(identity), "PATCH", { baseUrl, token, generation: identity.generation });
 }
 
 export function verifyGitHubConnection(identity: Identity): Promise<GitHubConnectionSaveResponse> {
-  return mutateGitHubConnectors(`${route(identity)}/verify`, "POST", {
-    generation: identity.generation,
-  });
+  return mutate(`${route(identity)}/verify`, "POST", { generation: identity.generation });
 }
 
 /**
@@ -50,7 +44,7 @@ export function rotateGitHubToken(
   token: string,
   key: string,
 ): Promise<GitHubTokenRotationResponse> {
-  return mutateGitHubConnectors(`${route(identity)}/rotate`, "POST", {
+  return mutate(`${route(identity)}/rotate`, "POST", {
     generation: identity.generation,
     token,
     key,
@@ -65,7 +59,7 @@ export function resumeGitHubTokenRotation(
   identity: Identity,
   operation: string,
 ): Promise<GitHubTokenRotationResponse> {
-  return mutateGitHubConnectors(`${route(identity)}/rotation/resume`, "POST", {
+  return mutate(`${route(identity)}/rotation/resume`, "POST", {
     generation: identity.generation,
     operation,
   });
@@ -79,12 +73,12 @@ export function endGitHubTokenRotation(
   identity: Identity,
   operation: string,
 ): Promise<GitHubTokenRotationResponse> {
-  return mutateGitHubConnectors(`${route(identity)}/rotation/end`, "POST", {
+  return mutate(`${route(identity)}/rotation/end`, "POST", {
     generation: identity.generation,
     operation,
   });
 }
 
 export function removeGitHubConnection(identity: Identity): Promise<{ readonly ok: true }> {
-  return mutateGitHubConnectors(route(identity), "DELETE", { generation: identity.generation });
+  return mutate(route(identity), "DELETE", { generation: identity.generation });
 }

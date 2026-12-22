@@ -11,7 +11,6 @@ import {
 import { ApiError } from "@/lib/api";
 import { bffFetchJson } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { writeMcpSettings } from "../../useMcpServerChoices";
 import { useSettingsTranslate as useTranslate, type SettingsMessageKey } from "./settings-i18n";
 import styles from "./McpSettingsPanel.module.css";
 
@@ -62,8 +61,7 @@ async function requestImport(
   revision: string | undefined,
 ): Promise<McpSettingsImportResponse | { readonly kind: "conflict" }> {
   try {
-    const request = revision === undefined ? bffFetchJson : writeMcpSettings;
-    return await request<McpSettingsImportResponse>(path, {
+    return await bffFetchJson<McpSettingsImportResponse>(path, {
       method: "POST",
       body: JSON.stringify({ text, revision }),
     });

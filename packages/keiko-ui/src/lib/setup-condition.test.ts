@@ -35,7 +35,6 @@ function capability(id: string, overrides: Partial<ModelCapability> = {}): Model
 // A first start: models are configured and none has a verdict yet.
 const FRESH: CatalogVerdicts = { configured: 2, activated: 0, awaiting: 2 };
 const ACTIVATED: CatalogVerdicts = { configured: 2, activated: 1, awaiting: 1 };
-const ONE_FAILED: CatalogVerdicts = { configured: 2, activated: 0, awaiting: 1 };
 const ALL_FAILED: CatalogVerdicts = { configured: 1, activated: 0, awaiting: 0 };
 
 function facts(overrides: Partial<SetupFacts>): SetupFacts {
@@ -71,7 +70,6 @@ describe("classifySetup (#4848)", () => {
   it.each([
     ["an activated model exists", ACTIVATED],
     ["every model failed its check", ALL_FAILED],
-    ["one model failed its check and another was not checked", ONE_FAILED],
     ["no model is configured", { configured: 0, activated: 0, awaiting: 0 }],
     ["the catalog was not read", null],
   ])("keeps no-tool-calling a failure when %s", (_label, catalog) => {

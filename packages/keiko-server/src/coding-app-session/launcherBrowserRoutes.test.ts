@@ -7,7 +7,6 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
-import { BrowserOpenerError } from "@oscharko-dev/keiko-security";
 import { createLauncherBrowser } from "./launcherBrowser.js";
 import { createLauncherSessionPairingPort } from "./launcherSessionPairingPort.js";
 import { handleLauncherBrowserOpen } from "./launcherBrowserRoutes.js";
@@ -144,45 +143,4 @@ it("logs and contains a rejected native opener without returning its error or is
   expect(await response.json()).toEqual({ state: "failed" });
   expect(response.headers.getSetCookie()).toEqual([]);
   expect(server.deps.codingAppSessionChannel?.sessionCount()).toBe(0);
-});
-
-it("names why the native opener failed, and never what the error said", async () => {
-  const events: ServerLogEvent[] = [];
-  const server = await startAppSessionTestServer({
-    launcherBrowser: {
-      open: (target, origin, correlationId) =>
-        createLauncherBrowser({
-          secret: "synthetic-native-handoff-secret-with-32-characters",
-          port: Number(new URL(origin).port),
-          open: (_target, _url, forwarded) => {
-            expect(forwarded).toBe("browser-open-failed");
-            return Promise.reject(new BrowserOpenerError("not-started", { code: "EPERM" }));
-          },
-        }).open(target, origin, correlationId),
-    },
-  });
-  servers.push(server);
-  const origin = "http://localhost:1983";
-  const req = new IncomingMessage(new Socket());
-  req.headers = { host: "localhost:1983", origin };
-  const pending = handleLauncherBrowserOpen(
-    {
-      req,
-      res: new ServerResponse(req),
-      url: new URL(`${origin}/api/coding-workbench/app-session/open-browser`),
-      params: {},
-      correlationId: "browser-open-failed",
-    },
-    { ...server.deps, activityLog: { write: (event) => void events.push(event) } },
-  );
-  req.emit("data", Buffer.from(JSON.stringify({ origin })));
-  req.emit("end");
-  expect((await pending).body).toEqual({ state: "failed" });
-  expect(events).toHaveLength(1);
-  expect(events[0]).toMatchObject({
-    level: "warn",
-    correlationId: "browser-open-failed",
-    extra: { outcome: "failed", failureKind: "EPERM" },
-  });
-  expect(JSON.stringify(events)).not.toContain("keiko-app-session");
 });

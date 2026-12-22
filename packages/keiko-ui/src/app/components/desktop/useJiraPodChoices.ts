@@ -5,7 +5,6 @@ import type {
   listAtlassianConnectors,
 } from "@/lib/atlassian-connectors-api";
 import { admitsJiraPick, type JiraPodSnapshot } from "./podPickAdmission";
-import { reportConnectorListFailure } from "./connectorListFailure";
 import { useConnectorRefresh } from "./useConnectorRefresh";
 
 /**
@@ -43,35 +42,6 @@ interface JiraCatalogRead extends JiraCatalog {
   readonly generation: number;
 }
 
-function useReadJiraCatalog(
-  generation: number,
-  list: typeof listAtlassianConnectors,
-  latest: { readonly current: JiraCatalogRead },
-  publish: (next: JiraCatalogRead) => void,
-): void {
-  // A reader that is a new function on each render never reads again by itself.
-  const read = useEffectEvent(() => list());
-  useEffect(() => {
-    if (generation === 0) return;
-    let active = true;
-    const current = (): boolean => active && latest.current.generation === generation;
-    void read()
-      .then((items) => {
-        if (current())
-          publish({ generation, pods: podChoices(items), failed: false, loading: false });
-      })
-      .catch((error: unknown) => {
-        // Also when nobody waits for this read any more: the failure still says why Jira was slow.
-        reportConnectorListFailure("Jira Pods", error);
-        if (!current()) return;
-        publish({ ...latest.current, failed: true, loading: false });
-      });
-    return (): void => {
-      active = false;
-    };
-  }, [generation, latest, publish]);
-}
-
 export function usePodChoices(
   list: typeof listAtlassianConnectors,
   initiallyBound: boolean,
@@ -96,7 +66,21 @@ export function usePodChoices(
     publish({ ...current, loading: true, failed: false, generation: current.generation + 1 });
   };
   const { generation, pods, loading, failed } = snapshot;
-  useReadJiraCatalog(generation, list, latest, publish);
+  // A reader that is a new function on each render never reads again by itself.
+  const read = useEffectEvent(() => list());
+  useEffect(() => {
+    if (generation === 0) return;
+    let active = true;
+    const finish = (result: JiraCatalog): void => {
+      if (active && latest.current.generation === generation) publish({ generation, ...result });
+    };
+    void read()
+      .then((items) => finish({ pods: podChoices(items), failed: false, loading: false }))
+      .catch(() => finish({ pods: latest.current.pods, failed: true, loading: false }));
+    return (): void => {
+      active = false;
+    };
+  }, [generation, publish]);
   useConnectorRefresh(reload);
   return {
     pods,

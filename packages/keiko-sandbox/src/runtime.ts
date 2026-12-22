@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, fstatSync, readlinkSync, writeSync } from "node:fs";
+import { constants, fstatSync, writeSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { createConnection, createServer, type Server, Socket } from "node:net";
 import { isAbsolute } from "node:path";
@@ -412,17 +412,9 @@ interface HostBridge {
   readonly dispose: () => void;
 }
 
-const LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV = "KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE";
-
 interface ChildReference {
   current: ChildProcess | undefined;
   failure: LinuxGatewayDiagnosticKind | undefined;
-  /** The host ended the run; it knows the reason, so what breaks because of it is no failure. */
-  stopped?: boolean;
-}
-
-interface BridgeStopMessage {
-  readonly kind: "stop";
 }
 
 interface BridgeReadyMessage {
@@ -515,10 +507,6 @@ function isBridgeReadyMessage(value: unknown): value is BridgeReadyMessage {
 
 function isConnectionId(value: unknown): value is number {
   return Number.isSafeInteger(value) && typeof value === "number" && value > 0;
-}
-
-function isBridgeStopMessage(value: unknown): value is BridgeStopMessage {
-  return isRecord(value) && hasExactKeys(value, ["kind"]) && value.kind === "stop";
 }
 
 function isBridgeOpenMessage(value: unknown): value is BridgeOpenMessage {
@@ -657,7 +645,7 @@ function receiveGatewaySocket(
   relayRuntimeSockets(client, handle, onFatal);
 }
 
-function namespaceRelay(onFatal: () => void, onStop: () => void, gatewayPort: number): Relay {
+function namespaceRelay(onFatal: () => void, gatewayPort: number): Relay {
   const service = serviceForwardingEnabled()
     ? createNamespaceRuntimeService(gatewayPort, onFatal)
     : undefined;
@@ -680,10 +668,6 @@ function namespaceRelay(onFatal: () => void, onStop: () => void, gatewayPort: nu
     sendBridgeOpen({ kind: "open", connectionId }, onFatal);
   });
   const onMessage = (message: unknown, handle: unknown): void => {
-    if (handle === undefined && isBridgeStopMessage(message)) {
-      onStop();
-      return;
-    }
     if (service?.receive(message, handle) === true) return;
     receiveGatewaySocket(message, handle, pending, connections, onFatal);
   };
@@ -702,10 +686,6 @@ function namespaceRelay(onFatal: () => void, onStop: () => void, gatewayPort: nu
       process.off("disconnect", onFatal);
     },
   };
-}
-
-function isClosedChannel(error: unknown): boolean {
-  return isRecord(error) && (error.code === "ERR_IPC_CHANNEL_CLOSED" || error.code === "EPIPE");
 }
 
 function announceNamespaceReady(): Promise<void> {
@@ -770,46 +750,9 @@ function terminateForRelayFailure(
   reference: ChildReference,
   failure: "host-relay-failed" | "namespace-relay-failed",
 ): void {
-  if (reference.failure !== undefined || reference.stopped === true) return;
+  if (reference.failure !== undefined) return;
   reference.failure = failure;
   reference.current?.kill("SIGKILL");
-}
-
-function stopForHost(reference: ChildReference): void {
-  if (reference.failure !== undefined) return;
-  reference.stopped = true;
-  reference.current?.kill("SIGKILL");
-}
-
-// Signalling the outer sandbox process does not always end what runs inside: `unshare` ignores
-// SIGTERM and SIGINT, and where the kernel drops the parent-death signal (an AppArmor profile change
-// does), killing Bubblewrap leaves the namespace launcher and its target running, while the open
-// channel keeps this launcher waiting for them. The namespace side ends its target when it is told
-// to stop or the channel closes. The message only spares it a failure line of its own; losing it to
-// a closing channel changes nothing else.
-function closeNamespaceChannel(child: ChildProcess): void {
-  if (!child.connected) return;
-  const stop: BridgeStopMessage = { kind: "stop" };
-  child.send(stop, () => undefined);
-  child.disconnect();
-}
-
-function pidNamespace(): string {
-  return readlinkSync("/proc/self/ns/pid");
-}
-
-// Ends what the target left behind; Bubblewrap's reaper would otherwise wait for it. -1 reaches only
-// the caller's PID namespace and spares the caller and process 1, so it is used only where this is
-// proven to be another namespace than the host launcher's.
-function endNamespaceProcesses(): void {
-  const host = process.env[LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV];
-  if (host === undefined || host === pidNamespace()) return;
-  try {
-    process.kill(-1, "SIGKILL");
-  } catch (error: unknown) {
-    // No process was left to end.
-    if (!isRecord(error) || error.code !== "ESRCH") throw error;
-  }
 }
 
 async function waitForChildOrRelayFailure(
@@ -854,11 +797,10 @@ export async function runWithLinuxGatewayCleanup(
   return outcome.status;
 }
 
-function forwardSignals(child: ChildProcess, onSignal?: () => void): () => void {
+function forwardSignals(child: ChildProcess): () => void {
   const listeners = SIGNALS.map((signal) => {
     const listener = (): void => {
       child.kill(signal);
-      onSignal?.();
     };
     process.on(signal, listener);
     return { signal, listener };
@@ -892,7 +834,7 @@ export function buildLinuxGatewayNamespaceCommand(
       "bwrap",
       [
         "--unshare-net",
-        "--unshare-pid",
+        ...(serviceForwardingEnabled() ? ["--unshare-pid"] : []),
         "--die-with-parent",
         "--new-session",
         "--dev-bind",
@@ -907,7 +849,14 @@ export function buildLinuxGatewayNamespaceCommand(
   }
   return [
     "unshare",
-    ["--map-root-user", "--net", "--pid", "--fork", "--kill-child=SIGKILL", "--", ...launcher],
+    [
+      "--map-root-user",
+      "--net",
+      ...(serviceForwardingEnabled() ? ["--pid", "--fork"] : []),
+      "--kill-child=SIGKILL",
+      "--",
+      ...launcher,
+    ],
   ];
 }
 
@@ -958,7 +907,6 @@ function nestedLauncherStdio(preserveDiagnosticFd: boolean): StdioOptions {
 function nestedLauncherEnvironment(preserveDiagnosticFd: boolean): NodeJS.ProcessEnv {
   const environment = {
     ...targetEnvironment(),
-    [LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV]: pidNamespace(),
     ...(serviceForwardingEnabled() ? { [LINUX_GATEWAY_SERVICE_ENV]: "1" } : {}),
   };
   return preserveDiagnosticFd
@@ -972,7 +920,6 @@ function nestedLauncherEnvironment(preserveDiagnosticFd: boolean): NodeJS.Proces
 function targetEnvironment(): NodeJS.ProcessEnv {
   const privateNames = new Set([
     LINUX_GATEWAY_DIAGNOSTIC_FD_ENV,
-    LINUX_GATEWAY_HOST_PID_NAMESPACE_ENV,
     LINUX_GATEWAY_SERVICE_ENV,
     "NODE_CHANNEL_FD",
     "NODE_CHANNEL_SERIALIZATION_MODE",
@@ -1019,28 +966,18 @@ async function enableUnshareLoopback(): Promise<void> {
 async function runNamespace(config: CommonConfig): Promise<number> {
   if (config.backend === "unshare") await enableUnshareLoopback();
   const childReference: ChildReference = { current: undefined, failure: undefined };
-  const relay = namespaceRelay(
-    () => {
-      terminateForRelayFailure(childReference, "namespace-relay-failed");
-    },
-    () => {
-      stopForHost(childReference);
-    },
-    config.gatewayPort,
-  );
+  const relay = namespaceRelay(() => {
+    terminateForRelayFailure(childReference, "namespace-relay-failed");
+  }, config.gatewayPort);
   try {
     return await runWithLinuxGatewayCleanup(
       async () => {
         await listen(relay.server, { host: config.gatewayHost, port: config.gatewayPort });
-        const refusal = await announceNamespaceReady().then(
-          () => undefined,
-          (error: unknown) => ({ error }),
-        );
-        // The host can have ended the run while the namespace was starting, even before this launcher
-        // could hear the stop message; then the channel is already closed.
-        if (childReference.stopped === true || isClosedChannel(refusal?.error)) return 1;
-        if (refusal !== undefined || childReference.failure !== undefined)
+        try {
+          await announceNamespaceReady();
+        } catch {
           return fail("namespace-relay-failed");
+        }
         const child = spawn(config.command, config.args, {
           cwd: config.cwd,
           env: targetEnvironment(),
@@ -1058,7 +995,6 @@ async function runNamespace(config: CommonConfig): Promise<number> {
       () => Promise.resolve(),
     );
   } finally {
-    endNamespaceProcesses();
     if (process.connected && process.disconnect !== undefined) process.disconnect();
   }
 }
@@ -1081,15 +1017,11 @@ async function runHost(config: CommonConfig): Promise<number> {
     ? createHostRuntimeService(child, config.gatewayPort, onFatal)
     : undefined;
   const bridge = createHostBridge(child, config, onFatal, () => service?.ready());
-  const stopForwarding = forwardSignals(child, () => {
-    childReference.stopped = true;
-    closeNamespaceChannel(child);
-  });
+  const stopForwarding = forwardSignals(child);
   try {
     return await waitForChildOrRelayFailure(child, childReference);
   } finally {
     stopForwarding();
-    closeNamespaceChannel(child);
     bridge.destroyConnections();
     bridge.dispose();
     await service?.close();

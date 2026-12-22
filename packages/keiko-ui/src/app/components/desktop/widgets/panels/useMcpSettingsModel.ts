@@ -11,7 +11,7 @@ import {
   type McpSettingsSnapshot,
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { isDeniedError } from "@/lib/http";
+import { bffFetchJson, isDeniedError } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -19,8 +19,6 @@ import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
 } from "@/lib/coding-app-session-client";
-import { reportConnectorListFailure } from "../../connectorListFailure";
-import { readMcpServers, withMcpSettingsChange, writeMcpSettings } from "../../useMcpServerChoices";
 
 export const MCP_SETTINGS_PATH = "/api/mcp/servers";
 export const EMPTY_MCP_FORM = {
@@ -229,7 +227,9 @@ function useMcpLoad(
     const controller = new AbortController();
     const epoch = readEpoch.current;
     void codingAppSessionPairingSettled(controller.signal)
-      .then(() => readMcpServers(controller.signal))
+      .then(() =>
+        bffFetchJson<McpSettingsSnapshot>(MCP_SETTINGS_PATH, { signal: controller.signal }),
+      )
       .then((snapshot): void => {
         if (!controller.signal.aborted && epoch === readEpoch.current)
           setState((current) => ({
@@ -241,14 +241,13 @@ function useMcpLoad(
           }));
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted || epoch !== readEpoch.current) return;
-        reportConnectorListFailure("MCP servers", error);
-        setState((current) => ({
-          ...current,
-          error: true,
-          statusStale: true,
-          needsPairing: isDeniedError(error),
-        }));
+        if (!controller.signal.aborted && epoch === readEpoch.current)
+          setState((current) => ({
+            ...current,
+            error: true,
+            statusStale: true,
+            needsPairing: isDeniedError(error),
+          }));
       });
     return (): void => controller.abort();
   }, [reload, sessionRedemptions, readEpoch, setState]);
@@ -300,7 +299,7 @@ async function save(
   if (snapshot === undefined) throw new Error("MCP settings are unavailable");
   model.readEpoch.current += 1;
   model.patch({ statusStale: true });
-  const value = await writeMcpSettings<McpSettingsSnapshot>(MCP_SETTINGS_PATH, {
+  const value = await bffFetchJson<McpSettingsSnapshot>(MCP_SETTINGS_PATH, {
     method: "PUT",
     body: JSON.stringify({
       expectedRevision: snapshot.revision,
@@ -316,7 +315,7 @@ async function save(
 export async function connect(model: Model, name: string): Promise<void> {
   model.readEpoch.current += 1;
   model.patch({ statusStale: true });
-  const result = await writeMcpSettings<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
+  const result = await bffFetchJson<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
     `${MCP_SETTINGS_PATH}/${encodeURIComponent(name)}/connect`,
     { method: "POST" },
   );
@@ -437,13 +436,11 @@ export async function submit(model: Model): Promise<void> {
     model.patch({ formProblem: "invalid" });
     return;
   }
-  await withMcpSettingsChange(async () => {
-    const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
-    clearForm(model);
-    const saved = committed.servers.find((server) => server.name === form.name);
-    if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
-      await checkSavedConnection(model, form.name);
-  });
+  const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
+  clearForm(model);
+  const saved = committed.servers.find((server) => server.name === form.name);
+  if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
+    await checkSavedConnection(model, form.name);
 }
 
 export function edit(model: Model, server: McpServerDefinition): void {

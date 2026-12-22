@@ -470,15 +470,11 @@ async function computeGitSummary(
     log,
   });
   if (status.exitCode !== 0) return unavailableSummaryResult(deps, repo, classifyFailure(status));
-  // A remote list that was cut or could not be read is not an empty list: answering one would cache
-  // a repository without remotes until the summary expires (#4795).
-  if (
-    remotesResult.exitCode !== 0 ||
-    remotesResult.timedOut === true ||
-    remotesResult.aborted === true
-  )
+  // A remote list the deadline or the caller cut is not an empty list: answering one would cache a
+  // repository without remotes until the summary expires (#4795).
+  if (remotesResult.timedOut === true || remotesResult.aborted === true)
     return unavailableSummaryResult(deps, repo, classifyFailure(remotesResult));
-  const remotes = parseRemotes(remotesResult.stdout);
+  const remotes = remotesResult.exitCode === 0 ? parseRemotes(remotesResult.stdout) : [];
   return {
     status: 200,
     body: redacted(deps, buildSummary(repo, status, remotes, lastSync, operationInProgress)),

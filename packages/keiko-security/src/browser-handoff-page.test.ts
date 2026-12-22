@@ -22,17 +22,13 @@ import {
 import {
   BROWSER_HANDOFF_PAGE_TTL_MS,
   BROWSER_HANDOFF_SWEEP_INTERVAL_MS,
-  BrowserOpenerError,
-  startBrowserOpener,
-  browserOpenerExitFailure,
   browserHandoffUrl,
-  deliverBrowserHandoff,
   startBrowserHandoffSweeper,
   sweepBrowserHandoffPages,
   writeBrowserHandoffPage as writePage,
   type BrowserHandoffPageOptions,
 } from "./browser-handoff-page.js";
-import { nullSecurityLogSink, type SecurityLogEvent, type SecurityLogSink } from "./log-port.js";
+import { nullSecurityLogSink, type SecurityLogEvent } from "./log-port.js";
 
 // Every production caller passes its security sink. Pages exist only off Windows, so the page cases
 // name a POSIX platform and run on every host.
@@ -67,177 +63,52 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function recordingSink(): { readonly events: SecurityLogEvent[]; readonly sink: SecurityLogSink } {
-  const events: SecurityLogEvent[] = [];
-  return { events, sink: { write: (event): void => void events.push(event) } };
-}
-
-function deliveryProof(event: SecurityLogEvent | undefined): unknown {
-  return expectActivityLogProof(
-    "security.browser-handoff.delivery.line",
-    formatActivityLogProofLine(event ?? {}),
-  );
-}
-
 describe("browserHandoffUrl", () => {
-  it.each(["win32", "darwin"] as const)(
-    "hands a %s opener the exact loopback URL, writes nothing and records the delivery",
-    (platform) => {
-      const { events, sink } = recordingSink();
-      expect(browserHandoffUrl(directory, PAIRING_URL, { platform, securityLogSink: sink })).toBe(
-        PAIRING_URL,
-      );
-      expect(existsSync(directory)).toBe(false);
-      expect(events).toHaveLength(1);
-      expect(deliveryProof(events[0])).toMatchObject({
-        op: "security.browser-handoff.delivery",
-        delivery: "opener-stdin",
-      });
-      expect(JSON.stringify(events)).not.toContain("keiko-pairing");
-    },
-  );
+  it("hands a Windows opener the exact loopback URL, writes nothing and records the delivery", () => {
+    const events: SecurityLogEvent[] = [];
+    expect(
+      browserHandoffUrl(directory, PAIRING_URL, {
+        platform: "win32",
+        securityLogSink: { write: (event): void => void events.push(event) },
+      }),
+    ).toBe(PAIRING_URL);
+    expect(existsSync(directory)).toBe(false);
+    expect(events).toHaveLength(1);
+    expect(
+      expectActivityLogProof(
+        "security.browser-handoff.delivery.line",
+        formatActivityLogProofLine(events[0] ?? {}),
+      ),
+    ).toMatchObject({ op: "security.browser-handoff.delivery", delivery: "opener-stdin" });
+    expect(JSON.stringify(events)).not.toContain("keiko-pairing");
+  });
 
-  it.each(["win32", "darwin"] as const)("refuses anything but a loopback URL on %s", (platform) => {
+  it("refuses anything but a loopback HTTP URL on Windows too", () => {
     for (const url of ["https://127.0.0.1:1983/#x", "http://example.com/#x", "file:///C:/x.html"])
-      expect(() => browserHandoffUrl(directory, url, { platform })).toThrow(
+      expect(() => browserHandoffUrl(directory, url, { platform: "win32" })).toThrow(
         "browser-handoff-url-invalid",
       );
   });
 
-  it("hands a Linux opener a one-shot page that names no part of the pairing URL", () => {
-    const { events, sink } = recordingSink();
-    const opened = browserHandoffUrl(directory, PAIRING_URL, {
-      platform: "linux",
-      securityLogSink: sink,
-    });
-    expect(opened.startsWith("file://")).toBe(true);
-    expect(opened).not.toContain("keiko-pairing");
-    expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(`url=${PAIRING_URL}"`);
-    expect(events.map((event) => event.extra?.delivery)).toEqual(["handoff-page"]);
-    expect(JSON.stringify(events)).not.toContain(root);
-  });
-});
-
-describe("deliverBrowserHandoff", () => {
-  async function deliver(
-    platform: NodeJS.Platform,
-    answers: readonly (Error | undefined)[],
-  ): Promise<{ readonly targets: string[]; readonly events: SecurityLogEvent[]; error?: unknown }> {
-    const targets: string[] = [];
-    const { events, sink } = recordingSink();
-    const open = (target: string): Promise<void> => {
-      const answer = answers[targets.length];
-      targets.push(target);
-      return answer === undefined ? Promise.resolve() : Promise.reject(answer);
-    };
-    try {
-      await deliverBrowserHandoff(directory, PAIRING_URL, open, {
+  it.each(["darwin", "linux"] as const)(
+    "hands a %s opener a one-shot page that names no part of the pairing URL",
+    (platform) => {
+      const opened = browserHandoffUrl(directory, PAIRING_URL, {
         platform,
-        securityLogSink: sink,
+        securityLogSink: nullSecurityLogSink(),
       });
-      return { targets, events };
-    } catch (error) {
-      return { targets, events, error };
-    }
-  }
-
-  it.each(["not-started", "exit", "signal"] as const)(
-    "falls back to the one-shot page when the macOS opener fails (%s), and records why",
-    async (failure) => {
-      const { targets, events, error } = await deliver("darwin", [new BrowserOpenerError(failure)]);
-      expect(error).toBeUndefined();
-      expect(targets).toHaveLength(2);
-      expect(targets[0]).toBe(PAIRING_URL);
-      expect(targets[1]).not.toContain("keiko-pairing");
-      expect(readFileSync(fileURLToPath(targets[1] ?? ""), "utf8")).toContain(PAIRING_URL);
-      expect(events).toHaveLength(2);
-      expect(deliveryProof(events[1])).toMatchObject({
-        delivery: "handoff-page-fallback",
-        openerFailure: failure,
-        failureKind: `browser-opener-${failure}`,
+      expect(opened.startsWith("file://")).toBe(true);
+      expect(opened).not.toContain("keiko-pairing");
+      expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(`url=${PAIRING_URL}"`);
+      const events: SecurityLogEvent[] = [];
+      browserHandoffUrl(directory, PAIRING_URL, {
+        platform,
+        securityLogSink: { write: (event): void => void events.push(event) },
       });
-      expect(events[1]).toMatchObject({ level: "warn", errorKind: "unavailable" });
-      expect(JSON.stringify(events)).not.toContain("keiko-pairing");
+      expect(events.map((event) => event.extra?.delivery)).toEqual(["handoff-page"]);
       expect(JSON.stringify(events)).not.toContain(root);
     },
   );
-
-  // Node throws a start refused with EPERM instead of reporting it through the child.
-  it("treats a start the system refuses by throwing like one it reports", async () => {
-    const refused = Object.assign(new Error("PRIVATE"), { code: "EPERM" });
-    const start = (): never =>
-      startBrowserOpener(() => {
-        throw refused;
-      });
-    let thrown: unknown;
-    try {
-      start();
-    } catch (error) {
-      thrown = error;
-    }
-    const { targets, events, error } = await deliver("darwin", [thrown as Error]);
-    expect(error).toBeUndefined();
-    expect(targets).toHaveLength(2);
-    expect(deliveryProof(events[1])).toMatchObject({
-      openerFailure: "not-started",
-      failureKind: "EPERM",
-    });
-    expect(JSON.stringify(events)).not.toContain("PRIVATE");
-    expect(startBrowserOpener(() => "child")).toBe("child");
-  });
-
-  it("records why the opener failed even when the page cannot be written", async () => {
-    writeFileSync(join(root, "occupied"), "synthetic");
-    const { events, sink } = recordingSink();
-    const targets: string[] = [];
-    await expect(
-      deliverBrowserHandoff(
-        join(root, "occupied"),
-        PAIRING_URL,
-        (target) => {
-          targets.push(target);
-          return Promise.reject(new BrowserOpenerError("exit"));
-        },
-        { platform: "darwin", securityLogSink: sink },
-      ),
-    ).rejects.toMatchObject({ code: "EEXIST" });
-    expect(targets).toHaveLength(1);
-    expect(deliveryProof(events[1])).toMatchObject({ failureKind: "browser-opener-exit" });
-  });
-
-  it("fails with the second opener's error when the page cannot be opened either", async () => {
-    const second = new BrowserOpenerError("exit");
-    const { targets, error } = await deliver("darwin", [new BrowserOpenerError("exit"), second]);
-    expect(targets).toHaveLength(2);
-    expect(error).toBe(second);
-  });
-
-  it.each([
-    ["darwin", new BrowserOpenerError("timeout")],
-    ["darwin", new TypeError("not an opener result")],
-    ["win32", new BrowserOpenerError("exit")],
-    ["linux", new BrowserOpenerError("exit")],
-  ] as const)("opens nothing a second time on %s after %s", async (platform, failure) => {
-    const { targets, events, error } = await deliver(platform, [failure]);
-    expect(error).toBe(failure);
-    expect(targets).toHaveLength(1);
-    expect(events).toHaveLength(1);
-  });
-
-  it("names how an opener ended, the Windows program's own time limit included", () => {
-    expect(browserOpenerExitFailure(1, null)).toBe("exit");
-    expect(browserOpenerExitFailure(null, "SIGKILL")).toBe("signal");
-    // `Process.Kill()` in the program's watchdog, as Node reports it.
-    expect(browserOpenerExitFailure(4_294_967_295, null)).toBe("timeout");
-    expect(new BrowserOpenerError("timeout").code).toBe("browser-opener-timeout");
-  });
-
-  it("keeps the system error code of a failed start and nothing else of it", () => {
-    const start = Object.assign(new Error(`spawn ${PAIRING_URL}`), { code: "EPERM" });
-    const error = new BrowserOpenerError("not-started", start);
-    expect(error.code).toBe("EPERM");
-    expect(JSON.stringify(error) + error.message + String(error.cause)).not.toContain("pairing");
-  });
 });
 
 describe("browser handoff page", () => {

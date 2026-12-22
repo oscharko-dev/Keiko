@@ -16,7 +16,6 @@
     ".github/workflows/ci.yml:repository-lint",
     ".github/workflows/ci.yml:secret-scan",
     ".github/workflows/ci.yml:semantic-duplication",
-    ".github/workflows/ci.yml:sonar-early",
     ".github/workflows/ci.yml:sonar-rules-engine",
     ".github/workflows/ci.yml:ui",
     ".github/workflows/ci.yml:verified-tree",
@@ -69,7 +68,7 @@
     ".github/workflows/windows-step-node.yml:verify"
   ],
   "governedRuntimePins": {
-    ".github/workflows/ci.yml": 19,
+    ".github/workflows/ci.yml": 18,
     ".github/workflows/e2e-extended.yml": 2,
     ".github/workflows/release.yml": 4,
     ".github/workflows/portable-assets.yml": 6,

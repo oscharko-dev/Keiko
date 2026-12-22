@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { ERROR_TEXT_DE_MESSAGES } from "@/app/components/desktop/format-error-i18n.de";
-import { ERROR_TEXT_EN_MESSAGES } from "@/app/components/desktop/format-error-i18n.en";
 import settingsMessages from "@/app/components/desktop/widgets/panels/settings-i18n.messages.json";
 import { DE_LOCAL_KNOWLEDGE_MESSAGES } from "@/app/local-knowledge/local-knowledge-i18n.de";
 import { EN_LOCAL_KNOWLEDGE_MESSAGES } from "@/app/local-knowledge/local-knowledge-i18n.en";
@@ -18,7 +16,6 @@ type Catalog = Readonly<Record<string, string>>;
 // control it names; the expected name is read from that entry, never restated here, so a rename of
 // the control fails this test.
 const CORE: Record<Locale, Catalog> = { en: EN_MESSAGES, de: DE_MESSAGES };
-const ERRORS: Record<Locale, Catalog> = { en: ERROR_TEXT_EN_MESSAGES, de: ERROR_TEXT_DE_MESSAGES };
 const OPTIONAL: Record<Locale, Catalog> = {
   en: OPTIONAL_WIDGET_EN_MESSAGES,
   de: OPTIONAL_WIDGET_DE_MESSAGES,
@@ -29,9 +26,7 @@ const KNOWLEDGE: Record<Locale, Catalog> = {
 };
 const SETTINGS = settingsMessages as Readonly<Record<string, Readonly<Record<Locale, string>>>>;
 
-const CATALOGS = { core: CORE, errors: ERRORS, optional: OPTIONAL, knowledge: KNOWLEDGE } as const;
-
-type Source = keyof typeof CATALOGS;
+type Source = "core" | "optional" | "knowledge";
 type Row = {
   readonly source: Source;
   readonly key: string;
@@ -45,27 +40,27 @@ const MODELS_TAB = ["settings", "settings.tabs.models"] as const;
 
 const ROWS: readonly Row[] = [
   {
-    source: "errors",
+    source: "core",
     key: "chat.error.jiraAuthentication.remediation",
     names: [LOCAL_KNOWLEDGE_WINDOW],
   },
   {
-    source: "errors",
+    source: "core",
     key: "chat.error.jiraPodVerification.message",
     names: [LOCAL_KNOWLEDGE_WINDOW],
   },
   {
-    source: "errors",
+    source: "core",
     key: "chat.error.jiraPodVerification.remediation",
     names: [LOCAL_KNOWLEDGE_WINDOW],
   },
   {
-    source: "errors",
+    source: "core",
     key: "chat.error.jiraPodUnavailable.remediation",
     names: [["optional", "chat.connectors.title"]],
   },
   {
-    source: "errors",
+    source: "core",
     key: "chat.error.jiraPodConnectionChanged.remediation",
     names: [["optional", "chat.connectors.title"]],
   },
@@ -81,7 +76,7 @@ const ROWS: readonly Row[] = [
     names: [["knowledge", "localKnowledge.overview.backToPods"]],
   },
   {
-    source: "errors",
+    source: "core",
     key: "chat.error.modelNotReady.remediation",
     names: [SETTINGS_WINDOW, MODELS_TAB],
   },
@@ -96,7 +91,8 @@ const ROWS: readonly Row[] = [
 ];
 
 function sentence(locale: Locale, source: Source, key: string): string {
-  const text = CATALOGS[source][locale][key];
+  const catalogs = source === "core" ? CORE : source === "optional" ? OPTIONAL : KNOWLEDGE;
+  const text = catalogs[locale][key];
   if (text === undefined) throw new TypeError(`Missing ${locale} text ${key}`);
   return text;
 }
@@ -128,7 +124,9 @@ describe("controls named inside user-visible sentences", () => {
         locale === "en"
           ? ["Knowledge Pods Hub", "Data sources menu"]
           : ["Knowledge Pods Hub", "Menü Datenquellen"];
-      const texts = Object.values(CATALOGS).flatMap((catalog) => Object.values(catalog[locale]));
+      const texts = [CORE[locale], OPTIONAL[locale], KNOWLEDGE[locale]].flatMap((catalog) =>
+        Object.values(catalog),
+      );
       for (const name of stale) expect(texts.filter((text) => text.includes(name))).toEqual([]);
     },
   );

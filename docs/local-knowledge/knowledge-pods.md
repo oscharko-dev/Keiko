@@ -183,10 +183,9 @@ advertise lexical and vector availability, but it does not introduce a second re
 engine or a hosted retrieval service. Pod sets compose existing pods and do not duplicate
 vectors.
 
-Raw vector scores remain comparable only inside one embedding space, and two embedding spaces
-are never combined in one answer: the [central model guard](#one-central-embedding-model)
-refuses a Pod from another space. Retrieval across the admitted Pods must continue to use rank
-fusion, metadata, and optional text-level reranking rather than direct score mixing.
+Raw vector scores remain comparable only inside one embedding space. Cross-pod and
+cross-space retrieval must continue to use rank fusion, metadata, and optional text-level
+reranking rather than direct score mixing.
 
 Embedding-space governance adds a redacted profile layer over the existing
 `EmbeddingModelIdentity` metadata. A summary may expose:

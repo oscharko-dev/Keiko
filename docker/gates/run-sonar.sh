@@ -5,7 +5,6 @@
 #   ./docker/gates/run-sonar.sh              # findings on files changed against origin/dev
 #   ./docker/gates/run-sonar.sh --all        # every finding in the project
 #   ./docker/gates/run-sonar.sh --base main  # diff against a different base
-#   ./docker/gates/run-sonar.sh --new-lines  # only findings on lines added since the base
 #   ./docker/gates/run-sonar.sh --stop       # stop this repository/port's server
 #   ./docker/gates/run-sonar.sh --check-types  # only verify the scanner can resolve types (exit 0 or 2)
 #
@@ -62,7 +61,6 @@ analysis_scope="${changed_scope}"
 report_scope="${changed_scope}"
 base="origin/dev"
 action="scan"
-new_lines=0
 
 while [[ $# -gt 0 ]]; do
   argument="$1"
@@ -72,7 +70,6 @@ while [[ $# -gt 0 ]]; do
       report_scope="all"
       ;;
     --stop) action="stop" ;;
-    --new-lines) new_lines=1 ;;
     --check-types) action="check-types" ;;
     --base)
       base="${2:?--base needs a ref}"
@@ -200,10 +197,9 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
 });')"
 credentials="${git_common_dir}/keiko-local-sonar-${instance_id}"
 if [[ ! -f "${credentials}" ]]; then
+  umask 077
   # Satisfies SonarQube's policy (upper, lower, digit, special) without ever being predictable.
-  # The restrictive mask stays in the subshell: left set, the `.keiko` directories written further
-  # down are closed to the scanner's own user, and the analysis fails on Linux.
-  (umask 077 && printf 'K%s-a1!\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)" > "${credentials}")
+  printf 'K%s-a1!\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)" > "${credentials}"
 fi
 password="$(cat "${credentials}")"
 
@@ -415,9 +411,7 @@ if [[ "${report_scope}" == "${changed_scope}" && "${changed_count}" != "0" ]]; t
 process.stdin.on("data", (d) => (s += d)).on("end", () => {
   for (const path of JSON.parse(s)) process.stdout.write(`${path}\0`);
 });')
-  # Not with --new-lines: shellcheck judges whole files by its own rules, not SonarCloud's new code,
-  # and its exit would end the run before the analyzer's verdict.
-  if ((!new_lines)) && [[ ${#shell_files[@]} -gt 0 ]]; then
+  if [[ ${#shell_files[@]} -gt 0 ]]; then
     say "Checking changed shell scripts (SonarQube Community has no shell analyzer)"
     if ! command -v shellcheck >/dev/null 2>&1; then
       printf '\033[33m! shellcheck is not installed — %s changed shell script(s) unchecked\033[0m\n' "${#shell_files[@]}"
@@ -475,14 +469,9 @@ if [[ -z "${ce_ok}" ]]; then
 fi
 
 say "Collecting findings"
-new_since=""
-if ((new_lines)); then
-  new_since="$(git -C "${repo_root}" merge-base "${base}" HEAD)"
-fi
 issues="$(ask -u "${token}": \
   "${host}/api/issues/search?componentKeys=${project}&resolved=false&ps=500")"
 
 printf '%s' "${issues}" |
-  KEIKO_SONAR_NEW_SINCE="${new_since}" \
   KEIKO_SONAR_SCOPE="${report_scope}" KEIKO_SONAR_CHANGED_JSON="${changed_json}" \
     node "${repo_root}/scripts/report-local-sonar-findings.mjs"

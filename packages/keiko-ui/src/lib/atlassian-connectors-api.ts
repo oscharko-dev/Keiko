@@ -13,7 +13,6 @@
 // server shapes the contract layer does not name.
 
 import { bffFetchJson } from "./http";
-import { withList } from "./list-answer";
 import { ApiError } from "./api";
 import { isChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
 import type {
@@ -144,15 +143,10 @@ function credentialPath(authRef: string, suffix = ""): string {
 // Credentials
 // ---------------------------------------------------------------------------
 
-interface ConnectorListAnswer {
-  readonly credentials: readonly AtlassianConnectorMetadata[];
-}
-
 export async function listAtlassianConnectors(): Promise<readonly AtlassianConnectorMetadata[]> {
-  const response = await bffFetchJson<ConnectorListAnswer>(CREDENTIALS_PATH, undefined, {
-    parseFailureMessage: friendlyParseFailureMessage,
-    validator: (_path, value) => withList<ConnectorListAnswer>(value, "credentials", "authRef"),
-  });
+  const response = await fetchJson<{ credentials: readonly AtlassianConnectorMetadata[] }>(
+    CREDENTIALS_PATH,
+  );
   return response.credentials;
 }
 

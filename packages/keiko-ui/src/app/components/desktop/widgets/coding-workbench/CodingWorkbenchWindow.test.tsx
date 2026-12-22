@@ -1528,9 +1528,9 @@ describe("CodingWorkbenchWindow", () => {
       await user.click(screen.getByRole("button", { name: initialLabel }));
       if (prior === "pending readiness") {
         const pendingWiki = screen.getByRole("switch", { name: "wiki" });
-        expect(pendingWiki).toHaveAttribute("aria-disabled", "true");
-        await user.click(pendingWiki);
+        expect(pendingWiki).toBeDisabled();
         expect(pendingWiki).not.toBeChecked();
+        await user.click(pendingWiki);
       }
       if (prior === "implicit readiness") {
         const implicitWiki = screen.getByRole("switch", { name: "wiki" });
@@ -1545,7 +1545,7 @@ describe("CodingWorkbenchWindow", () => {
       }
       const wiki = screen.getByRole("switch", { name: "wiki" });
       expect(wiki).not.toBeChecked();
-      expect(wiki).not.toHaveAttribute("aria-disabled");
+      expect(wiki).toBeEnabled();
       await user.click(wiki);
       expect(wiki).toBeChecked();
       await user.click(screen.getByRole("button", { name: "Connectors: 1 selected" }));

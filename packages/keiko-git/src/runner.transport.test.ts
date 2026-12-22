@@ -224,7 +224,6 @@ describe("the transport settings Git is given", () => {
     [["internal.test:443"], "https://internal.test/a/b.git", "internal.test"],
     [["Internal.Test:8443"], "https://internal.test:8443/a.git", "internal.test"],
     [["[::1]:8443"], "https://[::1]:8443/a.git", "::1"],
-    [["[0:0:0:0:0:0:0:1]:8443"], "https://[::1]:8443/a.git", "::1"],
     [["internal.test:8443"], "https://internal.test/", ""],
     [["corp.example:8443"], "https://github.corp.example/", ""],
     [["internal.test:443"], undefined, ""],

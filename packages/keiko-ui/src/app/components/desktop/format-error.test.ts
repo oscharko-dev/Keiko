@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_PATH_ERROR_CODES } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
-import { I18N_STORAGE_KEY, loadLocaleMessages, resetLoadedMessageCatalogs } from "@/lib/i18n";
+import {
+  I18N_STORAGE_KEY,
+  loadLocaleMessages,
+  resetLoadedMessageCatalogs,
+  translate,
+} from "@/lib/i18n";
 import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -14,20 +19,8 @@ import {
   toUserErrorNotice,
   type ErrorGroup,
 } from "./format-error";
-import { translateErrorText as translate } from "./format-error-i18n";
 
 describe("formatUserError", () => {
-  it("words a failure in German before the German base catalog has arrived", () => {
-    resetLoadedMessageCatalogs();
-    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
-    try {
-      const error = new ApiError("JIRA_AUTHENTICATION_FAILED", "Private provider detail", 409);
-      expect(toUserErrorNotice(error, "fallback").title).toBe("Jira-Anmeldung fehlgeschlagen");
-    } finally {
-      window.localStorage.removeItem(I18N_STORAGE_KEY);
-    }
-  });
-
   it.each(["en", "de"] as const)(
     "explains expired Jira credentials and preserves the saved support reference in %s",
     async (locale) => {

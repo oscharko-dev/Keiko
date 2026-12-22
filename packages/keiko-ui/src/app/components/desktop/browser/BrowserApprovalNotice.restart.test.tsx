@@ -42,7 +42,6 @@ beforeEach(() => {
   vi.mocked(restart.sessionEndedByRestart).mockResolvedValue(false);
   vi.mocked(openLauncherBrowser).mockImplementation(async () => {
     active = true;
-    return "opened";
   });
   setClientDiagnosticWriter(() => undefined);
 });

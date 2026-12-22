@@ -1,5 +1,4 @@
-import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { bffFetchJson } from "@/lib/http";
@@ -9,7 +8,6 @@ import type {
   McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { McpSettingsPanel } from "./McpSettingsPanel";
-import { useMcpServerChoices } from "../../useMcpServerChoices";
 
 vi.mock("@/lib/http", () => ({
   bffFetchJson: vi.fn(),
@@ -61,77 +59,6 @@ async function editAndSave(change?: () => void): Promise<void> {
   await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
 }
 beforeEach(() => api.mockReset());
-
-it.each(["Disable", "Remove", "Check connection"])(
-  "withdraws mapped pick admission as Settings runs %s",
-  async (action) => {
-    const saved = deferred<unknown>();
-    const read = deferred<McpSettingsSnapshot>();
-    const server: McpServerDefinition = {
-      ...remote,
-      discovery: "automatic",
-      transport: { kind: "remote", url: "https://synthetic.example.invalid/mcp" },
-    };
-    const current = snapshot(server);
-    const changed =
-      action === "Check connection"
-        ? snapshot({ ...server, tools: {} })
-        : action === "Remove"
-          ? empty
-          : snapshot({ ...server, enabled: false });
-    api.mockImplementation((_, init) =>
-      init?.method === "PUT" || init?.method === "POST" ? saved.promise : Promise.resolve(current),
-    );
-    const fetchChoices = vi.fn().mockResolvedValueOnce(current).mockReturnValueOnce(read.promise);
-    const choices = renderHook(() => useMcpServerChoices(fetchChoices));
-    await waitFor(() => expect(choices.result.current.admitMappedPick(server.name)).toBe(true));
-    panel();
-    fireEvent.click(await screen.findByRole("button", { name: action }));
-    if (action === "Remove") fireEvent.click(screen.getByRole("button", { name: "Remove server" }));
-    expect(choices.result.current.catalogStatus).toBe("checking");
-    expect(choices.result.current.admitMappedPick(server.name)).toBe(false);
-    expect(fetchChoices).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      saved.resolve(action === "Check connection" ? { snapshot: changed, toolCount: 0 } : changed);
-    });
-    expect(fetchChoices).toHaveBeenCalledTimes(2);
-    expect(choices.result.current.admitMappedPick(server.name)).toBe(false);
-    await act(async () => read.resolve(changed));
-    expect(choices.result.current.catalogStatus).toBe("confirmed");
-    expect(choices.result.current.admitMappedPick(server.name)).toBe(false);
-  },
-);
-
-it("keeps mapped choices unconfirmed through edit save and a failed discovery acknowledgement", async () => {
-  const saved = deferred<McpSettingsSnapshot>();
-  const discoveryFailure = deferred<Error>();
-  const current = snapshot({ ...remote, discovery: "automatic" });
-  const changed = snapshot({ ...remote, tools: {}, discovery: "automatic" });
-  api.mockImplementation((_, init) => {
-    if (init?.method === "PUT") return saved.promise;
-    if (init?.method === "POST")
-      return discoveryFailure.promise.then((error) => {
-        throw error;
-      });
-    return Promise.resolve(current);
-  });
-  const fetchChoices = vi.fn().mockResolvedValueOnce(current).mockResolvedValue(changed);
-  const choices = renderHook(() => useMcpServerChoices(fetchChoices));
-  await waitFor(() => expect(choices.result.current.admitMappedPick(remote.name)).toBe(true));
-  panel();
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-  expect(choices.result.current.admitMappedPick(remote.name)).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Save and connect" }));
-  expect(choices.result.current.catalogStatus).toBe("checking");
-  await act(async () => saved.resolve(current));
-  expect(api.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
-  expect(choices.result.current.catalogStatus).toBe("checking");
-  expect(fetchChoices).toHaveBeenCalledTimes(1);
-  await act(async () => discoveryFailure.resolve(new TypeError("Synthetic lost acknowledgement")));
-  await waitFor(() => expect(choices.result.current.catalogStatus).toBe("confirmed"));
-  expect(choices.result.current.admitMappedPick(remote.name)).toBe(false);
-  expect(choices.result.current.servers[0]?.mappedEligibility).toBe("named-tools-required");
-});
 
 it("preserves other credential headers when replacing only the Bearer token", async () => {
   api

@@ -2082,15 +2082,12 @@ export async function fetchGitStructuredDiff(
   );
 }
 
-export async function fetchGitBlame(
-  input: {
-    readonly root: string;
-    readonly path: string;
-    readonly startLine: number;
-    readonly maxLines: number;
-  },
-  signal?: AbortSignal,
-): Promise<GitEditorBlameResponse> {
+export async function fetchGitBlame(input: {
+  readonly root: string;
+  readonly path: string;
+  readonly startLine: number;
+  readonly maxLines: number;
+}): Promise<GitEditorBlameResponse> {
   const params = new URLSearchParams();
   params.set("root", input.root);
   params.set("path", input.path);
@@ -2098,7 +2095,7 @@ export async function fetchGitBlame(
   params.set("maxLines", input.maxLines.toString());
   const path = `/api/git/blame?${params.toString()}`;
   const [value, contracts] = await Promise.all([
-    fetchJson<unknown>(path, signal === undefined ? undefined : { signal }),
+    fetchJson<unknown>(path),
     import("@oscharko-dev/keiko-contracts/git-editor"),
   ]);
   const result = contracts.parseGitEditorBlameResponse(value);

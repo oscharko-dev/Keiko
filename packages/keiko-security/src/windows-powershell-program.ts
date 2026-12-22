@@ -74,10 +74,7 @@ export function commandOutputText(value: string | Buffer | null): string {
  */
 export const WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS = 60_000;
 const MAX_WORK_TIMEOUT_MS = 600_000;
-/**
- * First line of a bounded program in Full Language Mode: without it nothing of the program was
- * executed. In Constrained Language Mode a program runs without writing it.
- */
+/** First line every bounded program writes; a run without it never executed the program. */
 export const WINDOWS_PROGRAM_STARTED_MARKER = "KEIKO_PROGRAM_STARTED";
 // `Process.Kill()` ends the process with exit code -1.
 const WATCHDOG_EXIT_STATUS = 0xffffffff;
@@ -226,24 +223,6 @@ $null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action
 ${source}`;
 }
 
-/**
- * The same framing for a program that must also run where application control enforces script rules.
- * PowerShell then runs it in Constrained Language Mode, which refuses the .NET methods the marker
- * and the watchdog are made of. There both are skipped and only the caller's outer limit bounds the
- * program: the caller must end it then. The `source` may use cmdlets and language elements only, and
- * a caller must not rely on the start marker.
- */
-export function boundedConstrainedPowerShellProgram(
-  source: string,
-  workTimeoutMs: number,
-  preparation: string,
-): string {
-  return `${preparation}
-if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
-${boundedPowerShellProgram("}", workTimeoutMs)}
-${source}`;
-}
-
 /** The outer limit a bounded program runs under: host start allowance plus its own work limit. */
 export function boundedPowerShellTimeoutMs(workTimeoutMs: number): number {
   return WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS + workTimeoutMs;
@@ -348,7 +327,7 @@ function startedOutput(stdout: string): string | undefined {
 }
 
 // Node reports the watchdog's exit code -1 unsigned; the signed form is accepted as well.
-export function endedByWatchdog(status: number | null): boolean {
+function endedByWatchdog(status: number | null): boolean {
   return status === WATCHDOG_EXIT_STATUS || status === -1;
 }
 

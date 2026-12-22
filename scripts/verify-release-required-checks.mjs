@@ -708,7 +708,7 @@ async function waitForRequiredChecks(config, requiredChecks, timeoutAt) {
     }
 
     console.log(`release-required-checks: waiting for ${waitingFor}.`);
-    await sleep(config.pollSeconds * 1000); // NOSONAR javascript:S9382 -- the next look at the checks waits its turn
+    await sleep(config.pollSeconds * 1000);
   }
 }
 

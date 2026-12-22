@@ -355,14 +355,7 @@ contribute; this section binds everyone who does, every maintainer included, per
   constructive; name the defect class.
 - **Hard blockers are fixed, and the repair reviewed, before the push:** incorrect behaviour, a
   security or privacy defect, a weakened boundary or gate, data loss, a regression, an unreachable
-  UI function, a red gate. Every confirmed defect the change itself introduces, including a text or
-  test it makes wrong, is fixed before the push as well, whatever its severity.
-- **Cause, never symptom:** for every fix the author names the cause, how it was proven and why the
-  change removes it; the reviewer checks exactly that.
-- **Small parts:** every changed file, documents and tests included, is read in one small part by a
-  fresh reviewer, and every later commit again, fixes included. Generated files and merges without
-  conflicts are the exceptions the method names
-  ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md)).
+  UI function, a red gate.
 - **Everything else goes into the day's `Review follow-ups YYYY-MM-DD` issue** with a severity
   (`high`, `medium`, `low`), area and consequence. Report one too many rather than one too few.
   Security-sensitive findings are worded neutrally; details go through [`SECURITY.md`](SECURITY.md).
@@ -372,7 +365,7 @@ contribute; this section binds everyone who does, every maintainer included, per
   link to the follow-up entries.
 - No reviewer model or tool is prescribed. The review adds to the gates (§3), CI and CodeRabbit and
   never replaces them.
-- **Every maintainer reviews an open pull request with the one reviewer-auditor brief,**
+- **Every maintainer reviews with the one reviewer-auditor brief,**
   [`docs/qa/reviewer-auditor.md`](docs/qa/reviewer-auditor.md). It is a living document: improve it
   there, never in a private copy.
 

@@ -140,7 +140,7 @@ types in the type block). The exports are additive; `KEIKO_CONTRACTS_VERSION` is
   UNOBSERVED runner remains reachable as `options.runnerIdentity` for one purpose only, the
   git-summary cache's runner partition, because `runner` is now a fresh per-request closure.
 - `classifyFailure` to map a non-zero status read to the existing reason union (`git-missing`,
-  `unsafe-repository`, `not-a-repository`, `timeout`, `git-error`).
+  `unsafe-repository`, `not-a-repository`, `git-error`).
 - `deps.redactor` applied to every response body, so any URL inside a remote is redacted at the
   boundary.
 

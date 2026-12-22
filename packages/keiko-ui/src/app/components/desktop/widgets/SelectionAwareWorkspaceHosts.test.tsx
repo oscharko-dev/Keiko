@@ -46,7 +46,6 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
 const addRoot = vi.hoisted(() => vi.fn());
 const disposeRoot = vi.hoisted(() => vi.fn());
 const manifestRef = vi.hoisted(() => ({ current: null as WorkspaceManifest | null }));
-const manifestLoadingRef = vi.hoisted(() => ({ current: false }));
 const manifestAccessRef = vi.hoisted(
   () =>
     ({
@@ -79,7 +78,7 @@ vi.mock("../hooks/useWorkspaceManifest", () => ({
   useWorkspaceManifest: (): WorkspaceManifestView => ({
     manifest: manifestRef.current,
     pathReadAuthority: manifestAccessRef.current,
-    loading: manifestLoadingRef.current,
+    loading: false,
     issue: null,
     mutating: false,
     refresh: refreshManifest,
@@ -385,7 +384,6 @@ afterEach(() => {
   editorProps.length = 0;
   editorHandlers.length = 0;
   manifestRef.current = null;
-  manifestLoadingRef.current = false;
   manifestAccessRef.current = "available";
   chatSessionState.openNewChat = defaultOpenNewChat;
   chatSessionState.activeChat = undefined;
@@ -630,90 +628,6 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
     expect(reportFilesScopeDecisionMock).toHaveBeenCalledWith(expect.any(String), {
       decision: "root-replaced",
     });
-  });
-
-  it("reports no replaced selection while there is nothing to compare it with", async () => {
-    const cfg = { resolvedRoot: "/repo", activeDirectoryPath: "docs" };
-    const rootless = render(filesHost(cfg, context()));
-    await screen.findByRole("button", { name: "go up" });
-    rootless.unmount();
-
-    manifestLoadingRef.current = true;
-    render(
-      filesHost(
-        { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" },
-        context(),
-      ),
-    );
-    await screen.findByTestId("files-without-root-bar");
-    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["one root", 1],
-    ["several roots", 0],
-  ])("settles a selection cleared before the manifest loaded (%s)", async (_name, reports) => {
-    const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
-    manifestLoadingRef.current = true;
-    const view = render(filesHost(stale, context()));
-    await screen.findByTestId("files-without-root-bar");
-    // The mounted widget reports its own folder at once, which clears the saved selection.
-    const cleared = { root: "/repo-a", resolvedRoot: "/repo-a", selectionRoot: "/repo-a" };
-    view.rerender(filesHost(cleared, context()));
-    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
-
-    manifestLoadingRef.current = false;
-    manifestRef.current =
-      reports === 1
-        ? singleRootManifest("/repo-a")
-        : manifestOf("workspace-a", [REPO_A, root("root-b", "/repo-b")]);
-    view.rerender(filesHost(cleared, context()));
-    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(reports);
-  });
-
-  it("waits for a manifest it can read before it reports a replaced selection", async () => {
-    const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
-    manifestAccessRef.current = "unavailable";
-    const view = render(filesHost(stale, context()));
-    await screen.findByTestId("files-without-root-bar");
-    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
-    manifestAccessRef.current = "available";
-    view.rerender(filesHost(stale, context()));
-    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports one replaced selection once while the manifest is read again", async () => {
-    const stale = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
-    const view = render(filesHost(stale, context()));
-    await waitFor(() => expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1));
-    for (const loading of [true, false]) {
-      manifestLoadingRef.current = loading;
-      view.rerender(filesHost(stale, context()));
-    }
-    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(1);
-
-    // Another replacement of the same root is reported again.
-    const cleared = { root: "/repo-a", resolvedRoot: "/repo-a", selectionRoot: "/repo-a" };
-    view.rerender(filesHost(cleared, context()));
-    view.rerender(filesHost(stale, context()));
-    expect(reportFilesScopeDecisionMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not claim another root's selection for the window's own root in a multi-root project", async () => {
-    const other = root("root-b", "/repo-b");
-    manifestRef.current = {
-      ...manifestOf("workspace-a", [REPO_A, other]),
-      focusedRootRef: other.rootRef,
-    };
-    const ctx = context();
-    const cfg = { root: "/repo-a", resolvedRoot: "/repo-b", activeDirectoryPath: "docs" };
-    render(filesHost(cfg, ctx, "/repo-a"));
-    await waitFor(() =>
-      expect(ctx.updateCfg).toHaveBeenLastCalledWith(
-        expect.objectContaining({ resolvedRoot: "/repo-b", selectionRoot: undefined }),
-      ),
-    );
-    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
   });
 
   it("renders the paired-session note instead of the raw denials while unpaired", () => {

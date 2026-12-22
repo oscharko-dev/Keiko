@@ -2814,25 +2814,6 @@ describe("noProxyMatches rule forms (FU-1219-05.3)", () => {
     expect(matches(["[*]"], "https://nexus.example.test/")).toBe(false);
   });
 
-  it("compares an IPv6 rule by address, not by spelling", () => {
-    expect(matches(["0:0:0:0:0:0:0:1"], "https://[::1]/")).toBe(true);
-    expect(matches(["[0:0:0:0:0:0:0:1]:443"], "https://[::1]/")).toBe(true);
-    expect(matches(["2001:0DB8::0:1"], "https://[2001:db8::1]/")).toBe(true);
-    expect(matches(["::ffff:10.0.0.1"], "https://[::ffff:a00:1]/")).toBe(true);
-    expect(matches(["0:0:0:0:0:0:0:2"], "https://[::1]/")).toBe(false);
-  });
-
-  it("ignores an IPv6 rule with a zone instead of failing the request", () => {
-    expect(matches(["fe80::1%eth0", "[fe80::1%eth0]:443"], "https://[fe80::1]/")).toBe(false);
-    expect(matches(["fe80::1%eth0", "::1"], "https://[::1]/")).toBe(true);
-  });
-
-  it("compares a rule's port as a number", () => {
-    expect(matches(["nexus.example.test:0443"], "https://nexus.example.test/")).toBe(true);
-    expect(matches(["[::1]:0443"], "https://[::1]/")).toBe(true);
-    expect(matches(["nexus.example.test:0444"], "https://nexus.example.test/")).toBe(false);
-  });
-
   it("keeps a port constraint apart from the domain it qualifies", () => {
     expect(matches([".example.test:443"], "https://nexus.example.test/")).toBe(true);
     expect(matches(["*.example.test:443"], "https://nexus.example.test/")).toBe(true);

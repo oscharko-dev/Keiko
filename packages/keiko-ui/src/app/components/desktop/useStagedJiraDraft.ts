@@ -13,15 +13,8 @@ import { jiraFailureCode } from "./jiraFailureText";
 export type StagedJiraDraft =
   | { readonly status: "inline"; readonly args: unknown }
   | { readonly status: "loading" }
-  | {
-      readonly status: "unavailable";
-      readonly code?: string | undefined;
-      /** Reads the same draft again; absent once the server says that it is gone. */
-      readonly retry?: (() => void) | undefined;
-    }
+  | { readonly status: "unavailable"; readonly code?: string | undefined }
   | { readonly status: "ready"; readonly args: { readonly items: readonly unknown[] } };
-
-const DRAFT_GONE_CODE = "JIRA_DRAFT_UNAVAILABLE";
 
 interface Reference {
   readonly draftId: string;
@@ -53,7 +46,6 @@ export function useStagedJiraDraft(input: {
   const key =
     reference === undefined ? "" : `${chatId}:${reference.draftId}:${reference.draftDigest}`;
   const [loaded, setLoaded] = useState<Loaded>();
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (reference === undefined) return undefined;
     let active = true;
@@ -74,17 +66,12 @@ export function useStagedJiraDraft(input: {
     return (): void => {
       active = false;
     };
-  }, [key, reference, chatId, load, attempt]);
+  }, [key, reference, chatId, load]);
   return useMemo((): StagedJiraDraft => {
     if (reference === undefined) return { status: "inline", args };
     if (loaded?.key !== key) return { status: "loading" };
-    if (loaded.items !== undefined) return { status: "ready", args: { items: loaded.items } };
-    const { code } = loaded;
-    if (code === DRAFT_GONE_CODE) return { status: "unavailable", code };
-    const retry = (): void => {
-      setLoaded(undefined);
-      setAttempt((value) => value + 1);
-    };
-    return { status: "unavailable", code, retry };
+    return loaded.items === undefined
+      ? { status: "unavailable", code: loaded.code }
+      : { status: "ready", args: { items: loaded.items } };
   }, [reference, args, loaded, key]);
 }

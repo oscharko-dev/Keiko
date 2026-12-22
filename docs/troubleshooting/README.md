@@ -33,9 +33,7 @@ Windows SmartScreen, macOS Gatekeeper, managed install root, proxy, firewall, lo
 organization-managed rollout blockers.
 
 If the workspace opens on **Connect browser**, see
-[Connect the browser to the workspace](browser-session-required.md),
-and if no window appears at all, see
-[Open Keiko when no browser window appears](browser-does-not-open.md).
+[Connect the browser to the workspace](browser-session-required.md).
 
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).

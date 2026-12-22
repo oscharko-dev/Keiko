@@ -3,8 +3,7 @@
 `PR: <number>` (oscharko-dev/Keiko)
 
 The one reviewer-auditor brief every maintainer uses (`AGENTS.md` §11). It is a living document:
-improvements land here, never in a private copy. Keep it short. How the local review before a push is
-cut into parts, and the questions each reviewer answers, is in [`pre-push-review.md`](pre-push-review.md).
+improvements land here, never in a private copy. Keep it short.
 
 ## Role
 
@@ -48,8 +47,7 @@ One pass is one review of one PR head. Before posting, read the open review thre
 do not post a finding that one of them already covers.
 
 - **Blockers** are defects this PR introduces or leaves in what it claims to fix, including an
-  unreachable function, UI the design system does not cover, or a gate the PR turns red. Severity
-  does not matter for a confirmed defect the PR introduces: a small one is reported here too. Post them
+  unreachable function, UI the design system does not cover, or a gate the PR turns red. Post them
   as one review per pass so each opens a resolvable thread: write the JSON to a temporary file
   outside the repository and run
   `gh api repos/oscharko-dev/Keiko/pulls/<n>/reviews --input <file>` with

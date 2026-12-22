@@ -69,7 +69,6 @@
 }
 
 .scope.cmpEmbedded .cmpPodCard,
-.scope.cmpEmbedded .cmpPodUnread,
 .scope.cmpEmbedded .cmpPodEmpty {
   min-height: calc(var(--control-height) + var(--space-4) * 2 + var(--space-2));
   padding: 10px 14px;
@@ -77,17 +76,6 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-}
-
-/* The group takes the focus that Retry held. It fills its row, so the ring is drawn inside. */
-.scope .cmpPodSection:focus-visible,
-.scope.cmpEmbedded:focus-visible {
-  outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-width, 2px));
-}
-
-.scope.cmpEmbedded .cmpPodUnread > :first-child {
-  margin: 0;
 }
 
 .scope.cmpEmbedded .cmpPodEmpty {

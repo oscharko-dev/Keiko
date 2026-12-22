@@ -86,12 +86,10 @@ export function chatModelBlocker(capabilities: readonly ModelCapability[] | unde
   return NO_READY_MODEL_BLOCKER;
 }
 
-// Activating is the step only while no model has a verdict and one is waiting for it. One failed
-// check is a verdict: it stays visible beside the models nobody activated yet. Where a surface knows
-// the readiness of the one model it would use, `modelReadiness` decides before this is asked.
+// Activating is the step only while no model has a verdict yet and one is waiting for it.
 function unprobedStep(catalog: CatalogVerdicts | null): ModelSetupStep | "failure" {
-  if (catalog === null || catalog.awaiting === 0) return "failure";
-  return catalog.awaiting === catalog.configured ? "activate-model" : "failure";
+  if (catalog === null || catalog.activated > 0 || catalog.awaiting === 0) return "failure";
+  return "activate-model";
 }
 
 function modelOutcome(facts: SetupFacts): ModelSetupStep | "failure" | null {

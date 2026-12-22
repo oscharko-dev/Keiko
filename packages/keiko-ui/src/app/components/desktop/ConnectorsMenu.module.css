@@ -85,14 +85,9 @@
   background: none;
   cursor: pointer;
 }
-.cmpManage:hover:not([aria-disabled="true"]) {
+.cmpManage:hover {
   text-decoration: underline;
 }
-.cmpManage[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.55;
-}
-.cmpSection:focus-visible,
 .cmpManage:focus-visible,
 .cmpRow:focus-visible,
 .cmpMode:focus-visible {
@@ -115,16 +110,16 @@
   background: transparent;
   cursor: pointer;
 }
-.cmpRow:hover:not(:disabled, [aria-disabled="true"]) {
+.cmpRow:hover:not(:disabled) {
   background: var(--menu-item-surface-hover);
 }
 /* A disabled row mutes only its switch affordance: the Pod name and the hint explaining why it
    cannot be switched stay at full contrast (#4698 review). */
-.cmpRow:is(:disabled, [aria-disabled="true"]) {
+.cmpRow:disabled {
   cursor: default;
 }
-.cmpRow:is(:disabled, [aria-disabled="true"]) .cmpSwitch,
-.cmpRow:is(:disabled, [aria-disabled="true"]) .cmpDot {
+.cmpRow:disabled .cmpSwitch,
+.cmpRow:disabled .cmpDot {
   opacity: 0.55;
 }
 .cmpDot {
@@ -210,7 +205,7 @@
   background: var(--surface-accent-subtle);
   font-weight: 600;
 }
-.cmpMode:is(:disabled, [aria-disabled="true"]) {
+.cmpMode:disabled {
   cursor: default;
   opacity: 0.45;
 }
@@ -226,10 +221,6 @@
   padding: 4px 8px 8px;
   font-size: 12px;
   color: var(--fg-muted);
-}
-/* Without text the live line takes no place in the section, but stays in the accessibility tree. */
-.cmpStatusIdle {
-  position: absolute;
 }
 .cmpError {
   margin: 0;
@@ -265,10 +256,10 @@
   .cmpRow[aria-checked="true"] .cmpSwitch::after {
     background: HighlightText;
   }
-  .cmpRow:is(:disabled, [aria-disabled="true"]) .cmpSwitch {
+  .cmpRow:disabled .cmpSwitch {
     border-color: GrayText;
   }
-  .cmpRow:is(:disabled, [aria-disabled="true"]) .cmpSwitch::after {
+  .cmpRow:disabled .cmpSwitch::after {
     background: GrayText;
   }
   .cmpMode {

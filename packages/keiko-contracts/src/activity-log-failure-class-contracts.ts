@@ -2386,7 +2386,6 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "completeness-state",
       "count",
       "duration",
-      "error-kind",
       "loss-state",
       "opaque-id",
     ],

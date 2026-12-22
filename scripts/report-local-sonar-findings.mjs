@@ -11,15 +11,10 @@
 // the reader is an honest count and no silent truncation - a finding it cannot place is listed, not
 // dropped.
 
-import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
-
-import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { resolve } from "node:path";
 
 const SCOPE_CHANGED = "changed";
-const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export function parseIssuePayload(text) {
   if (typeof text !== "string" || text.trim() === "") {
@@ -79,81 +74,11 @@ export function sanitizeField(value, fallback) {
  */
 export const RULES_SONARCLOUD_DOES_NOT_ACTIVATE = Object.freeze(["css:S9423"]);
 
-/** The lines a `git diff -U0` adds or rewrites, per new path. */
-export function parseAddedLines(diff) {
-  const added = new Map();
-  let header = false;
-  let ranges;
-  for (const line of diff.split("\n")) {
-    // Only the `+++` of a file header names a file; an added line may begin the same way.
-    if (line.startsWith("diff --git ")) header = true;
-    else if (line.startsWith("@@ ")) header = false;
-    if (header && line.startsWith("+++ ")) {
-      ranges = [];
-      // Git ends a header whose path holds a space with a tab.
-      added.set(line.slice("+++ b/".length).replace(/\t$/u, ""), ranges);
-      continue;
-    }
-    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/u.exec(line);
-    if (hunk === null || ranges === undefined) continue;
-    const start = Number(hunk[1]);
-    const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-    if (count > 0) ranges.push([start, start + count - 1]);
-  }
-  return added;
-}
-
-function textRanges(issue) {
-  const line = issue.line === undefined ? undefined : { startLine: issue.line };
-  const primary = { component: issue.component, textRange: issue.textRange ?? line };
-  const secondary = (issue.flows ?? []).flatMap((flow) => flow.locations ?? []);
-  return [primary, ...secondary].map((location) => ({
-    path: componentPath(location.component ?? issue.component),
-    range: location.textRange,
-  }));
-}
-
-/**
- * Whether an issue sits on new code: one of its locations touches an added line. Everything that
- * cannot be placed counts, so it is listed and never dropped: a finding without a line, and a file
- * the diff does not show (not yet tracked by git).
- */
-function onAddedLine(issue, added) {
-  return textRanges(issue).some(({ path, range }) => {
-    const ranges = added.get(path);
-    if (ranges === undefined || typeof range?.startLine !== "number") return true;
-    const last = range.endLine ?? range.startLine;
-    return ranges.some(([start, end]) => range.startLine <= end && last >= start);
-  });
-}
-
-function scopedIssues(payload, { scope, changed, added }) {
-  if (scope !== SCOPE_CHANGED) return payload.issues;
+function scopedIssues(payload, { scope, changed }) {
   const touched = new Set(changed);
-  const onFiles = payload.issues.filter((issue) => touched.has(componentPath(issue.component)));
-  return added === undefined ? onFiles : onFiles.filter((issue) => onAddedLine(issue, added));
-}
-
-// `--no-renames` lists a moved file as added: every line of it counts, so nothing is missed.
-function addedSince(base) {
-  const result = spawnSync(
-    resolveHostExecutable("git"),
-    [
-      "-c",
-      "core.quotepath=false",
-      "diff",
-      "-U0",
-      "--no-renames",
-      "--no-color",
-      "--src-prefix=a/",
-      "--dst-prefix=b/",
-      base,
-      "--",
-    ],
-    { cwd: REPOSITORY_ROOT, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
-  );
-  if (result.status !== 0) throw new Error("the new lines cannot be read from git");
-  return parseAddedLines(result.stdout);
+  return scope === SCOPE_CHANGED
+    ? payload.issues.filter((issue) => touched.has(componentPath(issue.component)))
+    : payload.issues;
 }
 
 function isCloudInactive(issue, inactive) {
@@ -234,54 +159,17 @@ function truncatedVerdictIsIndeterminate(payload, scope, changed) {
   return changed.length > 0;
 }
 
-/** With a new-code base, only findings on lines added since that commit are reported. */
-function addedLines(io) {
-  const since = io.newSince ?? process.env.KEIKO_SONAR_NEW_SINCE ?? "";
-  if (since === "") return undefined;
-  return (io.readAdded ?? addedSince)(since);
-}
-
-const escapeData = (value) => value.replaceAll("%", "%25");
-const escapeProperty = (value) => escapeData(value).replaceAll(":", "%3A").replaceAll(",", "%2C");
-
-/** A pull request shows these at the line, while the other jobs are still running. */
-export function annotations(findings) {
-  return findings.map(
-    (finding) =>
-      `::error file=${escapeProperty(finding.path)},line=${String(finding.line)}::${escapeData(finding.rule)} ${escapeData(finding.message)}`,
-  );
-}
-
-function changedScope(io) {
-  const changedJson = io.changedJson ?? process.env.KEIKO_SONAR_CHANGED_JSON;
-  return changedJson === undefined
-    ? changedFiles(io.changed ?? process.env.KEIKO_SONAR_CHANGED ?? "")
-    : changedFilesFromJson(changedJson);
-}
-
-function print(io, findings, report) {
-  const log = io.log ?? writeOut;
-  if ((io.githubActions ?? process.env.GITHUB_ACTIONS) !== "true") {
-    log(report);
-    return;
-  }
-  // The report quotes the analyzer. A runner reads a line beginning with `::` as a command, so
-  // command processing is off while it is printed, under a token no finding can know.
-  const token = randomUUID();
-  log(`::stop-commands::${token}`);
-  log(report);
-  log(`::${token}::`);
-  for (const line of annotations(findings)) log(line);
-}
-
 export function runLocalSonarReport(io = {}) {
   const scope = io.scope ?? process.env.KEIKO_SONAR_SCOPE ?? SCOPE_CHANGED;
-  const changed = changedScope(io);
+  const changedJson = io.changedJson ?? process.env.KEIKO_SONAR_CHANGED_JSON;
+  const changed =
+    changedJson === undefined
+      ? changedFiles(io.changed ?? process.env.KEIKO_SONAR_CHANGED ?? "")
+      : changedFilesFromJson(changedJson);
   const payload = parseIssuePayload(io.input ?? "");
-  const added = addedLines(io);
-  const findings = selectFindings(payload, { scope, changed, added });
-  const leftOut = leftOutRules(payload, { scope, changed, added });
-  print(io, findings, renderFindings(findings, payload, scope, leftOut));
+  const findings = selectFindings(payload, { scope, changed });
+  const leftOut = leftOutRules(payload, { scope, changed });
+  (io.log ?? writeOut)(renderFindings(findings, payload, scope, leftOut));
   const truncated = isTruncated(payload);
   const indeterminate = truncatedVerdictIsIndeterminate(payload, scope, changed);
   return { findings, indeterminate, truncated };

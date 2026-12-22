@@ -8,19 +8,12 @@ import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
  * the card's own general sentence, so no failure ever reads as nothing.
  */
 type JiraFailureKind =
-  | "unavailable"
-  | "draftGone"
-  | "invalid"
-  | "tooLarge"
-  | "connection"
-  | "authentication"
-  | "unsupportedVersion";
+  "unavailable" | "invalid" | "tooLarge" | "connection" | "authentication" | "unsupportedVersion";
 
 const KIND_BY_CODE: Readonly<Record<string, JiraFailureKind>> = {
   CHAT_WRITE_APPROVAL_UNAVAILABLE: "unavailable",
   JIRA_HUMAN_INPUT_UNAVAILABLE: "unavailable",
-  // A staged draft that is gone comes back only when Keiko prepares it again, never by a reload.
-  JIRA_DRAFT_UNAVAILABLE: "draftGone",
+  JIRA_DRAFT_UNAVAILABLE: "unavailable",
   APPROVAL_NOT_FOUND: "unavailable",
   NOT_FOUND: "unavailable",
   VALIDATION_FAILED: "invalid",
@@ -38,7 +31,6 @@ const KIND_BY_CODE: Readonly<Record<string, JiraFailureKind>> = {
 
 export const JIRA_FAILURE_KEYS = {
   unavailable: "chat.jira.failure.unavailable",
-  draftGone: "chat.jira.draft.unavailable",
   invalid: "chat.jira.failure.invalid",
   tooLarge: "chat.jira.failure.tooLarge",
   connection: "chat.jira.failure.connection",

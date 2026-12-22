@@ -2535,24 +2535,12 @@ admits at most eight reports a minute; the rest are refused with 429 and record 
 
 ## Browser handoff delivery
 
-`security.browser-handoff.delivery` is written by the one rule that decides what a browser opener
-receives in place of a pairing URL (ADR-0141 F3): `opener-stdin` where the opener reads the loopback
-URL from its standard input (macOS, Windows), `handoff-page` where a one-shot owner-only `file:` page
-in Keiko's state is written (Linux). `handoff-page-fallback` follows an `opener-stdin` line when the
-macOS opener did not work, for example because application control refuses osascript;
-`openerFailure` says whether it was `not-started`, ended with an error (`exit`) or was killed
-(`signal`), and `failureKind` names the reason. The line records the decision before the opener
+`security.browser-handoff.delivery` is written by `browserHandoffUrl`, the one rule that decides what
+a browser opener receives in place of a pairing URL (ADR-0141 F3): `handoff-page` where a one-shot
+owner-only `file:` page in Keiko's state is written (macOS, Linux), `opener-stdin` where the opener
+reads the loopback URL from its standard input (Windows). It records the decision before the opener
 starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
-`cli.lifecycle.browser-handoff` or of `coding-app-session.browser-open`, the server's Connect
-browser request, whose correlation id the delivery line shares.
-
-A `failureKind` is usually the system error code of a failed start (`EPERM` when application control
-refuses it), `browser-opener-exit` or `browser-opener-signal`. Three more never appear on a delivery
-line, because no second attempt follows them. `browser-opener-timeout`, on both outcome lines, includes
-the Windows program that reached its own time limit; the outcome stays `failed` although the window may
-still open, because nothing confirmed it. Only the server's `coding-app-session.browser-open` names
-`opener-output-limit`, an opener it ended because it printed without end, and `browser-unsupported`, a
-browser Keiko cannot open on that system, such as Safari on Linux.
+`cli.lifecycle.browser-handoff` or of the server's Connect browser request.
 
 ## Operator capability
 

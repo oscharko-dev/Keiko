@@ -13,6 +13,7 @@ import type {
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { removeGitHubConnection, saveGitHubConnection } from "@/lib/github-connectors-api";
+import { notifyGitHubConnectorsChanged } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { GitHubTokenGuidance } from "./GitHubTokenGuidance";
@@ -55,7 +56,7 @@ export function useUnusedConnectionCleanup(): UnusedConnectionCleanup {
   const kept = useRef<string | undefined>(undefined);
   const closed = useRef(false);
   const discard = (connection: GitHubConnectionView): void => {
-    void removeGitHubConnection(connection).catch(recordFailure);
+    void removeGitHubConnection(connection).then(notifyGitHubConnectorsChanged, recordFailure);
   };
   useEffect(() => {
     const saved = created.current;
@@ -169,6 +170,7 @@ export function UnusedConnectionRemoval({
     setFailed(false);
     void removeGitHubConnection(connection)
       .then(() => {
+        notifyGitHubConnectorsChanged();
         onRemoved();
       })
       .catch((error: unknown) => {

@@ -15,6 +15,7 @@ import { gitHubPodChoices, useGitHubPodsCatalog } from "../../useGitHubPodChoice
 import { type PodChoice, usePodChoices } from "../../useJiraPodChoices";
 import { useMcpServerChoices, type McpServerChoice } from "../../useMcpServerChoices";
 import { useCodingWorkbenchKnowledgePods } from "./useCodingWorkbenchKnowledgePods";
+import { admitsNewPick } from "../../podPickAdmission";
 
 /**
  * One rule for every Pod pick (#4698): the request carries the person's pick, and only a list read
@@ -67,7 +68,7 @@ function useGitHubRunSelection(): {
       loading: catalog.loading,
       failed: catalog.failed,
       onChange: (podId): void => {
-        if (catalog.admitPick(podId)) setPicked(podId ?? undefined);
+        if (admitsNewPick(list, podId)) setPicked(podId ?? undefined);
       },
       onRetry: catalog.reload,
     },
@@ -291,7 +292,7 @@ export function useCodingWorkbenchConnectors(
       pods: catalog.pods,
       boundPodId: jiraPodId,
       github: github.menu,
-      knowledge: knowledge.menu,
+      knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
       onJiraAdministrationChange,
       loading: mappedCatalog === undefined ? servers.loading : mappedCatalog === "checking",

@@ -75,51 +75,6 @@ describe("AtlassianConnectorsPanel", () => {
     },
   );
 
-  it("keeps Retry and the focus in the overview's Jira group until the list was read", async () => {
-    const answers: ((read: Promise<readonly AtlassianConnectorMetadata[]>) => void)[] = [];
-    const listConnectors = vi.fn(
-      () =>
-        new Promise<readonly AtlassianConnectorMetadata[]>((resolve) => {
-          answers.push(resolve);
-        }),
-    );
-    const settle = async (read: Promise<readonly AtlassianConnectorMetadata[]>): Promise<void> => {
-      await act(async () => {
-        answers.at(-1)?.(read);
-        await read.catch(() => undefined);
-      });
-    };
-    const lost = (): Promise<never> => Promise.reject(new Error("Synthetic listing failure"));
-    const user = userEvent.setup();
-    render(
-      <AtlassianConnectorsPanel
-        client={makeClient({ listConnectors })}
-        jiraLive
-        createRequest={0}
-      />,
-    );
-    expect(screen.queryByRole("region", { name: "Jira" })).toBeNull();
-    await settle(lost());
-    expect(await screen.findByRole("alert")).toHaveTextContent("Jira Pods could not be loaded.");
-    const retry = screen.getByRole("button", { name: "Retry" });
-    retry.focus();
-    await user.keyboard("[Enter]");
-    expect(retry).toHaveFocus();
-    expect(retry).toHaveAttribute("aria-disabled", "true");
-    expect(screen.queryByRole("alert")).toBeNull();
-    await user.keyboard("[Enter]");
-    expect(listConnectors).toHaveBeenCalledTimes(2);
-    await settle(lost());
-    expect(await screen.findByRole("alert")).toBeVisible();
-    expect(retry).toHaveFocus();
-    await user.keyboard("[Enter]");
-    await settle(Promise.resolve([]));
-    await waitFor(() => expect(retry).not.toBeInTheDocument());
-    const group = screen.getByRole("region", { name: "Jira" });
-    expect(group).toHaveFocus();
-    expect(group).toHaveTextContent("No Jira Pods yet.");
-  });
-
   it("keeps cached connectors visible when a reload fails", async () => {
     const client = makeClient({
       listConnectors: vi
@@ -161,7 +116,7 @@ describe("AtlassianConnectorsPanel", () => {
       listConnectors: vi.fn(
         () =>
           new Promise<readonly AtlassianConnectorMetadata[]>((resolve) => {
-            finish ??= resolve;
+            finish = resolve;
           }),
       ),
     });
@@ -179,65 +134,6 @@ describe("AtlassianConnectorsPanel", () => {
     });
     expect(screen.getByText("Ops")).toBeVisible();
   });
-  it("reads the list again when a connector is added while the list could not be read", async () => {
-    let finish!: (connectors: readonly AtlassianConnectorMetadata[]) => void;
-    const listConnectors = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("Synthetic listing failure"))
-      .mockReturnValue(
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-      );
-    const user = userEvent.setup();
-    render(<AtlassianConnectorsPanel client={makeClient({ listConnectors })} />);
-    await screen.findByRole("alert");
-    await user.click(screen.getByRole("button", { name: "Add connector" }));
-    await user.type(screen.getByLabelText("Name", { exact: true }), "Ops");
-    await user.type(screen.getByLabelText("Address"), "https://x.atlassian.net");
-    await user.type(screen.getByLabelText("Account email"), "me@example.com");
-    await user.type(screen.getByLabelText("Access token"), "synthetic-pat");
-    await user.click(screen.getByRole("button", { name: "Save connector" }));
-    // The new one shows at once; that the others are still being read is said, not passed over.
-    expect(await screen.findByText("Ops")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("aria-disabled", "true");
-    await act(async () => finish([NEWONE, DOCS]));
-    expect(screen.getByText("Docs")).toBeVisible();
-    expect(screen.getByText("Ops")).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  });
-
-  it("ignores the failure of an earlier read once a newer one answered", async () => {
-    let lose!: (reason: Error) => void;
-    const listConnectors = vi
-      .fn()
-      .mockReturnValueOnce(
-        new Promise<never>((_resolve, reject) => {
-          lose = reject;
-        }),
-      )
-      .mockResolvedValue([DOCS]);
-    render(<AtlassianConnectorsPanel client={makeClient({ listConnectors })} />);
-    act(() => window.dispatchEvent(new Event(ATLASSIAN_CONNECTORS_CHANGED_EVENT)));
-    expect(await screen.findByText("Docs")).toBeVisible();
-    // A list that shows a connector never says beside it that there is none.
-    expect(screen.queryByText(/^No connectors yet/u)).toBeNull();
-    await act(async () => lose(new Error("Synthetic late failure")));
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it.each([
-    [false, "Connectors could not be loaded"],
-    [true, "Jira Pods could not be loaded."],
-  ] as const)("names what could not be read (Jira Live: %s)", async (jiraLive, sentence) => {
-    const listConnectors = vi.fn().mockRejectedValue(new Error("Synthetic listing failure"));
-    render(
-      <AtlassianConnectorsPanel client={makeClient({ listConnectors })} jiraLive={jiraLive} />,
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
-  });
-
   it("observes credential changes through an authoritative GET", async () => {
     const client = makeClient({
       listConnectors: vi.fn().mockResolvedValueOnce([DOCS]).mockResolvedValue([]),

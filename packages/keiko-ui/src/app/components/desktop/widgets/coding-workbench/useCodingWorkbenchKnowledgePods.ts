@@ -10,11 +10,12 @@ import {
   isReadyCapsule,
   isReadyCapsuleSet,
   modelMayReadKnowledgePod,
-  useKnowledgeCatalogForSelection,
+  useKnowledgeCatalog,
 } from "../../knowledge-catalog";
 import type { KnowledgePodChoice, KnowledgePodSelectionMenu } from "../../ConnectorsMenu";
 import { admitsNewPick } from "../../podPickAdmission";
 
+const NO_BOUND_SCOPES: readonly [] = [];
 const CAPSULE = "capsule:";
 const CAPSULE_SET = "capsule-set:";
 
@@ -83,7 +84,7 @@ export function useCodingWorkbenchKnowledgePods(): {
   readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly reload: () => void;
 } {
-  const catalog = useKnowledgeCatalogForSelection();
+  const catalog = useKnowledgeCatalog(NO_BOUND_SCOPES);
   const [picked, setPicked] = useState<readonly string[]>([]);
   const failed = catalog.loadError !== null;
   const pods = knowledgePodChoices(catalog.capsules, catalog.capsuleSets);
@@ -106,12 +107,12 @@ export function useCodingWorkbenchKnowledgePods(): {
       loading: catalog.loading,
       failed,
       limit: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
-      onRetry: catalog.refresh,
       onToggle: (podId, on): void => {
-        if (on && (!catalog.isCurrentForSelection() || !admitsNewPick({ failed, pods }, podId)))
-          return;
+        if (on && !admitsNewPick({ failed, pods }, podId)) return;
         setPicked((current) => {
-          const others = current.filter((key) => key !== podId);
+          const others = current.filter(
+            (key) => key !== podId && (!read || pods.some((pod) => pod.id === key)),
+          );
           if (!on) return others;
           // A run reads at most the contract's number of Pods, and every listed pick holds its
           // place even while unavailable: one more is never added, and the person's own

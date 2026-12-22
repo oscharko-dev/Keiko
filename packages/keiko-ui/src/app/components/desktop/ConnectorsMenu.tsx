@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useId, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type {
   CodingWorkbenchMode,
@@ -12,8 +12,7 @@ import type { McpServerCatalogStatus, McpServerChoice } from "./useMcpServerChoi
 import type { PodChoice } from "./useJiraPodChoices";
 import { jiraFailureKey } from "./jiraFailureText";
 import { useFocusFallback } from "./useFocusFallback";
-import { useReadAfterFailure } from "./useReadAfterFailure";
-import { admitsJiraPick, admitsNewPick, type JiraPodSnapshot } from "./podPickAdmission";
+import { admitsJiraPick, type JiraPodSnapshot } from "./podPickAdmission";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -56,11 +55,8 @@ export interface KnowledgePodSelectionMenu {
 
 function knowledgePodHint(
   pod: KnowledgePodChoice,
-  menu: Pick<KnowledgePodSelectionMenu, "loading" | "failed">,
   t: ReturnType<typeof useTranslate>,
 ): string | undefined {
-  if (menu.loading) return t("chat.connectors.checking");
-  if (menu.failed) return undefined;
   if (pod.unavailable === "policy-denied") return t("chat.connectors.knowledgePolicyDenied");
   return pod.ready ? undefined : t("chat.connectors.knowledgeNotReady");
 }
@@ -205,17 +201,10 @@ function ConnectorsIcon(): ReactNode {
   );
 }
 
-/**
- * One switch. `waiting` ends by itself (a change being saved, a list being checked again, a run that
- * holds its connectors): the row does nothing meanwhile but keeps keyboard focus, so the person goes
- * on from where they were. `disabled` is a row that cannot be switched until something else changes.
- */
 function SwitchRow({
   label,
   checked,
   disabled,
-  waiting,
-  reading = false,
   hint,
   tone,
   describedBy,
@@ -223,28 +212,21 @@ function SwitchRow({
 }: {
   readonly label: string;
   readonly checked: boolean;
-  readonly disabled?: boolean | undefined;
-  readonly waiting: boolean;
-  /** The list this row belongs to is being read, so what the row says may change. */
-  readonly reading?: boolean | undefined;
+  readonly disabled: boolean;
   readonly hint?: string | undefined;
   readonly tone?: McpServerChoice["state"] | undefined;
   readonly describedBy?: string | undefined;
-  readonly onToggle: (next: boolean) => void;
+  readonly onToggle: (next: boolean, row: HTMLButtonElement) => void;
 }): ReactNode {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
-      aria-disabled={waiting || undefined}
-      aria-busy={reading || undefined}
       aria-describedby={describedBy}
       className={styles.cmpRow}
-      disabled={!waiting && disabled === true}
-      onClick={() => {
-        if (!waiting) onToggle(!checked);
-      }}
+      disabled={disabled}
+      onClick={(event) => onToggle(!checked, event.currentTarget)}
     >
       <span className={styles.cmpDot} data-tone={tone ?? "connected"} aria-hidden="true" />
       <span className={styles.cmpLabel}>{label}</span>
@@ -276,95 +258,6 @@ function SectionHeader({
           {manageLabel}
         </button>
       )}
-    </div>
-  );
-}
-
-/** The section a repeated action belongs to, so its name says what it acts on. */
-const SectionTitle = createContext("");
-
-/**
- * One provider's section. It owns the keyboard focus of everything in it: whichever control leaves
- * or stops working while it holds focus (a switch, Retry, a clear action), focus goes to the
- * control that takes its place, then to the one before it, then to the section itself. No row or
- * action has to announce that it may leave.
- */
-function ConnectorSection({
-  title,
-  onManage,
-  children,
-}: {
-  readonly title: string;
-  readonly onManage: (() => void) | undefined;
-  readonly children: ReactNode;
-}): ReactNode {
-  const t = useTranslate();
-  const focus = useFocusFallback<HTMLElement>();
-  return (
-    <section {...focus} tabIndex={-1} className={styles.cmpSection} aria-label={title}>
-      <SectionHeader title={title} manageLabel={t("chat.connectors.manage")} onManage={onManage} />
-      <SectionTitle value={title}>{children}</SectionTitle>
-    </section>
-  );
-}
-
-interface CatalogStatusProps {
-  readonly loading: boolean;
-  readonly failed: boolean;
-  /** Whether the section shows any row; rows being read again say so themselves. */
-  readonly empty: boolean;
-  readonly loadingLabel?: string | undefined;
-  readonly failedLabel: string;
-  readonly emptyLabel: string;
-  readonly onRetry: (() => void) | undefined;
-}
-
-function catalogStatusText(props: CatalogStatusProps, loadingLabel: string): string | undefined {
-  if (props.failed) return props.failedLabel;
-  if (props.loading) return props.loadingLabel ?? (props.empty ? loadingLabel : undefined);
-  return props.empty ? props.emptyLabel : undefined;
-}
-
-/** Reads a list again after a failed read; inert while that read runs. */
-function RetryButton({
-  reading,
-  onRetry,
-}: {
-  readonly reading: boolean;
-  readonly onRetry: () => void;
-}): ReactNode {
-  const label = useTranslate()("chat.connectors.reloadList");
-  return (
-    <button
-      type="button"
-      className={styles.cmpManage}
-      aria-label={`${useContext(SectionTitle)}: ${label}`}
-      aria-disabled={reading || undefined}
-      onClick={() => {
-        if (!reading) onRetry();
-      }}
-    >
-      {label}
-    </button>
-  );
-}
-
-/**
- * The one status line of a provider's list: being read, not readable (with the read again) or
- * empty. It stays mounted without text and outside whatever is marked busy (the rows being read), so a
- * screen reader hears each change of it.
- */
-function CatalogStatus(props: CatalogStatusProps): ReactNode {
-  const t = useTranslate();
-  const reading = useReadAfterFailure(props);
-  const loadingLabel = t("githubPods.loading");
-  const text = catalogStatusText(props, loadingLabel) ?? (reading ? loadingLabel : undefined);
-  return (
-    <div className={text === undefined ? styles.cmpStatusIdle : styles.cmpStatus}>
-      <output>{text}</output>
-      {(props.failed || reading) && props.onRetry !== undefined ? (
-        <RetryButton reading={reading} onRetry={props.onRetry} />
-      ) : null}
     </div>
   );
 }
@@ -402,14 +295,22 @@ type ConnectorsPanelBodyProps = Omit<ConnectorsMenuProps, "onOpen">;
 
 function ServerSection(props: ServerSectionProps): ReactNode {
   const t = useTranslate();
+  const focus = useFocusFallback();
   return (
-    <ConnectorSection title={t("chat.connectors.mcp")} onManage={props.onManageServers}>
-      {props.configuredMcpSelection === "unavailable" ? (
-        <output className={styles.cmpEmpty}>{t("chat.connectors.mcpUnavailable")}</output>
-      ) : (
-        <ServerChoices {...props} />
-      )}
-    </ConnectorSection>
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.mcp")}>
+      <div ref={focus.ref} className={styles.cmpRows}>
+        <SectionHeader
+          title={t("chat.connectors.mcp")}
+          manageLabel={t("chat.connectors.manage")}
+          onManage={props.onManageServers}
+        />
+        {props.configuredMcpSelection === "unavailable" ? (
+          <output className={styles.cmpEmpty}>{t("chat.connectors.mcpUnavailable")}</output>
+        ) : (
+          <ServerChoices {...props} leaving={focus.leaving} />
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -424,56 +325,38 @@ interface ServerChoiceRowProps {
   readonly server: McpServerChoice;
   readonly checked: boolean;
   readonly section: ServerSectionProps;
+  readonly leaving: (from: Element) => void;
 }
 
-/** What a row says about its server: that the list is read again, else a refusal, else health. */
-function serverRowState(
-  server: McpServerChoice,
-  refusal: MappedChoiceRefusal | "unconfirmed" | undefined,
-  list: Pick<ServerSectionProps, "loading" | "serversFailed">,
-  t: ReturnType<typeof useTranslate>,
-): { readonly tone: McpServerChoice["state"]; readonly hint: string | undefined } {
-  if (list.loading) return { tone: "idle", hint: t("chat.connectors.checking") };
-  if (list.serversFailed === true || refusal === "unconfirmed")
-    return { tone: "idle", hint: undefined };
-  if (refusal !== undefined)
-    return { tone: "attention", hint: t(MAPPED_MCP_CHOICE_HINTS[refusal]) };
-  return {
-    tone: server.state,
-    hint: server.state === "attention" ? t("chat.connectors.attention") : undefined,
-  };
-}
-
-function serversChecking(section: ServerSectionProps): boolean {
-  return (
-    section.loading ||
-    (section.configuredMcpSelection === "explicit" && section.mappedCatalogStatus === "checking")
-  );
-}
-
-function ServerChoiceRow({ server, checked, section }: ServerChoiceRowProps): ReactNode {
+function ServerChoiceRow({ server, checked, section, leaving }: ServerChoiceRowProps): ReactNode {
   const t = useTranslate();
   const refusal = mappedChoiceRefusal(
     server,
     section.configuredMcpSelection,
     section.mappedCatalogStatus,
   );
-  const unread = section.loading || section.serversFailed === true;
-  const canPick = refusal === undefined && !unread;
+  let hint = server.state === "attention" ? t("chat.connectors.attention") : undefined;
+  let tone = server.state;
+  if (refusal === "unconfirmed") {
+    hint = undefined;
+    tone = "idle";
+  } else if (refusal !== undefined) {
+    hint = t(MAPPED_MCP_CHOICE_HINTS[refusal]);
+    tone = "attention";
+  }
   return (
     <SwitchRow
       label={server.name}
       checked={checked}
-      waiting={
+      disabled={
         section.busy ||
         section.serverSelectionPending === true ||
-        (!checked && serversChecking(section))
+        (!checked && refusal !== undefined)
       }
-      reading={section.loading}
-      disabled={!checked && !canPick}
-      {...serverRowState(server, refusal, section, t)}
-      onToggle={(on) => {
-        if (on && !canPick) return;
+      tone={tone}
+      hint={hint}
+      onToggle={(on, from) => {
+        if (!on && refusal !== undefined) leaving(from);
         section.onServersChange(
           nextServerSelection(
             section.servers,
@@ -489,30 +372,30 @@ function ServerChoiceRow({ server, checked, section }: ServerChoiceRowProps): Re
   );
 }
 
-function ServerChoices(props: ServerSectionProps): ReactNode {
+function ServerChoices({
+  leaving,
+  ...props
+}: ServerSectionProps & { readonly leaving: (from: Element) => void }): ReactNode {
   const t = useTranslate();
   const chosen = props.selectedServers === undefined ? undefined : new Set(props.selectedServers);
   return (
     <div className={styles.cmpRows}>
-      <CatalogStatus
-        loading={props.loading || props.mappedCatalogStatus === "checking"}
-        failed={props.serversFailed === true}
-        empty={props.servers.length === 0}
-        loadingLabel={
-          props.mappedCatalogStatus === "checking"
-            ? t("chat.connectors.mcpMappedChecking")
-            : undefined
-        }
-        failedLabel={t("chat.connectors.mcpLoadFailed")}
-        emptyLabel={t("chat.connectors.noServers")}
-        onRetry={props.onRetryServers}
-      />
+      {props.mappedCatalogStatus === "checking" ? (
+        <output className={styles.cmpEmpty}>{t("chat.connectors.mcpMappedChecking")}</output>
+      ) : null}
+      {props.serversFailed === true ? (
+        <CatalogFailure text={t("chat.connectors.mcpLoadFailed")} onRetry={props.onRetryServers} />
+      ) : null}
+      {props.servers.length === 0 && !props.loading && props.serversFailed !== true ? (
+        <p className={styles.cmpEmpty}>{t("chat.connectors.noServers")}</p>
+      ) : null}
       {props.servers.map((server) => (
         <ServerChoiceRow
           key={server.name}
           server={server}
           checked={chosen?.has(server.name) ?? true}
           section={props}
+          leaving={leaving}
         />
       ))}
     </div>
@@ -525,13 +408,14 @@ interface PodSwitchesProps {
   readonly loading: boolean;
   readonly busy: boolean;
   /** The list could not be read: nothing new can be picked, but a held pick can still be removed. */
-  readonly failed: boolean;
+  readonly failed?: boolean | undefined;
   readonly unavailableLabel: string;
   readonly emptyLabel: string;
   readonly failedLabel: string;
   readonly repairHint: string;
+  readonly canPick?: (pod: PodChoice | undefined) => boolean;
   readonly onChange: (id: string | null) => void;
-  readonly onRetry: (() => void) | undefined;
+  readonly onRetry?: (() => void) | undefined;
 }
 
 // One keyed row per Pod: a held pick the list does not show (yet) is a row of its own with the same
@@ -544,26 +428,38 @@ function podRows(props: PodSwitchesProps): readonly (PodChoice | { readonly id: 
 
 function PodSwitches(props: PodSwitchesProps): ReactNode {
   const t = useTranslate();
+  const focus = useFocusFallback();
   const rows = podRows(props);
+  const checking = props.canPick !== undefined && props.loading;
+  const confirmed = props.canPick === undefined || (!checking && props.failed !== true);
+  const admits =
+    props.canPick ??
+    ((pod: PodChoice | undefined): boolean => props.failed !== true && pod?.ready === true);
   return (
-    <div className={styles.cmpRows}>
-      <CatalogStatus {...props} empty={rows.length === 0} />
+    <div ref={focus.ref} className={styles.cmpRows}>
+      {props.failed === true ? (
+        <CatalogFailure text={props.failedLabel} onRetry={props.onRetry} />
+      ) : null}
+      {rows.length === 0 && !props.loading && props.failed !== true ? (
+        <p className={styles.cmpEmpty}>{props.emptyLabel}</p>
+      ) : null}
       {rows.map((row) => {
         const bound = row.id === props.boundPodId;
         const pod = "ready" in row ? row : undefined;
-        const canPick = !props.loading && admitsNewPick(props, row.id);
+        const tone = pod?.ready === true ? "connected" : "attention";
+        const canPick = admits(pod);
         return (
           <SwitchRow
             key={row.id}
             label={pod?.name ?? props.unavailableLabel}
             checked={bound}
-            waiting={props.busy || (!bound && props.loading)}
-            reading={props.loading}
-            disabled={!bound && !canPick}
-            tone={podTone(pod, props)}
-            hint={podRowHint(pod, props, t)}
-            onToggle={(on) => {
-              if (!on || canPick) props.onChange(on ? row.id : null);
+            disabled={props.busy || (!bound && !canPick)}
+            tone={confirmed ? tone : undefined}
+            hint={checking ? t("chat.connectors.checking") : podRowHint(pod, props, t)}
+            onToggle={(on, from) => {
+              if (on && !canPick) return;
+              if (!on) focus.leaving(from);
+              props.onChange(on ? row.id : null);
             }}
           />
         );
@@ -572,23 +468,35 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
   );
 }
 
-// Only a read list says that a Pod works or needs attention, in its dot and in its hint: one that
-// is being read or could not be read says neither.
-function podTone(
-  pod: PodChoice | undefined,
-  list: { readonly loading: boolean; readonly failed: boolean },
-): McpServerChoice["state"] {
-  if (list.failed || list.loading) return "idle";
-  return pod?.ready === true ? "connected" : "attention";
-}
-
 function podRowHint(
   pod: PodChoice | undefined,
-  props: Pick<PodSwitchesProps, "loading" | "failed" | "repairHint">,
+  props: Pick<PodSwitchesProps, "loading" | "repairHint">,
   t: ReturnType<typeof useTranslate>,
 ): string | undefined {
-  if (props.loading) return t("chat.connectors.checking");
-  return pod === undefined || pod.ready || props.failed ? undefined : props.repairHint;
+  if (pod === undefined) return props.loading ? t("chat.connectors.checking") : undefined;
+  return pod.ready ? undefined : props.repairHint;
+}
+
+// A list that could not be read says so on its own line, whatever rows are still shown, and offers
+// the same read again (#4698 review).
+function CatalogFailure({
+  text,
+  onRetry,
+}: {
+  readonly text: string;
+  readonly onRetry: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className={styles.cmpStatus}>
+      <output>{text}</output>
+      {onRetry === undefined ? null : (
+        <button type="button" className={styles.cmpManage} onClick={onRetry}>
+          {t("chat.connectors.reloadList")}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function jiraSnapshot(props: PodSectionProps): JiraPodSnapshot {
@@ -597,23 +505,30 @@ function jiraSnapshot(props: PodSectionProps): JiraPodSnapshot {
 
 function PodSection(props: PodSectionProps): ReactNode {
   const t = useTranslate();
+  const snapshot = jiraSnapshot(props);
   return (
-    <ConnectorSection title={t("chat.connectors.jira")} onManage={props.onManagePods}>
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.jira")}>
+      <SectionHeader
+        title={t("chat.connectors.jira")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={props.onManagePods}
+      />
       <PodSwitches
         pods={props.pods}
         boundPodId={props.boundPodId}
         loading={props.podsLoading}
-        failed={props.podsFailed}
         busy={props.busy}
+        failed={props.podsFailed}
         unavailableLabel={t("chat.jira.podUnavailable")}
         emptyLabel={t("chat.connectors.noPods")}
         failedLabel={t("chat.connectors.jiraLoadFailed")}
         repairHint={t("chat.jira.verifyRequired")}
+        canPick={(pod) => pod !== undefined && admitsJiraPick(snapshot, pod.id)}
         onChange={props.onPodChange}
         onRetry={props.onRetryPods}
       />
       <JiraAdministrationControl {...props} />
-    </ConnectorSection>
+    </section>
   );
 }
 
@@ -628,17 +543,21 @@ function GitHubPodSection({
 }): ReactNode {
   const t = useTranslate();
   return (
-    <ConnectorSection title={t("chat.connectors.github")} onManage={onManage}>
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.github")}>
+      <SectionHeader
+        title={t("chat.connectors.github")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={onManage}
+      />
       <PodSwitches
         {...menu}
-        onRetry={menu.onRetry}
         busy={busy}
         unavailableLabel={t("chat.connectors.githubUnavailable")}
         emptyLabel={t("githubPods.empty")}
         failedLabel={t("githubPods.loadFailed")}
         repairHint={t("chat.connectors.githubVerify")}
       />
-    </ConnectorSection>
+    </section>
   );
 }
 
@@ -678,16 +597,16 @@ function ClearUnavailableButton({
   onClear,
 }: {
   readonly busy: boolean;
-  readonly onClear: () => void;
+  readonly onClear: (from: Element) => void;
 }): ReactNode {
   const t = useTranslate();
   return (
     <button
       type="button"
       className={styles.cmpManage}
-      aria-disabled={busy || undefined}
-      onClick={() => {
-        if (!busy) onClear();
+      disabled={busy}
+      onClick={(event) => {
+        onClear(event.currentTarget);
       }}
     >
       {t("chat.connectors.clearUnavailable")}
@@ -700,6 +619,7 @@ function unlistedKnowledgeRows(
   menu: KnowledgePodSelectionMenu,
   unlisted: readonly string[],
   busy: boolean,
+  leaving: (from: Element) => void,
   t: ReturnType<typeof useTranslate>,
 ): readonly ReactNode[] {
   const unavailable = t("chat.connectors.knowledgeUnavailable");
@@ -708,11 +628,11 @@ function unlistedKnowledgeRows(
       key={key}
       label={unlisted.length === 1 ? unavailable : `${unavailable} ${String(index + 1)}`}
       checked
-      waiting={busy}
-      reading={menu.loading}
-      tone={podTone(undefined, menu)}
+      disabled={busy}
+      tone="attention"
       hint={menu.loading ? t("chat.connectors.checking") : undefined}
-      onToggle={() => {
+      onToggle={(_on, from) => {
+        leaving(from);
         menu.onToggle(key, false);
       }}
     />
@@ -727,6 +647,7 @@ function knowledgeSwitchRows({
   atLimit,
   busy,
   helpId,
+  leaving,
   t,
 }: {
   readonly menu: KnowledgePodSelectionMenu;
@@ -734,6 +655,7 @@ function knowledgeSwitchRows({
   readonly atLimit: boolean;
   readonly busy: boolean;
   readonly helpId: string;
+  readonly leaving: (from: Element) => void;
   readonly t: ReturnType<typeof useTranslate>;
 }): readonly ReactNode[] {
   const { listed, unlisted } = knowledgeRows(menu, chosen);
@@ -745,19 +667,18 @@ function knowledgeSwitchRows({
           key={pod.id}
           label={pod.name}
           checked={on}
-          waiting={busy || (!on && menu.loading)}
-          reading={menu.loading}
-          disabled={!on && (menu.failed || !pod.ready || atLimit)}
-          tone={podTone(pod, menu)}
-          hint={knowledgePodHint(pod, menu, t)}
+          disabled={busy || (!on && (menu.failed || !pod.ready || atLimit))}
+          tone={pod.ready ? "connected" : "attention"}
+          hint={knowledgePodHint(pod, t)}
           describedBy={helpId}
-          onToggle={(next) => {
+          onToggle={(next, from) => {
+            if (!next) leaving(from);
             menu.onToggle(pod.id, next);
           }}
         />
       );
     }),
-    ...unlistedKnowledgeRows(menu, unlisted, busy, t),
+    ...unlistedKnowledgeRows(menu, unlisted, busy, leaving, t),
   ];
 }
 
@@ -772,25 +693,30 @@ function KnowledgePodSection({
 }): ReactNode {
   const t = useTranslate();
   const helpId = useId();
+  const focus = useFocusFallback();
   const chosen = new Set([...menu.selected, ...(menu.held ?? [])]);
   const atLimit = chosen.size >= menu.limit;
   const { listed, unlisted } = knowledgeRows(menu, chosen);
   return (
-    <ConnectorSection title={t("chat.connectors.knowledge")} onManage={onManage}>
-      <div className={styles.cmpRows}>
-        <CatalogStatus
-          loading={menu.loading}
-          failed={menu.failed}
-          empty={listed.length + unlisted.length === 0}
-          failedLabel={t("chat.connectors.knowledgeLoadFailed")}
-          emptyLabel={t("chat.connectors.noKnowledgePods")}
-          onRetry={menu.onRetry}
-        />
-        {knowledgeSwitchRows({ menu, chosen, atLimit, busy, helpId, t })}
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
+      <SectionHeader
+        title={t("chat.connectors.knowledge")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={onManage}
+      />
+      <div ref={focus.ref} className={styles.cmpRows}>
+        {menu.failed ? (
+          <CatalogFailure text={t("chat.connectors.knowledgeLoadFailed")} onRetry={menu.onRetry} />
+        ) : null}
+        {listed.length === 0 && unlisted.length === 0 && !menu.loading && !menu.failed ? (
+          <p className={styles.cmpEmpty}>{t("chat.connectors.noKnowledgePods")}</p>
+        ) : null}
+        {knowledgeSwitchRows({ menu, chosen, atLimit, busy, helpId, leaving: focus.leaving, t })}
         {unlisted.length > 1 ? (
           <ClearUnavailableButton
             busy={busy}
-            onClear={() => {
+            onClear={(from) => {
+              focus.leaving(from);
               for (const key of unlisted) menu.onToggle(key, false);
             }}
           />
@@ -799,7 +725,7 @@ function KnowledgePodSection({
       {listed.length === 0 ? null : (
         <KnowledgePodHelp id={helpId} atLimit={atLimit} limit={menu.limit} />
       )}
-    </ConnectorSection>
+    </section>
   );
 }
 
@@ -816,23 +742,21 @@ function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const helpId = useId();
   if (props.boundPodId === undefined || props.onJiraAdministrationChange === undefined) return null;
   const boundPodId = props.boundPodId;
-  const bound = props.pods.find((pod) => pod.id === boundPodId);
+  const ready = props.pods.some((pod) => pod.id === boundPodId && pod.ready);
   // A stored grant is always shown as stored and stays revocable, whatever the Jira list says about
   // the Pod right now (#4698 review): a Pod its custody re-verifies is briefly not ready, and the
   // grant applies again once it is. A read list that shows the Pod not ready adds that state as a
   // hint. Switching it on requires the same confirmed snapshot as a new Jira Pod pick.
   const granted = props.jiraAdministrationEnabled === true;
-  const waiting = granted && grantWaits(bound?.ready === true, props);
+  const waiting = granted && grantWaits(ready, props);
   const canSwitchOn = admitsJiraPick(jiraSnapshot(props), boundPodId);
   return (
     <>
       <SwitchRow
         label={t("chat.connectors.jiraAdministration")}
         checked={granted}
-        waiting={props.busy || (!granted && props.podsLoading)}
-        reading={props.podsLoading}
-        disabled={!granted && !canSwitchOn}
-        tone={podTone(bound, { loading: props.podsLoading, failed: props.podsFailed })}
+        disabled={props.busy || (!granted && !canSwitchOn)}
+        tone={waiting ? "attention" : undefined}
         hint={waiting ? t("chat.connectors.jiraAdministrationWaiting") : undefined}
         describedBy={helpId}
         onToggle={(next) => {
@@ -867,11 +791,8 @@ function ModeSection({
             role="radio"
             aria-checked={option.value === mode.value}
             className={styles.cmpMode}
-            disabled={option.disabled}
-            aria-disabled={busy || undefined}
-            onClick={() => {
-              if (!busy) mode.onChange(option.value);
-            }}
+            disabled={busy || option.disabled}
+            onClick={() => mode.onChange(option.value)}
           >
             {option.label}
           </button>
@@ -887,9 +808,14 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
     <>
       <ServerSection {...props} />
       {props.podsUnsupported === true ? (
-        <ConnectorSection title={t("chat.connectors.pods")} onManage={undefined}>
+        <section className={styles.cmpSection} aria-label={t("chat.connectors.pods")}>
+          <SectionHeader
+            title={t("chat.connectors.pods")}
+            manageLabel={t("chat.connectors.manage")}
+            onManage={undefined}
+          />
           <p className={styles.cmpEmpty}>{t("chat.connectors.podsUnsupported")}</p>
-        </ConnectorSection>
+        </section>
       ) : (
         <PodSection {...props} />
       )}
@@ -954,6 +880,9 @@ export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): React
               className={styles.cmpPanel}
               style={disclosure.position}
               aria-label={label}
+              aria-busy={
+                (body.configuredMcpSelection !== "unavailable" && body.loading) || body.busy
+              }
             >
               <ConnectorsPanelBody {...body} />
             </section>,

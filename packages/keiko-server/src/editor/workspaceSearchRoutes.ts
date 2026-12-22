@@ -20,7 +20,6 @@ import {
   validateWorkspaceReplacePreviewRequest,
   validateWorkspaceSearchRequest,
   validateWorkspaceSymbolSearchRequest,
-  WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
 import {
   DEFAULT_SEARCH_LIMITS,
@@ -739,33 +738,27 @@ function buildReplaceApplyResponse(
   return { appliedCount, conflictCount: conflicts.length, conflicts };
 }
 
-type RequestRoot = Awaited<ReturnType<typeof resolveRequestRoot>>;
-
-/** How one route here reads its request: a bounded body, parsed, then validated by the contract. */
-interface SearchRouteRequest<Request extends { readonly root: string }> {
-  readonly maxBytes: number;
-  readonly parse: (body: Record<string, unknown>) => Request;
-  readonly validate: (
-    request: Request,
-  ) => { readonly ok: true } | { readonly ok: false; readonly reasons: readonly string[] };
-}
-
-/** The frame every route here shares: read the request, resolve its root, answer a known failure. */
-async function runSearchRoute<Request extends { readonly root: string }>(
+export async function handleEditorWorkspaceSearch(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  { maxBytes, parse, validate }: SearchRouteRequest<Request>,
-  respond: (request: Request, root: RequestRoot) => Promise<RouteResult>,
 ): Promise<RouteResult> {
-  const body = await readJsonObject(ctx.req, maxBytes);
+  const body = await readJsonObject(ctx.req, MAX_WORKSPACE_SEARCH_BODY_BYTES);
   if (isRouteResult(body)) return body;
-  const request = parse(body);
-  const validation = validate(request);
+  const request = parseWorkspaceSearchRequest(body);
+  const validation = validateWorkspaceSearchRequest(request);
   if (!validation.ok) return invalidRequest(validation.reasons.join("; "));
   return runFilesHandler(async () => {
     const root = await resolveRequestRoot(ctx, deps, request.root);
+    const { canonicalRoot, fs } = root.access;
+    assertAllowedGlobScopes(request);
+    const scope = buildSearchScope(
+      canonicalRoot,
+      fs,
+      request.scopePath === undefined ? [] : [request.scopePath],
+    );
     try {
-      return await respond(request, root);
+      const response = await buildSearchResponse(scope, fs, request, clientAbortSignal(ctx));
+      return { status: 200, body: deps.redactor(response) };
     } catch (error) {
       const routeError = searchRouteErrorResult(error);
       if (routeError !== undefined) return routeError;
@@ -774,45 +767,25 @@ async function runSearchRoute<Request extends { readonly root: string }>(
   });
 }
 
-function requestedSearchScope(
-  { canonicalRoot, fs }: RequestRoot["access"],
-  request: { readonly scopePath?: string | undefined },
-): SearchScope {
-  const { scopePath } = request;
-  return buildSearchScope(canonicalRoot, fs, scopePath === undefined ? [] : [scopePath]);
-}
-
-export function handleEditorWorkspaceSearch(
+export async function handleEditorWorkspaceSymbols(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const route = {
-    maxBytes: MAX_WORKSPACE_SEARCH_BODY_BYTES,
-    parse: parseWorkspaceSearchRequest,
-    validate: validateWorkspaceSearchRequest,
-  };
-  return runSearchRoute(ctx, deps, route, async (request, { access }) => {
-    assertAllowedGlobScopes(request);
-    const scope = requestedSearchScope(access, request);
-    const response = await buildSearchResponse(scope, access.fs, request, clientAbortSignal(ctx));
-    return { status: 200, body: deps.redactor(response) };
-  });
-}
-
-export function handleEditorWorkspaceSymbols(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const route = {
-    maxBytes: MAX_WORKSPACE_SEARCH_BODY_BYTES,
-    parse: parseWorkspaceSymbolSearchRequest,
-    validate: validateWorkspaceSymbolSearchRequest,
-  };
-  return runSearchRoute(ctx, deps, route, async (request, { access }) => {
+  const body = await readJsonObject(ctx.req, MAX_WORKSPACE_SEARCH_BODY_BYTES);
+  if (isRouteResult(body)) return body;
+  const request = parseWorkspaceSymbolSearchRequest(body);
+  const validation = validateWorkspaceSymbolSearchRequest(request);
+  if (!validation.ok) return invalidRequest(validation.reasons.join("; "));
+  return runFilesHandler(async () => {
+    const root = await resolveRequestRoot(ctx, deps, request.root);
+    const { canonicalRoot, fs } = root.access;
     assertAllowedSymbolScope(request);
-    const scope = requestedSearchScope(access, request);
-    const signal = clientAbortSignal(ctx);
-    const response = await buildSymbolSearchResponse(scope, access.fs, request, signal);
+    const scope = buildSearchScope(
+      canonicalRoot,
+      fs,
+      request.scopePath === undefined ? [] : [request.scopePath],
+    );
+    const response = await buildSymbolSearchResponse(scope, fs, request, clientAbortSignal(ctx));
     return { status: 200, body: deps.redactor(response) };
   });
 }
@@ -851,47 +824,66 @@ export function handleEditorWorkspaceSymbols(
 // Everything else on this route keeps the redactor. The SEARCH response is agent-reachable and its
 // snippets can reach a model prompt, so it stays redacted; the APPLY response carries counts plus
 // conflict `detail` strings, which are diagnostics, so it stays redacted too.
-export function handleEditorWorkspaceReplacePreview(
+export async function handleEditorWorkspaceReplacePreview(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const route = {
-    maxBytes: WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES,
-    parse: parseWorkspaceReplacePreviewRequest,
-    validate: validateWorkspaceReplacePreviewRequest,
-  };
-  return runSearchRoute(ctx, deps, route, async (request, { access }) => {
-    const { canonicalRoot, fs } = access;
+  const body = await readJsonObject(ctx.req, MAX_WORKSPACE_SEARCH_BODY_BYTES);
+  if (isRouteResult(body)) return body;
+  const request = parseWorkspaceReplacePreviewRequest(body);
+  const validation = validateWorkspaceReplacePreviewRequest(request);
+  if (!validation.ok) return invalidRequest(validation.reasons.join("; "));
+  return runFilesHandler(async () => {
+    const root = await resolveRequestRoot(ctx, deps, request.root);
+    const { canonicalRoot, fs } = root.access;
     assertAllowedGlobScopes(request);
     const scope = buildSearchScope(canonicalRoot, fs);
-    const signal = clientAbortSignal(ctx);
-    return { status: 200, body: await buildReplacePreviewResponse(scope, fs, request, signal) };
+    try {
+      const response = await buildReplacePreviewResponse(
+        scope,
+        fs,
+        request,
+        clientAbortSignal(ctx),
+      );
+      return { status: 200, body: response };
+    } catch (error) {
+      const routeError = searchRouteErrorResult(error);
+      if (routeError !== undefined) return routeError;
+      throw error;
+    }
   });
 }
 
-export function handleEditorWorkspaceReplaceApply(
+export async function handleEditorWorkspaceReplaceApply(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const route = {
-    maxBytes: MAX_WORKSPACE_REPLACE_APPLY_BODY_BYTES,
-    parse: parseWorkspaceReplaceApplyRequest,
-    validate: validateWorkspaceReplaceApplyRequest,
-  };
-  return runSearchRoute(ctx, deps, route, async (request, root) => {
+  const body = await readJsonObject(ctx.req, MAX_WORKSPACE_REPLACE_APPLY_BODY_BYTES);
+  if (isRouteResult(body)) return body;
+  const request = parseWorkspaceReplaceApplyRequest(body);
+  const validation = validateWorkspaceReplaceApplyRequest(request);
+  if (!validation.ok) return invalidRequest(validation.reasons.join("; "));
+  return runFilesHandler(async () => {
+    const root = await resolveRequestRoot(ctx, deps, request.root);
     const { canonicalRoot, fs } = root.access;
     const resolveAccess = requestRootAccessResolver(ctx, deps, root);
-    assertAllowedApplyFiles(request);
-    const scope = buildSearchScope(canonicalRoot, fs);
-    // A replace a person applies waits for a runtime revert write in flight and lands after it.
-    const response = await runHumanWriteOrBusy(
-      canonicalRoot,
-      () =>
-        Promise.resolve(
-          buildReplaceApplyResponse(scope, fs, request, clientAbortSignal(ctx), resolveAccess),
-        ),
-      ctx.correlationId,
-    );
-    return { status: 200, body: deps.redactor(response) };
+    try {
+      assertAllowedApplyFiles(request);
+      const scope = buildSearchScope(canonicalRoot, fs);
+      // A replace a person applies waits for a runtime revert write in flight and lands after it.
+      const response = await runHumanWriteOrBusy(
+        canonicalRoot,
+        () =>
+          Promise.resolve(
+            buildReplaceApplyResponse(scope, fs, request, clientAbortSignal(ctx), resolveAccess),
+          ),
+        ctx.correlationId,
+      );
+      return { status: 200, body: deps.redactor(response) };
+    } catch (error) {
+      const routeError = searchRouteErrorResult(error);
+      if (routeError !== undefined) return routeError;
+      throw error;
+    }
   });
 }

@@ -28,14 +28,23 @@ import {
   type VoiceDialogState,
 } from "./hooks/voice-dialog-state";
 
-// Display label per persona, for every surface that offers one. Content-free: the label describes the
-// product persona the user picks, never an underlying voice id (which the server resolves and the
-// browser never sees).
-export const PERSONA_KEYS = {
+// Professional-English display label per persona. Content-free: the label describes the product persona
+// the user picks, never an underlying voice id (which the server resolves and the browser never sees).
+const PERSONA_LABEL: Record<VoicePersona, string> = {
+  male: "Male voice",
+  female: "Female voice",
+  neutral: "Neutral voice",
+};
+
+const PERSONA_KEYS = {
   male: "voiceDialog.ui.personaMale",
   female: "voiceDialog.ui.personaFemale",
   neutral: "voiceDialog.ui.personaNeutral",
 } as const satisfies Record<VoicePersona, WidgetMessageKey>;
+
+export function personaLabel(persona: VoicePersona): string {
+  return PERSONA_LABEL[persona];
+}
 
 // Decorative Keiko logo for the dialogue switch; `aria-hidden` so the accessible name comes from the
 // switch's `aria-label`.
@@ -54,6 +63,8 @@ interface VoiceDialogModeSwitchProps {
   readonly buttonRef?: Ref<HTMLButtonElement> | undefined;
 }
 
+const SWITCH_LABEL = "Voice dialogue mode";
+
 export function VoiceDialogModeSwitch({
   active,
   onToggle,
@@ -61,7 +72,6 @@ export function VoiceDialogModeSwitch({
   compact = false,
   buttonRef,
 }: VoiceDialogModeSwitchProps): ReactNode {
-  const label = useOptionalWidgetTranslate()("voiceDialog.ui.mode");
   // role="switch" + aria-checked mirrors the shared Toggle but carries the Keiko logo and tooltip,
   // so screen-reader users hear an on/off control with a stable accessible name (AC4).
   return (
@@ -70,8 +80,8 @@ export function VoiceDialogModeSwitch({
       ref={buttonRef}
       role="switch"
       aria-checked={active}
-      aria-label={label}
-      data-tip={label}
+      aria-label={SWITCH_LABEL}
+      data-tip={SWITCH_LABEL}
       data-active={active ? "true" : "false"}
       disabled={disabled}
       className={`cmp-icon cmp-voice cmp-voice-dialog-logo ui-tip${compact ? " cmp-mode-compact" : ""}`}
@@ -98,8 +108,12 @@ export const VOICE_PROFILE_LABEL_ID = "cmp-voice-dialog-profile-label";
 // guard so the control keeps keyboard focus and screen-reader discoverability while unavailable — a
 // native `disabled` would blur the just-focused control and hide it from AT — mirroring the
 // composer's focusable-but-inert send button and VoiceDictation's busy mic. Each button references a
-// sr-only hint naming the availability condition, so a
+// sr-only hint (distinct ids so both can coexist in the DOM) naming the availability condition, so a
 // screen-reader user hears WHY the control is currently unavailable.
+const INTERRUPT_UNAVAILABLE_HINT = "Available only while the assistant is speaking.";
+const SESSION_INTERRUPT_HINT_ID = "cmp-voice-dialog-interrupt-hint";
+const TURN_INTERRUPT_HINT_ID = "cmp-voice-turn-interrupt-hint";
+
 export interface VoiceDialogInterruptButtonProps {
   readonly iconOnly?: boolean | undefined;
   readonly canInterrupt: boolean;
@@ -176,7 +190,7 @@ export function VoiceProfileSelect({
         value={selected}
         ariaLabelledBy={VOICE_PROFILE_LABEL_ID}
         disabled={disabled}
-        menuTitle={tUi("voiceDialog.ui.voiceProfileTitle")}
+        menuTitle="Voice profile"
         onValueChange={(next) => {
           // KeikoSelect is string-typed; the options are persona enums, so the value is always a valid
           // persona. Guard anyway so a future option never widens the call.
@@ -327,9 +341,7 @@ export function VoiceDialogTurnControls({
   // The mic label changes with capture state so a screen-reader user always hears what the next press
   // does: begin a turn, or end it and send. `speaking` is reflected in the data attribute for styling
   // only; it never widens the accessible name.
-  const micLabel = tUi(
-    listening ? "voiceDialog.ui.stopSpeakingAndSend" : "voiceDialog.ui.startSpeaking",
-  );
+  const micLabel = listening ? "Stop speaking and send" : "Start speaking";
   // Reuse the existing `.cmp-voice-actions` cluster class (globals.css is SHA-pinned, #1300 proof gate);
   // capture / floor state rides on data-* attributes, so no new selector is introduced.
   return (
@@ -348,11 +360,27 @@ export function VoiceDialogTurnControls({
         data-speaking={speaking ? "true" : "false"}
         onClick={onListen}
       >
-        <span aria-hidden="true">
-          {tUi(listening ? "voiceDialog.ui.stop" : "voiceDialog.ui.speak")}
+        <span aria-hidden="true">{listening ? "Stop" : "Speak"}</span>
+      </button>
+      <button
+        type="button"
+        className="cmp-voice-btn"
+        aria-label={tUi("voiceDialog.ui.interruptTheAssistant")}
+        data-tip={tUi("voiceDialog.ui.interruptTheAssistant")}
+        // GEN-UI-A11Y-013: aria-disabled + guarded onClick keep the control focusable and its
+        // availability condition audible; the native `disabled` would blur and hide it.
+        aria-disabled={!canInterrupt}
+        aria-describedby={TURN_INTERRUPT_HINT_ID}
+        onClick={() => {
+          if (!canInterrupt) return;
+          onInterrupt();
+        }}
+      >
+        <span aria-hidden="true">{tUi("voiceDialog.ui.interrupt")}</span>
+        <span id={TURN_INTERRUPT_HINT_ID} className="sr-only">
+          {INTERRUPT_UNAVAILABLE_HINT}
         </span>
       </button>
-      <VoiceDialogInterruptButton canInterrupt={canInterrupt} onInterrupt={onInterrupt} />
     </div>
   );
 }

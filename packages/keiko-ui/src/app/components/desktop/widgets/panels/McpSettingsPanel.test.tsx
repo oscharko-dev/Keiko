@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
-import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffFetchJson, isDeniedError } from "@/lib/http";
 import type {
   McpSettingsSnapshot,
@@ -10,12 +9,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { McpSettingsPanel } from "./McpSettingsPanel";
 
-vi.mock("@/lib/client-diagnostics", async (original) => ({
-  ...(await original<typeof import("@/lib/client-diagnostics")>()),
-  reportClientDiagnostic: vi.fn(),
-}));
-vi.mock("@/lib/http", async (original) => ({
-  ...(await original<typeof import("@/lib/http")>()),
+vi.mock("@/lib/http", () => ({
   bffFetchJson: vi.fn(),
   isDeniedError: vi.fn().mockReturnValue(false),
 }));
@@ -282,10 +276,6 @@ it("keeps connection fields editable during a load failure and preserves the dra
   api.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(empty);
   panel();
   await screen.findByRole("alert");
-  expect(reportClientDiagnostic).toHaveBeenCalledWith(
-    "MCP servers could not be loaded.",
-    expect.objectContaining({ kind: "other" }),
-  );
   expect(screen.queryByLabelText("Server name")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add MCP server" }));
   const name = screen.getByLabelText("Server name");

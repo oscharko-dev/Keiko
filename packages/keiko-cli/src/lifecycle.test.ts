@@ -24,19 +24,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { computeLauncherPairingClaim } from "@oscharko-dev/keiko-server";
 import {
-  BrowserOpenerError,
   WindowsSystemBinaryMissingError,
   type SecurityLogEvent,
-  resolveMacUrlOpener,
 } from "@oscharko-dev/keiko-security";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 
-import {
-  performBrowserHandoff,
-  resolveExternalOpener,
-  runLifecycleCli,
-  safeKillProcess,
-} from "./lifecycle.js";
+import { resolveExternalOpener, runLifecycleCli, safeKillProcess } from "./lifecycle.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
@@ -1096,26 +1089,18 @@ describe("runLifecycleCli", () => {
     // pinned: nothing but these statements may reach PowerShell, and none of them names the URL.
     expect(Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le")).toBe(
       [
-        "Import-Module Microsoft.PowerShell.Management -ErrorAction Stop",
-        "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {",
         "[Console]::Out.Write('KEIKO_PROGRAM_STARTED' + [char]10); [Console]::Out.Flush()",
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
-        "}",
-        "$keikoUrl = ''",
-        "foreach ($line in $input) { $keikoUrl = $line; break }",
-        "if ($keikoUrl -eq '') { exit 3 }",
+        "$keikoUrl = [Console]::In.ReadLine()",
+        "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
         "Start-Process -FilePath $keikoUrl",
       ].join("\n"),
     );
     expect(win.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
     expect(win.args).toHaveLength(4);
     expect(win.timeoutMs).toBe(65_000);
-    // ADR-0141: macOS too reads the URL from standard input; no argument names it.
-    const mac = resolveExternalOpener(url, "darwin");
-    expect(mac).toEqual(resolveMacUrlOpener(url));
-    expect(mac.stdin).toBe(`${url}\n`);
-    expect(mac.args.join(" ")).not.toContain("keiko-app-session");
+    expect(resolveExternalOpener(url, "darwin")).toEqual({ command: "open", args: [url] });
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
 
@@ -1805,23 +1790,6 @@ describe("runLifecycleCli", () => {
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko UI running");
     expect(c.err()).toContain("failed to open http://127.0.0.1:1983");
-  });
-
-  it("does not call a browser that did not answer in time a failure to the person", async () => {
-    const c = makeIo();
-    const events: SecurityLogEvent[] = [];
-    await performBrowserHandoff(
-      "http://127.0.0.1:1983",
-      c.io,
-      () => Promise.reject(new BrowserOpenerError("timeout")),
-      { write: (event): void => void events.push(event) },
-    );
-    expect(c.err()).toBe(
-      "keiko start: the browser did not confirm in time that it opened Keiko. Its window may still appear; if it does not, open http://127.0.0.1:1983 yourself.\n",
-    );
-    expect(events.find((event) => event.op === "cli.lifecycle.browser-handoff")).toMatchObject({
-      extra: { outcome: "failed", failureKind: "browser-opener-timeout" },
-    });
   });
 
   it.each([

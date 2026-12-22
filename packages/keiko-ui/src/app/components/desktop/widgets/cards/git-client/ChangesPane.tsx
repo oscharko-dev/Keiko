@@ -17,7 +17,7 @@ import {
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { hasRepositoryConflicts, MutationOutcome, type BranchReadFailure } from "./git-client-ui";
+import { hasRepositoryConflicts, MutationOutcome } from "./git-client-ui";
 import { HistoryPane } from "./HistoryPane";
 import {
   CHANGES_COUNT_STYLE,
@@ -96,7 +96,7 @@ interface ChangesPaneProps {
   readonly onTabChange: (tab: ChangesTab) => void;
   readonly status: GitRepositoryStatusResponse | null;
   readonly statusLoading: boolean;
-  readonly statusFailure: BranchReadFailure | null;
+  readonly statusError: string | null;
   readonly onRetryStatus: () => void;
   /** Offered in place of the list while the selected folder is not a Git repository. */
   readonly initializeAction: ReactNode;
@@ -134,7 +134,7 @@ export function ChangesPane({
   onTabChange,
   status,
   statusLoading,
-  statusFailure,
+  statusError,
   onRetryStatus,
   initializeAction,
   selectedChangePath,
@@ -230,7 +230,7 @@ export function ChangesPane({
         <ChangesList
           status={status}
           statusLoading={statusLoading}
-          statusFailure={statusFailure}
+          statusError={statusError}
           onRetryStatus={onRetryStatus}
           initializeAction={initializeAction}
           selectedChangePath={selectedChangePath}
@@ -277,7 +277,7 @@ export function ChangesPane({
 function ChangesList({
   status,
   statusLoading,
-  statusFailure,
+  statusError,
   onRetryStatus,
   initializeAction,
   selectedChangePath,
@@ -292,7 +292,7 @@ function ChangesList({
 }: {
   readonly status: GitRepositoryStatusResponse | null;
   readonly statusLoading: boolean;
-  readonly statusFailure: BranchReadFailure | null;
+  readonly statusError: string | null;
   readonly onRetryStatus: () => void;
   readonly initializeAction: ReactNode;
   readonly selectedChangePath: string | null;
@@ -310,7 +310,7 @@ function ChangesList({
   const unavailableState = changesListUnavailableState(
     status,
     statusLoading,
-    statusFailure,
+    statusError,
     onRetryStatus,
     initializeAction,
     optionalT,
@@ -514,16 +514,16 @@ function headStateMessage(
 function changesListUnavailableState(
   status: GitRepositoryStatusResponse | null,
   statusLoading: boolean,
-  statusFailure: BranchReadFailure | null,
+  statusError: string | null,
   onRetryStatus: () => void,
   initializeAction: ReactNode,
   t: ReturnType<typeof useOptionalWidgetTranslate>,
 ): ReactNode | null {
-  if (statusFailure !== null) {
+  if (statusError !== null) {
     return (
       <StatusErrorState
-        timedOut={statusFailure.timedOut}
-        statusError={statusFailure.message}
+        timedOut={status?.reason === "timeout"}
+        statusError={statusError}
         onRetryStatus={onRetryStatus}
         t={t}
       />

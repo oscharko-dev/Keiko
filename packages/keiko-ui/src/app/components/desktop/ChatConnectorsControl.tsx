@@ -21,6 +21,7 @@ import { usePodChoices } from "./useJiraPodChoices";
 import { jiraConnectorFailureCode, jiraFailureCode } from "./jiraFailureText";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
+import { admitsNewPick } from "./podPickAdmission";
 
 export interface ChatConnectorsControlProps {
   readonly chat: Chat;
@@ -210,7 +211,7 @@ function gitHubMenu(
     loading: catalog.loading,
     failed: catalog.failed,
     onChange: (githubPodId): void => {
-      if (catalog.admitPick(githubPodId)) submit({ githubPodId });
+      if (admitsNewPick({ failed: catalog.failed, pods }, githubPodId)) submit({ githubPodId });
     },
     onRetry: catalog.reload,
   };

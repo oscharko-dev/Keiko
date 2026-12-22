@@ -34,10 +34,10 @@ const BLOCKERS = [
 const READINESS = [null, "not-activated", "check-failed", "request-failed"] as const;
 const REPOSITORY = [undefined, true, false] as const;
 
-// A model that works or that failed its check is a verdict, and so is a catalog with nothing left
-// to activate; an unread catalog proves nothing. In each of these a reason must stay a failure.
+// A model that works (activated) or a catalog with nothing left to activate is a verdict; an
+// unread catalog proves nothing. In each of these a reason must stay a failure.
 function verdictKnown(catalog: CatalogVerdicts | null): boolean {
-  return catalog === null || catalog.awaiting === 0 || catalog.awaiting < catalog.configured;
+  return catalog === null || catalog.activated > 0 || catalog.awaiting === 0;
 }
 
 function expectFailedFactKept(facts: SetupFacts, condition: SetupCondition): void {
@@ -64,7 +64,7 @@ function expectRepositoryStep(facts: SetupFacts, condition: SetupCondition): voi
 }
 
 // The invariant that makes the rule safe: a setup hint never hides a check that ran and failed.
-// Whenever a model has a verdict, none is left to activate or the catalog is unknown, a capability
+// Whenever a model works, none is left to activate or the catalog is unknown, a model-capability
 // reason is never softened into a setup step, and a failed readiness fact is always a failure.
 it("never softens a verdict into a setup step", async () => {
   const name = "setup steps only while no model was checked";

@@ -1,8 +1,7 @@
-import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   GitHubConnectionView,
   GitHubPodView,
@@ -19,14 +18,12 @@ import {
   verifyGitHubConnection,
 } from "@/lib/github-connectors-api";
 import {
-  GITHUB_CONNECTORS_CHANGED_EVENT,
   createGitHubPod,
   findGitHubRepository,
   listGitHubPods,
   listGitHubRepositories,
   removeGitHubPod,
   updateGitHubPod,
-  notifyGitHubConnectorsChanged,
 } from "@/lib/github-pods-api";
 import { ApiError } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, type Locale } from "@/lib/i18n";
@@ -34,39 +31,25 @@ import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { formatGitHubResetTime } from "../panels/githubFailureMessage";
 import { GitHubPodsPanel } from "./GitHubPodsPanel";
 
-// A stand-in for one change keeps the change's contract: once it settles, however it ends, the open
-// windows are told to read again (github-pods-api.test.ts holds the real functions to it).
-const { changeMock } = vi.hoisted(() => ({
-  changeMock: (): Mock =>
-    new Proxy(vi.fn(), {
-      apply: async (change, self, input): Promise<unknown> => {
-        try {
-          return await Reflect.apply(change, self, input);
-        } finally {
-          window.dispatchEvent(new Event("keiko:github-connectors-changed"));
-        }
-      },
-    }),
-}));
 vi.mock("@/lib/github-connectors-api", () => ({
-  endGitHubTokenRotation: changeMock(),
+  endGitHubTokenRotation: vi.fn(),
   listGitHubConnections: vi.fn(),
-  removeGitHubConnection: changeMock(),
-  resumeGitHubTokenRotation: changeMock(),
-  rotateGitHubToken: changeMock(),
-  saveGitHubConnection: changeMock(),
-  verifyGitHubConnection: changeMock(),
+  removeGitHubConnection: vi.fn(),
+  resumeGitHubTokenRotation: vi.fn(),
+  rotateGitHubToken: vi.fn(),
+  saveGitHubConnection: vi.fn(),
+  verifyGitHubConnection: vi.fn(),
 }));
 
 type Rotation = Awaited<ReturnType<typeof rotateGitHubToken>>;
 vi.mock("@/lib/github-pods-api", async (original) => ({
   ...(await original<typeof import("@/lib/github-pods-api")>()),
-  createGitHubPod: changeMock(),
+  createGitHubPod: vi.fn(),
   findGitHubRepository: vi.fn(),
   listGitHubPods: vi.fn(),
   listGitHubRepositories: vi.fn(),
-  removeGitHubPod: changeMock(),
-  updateGitHubPod: changeMock(),
+  removeGitHubPod: vi.fn(),
+  updateGitHubPod: vi.fn(),
 }));
 
 const CONNECTION = {
@@ -130,7 +113,6 @@ const LABELS = {
     missing: "Connection missing",
     expired: "Token expired",
     account: "Signed in as synthetic-github · https://github.com",
-    loadFailed: "GitHub Pods could not be loaded.",
     connectionsFailed: "GitHub connections could not be loaded.",
     retry: "Retry",
     partly:
@@ -172,7 +154,6 @@ const LABELS = {
     missing: "Verbindung fehlt",
     expired: "Token abgelaufen",
     account: "Angemeldet als synthetic-github · https://github.com",
-    loadFailed: "GitHub-Pods konnten nicht geladen werden.",
     connectionsFailed: "GitHub-Verbindungen konnten nicht geladen werden.",
     retry: "Erneut versuchen",
     partly:
@@ -359,48 +340,6 @@ describe("GitHub Pods hub", () => {
       edit.queryByRole("button", { name: "Remove unused connection" }),
     ).not.toBeInTheDocument();
   });
-
-  it.each([
-    ["to a new connection when none is left", [], "Access token"],
-    ["to the one that is left", [{ ...CONNECTION, id: "ghc_other" }], undefined],
-  ] as const)(
-    "moves the form %s after a removal whose answer was lost",
-    async (_where, left, tokenField) => {
-      vi.mocked(listGitHubPods).mockResolvedValue([]);
-      vi.mocked(listGitHubConnections)
-        .mockResolvedValueOnce({ connections: [CONNECTION, ...left] })
-        .mockResolvedValue({ connections: left });
-      vi.mocked(listGitHubRepositories).mockResolvedValue({
-        status: "listed",
-        repositories: [ONE],
-      });
-      vi.mocked(removeGitHubConnection).mockImplementationOnce(() => {
-        notifyGitHubConnectorsChanged();
-        return Promise.reject(new TypeError("Failed to fetch"));
-      });
-      const user = userEvent.setup();
-      render(<GitHubPodsPanel />);
-      await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
-      const edit = within(await screen.findByRole("form", { name: "Create GitHub Pod" }));
-      await user.click(edit.getByRole("button", { name: "Remove unused connection" }));
-      if (tokenField !== undefined) {
-        await user.type(await edit.findByLabelText(tokenField), "synthetic-pat");
-        // Coming back from GitHub reads the list again: what was typed stays.
-        vi.mocked(listGitHubConnections).mockReturnValue(new Promise(() => undefined));
-        act(() => window.dispatchEvent(new Event("focus")));
-        expect(edit.getByLabelText(tokenField)).toHaveValue("synthetic-pat");
-        return;
-      }
-      await waitFor(() =>
-        expect(listGitHubRepositories).toHaveBeenLastCalledWith(
-          expect.objectContaining({ id: "ghc_other" }),
-          1,
-          expect.any(AbortSignal),
-        ),
-      );
-      expect(await edit.findByRole("checkbox", { name: "org/one" })).toBeVisible();
-    },
-  );
 
   it("never offers to remove a connection that a Pod uses", async () => {
     vi.mocked(listGitHubPods).mockResolvedValue([POD]);
@@ -1195,17 +1134,6 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(actions).not.toContain(labels.end);
   });
 
-  it("says in the open form that the connections failed only while they are not being read", async () => {
-    const user = userEvent.setup();
-    await showPods(locale, { connectionsFail: true });
-    await choose(user, labels.more, labels.edit);
-    const form = await screen.findByRole("form", { name: labels.edit });
-    expect(await within(form).findByRole("alert")).toHaveTextContent(labels.connectionsFailed);
-    vi.mocked(listGitHubConnections).mockReturnValue(deferred<never>().promise);
-    act(() => window.dispatchEvent(new Event("focus")));
-    expect(within(form).queryByRole("alert")).toBeNull();
-  });
-
   it("lets a Pod be renamed while the connections cannot be read", async () => {
     const user = userEvent.setup();
     // The connection list cannot be read, for example while the store is busy; the Pods can.
@@ -1225,10 +1153,7 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     });
   });
 
-  it.each([
-    ["the window regains the focus", "focus"],
-    ["a connector changed", GITHUB_CONNECTORS_CHANGED_EVENT],
-  ])("refreshes a shown list quietly when %s", async (_when, event) => {
+  it("refreshes a shown list quietly when the window regains the focus", async () => {
     await showPods(locale);
     expect(await screen.findAllByTestId("github-pod")).toHaveLength(2);
     type Listed = Awaited<ReturnType<typeof listGitHubPods>>;
@@ -1239,12 +1164,11 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       }),
     );
     await act(async () => {
-      window.dispatchEvent(new Event(event));
+      window.dispatchEvent(new Event("focus"));
       await Promise.resolve();
     });
-    // The cards stay in place while the refresh is under way: no loading text moves them.
+    // The cards stay while the refresh is under way: no loading text replaces them.
     expect(screen.getAllByTestId("github-pod")).toHaveLength(2);
-    expect(screen.queryByText(locale === "de" ? "Wird geladen …" : "Loading…")).toBeNull();
     await act(async () => {
       settle([POD]);
       await Promise.resolve();
@@ -1366,106 +1290,6 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  // The overview always passes `createRequest`; it hides an empty group, never one being read again.
-  it.each([
-    ["the Pods", true, false],
-    ["the connections", false, true],
-    ["both lists", true, true],
-  ])("keeps Retry in place, inert, while %s are read again", async (_what, pods, connections) => {
-    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
-    localStorage.setItem(I18N_STORAGE_KEY, locale);
-    const lost = new Error("Synthetic listing failure");
-    vi.mocked(listGitHubPods).mockResolvedValue([]);
-    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
-    if (pods) vi.mocked(listGitHubPods).mockRejectedValueOnce(lost);
-    if (connections) vi.mocked(listGitHubConnections).mockRejectedValueOnce(lost);
-    render(
-      <I18nProvider>
-        <GitHubPodsPanel createRequest={0} />
-      </I18nProvider>,
-    );
-    expect(await screen.findByRole("alert")).toBeVisible();
-    const failPods = deferred<undefined>();
-    const settleConnections = deferred<Awaited<ReturnType<typeof listGitHubConnections>>>();
-    vi.mocked(listGitHubPods).mockReturnValueOnce(
-      failPods.promise.then(() => Promise.reject(lost)),
-    );
-    vi.mocked(listGitHubConnections).mockReturnValueOnce(settleConnections.promise);
-    const calls = vi.mocked(listGitHubPods).mock.calls.length;
-    const retry = screen.getByRole("button", { name: labels.retry });
-    retry.focus();
-    const user = userEvent.setup();
-    await user.keyboard("[Enter]");
-    const expectWaiting = (): void => {
-      expect(retry).toHaveFocus();
-      expect(retry).toHaveAttribute("aria-disabled", "true");
-      expect(screen.getByRole("status")).toHaveTextContent(
-        locale === "de" ? "Wird geladen …" : "Loading…",
-      );
-      expect(screen.queryByRole("alert")).toBeNull();
-    };
-    expectWaiting();
-    await user.keyboard("[Enter]");
-    expect(listGitHubPods).toHaveBeenCalledTimes(calls + 1);
-    await act(async () => failPods.resolve(undefined));
-    expectWaiting();
-    await act(async () => settleConnections.resolve({ connections: [CONNECTION] }));
-    expect(screen.getByRole("alert")).toHaveTextContent(labels.loadFailed);
-    expect(retry).toHaveFocus();
-    expect(retry).not.toHaveAttribute("aria-disabled");
-    vi.mocked(listGitHubPods).mockResolvedValueOnce([POD]);
-    await user.keyboard("[Enter]");
-    await waitFor(() => expect(retry).not.toBeInTheDocument());
-    expect(screen.getByRole("region", { name: "GitHub" })).toHaveFocus();
-  });
-
-  it("never calls a list empty that failed while the connections are still being read", async () => {
-    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
-    localStorage.setItem(I18N_STORAGE_KEY, locale);
-    const connections = deferred<Awaited<ReturnType<typeof listGitHubConnections>>>();
-    vi.mocked(listGitHubConnections).mockReturnValue(connections.promise);
-    vi.mocked(listGitHubPods).mockRejectedValue(new Error("Synthetic listing failure"));
-    render(
-      <I18nProvider>
-        <GitHubPodsPanel />
-      </I18nProvider>,
-    );
-    await act(async () => undefined);
-    const loading = locale === "de" ? "Wird geladen …" : "Loading…";
-    expect(screen.getByRole("status")).toHaveTextContent(loading);
-    expect(document.querySelector(".acx-empty")).toBeNull();
-    await act(async () => connections.resolve({ connections: [] }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.loadFailed);
-  });
-
-  it("answers a Retry that finds no Pods in the overview and keeps the focus there", async () => {
-    vi.mocked(listGitHubPods)
-      .mockRejectedValueOnce(new Error("Synthetic listing failure"))
-      .mockResolvedValue([]);
-    vi.mocked(listGitHubConnections).mockResolvedValue({ connections: [] });
-    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
-    localStorage.setItem(I18N_STORAGE_KEY, locale);
-    const user = userEvent.setup();
-    render(
-      <I18nProvider>
-        <GitHubPodsPanel createRequest={0} />
-      </I18nProvider>,
-    );
-    const retry = await screen.findByRole("button", { name: labels.retry });
-    retry.focus();
-    await user.keyboard("[Enter]");
-    await waitFor(() => expect(retry).not.toBeInTheDocument());
-    const group = screen.getByRole("region", { name: "GitHub" });
-    expect(group).toHaveFocus();
-    const empty = locale === "de" ? "Noch keine GitHub-Pods." : "No GitHub Pods yet.";
-    expect(group).toHaveTextContent(empty);
-    // A later refresh of the empty list leaves the line in place instead of blinking.
-    vi.mocked(listGitHubPods).mockReturnValueOnce(deferred<readonly []>().promise);
-    act(() => window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT)));
-    expect(group).toHaveTextContent(empty);
-    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("offers a retry when the connections could not be read", async () => {

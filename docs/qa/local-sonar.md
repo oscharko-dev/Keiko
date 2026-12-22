@@ -21,15 +21,6 @@ minute. This scan is
 not the same analyzer build as SonarCloud's and does not report scanner warnings, so a `PASS` here
 does not predict the pull-request analysis for every rule.
 
-## The early signal in pull-request CI
-
-The `Sonar early signal` job runs this scan on every pull request against `dev` with `--new-lines`,
-so findings on added lines show after some minutes instead of with the SonarCloud step behind the
-coverage shards (#4931). It is not part of the required `ci` result, and an analyzer that does not
-finish is reported as not measured, never as findings. SonarCloud remains the verdict: this scan
-lacks its taint rules (`tssecurity`, `jssecurity`), its `githubactions`, shell and `powershelldre`
-rules, and it judges no coverage.
-
 ## Why this exists — the gap it closes
 
 `npm run check:sonar-rules` runs `eslint-plugin-sonarjs`. That plugin carries **279 rules in every

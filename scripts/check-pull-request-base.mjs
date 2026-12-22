@@ -120,8 +120,8 @@ export function main({
       return 0;
     }
     error(`pull-request-base: ${problem}`);
-  } catch (error_) {
-    const reason = error_ instanceof Error ? error_.message : "unknown error";
+  } catch (failure) {
+    const reason = failure instanceof Error ? failure.message : "unknown error";
     error(`pull-request-base: the base branch could not be verified (${reason})`);
   }
   return 1;

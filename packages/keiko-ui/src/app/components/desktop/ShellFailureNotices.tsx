@@ -2,19 +2,14 @@
 
 // The shell's failure notices: the diagnostic readiness notice and the global failure's report
 // action. Both speak only once something failed, so AppShell loads them, with their Support report
-// code, after the first page (Issue #1207 initial-page budget). Once here, they load the rest of that
-// code too: a report must still be possible after the page has lost Keiko (LAB-0435).
-import { useEffect, type ReactNode } from "react";
+// code, after the first page (Issue #1207 initial-page budget).
+import type { ReactNode } from "react";
 import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
-import { GlobalSupportReportAction, preloadSupportReport } from "./SupportReportButton";
+import { GlobalSupportReportAction } from "./SupportReportButton";
 
 export function ShellFailureNotices({
   health,
 }: Parameters<typeof DiagnosticReadinessNotice>[0]): ReactNode {
-  // Again whenever Keiko's reachability changes: the bounded retries of a failed load may be over.
-  useEffect(() => {
-    preloadSupportReport();
-  }, [health.state]);
   return (
     <>
       <DiagnosticReadinessNotice health={health} />

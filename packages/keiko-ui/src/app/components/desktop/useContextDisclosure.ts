@@ -92,19 +92,16 @@ function routeActionTab(
   actions: HTMLButtonElement[],
   panel: HTMLElement,
 ): boolean {
-  const { target, shiftKey } = event;
-  if (!(target instanceof Node && panel.contains(target))) return true;
-  const next = shiftKey ? actions[0] : actions.at(-1);
-  if (next !== undefined && next !== target && hasActionAhead(target, next, shiftKey)) return false;
-  if (shiftKey) event.preventDefault();
-  trigger.current?.focus();
-  return !shiftKey;
-}
-
-/** Whether `end`, the panel's first or last action, still lies ahead in the direction of the Tab. */
-function hasActionAhead(target: Node, end: Node, backwards: boolean): boolean {
-  const follows = (target.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-  return backwards ? !follows : follows;
+  if (event.target === actions[0] && event.shiftKey) {
+    event.preventDefault();
+    trigger.current?.focus();
+    return false;
+  }
+  if (event.target === actions.at(-1) && !event.shiftKey) {
+    trigger.current?.focus();
+    return true;
+  }
+  return !(event.target instanceof Node && panel.contains(event.target));
 }
 
 export function useContextDisclosure(): ContextDisclosure {

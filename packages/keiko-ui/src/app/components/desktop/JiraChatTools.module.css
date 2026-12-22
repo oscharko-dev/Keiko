@@ -41,10 +41,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.cmpCard:focus-visible {
-  outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 2px;
-}
 .cmpCardBody {
   display: flex;
   flex-direction: column;

@@ -74,12 +74,10 @@ describe("launcher browser handoff", () => {
   });
 
   it("uses fixed application identifiers and argument arrays", () => {
-    const mac = nativeBrowserCommand("firefox", "http://localhost:1983/#synthetic", "darwin");
-    expect(mac?.command).toBe("/usr/bin/osascript");
-    expect(mac?.args.join(" ")).toContain('"org.mozilla.firefox"');
-    // ADR-0141: the URL reaches the opener on its standard input, never in its arguments.
-    expect(mac?.args.join(" ")).not.toContain("localhost:1983");
-    expect(mac?.stdin).toBe("http://localhost:1983/#synthetic\n");
+    expect(nativeBrowserCommand("firefox", "http://localhost:1983/#synthetic", "darwin")).toEqual({
+      command: "/usr/bin/open",
+      args: ["-b", "org.mozilla.firefox", "http://localhost:1983/#synthetic"],
+    });
     expect(nativeBrowserCommand("chrome", "http://localhost:1983", "linux")).toEqual({
       command: "google-chrome",
       args: ["http://localhost:1983"],

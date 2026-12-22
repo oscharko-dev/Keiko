@@ -145,16 +145,7 @@ export interface WorkspaceReplaceApplyResponse {
 }
 
 const MAX_QUERY_LENGTH = 200;
-/** The longest replacement text a preview accepts, in UTF-8 bytes. */
-export const WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES = 64 * 1024;
-// JSON writes one byte of text as at most six (a control character as `\u0001`).
-const JSON_ESCAPE_EXPANSION = 6;
-/**
- * The largest preview request a server reads: the longest valid replacement in its longest JSON
- * form, and as much room for the other fields as a search request has.
- */
-export const WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES =
-  WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES * JSON_ESCAPE_EXPANSION + 64 * 1024;
+const MAX_REPLACEMENT_BYTES = 64 * 1024;
 const MAX_GLOBS = 32;
 const MAX_GLOB_LENGTH = 200;
 export const WORKSPACE_SEARCH_MAX_RESULTS = 200;
@@ -663,7 +654,7 @@ export function validateWorkspaceReplacePreviewRequest(value: unknown): Validati
   if (isRecord(value)) {
     if (typeof value.replacement !== "string") {
       reasons.push("replacement invalid");
-    } else if (utf8ByteLength(value.replacement) > WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES) {
+    } else if (utf8ByteLength(value.replacement) > MAX_REPLACEMENT_BYTES) {
       reasons.push("replacement too large");
     }
     if (!isPositiveIntegerWithin(value.maxFiles, WORKSPACE_REPLACE_MAX_FILES)) {

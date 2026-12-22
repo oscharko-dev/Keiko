@@ -17,14 +17,13 @@ const mocks = vi.hoisted(() => ({
     refreshing: false,
     loadError: null as unknown,
     loaded: true,
-    isCurrentForSelection: (): boolean => true,
     refresh: vi.fn(),
     refreshOnPickerOpen: vi.fn(),
   },
 }));
 vi.mock("../../knowledge-catalog", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../knowledge-catalog")>();
-  return { ...actual, useKnowledgeCatalogForSelection: (): typeof mocks.catalog => mocks.catalog };
+  return { ...actual, useKnowledgeCatalog: (): typeof mocks.catalog => mocks.catalog };
 });
 
 function capsule(id: string, lifecycleState = "ready"): CapsuleListEntry {

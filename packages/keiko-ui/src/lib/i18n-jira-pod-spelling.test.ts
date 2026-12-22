@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ERROR_TEXT_DE_MESSAGES } from "@/app/components/desktop/format-error-i18n.de";
 import { DE_MESSAGES } from "./i18n-messages.de";
 import { OPTIONAL_WIDGET_DE_MESSAGES } from "./i18n-messages.optional.de";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "./i18n-messages.optional.en";
@@ -41,10 +40,10 @@ describe("Jira Pod terminology (#4353)", () => {
     for (const key of keys) {
       expect(OPTIONAL_WIDGET_DE_MESSAGES[key], key).not.toMatch(/\b(?:Sie|Ihnen|Ihr\w*)\b/u);
     }
-    // The Jira authentication refusal of the chat's error texts reads the same way.
-    const texts = Object.entries(ERROR_TEXT_DE_MESSAGES)
-      .filter(([key]) => key.startsWith("chat.error.jiraAuthentication."))
-      .map(([, text]) => text);
+    // The core catalog's Jira authentication refusal reads the same way.
+    const core = readFileSync(join(__dirname, "i18n-messages.de.ts"), "utf8");
+    const refusal = /"chat\.error\.jiraAuthentication\.[a-z]+":\s*"([^"]*)"/gu;
+    const texts = [...core.matchAll(refusal)].map((match) => match[1] ?? "");
     expect(texts).toHaveLength(3);
     for (const text of texts) expect(text).not.toMatch(/\b(?:Sie|Ihnen|Ihr\w*)\b/u);
     expect(texts.join(" ")).toContain(

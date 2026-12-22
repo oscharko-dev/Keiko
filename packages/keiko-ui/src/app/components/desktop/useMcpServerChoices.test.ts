@@ -207,15 +207,11 @@ describe("useMcpServerChoices", () => {
     ]);
     expect(result.current.loading).toBe(false);
     act(() => result.current.reload());
-    // A new read after a failure says that it runs; the failure it answers is no longer shown.
-    expect(result.current.loading).toBe(true);
-    expect(result.current.failed).toBe(false);
     await waitFor(() =>
       expect(result.current.servers).toEqual([
         { name: "build", state: "idle", mappedEligibility: "eligible" },
       ]),
     );
-    expect(result.current.loading).toBe(false);
     expect(result.current.failed).toBe(false);
   });
 
@@ -263,18 +259,9 @@ describe("useMcpServerChoices", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(http.bffFetchJson).toHaveBeenCalledExactlyOnceWith(
-      "/api/mcp/servers",
-      { signal: expect.any(AbortSignal) },
-      { validator: expect.any(Function) },
-    );
-    const { validator } = http.bffFetchJson.mock.calls[0]?.[2] as {
-      validator: (path: string, value: unknown) => unknown;
-    };
-    const good = { servers: [{ name: "wiki" }], connections: [{ name: "wiki" }] };
-    expect(validator("", good)).toBe(good);
-    expect(() => validator("", { servers: [{}] })).toThrow("no valid servers");
-    expect(() => validator("", { ...good, connections: [null] })).toThrow("no valid connections");
+    expect(http.bffFetchJson).toHaveBeenCalledExactlyOnceWith("/api/mcp/servers", {
+      signal: expect.any(AbortSignal),
+    });
   });
 });
 
@@ -296,28 +283,4 @@ it("reads once when its reader is a new function on every render", async () => {
   await waitFor(() => {
     expect(read).toHaveBeenCalledTimes(2);
   });
-});
-
-it("refreshes a list that was read quietly, and drops what a superseded read answers late", async () => {
-  const waiting: ((answer: Promise<McpSettingsSnapshot>) => void)[] = [];
-  // This transport ignores its abort, so a superseded read still answers.
-  const read = (): Promise<McpSettingsSnapshot> =>
-    new Promise((resolve) => {
-      waiting.push(resolve);
-    });
-  const settle = async (index: number, answer: Promise<McpSettingsSnapshot>): Promise<void> => {
-    await act(async () => waiting[index]?.(answer));
-  };
-  const { result } = renderHook(() => useMcpServerChoices(read));
-  await waitFor(() => expect(waiting).toHaveLength(1));
-  await settle(0, Promise.resolve(snapshot([server("wiki")])));
-  act(() => result.current.reload());
-  await waitFor(() => expect(waiting).toHaveLength(2));
-  expect(result.current).toMatchObject({ loading: false, catalogStatus: "checking" });
-  act(() => result.current.reload());
-  await waitFor(() => expect(waiting).toHaveLength(3));
-  await settle(2, Promise.resolve(snapshot([server("build")])));
-  await settle(1, Promise.reject(new Error("synthetic late failure")));
-  expect(result.current).toMatchObject({ failed: false, catalogStatus: "confirmed" });
-  expect(result.current.servers.map(({ name }) => name)).toEqual(["build"]);
 });
