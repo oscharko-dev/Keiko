@@ -52,10 +52,10 @@ export function ComposerNotice({
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content
  * above the textarea, the textarea itself, optional content below it) and the footer row. The
- * desktop chat and the Coding Workbench share this markup, the auto-grow behaviour and the
- * Enter-submits rule, so the two cannot drift apart (AGENTS.md §5). Everything a surface does with
- * the draft — mention pickers, attachments, model choice, voice, run controls — lives in the
- * surface and is passed in as slots or handlers.
+ * desktop chat and the Coding Workbench share this markup and the Enter-submits rule, so the two
+ * cannot drift apart (AGENTS.md §5). Everything a surface does with the draft — mention pickers,
+ * attachments, model choice, voice, run controls — lives in the surface and is passed in as slots or
+ * handlers.
  */
 export interface ComposerShellProps {
   readonly value: string;

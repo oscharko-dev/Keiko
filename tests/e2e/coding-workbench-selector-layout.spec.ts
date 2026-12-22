@@ -59,14 +59,16 @@ async function installRepositoryCatalog(page: Page): Promise<void> {
   );
 }
 
-// How far the scrolling region around a control is from its end.
+// How far the region that scrolls around a control is from its end. One that holds everything without
+// scrolling would prove nothing, so it is an error.
 function distanceFromScrollEnd(control: Element): number {
-  let region = control.parentElement;
-  while (region !== null && !["auto", "scroll"].includes(getComputedStyle(region).overflowY)) {
-    region = region.parentElement;
+  for (let region = control.parentElement; region !== null; region = region.parentElement) {
+    const scrolls = ["auto", "scroll"].includes(getComputedStyle(region).overflowY);
+    if (scrolls && region.scrollHeight > region.clientHeight) {
+      return region.scrollHeight - region.clientHeight - region.scrollTop;
+    }
   }
-  if (region === null) throw new Error("The control is in no scrolling region");
-  return region.scrollHeight - region.clientHeight - region.scrollTop;
+  throw new Error("Nothing around the control scrolls");
 }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {

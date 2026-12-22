@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   componentPath,
@@ -28,8 +28,23 @@ const payload = {
   ],
 };
 
-// The report is printed differently on a GitHub runner. Both forms are named here, so no test depends
-// on the machine it runs on.
+// The report reads its settings from the environment when a caller names none. A test names what it
+// needs, so none depends on the machine it runs on.
+const SETTINGS = [
+  "GITHUB_ACTIONS",
+  "KEIKO_SONAR_SCOPE",
+  "KEIKO_SONAR_NEW_SINCE",
+  "KEIKO_SONAR_CHANGED",
+  "KEIKO_SONAR_CHANGED_JSON",
+];
+beforeEach(() => {
+  for (const name of SETTINGS) vi.stubEnv(name, undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+// The report is printed differently on a GitHub runner.
 const PLACES = [
   ["in a terminal", "false"],
   ["on a GitHub runner", "true"],
