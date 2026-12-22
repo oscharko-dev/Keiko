@@ -92,7 +92,7 @@ async function signInOutcome(pending: Pending, path: string): Promise<Outcome> {
     const state = await signInState(pending, path, lost);
     if (state !== "pending") return state;
     if (Date.now() >= pending.expiresAtMs) return "failed";
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS)); // NOSONAR typescript:S9382 -- the next look at the attempt waits its turn
   }
 }
 

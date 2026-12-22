@@ -105,7 +105,9 @@ describe("action-advisory-watch", () => {
 
   it("names an advisory once when both sources hold it, and skips a withdrawn one", async () => {
     const both = advisoryApi({ database: [{ ghsa_id: ID }], repository: [codeqlAdvisory()] });
-    expect(await affectedPins(both.api, [CODEQL])).toHaveLength(1);
+    expect(await affectedPins(both.api, [CODEQL])).toEqual([
+      { ...CODEQL, id: ID, url: REPOSITORY_URL },
+    ]);
     const withdrawn = advisoryApi({
       database: [{ ghsa_id: ID, withdrawn_at: "2026-12-20T00:00:00Z" }],
     });

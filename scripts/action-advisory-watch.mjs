@@ -108,15 +108,13 @@ async function databaseFindings(api, pin) {
 
 /** Every advisory that covers a pinned version, once, in a stable order. */
 export async function affectedPins(api, pinned) {
-  const found = new Map();
-  for (const pin of pinned) {
-    for (const entry of [
-      ...(await databaseFindings(api, pin)),
-      ...(await repositoryFindings(api, pin)),
-    ]) {
-      found.set(`${entry.repository} ${entry.version} ${entry.id}`, entry);
-    }
-  }
+  // Independent reads; the order of the answers stays, so the repository's link wins over the database's.
+  const answers = await Promise.all(
+    pinned.flatMap((pin) => [databaseFindings(api, pin), repositoryFindings(api, pin)]),
+  );
+  const found = new Map(
+    answers.flat().map((entry) => [`${entry.repository} ${entry.version} ${entry.id}`, entry]),
+  );
   return [...found.keys()]
     .sort((left, right) => left.localeCompare(right))
     .map((key) => found.get(key));

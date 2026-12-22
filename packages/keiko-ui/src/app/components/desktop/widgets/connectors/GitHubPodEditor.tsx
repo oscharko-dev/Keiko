@@ -136,10 +136,10 @@ function heldConnection(
 
 /** Mounted once the connections are known, so the first selection can default to one of them. */
 function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps): ReactNode {
-  const [chosen, setConnectionId] = useState(() => initialConnection(pod, connections));
+  const [chosen, setChosen] = useState(() => initialConnection(pod, connections));
   const connectionId = heldConnection(chosen, pod, connections);
   // Kept from then on: the next read must not move the form back and drop what was typed since.
-  if (connectionId !== chosen) setConnectionId(connectionId);
+  if (connectionId !== chosen) setChosen(connectionId);
   const [displayName, setDisplayName] = useState(pod?.displayName ?? "");
   return (
     <PodEditorForm
@@ -148,7 +148,7 @@ function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps
       onClose={onClose}
       connections={connections}
       connectionId={connectionId}
-      onConnectionChange={setConnectionId}
+      onConnectionChange={setChosen}
       connection={selectConnection(connections.entries, connectionId)}
       displayName={displayName}
       setDisplayName={setDisplayName}

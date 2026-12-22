@@ -11,7 +11,7 @@ import {
   type McpSettingsSnapshot,
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { bffFetchJson, isDeniedError } from "@/lib/http";
+import { isDeniedError } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
