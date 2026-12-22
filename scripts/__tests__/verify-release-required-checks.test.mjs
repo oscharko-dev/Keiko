@@ -285,6 +285,19 @@ describe("resolveWithTreeEvidence", () => {
     }
   });
 
+  it("lets a later skipped run neither prove nor outvote an earlier success", () => {
+    const at = (time, conclusion, id) => ({
+      ...green("ui"),
+      conclusion,
+      id,
+      started_at: `2026-12-22T0${String(time)}:00:00Z`,
+    });
+    const skippedLater = [at(1, "success", 1), at(2, "skipped", 2)];
+    expect(resolveWithTreeEvidence(skippedResult(), skippedLater).ok).toBe(true);
+    const failedBetween = [at(1, "success", 1), at(2, "failure", 2), at(3, "skipped", 3)];
+    expect(resolveWithTreeEvidence(skippedResult(), failedBetween).ok).toBe(false);
+  });
+
   it("lets only the newest run of a check on the head prove it", () => {
     const older = { ...actions("ci"), started_at: "2026-12-21T10:00:00Z" };
     const newer = { ...older, conclusion: "failure", started_at: "2026-12-21T11:00:00Z" };

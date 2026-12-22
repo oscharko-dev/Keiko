@@ -80,23 +80,28 @@ describe("external quality integration configuration", () => {
     );
   });
 
+  it("fails closed when workflow hygiene stops judging the pull-request metadata", () => {
+    const weakened = sources.hygieneWorkflow
+      .replace("      - edited\n", "")
+      .replace("run: node scripts/check-review-bot-suppression.mjs", "run: node --version")
+      .replace("run: node scripts/check-pull-request-base.mjs", "run: node --version");
+    expect(findings({ hygieneWorkflow: weakened })).toEqual([
+      "workflow hygiene must rerun when pull-request metadata changes",
+      "workflow hygiene must reject pull-request metadata that suppresses CodeRabbit",
+      "workflow hygiene must refuse a base branch that CI has not measured",
+    ]);
+  });
+
   it("fails closed when required CI stops aggregating deterministic gates", () => {
     const weakened = sources.ciWorkflow
-      .replace(
-        "types: [opened, reopened, synchronize, ready_for_review, edited]",
-        "types: [opened, reopened, synchronize, ready_for_review]",
-      )
       .replace("npm run check:external-quality-config", "node --version")
-      .replace("run: node scripts/check-review-bot-suppression.mjs", "run: node --version")
       .replace("      - secret-scan", "")
       .replace("      - semantic-duplication", "");
     expect(findings({ ciWorkflow: weakened })).toEqual(
       expect.arrayContaining([
-        "required ci must rerun when pull-request metadata changes",
         "required ci must aggregate the secret scan",
         "required ci must aggregate semantic duplication",
         "required ci must execute check:external-quality-config",
-        "required ci must reject pull-request metadata that suppresses CodeRabbit",
       ]),
     );
   });

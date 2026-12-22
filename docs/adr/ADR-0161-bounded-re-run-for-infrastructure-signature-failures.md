@@ -119,8 +119,8 @@ re-run in `classifyRunJobs`.
 A pull-request run is re-run only while an open pull request has the head it measured **and** no later
 run of the same workflow exists for that branch; otherwise it classifies `superseded`. A re-run keeps
 the event payload of its run: it would enter the pull request's concurrency group, cancel the newer
-run and answer for an old head, base, title or body. A title or body edit starts such a newer run on
-the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
+run and answer for an old head, base, title or body. A reopen, or an edit in `workflow-hygiene.yml`, starts such
+a newer run on the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
 last, right before the re-run. A push in the moment between the answer and the re-run can still be
 overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it.
 

@@ -509,8 +509,8 @@ describe("a run that a newer one replaced", () => {
     expect(hostile.paths.some((path) => path.includes("/pulls"))).toBe(false);
   });
 
-  // A title or body edit starts a newer run on the SAME head. The re-run would cancel it and answer
-  // for the old title and body.
+  // A reopen, or an edit in workflow-hygiene.yml, starts a newer run on the SAME head. The re-run
+  // would cancel it and answer for the old event.
   it.each(["queued", "in_progress", "completed"])(
     "never cancels or outlives a newer %s run of the same head",
     (status) => {

@@ -140,49 +140,29 @@ describe("dev quality workflows", () => {
     }
   });
 
-  // ADR-0157 D5 (amended 2026-11-21): a metadata edit still produces its own required verdict, and
-  // it never cancels the code-head run in flight. It waits in the pull request's one group and then
-  // reuses that run's evidence for an unchanged candidate merge tree (ADR-0178 D6). A push or a base
-  // retarget replaces the candidate and cancels the run that measures the old one.
-  it("reruns CI for metadata edits without displacing code-head evidence", () => {
-    expect(ciWorkflow.on.pull_request.types).toContain("edited");
+  // ADR-0178 D6 (#4931): run 50964411597 measured the whole matrix a second time because somebody
+  // edited the description. GitHub also judges a head by the newest run of a workflow, so a run for
+  // an edit would replace the head's real verdict (#4513). Neither can happen while ci.yml does not
+  // listen to edits.
+  it("starts no CI run for an edit of the title or the description", () => {
+    expect(ciWorkflow.on.pull_request.types).toEqual([
+      "opened",
+      "reopened",
+      "synchronize",
+      "ready_for_review",
+    ]);
     expect(ciWorkflow.concurrency.group).toBe(
       "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}",
     );
     expect(ciWorkflow.concurrency["cancel-in-progress"]).toBe(
-      "${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}",
+      "${{ github.event_name == 'pull_request' }}",
     );
-  });
-
-  // The reuse is only sound while the edit run checks the metadata it carries and every
-  // pull-request run records the candidate merge tree it measured.
-  it("checks the metadata and records the candidate merge tree before the resolver", () => {
-    const steps = ciWorkflow.jobs["verified-tree"].steps;
-    const index = (name) => steps.findIndex((step) => step.name === name);
-    const suppression = index("Reject review-bot suppression in the pull-request metadata");
-    const record = index("Record the candidate merge tree");
-    const bind = index("Bind this run's evidence to its candidate merge tree");
-    const resolve = steps.findIndex((step) => step.id === "resolve");
-    expect(suppression).toBeGreaterThan(-1);
-    expect(steps[suppression].run).toBe("node scripts/check-review-bot-suppression.mjs");
-    expect(steps[suppression].if).toBe("${{ github.event_name == 'pull_request' }}");
-    expect(record).toBeGreaterThan(suppression);
-    expect(steps[record].run).toContain('"$(git rev-parse HEAD)" != "${KEIKO_CANDIDATE_SHA}"');
-    expect(steps[record].env.KEIKO_CANDIDATE_SHA).toBe("${{ github.sha }}");
-    expect(bind).toBeGreaterThan(record);
-    expect(steps[bind].with.name).toBe(
-      "ci-candidate-tree-${{ steps.candidate.outputs.tree }}-base-${{ github.event.pull_request.base.sha }}",
-    );
-    expect(steps[bind].with["if-no-files-found"]).toBe("error");
-    expect(steps[bind].with.overwrite).toBe(true);
-    expect(resolve).toBeGreaterThan(bind);
-    expect(steps[resolve].env.KEIKO_CANDIDATE_TREE_SHA).toBe("${{ steps.candidate.outputs.tree }}");
   });
 
   // PR #3679: a body edit 48 s after a push put two scans of one pull request in flight, SonarCloud
   // refused the push run's older report, and the required `SonarCloud Code Analysis` check on the
   // unchanged head ended `cancelled` with the quality gate OK. ADR-0157 D5 serializes the analysis.
-  it("serializes every SonarCloud analysis of one pull request across code-head and metadata runs", () => {
+  it("serializes every SonarCloud analysis of one pull request across its runs", () => {
     const { concurrency } = ciWorkflow.jobs["coverage-sonar"];
     expect(concurrency).toEqual({
       group:

@@ -90,13 +90,12 @@ describe("CI pull-request lifecycle admission", () => {
     expect(workflow.jobs[id].name).toBe(expected);
   });
 
-  it("retains every live metadata and candidate trigger", () => {
+  it("retains every live candidate trigger", () => {
     expect(workflow.on.pull_request.types).toEqual([
       "opened",
       "reopened",
       "synchronize",
       "ready_for_review",
-      "edited",
     ]);
     expect(workflow.on.merge_group.branches).toContain("dev");
     expect(workflow.on.push.branches).toContain("dev");

@@ -7,11 +7,10 @@ on:
       - epic/updater-reliability
       - "release/**"
   pull_request:
-    # Metadata is merge-relevant evidence: the review-suppression gate reads the PR title/body, and
-    # a base retarget changes the candidate boundary. `edited` therefore must produce a fresh
-    # required verdict even though it does not change repository bytes. Closed metadata events
-    # have no live merge candidate; every candidate job rejects them before checkout.
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    # Not `edited`: a title or a description changes no byte this matrix measures, and a run started
+    # for one would replace the real verdict of the head (ADR-0178 D6). `workflow hygiene` checks
+    # the text, and refuses a base retarget until a push or a reopen starts this workflow again.
+    types: [opened, reopened, synchronize, ready_for_review]
     branches:
       - dev
       - epic/updater-reliability
@@ -38,14 +37,10 @@ permissions: {}
 # indistinguishable from a real defect, and that evidence binds an integration commit nothing else
 # re-measures (Issue #2704).
 concurrency:
-  # One group per pull request (ADR-0157 D5, amended 2026-11-21). A push or a base retarget cancels
-  # the run in flight, whose candidate it replaced. A title or body edit cancels nothing: it waits
-  # as the pending run until the run in flight finishes and then reuses that run's evidence when the
-  # candidate merge tree is unchanged (ADR-0178 D6), so an edit right after a push costs one short
-  # run instead of a second full matrix. Every pull-request run checks the title and body it carries,
-  # so a run that replaces a pending one loses no metadata verdict. Non-PR runs remain groups of one.
+  # One group per pull request (ADR-0157 D5). A push cancels the run in flight, whose candidate it
+  # replaced. Non-PR runs remain groups of one.
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   protected-branch-gate:
@@ -88,7 +83,6 @@ jobs:
       cross-platform-os: ${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}
       browser-engines-relevant: ${{ steps.select.outputs.browser-engines-relevant || steps.classify.outputs.browser-engines-relevant }}
       test-packages: ${{ steps.select.outputs.test-packages }}
-      test-scope: ${{ steps.select.outputs.test-scope || 'full' }}
       test-ui: ${{ steps.select.outputs.test-ui }}
       # docs/qa/hotfix-lane.md: `true` only for an admitted same-repository `hotfix/` pull request.
       hotfix-lane: ${{ steps.hotfix.outputs.hotfix-lane || 'false' }}
@@ -274,50 +268,13 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
-      # The review-bot suppression gate reads only the title and body of this event, so it runs
-      # here, before the resolver: a title- or body-only edit that reuses the earlier evidence of
-      # its candidate merge tree (ADR-0178 D6) still has its metadata checked. This is the gate's
-      # only execution (#4810).
-      - name: Reject review-bot suppression in the pull-request metadata
-        if: ${{ github.event_name == 'pull_request' }}
-        run: node scripts/check-review-bot-suppression.mjs
-      # The name of this artifact records the candidate merge tree this run measures and the base it
-      # was built on. A later title- or body-only edit reuses this run's evidence only when it would
-      # measure exactly the same tree on the same base; a moved `dev` changes both.
-      - name: Record the candidate merge tree
-        id: candidate
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          KEIKO_CANDIDATE_SHA: ${{ github.sha }}
-        run: |
-          if [ "$(git rev-parse HEAD)" != "${KEIKO_CANDIDATE_SHA}" ]; then
-            echo "The checkout is not the candidate merge commit of this event."
-            exit 1
-          fi
-          tree="$(git rev-parse 'HEAD^{tree}')"
-          mkdir -p "${RUNNER_TEMP}/candidate-tree"
-          printf '%s\n' "${tree}" > "${RUNNER_TEMP}/candidate-tree/tree.txt"
-          echo "tree=${tree}" >> "${GITHUB_OUTPUT}"
-      - name: Bind this run's evidence to its candidate merge tree
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-candidate-tree-${{ steps.candidate.outputs.tree }}-base-${{ github.event.pull_request.base.sha }}
-          path: ${{ runner.temp }}/candidate-tree/tree.txt
-          if-no-files-found: error
-          # A re-run of every job uploads the same name in the same run; the tree is the same.
-          overwrite: true
-          retention-days: 30
       - id: resolve
         env:
-          KEIKO_CANDIDATE_TREE_SHA: ${{ steps.candidate.outputs.tree }}
           KEIKO_EVENT_NAME: ${{ github.event_name }}
           KEIKO_HEAD_SHA: ${{ github.sha }}
           KEIKO_REPOSITORY: ${{ github.repository }}
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
-          KEIKO_TEST_SCOPE: ${{ needs.change-scope.outputs.test-scope }}
-          KEIKO_TEST_UI: ${{ needs.change-scope.outputs.test-ui }}
         run: node scripts/resolve-verified-tree-evidence.mjs
       # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
       # re-running the ten coverage suites. For scoped evidence (#4900), re-measure only the
@@ -546,7 +503,7 @@ jobs:
       - run: npm run check:knip
       - run: npm run check:browser-baseline
       - run: npm run check:external-quality-config
-      # Review-bot suppression is judged once, by verified-tree, on the pull-request event that
+      # Review-bot suppression is judged once, by `workflow hygiene`, on the pull-request event that
       # carries the metadata (#4810); on any other event the check has nothing to read.
       - run: npm run check:release-required-workflows
       - run: npm run check:portable-approvals
@@ -2601,42 +2558,6 @@ jobs:
           name: ui-sbom-cyclonedx
           path: ui-sbom.cdx.json
           retention-days: 90
-
-  # ADR-0178 D6: a title- or body-only edit reuses the evidence of an earlier green run on the same
-  # candidate merge tree, so `ui` and `build-scan-sbom-smoke` are skipped. GitHub does not evaluate a
-  # skipped job's name expression, so their checks carry that raw expression instead of the
-  # protected names, and branch protection waits for `ui` and `Build, scan, SBOM, smoke` forever.
-  # This job reports those two protected names for exactly that reuse, and fails closed unless the
-  # resolver verified the tree and named the run whose evidence it reuses.
-  reused-required-checks:
-    name: ${{ matrix.check }}
-    needs: verified-tree
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && needs.verified-tree.outputs.tree-verified == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    strategy:
-      fail-fast: false
-      matrix:
-        check: ["Build, scan, SBOM, smoke", "ui"]
-    steps:
-      - name: Require the verified evidence this check reuses
-        env:
-          VERIFIED_TREE_RESULT: ${{ needs.verified-tree.result }}
-          TREE_VERIFIED: ${{ needs.verified-tree.outputs.tree-verified }}
-          EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
-          EVIDENCE_TREE_SHA: ${{ needs.verified-tree.outputs.evidence-tree-sha }}
-          CHECK_NAME: ${{ matrix.check }}
-        run: |
-          if [ "$VERIFIED_TREE_RESULT" != "success" ] || [ "$TREE_VERIFIED" != "true" ]; then
-            echo "Verified-tree resolution did not verify this candidate tree."
-            exit 1
-          fi
-          if ! printf '%s' "$EVIDENCE_RUN_ID" | grep -Eq '^[0-9]+$' || ! printf '%s' "$EVIDENCE_TREE_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "Verified-tree resolution named no evidence run or tree."
-            exit 1
-          fi
-          echo "${CHECK_NAME}: reused from run ${EVIDENCE_RUN_ID}, which proved tree ${EVIDENCE_TREE_SHA}."
 
   sbom-provenance:
     name: Attest trusted SBOM provenance

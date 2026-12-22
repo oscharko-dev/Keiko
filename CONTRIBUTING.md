@@ -160,10 +160,12 @@ analysis is never reused on `dev`: it runs after every green CI run of a `dev` p
 gates no release (ADR-0131, amended 2026-12-19). Editing a workflow
 changes the tree, so CI changes always measure themselves.
 
-The candidate matrix admits PR events only while their payload state is `open`. Open metadata
-edits and base retargets retain fresh strict verdicts. Closed/merged metadata edits are rejected
-before candidate checkout, including by the aggregate; they do not judge the signed squash commit
-using the obsolete PR base/head. Merge groups, protected pushes and manual dispatch retain their
+The candidate matrix admits PR events only while their payload state is `open`. Editing the title or
+the description does not start it: `workflow hygiene` judges the text in under a minute, and the
+other required checks keep their results. After a change of the base branch `workflow hygiene` stays
+red until a push, or closing and reopening the PR, starts CI against the new base (ADR-0178 D6).
+Closed/merged metadata edits judge nothing, because GitHub would check out the signed squash commit
+with the obsolete PR base/head. Merge groups, protected pushes and manual dispatch retain their
 existing paths (ADR-0139 D4).
 
 Only the repository owner account `oscharko` and the integrator account `HendrikD2005` may authorize

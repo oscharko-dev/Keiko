@@ -20,11 +20,15 @@ on:
       - "release/**"
     # `ready_for_review` comes from osv-scanner.yml's pull-request lane, which this job absorbs. The
     # other three types are GitHub's default set, made explicit so the union is readable in one place.
+    # `edited` belongs to the two pull-request checks at the end of the job: the title and the
+    # description are judged here and start no matrix in ci.yml (ADR-0178 D6). Every gate runs again
+    # on an edit, so the verdict it publishes never hides an earlier red one.
     types:
       - opened
       - ready_for_review
       - reopened
       - synchronize
+      - edited
   # ADR-0139 D7: every required workflow also validates merge-queue groups.
   merge_group:
     branches:
@@ -59,14 +63,21 @@ jobs:
   # then be false, all four gates would skip, and the required context would report green having
   # checked nothing. Under `!= 'failure'` that same mistake runs the gates instead.
   workflow-hygiene:
-    name: workflow hygiene
+    # An edit of a closed or merged pull request has no merge candidate to judge. The other name
+    # keeps it from publishing the required context (ADR-0139 D4), as in ci.yml.
+    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'workflow hygiene' || 'inactive PR - workflow hygiene' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     runs-on: ubuntu-latest
     # ADR-0135 D4: a required workflow carries a repository-owned timeout appropriate to the
     # pull-request feedback loop. The four jobs consolidated here complete in single-digit minutes
     # combined; 15 bounds a hung download or a stalled scanner without truncating a healthy run.
     timeout-minutes: 15
     permissions:
+      # The CI runs of the head, for the base check.
+      actions: read
       contents: read
+      # The base changes of the pull request, for the same check.
+      pull-requests: read
     steps:
       - name: Check out repository
         id: checkout
@@ -148,3 +159,14 @@ jobs:
             --recursive
             --x-exclude=g:**/tests/fixtures/coding-workbench-lab
             ./
+      - name: Reject review-bot suppression in the pull-request metadata
+        # The only execution of this check (#4810): it reads the title and body the event carries.
+        if: ${{ !cancelled() && steps.checkout.outcome != 'failure' && github.event_name == 'pull_request' }}
+        run: node scripts/check-review-bot-suppression.mjs
+      - name: Refuse a base branch that CI has not measured
+        if: ${{ !cancelled() && steps.checkout.outcome != 'failure' && github.event_name == 'pull_request' }}
+        # Two short API reads, and only on an edit.
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-pull-request-base.mjs

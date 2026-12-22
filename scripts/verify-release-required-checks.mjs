@@ -265,8 +265,11 @@ function latestRunsByNameAndApp(runs) {
 
 function treeProofs(treeCheckRuns) {
   // Only the newest run of each check counts: an older success never outvotes a newer failure of
-  // the same check on that head.
-  const runs = Array.isArray(treeCheckRuns) ? treeCheckRuns : [];
+  // the same check on that head. A skipped run measured nothing, so it proves nothing and outvotes
+  // nothing: an edit of the merged pull request leaves one behind (workflow-hygiene.yml).
+  const runs = (Array.isArray(treeCheckRuns) ? treeCheckRuns : []).filter(
+    (run) => run?.conclusion !== "skipped",
+  );
   const green = latestRunsByNameAndApp(runs).filter(
     (run) => run?.status === "completed" && run?.conclusion === "success",
   );

@@ -184,16 +184,16 @@ describe("candidateProvedEveryReusedJob", () => {
     const artifact = { name: "ci-skipped-tests-v1", workflow_run: { id: 1 }, expired: false };
     const accepted = { "/artifacts": { body: { artifacts: [artifact] } } };
     stubFetch({ "/jobs": { body: { jobs } }, ...accepted });
-    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, [], true)).resolves.toBe(true);
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(true);
     await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
 
     stubFetch({ "/jobs": { body: { jobs } }, "/artifacts": { body: { artifacts: [] } } });
-    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, [], true)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
     stubFetch({
       "/jobs": { body: { jobs: jobs.filter(({ name }) => name !== "ui") } },
       ...accepted,
     });
-    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, [], true)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
   });
 
   it("refuses a candidate that SKIPPED one of them", async () => {

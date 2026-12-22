@@ -554,8 +554,8 @@ describe("dev reuse of hotfix evidence", () => {
 
   it("accepts a hotfix run only on a dev push", async () => {
     stubJobs(hotfixRun);
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], true)).resolves.toBe(true);
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], false)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(true);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", false)).resolves.toBe(false);
   });
 
   it("names the lane of the proving run", async () => {
@@ -573,8 +573,8 @@ describe("dev reuse of hotfix evidence", () => {
 
   it("refuses a run without the lane job or with a further skipped gate", async () => {
     stubJobs(hotfixRun.filter((name) => name !== HOTFIX_LANE_JOB_NAME));
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], true)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(false);
     stubJobs(hotfixRun.filter((name) => name !== "Build, scan, SBOM, smoke"));
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", [], true)).resolves.toBe(false);
+    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(false);
   });
 });

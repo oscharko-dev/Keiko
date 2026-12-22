@@ -65,13 +65,16 @@ describe("report-release-timing", () => {
     const table = answers();
     table[`repos/${REPOSITORY}/actions/runs/50807082260`] = {};
     expect(() => releaseTiming({ env, now, runGh: gh(table) })).toThrow(/no usable start and end/u);
-    delete table[`repos/${REPOSITORY}/actions/runs/50807082260`];
+    table[`repos/${REPOSITORY}/actions/runs/50807082260`] = undefined;
     expect(() => releaseTiming({ env, now, runGh: gh(table) })).toThrow(/stable tag build/u);
   });
 
   it("runs last in the publish job, after npm serves the version, and cannot fail the release", () => {
     const workflow = parse(
-      readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"),
+      readFileSync(
+        new globalThis.URL("../../.github/workflows/release.yml", import.meta.url),
+        "utf8",
+      ),
     );
     const job = Object.values(workflow.jobs).find((entry) => entry.name === "Publish to npm");
     expect(job.steps.at(-2).run).toContain("npm run release:publish");

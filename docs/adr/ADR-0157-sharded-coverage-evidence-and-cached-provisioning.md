@@ -11,9 +11,8 @@
   code-head and metadata runs, because SonarCloud refuses the older of two overlapping reports and
   a body edit right after a push left the required `SonarCloud Code Analysis` check `cancelled` on
   an unchanged, clean head (PR #3679). The rest of D5 is unchanged.
-- D5 amended 2026-11-21: a pull request has one workflow-level concurrency group. A push or a base
-  retarget cancels the run in flight; a title or body edit cancels nothing and waits as the pending
-  run, then reuses the evidence of an unchanged candidate merge tree
+- D5 amended 2026-11-21 and 2026-12-22: a pull request has one workflow-level concurrency group. A
+  push cancels the run in flight; an edit of the title, the description or the base starts no CI run
   ([ADR-0178](ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md) D6).
 - Amends: [ADR-0131](ADR-0131-ci-based-sonarcloud-analysis-and-banking-grade-gate.md) (D1, the
   topology of the `coverage-sonar` job; every other ADR-0131 decision stands)
@@ -133,7 +132,14 @@ consumer. This is the same reasoning `.github/zizmor.yml` records for the `cache
 
 **D5 — Superseded pull-request runs are cancelled; integration runs are never grouped at all.**
 For live pull requests, the workflow runs for code-head actions (`opened`, `reopened`, `synchronize`, and
-`ready_for_review`) and for `edited` events. An edit is not executable evidence, but it can change
+`ready_for_review`).
+
+**Amendment (2026-12-22, #4931) — an edit starts no CI run.** The title, the description and the base
+branch are judged by `workflow hygiene` (ADR-0178 D6), so `ci-pr-<number>` holds code-head runs only
+and every newer one cancels the older. The rest of this section up to the paragraph on cancellation
+records the rules this replaced.
+
+Until 2026-12-22 the workflow also ran for `edited` events. An edit is not executable evidence, but it can change
 merge-relevant metadata: `check:review-bot-suppression` reads the title and body, and a base retarget
 changes the candidate boundary. Reusing the preceding green `ci` result would therefore let changed
 metadata bypass the required verdict. The complete pipeline reruns because publishing a lightweight
