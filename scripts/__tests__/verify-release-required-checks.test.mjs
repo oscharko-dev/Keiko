@@ -285,19 +285,6 @@ describe("resolveWithTreeEvidence", () => {
     }
   });
 
-  it("lets a later skipped run neither prove nor outvote an earlier success", () => {
-    const at = (time, conclusion, id) => ({
-      ...green("ui"),
-      conclusion,
-      id,
-      started_at: `2026-12-22T0${String(time)}:00:00Z`,
-    });
-    const skippedLater = [at(1, "success", 1), at(2, "skipped", 2)];
-    expect(resolveWithTreeEvidence(skippedResult(), skippedLater).ok).toBe(true);
-    const failedBetween = [at(1, "success", 1), at(2, "failure", 2), at(3, "skipped", 3)];
-    expect(resolveWithTreeEvidence(skippedResult(), failedBetween).ok).toBe(false);
-  });
-
   it("lets only the newest run of a check on the head prove it", () => {
     const older = { ...actions("ci"), started_at: "2026-12-21T10:00:00Z" };
     const newer = { ...older, conclusion: "failure", started_at: "2026-12-21T11:00:00Z" };
@@ -370,6 +357,43 @@ describe("resolveWithTreeEvidence", () => {
       ),
     ).toEqual([]);
     expect(pullRequestEventCheckRuns([prRun], undefined, head)).toEqual([]);
+  });
+
+  // An edit of the merged pull request leaves a skipped run that judged nothing. A job skipped before
+  // the merge, for example because one it needs had failed, still outvotes an earlier success.
+  it("ignores a skipped check only when it started after the merge", () => {
+    const head = "b".repeat(40);
+    const mergedAt = "2026-12-21T12:00:00Z";
+    const suites = pullRequestRuns(head).workflow_runs;
+    const at = (time, conclusion) => ({
+      ...actionsSuccess("ui"),
+      conclusion,
+      started_at: `2026-12-21T${time}Z`,
+    });
+    const proof = at("10:00:00", "success");
+    const kept = (later, merged) =>
+      pullRequestEventCheckRuns([proof, later], suites, head, merged).includes(later);
+    expect(kept(at("13:00:00", "skipped"), mergedAt)).toBe(false);
+    for (const time of ["11:00:00", "12:00:00"])
+      expect(kept(at(time, "skipped"), mergedAt)).toBe(true);
+    expect(kept(at("13:00:00", "failure"), mergedAt)).toBe(true);
+    for (const unusable of [undefined, null, "soon"]) {
+      expect(kept(at("13:00:00", "skipped"), unusable)).toBe(true);
+    }
+    const reused = {
+      failed: [{ name: "ui", state: "skipped", appId: 15368 }],
+      missing: [],
+      ok: false,
+      passed: [],
+      pending: [],
+    };
+    const provesUi = (later) =>
+      resolveWithTreeEvidence(
+        reused,
+        pullRequestEventCheckRuns([proof, later], suites, head, mergedAt),
+      ).ok;
+    expect(provesUi(at("13:00:00", "skipped"))).toBe(true);
+    expect(provesUi(at("11:00:00", "skipped"))).toBe(false);
   });
 
   it("takes evidence only from the pull request merged as this commit", () => {

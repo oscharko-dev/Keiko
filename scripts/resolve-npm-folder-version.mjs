@@ -32,7 +32,7 @@ export function resolveNpmFolderVersion({ env, rootPackage, runGh, runNpm }) {
     packageName: rootPackage.name,
     repository: env.GITHUB_REPOSITORY,
     runGh,
-    runNpm,
+    runNpm: (args) => runNpm([...args, PUBLIC_REGISTRY]),
     version,
   });
   if (reason !== undefined && env.GITHUB_EVENT_NAME !== "pull_request")
@@ -52,7 +52,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import
       env,
       rootPackage: JSON.parse(readFileSync("package.json", "utf8")),
       runGh,
-      runNpm: (args) => spawnHostExecutable("npm", [...args, PUBLIC_REGISTRY], { env }),
+      runNpm: (args) => spawnHostExecutable("npm", args, { env }),
     }),
   );
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { releaseTiming } from "../report-release-timing.mjs";
@@ -14,7 +14,6 @@ const env = {
   GITHUB_SHA: SHA,
   PORTABLE_ASSETS_RUN_ID: "50807082260",
 };
-const now = "2026-12-21T14:36:00Z";
 
 // The recorded times of the 1.7.2 release.
 function answers() {
@@ -39,7 +38,10 @@ function answers() {
 const spec = { name: "@oscharko-dev/keiko", version: "1.7.2" };
 
 function npm(publishedAt = "2026-12-21T13:55:00.000Z") {
-  return () => ({ status: 0, stdout: JSON.stringify({ "1.7.1": now, "1.7.2": publishedAt }) });
+  return () => ({
+    status: 0,
+    stdout: JSON.stringify({ "1.7.1": "2026-12-22T00:00:00.000Z", "1.7.2": publishedAt }),
+  });
 }
 
 function gh(table) {
@@ -52,23 +54,26 @@ function gh(table) {
 }
 
 describe("report-release-timing", () => {
+  // The end is npm's own publish time, not the later end of the job.
   it("names the minutes from merge to npm and of every phase", () => {
-    expect(releaseTiming({ env, now, runGh: gh(answers()), runNpm: npm(), spec }).line).toBe(
-      "Release timing of v1.7.2: 92 min from merge to npm (merge to tag build 2, tag build 33, " +
-        "tag build to publish 14, publish until npm serves it 43).",
+    const runNpm = vi.fn(npm());
+    expect(releaseTiming({ env, runGh: gh(answers()), runNpm, spec }).line).toBe(
+      "Release timing of v1.7.2: 51 min from merge to npm (merge to tag build 2, tag build 33, " +
+        "tag build to publish 14, publish run to npm 2).",
     );
+    // Without `--prefer-online` npm may answer from a cache that does not know the version yet.
+    expect(runNpm.mock.calls).toEqual([
+      [["view", "@oscharko-dev/keiko", "time", "--json", "--prefer-online"]],
+    ]);
   });
 
   it.each([
-    ["a missing build id", { PORTABLE_ASSETS_RUN_ID: "" }, now, /stable tag build is missing/u],
-    ["a malformed commit", { GITHUB_SHA: "dev" }, now, /release commit is missing or malformed/u],
-    ["a clock before the publish", {}, "2026-12-21T13:00:00Z", /no usable start and end/u],
-    ["an unreadable clock", {}, "later", /no usable start and end/u],
-  ])("reports no number for %s", (_label, change, end, message) => {
+    ["a missing build id", { PORTABLE_ASSETS_RUN_ID: "" }, /stable tag build is missing/u],
+    ["a malformed commit", { GITHUB_SHA: "dev" }, /release commit is missing or malformed/u],
+  ])("reports no number for %s", (_label, change, message) => {
     expect(() =>
       releaseTiming({
         env: { ...env, ...change },
-        now: end,
         runGh: gh(answers()),
         runNpm: npm(),
         spec,
@@ -79,11 +84,11 @@ describe("report-release-timing", () => {
   it("reports no number for a run without times or a failed read", () => {
     const table = answers();
     table[`repos/${REPOSITORY}/actions/runs/50807082260`] = {};
-    expect(() => releaseTiming({ env, now, runGh: gh(table), runNpm: npm(), spec })).toThrow(
+    expect(() => releaseTiming({ env, runGh: gh(table), runNpm: npm(), spec })).toThrow(
       /no usable start and end/u,
     );
     table[`repos/${REPOSITORY}/actions/runs/50807082260`] = undefined;
-    expect(() => releaseTiming({ env, now, runGh: gh(table), runNpm: npm(), spec })).toThrow(
+    expect(() => releaseTiming({ env, runGh: gh(table), runNpm: npm(), spec })).toThrow(
       /stable tag build/u,
     );
   });
@@ -98,7 +103,7 @@ describe("report-release-timing", () => {
     ["npm cannot date", npm(null), /not published by this attempt/u],
     ["of a failed lookup", () => ({ status: 1, stdout: "" }), /did not say when/u],
   ])("reports no number for a version %s", (_label, runNpm, message) => {
-    expect(() => releaseTiming({ env, now, runGh: gh(answers()), runNpm, spec })).toThrow(message);
+    expect(() => releaseTiming({ env, runGh: gh(answers()), runNpm, spec })).toThrow(message);
   });
 
   // The advance repeats a first attempt that got no runner; the attempt that publishes reports.
@@ -106,8 +111,8 @@ describe("report-release-timing", () => {
     const table = answers();
     table[`repos/${REPOSITORY}/actions/runs/50815635362`].run_started_at = "2026-12-21T14:20:00Z";
     const report = (publishedAt) =>
-      releaseTiming({ env, now, runGh: gh(table), runNpm: npm(publishedAt), spec });
-    expect(report("2026-12-21T14:25:00Z").line).toContain("92 min");
+      releaseTiming({ env, runGh: gh(table), runNpm: npm(publishedAt), spec });
+    expect(report("2026-12-21T14:25:00Z").line).toContain("81 min");
     expect(() => report("2026-12-21T13:55:00Z")).toThrow(/not published by this attempt/u);
   });
 

@@ -111,5 +111,5 @@ The lane takes about 25 minutes out of the pull request and keeps the dev run at
 moving the npm qualification into the tag build takes about 12 minutes out of the release run. A
 release run that has to execute the customer-shape journey or the macOS native boundary itself
 takes that job's time on top. An attempt that publishes the version and succeeds reports the measured minutes from
-the merge to npm in the run summary (`scripts/report-release-timing.mjs`), to compare with the rows
+the merge to the publish time npm records in the run summary (`scripts/report-release-timing.mjs`), to compare with the rows
 after the merge.

@@ -8,12 +8,16 @@ import {
   api,
   candidateProvedEveryReusedJob,
   publish,
+  REUSED_JOB_NAMES,
+  REUSED_JOB_PREFIXES,
   requireEnv,
   resolveEvidence,
   resolveGreenPullRequestRun,
   resolveMergedPullRequest,
   resolveTreeSha,
 } from "../resolve-verified-tree-evidence.mjs";
+
+import { HOTFIX_LANE_JOB_NAME, HOTFIX_SKIPPED_JOB_NAMES } from "../lib/hotfix-lane.mjs";
 
 // ADR-0178. This resolver decides whether a required matrix runs at all, so every path that can
 // answer "reuse" must be exercised directly rather than through a subprocess: a subprocess proves
@@ -135,6 +139,12 @@ describe("resolveMergedPullRequest", () => {
     await expect(resolveMergedPullRequest(REPO, SHA, TOKEN)).resolves.toBeNull();
   });
 });
+
+/** Every job a full pull-request run reports, as `[name, conclusion]` records. */
+const FULL_RUN_JOBS = [
+  ...REUSED_JOB_NAMES,
+  ...REUSED_JOB_PREFIXES.map((prefix) => `${prefix} (ubuntu-latest)`),
+].map((name) => ({ name, conclusion: "success" }));
 
 describe("candidateProvedEveryReusedJob", () => {
   const originalFetch = globalThis.fetch;
@@ -272,6 +282,10 @@ describe("candidateProvedEveryReusedJob", () => {
   );
 });
 
+function greenRun(id) {
+  return { id, conclusion: "success", event: "pull_request", head_sha: HEAD };
+}
+
 describe("resolveGreenPullRequestRun", () => {
   const originalFetch = globalThis.fetch;
   afterEach(() => {
@@ -288,6 +302,32 @@ describe("resolveGreenPullRequestRun", () => {
     await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
   });
 
+  it("asks for the green pull-request runs of the head and returns the first that proved all", async () => {
+    const calls = stubFetch({
+      "/runs/1/jobs": { body: { jobs: FULL_RUN_JOBS.slice(1) } },
+      "/runs/2/jobs": { body: { jobs: FULL_RUN_JOBS } },
+      "/runs?": { body: { workflow_runs: [greenRun(1), greenRun(2)] } },
+    });
+    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toEqual({
+      runId: 2,
+    });
+    expect(calls[0]).toBe(
+      `https://api.github.com/repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${HEAD}&event=pull_request&status=success&per_page=20`,
+    );
+  });
+
+  it.each([
+    ["another event", { event: "workflow_dispatch" }],
+    ["another head", { head_sha: SHA }],
+    ["no event", { event: undefined }],
+  ])("skips a green run of %s even when the answer lists it", async (_label, change) => {
+    stubFetch({
+      "/jobs": { body: { jobs: FULL_RUN_JOBS } },
+      "/runs?": { body: { workflow_runs: [{ ...greenRun(1), ...change }] } },
+    });
+    await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
+  });
+
   it("skips a run whose conclusion is not success", async () => {
     stubFetch({ "/runs": { body: { workflow_runs: [{ id: 1, conclusion: "failure" }] } } });
     await expect(resolveGreenPullRequestRun(REPO, HEAD, "ci.yml", TOKEN)).resolves.toBeNull();
@@ -299,10 +339,9 @@ describe("resolveEvidence", () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
-    // A CI runner sets GITHUB_EVENT_PATH to its own event; an `edited` run would otherwise drive
-    // the pull-request branch with that payload instead of the fixture below.
-    delete process.env.GITHUB_EVENT_PATH;
-    delete process.env.KEIKO_CANDIDATE_TREE_SHA;
+    // A CI runner sets both to its own values, and both choose the lane or the workflow.
+    delete process.env.GITHUB_REF;
+    delete process.env.KEIKO_WORKFLOW_FILE;
     process.env.KEIKO_EVENT_NAME = "push";
     process.env.KEIKO_REPOSITORY = REPO;
     process.env.KEIKO_HEAD_SHA = SHA;
@@ -352,6 +391,48 @@ describe("resolveEvidence", () => {
     const result = await resolveEvidence();
     expect(result.verified).toBe(false);
     expect(result.reason).toContain("tree differs");
+  });
+
+  describe("on an integration commit whose tree the pull request proved", () => {
+    const pull = { number: 1, merged_at: "x", merge_commit_sha: SHA, head: { sha: HEAD } };
+    const hotfixJobs = [
+      ...FULL_RUN_JOBS.filter(({ name }) => !HOTFIX_SKIPPED_JOB_NAMES.includes(name)),
+      { name: HOTFIX_LANE_JOB_NAME, conclusion: "success" },
+    ];
+
+    function integrate(jobs) {
+      return stubFetch({
+        "/pulls": { body: [pull] },
+        "/jobs": { body: { jobs } },
+        "/runs?": { body: { workflow_runs: [greenRun(9)] } },
+        "/commits/": { body: { commit: { tree: { sha: TREE } } } },
+      });
+    }
+
+    const proven = (lane) => ({ verified: true, runId: 9, headSha: HEAD, treeSha: TREE, lane });
+
+    it.each([
+      ["push", "refs/heads/dev"],
+      ["push", "refs/heads/release/2.0"],
+      ["merge_group", "refs/heads/gh-readonly-queue/dev/pr-1"],
+    ])("reuses a full run on %s of %s", async (event, ref) => {
+      process.env.KEIKO_EVENT_NAME = event;
+      process.env.GITHUB_REF = ref;
+      integrate(FULL_RUN_JOBS);
+      await expect(resolveEvidence()).resolves.toEqual(proven("full"));
+    });
+
+    // Only a dev push accepts the hotfix lane, and its verdict must say so.
+    it("reuses an admitted hotfix only on a push to dev", async () => {
+      integrate(hotfixJobs);
+      process.env.GITHUB_REF = "refs/heads/dev";
+      await expect(resolveEvidence()).resolves.toEqual(proven("hotfix"));
+      process.env.GITHUB_REF = "refs/heads/release/2.0";
+      await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
+      process.env.GITHUB_REF = "refs/heads/dev";
+      process.env.KEIKO_EVENT_NAME = "merge_group";
+      await expect(resolveEvidence()).resolves.toMatchObject({ verified: false });
+    });
   });
 
   it("refuses when the head has no complete green run", async () => {

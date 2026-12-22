@@ -36,6 +36,8 @@ describe("npm folder qualification version (#4931)", () => {
     const { report, runGh, runNpm } = run();
     expect(report().outputs).toBe("version=1.7.2\npublishable=true\n");
     expect(runNpm.mock.calls[0][0]).toContain("@oscharko-dev/keiko@1.7.2");
+    // A mirror configured on the machine must not answer for the public registry.
+    expect(runNpm.mock.calls[0][0].at(-1)).toBe("--registry=https://registry.npmjs.org/");
     expect(runGh.mock.calls[0][0].join(" ")).toContain("repos/owner/repo/releases/tags/v1.7.2");
   });
 

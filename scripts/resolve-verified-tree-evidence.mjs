@@ -199,8 +199,15 @@ export async function resolveGreenPullRequestRun(
     return null;
   }
   for (const candidate of candidates) {
-    const run = /** @type {{ id?: unknown, conclusion?: unknown }} */ (candidate);
+    const run =
+      /** @type {{ id?: unknown, conclusion?: unknown, event?: unknown, head_sha?: unknown }} */ (
+        candidate
+      );
     if (typeof run.id !== "number" || run.conclusion !== "success") {
+      continue;
+    }
+    // Asked for in the query and checked again: a run of another event or head proves another tree.
+    if (run.event !== "pull_request" || run.head_sha !== headSha) {
       continue;
     }
     if (await candidateProvedEveryReusedJob(repo, run.id, token, separateDevCoverage)) {

@@ -119,7 +119,7 @@ export async function resolveReusableCoverage(readScope = readScopedSelection) {
   if (!RUN_ID.test(runId)) return { reusable: false, reason: "evidence run id malformed" };
   const repo = requireEnv("KEIKO_REPOSITORY");
   const token = requireEnv("KEIKO_TOKEN");
-  // One query per name, as `runRecordedCandidateTree` does: a run carries trace, SBOM and evidence
+  // One query per name, as `runRecordedArtifact` does: a run carries trace, SBOM and evidence
   // artifacts too, so an unfiltered first page could cut a coverage artifact off and silently
   // re-run the suites. A name query answers every artifact of that name, duplicates included.
   const artifacts = [];

@@ -86,6 +86,7 @@ describe("action-advisory-watch", () => {
 
   it.each([
     ["the action's own name", "@github/CodeQL-Action"],
+    ["the name of the action's npm package", "codeql"],
     ["no name", undefined],
     ["another name, but under no ecosystem", "x", ""],
     ["another name, but under other", "x", "other"],

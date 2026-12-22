@@ -70,13 +70,15 @@ function finding({ repository, version }, advisory, base) {
 /**
  * An advisory for another package of the same repository says nothing about its action. Only an
  * entry that names another ecosystem and a package unlike the action's own name is left out: a
- * publisher may file an advisory for a JavaScript action under npm.
+ * publisher may file an advisory for a JavaScript action under npm, and the package of `codeql-action`
+ * is called `codeql` there.
  */
 function concernsAction(vulnerability, repository) {
   const ecosystem = vulnerability?.package?.ecosystem ?? "";
   const name = (vulnerability?.package?.name ?? "").toLowerCase();
   if (["", "actions", "other"].includes(ecosystem) || name === "") return true;
-  return name.includes(repository.split("/")[1].toLowerCase());
+  const action = repository.split("/")[1].toLowerCase();
+  return name.includes(action) || action.includes(name);
 }
 
 async function repositoryFindings(api, pin) {

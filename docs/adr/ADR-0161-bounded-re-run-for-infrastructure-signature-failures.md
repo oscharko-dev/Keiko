@@ -138,7 +138,8 @@ signature, so it also keeps a failed run `genuine`.
 
 Only the `ci` aggregate is left out of the judgement. `Coverage and SonarCloud` and `ui` can also fail
 because a job they need got no runner, but they measure the tree themselves, so such a run stays
-`genuine` and waits for a person. GitHub accepts a re-run only after the whole run has
+`genuine` and waits for a person. In the runs measured for this amendment every job without a runner was
+a macOS job, and neither of the two needs one. GitHub accepts a re-run only after the whole run has
 completed, so a job without a runner still waits for the slowest job beside it.
 
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
