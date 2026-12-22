@@ -280,6 +280,10 @@ export class GatewayToolCatalogError extends MalformedToolCallError {
     this.retryable = retryable;
     if (cause !== undefined) this.cause = cause;
   }
+  hasCorrection(): boolean {
+    return this.#aliasCorrection !== undefined || this.repair !== undefined;
+  }
+
   /** The body-free correction the model receives for this rejection; undefined when none applies. */
   correction(): string | undefined {
     return this.#aliasCorrection ?? toolSchemaCorrectionMessage(this.repair);
@@ -620,7 +624,8 @@ function recordAndReject(
       : new GatewayToolCatalogError(
           reason,
           cause,
-          retryableResponseRejection(phase, cause, repair),
+          retryableResponseRejection(phase, cause, repair) ||
+            (phase === "response" && aliasCorrection !== undefined),
           repair,
           aliasCorrection,
           unofferedName,
@@ -651,7 +656,7 @@ function schemaRepair(
 }
 
 const ALIAS_CORRECTION_PREFIX =
-  "The previous call named a tool that is not offered, so nothing ran. Call one of the offered tools exactly as named; if the action you need is not offered, select it first. Examples of valid names: ";
+  "The previous call named a tool that is not offered, so nothing ran. Use an offered tool by its exact name or continue without that action. Offered tools: ";
 const ALIAS_CORRECTION_BYTES_MAX = 8192;
 const ALIAS_CORRECTION_NAMES_MAX = 128;
 const CORRECTION_UTF8 = new TextEncoder();

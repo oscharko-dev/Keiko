@@ -15,6 +15,7 @@ import {
 } from "./secureWorkspaceTextReadProcess.js";
 import { encodeSecureWorkspaceReadResponse } from "./secureWorkspaceTextReadProtocol.js";
 import {
+  isWindowsProgramCreationRefusalCode,
   probeWindowsProgram,
   rememberWindowsProgramRefusal,
   type WindowsLaunchProbeOutcome,
@@ -100,6 +101,7 @@ export function createNodeSecureWorkspaceReadProcessFactory(
         executable: options.binding.executable,
         cwd: options.safeCwd,
         spawn,
+        ...(artifact.target === "win32-x64" ? { windows: true } : {}),
         ...(artifact.nativeProtocol === undefined
           ? {}
           : { nativeProtocol: artifact.nativeProtocol }),
@@ -149,7 +151,7 @@ async function probeReader(
       spawn: () => spawn(binding.executable, [], nodeOptions(safeCwd)),
       expected: [EMPTY_REQUEST_REPLY],
       closeInput: true,
-      isRefusalCode: (code) => code === "UNKNOWN" || code === "EACCES" || code === "EPERM",
+      isRefusalCode: isWindowsProgramCreationRefusalCode,
     },
     signal,
     source,

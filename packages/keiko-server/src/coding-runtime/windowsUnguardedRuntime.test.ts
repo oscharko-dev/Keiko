@@ -415,22 +415,24 @@ describe("a Windows run whose supervisor is blocked", () => {
     expect(os.spawned).toHaveLength(1);
   });
 
-  it("uses the verified fallback when process creation throws synchronously", async () => {
+  it("uses the verified fallback after three supervisor creation refusals", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
-    createProcess.mockImplementationOnce(() => {
-      throw Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN", syscall: "spawn" });
-    });
     const setup = windowsSetup(probeWindowsHelperLaunch, os.host);
-    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
-    expect(createProcess).toHaveBeenCalledOnce();
-    expect(result).toMatchObject({
-      ok: true,
-      sandboxAttestation: { isolation: "process-guard-unavailable" },
-    });
-    expect(os.spawned).toHaveLength(1);
+    for (const code of ["UNKNOWN", "EACCES", "EPERM"]) {
+      createProcess.mockImplementationOnce(() => {
+        throw Object.assign(new Error("spawn refused"), { code, syscall: "spawn" });
+      });
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      expect(result).toMatchObject({
+        ok: true,
+        sandboxAttestation: { isolation: "process-guard-unavailable" },
+      });
+      if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
+    }
+    expect(createProcess).toHaveBeenCalledTimes(3);
+    expect(os.spawned).toHaveLength(3);
     expect(setup.spawnHelper).not.toHaveBeenCalled();
     expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain("spawn-refused");
-    if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
   });
 
   it("observes errors on all five pipes while Windows reports a creation refusal", async () => {

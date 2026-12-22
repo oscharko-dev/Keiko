@@ -503,6 +503,12 @@ that no changes were applied and retains the original diagnostic. A pending clea
 separately. The lease preserves the previous mutation outcome and a later edit requires its own
 admission.
 
+A Windows replacement changeset that deletes a file and creates a descendant, or deletes a
+descendant and creates its ancestor as a file, is refused before materialization reads or writes.
+The same rule applies to the source and destination of a rename. Keiko reports
+`EDIT_WRITE_NOT_APPLIED` with the path-conflict evidence and asks the model to split the change
+into two edits. This keeps directory creation outside the original-file rollback.
+
 For a Windows sharing refusal proved by a same-name probe, Keiko may retry the same edit
 for up to two seconds from the first attempt. Only the wait between synchronous attempts
 is asynchronous. No retry follows a pending cleanup, incomplete restoration or ambiguous

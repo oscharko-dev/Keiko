@@ -11478,6 +11478,7 @@ describe("primary agent selection on the run port (#3897)", () => {
         const refused = await invoke(effect);
         expect(refused).toMatchObject({ status: "denied" });
         expect(refused).toHaveProperty("guidance", expect.stringContaining("Plan"));
+        expect(JSON.stringify(refused)).not.toMatch(/running commands|shell/u);
       }
       await settleTurn(port);
       await expect(port.submitTask(FIXTURE_RUN_ID, "refine")).resolves.toBe(true);

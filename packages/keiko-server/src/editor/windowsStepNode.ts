@@ -22,6 +22,7 @@ import { NPM_LANE_RUNTIME_APPROVALS } from "../coding-runtime/npmLaneRuntimeAppr
 import type { NpmLaneStepNodeApproval } from "../coding-runtime/npmLaneRuntimeApprovals.js";
 import { requireCreatedChild } from "../coding-runtime/nativeChildCreation.js";
 import {
+  isWindowsProgramCreationRefusalCode,
   probeWindowsProgram,
   releaseAfterWindowsProbe,
   type WindowsLaunchProbeOutcome,
@@ -292,7 +293,7 @@ function probeStepNode(input: StepNodeStartProbe): Promise<WindowsLaunchProbeOut
       expected: STEP_NODE_REPLIES,
       copyPath: executable,
       closeInput: true,
-      isRefusalCode: (code) => code === "UNKNOWN" || code === "EACCES" || code === "EPERM",
+      isRefusalCode: isWindowsProgramCreationRefusalCode,
     },
     signal,
     {

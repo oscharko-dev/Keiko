@@ -938,11 +938,15 @@ async function executeExclusiveVerification(
     ));
   const timed = await servedWorkbenchStep(args, selected);
   const activityLog = args.activityLog ?? processServerLogSink();
-  const workbench = await workbenchBackend(args, timed, activityLog);
+  let workbench = await workbenchBackend(args, timed, activityLog);
   const resolvedStep =
     workbench === "host" ? undefined : await stepForRun(args, timed, activityLog);
   // After the queue: the step Node.js the steps launch is this run's own copy, proven against the pin.
-  const stepNode = await privateStepNodeFor(args, resolvedStep?.supervisor);
+  const stepNode = await privateStepNodeFor(args, resolvedStep?.supervisor, workbench === "probed");
+  if (stepNode.creationRefused === true) {
+    workbench = "host";
+    recordWorkbenchHost(args, activityLog, "spawn-refused");
+  }
   try {
     return await executeWithStepNode({
       args,
@@ -1033,6 +1037,7 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
 interface PrivateSupervisor {
   readonly supervisor: WindowsStepSupervisor | undefined;
   readonly node: PrivateStepNode | undefined;
+  readonly creationRefused?: true;
 }
 
 // The supervisor the run's steps use: the resolved one with its step Node.js replaced by a private
@@ -1043,6 +1048,7 @@ interface PrivateSupervisor {
 async function privateStepNodeFor(
   args: StepScopeArgs,
   supervisor: WindowsStepSupervisor | undefined,
+  canUseWorkbenchHost = false,
 ): Promise<PrivateSupervisor> {
   const installed = supervisor?.stepNode;
   if (supervisor === undefined || installed === undefined) return { supervisor, node: undefined };
@@ -1055,26 +1061,45 @@ async function privateStepNodeFor(
     await disposeStepNode(args, node);
     args.signal.throwIfAborted();
   }
-  if (node.outcome === "start-unavailable") {
-    await disposeStepNode(args, node);
-    const failure = new StepNodeStartUnavailableError();
-    emitServerDiagnostic(
-      args.diagnostics,
-      serverDiagnosticFromError({
-        correlationId: args.correlationId ?? UNKNOWN_CORRELATION_ID,
-        operation: "verification.step-node-copy",
-        source: `verification.step-node-copy.${node.startReason}`,
-        error: failure,
-        redact: () => failure.message,
-      }),
-    );
-    throw failure;
-  }
+  if (node.outcome === "start-unavailable")
+    return settleStepNodeStart(args, node, canUseWorkbenchHost);
   if (node.stepNode === undefined) {
     reportStepNodeCopy(args, node);
     throw new StepNodePinMismatchError(node.outcome);
   }
   return { supervisor: { ...supervisor, stepNode: node.stepNode }, node };
+}
+
+async function settleStepNodeStart(
+  args: StepScopeArgs,
+  node: Extract<PrivateStepNode, { outcome: "start-unavailable" }>,
+  canUseWorkbenchHost: boolean,
+): Promise<PrivateSupervisor> {
+  await disposeStepNode(args, node);
+  const fallback = canUseWorkbenchHost && node.startReason === "spawn-refused";
+  const failure = reportStepNodeStart(args, node.startReason, fallback);
+  if (fallback) return { supervisor: undefined, node: undefined, creationRefused: true };
+  throw failure;
+}
+
+function reportStepNodeStart(
+  args: StepScopeArgs,
+  reason: Extract<PrivateStepNode, { outcome: "start-unavailable" }>["startReason"],
+  fallback: boolean,
+): StepNodeStartUnavailableError {
+  const failure = new StepNodeStartUnavailableError();
+  const diagnostic = serverDiagnosticFromError({
+    correlationId: args.correlationId ?? UNKNOWN_CORRELATION_ID,
+    operation: "verification.step-node-copy",
+    source: `verification.step-node-copy.${reason}`,
+    error: failure,
+    redact: () => failure.message,
+  });
+  emitServerDiagnostic(
+    args.diagnostics,
+    fallback ? { ...diagnostic, diagnosticOutcome: "routine" } : diagnostic,
+  );
+  return failure;
 }
 
 function reportStepNodeCopy(args: StepScopeArgs, node: RefusedStepNode): void {

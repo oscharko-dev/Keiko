@@ -37,6 +37,7 @@ import {
   WORKSPACE_READ_REFUSAL_CODES,
   WORKSPACE_DISCOVERY_REFUSAL_CODES,
 } from "./codingToolReadEditPorts.js";
+import { FILE_DIRECTORY_TRANSITION_GUIDANCE } from "./codingToolReplacementEdits.js";
 import { isValidScopePath } from "@oscharko-dev/keiko-contracts/connected-context";
 import { WORKSPACE_PATH_DISCOVERY_TRUNCATION_REASONS } from "@oscharko-dev/keiko-contracts/runtime/workspace";
 import { isUtf8 } from "node:buffer";
@@ -1378,7 +1379,7 @@ function forwardsReasonCode(request: CodingToolActionRequest, reasonCode: string
 // Git service refusals that are the model's to repair (runtimeGitService.ts) — a stale proposal id
 // and a thrown Git failure — which used to reach it as a revoked authority (run 13, 2026-09-10).
 const REPOSITORY_REQUIRED_GUIDANCE =
-  "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits, commands and verification, and report the result; do not try to initialize a repository or run Git another way.";
+  "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits and verification, and report the result; do not try to initialize a repository or run Git another way.";
 
 const VERIFICATION_LIMIT_GUIDANCE =
   "A verification step was ended because it reached a resource limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: for output-limit the command wrote an endless stream of output (a runaway loop, not an ordinary verbose test log), so find and stop what prints without end; for memory-limit narrow the check to the changed code.";
@@ -2118,6 +2119,8 @@ function editAdvice(
   cause: EditRefusalCause | undefined,
 ): EditAdvice {
   if (cause === undefined) return EDIT_FAILURE_ADVICE[code];
+  if (cause.fileDirectoryTransition === true)
+    return { origin: "keiko-refused", guidance: FILE_DIRECTORY_TRANSITION_GUIDANCE };
   if (cause.windowsSharingPath !== undefined) {
     const state =
       code === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";

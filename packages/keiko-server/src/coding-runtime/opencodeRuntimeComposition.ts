@@ -1965,7 +1965,7 @@ function inMappedPlan(run: PreparedRun): boolean {
 }
 
 const MAPPED_PLAN_GUIDANCE =
-  "Plan is read-only. Inspect the project and present the plan in your reply. Wait for the operator to switch to Build before editing files, running commands, or starting verification.";
+  "Plan is read-only. Inspect the project and present the plan in your reply. Wait for the operator to switch to Build before editing files or starting verification.";
 
 // The operator's prompt and the already budgeted context have priority. The policy
 // enforces read-only Plan independently of this optional reminder.

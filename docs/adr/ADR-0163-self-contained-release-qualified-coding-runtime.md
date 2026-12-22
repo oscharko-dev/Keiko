@@ -366,10 +366,14 @@ reader takes the same path after a second verification.
 On Windows x64, discovery of a missing executable requires the bound file to be absent under
 intact directories. A creation error alone does not prove this. For a present, verified reader,
 a probe closes stdin without sending a frame and expects the fixed empty-request reply. An exit
-without a reply or an unrecognized reply is remembered for that file identity and version. The
-Workbench uses contained text on that verdict after checking the installation again. A slow probe
-keeps waiting for a verdict. Creation and transport errors, an interrupted request, an invalid reply
-to a file request, a verification failure, cancellation or a read deadline cannot select contained text.
+without a reply or an unrecognized reply is remembered for that file identity and version.
+A verified reader whose creation was refused with `UNKNOWN`, `EACCES` or `EPERM` uses the contained
+descriptor for that request, including if the refusal occurred after a successful probe. No process
+was created and it received no request. The creation refusal is not remembered. While a probe
+is still waiting, each read may use the contained descriptor while the probe is observed separately.
+The installation is checked again before fallback. A pipe or resource fault, a failed verification,
+an interrupted request, an invalid reply to a file request, cancellation or a read deadline keeps
+the read closed.
 
 The Windows contained read requires the canonical local spelling, a bounded regular file with one
 link, matching descriptor metadata, and the same parent lineage and canonical name after the read.
@@ -385,9 +389,16 @@ npm copy can participate in selection. Neither
 consumer may run an unverified helper.
 
 The server retains the deny list, live run binding before and after the operation, complete byte
-limit, strict UTF-8 decoding, no-follow path checks and rejection of hard links. Text snapshots
-retain the descriptor's size and modification time. This mode provides no native directory,
-stat or binary capability. Neither the run's platform controls nor permission decisions change.
+limit, no-follow path checks and rejection of hard links. Text is decoded as strict UTF-8.
+Text snapshots retain the descriptor's size and modification time. A definitive Windows probe
+refusal, an eligible creation refusal from the probe, or a waiting probe also admits regular-file
+metadata and raw bytes within the same full-file size limit.
+These calls use the same verified descriptor and recheck the run before returning results.
+The same fallback permits bounded directory listings. It compares bigint identifiers and times
+for the directory and every parent up to the canonical workspace root before and after the
+listing. Node's directory stream exposes no opened directory identity. A folder exchanged and
+restored wholly during that interval can expose foreign names, and any later file read still
+has to prove the file on its own descriptor before releasing content.
 
 ### D6 — OpenCode is mandatory and remains behind Keiko
 

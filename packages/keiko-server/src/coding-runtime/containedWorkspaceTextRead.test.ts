@@ -5,6 +5,7 @@ import fs, {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -23,6 +24,8 @@ import * as diagnostics from "../diagnostics-log.js";
 import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js";
 import { createDevLaneSecureWorkspaceTextReadPort } from "./devLaneSecureWorkspaceTextRead.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
+import { discoverInstructionSources } from "./codingRuntimeInstructionSources.js";
+import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
 import {
   createContainedWorkspaceTextReadPort,
   createSecureWorkspaceTextReadPort,
@@ -40,6 +43,8 @@ import {
   encodeSecureWorkspaceReadResponse,
   SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
   SECURE_WORKSPACE_TEXT_READ_LEGACY_MAX_BYTES,
+  SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES,
+  SECURE_WORKSPACE_NATIVE_MAX_PATH_COMPONENTS,
 } from "./secureWorkspaceTextReadProtocol.js";
 
 const platform = { os: "darwin", arch: "arm64" };
@@ -492,7 +497,237 @@ describe("Windows Workbench reader identification before the request", () => {
     expect(probe.kill).not.toHaveBeenCalled();
   });
 
-  it("keeps a silent probe waiting without authorizing the fallback or killing the process", async () => {
+  it("reads exact binary bytes and file information after a confirmed refusal", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const launchRead = vi.fn(() => readerClose());
+    const port = windowsPort(launchRead, undefined, true, () => probe.child);
+    const io = port.nativeFileIO;
+    if (!io) throw new Error("Missing file primitives");
+    writeFileSync(join(root, "image.bin"), Buffer.from([255, 0, 170]));
+    const req = { relativePath: "image.bin" };
+    await expect(io.readBytes(req)).resolves.toMatchObject({
+      ok: true,
+      bytes: Buffer.from([255, 0, 170]),
+      info: { type: "file", size: 3 },
+    });
+    await expect(io.readBytes({ ...req, range: { offset: 1, length: 1 } })).resolves.toMatchObject({
+      ok: true,
+      bytes: Buffer.from([0]),
+    });
+    await expect(io.stat(req)).resolves.toMatchObject({
+      ok: true,
+      info: { type: "file", size: 3 },
+    });
+    expect(launchRead).not.toHaveBeenCalled();
+    expect(probe.input).not.toHaveBeenCalled();
+  });
+
+  it("applies the same deny list, regular-file and size checks to the binary fallback", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    const io = port.nativeFileIO;
+    if (!io) throw new Error("Missing file primitives");
+    writeFileSync(join(root, ".env"), "PRIVATE_BYTES");
+    mkdirSync(join(root, "other"));
+    writeFileSync(join(root, "other", "private.bin"), "PRIVATE_BYTES");
+    symlinkSync(join(root, "other"), join(root, "junction"), "junction");
+    for (const relativePath of [".env", "junction/private.bin", "a.txt:stream"]) {
+      await expect(io.readBytes({ relativePath })).resolves.toMatchObject({
+        ok: false,
+        reason: "denied",
+      });
+      await expect(io.stat({ relativePath })).resolves.toMatchObject({
+        ok: false,
+        reason: "denied",
+      });
+    }
+    writeFileSync(join(root, "large.bin"), Buffer.alloc(SECURE_WORKSPACE_TEXT_READ_MAX_BYTES + 1));
+    await expect(
+      io.readBytes({
+        relativePath: "large.bin",
+        range: { offset: 0, length: 1 },
+      }),
+    ).resolves.toMatchObject({ ok: false, reason: "too-large" });
+    await expect(io.list({ relativePath: "other" })).resolves.toMatchObject({
+      ok: true,
+      entries: [{ name: "private.bin", type: "file" }],
+    });
+  });
+
+  it.each(["directory", "parent"] as const)(
+    "discards the listing after its %s is exchanged",
+    async (exchange) => {
+      const probe = readerProbeChild(Buffer.alloc(0));
+      const port = windowsPort(
+        () => readerClose(),
+        undefined,
+        true,
+        () => probe.child,
+      );
+      const parent = join(root, "parent");
+      const directory = join(parent, "listing");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "original.txt"), "");
+      const selected = exchange === "directory" ? directory : parent;
+      const originalOpen = fs.opendirSync;
+      const open = vi.spyOn(fs, "opendirSync").mockImplementation((path, options) => {
+        if (path === directory) {
+          renameSync(selected, selected + "-old");
+          mkdirSync(directory, { recursive: true });
+          writeFileSync(join(directory, "foreign-name.txt"), "");
+        }
+        return originalOpen(path, options);
+      });
+      syncBuiltinESMExports();
+      try {
+        await expect(port.nativeFileIO?.list({ relativePath: "parent/listing" })).resolves.toEqual({
+          ok: false,
+          reason: "unstable",
+        });
+        expect(open.mock.calls.some(([path]) => path === directory)).toBe(true);
+      } finally {
+        open.mockRestore();
+        syncBuiltinESMExports();
+      }
+    },
+  );
+
+  it("refuses a junction, a listing over the entry limit and a path over the depth limit", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const port = windowsPort(
+      () => readerClose(),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    const directory = join(root, "bounded");
+    mkdirSync(directory);
+    symlinkSync(directory, join(root, "alias"), "junction");
+    for (let index = 0; index < SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES; index++)
+      writeFileSync(join(directory, `entry-${String(index)}.txt`), "");
+    const bounded = await port.nativeFileIO?.list({ relativePath: "bounded" });
+    expect(bounded?.ok && bounded.entries.length).toBe(
+      SECURE_WORKSPACE_NATIVE_MAX_DIRECTORY_ENTRIES,
+    );
+    writeFileSync(join(directory, "overflow.txt"), "");
+    for (const [relativePath, reason] of [
+      ["alias", "denied"],
+      ["bounded", "too-large"],
+      ["deep/".repeat(SECURE_WORKSPACE_NATIVE_MAX_PATH_COMPONENTS) + "tail", "denied"],
+    ])
+      await expect(port.nativeFileIO?.list({ relativePath })).resolves.toEqual({
+        ok: false,
+        reason,
+      });
+  });
+
+  it("finds nested project instructions and admits the skill when the reader is refused", async () => {
+    const probe = readerProbeChild(Buffer.alloc(0));
+    const launchRead = vi.fn(() => readerClose());
+    const port = windowsPort(launchRead, undefined, true, () => probe.child);
+    mkdirSync(join(root, "docs", "deep"), { recursive: true });
+    writeFileSync(join(root, "docs", "deep", "nested.md"), "Use nested project rules.\n");
+    writeFileSync(
+      join(root, "opencode.json"),
+      JSON.stringify({ instructions: ["docs/**/nested.md"] }),
+    );
+    const skill = join(root, ".opencode", "skills", "demo");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(
+      join(skill, "SKILL.md"),
+      "---\nname: demo\ndescription: Demo skill\n---\nUse the skill.\n",
+    );
+    const { sources } = await discoverInstructionSources({
+      workspaceRoot: root,
+      home: root,
+      globalConfigDirectory: join(root, "unconfigured"),
+      workspace: port,
+    });
+    expect(sources).toContainEqual(
+      expect.objectContaining({
+        label: "docs/deep/nested.md",
+        text: "Use nested project rules.\n",
+      }),
+    );
+    const discoveryRoot = mkdtempSync(join(tmpdir(), "keiko-contained-skills-"));
+    try {
+      await createCodingRuntimeRepositoryItemsPort({
+        enabled: true,
+        source: port,
+        isRunWorkspace: () => true,
+        activityLog: undefined,
+      }).admitForRun({ runId: "reader-refused-skill", discoveryRoot });
+      expect(readFileSync(join(discoveryRoot, "skills", "demo", "SKILL.md"), "utf8")).toContain(
+        "Use the skill.",
+      );
+      expect(launchRead).not.toHaveBeenCalled();
+    } finally {
+      rmSync(discoveryRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps native operations unavailable after a valid probe and a broken reader", async () => {
+    const probe = readerProbeChild(
+      encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+    );
+    const port = windowsPort(
+      () => readerClose("partial"),
+      undefined,
+      true,
+      () => probe.child,
+    );
+    await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
+    await expect(port.nativeFileIO?.readBytes(request)).resolves.toEqual({
+      ok: false,
+      reason: "native-io-unavailable",
+    });
+    await expect(port.nativeFileIO?.list({ relativePath: "" })).resolves.toEqual({
+      ok: false,
+      reason: "native-io-unavailable",
+    });
+    await expect(port.nativeFileIO?.stat(request)).resolves.toEqual({
+      ok: false,
+      reason: "native-io-unavailable",
+    });
+  });
+
+  it.each(["UNKNOWN", "EACCES", "EPERM"] as const)(
+    "falls back after each of three %s creation refusals without remembering one",
+    async (code) => {
+      const refused = (): never => {
+        throw Object.assign(new Error("reader creation refused"), { code });
+      };
+      const start = vi.fn(refused);
+      const launch = vi.fn(refused);
+      const beforeProbe = windowsPort(launch, undefined, true, start);
+      for (let attempt = 0; attempt < 3; attempt++)
+        await expect(beforeProbe.readText(request)).resolves.toEqual({
+          ok: true,
+          text: "sample content",
+        });
+      expect(start).toHaveBeenCalledTimes(3);
+      expect(launch).not.toHaveBeenCalled();
+
+      const probe = readerProbeChild(
+        encodeSecureWorkspaceReadResponse({ status: "malformed-request" }),
+      );
+      const afterProbe = windowsPort(launch, undefined, true, () => probe.child);
+      for (let attempt = 0; attempt < 3; attempt++)
+        await expect(afterProbe.readText(request)).resolves.toEqual({
+          ok: true,
+          text: "sample content",
+        });
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(probe.input).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads with the checked descriptor while a silent probe stays alive", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const probe = readerProbeChild();
@@ -506,10 +741,14 @@ describe("Windows Workbench reader identification before the request", () => {
       const pending = port.readText(request);
       await spawned.promise;
       await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
-      await expect(pending).resolves.toEqual({ ok: false, reason: "process-failed" });
+      await expect(pending).resolves.toEqual({ ok: true, text: "sample content" });
       await expect(port.readText(request)).resolves.toEqual({
-        ok: false,
-        reason: "process-failed",
+        ok: true,
+        text: "sample content",
+      });
+      await expect(port.nativeFileIO?.list({ relativePath: "" })).resolves.toMatchObject({
+        ok: true,
+        entries: expect.arrayContaining([{ name: request.relativePath, type: "file" }]) as unknown,
       });
       expect(start).toHaveBeenCalledOnce();
       expect(launchRead).not.toHaveBeenCalled();
@@ -592,38 +831,44 @@ describe("Windows Workbench reader identification before the request", () => {
     );
   });
 
-  it("does not return content if a parent turns into a junction at open", async () => {
-    const probe = readerProbeChild(Buffer.alloc(0));
-    const port = windowsPort(
-      () => readerClose(),
-      undefined,
-      true,
-      () => probe.child,
-    );
-    const real = join(root, "real");
-    const moved = join(root, "moved");
-    const other = join(root, "other");
-    mkdirSync(real);
-    mkdirSync(other);
-    writeFileSync(join(real, "read.txt"), "safe");
-    writeFileSync(join(other, "read.txt"), "PRIVATE_BYTES");
-    const originalOpen = fs.openSync;
-    const open = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-      if (path === join(real, "read.txt")) {
-        renameSync(real, moved);
-        symlinkSync(other, real, "junction");
-      }
-      return originalOpen(path, flags, mode);
-    });
-    syncBuiltinESMExports();
-    try {
-      const result = await port.readText({ relativePath: "real/read.txt" });
-      expect(result.ok).toBe(false);
-      expect(JSON.stringify(result)).not.toContain("PRIVATE_BYTES");
-      expect(open.mock.calls.some(([path]) => path === join(real, "read.txt"))).toBe(true);
-    } finally {
-      open.mockRestore();
+  it.each(["text", "bytes"] as const)(
+    "does not return %s if a parent turns into a junction at open",
+    async (kind) => {
+      const probe = readerProbeChild(Buffer.alloc(0));
+      const port = windowsPort(
+        () => readerClose(),
+        undefined,
+        true,
+        () => probe.child,
+      );
+      const real = join(root, "real");
+      const moved = join(root, "moved");
+      const other = join(root, "other");
+      mkdirSync(real);
+      mkdirSync(other);
+      writeFileSync(join(real, "read.txt"), "safe");
+      writeFileSync(join(other, "read.txt"), "PRIVATE_BYTES");
+      const originalOpen = fs.openSync;
+      const open = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+        if (path === join(real, "read.txt")) {
+          renameSync(real, moved);
+          symlinkSync(other, real, "junction");
+        }
+        return originalOpen(path, flags, mode);
+      });
       syncBuiltinESMExports();
-    }
-  });
+      try {
+        const path = { relativePath: "real/read.txt" };
+        const result = await (kind === "text"
+          ? port.readText(path)
+          : port.nativeFileIO?.readBytes(path));
+        expect(result?.ok).toBe(false);
+        expect(JSON.stringify(result)).not.toContain("PRIVATE_BYTES");
+        expect(open.mock.calls.some(([path]) => path === join(real, "read.txt"))).toBe(true);
+      } finally {
+        open.mockRestore();
+        syncBuiltinESMExports();
+      }
+    },
+  );
 });

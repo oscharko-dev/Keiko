@@ -36,6 +36,7 @@ import type {
   VerificationNotRunStep,
   VerificationResourceLimitWord,
 } from "./codingToolIpc.js";
+import { FILE_DIRECTORY_TRANSITION_GUIDANCE } from "./codingToolReplacementEdits.js";
 import { CODING_RUNTIME_TOOL_RESULT_OPERATION } from "./codingRuntimeActivityOperations.js";
 
 export type CodingToolActionOf<Kind extends CodingToolActionRequest["action"]> = Extract<
@@ -293,6 +294,7 @@ export interface EditRefusalCause {
   readonly readReason?: EditReadReason;
   readonly affectedRelativePath?: string;
   readonly windowsSharingPath?: string;
+  readonly fileDirectoryTransition?: true;
 }
 
 function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefined {
@@ -307,6 +309,11 @@ function sharingCause(value: Record<string, unknown>): EditRefusalCause | undefi
 function writeRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
   const sharing = sharingCause(value);
   if (sharing !== undefined) return sharing;
+  if (
+    value.reasonCode === "EDIT_WRITE_NOT_APPLIED" &&
+    value.message === FILE_DIRECTORY_TRANSITION_GUIDANCE
+  )
+    return { fileDirectoryTransition: true };
   if (
     value.reasonCode !== "EDIT_WRITE_NOT_APPLIED" &&
     value.reasonCode !== "EDIT_ROLLBACK_INCOMPLETE"

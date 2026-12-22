@@ -1462,6 +1462,22 @@ describe("CodingToolFacade", () => {
   // package-script trust is the operator's decision, not the model's. The fixed guidance says so and
   // names the one place it can change, so the model reports the blocker instead of retrying the
   // verifier or routing around it.
+  it("keeps plain-folder Git guidance within the available file and verification tools", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({ outcome: "failed", reasonCode: "repository-required" }),
+    );
+    const value = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "git", operation: "status" }),
+      capability,
+    });
+    expect(value).toHaveProperty(
+      "guidance",
+      expect.stringContaining("file edits and verification"),
+    );
+    expect(JSON.stringify(value)).not.toMatch(/commands|shell/u);
+  });
+
   it("tells the model that a trust-refused verification is the operator's decision", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>

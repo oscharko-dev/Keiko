@@ -1062,13 +1062,13 @@ describe("native extensions (OpenCode V2 question, #3414 follow-up)", () => {
     expect(passthroughPersisted).toMatchObject({ toolCount: 1 });
   });
 
-  it("still rejects an unoffered, non-extension alias against an opencode advertisement", () => {
+  it("rejects an unoffered alias against an opencode advertisement with a correction", () => {
     const bridge = createGatewayToolCatalogBridge(
       { ...request(), toolCatalog: openCodeGatewayCatalogAdvertisement(NOW) },
       (): number => NOW,
     );
     expect(() => bridge.bind({ id: "call-1", name: "not_a_real_tool", arguments: {} })).toThrow(
-      expect.objectContaining({ retryable: false }),
+      expect.objectContaining({ retryable: true }),
     );
   });
 
@@ -2291,7 +2291,7 @@ describe("a name the round did not offer (#4357)", () => {
     expect(JSON.stringify(persisted)).not.toMatch(/frobnicate|PRIVATE/u);
     const correction = error.correction() ?? "";
     expect(correction).toContain("is not offered, so nothing ran");
-    expect(correction).toContain("if the action you need is not offered, select it first");
+    expect(correction).toContain("or continue without that action");
     expect(correction).toContain("read_file");
     expect(correction).not.toContain("PRIVATE");
     expect(new TextEncoder().encode(correction).byteLength).toBeLessThanOrEqual(8192);
@@ -2366,7 +2366,7 @@ function toolCallsResponse(calls: readonly unknown[]): Response {
   );
 }
 
-it("offers bounded name guidance for an unknown native alias without authorizing retry or echoing input", () => {
+it("offers bounded name guidance for retrying an unknown alias without echoing input", () => {
   const bridge = createGatewayToolCatalogBridge(
     { ...request(), toolCatalog: advertisement() },
     (): number => NOW,
@@ -2380,14 +2380,14 @@ it("offers bounded name guidance for an unknown native alias without authorizing
   expect(rejected).toBeInstanceOf(GatewayToolCatalogError);
   if (!(rejected instanceof GatewayToolCatalogError))
     throw new TypeError("Expected catalog rejection");
-  expect(rejected.retryable).toBe(false);
+  expect(rejected.retryable).toBe(true);
   expect(rejected.repair).toBeUndefined();
   const correction = rejected.correction();
   expect(correction).toContain("read_file");
   expect(correction).not.toContain("read_fil,");
   expect(correction).not.toContain("PRIVATE_ARGUMENT");
   expect(new TextEncoder().encode(correction).byteLength).toBeLessThanOrEqual(8192);
-  expect(JSON.stringify(rejected)).not.toContain("Examples of valid names");
+  expect(JSON.stringify(rejected)).not.toContain("Offered tools");
 });
 
 it("logs an offer that expires while preparing unknown-alias correction as a hard refusal", () => {
