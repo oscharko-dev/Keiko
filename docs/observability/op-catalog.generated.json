@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7cab05600439875ca0f5e98e7e67442c7e02ac1dbd48e8ebe7d2e043d01eff16",
+    "catalogDigest": "60e6314d00892b5e3551350067b18b2adb388943b183101afb6e18958a77db03",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -994,7 +994,7 @@
         "proofIds": ["ask-human.request.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-ask-human/src/log.ts:84",
-        "emitterSites": ["packages/keiko-ask-human/src/log.ts:281"]
+        "emitterSites": ["packages/keiko-ask-human/src/log.ts:282"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -1071,7 +1071,7 @@
         ],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-ask-human/src/log.ts:117",
-        "emitterSites": ["packages/keiko-ask-human/src/log.ts:332"]
+        "emitterSites": ["packages/keiko-ask-human/src/log.ts:333"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -143803,7 +143803,7 @@
   },
   "legacyDiscovery": {
     "dynamicCount": 123,
-    "unknownCategoryCount": 112,
+    "unknownCategoryCount": 114,
     "authoritative": false
   },
   "entries": [
@@ -144206,7 +144206,7 @@
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-ask-human/src/scenarios.ts:155",
+      "site": "packages/keiko-ask-human/src/scenarios.ts:164",
       "package": "keiko-ask-human"
     },
     {
@@ -144309,6 +144309,18 @@
       "op": "ask-human.request",
       "category": "unknown",
       "site": "packages/keiko-ask-human/src/scenario-table.ts:766",
+      "package": "keiko-ask-human"
+    },
+    {
+      "op": "ask-human.request",
+      "category": "unknown",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:777",
+      "package": "keiko-ask-human"
+    },
+    {
+      "op": "ask-human.request",
+      "category": "unknown",
+      "site": "packages/keiko-ask-human/src/scenario-table.ts:783",
       "package": "keiko-ask-human"
     },
     {
