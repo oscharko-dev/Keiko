@@ -42,9 +42,11 @@ describe("programs that protection software replaces", () => {
 
   const done = { state: "succeeded", told: "{}" };
   const coded = { ...done, verdict: "task-completed" };
+  const START = { button: "Start coding run", inSight: true };
+  const asked = { ...coded, buttons: [START, { button: "1 Approve once", inSight: true }] };
   const all = {
     ...{ first: done, second: done, refused: done, found: done, later: done, window: done },
-    coding: [coded, coded, coded, coded, coded, coded],
+    coding: [coded, coded, asked, coded, coded, coded],
     maven: [done, done],
     consent: done,
   };
@@ -58,7 +60,7 @@ describe("programs that protection software replaces", () => {
     expect(replacedVerdict({ ...all, coding: [coded, refused] })).toBe(
       "local-full-access-edits-refused",
     );
-    expect(replacedVerdict({ ...all, coding: [coded, coded, coded, {}] })).toBe(
+    expect(replacedVerdict({ ...all, coding: [coded, coded, asked, {}] })).toBe(
       "worktree-ask-first-broke",
     );
     expect(replacedVerdict({ ...all, coding: [{ ...coded, state: "failed" }] })).toBe(
@@ -81,6 +83,23 @@ describe("programs that protection software replaces", () => {
     expect(replacedVerdict({ ...all, refused: { broke: "x" } })).toBe("refused-approval-broke");
     expect(replacedVerdict({ ...all, later: { ...done, state: "no-end" } })).toBe(
       "later-task-no-end",
+    );
+  });
+
+  it("requires every button on the screen, and measures them on the small one", () => {
+    const buttons = [START, { button: "Apply change", inSight: false }];
+    const coding = (small, wide = coded) => ({
+      ...all,
+      coding: [wide, coded, small, coded, coded],
+    });
+    expect(replacedVerdict(coding({ ...coded, buttons }))).toBe(
+      "local-ask-first-button-out-of-sight",
+    );
+    expect(replacedVerdict(coding({ ...coded, buttons: [START] }))).toBe(
+      "local-ask-first-buttons-not-measured",
+    );
+    expect(replacedVerdict(coding(asked, { ...coded, buttons }))).toBe(
+      "worktree-full-access-button-out-of-sight",
     );
   });
 

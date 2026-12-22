@@ -12,6 +12,7 @@ const STORAGE_ID = "a".repeat(64);
 
 function fixturePage(body = { workspace: { storageId: STORAGE_ID } }, ok = true) {
   return {
+    viewportSize: () => ({ width: 1280, height: 720 }),
     request: { get: vi.fn(async () => ({ ok: () => ok, json: async () => body })) },
     addInitScript: vi.fn(async (script, argument) => script(argument)),
   };
@@ -136,6 +137,7 @@ describe("workspace fixture storage ownership", () => {
         expect.objectContaining({
           id: "lab-workbench",
           type: "coding",
+          ...{ w: 1120, h: 570 },
           cfg: { repositoryPath: realpathSync(repository) },
         }),
       ]);

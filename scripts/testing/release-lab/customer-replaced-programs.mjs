@@ -150,6 +150,8 @@ async function finish(session, runId, budgetMs, { watched = session, approve = "
   return { state: "no-end", told: toldToPerson(seen) };
 }
 
+const SMALL_SCREEN = { width: 1280, height: 720 };
+
 /**
  * Where a person lets a task work, and how much it may do on its own. Full access in a new worktree
  * is how a customer works on such a machine. The ways in the window also show what the person reads.
@@ -157,8 +159,9 @@ async function finish(session, runId, budgetMs, { watched = session, approve = "
 const WAYS = [
   { name: "worktree-full-access", worktree: true, mode: FULL_ACCESS, inWindow: true },
   { name: "local-full-access", mode: FULL_ACCESS, inWindow: true },
-  // The mode a new installation starts with; there the window itself applies the changes.
-  { name: "local-ask-first", mode: ASK_FIRST, inWindow: true },
+  // The mode a new installation starts with; there the window itself applies the changes. It asks
+  // most often, so this is also the one with the least room for its buttons.
+  { name: "local-ask-first", mode: ASK_FIRST, inWindow: true, viewport: SMALL_SCREEN },
   { name: "worktree-ask-first", worktree: true, mode: ASK_FIRST, inWindow: true },
   { name: "local-supervised" },
   { name: "worktree-supervised", worktree: true },
@@ -201,12 +204,15 @@ async function runWay(context, session, way, { repository, text, plan, budgetMs 
   };
   if (way.inWindow) {
     const name = basename(repository);
-    const shown = await runInWindow(context, { name, repository, prepare, task, budgetMs });
+    const { viewport } = way;
+    const place = { name, repository, viewport };
+    const shown = await runInWindow(context, { ...place, prepare, task, budgetMs });
     reportWindow(name, shown.text);
-    const { runId, snapshot } = shown;
+    const { runId, snapshot, buttons } = shown;
     const notice = { needed: snapshot.processGuardUnavailable === true, ...shown.notice };
-    process.stdout.write(`${JSON.stringify({ window: name, notice })}\n`);
-    return { root, planned, runId, state: snapshot.state, told: toldToPerson(snapshot), notice };
+    process.stdout.write(`${JSON.stringify({ window: name, notice, buttons })}\n`);
+    const told = toldToPerson(snapshot);
+    return { root, planned, runId, state: snapshot.state, told, notice, buttons };
   }
   await prepare(session);
   const person = trustWhenAsked(session, root);
@@ -221,12 +227,12 @@ async function codingTask(context, session, way) {
   const repository = createProject(context, `task-${way.name}`, addCodingProject);
   let plan;
   try {
-    const { root, runId, state, told, notice } = await runWay(context, session, way, {
+    const { root, runId, ...ended } = await runWay(context, session, way, {
       ...{ repository, text: CODING_TASK, budgetMs: CODING_TASK_MS },
       plan: (folder) => (plan = codingTaskPlan(folder)),
     });
     reportEditPath(context, runId);
-    return { state, told, notice, verdict: codingTaskVerdict(plan.results, root) };
+    return { ...ended, verdict: codingTaskVerdict(plan.results, root) };
   } finally {
     if (plan !== undefined) {
       process.stdout.write(`${plan.tools} tools: ${[...plan.offered].sort().join(" ")}\n`);
@@ -450,10 +456,20 @@ async function exerciseReplacedPrograms(context) {
 const taskDefect = (name, answer) =>
   answer?.state === "succeeded" ? undefined : `${name}-${answer?.state ?? "broke"}`;
 
+/**
+ * A person can only answer what they see: every button is on the screen, also on a small one. The
+ * start alone proves no question that Keiko asks afterwards.
+ */
+function buttonsDefect({ name, viewport }, buttons = []) {
+  if (viewport !== undefined && buttons.length < 2) return `${name}-buttons-not-measured`;
+  return buttons.every(({ inSight }) => inSight) ? undefined : `${name}-button-out-of-sight`;
+}
+
 function codingDefect(way, answer) {
-  if (answer?.verdict === undefined) return `${way}-broke`;
-  if (answer.verdict !== "task-completed") return `${way}-${answer.verdict}`;
-  return taskDefect(way, answer);
+  const { name } = way;
+  if (answer?.verdict === undefined) return `${name}-broke`;
+  if (answer.verdict !== "task-completed") return `${name}-${answer.verdict}`;
+  return taskDefect(name, answer) ?? buttonsDefect(way, answer.buttons);
 }
 
 function mavenDefect(way, maven, index) {
@@ -469,7 +485,7 @@ export function replacedVerdict(answers) {
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
-    ...WAYS.map(({ name }, index) => codingDefect(name, coding[index])),
+    ...WAYS.map((way, index) => codingDefect(way, coding[index])),
     ...MAVEN_WAYS.map(({ name }, index) => mavenDefect(name, maven, index)),
     refused?.told === undefined ? "refused-approval-broke" : refused.defect,
     consent?.told === undefined ? "open-consent-broke" : consent.defect,

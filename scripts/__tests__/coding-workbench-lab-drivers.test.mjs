@@ -49,6 +49,7 @@ import {
   SCRIPT_TRUST_BUTTON,
   chooseOption,
   describeSchedules,
+  isWhollyVisible,
   operateRun as operateUiRun,
   readSchedules,
   scheduleOptions,
@@ -325,6 +326,7 @@ function fakePage(visible = [], review = {}, buttons = {}) {
           reviewButtons.push({ role, ...options });
           return {
             isEnabled: () => Promise.resolve(review.enabled === true),
+            evaluate: () => Promise.resolve(true),
             click: () => {
               clicks.push(options.name);
               return Promise.resolve();
@@ -338,6 +340,8 @@ function fakePage(visible = [], review = {}, buttons = {}) {
       const name = buttonName(options);
       return {
         first: () => ({
+          waitFor: () =>
+            visible.includes(name) ? Promise.resolve() : Promise.reject(new Error("Timeout")),
           isVisible: () =>
             buttons.error ? Promise.reject(buttons.error) : Promise.resolve(visible.includes(name)),
           isEnabled: () =>
@@ -345,6 +349,7 @@ function fakePage(visible = [], review = {}, buttons = {}) {
               ? Promise.reject(buttons.error)
               : Promise.resolve(visible.includes(name) && buttons.enabled !== false),
           textContent: () => Promise.resolve(`button ${name}`),
+          evaluate: () => Promise.resolve(true),
           click: () => {
             clicks.push(name);
             return Promise.resolve();
@@ -392,6 +397,25 @@ describe("wb-ui.mjs: the gates of a run in the Workbench", () => {
     await answerGates(page, "run-1", PAUSED, gates("all"));
     expect(page.clicks).toEqual([APPROVE, ALLOW_SCRIPTS]);
     expect(page.apiPosts).toEqual([]);
+  });
+
+  it("tells before each click whether a person saw the button, and names a missing one", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const look = vi.fn();
+    const watched = { ...gates("all"), look };
+    const page = fakePage([APPROVE, ALLOW_SCRIPTS]);
+    look.mockImplementationOnce(() => expect(page.clicks).toEqual([]));
+    await answerGates(page, "run-1", awaiting("permission-1"), watched);
+    await answerGates(page, "run-1", PAUSED, watched);
+    await answerGates(fakePage([]), "run-1", awaiting("permission-2"), watched);
+    const review = { visible: true, enabled: true };
+    await answerGates(fakePage([], review), "run-1", { state: "running" }, watched);
+    expect(look.mock.calls.map(([seen]) => seen)).toEqual([
+      { button: `button ${APPROVE}`, inSight: true },
+      { button: `button ${ALLOW_SCRIPTS}`, inSight: true },
+      { button: "none for the approval", inSight: false },
+      { button: "Apply change", inSight: true },
+    ]);
   });
 
   it("leaves the trust button alone while the window has it locked", async () => {
@@ -616,6 +640,44 @@ describe("wb-ui.mjs: choosing an option of a Workbench select", () => {
       chooseOption(page, "Coding model", "gemma-4-31b-it", { waitMs: 60_000, retryMs: 0, now }),
     ).rejects.toThrow(/no option is labelled "gemma-4-31b-it"/u);
     expect(clicked).toEqual([]);
+  });
+});
+
+describe("wb-ui.mjs: whether a person sees a button", () => {
+  /** A button of 100 by 30 at `left`, `top`; `hit` answers what lies on top of a point. */
+  function shown({ left = 500, top = 300 }, hit = () => "inside") {
+    const button = {
+      getBoundingClientRect: () => ({ left, top, right: left + 100, bottom: top + 30 }),
+      contains: (node) => node === "inside",
+    };
+    vi.stubGlobal("innerWidth", 1280);
+    vi.stubGlobal("innerHeight", 720);
+    vi.stubGlobal("document", { elementFromPoint: hit });
+    try {
+      return isWhollyVisible(button);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("sees one that is whole on the screen, up to its edge", () => {
+    expect(shown({})).toBe(true);
+    expect(shown({ left: 1180, top: 690 })).toBe(true);
+  });
+
+  it.each([
+    ["below the screen", { top: 691 }],
+    ["above the screen", { top: -1 }],
+    ["beyond the right edge", { left: 1181 }],
+    ["beyond the left edge", { left: -1 }],
+  ])("does not see one that is partly %s", (_name, place) => {
+    expect(shown(place)).toBe(false);
+  });
+
+  it("does not see one that something covers or cuts off, even at one edge", () => {
+    expect(shown({}, () => "another element")).toBe(false);
+    expect(shown({}, () => null)).toBe(false);
+    expect(shown({}, (_x, y) => (y > 320 ? "composer" : "inside"))).toBe(false);
   });
 });
 

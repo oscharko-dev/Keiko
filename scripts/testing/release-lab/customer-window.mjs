@@ -20,11 +20,12 @@ const VIEWPORT = { width: 1600, height: 1300 };
 /**
  * Opens the window on a project, prepares the place of work through the same signed-in browser and
  * runs one task to its end. The person approves what they are asked and applies every change; `text`
- * is what the window shows them at the end, `notice` what became of the notice about the run's guard.
+ * is what the window shows them at the end, `notice` what became of the notice about the run's guard
+ * and `buttons` whether they saw each button they needed without scrolling.
  */
 export async function runInWindow(
   { port, pairingSecret },
-  { name, repository, prepare, task, budgetMs },
+  { name, repository, prepare, task, budgetMs, viewport = VIEWPORT },
 ) {
   // Only here, because a measurement without a window needs neither of them.
   const { chromium } = await import("@playwright/test");
@@ -34,7 +35,7 @@ export async function runInWindow(
   let settle = async () => undefined;
   try {
     const baseURL = `http://localhost:${String(port)}`;
-    const context = await browser.newContext({ viewport: VIEWPORT, locale: "en-US", baseURL });
+    const context = await browser.newContext({ viewport, locale: "en-US", baseURL });
     const page = await context.newPage();
     const { fragment } = await mintPairing({
       KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
@@ -46,14 +47,20 @@ export async function runInWindow(
     const picture = async (file) => {
       if (shots !== undefined) await page.screenshot({ path: join(shots, file) });
     };
-    const placed = { ...task, inSelectedPlace: true };
+    const buttons = [];
+    const look = async (seen) => {
+      buttons.push(seen);
+      await picture(`button-${String(buttons.length)}.png`);
+    };
+    const placed = { ...task, inSelectedPlace: true, look };
     const runId = await workbench.startRun(page, window, placed).catch(async (error) => {
       await picture("start-refused.png");
       throw error;
     });
     settle = () => stopped(pageSession(page), runId);
     const deadline = Date.now() + budgetMs;
-    const snapshot = await workbench.watchRun(page, runId, { approve: "all", deadline, shots });
+    const watch = { approve: "all", deadline, shots, look };
+    const snapshot = await workbench.watchRun(page, runId, watch);
     // What is still on its way into the window belongs to what the person sees at the end.
     await sleep(2_500);
     await picture("at-the-end.png");
@@ -61,7 +68,7 @@ export async function runInWindow(
     const notice = await closeNotice(window);
     // Keiko remembers the close, so a picture that fails must not lose it here.
     if (notice.closable) await picture("notice-closed.png").catch(() => undefined);
-    return { runId, snapshot, text, notice };
+    return { runId, snapshot, text, notice, buttons };
   } finally {
     // A run that is still going would refuse the next task, which then looks like Keiko's defect.
     await settle().catch(() => undefined);

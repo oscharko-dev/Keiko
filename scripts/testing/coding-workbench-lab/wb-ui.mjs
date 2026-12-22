@@ -98,14 +98,14 @@ const UI_TIMEOUT_MS = 60_000;
  */
 export async function seedWorkbenchWindow(page, repo) {
   await page.addInitScript(
-    ({ argument: root, storageKeys }) => {
+    ({ argument: { root, w, h }, storageKeys }) => {
       const windowState = {
         id: "lab-workbench",
         type: "coding",
         x: 20,
         y: 20,
-        w: 1400,
-        h: 1000,
+        w,
+        h,
         z: 10,
         zoom: 1,
         cfg: { repositoryPath: root },
@@ -113,8 +113,14 @@ export async function seedWorkbenchWindow(page, repo) {
       };
       globalThis.localStorage.setItem(storageKeys.workspace, JSON.stringify([windowState]));
     },
-    await workspaceStorageArgs(page, realpathSync(repo)),
+    await workspaceStorageArgs(page, { root: realpathSync(repo), ...windowSize(page) }),
   );
+}
+
+/** On a small screen the window fits into the room beside Keiko's own bars. */
+function windowSize(page) {
+  const { width, height } = page.viewportSize() ?? VIEWPORT;
+  return { w: Math.min(1400, width - 160), h: Math.min(1000, height - 150) };
 }
 
 /**
@@ -250,7 +256,7 @@ async function leaveLastTask(page) {
  * that button alone, for a caller that opened a fresh window on the worktree it wants to work in.
  */
 export async function startRun(page, workbench, task) {
-  const { model, mode, text, jiraPod, inSelectedPlace = false } = task;
+  const { model, mode, text, jiraPod, inSelectedPlace = false, look } = task;
   if (!inSelectedPlace) await leaveLastTask(page);
   await chooseOption(page, "Coding model", model, { waitMs: MODEL_READINESS_WAIT_MS });
   await chooseOption(page, "Run authority", mode.label);
@@ -267,7 +273,9 @@ export async function startRun(page, workbench, task) {
   // A failed click must surface as itself, not as this wait rejecting once the browser closes.
   started.catch(() => undefined);
   try {
-    await page.getByRole("button", { name: "Start coding run" }).click();
+    const start = page.getByRole("button", { name: "Start coding run" });
+    await look?.({ button: "Start coding run", inSight: await inSight(start) });
+    await start.click();
   } catch (error) {
     // Keep what the human would have seen: why the Workbench did not offer the start.
     log("start refused by the Workbench; its text follows");
@@ -295,16 +303,62 @@ function nothingVisible(error) {
   return false;
 }
 
-async function clickIfVisible(locator, label) {
+/** Runs in the page: whether the whole button is on the screen and nothing covers it. */
+export function isWhollyVisible(button) {
+  const { left, top, right, bottom } = button.getBoundingClientRect();
+  if (left < 0 || top < 0 || right > globalThis.innerWidth || bottom > globalThis.innerHeight) {
+    return false;
+  }
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+  const points = [
+    ...[
+      [left + 4, y],
+      [right - 4, y],
+    ],
+    ...[
+      [x, top + 4],
+      [x, bottom - 4],
+      [x, y],
+    ],
+  ];
+  return points.every(([px, py]) =>
+    button.contains(globalThis.document.elementFromPoint(px, py) ?? null),
+  );
+}
+
+const SIGHT_MS = 2_000;
+// The window may learn of a question later than this driver does, on a busy machine by seconds.
+const QUESTION_MS = 15_000;
+
+/** Whether a person sees the whole button without scrolling; one that still moves gets a moment. */
+async function inSight(button) {
+  const deadline = Date.now() + SIGHT_MS;
+  for (;;) {
+    if (await button.evaluate(isWhollyVisible, undefined, { timeout: TEXT_TIMEOUT_MS }))
+      return true;
+    if (Date.now() >= deadline) return false;
+    await sleep(100);
+  }
+}
+
+/** `look` hears of every button before the click, because the click itself scrolls to the button. */
+async function clickIfVisible(locator, label, look) {
   if (!(await locator.isVisible().catch(nothingVisible))) return false;
-  log(label, await locator.textContent());
+  const button = await locator.textContent();
+  await look?.({ button, inSight: await inSight(locator) });
+  log(label, button);
   await locator.click({ timeout: CLICK_TIMEOUT_MS });
   return true;
 }
 
-async function decidePermission(page, runId, snapshot, decision) {
+async function decidePermission(page, runId, snapshot, { decision, look }) {
   const name = decision === "approved" ? /^(Approve|Allow|Apply)/u : /^(Deny|Reject)/u;
-  if (await clickIfVisible(page.getByRole("button", { name }).first(), "approval via UI:")) return;
+  const button = page.getByRole("button", { name }).first();
+  if (look !== undefined) {
+    await button.waitFor({ state: "visible", timeout: QUESTION_MS }).catch(nothingVisible);
+  }
+  if (await clickIfVisible(button, "approval via UI:", look)) return;
+  await look?.({ button: "none for the approval", inSight: false });
   const response = await page.request.post(
     `/api/coding-workbench/runtime/runs/${runId}/approvals`,
     {
@@ -320,12 +374,13 @@ async function decidePermission(page, runId, snapshot, decision) {
  * Workbench's change review, so the panel, not the run snapshot, is the signal. A decided review
  * disables its buttons until it settles, so one review is never decided twice.
  */
-async function decideChangeReview(page, approve) {
+async function decideChangeReview(page, approve, look) {
   const panel = page.locator('section[aria-labelledby="changeset-review-title"]');
   if (!(await panel.isVisible().catch(() => false))) return;
   const name = approve === "all" ? "Apply change" : "Reject change";
   const button = panel.getByRole("button", { name, exact: true });
   if (!(await button.isEnabled().catch(() => false))) return;
+  await look?.({ button: name, inSight: await inSight(button) });
   log("change review via UI:", name);
   await button.click();
 }
@@ -339,21 +394,23 @@ export const SCRIPT_TRUST_BUTTON = "Trust this repository's build files";
 /**
  * The operator gates of a run, answered as the approval policy says (see gateActions): the
  * package-script trust pause, a permission request and the change review of Ask for approval.
- * `ask` touches none of them.
+ * `ask` touches none of them. `look` hears before each click whether a person saw the button.
  */
-export async function answerGates(page, runId, snapshot, { approve, decided }) {
+export async function answerGates(page, runId, snapshot, { approve, decided, look }) {
   for (const action of gateActions(snapshot, approve, decided)) {
     if (action.kind === "allow-package-scripts") {
       const allow = page.getByRole("button", { name: SCRIPT_TRUST_BUTTON, exact: true }).first();
       // The window locks the button while it is still finding out; the next look asks again.
       if (await allow.isEnabled({ timeout: TEXT_TIMEOUT_MS }).catch(nothingVisible)) {
-        await clickIfVisible(allow, "script trust via UI:");
+        await clickIfVisible(allow, "script trust via UI:", look);
       }
     } else {
-      await decidePermission(page, runId, snapshot, action.decision);
+      await decidePermission(page, runId, snapshot, { decision: action.decision, look });
     }
   }
-  if (snapshot.state === "running" && approve !== "ask") await decideChangeReview(page, approve);
+  if (snapshot.state === "running" && approve !== "ask") {
+    await decideChangeReview(page, approve, look);
+  }
 }
 
 /**
@@ -375,7 +432,7 @@ async function declineQuestion(page) {
   await reject.click();
 }
 
-export async function watchRun(page, runId, { approve, deadline, shots }) {
+export async function watchRun(page, runId, { approve, deadline, shots, look }) {
   let last = "";
   let shotCount = 0;
   let snapshot = {};
@@ -398,7 +455,7 @@ export async function watchRun(page, runId, { approve, deadline, shots }) {
       }
     }
     if (TERMINAL_STATES.includes(snapshot.state)) break;
-    await answerGates(page, runId, snapshot, { approve, decided });
+    await answerGates(page, runId, snapshot, { approve, decided, look });
     if (approve !== "ask") await declineQuestion(page);
     await sleep(POLL_MS);
   }
