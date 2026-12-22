@@ -39,7 +39,15 @@ describe("the commands read from the workflows", () => {
 
   it("loses no command behind a quoted # or a redirection", () => {
     const script = "echo \"PR #1\"; npm run check:a 2>&1 | tee log\necho 'no #2'; npm run check:b";
-    expect(workflowCommands([workflow(script)])).toEqual(["npm run check:a", "npm run check:b"]);
+    const files =
+      "npm run check:c 2>/dev/null\nnpm run check:d -- --x > out.txt && npm run check:e";
+    expect(workflowCommands([workflow(`${script}\n${files}`)])).toEqual([
+      "npm run check:a",
+      "npm run check:b",
+      "npm run check:c",
+      "npm run check:d -- --x",
+      "npm run check:e",
+    ]);
   });
 
   it("reads only Linux jobs of pull-request workflows, in every trigger form", () => {

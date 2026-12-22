@@ -71,7 +71,7 @@ function commandsOf(script) {
     .replaceAll("\\\n", " ")
     // A `#` starts a comment only after a space and outside quotes.
     .replaceAll(/("[^"\n]*"|'[^'\n]*')|(?<=^|\s)#.*/gmu, "$1")
-    .replaceAll(/\d?>&\d/gu, "");
+    .replaceAll(/\d?>>?\s*(?:&\d|[^\s;|&)]+)/gu, "");
   const found = text.match(COMMAND) ?? [];
   return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
 }

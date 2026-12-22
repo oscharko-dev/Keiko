@@ -331,10 +331,14 @@ class Job {
     for (const path of [paths.workspace, paths.temp]) mkdirSync(path, { recursive: true });
     writeFileSync(join(paths.temp, "event.json"), JSON.stringify(contexts.github.event));
     this.unknownEnvironment = this.readJobEnvironment();
-    for (const step of job.steps) await this.runStep(step, {});
+    try {
+      for (const step of job.steps) await this.runStep(step, {});
+    } finally {
+      // Also when a step cannot be carried out: what earlier steps left running would outlive the job.
+      for (const group of this.groups) killGroup(group);
+    }
     if (!this.failed) for (const post of this.posts) post();
     const outputs = interpolateAll(job.outputs, this.scope());
-    for (const group of this.groups) killGroup(group);
     const result = this.failed ? "failure" : "success";
     return { result, outputs, openOutputs: this.openOutputs(), steps: this.results };
   }

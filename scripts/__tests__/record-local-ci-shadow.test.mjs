@@ -42,16 +42,34 @@ describe("one line per job", () => {
     expect(line).toMatchObject({ github: "success", githubFirst: "failure" });
   });
 
+  it("takes the latest answer by time when an older run is started again", () => {
+    const at = (hour, conclusion) => ({
+      ...github("ui", conclusion),
+      started_at: `2026-12-22T0${hour}:00:00Z`,
+      completed_at: `2026-12-22T0${hour}:10:00Z`,
+    });
+    const older = { id: 5, attempts: [[at(3, "failure")], [at(5, "failure")]] };
+    const newer = { id: 6, attempts: [[at(4, "success")]] };
+    const record = { identity: IDENTITY, jobs: [own("ui", "success")] };
+    const [line] = shadowLines({ record, runs: [older, newer], pull: 7, at: "now" });
+    expect(line).toMatchObject({ github: "failure", githubFirst: "failure", githubRun: 5 });
+  });
+
   it("reads the run that did the work when a later one only repeats its answer", () => {
     const full = {
       id: 5,
       attempts: [[github("core", "failure", 900), github("ui", "success", 800)]],
     };
-    const edited = { id: 6, attempts: [[github("core", "skipped"), github("ui", "success", 4)]] };
+    const repeated = {
+      ...github("ui", "success"),
+      started_at: "2026-12-22T06:00:00Z",
+      completed_at: "2026-12-22T06:00:04Z",
+    };
+    const edited = { id: 6, attempts: [[github("core", "skipped"), repeated]] };
     const record = { identity: IDENTITY, jobs: [own("core", "success"), own("ui", "success")] };
     const lines = shadowLines({ record, runs: [edited, full], pull: 7, at: "now" });
     const answer = { githubRun: 5 };
-    expect(lines).toMatchObject([
+    expect(lines.toSorted((left, right) => (left.job < right.job ? -1 : 1))).toMatchObject([
       { ...answer, job: "core", github: "failure", githubFirst: "failure", githubSeconds: 900 },
       { ...answer, job: "ui", github: "success", githubFirst: "success", githubSeconds: 800 },
     ]);
@@ -90,6 +108,7 @@ describe("the runs of a head", () => {
   it("reads the judged tree from the first job that checked out the merge", () => {
     const jobs = [
       { ...github("skipped", "skipped"), id: 1 },
+      { ...github("log deleted", "success"), id: 4 },
       { ...github("base only", "success"), id: 2 },
       { ...github("merge", "success"), id: 3 },
     ];
@@ -98,9 +117,15 @@ describe("the runs of a head", () => {
       "actions/jobs/3/logs": MERGE_LINE,
       "commits/1234567": JSON.stringify({ commit: { tree: { sha: IDENTITY.tree } } }),
     };
-    const read = (path) => answers[path] ?? expect.unreachable(path);
+    const read = (path) => {
+      if (path in answers) return answers[path];
+      throw new Error(`HTTP 410: ${path}`);
+    };
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect(judgedTree({ attempts: [jobs] }, IDENTITY.head, read)).toBe(IDENTITY.tree);
-    expect(judgedTree({ attempts: [jobs.slice(0, 2)] }, IDENTITY.head, read)).toBeUndefined();
+    expect(judgedTree({ attempts: [jobs.slice(0, 3)] }, IDENTITY.head, read)).toBeUndefined();
+    expect(log.mock.calls[0]).toEqual(["No log of job 4: HTTP 410: actions/jobs/4/logs"]);
+    vi.restoreAllMocks();
   });
 });
 

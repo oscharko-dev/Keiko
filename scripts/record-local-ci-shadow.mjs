@@ -33,13 +33,17 @@ function githubSeconds(job) {
 /** GitHub's answers per job name, oldest first. A job that was skipped or cancelled gave none. */
 function answersByJob(runs) {
   const answers = new Map();
-  for (const { id, attempts } of runs.toSorted((left, right) => left.id - right.id)) {
-    for (const job of attempts.flat()) {
-      const result = githubResult(job);
-      if (result === "not-run") continue;
-      const earlier = answers.get(job.name) ?? [];
-      answers.set(job.name, [...earlier, { id, result, seconds: githubSeconds(job) }]);
-    }
+  // By time, not by run: an older run can be started again after a newer one.
+  const jobs = runs
+    .flatMap(({ id, attempts }) => attempts.flat().map((job) => ({ id, job })))
+    .toSorted(
+      (left, right) => Date.parse(left.job.completed_at) - Date.parse(right.job.completed_at),
+    );
+  for (const { id, job } of jobs) {
+    const result = githubResult(job);
+    if (result === "not-run") continue;
+    const earlier = answers.get(job.name) ?? [];
+    answers.set(job.name, [...earlier, { id, result, seconds: githubSeconds(job) }]);
   }
   return answers;
 }
@@ -82,6 +86,16 @@ export function finishedRuns(runs) {
   throw new Error(`GitHub is still running: ${open.map(({ name }) => name).join(", ")}`);
 }
 
+/** A job's log. GitHub deletes old ones, and another job of the run can name the merge as well. */
+function jobLog(id, read) {
+  try {
+    return read(`actions/jobs/${String(id)}/logs`);
+  } catch (error) {
+    console.log(`No log of job ${String(id)}: ${error.message.split("\n")[0]}`);
+    return "";
+  }
+}
+
 /**
  * The tree GitHub's run judged, or undefined when no job names it. The head alone does not say it:
  * `dev` can move between two runs. A checkout prints the merge commit it judged.
@@ -90,7 +104,7 @@ export function judgedTree({ attempts }, head, read) {
   const merge = new RegExp(`HEAD is now at (?<sha>[0-9a-f]{7,40}) Merge ${head} into `, "u");
   const ran = attempts.flat().filter((job) => githubResult(job) !== "not-run");
   for (const { id } of ran) {
-    const sha = merge.exec(read(`actions/jobs/${String(id)}/logs`))?.groups.sha;
+    const sha = merge.exec(jobLog(id, read))?.groups.sha;
     if (sha !== undefined) return JSON.parse(read(`commits/${sha}`)).commit.tree.sha;
   }
   return undefined;

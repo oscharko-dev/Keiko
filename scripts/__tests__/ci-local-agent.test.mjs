@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hashFiles, parseCommandFile, runJob } from "../lib/ci-local/job-agent.mjs";
 import { createCandidate, currentBase, gitIn, sealOrigin } from "../lib/ci-local/candidate.mjs";
@@ -203,6 +203,15 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     };
     const { steps } = await runJob(spec);
     expect(steps.map(({ command }) => command)).toEqual([false, false, false, false, true]);
+  });
+
+  it("ends what earlier steps left running when a later step cannot be carried out", async () => {
+    const pid = join(root, "pid");
+    const background = { run: `sleep 60 & echo $! > "${pid}"` };
+    const broken = { run: "echo ${{ unknownFunction() }}" };
+    await expect(runJob(specOf([background, broken]))).rejects.toThrow();
+    const left = Number(readFileSync(pid, "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(left, 0)).toThrow("ESRCH"), { timeout: 5000 });
   });
 
   it("does not answer a step the plan marks as unavailable", async () => {
