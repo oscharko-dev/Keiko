@@ -28,6 +28,14 @@ function makeRoot(): string {
   return root;
 }
 
+// A built Keiko source checkout: the package plus the workspace sources npm does not ship.
+function writeCheckout(root: string, version: string): string {
+  writePackage(root, version);
+  mkdirSync(join(root, "packages", "keiko-cli"), { recursive: true });
+  writeFileSync(join(root, "packages", "keiko-cli", "package.json"), "{}", "utf8");
+  return root;
+}
+
 function writePackage(root: string, version: string, built = true): string {
   mkdirSync(root, { recursive: true });
   writeFileSync(
@@ -125,7 +133,7 @@ describe("classifyInstallFolder", () => {
   });
 
   it("leaves freshness unknown for a reference that is not a product version", () => {
-    const root = writePackage(join(makeRoot(), "pkg"), "1.7.2");
+    const root = writeCheckout(join(makeRoot(), "pkg"), "1.7.2");
     expect(classifyInstallFolder(root, context(root), "latest")).toMatchObject({
       version: "1.7.2",
       status: "ambiguous",
@@ -135,7 +143,7 @@ describe("classifyInstallFolder", () => {
 
   it("does not call a release stale because the running Keiko is a release candidate", () => {
     const root = makeRoot();
-    writePackage(root, "1.7.2");
+    writeCheckout(root, "1.7.2");
     expect(classifyInstallFolder(root, context(root), "1.8.0-rc.1")).toMatchObject({
       status: "current",
     });
@@ -150,9 +158,27 @@ describe("classifyInstallFolder", () => {
     });
   });
 
-  it("recognizes a built checkout", () => {
+  it("does not take an unpacked Keiko package for a checkout", () => {
     const root = makeRoot();
     writePackage(root, "1.8.0");
+    expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "recognizes a POSIX npm global prefix by its package in lib/node_modules",
+    () => {
+      const root = makeRoot();
+      const prefix = join(root, "prefix");
+      writePackage(join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+      const prefixFolder = classifyInstallFolder(prefix, context(root), "1.8.0");
+      expect(prefixFolder).toMatchObject({ layout: "global-package", status: "stale" });
+      expect(prefixFolder.recommendation).toContain("--prefix");
+    },
+  );
+
+  it("recognizes a built checkout", () => {
+    const root = makeRoot();
+    writeCheckout(root, "1.8.0");
     expect(classifyInstallFolder(root, context(root))).toMatchObject({
       kind: "project-build",
       layout: "checkout",
@@ -164,7 +190,7 @@ describe("classifyInstallFolder", () => {
 
   it("judges freshness against a given reference version", () => {
     const root = makeRoot();
-    writePackage(root, "1.8.0");
+    writeCheckout(root, "1.8.0");
     expect(classifyInstallFolder(root, context(root), "1.9.0")).toMatchObject({ status: "stale" });
   });
 
@@ -240,6 +266,22 @@ describe("classifyInstallFolder", () => {
       expect(damaged.readFailures).toEqual([
         { step: "package-manifest", errorKind: "validation-failed" },
       ]);
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "recognizes the app folder a running portable Keiko reports as that portable install",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
+      writePackage(layout.appRoot, "1.7.2");
+      expect(classifyInstallFolder(layout.appRoot, context(root), "1.8.0")).toMatchObject({
+        layout: "portable",
+        location: layout.installRoot,
+        status: "stale",
+        recommendation:
+          "Update this portable Keiko with the newest portable package, or remove it if you no longer use it.",
+      });
     },
   );
 
@@ -408,12 +450,22 @@ describe("classifyInstallFolder on a Windows generation portable", () => {
         schemaVersion: 2,
         windowsGeneration: GENERATION,
       });
-      writePackage(join(installRoot, ".portable", "generations", TREE_SHA, "app"), "1.7.2");
+      const appRoot = join(installRoot, ".portable", "generations", TREE_SHA, "app");
+      writePackage(appRoot, "1.7.2");
       writePackage(join(installRoot, "app"), "1.6.0");
       expect(classifyInstallFolder(installRoot, context(root))).toMatchObject({
         layout: "portable",
         version: "1.7.2",
         status: "current",
+      });
+      // The generation app folder is this portable install; the leftover root app is not.
+      expect(classifyInstallFolder(appRoot, context(root))).toMatchObject({
+        layout: "portable",
+        location: installRoot,
+        version: "1.7.2",
+      });
+      expect(classifyInstallFolder(join(installRoot, "app"), context(root))).toMatchObject({
+        layout: "unrecognized",
       });
     },
   );

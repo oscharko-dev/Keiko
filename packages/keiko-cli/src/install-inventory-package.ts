@@ -140,6 +140,26 @@ function manifestFinding(
   return undefined;
 }
 
+// A Keiko source checkout, built: Keiko's package.json, the built layout, and the workspace
+// sources the npm package does not ship. Without that last one, an unpacked package or a portable
+// app folder, which hold the same package.json and build, would read as a checkout.
+export function checkoutCandidate(
+  folder: string,
+  context: InstallInventoryScope,
+): InstallCandidate | undefined {
+  const manifest = readPackageManifest(folder, context.platform, context.readFailureLog);
+  if (manifest.kind !== "readable" || manifest.name !== PACKAGE_NAME) return undefined;
+  if (!hasBuiltKeikoLayout(folder)) return undefined;
+  const workspaceManifest = pathApiFor(context.platform).join(
+    folder,
+    "packages",
+    "keiko-cli",
+    "package.json",
+  );
+  if (!existsSync(workspaceManifest)) return undefined;
+  return packageCandidate({ kind: "project-build", root: folder, context });
+}
+
 // One npm package root (a project install, a global install, a checkout) as an inventory
 // candidate. The caller has already decided the root is where a Keiko install should be.
 export function packageCandidate(options: PackageCandidateOptions): InstallCandidate {

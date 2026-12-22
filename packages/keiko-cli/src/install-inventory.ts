@@ -209,6 +209,8 @@ function mergeCandidates(
     version: first.version ?? next.version,
     finding: first.finding ?? next.finding,
     pathRole: first.pathRole ?? next.pathRole,
+    // How the install was made decides its next step, whichever source saw it first.
+    installedAs: first.installedAs ?? next.installedAs,
   };
 }
 

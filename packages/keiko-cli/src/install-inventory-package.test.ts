@@ -1,6 +1,7 @@
 // The read-failure branches of the shared package readers (#3618): a folder Keiko may not look
 // into, an entry whose real path cannot be resolved and a manifest that cannot be read. File
 // systems cannot refuse these portably, so `node:fs` refuses them here.
+import { realpathSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInstallReadFailureLog } from "./install-inventory-failures.js";
 import {
@@ -58,7 +59,7 @@ describe("shared package readers", () => {
   it("records nothing when every read succeeds", () => {
     const log = createInstallReadFailureLog();
     expect(isExistingDirectory(process.cwd(), log)).toBe(true);
-    expect(realPathOrSelf(process.cwd(), log)).toBe(realPathOrSelf(process.cwd(), log));
+    expect(realPathOrSelf(process.cwd(), log)).toBe(realpathSync(process.cwd()));
     expect(log.failures()).toEqual([]);
   });
 });

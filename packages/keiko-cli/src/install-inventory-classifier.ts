@@ -2,8 +2,8 @@
 //
 // The folder is recognised by fixed files inside it, never by listing it: a Keiko checkout, an npm
 // package root (in a project or under a global npm prefix), a project that has Keiko installed, a
-// folder with Keiko commands (an npm global prefix or `node_modules/.bin`), or a portable install
-// root. Anything else is `unrecognized`. The result has the inventory's entry shape plus the folder
+// folder with Keiko commands (a Windows npm global prefix or `node_modules/.bin`), a POSIX npm
+// global prefix, or a portable install root or its app folder. Anything else is `unrecognized`. The result has the inventory's entry shape plus the folder
 // layout, whose label and next step replace the inventory's words for where an install was found.
 // A path given here is a location to look at, never update or repair authority: the later tasks
 // attest it themselves.
@@ -25,10 +25,10 @@ import {
 } from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
+  checkoutCandidate,
   foldsCase,
   packageCandidate,
   pathApiFor,
-  readPackageManifest,
 } from "./install-inventory-package.js";
 import {
   hasShim,
@@ -42,8 +42,6 @@ import {
   installFolderRecommendation,
   type InstallFolderLayout,
 } from "./install-inventory-text.js";
-import { hasBuiltKeikoLayout } from "./install-layout.js";
-import { PACKAGE_NAME } from "./portable-shared.js";
 
 interface ClassifiedFolder {
   readonly layout: InstallFolderLayout;
@@ -85,22 +83,36 @@ function classified(layout: InstallFolderLayout, candidate: InstallCandidate): C
   return { layout, candidate };
 }
 
+// The portable roots a folder can belong to: the folder itself, or, for its app folder, the root
+// one level up (`<root>/app`) or four levels up (`<root>/.portable/generations/<sha>/app`).
+function portableRootsFor(folder: string, platform: NodeJS.Platform): readonly string[] {
+  const api = pathApiFor(platform);
+  const parent = api.dirname(folder);
+  return [folder, parent, api.dirname(api.dirname(api.dirname(parent)))];
+}
+
+// The folder a running portable Keiko reports is its app folder, so that folder is the portable
+// install too, but only when the root's setup manifest names exactly this folder as its app.
 function portableFolder(
   folder: string,
   context: InstallInventoryScope,
 ): ClassifiedFolder | undefined {
-  const candidate = portableRootCandidate(folder, context, { kind: "portable-registration" });
-  return candidate === undefined ? undefined : classified("portable", candidate);
+  const appIdentity = canonicalIdentity(folder, context);
+  for (const [index, root] of portableRootsFor(folder, context.platform).entries()) {
+    const candidate = portableRootCandidate(root, context, { kind: "portable-registration" });
+    if (candidate !== undefined && (index === 0 || candidate.identity === appIdentity)) {
+      return classified("portable", candidate);
+    }
+  }
+  return undefined;
 }
 
 function checkoutFolder(
   folder: string,
   context: InstallInventoryScope,
 ): ClassifiedFolder | undefined {
-  const manifest = readPackageManifest(folder, context.platform, context.readFailureLog);
-  if (manifest.kind !== "readable" || manifest.name !== PACKAGE_NAME) return undefined;
-  if (!hasBuiltKeikoLayout(folder)) return undefined;
-  return classified("checkout", packageCandidate({ kind: "project-build", root: folder, context }));
+  const candidate = checkoutCandidate(folder, context);
+  return candidate === undefined ? undefined : classified("checkout", candidate);
 }
 
 function unrecognized(folder: string, context: InstallInventoryScope): ClassifiedFolder {
@@ -124,6 +136,24 @@ function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedF
   if (!existsSync(root)) return undefined;
   const layout = isNodeModulesBin(folder, context.platform) ? "project" : "shim-folder";
   return classified(layout, packageCandidate({ kind: "path-shim", root, context }));
+}
+
+// On POSIX the npm global prefix the troubleshooting page names holds the package in
+// `lib/node_modules` and the commands in `bin`; on Windows it is a shim folder.
+function globalPrefixFolder(
+  folder: string,
+  context: InstallInventoryScope,
+): ClassifiedFolder | undefined {
+  if (context.platform === "win32") return undefined;
+  const root = pathApiFor(context.platform).join(
+    folder,
+    "lib",
+    "node_modules",
+    "@oscharko-dev",
+    "keiko",
+  );
+  if (!existsSync(root)) return undefined;
+  return classified("global-package", packageCandidate({ kind: "project-package", root, context }));
 }
 
 function projectFolder(
@@ -150,6 +180,7 @@ function classifyFolder(folder: string, context: InstallInventoryScope): Classif
     checkoutFolder(folder, context) ??
     portableFolder(folder, context) ??
     shimFolder(folder, context) ??
+    globalPrefixFolder(folder, context) ??
     projectFolder(folder, context) ??
     unrecognized(folder, context)
   );

@@ -22,13 +22,13 @@ import type {
 import type { InstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
+  checkoutCandidate,
   packageCandidate,
   packageRootOfCliEntry,
   pathApiFor,
-  readPackageManifest,
   realPathOrSelf,
 } from "./install-inventory-package.js";
-import { hasBuiltKeikoLayout, localPackageRoot } from "./install-layout.js";
+import { localPackageRoot } from "./install-layout.js";
 import {
   hashContent,
   LAUNCHER_STATE_VERSION,
@@ -42,7 +42,7 @@ import {
   readPortableInstallRegistration,
   type PortableInstallRegistration,
 } from "./portable-registration.js";
-import { PACKAGE_NAME, REGISTRATION_FILE, targetForHost } from "./portable-shared.js";
+import { REGISTRATION_FILE, targetForHost } from "./portable-shared.js";
 import { resolveStateDir } from "./state-paths.js";
 
 const EMPTY: InstallSourceResult = { candidates: [], skipped: [] };
@@ -81,13 +81,6 @@ export function collectRunningCandidate(context: InstallInventoryScope): Install
   });
 }
 
-function projectBuildCandidate(context: InstallInventoryScope): InstallCandidate | undefined {
-  const manifest = readPackageManifest(context.cwd, context.platform, context.readFailureLog);
-  if (manifest.kind !== "readable" || manifest.name !== PACKAGE_NAME) return undefined;
-  if (!hasBuiltKeikoLayout(context.cwd)) return undefined;
-  return packageCandidate({ kind: "project-build", root: context.cwd, context });
-}
-
 function projectPackageCandidate(context: InstallInventoryScope): InstallCandidate | undefined {
   const root = localPackageRoot(context.cwd);
   if (!existsSync(root)) return undefined;
@@ -95,9 +88,10 @@ function projectPackageCandidate(context: InstallInventoryScope): InstallCandida
 }
 
 export function collectProjectCandidates(context: InstallInventoryScope): InstallSourceResult {
-  const candidates = [projectBuildCandidate(context), projectPackageCandidate(context)].filter(
-    (candidate): candidate is InstallCandidate => candidate !== undefined,
-  );
+  const candidates = [
+    checkoutCandidate(context.cwd, context),
+    projectPackageCandidate(context),
+  ].filter((candidate): candidate is InstallCandidate => candidate !== undefined);
   return { candidates, skipped: [] };
 }
 
@@ -124,6 +118,7 @@ function portableCandidate(
       ? registration.packageVersion
       : undefined,
     ...partial,
+    installedAs: "portable-root",
   };
 }
 

@@ -55,6 +55,14 @@ interface PackageFixture {
   readonly manifest?: string;
 }
 
+// A built Keiko source checkout: the package plus the workspace sources npm does not ship.
+function writeCheckout(root: string, version: string): string {
+  writePackage(root, { version });
+  mkdirSync(join(root, "packages", "keiko-cli"), { recursive: true });
+  writeFileSync(join(root, "packages", "keiko-cli", "package.json"), "{}", "utf8");
+  return root;
+}
+
 function writePackage(root: string, fixture: PackageFixture = {}): string {
   mkdirSync(root, { recursive: true });
   const manifest =
@@ -185,6 +193,30 @@ describe("inventory status rules", () => {
     ]);
   });
 
+  it("keeps a portable root's next step when it merges into the running entry", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", version: "1.7.2", identity: "same" }),
+          candidate({
+            identity: "same",
+            finding: "package-json-damaged",
+            installedAs: "portable-root",
+            pathRole: "winner",
+          }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({
+        sources: ["running-entry", "path-shim"],
+        reason: "package-json-damaged",
+        recommendation: "Run the portable setup again to restore this portable Keiko.",
+      }),
+    ]);
+  });
+
   it("calls a single old install current, never stale", () => {
     const inventory = inventoryFrom([
       { candidates: [candidate({ version: "0.9.0", identity: "a" })], skipped: [] },
@@ -265,7 +297,7 @@ describe("inventory status rules", () => {
 describe("project and running entry", () => {
   it("finds a built checkout and merges the running entry into it", () => {
     const cwd = makeRoot();
-    writePackage(cwd, { version: "1.7.2" });
+    writeCheckout(cwd, "1.7.2");
     const inventory = collect(
       context(cwd, { argv: [process.execPath, join(cwd, "dist", "cli", "index.js")] }),
     );
@@ -292,10 +324,15 @@ describe("project and running entry", () => {
     ]);
   });
 
-  it("ignores an unbuilt checkout and a project without Keiko", () => {
+  it("ignores an unbuilt checkout, an unpacked package and a project without Keiko", () => {
     const cwd = makeRoot();
-    writePackage(cwd, { built: false });
+    writeCheckout(cwd, "1.7.2");
+    rmSync(join(cwd, "dist"), { recursive: true, force: true });
     expect(collect(context(cwd)).entries).toEqual([]);
+    // The npm package holds the same package.json and build, but none of the workspace sources.
+    const unpacked = makeRoot();
+    writePackage(unpacked, { version: "1.7.2" });
+    expect(collect(context(unpacked)).entries).toEqual([]);
     const other = makeRoot();
     writePackage(other, { name: "some-app" });
     expect(collect(context(other)).entries).toEqual([]);
@@ -416,6 +453,21 @@ describe("portable registration", () => {
         status: "current",
       }),
     ]);
+  });
+
+  it("tells a stale registered portable install to take the newest portable package", () => {
+    const cwd = makeRoot();
+    attestation.root = join(cwd, "Keiko");
+    writePackage(join(cwd, "node_modules", "@oscharko-dev", "keiko"), { version: "1.7.2" });
+    writeRegistration(stateDirOf(cwd), managedRecord(hostTarget, "1.6.0"));
+    const stale = collect(context(cwd)).entries.find(
+      (entry) => entry.kind === "portable-registration",
+    );
+    expect(stale).toMatchObject({
+      status: "stale",
+      recommendation:
+        "Update this portable Keiko with the newest portable package, or remove it if you no longer use it.",
+    });
   });
 
   it("shows only a product version from the registration", () => {
