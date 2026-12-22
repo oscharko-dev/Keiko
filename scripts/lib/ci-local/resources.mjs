@@ -14,6 +14,8 @@ const RUNNER_CPUS = 4;
 export const RUNNER_MEMORY_BYTES = 16 * 1024 ** 3;
 export const LEAST_MACHINE_BYTES = 15 * 1024 ** 3;
 const CEILING = 0.9;
+/** One processor in eight stays for what no container limit holds: macOS jobs, engine, other work. */
+const OUTSIDE_SHARE = 8;
 /** A job averages about two processors. */
 const JOB_CPUS = 2;
 /** Room above the highest use seen, because no two runs are alike. */
@@ -27,11 +29,13 @@ const LEAST_SPAN_MS = 1_000;
 
 /**
  * The limits of one job container and of all together inside this Docker machine. Every job container is
- * bound to the same `processors`, so together they never get more than 90 % of them, however many run.
+ * bound to the same `processors`, so together they never get more than that, however many run: 12 of 16,
+ * which leaves the rest of the 90 % for what runs beside them.
  * The memory limit is no reservation: `neededMemory` of all running jobs stays within `containerMemory`.
  */
 export function containerBudget({ cpuCount, memoryBytes }, requested) {
-  const processors = Math.max(1, Math.floor(cpuCount * CEILING));
+  const outside = Math.floor(cpuCount / OUTSIDE_SHARE);
+  const processors = Math.max(1, Math.floor(cpuCount * CEILING) - outside);
   const byCpu = Math.max(1, Math.floor(processors / JOB_CPUS));
   return {
     cpus: Math.min(RUNNER_CPUS, processors),

@@ -147,7 +147,7 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     ]);
     expect(existsSync(join(root, "work", run, "origin.git"))).toBe(false);
     expect(readFileSync(join(root, "state", "calls"), "utf8")).toMatch(/volume rm .*\n$/u);
-    expect(record.limits).toMatchObject({ cpus: 4, processors: 10, parallel: 5 });
+    expect(record.limits).toMatchObject({ cpus: 4, processors: 9, parallel: 4 });
     expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
     const timings = JSON.parse(readFileSync(join(root, "work", "timings.json"), "utf8"));
     expect(Object.keys(timings)).toEqual(["ci.yml/unit"]);

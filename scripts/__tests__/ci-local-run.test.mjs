@@ -493,14 +493,14 @@ describe("the load limits", () => {
     const memoryBytes = 40 * GIB;
     expect(containerBudget({ cpuCount: 16, memoryBytes })).toEqual({
       cpus: 4,
-      processors: 14,
+      processors: 12,
       memory: 16 * GIB,
       containerMemory: 36 * GIB,
-      parallel: 7,
+      parallel: 6,
     });
     expect(containerBudget({ cpuCount: 4, memoryBytes })).toMatchObject({ cpus: 3, parallel: 1 });
     expect(containerBudget({ cpuCount: 16, memoryBytes }, 3).parallel).toBe(3);
-    expect(containerBudget({ cpuCount: 16, memoryBytes }, 99).parallel).toBe(7);
+    expect(containerBudget({ cpuCount: 16, memoryBytes }, 99).parallel).toBe(6);
   });
 
   it("never gives all containers together more than 90 % of the processors", () => {
@@ -510,6 +510,12 @@ describe("the load limits", () => {
       expect(budget.processors).toBeLessThanOrEqual(cpuCount * 0.9);
       expect(budget.cpus).toBeLessThanOrEqual(budget.processors);
     }
+  });
+
+  it("leaves processors of a large machine for what runs beside the containers", () => {
+    const share = (cpuCount) =>
+      containerBudget({ cpuCount, memoryBytes: LEAST_MACHINE_BYTES }).processors / cpuCount;
+    for (const cpuCount of [10, 12, 16, 24, 64]) expect(share(cpuCount)).toBeLessThanOrEqual(0.82);
   });
 
   it("keeps free what a job used before with a margin, and its limit when that is unknown", () => {

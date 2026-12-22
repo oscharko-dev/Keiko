@@ -97,8 +97,9 @@ by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
-All job containers together are bound to the same 90 % of Docker's processors; building the images and the one
-install before the jobs are not. A job normally needs far less than its 16 GB. Each green Linux job records
+All job containers together are bound to the same processors, 12 of 16 on a large machine. The rest of 90 % is
+for what no container limit holds: the macOS jobs, the container engine and other work; building the images and
+the one install before the jobs are not bound either. A job normally needs far less than its 16 GB. Each green Linux job records
 the most memory it used, and later runs keep that much free for it, with a quarter on top and 4 GB at least. A macOS
 job, a Linux job without a green run on this machine, or one that last ended without an answer, counts with 16 GB. A run you stop records nothing. Another job starts only while the
 Linux jobs fit into 90 % of Docker's memory, its own need is available on the machine on top of a 10 %
