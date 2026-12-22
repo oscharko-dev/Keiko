@@ -1115,6 +1115,18 @@ describe("npm's global configuration reaches the run through the relay (#4877)",
     expect(JSON.stringify(line)).not.toContain("profiles");
   });
 
+  it("uses the operator's expanded prefix before switching to the Workbench home", () => {
+    const run = prepare(person({ npm: "prefix=${HOME}/.npm-global" }), {
+      env: { HOME: "/home/operator" },
+      systemFiles: {
+        "/home/operator/.npm-global/etc/npmrc": "registry=https://npm.corp.example/registry/",
+      },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(JSON.stringify(run.lines)).not.toContain("/home/operator");
+  });
+
   it("resolves the user's prefix before binding the global registry", () => {
     const run = prepare(person({ npm: "prefix=/opt/company/node" }), {
       systemFiles: { "/opt/company/node/etc/npmrc": "registry=https://npm.corp.example/registry/" },

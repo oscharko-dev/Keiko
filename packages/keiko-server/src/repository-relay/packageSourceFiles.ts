@@ -120,11 +120,11 @@ function pathDirname(platform: NodeJS.Platform, path: string): string {
 }
 
 /** npm's user configuration: `npm_config_userconfig`, or `~/.npmrc`. */
-export function npmUserConfigPath(location: PackageSourceLocation): string {
-  return (
-    packageSourceEnvValue(location.env, "npm_config_userconfig") ??
-    pathJoin(location.platform, location.realHome, ".npmrc")
-  );
+export function npmUserConfigPath(location: PackageSourceLocation): string | undefined {
+  const configured = packageSourceEnvValue(location.env, "npm_config_userconfig");
+  return configured === undefined
+    ? checkedNpmPath(pathJoin(location.platform, location.realHome, ".npmrc"), location)
+    : npmPath(configured, location);
 }
 
 function ordinaryShareComponent(part: string): boolean {
@@ -147,7 +147,54 @@ export function isWindowsNpmShare(value: string): boolean {
   return parts.length >= 2 && parts.every(ordinaryShareComponent);
 }
 
+// Only operator directory settings can contribute to a path copied into npm's
+// private environment. A credential or an arbitrary process variable cannot.
+const PROFILE_FOLDERS: ReadonlySet<string> = new Set([
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+]);
+
+function npmProfileFolder(
+  name: string,
+  location: PackageSourceLocation,
+  optional: boolean,
+): string | undefined {
+  const windows = location.platform === "win32";
+  const key = windows ? name.toUpperCase() : name;
+  if (!PROFILE_FOLDERS.has(key)) return undefined;
+  const value = windows ? windowsFolder(location, key) : location.env[key];
+  if (value === undefined && optional) return "";
+  if (!value || value.includes("${")) return undefined;
+  return checkedNpmPath(value, location);
+}
+
+// npm resolves references once. An escaped, malformed or unresolved placeholder
+// must be refused before normalization could erase the evidence with a "..".
+function expandNpmPath(path: string, location: PackageSourceLocation): string | undefined {
+  if (!path.includes("${")) return path;
+  let remaining = PACKAGE_SOURCE_FILE_MAX_BYTES;
+  const expanded = path.replace(
+    /(?<!\\)(\\*)\$\{([A-Za-z_]\w*)(\?)?\}/gu,
+    (match: string, escapes: string, name: string, optional: string | undefined) => {
+      if (escapes.length % 2 === 1) return match;
+      const value = npmProfileFolder(name, location, optional === "?");
+      if (value === undefined || value.length > remaining) return match;
+      remaining -= value.length;
+      return escapes.slice(escapes.length / 2) + value;
+    },
+  );
+  return expanded.includes("${") ? undefined : expanded;
+}
+
 function npmPath(path: string, location: PackageSourceLocation): string | undefined {
+  const expanded = expandNpmPath(path, location);
+  return expanded === undefined ? undefined : checkedNpmPath(expanded, location);
+}
+
+function checkedNpmPath(path: string, location: PackageSourceLocation): string | undefined {
   const absolute = absolutePackageConfigPath(path, location);
   if (location.platform === "win32" && absolute?.startsWith("\\\\") && !isWindowsNpmShare(absolute))
     return undefined;
@@ -160,14 +207,14 @@ function defaultNpmPrefix(location: PackageSourceLocation): string | undefined {
   if (location.platform === "win32") {
     const roaming = windowsFolder(location, "APPDATA");
     if (roaming !== undefined) {
-      const folder = npmPath(roaming, location);
+      const folder = npmProfileFolder("APPDATA", location, false);
       return folder === undefined ? undefined : win32.join(folder, "npm");
     }
   }
   const binDir = pathDirname(location.platform, location.execPath);
   const base = location.platform === "win32" ? binDir : posix.dirname(binDir);
   const prefix = location.env.PREFIX;
-  return npmPath(prefix === "" ? base : (prefix ?? base), location);
+  return prefix ? npmPath(prefix, location) : checkedNpmPath(base, location);
 }
 
 /** npm reads user settings before locating its global file. Environment wins per key. */
@@ -226,7 +273,7 @@ export function readNpmConfigFiles(
   read: PackageSourceFileReader = readPackageSourceFile,
   readUser: PackageSourceFileReader = read,
 ): NpmConfigFiles {
-  const userPath = npmPath(npmUserConfigPath(location), location);
+  const userPath = npmUserConfigPath(location);
   // Reject ambiguous operator paths before either reader can access the launch directory.
   const initial = npmGlobalConfigPath(location);
   if (userPath === undefined || initial === undefined) return REFUSED_NPM_FILES;

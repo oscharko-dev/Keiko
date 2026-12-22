@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../../tests/support/property-testing.js";
 import {
   npmGlobalConfigPath,
   npmUserConfigPath,
@@ -64,6 +65,52 @@ describe("package source file locations", () => {
       }),
     ).toBe(String.raw`F:\corp\npmrc`);
     expect(npmGlobalConfigPath(linux({ APPDATA: "D:/Roaming" }))).toBe("/opt/node/etc/npmrc");
+  });
+
+  it("uses npm's optional profile reference when present and resolves a missing optional segment once", () => {
+    const location = linux({ HOME: "/home/p" });
+    expect(npmGlobalConfigPath(location, "prefix=${HOME?}/tools")).toBe("/home/p/tools/etc/npmrc");
+    expect(npmGlobalConfigPath(location, "prefix=/opt/${XDG_CONFIG_HOME?}/tools")).toBe(
+      "/opt/tools/etc/npmrc",
+    );
+  });
+
+  it.each([{ realHome: "/p/${HOME}" }, { execPath: "/p/${HOME}/bin/node" }])(
+    "keeps literal home and executable defaults out of expansion (%j)",
+    (defaults) => {
+      const paths: string[] = [];
+      const config = readNpmConfigFiles({ ...linux({ HOME: "/p" }), ...defaults }, (path) => {
+        paths.push(path);
+        return undefined;
+      });
+      expect(config.refused).toBe(1);
+      expect(paths).toEqual([]);
+    },
+  );
+
+  it("validates the profile before attaching a share name", () => {
+    const input = { ...linux({ APPDATA: String.raw`\\profiles` }), platform: "win32" as const };
+    expect(npmGlobalConfigPath(input, "prefix=${APPDATA}/staff")).toBeUndefined();
+  });
+
+  it("keeps an unresolved directory reference invalid even if a parent segment would remove it", async () => {
+    await checkProperty({
+      name: "npm directory references are resolved once before normalization",
+      generate: (random) => ({
+        key: random.pick(["globalconfig", "prefix"]),
+        name: random.pick(["HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "XDG_CONFIG_HOME"]),
+      }),
+      property: ({ key, name }) => {
+        const reference = "${" + name + "}";
+        const setting = key + "=/opt/" + reference + "/../tools";
+        for (const value of [undefined, "${HOME}", "relative"]) {
+          const location = linux({});
+          expect(
+            npmGlobalConfigPath({ ...location, env: { [name]: value } }, setting),
+          ).toBeUndefined();
+        }
+      },
+    });
   });
 
   it("lists pip's files lowest precedence first, PIP_CONFIG_FILE last", () => {

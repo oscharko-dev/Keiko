@@ -28,7 +28,13 @@ its in-app npm update and the governed verifier's dependency install
 The relay, verifier and updater locate npm's global file from the same operator settings.
 The user file may set `globalconfig` or `prefix`, with `npm_config_globalconfig` and
 `npm_config_prefix` taking precedence per key. An explicit global file wins. Otherwise the file
-is `<prefix>/etc/npmrc`. On Windows npm normally uses `%APPDATA%\npm`, including an ordinary
+is `<prefix>/etc/npmrc`. Directory settings in the file follow npm's quote, escape and inline
+comment rules before substitution. npm configuration paths resolve the operator's profile folders
+before a run changes its home. The lookup accepts `HOME`, `USERPROFILE`, `APPDATA`,
+`LOCALAPPDATA` and `XDG_CONFIG_HOME`. An optional reference to an absent folder expands to
+the empty string. A missing required folder, escaped placeholder or recursive reference
+leaves the source unavailable. Credentials and registry URLs do not participate in this path lookup.
+On Windows npm normally uses `%APPDATA%\npm`, including an ordinary
 redirected profile share. The install receives the paths checked by the updater. Its destination
 remains the exact installation reviewed with the candidate, even if the configured prefix differs.
 

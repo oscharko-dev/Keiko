@@ -96,6 +96,61 @@ describe("Windows npm configuration lookup (#4877)", () => {
   it.each([
     { settings: "prefix=E:/custom", overrides: {}, path: String.raw`E:\custom\etc\npmrc` },
     {
+      settings: 'globalconfig="${APPDATA}/site/npmrc "',
+      overrides: { APPDATA: "D:/p" },
+      path: String.raw`D:\p\site\npmrc`,
+    },
+    {
+      settings: "prefix='  ${APPDATA}/company-tools '",
+      overrides: { APPDATA: "D:/p" },
+      path: String.raw`D:\p\company-tools\etc\npmrc`,
+    },
+    {
+      settings: 'globalconfig="E:\\\\corp\\\\npmrc"',
+      overrides: {},
+      path: String.raw`E:\corp\npmrc`,
+    },
+    {
+      settings: "prefix=${APPDATA}/tools # company",
+      overrides: { APPDATA: "D:/Roaming" },
+      path: String.raw`D:\Roaming\tools\etc\npmrc`,
+    },
+    {
+      settings: "globalconfig=${APPDATA}/corp/npmrc ; local",
+      overrides: { APPDATA: "E:/corp" },
+      path: String.raw`E:\corp\corp\npmrc`,
+    },
+    {
+      settings: "globalconfig=E:/config/a\\#b\\;c # site",
+      overrides: {},
+      path: String.raw`E:\config\a#b;c`,
+    },
+    {
+      settings: 'prefix="E:/tools #1;2"',
+      overrides: {},
+      path: String.raw`E:\tools #1;2\etc\npmrc`,
+    },
+    {
+      settings: 'prefix="${APPDATA}/company npm"',
+      overrides: {},
+      path: String.raw`\\profiles\staff\p\Roaming\company npm\etc\npmrc`,
+    },
+    {
+      settings: "prefix=${appdata}/tools",
+      overrides: { APPDATA: "D:/Roaming" },
+      path: String.raw`D:\Roaming\tools\etc\npmrc`,
+    },
+    {
+      settings: "prefix=${MISSING}/npm",
+      overrides: { NPM_CONFIG_PREFIX: "E:/tools" },
+      path: String.raw`E:\tools\etc\npmrc`,
+    },
+    {
+      settings: "globalconfig=${APPDATA}/shared/npmrc",
+      overrides: { APPDATA: "E:/corp" },
+      path: String.raw`E:\corp\shared\npmrc`,
+    },
+    {
       settings: "prefix=E:/custom",
       overrides: { NPM_CONFIG_PREFIX: "F:/tools" },
       path: String.raw`F:\tools\etc\npmrc`,
@@ -129,13 +184,35 @@ describe("Windows npm configuration lookup (#4877)", () => {
 
   it.each([
     "profile",
+    "${USERPROFILE}/Roaming",
     "D:roaming",
     String.raw`\roaming`,
     String.raw`\\profiles`,
     String.raw`\\?\C:\profile`,
   ])("refuses an ambiguous roaming folder %s without guessing another registry", (APPDATA) => {
-    const env = { APPDATA };
+    const env = { APPDATA, USERPROFILE: "D:/p" };
     const options = { ...windows, read: reader({}) };
+    expect(updateNpmPackageSource(env, options).status).toBe("refused");
+    expect(verifierDependencyRegistry(env, undefined, options)).toBe("unusable");
+    expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+  });
+
+  it.each([
+    "prefix=${USERPROFILE}/tools",
+    "globalconfig=E:/configs/\\${APPDATA}/npmrc",
+    "prefix=${APPDATA}/${UNSET}/../tools",
+    "prefix=${APPDATA}/${UNSET}/../../tools",
+    "prefix=${LOCALAPPDATA}/tools",
+    "prefix=${OTHER_DIRECTORY}/tools",
+    'prefix="D:\\corp\\tools"',
+    'prefix="D:/config/"foo""',
+  ])("rejects unresolved or escaped references before normalization (%s)", (settings) => {
+    const env = {
+      APPDATA: "D:/Roaming",
+      LOCALAPPDATA: "${APPDATA}/Local",
+      OTHER_DIRECTORY: "D:/private",
+    };
+    const options = { ...windows, read: reader({ [user]: settings }) };
     expect(updateNpmPackageSource(env, options).status).toBe("refused");
     expect(verifierDependencyRegistry(env, undefined, options)).toBe("unusable");
     expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
@@ -284,6 +361,27 @@ describe("updateCommandEnvironment (#4877)", () => {
       });
       expect(verifierDependencyRegistry({}, undefined, options)).toBe("unusable");
       expect(() => updateCommandEnvironment({}, undefined, options)).toThrow();
+    },
+  );
+
+  it.each(["darwin", "linux"] as const)(
+    "pins the operator's expanded npm prefix on %s",
+    (platform) => {
+      const env = { HOME: "/home/p" };
+      const global = "/home/p/.npm-global/etc/npmrc";
+      const options = {
+        ...LOCATION,
+        platform,
+        read: reader({
+          "/home/p/.npmrc": "prefix=${HOME}/.npm-global",
+          [global]: `registry=${NEXUS}`,
+        }),
+      };
+      expect(updateCommandEnvironment(env, undefined, options).npm_config_globalconfig).toBe(
+        global,
+      );
+      expect(updateNpmPackageSource(env, options)).toMatchObject({ registryUrl: NEXUS });
+      expect(verifierDependencyRegistry(env, undefined, options)).toEqual({ url: NEXUS });
     },
   );
 

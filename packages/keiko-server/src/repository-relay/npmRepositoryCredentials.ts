@@ -36,6 +36,33 @@ function unquoted(value: string): string {
     : value;
 }
 
+// npm's ini reader decodes directory settings before substituting environment
+// variables. A comment in a profile value must not change the pinned registry.
+function npmrcDirectory(value: string): string {
+  const stripped = unquoted(value);
+  if (stripped !== value) {
+    if (value.startsWith("'")) return stripped.trim();
+    // Double quotes use JSON string escapes. An unmatched escape, raw quote
+    // or control character leaves the quoted value invalid as a host path.
+    const literal = stripped.replace(/\\(?:["\\/bfnrt]|u[\da-fA-F]{4})/gu, "");
+    if (/["\\\p{Cc}]/u.test(literal)) return value;
+    const decoded: unknown = JSON.parse(value);
+    return typeof decoded === "string" ? decoded.trim() : value;
+  }
+  return unescapedDirectory(value);
+}
+
+function unescapedDirectory(value: string): string {
+  let result = "";
+  for (let i = 0; i < value.length; i++) {
+    const char = value.charAt(i);
+    if (char === ";" || char === "#") break;
+    if (char === "\\" && i + 1 < value.length && "\\;#".includes(value.charAt(i + 1))) i++;
+    result += value.charAt(i);
+  }
+  return result.trim();
+}
+
 /** The `key=value` pairs of an ini-style config; the last occurrence of a key wins. */
 export function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
   const entries = new Map<string, string>();
@@ -44,7 +71,12 @@ export function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
     if (text === "" || text.startsWith(";") || text.startsWith("#")) continue;
     const separator = text.indexOf("=");
     if (separator <= 0) continue;
-    entries.set(text.slice(0, separator).trim(), unquoted(text.slice(separator + 1).trim()));
+    const key = text.slice(0, separator).trim();
+    const value = text.slice(separator + 1).trim();
+    entries.set(
+      key,
+      key === "globalconfig" || key === "prefix" ? npmrcDirectory(value) : unquoted(value),
+    );
   }
   return entries;
 }
