@@ -1,4 +1,7 @@
-import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  type CodingWorkbenchSlotHold,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -106,6 +109,7 @@ import type {
 } from "./codingRuntimeManager.js";
 import {
   codingRunExecutes,
+  codingRunHoldsSlot,
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
   retryHasNothingToInherit,
@@ -1671,13 +1675,7 @@ function recordStartScopeGap(
 
 function startScopeFailureCode(
   gap: StartScopeGap,
-):
-  | "active-run-conflict"
-  | "expected-workspace-missing"
-  | "workspace-selection-mismatch"
-  | "authority-resolution-failed" {
-  if (gap === "recovery-acknowledgement-required") return "active-run-conflict";
-  if (gap === "task-held-elsewhere" || gap === "checkout-switching") return "active-run-conflict";
+): "expected-workspace-missing" | "workspace-selection-mismatch" | "authority-resolution-failed" {
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
   if (
     gap === "workspace-selection-mismatch" ||
@@ -1956,12 +1954,18 @@ type ReleasedRecovery =
       readonly takeRetryClaim: () => (() => void) | undefined;
     };
 
+interface SlotRefusal {
+  readonly ok: false;
+  readonly failureCode: "active-run-conflict";
+  readonly slotHold: CodingWorkbenchSlotHold;
+}
+
+function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
+  return { ok: false, failureCode: "active-run-conflict", slotHold };
+}
+
 function awaitingRecoveryAcknowledgement(snapshot: CodingRuntimeSnapshot | undefined): boolean {
-  return (
-    snapshot?.state === "recovery-required" &&
-    snapshot.terminalAt === undefined &&
-    snapshot.recoveryAcknowledgedAt === undefined
-  );
+  return snapshot?.state === "recovery-required" && codingRunHoldsSlot(snapshot);
 }
 
 function isAcknowledgedRecovery(
@@ -2575,7 +2579,7 @@ const GRANT_VISIBLE_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new S
 
 /**
  * Keeps all lifecycle mutation behind one promise tail. This deliberately provides no replay API:
- * after a process restart durable active rows are recovery-required until an operator starts anew.
+ * after restart an interrupted run holds its slot until the operator confirms recovery.
  */
 type DeliveryEvidence =
   | {
@@ -2833,8 +2837,17 @@ export class CodingRuntimeOrchestrator {
     return runId === undefined ? undefined : this.deps.snapshots.get(runId);
   }
 
+  private currentSlotRefusal(): SlotRefusal {
+    return slotRefusal(this.workspaceSelectionBlock()?.cause ?? "runtime-slot-held");
+  }
+
   private acknowledgedRecoveryPredecessorId(): string | undefined {
-    const current = this.current();
+    const current =
+      this.current() ??
+      // With History, only the conversation's latest run can supply recovery lineage.
+      (this.deps.history !== undefined || this.settledRunId === undefined
+        ? undefined
+        : this.deps.snapshots.get(this.settledRunId));
     return isAcknowledgedRecovery(current) ? current.runId : undefined;
   }
 
@@ -2907,7 +2920,7 @@ export class CodingRuntimeOrchestrator {
       if (workspace === undefined)
         return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
-      if (current !== undefined && current.runId !== runId) return this.fail("active-run-conflict");
+      if (current !== undefined && current.runId !== runId) return this.currentSlotRefusal();
       return this.startClaimedRetry(
         prior,
         resolved.value,
@@ -2928,7 +2941,8 @@ export class CodingRuntimeOrchestrator {
     const { runId, terminalAt } = prior;
     const claim = this.deps.claimRecoveryRetry;
     let releaseClaim = claim?.(runId);
-    if (claim !== undefined && releaseClaim === undefined) return this.fail("active-run-conflict");
+    if (claim !== undefined && releaseClaim === undefined)
+      return slotRefusal("task-held-elsewhere");
     const takeRetryClaim = (): (() => void) | undefined => {
       const release = releaseClaim;
       releaseClaim = undefined;
@@ -2936,7 +2950,7 @@ export class CodingRuntimeOrchestrator {
     };
     try {
       if (preparePrevious !== undefined && !(await preparePrevious())) {
-        return this.fail("active-run-conflict");
+        return slotRefusal("runtime-slot-held");
       }
       await this.closeUndoWindow("next-run");
       return await this.startFreshAgainstPredecessor(
@@ -2987,7 +3001,7 @@ export class CodingRuntimeOrchestrator {
    * from a copy of `TERMINAL_STATES` somewhere else.
    */
   hasLiveRun(): boolean {
-    return this.current() !== undefined;
+    return codingRunHoldsSlot(this.current());
   }
 
   /**
@@ -3217,8 +3231,7 @@ export class CodingRuntimeOrchestrator {
   /** Emits the same selection evidence when an interrupted run has no in-memory actor yet. */
   workspaceSelectionRecoveryRefused(runId?: string, correlationId?: string): boolean {
     const row = runId === undefined ? undefined : this.deps.snapshots.get(runId);
-    if (row?.state !== "recovery-required" || row.recoveryAcknowledgedAt !== undefined)
-      return false;
+    if (!awaitingRecoveryAcknowledgement(row) || row === undefined) return false;
     recordWorkspaceSelectionRefusal(
       this.deps.activityLog,
       { cause: "recovery-unacknowledged", runId: row.runId },
@@ -3239,7 +3252,7 @@ export class CodingRuntimeOrchestrator {
     if (current !== undefined) {
       if (current.state !== "recovery-required")
         return { cause: "run-executing", runId: current.runId };
-      if (current.recoveryAcknowledgedAt === undefined)
+      if (codingRunHoldsSlot(current))
         return { cause: "recovery-unacknowledged", runId: current.runId };
     }
     const undoRunId = this.undoWindow.heldRunId();
@@ -4003,6 +4016,11 @@ export class CodingRuntimeOrchestrator {
     )
       return this.fail("invalid-intent");
     const acknowledged = this.deps.snapshots.acknowledgeRecovery(runId, this.now().toISOString());
+    if (acknowledged.terminalAt !== undefined) {
+      this.forgetTerminalRunState(runId);
+      if (this.activeRunId === runId) this.current();
+      this.retireSettledController(runId);
+    }
     this.deps.activityLog?.write(
       activityLogEvent(
         CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION,
@@ -5641,8 +5659,9 @@ export class CodingRuntimeOrchestrator {
     workspace?: BoundWorkspaceView,
   ): Promise<CodingRuntimeStartResult> {
     const parsed = parseCodingWorkbenchRuntimeStartRequest(input);
-    if (!parsed.ok || this.current() !== undefined || this.pendingStartCleanup !== undefined)
-      return this.fail(parsed.ok ? "active-run-conflict" : "invalid-intent");
+    if (!parsed.ok) return this.fail("invalid-intent");
+    if (codingRunHoldsSlot(this.current()) || this.pendingStartCleanup !== undefined)
+      return this.currentSlotRefusal();
     if (this.forkRefused(parsed.value)) return this.fail("invalid-intent");
     // A proof that could not run (IDENTITY_PROOF_FAILED, logged at its source) is an authority the
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
@@ -5668,7 +5687,7 @@ export class CodingRuntimeOrchestrator {
     const claim = this.deps.claimContinuingTask;
     const releaseTask = taskId === undefined ? undefined : claim?.(taskId, runId);
     if (taskId !== undefined && claim !== undefined && releaseTask === undefined)
-      return this.fail("active-run-conflict");
+      return slotRefusal("task-held-elsewhere");
     return this.startWithWorkspaceReservation(scope, recovery, runId, releaseTask, correlationId);
   }
 
@@ -5702,9 +5721,11 @@ export class CodingRuntimeOrchestrator {
       };
     };
     try {
-      releaseWorkspace = reserveWorkspace?.(runId, { ...scope.active.instance });
+      const reservation = reserveWorkspace?.(runId, { ...scope.active.instance });
+      if (typeof reservation === "string") return slotRefusal(reservation);
+      releaseWorkspace = reservation;
       if (reserveWorkspace !== undefined && releaseWorkspace === undefined)
-        return this.fail("active-run-conflict");
+        return slotRefusal("checkout-switching");
       this.starting = { runId, taskId: scope.request.conversationId };
       return await this.startInBoundWorkspace(
         scope,
@@ -6002,8 +6023,14 @@ export class CodingRuntimeOrchestrator {
   private refuseStartScope(
     scope: StartScopeRefusal,
     correlationId: string | undefined,
-  ): { readonly ok: false; readonly failureCode: CodingWorkbenchRuntimeStartFailureCode } {
+  ):
+    | SlotRefusal
+    | { readonly ok: false; readonly failureCode: CodingWorkbenchRuntimeStartFailureCode } {
     recordStartScopeGap(this.deps.diagnostics, correlationId, scope.gap, scope.detail);
+    if (scope.gap === "recovery-acknowledgement-required")
+      return slotRefusal("recovery-unacknowledged");
+    if (scope.gap === "task-held-elsewhere" || scope.gap === "checkout-switching")
+      return slotRefusal(scope.gap);
     // A start-only refusal, answered before any run exists: it is never a run failure code. A
     // server with no active workspace (its pointer was invalidated, e.g. the repository was deleted
     // and cloned again at the same path) is the same recoverable fact as another active repository:
@@ -6243,8 +6270,7 @@ export class CodingRuntimeOrchestrator {
     return {
       ...scope,
       request: this.continuedIssueRequest(scope.request, prior),
-      recoveryPredecessorRunId:
-        isAcknowledgedRecovery(prior) && prior.terminalAt === undefined ? prior.runId : undefined,
+      recoveryPredecessorRunId: isAcknowledgedRecovery(prior) ? prior.runId : undefined,
       // The debt also survives a follow-up that ran no check, was stopped or failed otherwise.
       unverifiedPredecessor:
         prior.failureCode === "verification-not-evidenced" ||

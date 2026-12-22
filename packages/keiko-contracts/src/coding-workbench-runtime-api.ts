@@ -2114,6 +2114,17 @@ export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = ["requestedMode"] as const;
 export type CodingWorkbenchRetryWidenedField =
   (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
 
+/** Closed causes shared by admission, the Activity Log and the Workbench. */
+export const CODING_WORKBENCH_SLOT_HOLDS = [
+  "recovery-unacknowledged",
+  "runtime-slot-held",
+  "run-executing",
+  "run-starting",
+  "task-held-elsewhere",
+  "checkout-switching",
+] as const;
+export type CodingWorkbenchSlotHold = (typeof CODING_WORKBENCH_SLOT_HOLDS)[number];
+
 /** The selection an admitted start request froze; an absent start field is its stated default. */
 export function codingWorkbenchRunStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,

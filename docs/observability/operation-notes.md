@@ -1226,13 +1226,16 @@ The run id and closed cause are available when the blocking run's Workbench is r
 `coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
-A start or retry that releases an acknowledged recovery names it in this operation as
+A refused Start or Retry with an active run conflict records its closed cause in
+`coding-runtime.operation.refused` as `slotHold`. The client receives the same cause. Recovery
+acknowledgement itself releases the durable slot at the logged revision. A start or retry
+that still releases a legacy open confirmation names it in this operation as
 `releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
 its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases
 commit with the successor. The task recovery is also the run's `predecessorRunId` (reason
 `acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
 recovery's whole predecessor chain is that task. A start of another task or in another repository
-releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
+continues without lineage. The recovery's issue is re-attached only in its own task, and a
 start naming another issue is neither refused nor bound by it. A start whose first row cannot be
 written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
 under the run's correlation id. If authority was already minted, the host calls `manager.stop`

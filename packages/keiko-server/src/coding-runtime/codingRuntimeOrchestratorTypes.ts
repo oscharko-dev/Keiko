@@ -1,3 +1,4 @@
+import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
@@ -239,7 +240,11 @@ export interface CodingRuntimeOrchestratorDeps {
     ((predecessorRunId: string) => (() => void) | undefined) | undefined;
   /** Keeps checkout-changing operations out until the start has written its row or stopped. */
   readonly reserveStartingWorkspace?:
-    ((runId: string, workspace: WorkspaceInstance) => (() => void) | undefined) | undefined;
+    | ((
+        runId: string,
+        workspace: WorkspaceInstance,
+      ) => (() => void) | CodingWorkbenchSlotHold | undefined)
+    | undefined;
   /** A known run whose former Workbench falls outside the current UI admission limit. */
   readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
@@ -329,6 +334,7 @@ export type CodingRuntimeOrchestratorResult =
       readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
       // #3603: the closed reason a start refused the chosen model with, for the Workbench's sentence.
       readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason | undefined;
+      readonly slotHold?: CodingWorkbenchSlotHold | undefined;
       // #4698: the selection field a refused recovery Retry would have widened.
       readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
       // #4271: the start's client hung up before a run existed; the refusal line names it.

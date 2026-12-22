@@ -487,6 +487,29 @@ describe("Coding Workbench runtime API", () => {
   });
 
   it.each([
+    ["ACTIVE_RUN_CONFLICT", "runtime-slot-held", "runtime-slot-held"],
+    ["ACTIVE_RUN_CONFLICT", "unknown", undefined],
+    ["ACTIVE_RUN_CONFLICT", ["run-starting"], undefined],
+    ["MODEL_UNAVAILABLE", "run-starting", undefined],
+  ] as const)(
+    "keeps only a known cause for a refused Retry (%s, %s)",
+    async (reason, sent, kept) => {
+      const code = `CODING_RUNTIME_${reason}`;
+      const response = jsonResponse({ error: { code, message: "Refused" }, slotHold: sent }, 409);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+      const failed = await retryCodingWorkbenchRuntime("previous-run", {
+        requestId: "retry-held",
+        taskIntent: "retry the task",
+        requestedMode: "supervised-coding",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      }).catch(codingWorkbenchRuntimeApiError);
+      expect(failed).toMatchObject({ code });
+      if (kept === undefined) expect(failed).not.toHaveProperty("slotHold");
+      else expect(failed).toMatchObject({ slotHold: kept });
+    },
+  );
+
+  it.each([
     ["requestedMode", "requestedMode"],
     ["mcpServers", undefined],
     [42, undefined],

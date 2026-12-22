@@ -694,6 +694,42 @@ describe("coding runtime routes", () => {
     },
   );
 
+  it("names the active slot hold in the start response and Activity Log (#4931)", async () => {
+    const session = pairedAppSession();
+    const records: { readonly op: string }[] = [];
+    const deps = runtime({
+      codingAppSessionChannel: session.channel,
+      activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+    });
+    const host = deps.codingRuntimeOrchestrator;
+    if (host === undefined) throw new Error("Missing runtime host");
+    vi.spyOn(host, "start").mockResolvedValueOnce({
+      ok: false,
+      failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
+    });
+    const refused = await handleCreateCodingRuntimeRun(
+      context("{}", {}, "/api/coding-workbench/runtime/runs", session.cookie, "slot-corr-1"),
+      deps,
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ slotHold: "recovery-unacknowledged" });
+    const line = records.find((event) => event.op === "coding-runtime.operation.refused");
+    expect(line).toMatchObject({
+      correlationId: "slot-corr-1",
+      errorKind: "conflict",
+      extra: {
+        operation: "start",
+        reason: "active-run-conflict",
+        slotHold: "recovery-unacknowledged",
+      },
+    });
+    expectActivityLogProof(
+      "coding-runtime.operation.refused.emitted-line",
+      formatActivityLogProofLine(line ?? {}),
+    );
+  });
+
   // #3603: a start refused because of the chosen model's window names that reason in the body the
   // Workbench reads; a refusal without one carries no reason key at all.
   it.each([

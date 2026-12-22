@@ -692,6 +692,7 @@ function fixtureFrom({
       const next = {
         ...row,
         recoveryAcknowledgedAt: at,
+        terminalAt: at,
         revision: row.revision + 1,
         updatedAt: at,
       };
@@ -2860,7 +2861,7 @@ describe("CodingRuntimeOrchestrator", () => {
             },
       );
 
-      expect(f.orchestrator.hasLiveRun()).toBe(true);
+      expect(f.orchestrator.hasLiveRun()).toBe(!acknowledged);
       expect(f.orchestrator.workspaceSelectionBlock() !== undefined).toBe(blocked);
       expect(f.orchestrator.snapshot().state).toBe("recovery-required");
     },
@@ -5588,6 +5589,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(await f.orchestrator.start(start)).toEqual({
       ok: false,
       failureCode: "active-run-conflict",
+      slotHold: "run-executing",
     });
     expect(JSON.stringify([...f.rows.values()])).not.toContain(start.taskIntent);
   });
@@ -6565,7 +6567,7 @@ describe("CodingRuntimeOrchestrator", () => {
 
   // #4698 review: the retry's durable start ends the acknowledged predecessor without a state
   // transition, so it passes the one terminal hook there and its memory list stops counting as live.
-  it("settles a released recovery predecessor's memory list once its successor started", async () => {
+  it("settles a recovery predecessor's memory list exactly once at acknowledgement", async () => {
     const settled: string[] = [];
     const f = fixtureFrom({
       projectMemory: {
@@ -6576,10 +6578,10 @@ describe("CodingRuntimeOrchestrator", () => {
     await f.orchestrator.start(start);
     await f.orchestrator.startupReconcile();
     await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
-    expect(settled).not.toContain("run-1");
+    expect(settled).toEqual(["run-1"]);
     await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
     expect(f.rows.get("run-2")?.predecessorRunId).toBe("run-1");
-    expect(settled).toContain("run-1");
+    expect(settled).toEqual(["run-1"]);
     expect(settled).not.toContain("run-2");
   });
 
@@ -6784,12 +6786,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.rows.get("run-2")?.predecessorRunId).toBe("run-1");
   });
 
-  // 0.3.0 release audit: a retry used to settle the acknowledged recovery row and clear the active
-  // slot BEFORE the fresh start was admitted. A start that never reached the ledger (the authority
-  // mint still refuses while the predecessor's process tree is unreaped) therefore left the
-  // orchestrator with no active run at all, so `snapshot()` fell back to the unbound idle
-  // projection and the workbench offered "Ready to start" for a runtime whose every start is 403.
-  it("keeps the recovery slot when a retry never reaches the ledger", async () => {
+  it("keeps the confirmed recovery visible and retryable when a retry never reaches the ledger", async () => {
     const f = fixture();
     await f.orchestrator.start(start);
     await f.orchestrator.startupReconcile();
@@ -6809,8 +6806,8 @@ describe("CodingRuntimeOrchestrator", () => {
       state: "recovery-required",
       recoveryAcknowledged: true,
     });
-    expect(f.rows.get("run-1")?.terminalAt).toBeUndefined();
-    expect(f.safeActivityProjection.purge).not.toHaveBeenCalledWith("run-1", "stop");
+    expect(f.rows.get("run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(f.safeActivityProjection.purge).toHaveBeenCalledWith("run-1", "stop");
     // The slot stays retryable: once the tree is reaped the very next retry is admitted.
     expect(
       successfulSnapshot(await f.orchestrator.retry("run-1", { ...start, requestId: "request-3" }))
@@ -6871,6 +6868,8 @@ describe("CodingRuntimeOrchestrator", () => {
     let sequence = 0;
     const f = fixtureFrom({ snapshotStore, newRunId: () => `run-${String(++sequence)}` });
     await startAndAcknowledgeFixtureRecovery(f, snapshotStore);
+    // A pre-upgrade acknowledgement held the slot until a successor won the release.
+    db.prepare("UPDATE coding_runtime_snapshots SET terminal_at=NULL WHERE run_id=?").run("run-1");
     const entered = deferred<undefined>();
     const prepared = deferred<undefined>();
     const prepare: NonNullable<CodingRuntimeLaunchResolver["prepare"]> = () => {
@@ -7057,6 +7056,24 @@ describe("CodingRuntimeOrchestrator", () => {
         formatActivityLogProofLine(first),
       ),
     ).toMatchObject({ blockedBy: "recovery-unacknowledged", runId: "run-1" });
+  });
+
+  it("explains an unconfirmed hold and frees the slot on confirmation (#4931)", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    expect(await f.orchestrator.start({ ...start, requestId: "request-2" })).toMatchObject({
+      ok: false,
+      failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
+    });
+    expect(f.orchestrator.hasLiveRun()).toBe(true);
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    expect(f.orchestrator.hasLiveRun()).toBe(false);
+    expect(f.orchestrator.snapshot()).toMatchObject({ runId: "run-1", recoveryAcknowledged: true });
+    expect(await f.orchestrator.start({ ...start, requestId: "request-3" })).toMatchObject({
+      ok: true,
+    });
   });
 
   it("#4944 rechecks a held slot after acknowledgement and releases it only after cleanup", async () => {
@@ -7246,9 +7263,13 @@ describe("CodingRuntimeOrchestrator", () => {
         extra: {
           hasPredecessor: false,
           predecessorSelectionReason: "no-bounded-lineage",
-          releasedRecoveryRunId: "run-1",
         },
       });
+      expect(
+        captured.records.find(
+          (event) => event.op === "coding-runtime.run.started" && event.extra?.runId === "run-2",
+        )?.extra,
+      ).not.toHaveProperty("releasedRecoveryRunId");
     },
   );
 
@@ -7306,9 +7327,11 @@ describe("CodingRuntimeOrchestrator", () => {
         hasPredecessor: true,
         predecessorSelectionReason: "acknowledged-recovery",
         predecessorRunId: "run-1",
-        releasedRecoveryRunId: "run-1",
       },
     });
+    expect(started.find((event) => event.extra?.runId === "run-2")?.extra).not.toHaveProperty(
+      "releasedRecoveryRunId",
+    );
     expect(started.find((event) => event.extra?.runId === "run-1")?.extra).not.toHaveProperty(
       "releasedRecoveryRunId",
     );
@@ -7668,6 +7691,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(await f.orchestrator.start({ ...start, requestId: "request-2" })).toEqual({
       ok: false,
       failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
     });
   });
 
@@ -11289,6 +11313,7 @@ describe("history initialization diagnostics", () => {
     expect(await peer.orchestrator.start(continuation)).toEqual({
       ok: false,
       failureCode: "active-run-conflict",
+      slotHold: "recovery-unacknowledged",
     });
     expect(history.previousRunId(prior.conversationId)).toBe("history-interrupted");
     expect(peer.launchResolver.resolve).not.toHaveBeenCalled();
@@ -11397,7 +11422,7 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
   });
 
   it.each(["start", "retry"] as const)(
-    "keeps acknowledged recovery open when a replacement %s fails its first write",
+    "keeps confirmed recovery released when a replacement %s fails its first write",
     async (entry) => {
       const db = new DatabaseSync(":memory:");
       runMigrations(db);
@@ -11436,7 +11461,7 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
         failureCode: "runtime-failed",
         runId: "start-run-2",
       });
-      expect(real.get("start-run-1")?.terminalAt).toBeUndefined();
+      expect(real.get("start-run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
       expect(f.manager.stop).toHaveBeenCalledWith("start-run-2", "failed");
 
       const next = await replace("request-3");
@@ -14071,7 +14096,7 @@ describe("native session continuity requested by a start", () => {
 
       expect(await continueRecoveryAt(peer, entry)).toEqual(
         entry === "manual"
-          ? { ok: false, failureCode: "active-run-conflict" }
+          ? { ok: false, failureCode: "active-run-conflict", slotHold: "recovery-unacknowledged" }
           : { ok: false, refusal: "active-run-conflict" },
       );
       expect(peer.launchResolver.resolve).not.toHaveBeenCalled();
@@ -14088,7 +14113,7 @@ describe("native session continuity requested by a start", () => {
       } else {
         ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
       }
-      expect(ledger.get("run-prior")?.terminalAt).toBeUndefined();
+      expect(ledger.get("run-prior")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
       if (placement === "open") {
         const host = origin.scheduledWakeHost();
         expect(host.blocked()).toBeUndefined();
@@ -14106,7 +14131,7 @@ describe("native session continuity requested by a start", () => {
       }
     });
 
-    it("keeps the acknowledged cross-Workbench recovery open if SQLite cannot insert its successor", async () => {
+    it("preserves the acknowledged cross-Workbench recovery record if SQLite cannot insert its successor", async () => {
       using db = new DatabaseSync(":memory:");
       runMigrations(db);
       const ledger = createCodingRuntimeRunStore(db);
@@ -14129,7 +14154,7 @@ describe("native session continuity requested by a start", () => {
       expect(ledger.forWorkbench(0).listRecentActive()).toEqual([]);
     });
 
-    it("releases the task predecessor and the chosen Workbench's acknowledged recovery together", async () => {
+    it("releases both legacy open confirmations when admitting a scheduled successor", async () => {
       using db = new DatabaseSync(":memory:");
       runMigrations(db);
       const ledger = createCodingRuntimeRunStore(db);
@@ -14137,6 +14162,9 @@ describe("native session continuity requested by a start", () => {
       const at = "2026-01-01T00:00:00.000Z";
       const acknowledged = ledger.acknowledgeRecovery("run-prior", at);
       ledger.create({ ...acknowledged, runId: "run-other-task" }, undefined, 0);
+      db.exec(
+        "UPDATE coding_runtime_snapshots SET terminal_at=NULL WHERE recovery_acknowledged_at IS NOT NULL",
+      );
       const captured = captureActivityLog();
       const peer = fixtureFrom({
         history,

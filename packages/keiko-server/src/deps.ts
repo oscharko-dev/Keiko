@@ -533,6 +533,7 @@ import {
 import {
   MAX_CODING_RUNTIME_WORKBENCH_SLOT,
   codingRunExecutes,
+  codingRunHoldsSlot,
   createCodingRuntimeRunStore,
   type CodingRuntimeRunStore,
   type CodingRuntimeSnapshot,
@@ -5832,7 +5833,7 @@ function codingRuntimeRunGuards(
   const holdingRuns = (): readonly CodingRuntimeSnapshot[] =>
     // The ledger allows one unfinished row per persisted Workbench, even above the live limit.
     (runs?.listRecentActive(MAX_CODING_RUNTIME_WORKBENCH_SLOT + 1) ?? []).filter(
-      (run) => run.state !== "recovery-required" || run.recoveryAcknowledgedAt === undefined,
+      codingRunHoldsSlot,
     );
   const boundInstance = ({ workspaceId }: CodingRuntimeSnapshot): WorkspaceInstance | undefined =>
     workspaceId === undefined ? undefined : deps.workspaceProvisioning?.getInstance(workspaceId);
@@ -5850,7 +5851,7 @@ function codingRuntimeRunGuards(
       if (services.admission.owner(taskId) !== undefined) return true;
       const runId = history?.previousRunId(taskId);
       const run = runId === undefined ? undefined : services.resolveCodingRun?.(runId)?.record;
-      return run !== undefined && run.terminalAt === undefined && run.state !== "recovery-required";
+      return codingRunExecutes(run);
     },
     workbenchWorkspaceInUse: (holds): boolean =>
       matchingWorkspaceHold(input, { matchesInstance: holds }) !== undefined,
@@ -6562,14 +6563,16 @@ function buildWorkbenchControlPlane(
 function reserveWorkbenchStart(
   bundle: UiHandlerRuntimeAssemblyArgs["bundle"],
   admission: CodingRunAdmission,
-): CodingRunAdmission["reserveStartingWorkspace"] {
+): NonNullable<Parameters<typeof createCodingRuntimeControlPlane>[0]["reserveStartingWorkspace"]> {
   const runs = bundle.codingRuntimeRunStore;
-  return (runId, workspace): (() => void) | undefined =>
-    runs?.hasUnacknowledgedWorkspaceRecovery(
+  return (runId, workspace) => {
+    const recovery = runs?.workspaceRecovery(
       createHash("sha256").update(workspace.managedWorktreePath, "utf8").digest("hex"),
-    ) === true
-      ? undefined
-      : admission.reserveStartingWorkspace(runId, workspace);
+    );
+    return recovery === undefined
+      ? admission.reserveStartingWorkspace(runId, workspace)
+      : "recovery-unacknowledged";
+  };
 }
 
 function buildWindowRuntimeDeps(window: WorkbenchSlotServices): CodingRuntimeControlPlaneDeps {
@@ -6690,10 +6693,7 @@ function scheduledRunControl(
     resolved.orchestrator?.scheduledWakeHost() ?? {
       blocked: () => undefined,
       liveTaskId: () => undefined,
-      recoveryPending: () =>
-        record.state === "recovery-required" &&
-        record.terminalAt === undefined &&
-        record.recoveryAcknowledgedAt === undefined,
+      recoveryPending: () => record.state === "recovery-required" && codingRunHoldsSlot(record),
     }
   );
 }
@@ -6801,7 +6801,7 @@ interface ControlPlaneSlot {
   readonly retireRunControl: ((runId: string) => void) | undefined;
   readonly claimContinuingTask: CodingRunAdmission["claim"];
   readonly claimRecoveryRetry: CodingRunAdmission["claimRecoveryRetry"];
-  readonly reserveStartingWorkspace: CodingRunAdmission["reserveStartingWorkspace"];
+  readonly reserveStartingWorkspace: ReturnType<typeof reserveWorkbenchStart>;
   readonly actor?: boolean;
   readonly isDetachedRecovery: NonNullable<
     Parameters<typeof createCodingRuntimeControlPlane>[0]["isDetachedRecovery"]
@@ -7357,17 +7357,14 @@ function hasLiveCodingRun(
   services: UiHandlerRuntimeServices,
   runs: CodingRuntimeRunStore | undefined,
 ): boolean {
-  // Only a run that executes uses the gateway. An interrupted run stays unsettled in the ledger
-  // until a successor starts, so counting it withheld the model check for good (#4931).
+  // Automatic background probes wait for every slot holder, including an unconfirmed
+  // interruption. A person's explicit readiness check has its own priority.
   const unsettled = runs?.listRecentActive(MAX_CODING_RUNTIME_WORKBENCH_SLOT + 1) ?? [];
-  if (unsettled.some(codingRunExecutes)) return true;
+  if (unsettled.some(codingRunHoldsSlot)) return true;
   return codingRunWindows(services).some((window) => {
     const control = window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator;
     const cause = control?.workspaceSelectionBlock()?.cause;
-    return (
-      control?.hasExecutingRun() === true ||
-      (cause !== undefined && cause !== "recovery-unacknowledged")
-    );
+    return control?.hasExecutingRun() === true || cause !== undefined;
   });
 }
 

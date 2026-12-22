@@ -2,7 +2,11 @@
 // POST CSRF and JSON content-type enforcement is centralized in server.ts.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_SESSION_READ_FAILURE_CODES,
+  CODING_WORKBENCH_SLOT_HOLDS,
+  type CodingWorkbenchSlotHold,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   isSessionReadFailureCode,
   type SessionReadFailureCode,
@@ -212,6 +216,12 @@ const CODING_RUNTIME_OPERATION_REFUSED_FIELDS = {
     required: true,
     values: RUNTIME_REFUSAL_REASONS,
   },
+  slotHold: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CODING_WORKBENCH_SLOT_HOLDS,
+  },
   readFailure: {
     type: "string",
     dataClass: "closed-enum",
@@ -416,6 +426,7 @@ function failureResult(
   issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
   widenedSelectionField?: CodingWorkbenchRetryWidenedField,
+  slotHold?: CodingWorkbenchSlotHold,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {
@@ -431,6 +442,7 @@ function failureResult(
       ),
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...(slotHold === undefined ? {} : { slotHold }),
       ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     },
   };
@@ -461,6 +473,7 @@ function logRuntimeOperationRefusal(
   operation: RuntimeMutationOperationName,
   runId: string | undefined,
   reason: RuntimeMutationRefusalReason,
+  slotHold?: CodingWorkbenchSlotHold,
 ): void {
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
@@ -472,6 +485,7 @@ function logRuntimeOperationRefusal(
       },
       {
         operation,
+        ...(slotHold === undefined ? {} : { slotHold }),
         ...(isSessionReadFailureCode(reason)
           ? { reason: "session-read-failed" as const, readFailure: reason }
           : { reason }),
@@ -487,8 +501,9 @@ function logMutationRefusal(
   operation: RuntimeMutationOperationName,
   runId: string | undefined,
   reason: RuntimeMutationRefusalReason,
+  slotHold?: CodingWorkbenchSlotHold,
 ): void {
-  logRuntimeOperationRefusal(deps, ctx.correlationId, operation, runId, reason);
+  logRuntimeOperationRefusal(deps, ctx.correlationId, operation, runId, reason, slotHold);
 }
 
 // A request that carries a prompt may carry the images and PDFs the human attached to it, inline;
@@ -661,13 +676,16 @@ function runtimeMutationResult(
   if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
   if (result.controlAdmissionLost === true) return refuseLostAdmission(input);
   // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
-  logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
+  const hold =
+    result.failureCode === "active-run-conflict" ? (result.slotHold ?? "run-executing") : undefined;
+  logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result), hold);
   return failureResult(
     result.failureCode,
     ctx.correlationId,
     result.issueBindingFailure,
     result.modelRefusalReason,
     result.widenedSelectionField,
+    hold,
   );
 }
 

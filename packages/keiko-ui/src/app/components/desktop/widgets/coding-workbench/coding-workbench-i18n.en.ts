@@ -551,8 +551,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This Workbench could not reopen the Chat handoff for review. You can try again or create a new handoff from Chat.",
   "codingWorkbench.composer.taskSeedSourceRetry": "Retry Chat handoff",
   "codingWorkbench.composer.taskSeedDismiss": "Dismiss Chat handoff",
-  "codingWorkbench.composer.activeRunElsewhere":
-    "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":
     "This run keeps the authority of the workspace it started in, which is no longer the active one. The information panel and run status keep describing that run; switch back through the header workspace selector to review or edit its files.",
   "codingWorkbench.composer.blocked.busy": "Keiko is already processing a runtime action.",
@@ -2000,8 +1998,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This window is out of date and did not say which repository it shows, so nothing was started and nothing was changed ({code}). Reload this window, then press Start again.",
   "codingWorkbench.alert.startRefusedBranchChanged":
     "The branch of this repository changed to {branch} outside Keiko after the window last read it, so nothing was started and nothing was changed ({code}). Keiko has read the checkout again and shows {branch} now. Check the branch, and press Start again.",
-  "codingWorkbench.alert.startRefusedActiveRun":
-    "Another run is still active in this task, so Keiko did not start a second one ({code}). Wait until it has finished or stop it, then start again.",
+  "codingWorkbench.alert.startRefusedActiveRun": "Check the current run and try again ({code}).",
+  "codingWorkbench.hold.recovery-unacknowledged":
+    "Open the interrupted run and choose “Acknowledge recovery” ({code}).",
+  "codingWorkbench.hold.runtime-slot-held":
+    "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
+  "codingWorkbench.hold.run-executing":
+    "A Coding run is still active. Wait for it to finish or stop it ({code}).",
+  "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",
+  "codingWorkbench.hold.task-held-elsewhere":
+    "This task is in use elsewhere. Try again later ({code}).",
+  "codingWorkbench.hold.checkout-switching":
+    "Wait for the checkout switch to finish, then try again ({code}).",
   "codingWorkbench.alert.startRefusedRecoveryRequired":
     "A run in this task was interrupted and still needs your decision before anything new can start ({code}). Open that run and choose “Acknowledge recovery”, then start again.",
   "codingWorkbench.alert.startRefusedIssueContext":

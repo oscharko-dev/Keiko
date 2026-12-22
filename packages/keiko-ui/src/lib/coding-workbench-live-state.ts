@@ -4,6 +4,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import {
   DEFAULT_CODING_WORKBENCH_AGENT,
+  type CodingWorkbenchSlotHold,
   isCodingWorkbenchAgent,
   isCodingWorkbenchBuiltInAgent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -54,6 +55,7 @@ export interface CodingWorkbenchClientError {
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
   /** The selection field a refused recovery Retry would have widened (#4698). */
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+  readonly slotHold?: CodingWorkbenchSlotHold;
 }
 
 export interface CodingWorkbenchResourceState<T> {
@@ -165,6 +167,8 @@ export interface CodingWorkbenchMutationState {
   readonly supersededFailure?: {
     readonly kind: CodingWorkbenchMutationKind | null;
     readonly code: string;
+    readonly slotHold?: CodingWorkbenchSlotHold;
+    readonly correlationId?: string;
   };
 }
 
@@ -330,7 +334,16 @@ const IDLE_MUTATION: CodingWorkbenchMutationState = {
 
 function supersededMutation(failed: CodingWorkbenchMutationState): CodingWorkbenchMutationState {
   if (failed.error === null) return IDLE_MUTATION;
-  return { ...IDLE_MUTATION, supersededFailure: { kind: failed.kind, code: failed.error.code } };
+  const { code, slotHold, correlationId } = failed.error;
+  return {
+    ...IDLE_MUTATION,
+    supersededFailure: {
+      kind: failed.kind,
+      code,
+      ...(slotHold === undefined ? {} : { slotHold }),
+      ...(correlationId === undefined ? {} : { correlationId }),
+    },
+  };
 }
 
 const CANCELLED_MUTATION: CodingWorkbenchMutationState = { ...IDLE_MUTATION, cancelled: true };

@@ -15308,6 +15308,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "payload-too-large",
         ],
       },
+      slotHold: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "recovery-unacknowledged",
+          "runtime-slot-held",
+          "run-executing",
+          "run-starting",
+          "task-held-elsewhere",
+          "checkout-switching",
+        ],
+      },
       readFailure: {
         type: "string",
         dataClass: "closed-enum",

@@ -262,6 +262,7 @@ import { ResearchGrantChip } from "./CodingWorkbenchResearchGrant";
 import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import {
+  actionFailureAlert,
   activeRunState,
   alertRefreshTarget,
   changesetDeliveryAlert,
@@ -1759,7 +1760,7 @@ export function CodingWorkbenchWindow({
             draftOwner={draftOwner}
             draftPersistence={draftPersistence}
             onTaskIntentChange={activeRunConflict.onTaskIntentChange}
-            activeRunElsewhere={activeRunConflict.visible}
+            refusedTask={activeRunConflict.superseded}
             taskSeedWaiting={taskSeedWaiting}
             retryHandoffRunStatus={retryHandoffRunStatus}
             focusRef={focusRef}
@@ -2267,8 +2268,7 @@ interface WorkbenchContentProps {
   /** The private draft's save state; a refused or failed save is shown above the composer. */
   readonly draftPersistence: ChatDraftPersistence | undefined;
   readonly onTaskIntentChange: (taskIntent: string) => void;
-  /** Another window of this installation holds the active run; the typed task was kept (U-14). */
-  readonly activeRunElsewhere: boolean;
+  readonly refusedTask: CodingWorkbenchRuntimeState["mutation"]["supersededFailure"];
   /** A Chat answer handed to this window waits until the person leaves the run it shows. */
   readonly taskSeedWaiting: CodingWorkbenchTaskSeedNotice;
   readonly retryHandoffRunStatus: (() => Promise<boolean>) | undefined;
@@ -2652,12 +2652,17 @@ function TaskSeedSaveFailed(): ReactNode {
   return <output>{t("codingWorkbench.composer.taskSeedSaveFailed")}</output>;
 }
 
-function ActiveRunElsewhereNotice({ visible }: { readonly visible: boolean }): ReactNode {
+function RefusedTaskNotice({
+  failure,
+}: {
+  readonly failure: WorkbenchContentProps["refusedTask"];
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  if (!visible) return null;
+  if (!failure) return null;
   return (
     <output className={styles.alert}>
-      <span aria-hidden="true">!</span> {t("codingWorkbench.composer.activeRunElsewhere")}
+      <span aria-hidden="true">!</span>{" "}
+      {actionFailureAlert("codingWorkbench.alert.startRefusedActiveRun", failure, t)}
     </output>
   );
 }
@@ -2993,7 +2998,7 @@ function WorkbenchColumns(
     draftOwner,
     draftPersistence,
     onTaskIntentChange,
-    activeRunElsewhere,
+    refusedTask,
     taskSeedWaiting,
     retryHandoffRunStatus,
     focusRef,
@@ -3509,7 +3514,7 @@ function WorkbenchColumns(
           />
           <CodexSubscriptionAuthCard state={state} actions={actions} />
           <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
-          <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
+          <RefusedTaskNotice failure={refusedTask} />
           <TaskSeedWaitingNotice
             notice={taskSeedWaiting}
             retryRunStatus={retryHandoffRunStatus}

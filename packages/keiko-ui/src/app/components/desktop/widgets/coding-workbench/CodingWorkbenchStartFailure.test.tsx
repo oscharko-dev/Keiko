@@ -294,6 +294,7 @@ function otherWindowRunResponse(url: string, init: RequestInit | undefined): Res
     otherWindowRun.started = true;
     return jsonResponse(409, {
       error: { code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT", message: "Run already active." },
+      slotHold: "task-held-elsewhere",
     });
   }
   if (url.includes("/api/coding-workbench/drafts/")) {
@@ -599,9 +600,10 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     const task = "Fix the flaky retry loop";
     await startRefusedByOtherWindow(task);
 
-    expect(
-      screen.getByText(/Another coding run is already active in this installation/u),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/This task is in use elsewhere/u)).toHaveTextContent(
+      "CODING_RUNTIME_ACTIVE_RUN_CONFLICT",
+    );
+    expect(screen.queryByText(/this window now shows it/u)).toBeNull();
     expect(screen.getByLabelText("Task instructions")).toHaveValue(task);
   });
 

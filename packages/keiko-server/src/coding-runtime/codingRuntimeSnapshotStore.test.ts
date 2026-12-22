@@ -196,7 +196,46 @@ describe("CodingRuntimeSnapshotStore", () => {
     }
   });
 
-  it("persists only lifecycle snapshots and holds the recovery slot after acknowledgement", () => {
+  it.each([0, 4])(
+    "frees slot %i on confirmation before a replacement or restart (#4931)",
+    (slot) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const store = createCodingRuntimeRunStore(db);
+      store.create(snapshot(), undefined, slot);
+      store.markNonterminalRecoveryRequired(at);
+      expect(store.hasBlockingWorkspaceRun(digest)).toBe(true);
+      expect(() => store.create(snapshot("run-2"), undefined, slot)).toThrow();
+      const confirmed = store.acknowledgeRecovery("run-1", at);
+      expect(store.listRecentActive()).toEqual([]);
+      expect(confirmed.terminalAt).toBe(at);
+      const restored = createCodingRuntimeRunStore(db);
+      expect(restored.markNonterminalRecoveryRequired(at)).toEqual([]);
+      expect(restored.hasBlockingWorkspaceRun(digest)).toBe(false);
+      expect(restored.get("run-1")).toEqual(confirmed);
+      restored.create(snapshot("run-2"), undefined, slot);
+      restored.create(snapshot("run-3"), undefined, slot === 0 ? 4 : 0);
+      expect(restored.listRecentActive()).toHaveLength(2);
+    },
+  );
+
+  it("settles a previously confirmed legacy row during restart (#4931)", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const store = createCodingRuntimeRunStore(db);
+    store.create(snapshot());
+    store.markNonterminalRecoveryRequired(at);
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET recovery_acknowledged_at = ? WHERE run_id = ?",
+    ).run(at, "run-1");
+    const restored = createCodingRuntimeRunStore(db);
+    expect(restored.markNonterminalRecoveryRequired(at)).toEqual([]);
+    expect(restored.listRecentActive()).toEqual([]);
+    expect(restored.get("run-1")).toMatchObject({ state: "recovery-required", terminalAt: at });
+    restored.create(snapshot("run-2"));
+  });
+
+  it("persists only lifecycle snapshots and releases the recovery slot on acknowledgement", () => {
     const s = store();
     s.create(snapshot());
     expect(s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z")).toEqual(["run-1"]);
@@ -212,12 +251,12 @@ describe("CodingRuntimeSnapshotStore", () => {
       updatedAt: "2026-07-13T10:02:00.000Z",
       recoveryAcknowledgedAt: "2026-07-13T10:02:00.000Z",
     });
-    expect(() => s.create(snapshot("run-2"))).toThrow();
+    expect(s.listRecentActive()).toEqual([]);
     const released = s.releaseRecoveryForRetry("run-1", "2026-07-13T10:03:00.000Z");
     expect(released).toMatchObject({
       state: "recovery-required",
-      terminalAt: "2026-07-13T10:03:00.000Z",
-      revision: 3,
+      terminalAt: "2026-07-13T10:02:00.000Z",
+      revision: 2,
     });
     expect(s.create(snapshot("run-2")).runId).toBe("run-2");
     expect(s.get("run-1")).toEqual(released);
@@ -247,8 +286,8 @@ describe("CodingRuntimeSnapshotStore", () => {
     expect(s.create(successor)).toEqual(successor);
     expect(s.get("run-1")).toMatchObject({
       state: "recovery-required",
-      terminalAt: "2026-07-13T10:03:00.000Z",
-      revision: 3,
+      terminalAt: "2026-07-13T10:02:00.000Z",
+      revision: 2,
     });
     expect(s.listRecentActive()).toEqual([successor]);
   });
@@ -323,7 +362,7 @@ describe("CodingRuntimeSnapshotStore", () => {
     },
   );
 
-  it("retains the acknowledged recovery slot when successor insertion fails", () => {
+  it("preserves the acknowledged recovery record when successor insertion fails", () => {
     const s = store();
     s.create(snapshot("run-2"));
     s.transition("run-2", { state: "succeeded", revision: 1, updatedAt: at, terminalAt: at });
@@ -340,7 +379,7 @@ describe("CodingRuntimeSnapshotStore", () => {
       }),
     ).toThrow();
     expect(s.get("run-1")).toEqual(acknowledged);
-    expect(s.listRecentActive()).toEqual([acknowledged]);
+    expect(s.listRecentActive()).toEqual([]);
   });
 
   describe("an acknowledged recovery released without lineage", () => {
@@ -350,7 +389,7 @@ describe("CodingRuntimeSnapshotStore", () => {
       updatedAt: "2026-07-13T10:04:00.000Z",
     } satisfies CodingRuntimeSnapshot;
 
-    it("frees the slot in the same write that inserts the replacement", () => {
+    it("preserves the confirmation time when inserting a replacement", () => {
       const s = store();
       s.create(snapshot());
       s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
@@ -360,8 +399,8 @@ describe("CodingRuntimeSnapshotStore", () => {
       expect(s.get("run-2")?.predecessorRunId).toBeUndefined();
       expect(s.get("run-1")).toMatchObject({
         state: "recovery-required",
-        terminalAt: replacement.updatedAt,
-        revision: 3,
+        terminalAt: "2026-07-13T10:02:00.000Z",
+        revision: 2,
       });
       expect(s.listRecentActive()).toEqual([replacement]);
     });
@@ -389,7 +428,7 @@ describe("CodingRuntimeSnapshotStore", () => {
       expect(s.get("run-2")).toBeUndefined();
     });
 
-    it("keeps the recovery holding its slot when the replacement cannot be inserted", () => {
+    it("keeps the recovery released when the replacement cannot be inserted", () => {
       const s = store();
       s.create(snapshot("run-2"));
       s.transition("run-2", { state: "succeeded", revision: 1, updatedAt: at, terminalAt: at });
@@ -399,10 +438,10 @@ describe("CodingRuntimeSnapshotStore", () => {
 
       expect(() => s.create(replacement, "run-1")).toThrow();
       expect(s.get("run-1")).toEqual(acknowledged);
-      expect(s.listRecentActive()).toEqual([acknowledged]);
+      expect(s.listRecentActive()).toEqual([]);
     });
 
-    it("rolls back the successor and predecessor release when the durable history binding fails", () => {
+    it("rolls back the successor without reversing the confirmation when the durable history binding fails", () => {
       using db = new DatabaseSync(":memory:");
       runMigrations(db);
       const ledger = createCodingRuntimeRunStore(db, {
@@ -426,7 +465,7 @@ describe("CodingRuntimeSnapshotStore", () => {
       );
       expect(ledger.get("run-1")).toEqual(acknowledged);
       expect(ledger.get("run-2")).toBeUndefined();
-      expect(ledger.listRecentActive()).toEqual([acknowledged]);
+      expect(ledger.listRecentActive()).toEqual([]);
     });
 
     it.each(["missing", "unacknowledged"])(
@@ -1390,15 +1429,15 @@ describe("run ledger", () => {
     const otherDigest = "b".repeat(64);
     const old = ledger.forWorkbench(15);
     old.create(snapshot("run-legacy"));
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(false);
+    expect(ledger.workspaceRecovery(digest)).toBeUndefined();
 
     expect(ledger.markNonterminalRecoveryRequired(at)).toEqual(["run-legacy"]);
     expect(old.get("run-legacy")?.workspaceId).toBeUndefined();
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(true);
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(otherDigest)).toBe(false);
+    expect(ledger.workspaceRecovery(digest)?.runId).toBe("run-legacy");
+    expect(ledger.workspaceRecovery(otherDigest)).toBeUndefined();
 
     old.acknowledgeRecovery("run-legacy", at);
-    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(false);
+    expect(ledger.workspaceRecovery(digest)).toBeUndefined();
   });
 
   it("recovers every occupied Workbench, even when its slot is no longer offered", () => {

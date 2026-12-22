@@ -1383,7 +1383,7 @@ describe("parallel Coding Workbench slots", () => {
           state: "recovery-required",
         });
         expect(boundWorkspaceInUse()).toBe(true);
-        expect(after.hasLiveCodingRun?.()).toBe(false);
+        expect(after.hasLiveCodingRun?.()).toBe(true);
         expect(after.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({
           runId: "run-recovering",
           cause: "recovery-unacknowledged",
@@ -1400,8 +1400,7 @@ describe("parallel Coding Workbench slots", () => {
         });
         expect(boundWorkspaceInUse()).toBe(false);
         expect(after.workbenchWorkspaceHold?.(workspaceId)).toBeUndefined();
-        // An interrupted run executes nothing, acknowledged or not: it never withholds the model
-        // readiness check, which would otherwise stay "being checked" until a successor starts.
+        // Confirmation frees the automatic model check before any replacement is admitted.
         expect(after.hasLiveCodingRun?.()).toBe(false);
       } finally {
         await closeUiTestServer(server);
@@ -1548,6 +1547,38 @@ describe("parallel Coding Workbench slots", () => {
       orchestratorDeps.snapshots.delete(runId);
       expect(forgotten).toHaveBeenCalledWith(runId);
     } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("names the checkout recovery in a peer and admits a new run after confirmation and restart", async () => {
+    const directory = tmp("peer-recovery-");
+    const db = join(directory, "data", "keiko-ui.db");
+    const root = join(directory, "interrupted");
+    await seedRetiredLocalRun(db, [root, join(directory, "other")], true);
+    const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "3" };
+    const restore = pauseFirstRetainedRetry(root, () => undefined, Promise.resolve());
+    try {
+      const first = compose(env, false, db);
+      await expect(startUnrelatedLocalRun(first, root)).resolves.toMatchObject({
+        ok: false,
+        failureCode: "active-run-conflict",
+        slotHold: "recovery-unacknowledged",
+      });
+      const prior = requireRunOperations(first, RETIRED_LOCAL_RUN);
+      await expect(
+        prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
+          requestId: RETIRED_LOCAL_RUN,
+          acknowledged: true,
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      expect(first.hasLiveCodingRun?.()).toBe(false);
+      await disposeComposedWorkbench(first);
+      const restarted = compose(env, false, db);
+      await expect(startUnrelatedLocalRun(restarted, root)).resolves.toMatchObject({ ok: true });
+    } finally {
+      restore();
       await disposeComposedWorkbenches();
       rmSync(directory, { recursive: true, force: true });
     }

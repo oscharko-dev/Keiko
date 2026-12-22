@@ -751,6 +751,7 @@ function eventOutcomeDetail(
  */
 export interface CodingWorkbenchFailureFacts {
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
+  readonly slotHold?: CodingWorkbenchClientError["slotHold"];
   readonly code: string;
   readonly correlationId?: string;
 }
@@ -767,7 +768,12 @@ export function actionFailureAlert(
   t: CodingWorkbenchTranslate,
   extraValues: Readonly<Record<string, string>> = {},
 ): string {
-  const generic = t(summaryKey, { ...extraValues, code: failure.code });
+  const generic = t(
+    summaryKey === "codingWorkbench.alert.startRefusedActiveRun" && failure.slotHold
+      ? `codingWorkbench.hold.${failure.slotHold}`
+      : summaryKey,
+    { ...extraValues, code: failure.code },
+  );
   const issueSummary =
     failure.issueBindingFailure === undefined
       ? ""

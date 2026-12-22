@@ -579,8 +579,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Diese Workbench konnte die Chat-Übergabe nicht erneut zur Prüfung öffnen. Du kannst es erneut versuchen oder in Chat eine neue Übergabe starten.",
   "codingWorkbench.composer.taskSeedSourceRetry": "Chat-Übergabe erneut laden",
   "codingWorkbench.composer.taskSeedDismiss": "Chat-Übergabe verwerfen",
-  "codingWorkbench.composer.activeRunElsewhere":
-    "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":
     "Dieser Lauf behält die Autorität des Arbeitsbereichs, in dem er gestartet wurde; dieser ist nicht mehr der aktive. Das Informationspanel und der Laufstatus beschreiben weiterhin diesen Lauf. Wechsle über die Workspace-Auswahl oben zurück, um seine Dateien zu prüfen oder zu bearbeiten.",
   "codingWorkbench.composer.blocked.busy": "Keiko verarbeitet gerade eine Runtime-Aktion.",
@@ -2072,7 +2070,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedBranchChanged":
     "Der Branch dieses Repositorys wurde außerhalb von Keiko auf {branch} gewechselt, nachdem das Fenster ihn zuletzt gelesen hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko hat den Checkout erneut gelesen und zeigt jetzt {branch}. Prüfe den Branch und drücke erneut auf Start.",
   "codingWorkbench.alert.startRefusedActiveRun":
-    "In dieser Aufgabe läuft noch ein anderer Lauf, deshalb hat Keiko keinen zweiten gestartet ({code}). Warte, bis er beendet ist, oder stoppe ihn, und starte dann erneut.",
+    "Prüfe den aktuellen Lauf und versuche es erneut ({code}).",
+  "codingWorkbench.hold.recovery-unacknowledged":
+    "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).",
+  "codingWorkbench.hold.runtime-slot-held":
+    "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
+  "codingWorkbench.hold.run-executing":
+    "Ein Coding-Lauf ist noch aktiv. Warte, bis er endet, oder stoppe ihn ({code}).",
+  "codingWorkbench.hold.run-starting": "Ein Coding-Lauf startet. Warte auf seinen Status ({code}).",
+  "codingWorkbench.hold.task-held-elsewhere":
+    "Diese Aufgabe wird anderweitig verwendet. Versuche es später erneut ({code}).",
+  "codingWorkbench.hold.checkout-switching":
+    "Warte, bis der Checkout-Wechsel abgeschlossen ist, und versuche es erneut ({code}).",
   "codingWorkbench.alert.startRefusedRecoveryRequired":
     "Ein Lauf dieser Aufgabe wurde unterbrochen und braucht noch deine Entscheidung, bevor etwas Neues starten kann ({code}). Öffne diesen Lauf und wähle „Wiederherstellung bestätigen“, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedIssueContext":

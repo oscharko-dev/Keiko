@@ -19,13 +19,18 @@ import type {
 } from "./codingRuntimeOrchestratorTypes.js";
 import {
   codingRunExecutes,
+  codingRunHoldsSlot,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import type { ScheduledWakeHost, ScheduledWakeStart } from "./codingScheduledWakes.js";
 
 const CLOSED_START = { ok: false, failureCode: "runtime-unavailable" } as const;
-const CONFLICTING_START = { ok: false, failureCode: "active-run-conflict" } as const;
+const CONFLICTING_START = {
+  ok: false,
+  failureCode: "active-run-conflict",
+  slotHold: "checkout-switching",
+} as const;
 const CLOSED_WAKE = { ok: false, refusal: "active-run-conflict" } as const;
 
 export interface CodingRunWindowView {
@@ -96,7 +101,7 @@ function readViewStatus(
 }
 
 function activeRow(input: CodingRunWindowViewInput): CodingRuntimeSnapshot | undefined {
-  return input.snapshots.listRecentActive(1)[0];
+  return input.snapshots.listRecentActive(1).find(codingRunHoldsSlot);
 }
 
 /** Every actor finishes writing its terminal row and evidence before shared services close. */
@@ -120,7 +125,7 @@ export async function shutdownCodingRunActors(
 
 function unacknowledgedRecovery(input: CodingRunWindowViewInput): boolean {
   const row = activeRow(input);
-  return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined;
+  return row?.state === "recovery-required";
 }
 
 type WindowOperation =
@@ -158,7 +163,11 @@ function interactiveWindowStarts(
         async (actor, previous) => {
           if (abandoned?.aborted === true || authority?.isCurrent() === false)
             return actor.start(body, correlationId, abandoned, authority);
-          if (!(await preparePrecedingActor(previous))) return CONFLICTING_START;
+          if (!(await preparePrecedingActor(previous)))
+            return {
+              ...CONFLICTING_START,
+              slotHold: previous?.workspaceSelectionBlock()?.cause ?? "runtime-slot-held",
+            };
           return actor.start(body, correlationId, abandoned, authority);
         },
         queuedAdmissionCancellation(abandoned, authority),
@@ -216,7 +225,7 @@ function windowSelection(
     const current = window.current();
     if (current !== undefined) return current.workspaceSelectionBlock();
     const row = activeRow(input);
-    return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined
+    return row?.state === "recovery-required"
       ? { cause: "recovery-unacknowledged", runId: row.runId }
       : undefined;
   };

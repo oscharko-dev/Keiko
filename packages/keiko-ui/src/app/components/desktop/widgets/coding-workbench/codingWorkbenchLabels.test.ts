@@ -1276,6 +1276,36 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     expect(alert).toContain("ui-correlation-3");
   });
 
+  it.each([
+    ["recovery-unacknowledged", "Acknowledge recovery", "Wiederherstellung bestätigen"],
+    ["runtime-slot-held", "cleanup", "Aufräumen"],
+    ["run-executing", "still active", "noch aktiv"],
+    ["run-starting", "starting", "startet"],
+    ["task-held-elsewhere", "in use elsewhere", "anderweitig"],
+    ["checkout-switching", "checkout switch", "Checkout-Wechsel"],
+  ] as const)("names %s on Start and Retry in both languages", (slotHold, english, german) => {
+    const code = "CODING_RUNTIME_ACTIVE_RUN_CONFLICT";
+    const state = failedMutationState("support-1", code);
+    const error = { code, slotHold, correlationId: "support-1", message: "raw", retryable: false };
+    for (const kind of ["start", "retry"] as const) {
+      const current = { ...state, mutation: { ...state.mutation, kind, error } };
+      for (const [locale, text] of [
+        ["en", english],
+        ["de", german],
+      ] as const) {
+        const alert = visibleAlert(
+          current,
+          (key, values) => translateCodingWorkbench(locale, key, values),
+          false,
+        );
+        expect(alert).toContain(text);
+        expect(alert).toContain(code);
+        expect(alert).toContain("support-1");
+        expect(alert).not.toContain("raw");
+      }
+    }
+  });
+
   // #4491: every other closed start-refusal code the server answers names its own cause and the
   // next step instead of "review the live state and retry".
   it.each([
