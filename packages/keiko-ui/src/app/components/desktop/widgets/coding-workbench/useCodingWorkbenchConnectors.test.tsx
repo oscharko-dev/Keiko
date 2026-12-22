@@ -1,8 +1,10 @@
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
+import { notifyGitHubConnectorsChanged } from "@/lib/github-pods-api";
 
 import type { McpServerCatalogStatus, McpServerChoice } from "../../useMcpServerChoices";
 import { offeredCodingWorkbenchPodTools } from "@/lib/coding-workbench-live-state";
@@ -476,6 +478,31 @@ describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
     act(() => result.current.menu.github?.onChange(GITHUB_POD));
     expect(result.current.jiraPodId).toBeUndefined();
     expect(result.current.githubPodId).toBeUndefined();
+  });
+
+  it("withdraws a GitHub Pod choice until the post-change catalog read settles", async () => {
+    github.list.mockResolvedValue([gitHubPod(true)]);
+    const list = (): Promise<readonly AtlassianConnectorMetadata[]> => Promise.resolve([]);
+    const first = renderHook(() => useCodingWorkbenchConnectors(list));
+    const sibling = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(sibling.result.current.menu.github?.pods).toHaveLength(1));
+    act(() => first.result.current.menu.github?.onChange(GITHUB_POD));
+    expect(first.result.current.githubPodId).toBe(GITHUB_POD);
+    const read = deferred<readonly GitHubPodView[]>();
+    github.list.mockReturnValue(read.promise);
+    const oldPick = sibling.result.current.menu.github?.onChange;
+    act(() => {
+      notifyGitHubConnectorsChanged();
+      oldPick?.(GITHUB_POD);
+    });
+    expect(sibling.result.current.githubPodId).toBeUndefined();
+    expect(sibling.result.current.menu.github?.loading).toBe(true);
+    expect(first.result.current.githubPodId).toBe(GITHUB_POD);
+    act(() => first.result.current.menu.github?.onChange(null));
+    expect(first.result.current.githubPodId).toBeUndefined();
+    await act(async () => read.resolve([gitHubPod(false)]));
+    act(() => oldPick?.(GITHUB_POD));
+    expect(sibling.result.current.githubPodId).toBeUndefined();
   });
 });
 

@@ -617,8 +617,20 @@ describe("CI test/gate wiring guard", () => {
     );
     const label = (step) => step.name ?? step.uses ?? step.run;
     for (const step of job.steps) expect(step["continue-on-error"], label(step)).toBeUndefined();
+    // The Windows install legs work on the fast drive, from the seeding of the smoke on.
+    const fastDrive = job.steps.findIndex((step) => String(step.run).includes("TEMP=%s"));
+    expect(job.steps[fastDrive]).toMatchObject({
+      if: "runner.os == 'Windows' && matrix.leg != 'full'",
+      shell: "bash",
+      run: `printf 'TEMP=%s\\nTMP=%s\\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"`,
+    });
+    for (const command of ["provision:smoke", "smoke:install", "smoke:install:optional"]) {
+      const index = job.steps.findIndex((step) => step.run === `npm run ${command}`);
+      expect(index, command).toBeGreaterThan(fastDrive);
+    }
     const windowsOnly = job.steps.filter(
-      (step) =>
+      (step, index) =>
+        index !== fastDrive &&
         !String(step.run).startsWith("npm run smoke:install") &&
         String(step.if).includes("runner.os == 'Windows'"),
     );

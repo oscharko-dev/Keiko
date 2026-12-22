@@ -8,20 +8,26 @@ import type {
   GitHubRepositoryPageResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { bffFetchJson } from "./http";
+import { withList } from "./list-answer";
 
 const CONNECTORS = "/api/github-connectors";
 const PODS = `${CONNECTORS}/pods`;
 export const GITHUB_CONNECTORS_CHANGED_EVENT = "keiko:github-connectors-changed";
 
-export async function listGitHubPods(signal?: AbortSignal): Promise<readonly GitHubPodView[]> {
-  const { pods } = await bffFetchJson<{ readonly pods?: unknown }>(
-    PODS,
-    signal === undefined ? undefined : { signal },
-  );
-  // An answer without a list is a failed read, never an empty one: the Workbench reads this list
-  // as soon as it opens (#4698), and only a list read without failure may drop a chosen Pod.
-  if (!Array.isArray(pods)) throw new TypeError("The GitHub Pods answer carries no list.");
-  return pods as readonly GitHubPodView[];
+export async function listGitHubPods(
+  signal?: AbortSignal,
+  options?: { readonly repairSession: false },
+): Promise<readonly GitHubPodView[]> {
+  const { pods } = await bffFetchJson(PODS, signal === undefined ? undefined : { signal }, {
+    ...options,
+    validator: (_path, value): GitHubPodListAnswer =>
+      withList<GitHubPodListAnswer>(value, "pods", "id"),
+  });
+  return pods;
+}
+
+interface GitHubPodListAnswer {
+  readonly pods: readonly GitHubPodView[];
 }
 
 export function listGitHubRepositories(
@@ -56,38 +62,55 @@ function podRoute(id: string): string {
   return `${PODS}/${encodeURIComponent(id)}`;
 }
 
-function mutate<T>(route: string, method: "POST" | "PATCH" | "DELETE", input: object): Promise<T> {
-  return bffFetchJson(route, { method, body: JSON.stringify(input) }, { repairSession: false });
+/** Body-free invalidation hint; subscribers must read the server-owned lists again. */
+export function notifyGitHubConnectorsChanged(): void {
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
+}
+
+/**
+ * The one way to change a GitHub Pod or connection. Every settled attempt tells the open windows to
+ * read again, also one that failed: a lost reply says nothing about what the server stored.
+ */
+export async function mutateGitHubConnectors<T>(
+  route: string,
+  method: "POST" | "PATCH" | "DELETE",
+  input: object,
+): Promise<T> {
+  try {
+    return await bffFetchJson<T>(
+      route,
+      { method, body: JSON.stringify(input) },
+      { repairSession: false },
+    );
+  } finally {
+    notifyGitHubConnectorsChanged();
+  }
 }
 
 export function createGitHubPod(input: GitHubPodCreateRequest): Promise<GitHubPodSaveResponse> {
-  return mutate(PODS, "POST", input);
+  return mutateGitHubConnectors(PODS, "POST", input);
 }
 
 export function updateGitHubPod(
   id: string,
   input: GitHubPodUpdateRequest,
 ): Promise<GitHubPodSaveResponse> {
-  return mutate(podRoute(id), "PATCH", input);
+  return mutateGitHubConnectors(podRoute(id), "PATCH", input);
 }
 
 export function removeGitHubPod(
   pod: Pick<GitHubPodView, "id" | "revision">,
 ): Promise<{ readonly ok: true }> {
-  return mutate(podRoute(pod.id), "DELETE", { expectedRevision: pod.revision });
+  return mutateGitHubConnectors(podRoute(pod.id), "DELETE", { expectedRevision: pod.revision });
 }
 
 export function addGitHubPodRepository(
   pod: Pick<GitHubPodView, "id" | "revision">,
   repository: string,
 ): Promise<GitHubPodSaveResponse> {
-  return mutate(`${podRoute(pod.id)}/repositories`, "POST", {
+  return mutateGitHubConnectors(`${podRoute(pod.id)}/repositories`, "POST", {
     repository,
     expectedRevision: pod.revision,
   });
-}
-
-export function notifyGitHubConnectorsChanged(): void {
-  if (typeof window !== "undefined")
-    window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
 }

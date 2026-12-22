@@ -3,17 +3,18 @@
 // form creates one and a Pod's card checks, renews and removes it, so the Pods panel is the only
 // reader. The list follows the shared connectors-changed event without dropping to "loading",
 // because an open Pod form keeps its entries while the list is read again.
-import { useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import type { GitHubConnectionView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { listGitHubConnections } from "@/lib/github-connectors-api";
 import { GITHUB_CONNECTORS_CHANGED_EVENT } from "@/lib/github-pods-api";
-import { bffRequestErrorKind } from "@/lib/http";
+import { reportConnectorListFailure } from "./connectorListFailure";
 
 interface ConnectionsState {
   readonly entries: readonly GitHubConnectionView[];
   readonly loading: boolean;
   readonly failed: boolean;
+  /** The list is being read, first or again; what was read before stays shown meanwhile. */
+  readonly reading: boolean;
 }
 
 export interface GitHubConnections extends ConnectionsState {
@@ -27,40 +28,41 @@ export function useGitHubConnections(list = listGitHubConnections): GitHubConnec
     entries: [],
     loading: true,
     failed: false,
+    reading: true,
   });
   const [revision, setRevision] = useState(0);
+  const reload = useCallback((): void => {
+    setState((current) => ({ ...current, reading: true }));
+    setRevision((value) => value + 1);
+  }, []);
   // Only a new revision reads again. The reader is an effect event, so a reader that is a new
   // function on every render, as a production bundle may make of the default, never loops.
   const read = useEffectEvent((signal: AbortSignal) => list(signal));
   useEffect(() => {
-    const refresh = (): void => setRevision((value) => value + 1);
-    window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, refresh);
-    window.addEventListener("focus", refresh);
+    window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, reload);
+    window.addEventListener("focus", reload);
     return (): void => {
-      window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, refresh);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, reload);
+      window.removeEventListener("focus", reload);
     };
-  }, []);
+  }, [reload]);
   useEffect(() => {
     const controller = new AbortController();
     void read(controller.signal)
       .then(({ connections }) => {
         if (!controller.signal.aborted)
-          setState({ entries: connections, loading: false, failed: false });
+          setState({ entries: connections, loading: false, failed: false, reading: false });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        reportClientDiagnostic("GitHub connection listing failed.", {
-          kind: "other",
-          errorKind: bffRequestErrorKind(error),
-        });
-        setState((current) => ({ ...current, loading: false, failed: true }));
+        reportConnectorListFailure("GitHub connections", error);
+        setState((current) => ({ ...current, loading: false, failed: true, reading: false }));
       });
     return (): void => controller.abort();
   }, [revision]);
   return {
     ...state,
-    reload: (): void => setRevision((value) => value + 1),
+    reload,
     add: (connection): void => {
       setState((current) => ({
         ...current,

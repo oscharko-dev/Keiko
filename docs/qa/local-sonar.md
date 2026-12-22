@@ -117,7 +117,7 @@ merge, to be repaired by the next, unrelated pull request. The pull request that
 repairs every finding it reports instead. A local run gives both answers at once; CI splits them
 with `--scope`: Core quality runs `--scope=changed` (the diff alone), and the required
 `sonar-rules-engine` job runs `--scope=engine` (the whole tree, only after an engine change), since
-the whole-tree analysis behind lint outlasted Core quality's 60-minute bound. Each lint group is split into even parts of at most
+the whole-tree analysis outlasted Core quality's bound. Each lint group is split into even parts of at most
 `SONAR_RULES_GROUP_MAX_FILES` (400) files, analysed one after another, each in its own process with
 the 12 GB heap: one type-aware program over the server package's files alone ran out of memory. A
 TypeScript project nested in a package or folder (`tests/e2e/servers`) is a group of its own: its

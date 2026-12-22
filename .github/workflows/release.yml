@@ -310,3 +310,10 @@ jobs:
           KEIKO_RELEASE_VERIFY_ATTEMPTS: "80"
           KEIKO_RELEASE_VERIFY_DELAY_MS: "60000"
         run: npm run release:publish -- --tag "$NPM_DIST_TAG"
+      - name: Report the minutes from merge to npm
+        # The version is published and served by now; a failed report must not turn the release red.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/report-release-timing.mjs
