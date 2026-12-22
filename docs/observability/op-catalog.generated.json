@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "35b5044504ca17383e28082078b716624c90671eccda4778d5147576c8a5bea0",
+    "catalogDigest": "a2040cb7a51f13c4b9edd98ad37db389b698e6cb466634930ffe2bf4ac54ff95",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -58391,8 +58391,8 @@
         "failureClasses": ["windows-local-volume"],
         "proofIds": ["security.windows-local-volume.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:37",
-        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:404"]
+        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:38",
+        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:405"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58622,7 +58622,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["local-volume", "owner-private", "process-identity"]
+            "values": ["local-volume", "owner-private", "process-identity", "process-table"]
           },
           "outcome": {
             "type": "string",
@@ -58635,6 +58635,12 @@
             "dataClass": "closed-enum",
             "required": true,
             "values": ["full", "constrained", "unknown"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
           }
         },
         "causal": "none",
@@ -58643,8 +58649,8 @@
         "failureClasses": ["windows-program-latency"],
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:186",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:419"]
+        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:220",
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:495"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -77954,7 +77960,12 @@
         "requiredProofOperations": ["security.windows-program.run"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["security.windows-program.run"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "error-kind",
+          "loss-state"
+        ],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -142343,6 +142354,12 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
                   "name": "languageMode",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -142361,7 +142378,7 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -145624,7 +145641,7 @@
     {
       "op": "security.windows-local-volume.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-local-volume.ts:40",
+      "site": "packages/keiko-security/src/windows-local-volume.ts:41",
       "package": "keiko-security"
     },
     {
@@ -145636,7 +145653,7 @@
     {
       "op": "security.windows-program.run",
       "category": "diagnostic",
-      "site": "packages/keiko-security/src/windows-powershell-program.ts:189",
+      "site": "packages/keiko-security/src/windows-powershell-program.ts:223",
       "package": "keiko-security"
     },
     {

@@ -7,6 +7,7 @@ import {
 import { nullSecurityLogSink } from "./log-port.js";
 import {
   constrainedInputLine,
+  windowsModuleImport,
   WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
   type WindowsProgramRunner,
@@ -91,7 +92,12 @@ describe("the local volume question without .NET methods", () => {
     );
     expect(programs[1]).toContain("Get-Item -LiteralPath $text -Force");
     expect(programs[1]).not.toMatch(/::|New-Object|Add-Type|\.\w+\(/u);
-    expect(programs[1]).toContain(String.raw`"$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1"`);
+    expect(programs[1]).toContain(windowsModuleImport("Microsoft.PowerShell.Management"));
+    expect(programs[1]).not.toContain("Cim");
+    expect(programs[1]).toContain("$local = 2, 3, 6 -contains $_.DriveType");
+    expect(programs[1]).toContain("if ($folder.PSIsContainer)");
+    // A listing that failed must not read as a complete one.
+    expect(programs[1]).toContain("catch { 'V|unavailable' }");
   });
 
   it.each([
@@ -130,8 +136,9 @@ describe("the local volume question without .NET methods", () => {
   );
 
   it("refuses a folder that is really somewhere else", () => {
-    const finalPath = String.raw`\\server\share\Keiko`;
-    expect(verdict(SYSTEM, () => ({ ...FACTS, finalPath }))).toBe("not-local");
+    for (const finalPath of [String.raw`\\server\share\Keiko`, String.raw`C:\Other\Keiko`]) {
+      expect(verdict(SYSTEM, () => ({ ...FACTS, finalPath }))).toBe("not-local");
+    }
   });
 
   it("does not mind the spelling Windows gives the same folder", () => {

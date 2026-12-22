@@ -17,6 +17,7 @@ import {
   runBoundedPowerShellProgramAsync,
   windowsModuleImport,
   WindowsProgramHostStartError,
+  WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
   type BoundedPowerShellRun,
@@ -127,10 +128,7 @@ ${kernel32PInvokePrelude("KeikoLocalVolume")}  $create = pinvoke 'CreateFileW' (
 // anything is opened, then the attributes of the nearest folder that exists, then the kind and serial
 // number of every volume. Node asks the rest about that one folder, see `assertLocalByVolume`.
 const CONSTRAINED = {
-  preparation: [
-    windowsModuleImport("CimCmdlets"),
-    windowsModuleImport("Microsoft.PowerShell.Management"),
-  ].join("\n"),
+  preparation: windowsModuleImport("Microsoft.PowerShell.Management"),
   source: String.raw`$drive = ''
 $local = $false
 $index = -1
@@ -139,7 +137,7 @@ foreach ($line in $input) {
   if ($drive -eq '') {
     if ($text -notmatch '^[A-Za-z]:$') { exit 1 }
     $drive = $text
-    CimCmdlets\Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction Stop | ForEach-Object {
+    Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction Stop | ForEach-Object {
       'D|' + $_.DriveType + '|' + $_.VolumeSerialNumber
       $local = 2, 3, 6 -contains $_.DriveType
     }
@@ -151,7 +149,7 @@ foreach ($line in $input) {
   if ($folder.PSIsContainer) { "F|$index|" + [int]$folder.Attributes; break }
 }
 if ($local) {
-  try { CimCmdlets\Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop | ForEach-Object { 'V|' + $_.DriveType + '|' + $_.SerialNumber } } catch { 'V|unavailable' }
+  try { Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Volume -ErrorAction Stop | ForEach-Object { 'V|' + $_.DriveType + '|' + $_.SerialNumber } } catch { 'V|unavailable' }
 }`,
   maxOutputBytes: 64 * 1024,
 };
@@ -251,10 +249,10 @@ function reportedFolder(
   try {
     facts = read(path);
   } catch (error) {
-    throw new WindowsLocalVolumeQueryNotRunError(error);
+    throw new WindowsLocalVolumeUnansweredError(error);
   }
   if (facts === undefined || facts.path !== foldersUpwards(path)[Number(index)]) {
-    throw new WindowsLocalVolumeQueryNotRunError(undefined);
+    throw new WindowsLocalVolumeUnansweredError();
   }
   if (!namesItself(facts)) throw new Error(NOT_LOCAL_MESSAGE);
   return facts;
@@ -262,16 +260,17 @@ function reportedFolder(
 
 /**
  * The constrained answer. The drive is judged first and the folder's attributes second, so Node never
- * opens a folder on a network drive or behind a link. The folder's own path must be its final path (a
- * substituted drive and a link further up answer with another one), and the volume that holds it must
- * be of a local kind. Two volumes with one serial number must both be local.
+ * opens a folder on a network drive or one that is itself a link. It does follow a link further up to
+ * learn the final path, which then differs and refuses the folder, as for a substituted drive. The
+ * volume that holds the folder must be of a local kind. Two volumes with one serial number must both be
+ * local.
  */
 function assertLocalByVolume(stdout: string, path: string, read: FolderReader): void {
   const lines = stdout.trimEnd().split("\n");
   const volumes = lines.flatMap(reportedVolume);
   // Every line must be understood: one that is not could be the answer that denies.
   const unread = lines.filter((line) => !/^(?:F\|.*|V\|unavailable|)$/u.test(line));
-  if (unread.length !== volumes.length) throw new WindowsLocalVolumeQueryNotRunError(undefined);
+  if (unread.length !== volumes.length) throw new WindowsLocalVolumeUnansweredError();
   const drives = volumes.filter(({ source }) => source === "drive");
   if (drives.length === 0 || !drives.every(({ local }) => local)) {
     throw new Error(NOT_LOCAL_MESSAGE);
@@ -285,9 +284,7 @@ function assertLocalByVolume(stdout: string, path: string, read: FolderReader): 
 /** No listed volume holds the folder: final only when Windows could name all of them. */
 function unknownVolume(lines: readonly string[], drives: readonly ReportedVolume[]): Error {
   const complete = !lines.includes("V|unavailable") && drives.every(({ serial }) => serial >= 0n);
-  return complete
-    ? new Error(NOT_LOCAL_MESSAGE)
-    : new WindowsLocalVolumeQueryNotRunError(undefined);
+  return complete ? new Error(NOT_LOCAL_MESSAGE) : new WindowsLocalVolumeUnansweredError();
 }
 
 function assertUsablePath(path: string): void {
@@ -311,9 +308,9 @@ export type WindowsLocalVolumePhase = "input" | "resolve" | "host-start" | "veri
 /**
  * What a refusal says about the folder. `not-local`: the query ran to its answer and denied it, or
  * the input can never be accepted. `unverifiable`: nothing was learned about the volume, because
- * Windows PowerShell could not be resolved, did not start in time, never ran the query (it could
- * not be started, or was ended), or the query did not finish in time. Both deny; only the second
- * one can pass a moment later.
+ * Windows PowerShell could not be resolved, did not start in time or never ran the query, or because
+ * the query was ended, did not finish in time or gave no clear answer. Both deny; only the second one
+ * can pass a moment later. `windowsProgramDidNotRun` tells the two groups of causes apart.
  */
 export type WindowsLocalVolumeVerdict = "not-local" | "unverifiable";
 
@@ -344,22 +341,24 @@ export function windowsLocalVolumeVerdict(error: unknown): WindowsLocalVolumeVer
   return error instanceof WindowsLocalVolumeError ? error.verdict : "unverifiable";
 }
 
-// The process answered without running the query to its end: it could not be started, was ended,
-// or never reached the program. Nothing about the volume was learned.
-class WindowsLocalVolumeQueryNotRunError extends Error {
-  public override readonly name = "WindowsLocalVolumeQueryNotRunError";
-  public readonly code = "query-not-run";
-  public constructor(cause: unknown) {
-    super("Windows managed root could not be verified as a local volume: the check did not run", {
-      cause,
-    });
+// The query ran without a usable answer: it was ended early, Windows could not name every volume, or
+// Node sees the folder differently. Nothing about the volume was learned.
+class WindowsLocalVolumeUnansweredError extends Error {
+  public override readonly name = "WindowsLocalVolumeUnansweredError";
+  public readonly code = "query-unanswered";
+  public constructor(cause?: unknown) {
+    super(
+      "Windows managed root could not be verified as a local volume: the check got no clear answer",
+      { cause },
+    );
   }
 }
 
 function learnedNothing(error: unknown): boolean {
   return (
     error instanceof WindowsProgramWorkTimeoutError ||
-    error instanceof WindowsLocalVolumeQueryNotRunError
+    error instanceof WindowsProgramNotRunError ||
+    error instanceof WindowsLocalVolumeUnansweredError
   );
 }
 
@@ -375,18 +374,20 @@ function localVolumeErrorKind(
   if (phase === "input") return "invalid-request";
   if (phase === "resolve") return "unavailable";
   if (phase === "host-start" || error instanceof WindowsProgramWorkTimeoutError) return "timeout";
-  if (error instanceof WindowsLocalVolumeQueryNotRunError) return "unavailable";
-  return "unsafe-target";
+  return learnedNothing(error) ? "unavailable" : "unsafe-target";
 }
 
-// Both messages keep "local volume": the launcher prints them, and a person must be able to tell a
+// Every message keeps "local volume": the launcher prints them, and a person must be able to tell a
 // volume that is not local from a check that could not be made.
 const HOST_START_MESSAGE =
   "Windows managed root could not be verified as a local volume: Windows PowerShell did not start in time";
+const NOT_RUN_MESSAGE =
+  "Windows managed root could not be verified as a local volume: the check did not run";
 const NOT_LOCAL_MESSAGE = "Windows managed root must be on a local volume";
 
 function refusalMessage(error: unknown): string {
   if (error instanceof WindowsProgramHostStartError) return HOST_START_MESSAGE;
+  if (error instanceof WindowsProgramNotRunError) return NOT_RUN_MESSAGE;
   if (error instanceof WindowsProgramWorkTimeoutError) return NOT_LOCAL_MESSAGE;
   return error instanceof Error ? error.message : NOT_LOCAL_MESSAGE;
 }
@@ -436,10 +437,10 @@ function assertVerifiedLocalVolume(
   options: Pick<WindowsLocalVolumeOptions, "folder">,
 ): void {
   if (!result.started || result.error !== undefined || result.status === null) {
-    throw new WindowsLocalVolumeQueryNotRunError(result.error);
+    throw new WindowsLocalVolumeUnansweredError(result.error);
   }
   if (result.languageMode === "constrained") {
-    if (result.status !== 0) throw new WindowsLocalVolumeQueryNotRunError(undefined);
+    if (result.status !== 0) throw new WindowsLocalVolumeUnansweredError();
     assertLocalByVolume(result.stdout, path, options.folder ?? nearestFolder);
     return;
   }

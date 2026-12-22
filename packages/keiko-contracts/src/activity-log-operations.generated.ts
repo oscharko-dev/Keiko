@@ -56503,7 +56503,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["local-volume", "owner-private", "process-identity"],
+        values: ["local-volume", "owner-private", "process-identity", "process-table"],
       },
       outcome: {
         type: "string",
@@ -56516,6 +56516,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
         values: ["full", "constrained", "unknown"],
+      },
+      failureKind: {
+        type: "string",
+        dataClass: "error-kind",
+        required: false,
+        maxLength: 64,
       },
     },
     causal: "none",

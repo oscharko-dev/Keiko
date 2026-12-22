@@ -12,8 +12,6 @@ import {
   emitWindowsProgramUnavailable,
   runBoundedPowerShellProgram,
   windowsModuleImport,
-  WindowsProgramHostStartError,
-  WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
@@ -25,21 +23,21 @@ export const WINDOWS_PROCESS_IDENTITY_TIMEOUT_MS = 3_000;
 export const WINDOWS_PROCESS_IDENTITY_MAX_OUTPUT_BYTES = 3 * 32_768;
 const MAX_PID = 0xff_ff_ff_fc;
 
-// Loading the CIM cmdlets is the host getting ready, not the query: under x64 emulation it alone
-// took longer than the query's 3 s limit, so every read ran into the limit although the query is
-// quick (measured 2026-11-13 on the Windows cross-test machine). It therefore runs before the start
-// marker, under the host start allowance; the limit bounds the query alone. A module that cannot be
-// loaded ends the program before the marker, which is a failed run: nothing was learned.
-const PREPARATION = windowsModuleImport("CimCmdlets");
+// Loading the module is the host getting ready, not the query: under x64 emulation it alone took
+// longer than the query's 3 s limit, so every read ran into the limit although the query is quick
+// (measured 2026-11-13 on the Windows cross-test machine). It therefore runs before the start marker,
+// under the host start allowance; the limit bounds the query alone. A module that cannot be loaded
+// ends the program before the marker, which is a failed run: nothing was learned.
+const PREPARATION = windowsModuleImport("Microsoft.PowerShell.Management");
 
 // The pid arrives as one decimal line on standard input and is checked again here, so nothing is
 // ever interpolated into this fixed program. A process that does not exist answers with no output.
-const QUERY = `
+const QUERY = String.raw`
 $line = [Console]::In.ReadLine()
 if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }
 try {
   [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-  $process = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId=" + $line) -ErrorAction Stop
+  $process = Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Process -Filter ("ProcessId=" + $line) -ErrorAction Stop
   if ($null -ne $process -and $null -ne $process.CommandLine) { [Console]::Out.Write($process.CommandLine) }
 } catch { exit 1 }`;
 
@@ -49,7 +47,7 @@ const CONSTRAINED = {
   preparation: PREPARATION,
   source: String.raw`foreach ($line in $input) {
   if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }
-  $process = CimCmdlets\Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $line) -ErrorAction Stop
+  $process = Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Process -Filter ('ProcessId=' + $line) -ErrorAction Stop
   if ($process.CommandLine) { emit 'C' (([int[]][char[]]$process.CommandLine) -join ',') }
 }`,
   // Up to six characters for each unit, and a few more for each short line.
@@ -77,10 +75,14 @@ export interface WindowsProcessIdentityOptions {
   readonly securityLogSink: SecurityLogSink;
 }
 
-function queryCommandLine(pid: number, options: WindowsProcessIdentityOptions): string | undefined {
+function queryCommandLine(
+  pid: number,
+  executable: string,
+  options: WindowsProcessIdentityOptions,
+): string | undefined {
   const result = runBoundedPowerShellProgram({
     program: "process-identity",
-    executable: options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable(),
+    executable,
     source: QUERY,
     preparation: PREPARATION,
     input: `${String(pid)}\n`,
@@ -103,15 +105,17 @@ export function readWindowsProcessCommandLine(
   options: WindowsProcessIdentityOptions,
 ): string | undefined {
   if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID) return undefined;
+  let executable: string;
   try {
-    return queryCommandLine(pid, options);
+    executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
   } catch (error) {
-    // A time limit was hit and already recorded, or PowerShell could not be resolved, which is
-    // recorded here. Either way nothing was learned about the process.
-    const timedOut =
-      error instanceof WindowsProgramHostStartError ||
-      error instanceof WindowsProgramWorkTimeoutError;
-    if (!timedOut) emitWindowsProgramUnavailable(options.securityLogSink, "process-identity");
+    emitWindowsProgramUnavailable(options.securityLogSink, "process-identity", error);
+    return undefined;
+  }
+  try {
+    return queryCommandLine(pid, executable, options);
+  } catch {
+    // The run recorded why it failed; nothing was learned about the process.
     return undefined;
   }
 }

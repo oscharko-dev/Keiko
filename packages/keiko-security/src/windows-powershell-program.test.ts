@@ -20,11 +20,17 @@ import {
   WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_SLOW_MS,
   WINDOWS_PROGRAM_STARTED_MARKER,
+  windowsProgramDidNotRun,
   WindowsProgramHostStartError,
+  WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellRun,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
+import {
+  WindowsSystemBinaryMissingError,
+  WindowsSystemDirectoryError,
+} from "./windows-system-directory.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -90,6 +96,14 @@ describe("runWindowsProgramCommandAsync", () => {
     );
     expect(result).toMatchObject({ status: 4, stdout: "fixture", stderr: "" });
     expect(result.error).toBeUndefined();
+  });
+
+  it("answers for a program Windows refuses to start as spawnSync does, instead of throwing", async () => {
+    // An argument with a null byte makes `execFile` throw at once, as application control does.
+    const { signal } = new AbortController();
+    const result = await runWindowsProgramCommandAsync(process.execPath, ["\0"], options, signal);
+    expect(result).toMatchObject({ status: null, stdout: null });
+    expect(result.error).toBeInstanceOf(Error);
   });
 
   it("kills a running command when the caller's budget is cancelled", async () => {
@@ -216,12 +230,54 @@ describe("runBoundedPowerShellProgram", () => {
     expect(() => run(result)).toThrow(WindowsProgramWorkTimeoutError);
   });
 
+  const refusedStart = Object.assign(new Error("spawnSync UNKNOWN"), { code: "UNKNOWN" });
   it.each([
-    ["an answer without the start marker", { stdout: "ANSWER" }],
-    ["a blocked host that exits at once", { status: 1, stderr: "blocked" }],
-    ["a spawn failure", { status: null, error: new Error("spawn EACCES") }],
-  ])("returns %s as a run that never started, for the caller to refuse", (_label, result) => {
-    expect(run(result)).toMatchObject({ started: false, stdout: "" });
+    ["an answer without the start marker", { stdout: "ANSWER" }, "host-ended"],
+    ["a blocked host that exits at once", { status: 1, stderr: "blocked" }, "host-ended"],
+    ["a start Windows refuses", { status: null, error: refusedStart }, "UNKNOWN"],
+  ])("throws and records once that %s ran nothing", (_label, result, code) => {
+    const { sink, events } = recording();
+    let thrown: unknown;
+    try {
+      run(result, { securityLogSink: sink });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(WindowsProgramNotRunError);
+    expect(thrown).toMatchObject({ code });
+    expect(windowsProgramDidNotRun(thrown)).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      level: "warn",
+      errorKind: "unavailable",
+      extra: { program: "local-volume", outcome: "unavailable", failureKind: code },
+    });
+  });
+
+  it("returns a program that ran and refused, for the caller to judge", () => {
+    expect(run({ status: 1, stdout: STARTED })).toMatchObject({ started: true, status: 1 });
+  });
+
+  it("tells a question that was never asked from one that failed, through every cause", () => {
+    const wrapped = (cause: unknown): Error => new Error("refused", { cause });
+    for (const never of [
+      new WindowsProgramHostStartError(),
+      new WindowsSystemBinaryMissingError(),
+      new WindowsSystemDirectoryError("unavailable"),
+      wrapped(wrapped(new WindowsProgramNotRunError("host-ended"))),
+    ]) {
+      expect(windowsProgramDidNotRun(never)).toBe(true);
+    }
+    const loop = new Error("loop");
+    loop.cause = loop;
+    for (const other of [
+      new WindowsProgramWorkTimeoutError(),
+      wrapped(new Error("x")),
+      loop,
+      "text",
+    ]) {
+      expect(windowsProgramDidNotRun(other)).toBe(false);
+    }
   });
 
   it("stays silent for a quick program", () => {
@@ -362,8 +418,8 @@ describe("a host in Constrained Language Mode", () => {
       expect(program.split("\n")[0]).toBe("$PSModuleAutoLoadingPreference = 'None'");
     }
     // Only a full path below PowerShell's own folder: a bare name also looks in the person's folders.
-    expect(windowsModuleImport("CimCmdlets")).toBe(
-      String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1" -ErrorAction Stop`,
+    expect(windowsModuleImport("Microsoft.PowerShell.Security")).toBe(
+      String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop`,
     );
   });
 
@@ -384,20 +440,26 @@ describe("a host in Constrained Language Mode", () => {
     expect(program.endsWith(`'${WINDOWS_PROGRAM_FINISHED_MARKER}'`)).toBe(true);
   });
 
-  it.each([
-    ["ends before its end marker", answer("ANSWER\r\n")],
-    ["never starts", { status: 1, stdout: "", stderr: "blocked" }],
-  ])("learns nothing from a constrained program that %s", (_label, result) => {
-    const { runner } = host(REFUSED, result);
+  it("learns nothing from a constrained program that ends before its end marker", () => {
+    const { runner } = host(REFUSED, answer("ANSWER\r\n"));
     expect(run({}, { runner, constrained: () => CONSTRAINED })).toMatchObject({
       started: false,
       stdout: "",
     });
   });
 
-  it("learns nothing when a program has no constrained alternative", () => {
+  it("says that a constrained program did not run", () => {
+    const { runner } = host(REFUSED, { status: 1, stdout: "", stderr: "blocked" });
+    expect(() => run({}, { runner, constrained: () => CONSTRAINED })).toThrow(
+      WindowsProgramNotRunError,
+    );
+  });
+
+  it("says that a program without a constrained alternative did not run, and why", () => {
     const { runner, calls } = host(REFUSED);
-    expect(run({}, { runner })).toMatchObject({ started: false, languageMode: "full" });
+    expect(() => run({}, { runner })).toThrow(
+      expect.objectContaining({ code: "constrained-language" }),
+    );
     expect(calls).toHaveLength(1);
   });
 
@@ -406,7 +468,9 @@ describe("a host in Constrained Language Mode", () => {
     ["prints more than the marker", { ...REFUSED, stdout: `${String(REFUSED.stdout)}more` }],
   ])("does not take a host that %s for a constrained one", (_label, result) => {
     const { runner, calls } = host(result);
-    expect(run({}, { runner, constrained: () => CONSTRAINED })).toMatchObject({ started: false });
+    expect(() => run({}, { runner, constrained: () => CONSTRAINED })).toThrow(
+      expect.objectContaining({ code: "host-ended" }),
+    );
     expect(calls).toHaveLength(1);
   });
 

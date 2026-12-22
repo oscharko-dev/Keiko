@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SecurityLogEvent } from "./log-port.js";
 import {
   boundedPowerShellTimeoutMs,
+  constrainedInputLine,
   WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
   type WindowsProgramRunner,
@@ -51,7 +52,9 @@ describe("readWindowsProcessCommandLine", () => {
     expect(options?.input).toBe("4711\n");
     // The pid is data, never program text.
     expect(program).not.toMatch(/\b4711\b/u);
-    expect(program).toContain("Get-CimInstance -ClassName Win32_Process");
+    expect(program).toContain(
+      `Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_Process -Filter ("ProcessId=" + $line)`,
+    );
     expect(program).toContain(`'^[0-9]{1,10}$'`);
   });
 
@@ -72,7 +75,7 @@ describe("readWindowsProcessCommandLine", () => {
   });
 
   // #4358, measured on Windows: the host start was waited out, yet every read still timed out,
-  // because loading the CIM cmdlets was counted inside the query's 3 s. The host below models that:
+  // because loading the module was counted inside the query's 3 s. The host below models that:
   // whatever the program does after its start marker runs under the program's own watchdog.
   function emulatedHost(times: {
     readonly hostStartMs: number;
@@ -82,7 +85,7 @@ describe("readWindowsProcessCommandLine", () => {
     return (_command, args, options) => {
       const program = Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le");
       const marker = program.indexOf(WINDOWS_PROGRAM_STARTED_MARKER);
-      const load = program.indexOf(windowsModuleImport("CimCmdlets"));
+      const load = program.indexOf(windowsModuleImport("Microsoft.PowerShell.Management"));
       const loadedBeforeMarker = load !== -1 && load < marker;
       const workLimit = Number(/CancellationTokenSource\]::new\((\d+)\)/u.exec(program)?.[1]);
       const beforeMarker = times.hostStartMs + (loadedBeforeMarker ? times.moduleLoadMs : 0);
@@ -139,9 +142,7 @@ describe("readWindowsProcessCommandLine", () => {
       .split("\n");
     expect(search).toBe("$PSModuleAutoLoadingPreference = 'None'");
     expect(guard).toContain("LanguageMode");
-    expect(lines[0]).toBe(
-      String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1" -ErrorAction Stop`,
-    );
+    expect(lines[0]).toBe(windowsModuleImport("Microsoft.PowerShell.Management"));
     expect(lines[1]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
     expect(lines[2]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(3000)");
   });
@@ -165,7 +166,10 @@ describe("readWindowsProcessCommandLine", () => {
     ["an answer without the start marker", { stdout: COMMAND_LINE }],
     ["a spawn failure", { status: null, error: new Error("spawn EACCES") }],
   ])("proves nothing for %s", (_label, result) => {
-    expect(read(result)).toBeUndefined();
+    const events: SecurityLogEvent[] = [];
+    expect(read(result, undefined, events)).toBeUndefined();
+    // The run records its own outcome; the reader must not add a second line.
+    expect(events.length).toBeLessThanOrEqual(1);
   });
 
   it.each([0, -1, 1.5, Number.NaN, 2 ** 32])(
@@ -199,7 +203,7 @@ describe("readWindowsProcessCommandLine", () => {
       level: "warn",
       errorKind: "unavailable",
       op: "security.windows-program.run",
-      extra: { program: "process-identity", outcome: "unavailable" },
+      extra: { program: "process-identity", outcome: "unavailable", failureKind: "Error" },
     });
   });
 
@@ -245,8 +249,30 @@ describe("readWindowsProcessCommandLine without .NET methods", () => {
       expect(answered(cut(commandLine), programs)).toBe(commandLine);
       expect(programs[1]).not.toMatch(/::|New-Object|Add-Type|\.\w+\(/u);
       expect(programs[1]).toContain("if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }");
+      expect(programs[1]).toContain(
+        String.raw`Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Process -Filter ('ProcessId=' + $line)`,
+      );
     },
   );
+
+  it("leaves room for the longest command line, whose units all have five digits", () => {
+    const longest = "\uffff".repeat(32_767);
+    const lines = (
+      constrainedInputLine(longest)
+        .trimEnd()
+        .match(/.{1,64}/gu) ?? []
+    ).map((part) => `C|${part}\r\n`);
+    const bounds: number[] = [];
+    readWindowsProcessCommandLine(4711, {
+      resolvePowerShell: () => POWERSHELL,
+      runner: (_command, _args, options) => {
+        bounds.push(options.maxBuffer);
+        return { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" };
+      },
+      securityLogSink: nullSecurityLogSink(),
+    });
+    expect(bounds[1]).toBeGreaterThanOrEqual(lines.join("").length);
+  });
 
   it.each([
     ["no such process", []],

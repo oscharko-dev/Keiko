@@ -232,10 +232,19 @@ export {
 export type { WindowsVaultCustodyOutcome } from "./windows-vault-custody.js";
 export {
   NO_POWERSHELL_MODULE_SEARCH,
+  runBoundedPowerShellProgram,
+  runBoundedPowerShellProgramAsync,
   setWindowsProgramObserver,
   windowsModuleImport,
+  windowsProgramDidNotRun,
+  WindowsProgramWorkTimeoutError,
 } from "./windows-powershell-program.js";
-export type { WindowsProgramObserver } from "./windows-powershell-program.js";
+export type {
+  BoundedPowerShellResult,
+  BoundedPowerShellRun,
+  ConstrainedPowerShellProgram,
+  WindowsProgramObserver,
+} from "./windows-powershell-program.js";
 export type { WindowsBrowserApp, WindowsUrlOpener } from "./windows-url-opener.js";
 export type {
   WindowsShortcutCommandOptions,

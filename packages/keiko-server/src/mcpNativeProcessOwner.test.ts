@@ -205,6 +205,7 @@ it("preserves registered Windows attestation evidence across the worker boundary
           loss: "none",
           program: "local-volume",
           outcome: "unavailable",
+          languageMode: "unknown",
         },
       },
       registration,
