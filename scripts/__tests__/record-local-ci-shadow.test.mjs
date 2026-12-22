@@ -226,4 +226,18 @@ describe.skipIf(process.platform === "win32")("the command", () => {
       expect(() => main(argv, never)).toThrow("Usage: --result");
     },
   );
+
+  it("reads and writes only below the working, home or temporary folder", () => {
+    const never = vi.fn();
+    const [, result] = record();
+    const refused = [
+      ["/etc/hosts", out],
+      [result, "/shadow-list.jsonl"],
+    ];
+    for (const [from, to] of refused) {
+      const argv = ["--result", from, "--pull", "7", "--out", to];
+      expect(() => main(argv, never)).toThrow("must lie in the working directory");
+    }
+    expect(never).not.toHaveBeenCalled();
+  });
 });

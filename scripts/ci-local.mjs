@@ -12,7 +12,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
@@ -32,6 +32,7 @@ import { containerBudget, LEAST_MACHINE_BYTES, LoadMonitor } from "./lib/ci-loca
 import { LocalRun } from "./lib/ci-local/run.mjs";
 import { createShutdown, surviveClosedOutput } from "./lib/ci-local/shutdown.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { permittedNewPath } from "./lib/json-argument.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPOSITORY = "oscharko-dev/Keiko";
@@ -56,6 +57,14 @@ function parseOptions(argv) {
   }
 }
 
+function workDirectory(argument) {
+  const directory = permittedNewPath(argument);
+  if (directory !== undefined) return directory;
+  throw new CandidateError(
+    "--work-directory must lie in the working directory, the home folder or the temporary folder.",
+  );
+}
+
 export function readOptions(argv) {
   const values = parseOptions(argv);
   const parallel = values["max-parallel"];
@@ -67,7 +76,7 @@ export function readOptions(argv) {
     jobs: values.job.map((name) => name.toLowerCase()),
     list: values.list,
     parallel: parallel === undefined ? undefined : Number(parallel),
-    directory: resolve(values["work-directory"]),
+    directory: workDirectory(values["work-directory"]),
   };
 }
 
@@ -355,7 +364,7 @@ export async function main(argv, host) {
   const options = readOptions(argv);
   mkdirSync(options.directory, { recursive: true });
   const directory = mkdtempSync(join(options.directory, "run-"));
-  let started = true;
+  let started;
   try {
     const run = await runIn(directory, options, host);
     started = run !== undefined;
