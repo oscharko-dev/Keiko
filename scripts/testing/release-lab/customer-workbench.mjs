@@ -30,6 +30,7 @@ import {
   withoutPaths,
 } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
+import { addMavenProbeProject } from "./maven-sandbox-probe.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
 export const RUNS = "/api/coding-workbench/runtime/runs";
@@ -291,6 +292,7 @@ async function qualifyWindowsBoundary(context, session, first) {
 async function reportSingleChecks(context, session) {
   await reportSingleCheck(context, session, "npm check", addFinishedProject);
   await reportSingleCheck(context, session, "maven check", addMavenProject);
+  await reportSingleCheck(context, session, "maven probe", addMavenProbeProject);
   // Afterwards and in a copy of its own, so it cannot change what Keiko's step finds.
   try {
     const copy = join(dirname(context.repository), "maven-without-keiko");
