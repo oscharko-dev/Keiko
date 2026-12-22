@@ -1022,11 +1022,18 @@ describe("CodingWorkbenchWindow", () => {
       expect(onSelectRepository).not.toHaveBeenCalled();
       await userEvent.click(screen.getByRole("button", { name: "Coding History" }));
       expect(onOpenHistory).toHaveBeenCalledOnce();
-      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      const retry = screen.getByRole("button", { name: "Try again" });
+      retry.focus();
+      await userEvent.keyboard("{Enter}");
       await waitFor(() => expect(workspace.switchTo).toHaveBeenCalledTimes(2));
-      await userEvent.click(screen.getByRole("button", { name: "Back to Workbench" }));
+      await waitFor(() => expect(retry).toBeEnabled());
+      expect(retry).toHaveFocus();
+      const back = screen.getByRole("button", { name: "Back to Workbench" });
+      back.focus();
+      await userEvent.keyboard("{Enter}");
       expect(onSelectRepository).toHaveBeenCalledWith("/other");
       expect(screen.queryByText(/read-only/iu)).toBeNull();
+      expect(view.container.querySelector("section[data-state]")).toHaveFocus();
       expect(liveActions.start).not.toHaveBeenCalled();
     });
 

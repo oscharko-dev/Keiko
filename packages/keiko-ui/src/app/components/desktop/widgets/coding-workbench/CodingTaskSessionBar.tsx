@@ -287,11 +287,16 @@ interface PreviewProps extends Pick<CodingTaskSession, "pending" | "error" | "re
 
 function PreviewActions({ pending, retry, onHistory, onClose }: PreviewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const retryRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pending && !focusSettledElsewhere(null)) retryRef.current?.focus();
+  }, [pending]);
   return (
     <div className={styles.cmpHeaderActions}>
       <button
         type="button"
         className={styles.cmpSecondary}
+        ref={retryRef}
         onClick={retry}
         disabled={pending || retry === undefined}
       >

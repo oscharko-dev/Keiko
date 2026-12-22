@@ -1630,6 +1630,14 @@ export function CodingWorkbenchWindow({
   // live pointer (#3381 review) — see `useCodingWorkbenchRunWorkspace`.
   const runWorkspace = useRunWorkspaceBinding(state, activeWorkspace);
   useClearTaskIntentOnMutationSuccess(state.mutation, taskIntent, setDraftIntent);
+  const shell = useRef<HTMLElement>(null);
+  const showingPreview = history.preview !== undefined;
+  const wasPreview = useRef(false);
+  useEffect(() => {
+    if (wasPreview.current && !showingPreview && document.activeElement === document.body)
+      shell.current?.focus();
+    wasPreview.current = showingPreview;
+  }, [showingPreview]);
   const focusRef = useRef<HTMLHeadingElement>(null);
   const approvalAction = useRef(false);
   const t = useCodingWorkbenchTranslate();
@@ -1738,6 +1746,7 @@ export function CodingWorkbenchWindow({
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
         <ModelSpeedReadingProvider modelKey={speedModelKey(state)}>
           <WorkbenchContent
+            shell={shell}
             history={history}
             onOpenHistory={onOpenHistory}
             onOpenWorkbench={onOpenWorkbench}
@@ -2241,6 +2250,7 @@ function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefi
 }
 
 interface WorkbenchContentProps {
+  readonly shell: RefObject<HTMLElement | null>;
   readonly history: CodingTaskSession;
   readonly onOpenHistory: () => void;
   readonly onOpenWorkbench: (() => void) | undefined;
@@ -2717,12 +2727,13 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
   const { state } = columns;
   const recovery = recoveryForActiveWorkspace(state.run.value, columns.activeWorkspace);
   const t = useCodingWorkbenchTranslate();
-  const shell = useRef<HTMLElement>(null);
+  const { shell } = columns;
   const setupStep = modelSetupStep(columns.setup);
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
       <section
         ref={shell}
+        tabIndex={-1}
         className={styles.shell}
         aria-label={workbenchLabel}
         data-state={state.run.value?.state ?? "idle"}
