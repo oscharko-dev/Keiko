@@ -596,6 +596,14 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
 });
 
 describe("the aggregator still fails closed", () => {
+  it("never reuses a tree while the repository lint failed or did not report", () => {
+    for (const result of ["failure", "cancelled", ""]) {
+      expect(runAggregator({ REPOSITORY_LINT_RESULT: result })).toBe(1);
+      expect(runAggregator({ ...REUSING, REPOSITORY_LINT_RESULT: result })).toBe(1);
+    }
+    expect(runAggregator({ REPOSITORY_LINT_RESULT: "skipped" })).toBe(1);
+  });
+
   it.each(["failure", "cancelled", "skipped", "", "unknown"])(
     "rejects unsuccessful required coverage/test result %s for a code change",
     (result) => {

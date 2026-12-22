@@ -1330,6 +1330,16 @@ describe("dev quality workflows", () => {
   });
 
   it.each(["failure", "skipped", "cancelled", "", "unknown"])(
+    "fails the aggregate when the repository lint result is %s",
+    (lintResult) => {
+      const result = runCiAggregate({ REPOSITORY_LINT_RESULT: lintResult });
+
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toContain(`Required CI dependency did not succeed: ${lintResult}`);
+    },
+  );
+
+  it.each(["failure", "skipped", "cancelled", "", "unknown"])(
     "fails the aggregate when the UI result is %s",
     (uiResult) => {
       const result = runCiAggregate({ UI_RESULT: uiResult });

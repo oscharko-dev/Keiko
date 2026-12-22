@@ -409,6 +409,24 @@ describe("the ci aggregate of a run that lacked a runner", () => {
     });
   });
 
+  it("judges an aggregate that got no runner itself like every other job", () => {
+    const starved = { ...aggregate, conclusion: "cancelled", steps: [] };
+    const annotations = {
+      ...ciRunnerNotAcquired.annotations,
+      [String(aggregate.id)]: ciRunnerNotAcquired.annotations[String(macos.id)],
+    };
+    expect(classifyRun({ ...withJobs([starved]), annotations }).classification).toBe(
+      CLASSIFICATION.infra,
+    );
+    expect(classifyRun({ ...withJobs([macos, starved]), annotations: {} }).classification).toBe(
+      CLASSIFICATION.genuine,
+    );
+    const unannotated = { [String(macos.id)]: annotations[String(macos.id)] };
+    expect(
+      classifyRun({ ...withJobs([macos, starved]), annotations: unannotated }).classification,
+    ).toBe(CLASSIFICATION.genuine);
+  });
+
   it("never re-runs a run in which a measuring job failed beside the shortage", () => {
     const red = { id: 7, name: "Core quality", conclusion: "failure", steps: aggregate.steps };
     expect(classifyRun(withJobs([macos, aggregate, red])).classification).toBe(

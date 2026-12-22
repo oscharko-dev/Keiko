@@ -9,7 +9,8 @@ The operating record for `.github/workflows/infra-failure-retry.yml` and
 It is a bounded automatic re-run for one failure class: a completed run whose **every** failed job
 executed zero steps under a pinned runner-failure annotation. Such a job asserted nothing about the
 tree, so re-running it cannot overwrite a verdict. The `ci` aggregate, which fails because a job it
-needs failed, is left out of that judgement and never qualifies a run by itself.
+needs failed, is left out of that judgement once it executed a step, and never qualifies a run by
+itself. An aggregate that got no runner either is judged like every other job.
 
 It is not a flaky-test retrier, not a quality gate, and not a required check. It never re-runs a run
 in which any other failed job executed a step, never re-runs a wall-clock or live-database lane, and
@@ -126,7 +127,7 @@ the complete observer envelope only and does not authorize widening the eligible
 
 ## Missing macOS runners, 2026-12-21 → 2026-12-22 (#4931)
 
-The jobs of 85 run attempts of `ci.yml`, `coding-workbench-customer-shape.yml`,
+The jobs of 60 run attempts (55 runs) of `ci.yml`, `coding-workbench-customer-shape.yml`,
 `macos-native-boundary.yml`, `portable-assets.yml` and `release.yml`, created between 2026-12-21 13:22
 and 2026-12-22 03:22 UTC. A job counts as "without a runner" when it executed no step and carries the
 `runner-not-acquired` annotation; the second number also holds every job that got a runner. Jobs that a
@@ -140,7 +141,7 @@ person or a newer run cancelled before they started are left out.
 | Secure-read harness, arm64 (a dispatched run) | `macos-15`     |           1 of 3 |
 | macOS native boundary                         | `macos-15`     |          0 of 11 |
 
-No affected run was re-run automatically:
+No affected run was re-run automatically. Examples, not a complete list:
 
 | Run           | Lane                                  | What happened                                                                                           |
 | ------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |

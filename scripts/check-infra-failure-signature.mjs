@@ -80,8 +80,9 @@ export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
 // Jobs that measure nothing and only join the results of the jobs they need. Such a job executes its
 // one step and fails BECAUSE a needed job failed, so counting it as a genuine red kept every CI run
 // from ever qualifying (#4931: run 50833744448 and the second attempt of run 50886421679 failed in
-// nothing but a macOS job without a runner and this aggregate). It never makes a run eligible by itself: at least one other
-// job must have failed, and all of those must carry the signature. The re-run executes it again.
+// nothing but a macOS job without a runner and this aggregate). Once it executed a step it never makes
+// a run eligible by itself: at least one other job must have failed, and all of those must carry the
+// signature. The re-run executes it again.
 const AGGREGATE_JOB_NAMES = new Map([[".github/workflows/ci.yml", new Set(["ci"])]]);
 
 // The bound per run: the original attempt and at most two more. GitHub can leave the same macOS job
@@ -249,7 +250,10 @@ function classifyJobs(run, observation) {
   if (jobs === undefined) return decisionFor(GENUINE, "job list is missing or incomplete", run);
   const failed = jobs.filter(isFailedJob);
   const aggregates = AGGREGATE_JOB_NAMES.get(run.workflowPath);
-  const measuring = failed.filter((job) => aggregates?.has(job?.name) !== true);
+  // An aggregate that itself got no runner is judged like every other job: it reported nothing.
+  const measuring = failed.filter(
+    (job) => aggregates?.has(job?.name) !== true || !(executedStepCount(job) > 0),
+  );
   const infra = measuring
     .map((job) => classifyJob(job, annotationsOf(observation, job)))
     .filter((verdict) => verdict.classification === INFRA);

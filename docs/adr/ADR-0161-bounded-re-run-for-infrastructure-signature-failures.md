@@ -62,10 +62,10 @@ vacuously infrastructure weather.
 
 **Amendment (#4931, 2026-12-22): an aggregate is not a measurement.** The required `ci` job of
 `ci.yml` runs under `always()`, executes one step and fails because a job it needs failed. Counted as
-a failed job that executed a step, it made every CI run `genuine`, so the observer never re-ran one:
+a failed job that executed a step, it made a CI run `genuine` as soon as another job failed:
 run `50833744448` and the second attempt of run `50886421679` (2026-12-21) failed in nothing but a
-macOS job without a runner and this aggregate. `AGGREGATE_JOB_NAMES` names it by workflow path and exact job name. Its failure
-is left out of the decision and never makes a run eligible: at least one other job must have failed,
+macOS job without a runner and this aggregate. `AGGREGATE_JOB_NAMES` names it by workflow path and
+exact job name. Once it executed a step, its failure is left out of the decision and never makes a run eligible: at least one other job must have failed,
 and all of those must classify `infra`. The re-run executes the aggregate again over the new results.
 
 **D3 — At most two automatic re-runs per run, ever.** Eligibility requires `run_attempt < 3` and a
@@ -73,7 +73,7 @@ run that is still completed, so an observer that fires late, after a person re-r
 nothing, and the third attempt's own completion classifies `already-attempted`. The bound was one
 re-run until #4931: GitHub left the same macOS job without a runner on two attempts in a row (run
 `50886421679`, 2026-12-21; its first attempt also had real failures, and a person started the second).
-A person's re-run counts as an attempt, so one automatic re-run was often already used up. Each re-run still needs D1 and D2 on the attempt that just ended, so a job
+A person's re-run counts as an attempt, so one automatic re-run could already be used up. Each re-run still needs D1 and D2 on the attempt that just ended, so a job
 that executed a step is never repeated by the higher bound. A persistent outage therefore
 still ends red and human-visible, which is exactly ADR-0139 D6's persistent-outage semantics one
 layer out.
