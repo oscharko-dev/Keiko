@@ -986,6 +986,95 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     expect(order.at(-1)).toBe("execute");
   });
 
+  it("requires script trust for a Windows Workbench run even when no backend can isolate a step", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const port = fakePort(report(["typecheck"]));
+    const manager = makeManager({
+      execute: port.port,
+      probeIsolation: () =>
+        Promise.resolve({ probe: { available: false, backend: "none" }, durationMs: 1 }),
+      isWorkspaceTrustedForPackageScripts: () => false,
+    });
+    try {
+      await expect(
+        manager.runToReport(
+          input({ codingRunId: "run-123", beforeEffect: () => true, windowsWorkbenchHost: true }),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: "WORKSPACE_TRUST_REQUIRED" });
+      expect(port.calls).toBe(0);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it.each([
+    ["win32", "run-123", true, true, true],
+    ["win32", undefined, true, true, false],
+    ["win32", "run-123", false, true, false],
+    ["win32", "run-123", true, undefined, false],
+    ["darwin", "run-123", true, true, false],
+    ["linux", "run-123", true, true, false],
+  ] as const)(
+    "binds the Windows Workbench host decision to %s, run %s, guard %s, marker %s",
+    async (os, codingRunId, guard, windowsWorkbenchHost, offered) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue(os);
+      const isolation = { probe: { available: false, backend: "none" }, durationMs: 1 };
+      const beforeEffect = guard ? (): boolean => true : undefined;
+      const trusted = vi.fn(() => true);
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: trusted,
+        probeIsolation: () => Promise.resolve(isolation),
+        execute: (args) => {
+          if (offered) expect(args.windowsWorkbenchHost?.()).toBe(true);
+          else expect(args.windowsWorkbenchHost).toBeUndefined();
+          expect(args.isolation).toBe(isolation);
+          return Promise.resolve({ report: report(["typecheck"]), probe: isolation.probe });
+        },
+      });
+      try {
+        await manager.runToReport(
+          input({ codingRunId, beforeEffect, windowsWorkbenchHost }),
+          new AbortController().signal,
+        );
+        expect(trusted).toHaveBeenCalledTimes(offered ? 3 : 0);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
+
+  it("rechecks script trust and live authority at a queued Windows Workbench spawn", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    let trusted = true;
+    let live = true;
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => trusted,
+      probeIsolation: () =>
+        Promise.resolve({ probe: { available: false, backend: "none" }, durationMs: 1 }),
+      execute: (args) => {
+        expect(args.windowsWorkbenchHost?.()).toBe(true);
+        trusted = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        trusted = true;
+        live = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        return Promise.resolve({
+          report: report(["typecheck"]),
+          probe: args.isolation?.probe ?? { available: false, backend: "none" },
+        });
+      },
+    });
+    try {
+      await manager.runToReport(
+        input({ codingRunId: "run-123", beforeEffect: () => live, windowsWorkbenchHost: true }),
+        new AbortController().signal,
+      );
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("still asks for script trust when this host can isolate the step (#4519)", async () => {
     const port = fakePort(report(["typecheck"]));
     const manager = makeManager({

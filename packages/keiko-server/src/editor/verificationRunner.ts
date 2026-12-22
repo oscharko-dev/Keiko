@@ -9,7 +9,7 @@
 // arbitrary package.json scripts and require the SAME server-owned workspace-trust decision, defaulting
 // fail-closed to `() => false`, exactly as deps.ts's buildCommandRunner wiring does today. targeted-test
 // is a Keiko-synthesized `npx vitest/jest run <files>` invocation and is exempt (parity with
-// postApplyVerification.ts). Runs always use `networkEnforcement: "enforce-or-fail-closed"`.
+// postApplyVerification.ts). Only an explicitly authorized Windows Workbench can offer a host step.
 
 import { createHash, randomUUID } from "node:crypto";
 import type {
@@ -31,6 +31,7 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { currentPlatform } from "@oscharko-dev/keiko-sandbox";
 import { DEFAULT_RETENTION, type EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   buildVerificationPlan,
@@ -405,6 +406,25 @@ function stepRunsHere(
   );
 }
 
+// Only the Workbench tool facade mints this option. An eligible run can execute scripts even
+// when the isolation probe found no backend, so it always needs the ordinary trust decision.
+function workbenchAdmission(input: VerificationRunInput): (() => boolean) | undefined {
+  if (
+    input.windowsWorkbenchHost !== true ||
+    !input.codingRunId?.trim() ||
+    currentPlatform() !== "win32"
+  )
+    return undefined;
+  return input.beforeEffect;
+}
+
+function trustIsolation(
+  input: VerificationRunInput,
+  isolation?: TimedNetworkIsolationProbe,
+): boolean | undefined {
+  return workbenchAdmission(input) === undefined ? isolation?.probe.available : undefined;
+}
+
 // ─── Public types ─────────────────────────────────────────────────────────────────
 
 export interface VerificationRunInput {
@@ -417,6 +437,7 @@ export interface VerificationRunInput {
   // Server-owned Coding run identity and authority checked after any admission wait.
   readonly codingRunId?: string | undefined;
   readonly beforeEffect?: (() => boolean) | undefined;
+  readonly windowsWorkbenchHost?: boolean | undefined;
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -958,6 +979,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     try {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
         sharedHostPlatform: input.sharedHostPlatform,
+        windowsWorkbenchHost: this.hostGuard(input, resolved, plan),
         isolation,
       });
       const { report } = execution;
@@ -1033,6 +1055,18 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     };
   }
 
+  private hostGuard(
+    input: VerificationRunInput,
+    resolved: ResolvedVerificationWorkspace,
+    plan: ApprovedVerificationPlan,
+  ): (() => boolean) | undefined {
+    const authorized = workbenchAdmission(input);
+    if (authorized === undefined) return undefined;
+    const needsTrust = plan.steps.some(runsPackageScript);
+    return (): boolean =>
+      authorized() && (!needsTrust || this.scriptTrust(resolved, input.autonomyMode).trusted);
+  }
+
   // The agent path's execution: dependencies bootstrapped, and the orchestrator's redacted output
   // tails of non-passing steps collected (bounded) for the governed tool — never persisted. The
   // port's whole result is kept, not only its report: the completion line also names the isolation
@@ -1043,6 +1077,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     entry: InFlightRun,
     host: {
       readonly sharedHostPlatform: VerificationRunInput["sharedHostPlatform"];
+      readonly windowsWorkbenchHost: ExecuteVerificationArgs["windowsWorkbenchHost"];
       readonly isolation: TimedNetworkIsolationProbe | undefined;
     },
   ): Promise<AgentExecution> {
@@ -1050,6 +1085,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const { sharedHostPlatform, isolation } = host;
     const execution = await this.executePort({
       ...this.buildExecuteArgs(plan, resolved, entry),
+      windowsWorkbenchHost: host.windowsWorkbenchHost,
       ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
       ...(isolation === undefined ? {} : { isolation }),
       onStepOutput: (output): void => {
@@ -1095,7 +1131,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     admissionReserved = false,
   ): PreparedVerificationRun {
     let runner: VerificationRunner | undefined;
-    const isolationAvailable = probed?.isolation.probe.available;
+    const isolationAvailable = trustIsolation(input, probed?.isolation);
     try {
       const resolved =
         probed?.resolved ?? this.resolveWorkspace(input.projectId, input.correlationId);
@@ -1171,7 +1207,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       resolved,
       scriptSteps,
       input.autonomyMode,
-      isolation?.probe.available,
+      trustIsolation(input, isolation),
     );
     const plan: ApprovedVerificationPlan = {
       workspaceRoot: workspace.root,

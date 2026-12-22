@@ -2744,6 +2744,7 @@ function verificationRunInput(
     requestId: request.actionId,
     codingRunId: input.authorityRef.runId,
     beforeEffect,
+    windowsWorkbenchHost: true,
     ...(request.targetPath === undefined ? {} : { targetPath: request.targetPath }),
     ...(request.packageDir === undefined ? {} : { packageDir: request.packageDir }),
     ...(correlationId === undefined ? {} : { correlationId }),

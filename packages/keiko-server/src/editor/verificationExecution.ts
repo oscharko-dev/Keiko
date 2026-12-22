@@ -504,6 +504,8 @@ export interface ExecuteVerificationArgs {
   // isolated never runs a step that a backend started meanwhile would admit. Absent, the run
   // probes the host itself.
   readonly isolation?: TimedNetworkIsolationProbe | undefined;
+  // Server-bound Workbench authority. Absence preserves strict verification for all other callers.
+  readonly windowsWorkbenchHost?: (() => boolean) | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
 }

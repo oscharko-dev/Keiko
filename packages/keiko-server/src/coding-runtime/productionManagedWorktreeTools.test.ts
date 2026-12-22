@@ -683,6 +683,7 @@ describe("production managed worktree tools", () => {
         records: [],
         ...(profile === undefined ? {} : { toolProfile: profile }),
         runToReport: (input) => {
+          expect(input.beforeEffect?.()).toBe(true);
           inputs.push(input);
           return Promise.resolve(verificationReport("passed"));
         },
@@ -698,6 +699,8 @@ describe("production managed worktree tools", () => {
       });
       expect(inputs).toHaveLength(1);
       expect(inputs[0]?.sharedHostPlatform).toEqual(host);
+      expect(inputs[0]?.windowsWorkbenchHost).toBe(true);
+      expect(inputs[0]?.beforeEffect?.()).toBe(false);
     },
   );
 
