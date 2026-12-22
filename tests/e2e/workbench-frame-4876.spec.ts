@@ -3,6 +3,9 @@ import { openChatComposer } from "./support/chat-composer.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
 
+const MODEL_CHECK_NOTICE =
+  /^The automatic tool-calling check did not confirm a compatible coding model\./u;
+
 test.afterEach(cleanupEditorWorkspaces);
 
 async function registerCheckout(page: Page, name = "Workbench frame fixture"): Promise<void> {
@@ -80,15 +83,17 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await page.keyboard.press("Escape");
   await expect(review).toBeHidden();
   await expect(changes).toBeFocused();
-  // A model another journey activated on this server may add a notice above the transcript. The
-  // header and the dock leave three quarters of the frame to both together.
+  // A model another journey activated on this server adds this one notice line above the transcript.
+  // The header and the dock leave three quarters of the frame to both together.
   const notice = window.getByRole("alert");
+  await expect(notice.filter({ hasNotText: MODEL_CHECK_NOTICE })).toHaveCount(0);
   const [frame, transcript, noticeBox] = await Promise.all([
     window.boundingBox(),
     window.getByRole("log", { name: "Event stream" }).boundingBox(),
     notice.count().then((count) => (count === 0 ? null : notice.first().boundingBox())),
   ]);
   if (frame === null || transcript === null) throw new Error("Missing Workbench frame geometry.");
+  expect(noticeBox?.height ?? 0).toBeLessThanOrEqual(48);
   const top = noticeBox?.y ?? transcript.y;
   expect(transcript.y + transcript.height - top).toBeGreaterThanOrEqual(frame.height * 0.75 - 2);
   await expect(window.getByRole("button", { name: "New task", exact: true })).toBeEnabled();
