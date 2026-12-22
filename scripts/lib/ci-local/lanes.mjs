@@ -1,0 +1,352 @@
+// The two places a job of the local CI run can execute (docs/qa/local-ci.md): a Linux container
+// shaped like GitHub's runner, or this Mac itself. Both run the same job agent.
+//
+// No worktree is bind-mounted. The repository and the agent live in a volume, the installed
+// dependencies in an image layer, so a container start copies nothing and holds no host file open.
+
+import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  createWriteStream,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { finished } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
+
+import { resolveHostExecutable } from "../host-executable.mjs";
+import { INSTALL_COMMAND } from "./plan.mjs";
+
+const LIBRARY = dirname(fileURLToPath(import.meta.url));
+const GATES = resolve(LIBRARY, "..", "..", "..", "docker", "gates");
+const RUNNER_FILE = join(GATES, "ci-runner.Dockerfile");
+const AGENT_FILES = ["job-agent.mjs", "actions.mjs", "expressions.mjs"];
+const HOME = "/home/runner";
+const SHARED = `${HOME}/shared`;
+const ORIGIN = `${SHARED}/origin.git`;
+export const LINUX_PATHS = Object.freeze({
+  workspace: `${HOME}/work/Keiko/Keiko`,
+  temp: `${HOME}/work/_temp`,
+  artifacts: `${HOME}/artifacts`,
+  cache: `${HOME}/cache`,
+  origin: `file://${ORIGIN}`,
+  result: `${HOME}/work/_temp/result.json`,
+});
+const CACHE_VOLUME = "keiko-ci-cache";
+// bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both,
+// a hosted runner does not. Local containers only (docs/qa/local-gates.md).
+const SANDBOX_OPTIONS = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"];
+
+/** Runs a command to its end, writes its output to `log`, and resolves with its exit code. */
+export function runLogged(command, args, { log, input, started, ...options }) {
+  const child = spawn(command, args, {
+    ...options,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+  });
+  started?.(child);
+  child.stdout.pipe(log, { end: false });
+  child.stderr.pipe(log, { end: false });
+  if (input !== undefined) {
+    // A child that ended early closes its input first; its exit code already says it failed.
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(input);
+  }
+  return new Promise((resolveExit, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => resolveExit(code ?? 1));
+  });
+}
+
+async function capture(command, args) {
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
+  const chunks = [];
+  child.stdout.on("data", (chunk) => chunks.push(chunk));
+  const code = await new Promise((resolveExit, reject) => {
+    child.once("error", reject);
+    child.once("close", resolveExit);
+  });
+  return { code, text: Buffer.concat(chunks).toString("utf8").trim() };
+}
+
+function digest(...parts) {
+  const hash = createHash("sha256");
+  for (const part of parts) hash.update(part).update("\0");
+  return hash.digest("hex").slice(0, 16);
+}
+
+/** `RUNNER_*` and `GITHUB_*` variables a step may read, for one operating system. */
+export function runnerEnvironment(github, job, paths, machine) {
+  const upper = (key) => `GITHUB_${key.toUpperCase()}`;
+  const plain = Object.entries(github).filter(([, value]) => typeof value === "string");
+  return {
+    ...Object.fromEntries(plain.map(([key, value]) => [upper(key), value])),
+    CI: "true",
+    GITHUB_ACTIONS: "true",
+    GITHUB_JOB: job.id,
+    GITHUB_WORKSPACE: paths.workspace,
+    RUNNER_ARCH: machine.arch,
+    RUNNER_OS: machine.os,
+    RUNNER_TEMP: paths.temp,
+    // Marks everything produced here as local; no evidence writer may treat it as authoritative.
+    KEIKO_LOCAL_GATE_CONTAINER: "1",
+  };
+}
+
+/** The JSON a job agent receives on standard input. */
+export function agentSpec(job, contexts, paths, machine, tools) {
+  const { definition, needs, matrix, declared, standIns, env, timeoutMinutes } = job;
+  const runner = { os: machine.os, arch: machine.arch, temp: paths.temp };
+  return {
+    id: `${job.id}-${String(process.pid)}`,
+    sha: contexts.github.sha,
+    pullNumber: contexts.github.event.number,
+    installCommand: INSTALL_COMMAND,
+    prepared: job.prepared && tools.prepared === true,
+    git: tools.git,
+    node: tools.node,
+    job: { steps: job.steps, outputs: definition.outputs },
+    contexts: { ...contexts, needs, matrix, runner, strategy: {} },
+    environment: runnerEnvironment(contexts.github, job, paths, machine),
+    env,
+    declared,
+    standIns,
+    timeoutMinutes,
+    paths,
+  };
+}
+
+function readResult(path, code) {
+  if (statSync(path, { throwIfNoEntry: false }) === undefined) {
+    // The agent writes its result last. Without one the job crashed or ran out of memory.
+    return { result: "failure", outputs: {}, steps: [], crashed: `ended with exit code ${code}` };
+  }
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+async function closeLog(log) {
+  log.end();
+  await finished(log);
+}
+
+/** Runs Linux jobs in containers that share one install of the dependencies. */
+export class LinuxLane {
+  constructor({ runId, directory, contexts, limits, docker = resolveHostExecutable("docker") }) {
+    this.docker = docker;
+    this.runId = runId;
+    this.directory = directory;
+    this.contexts = contexts;
+    this.limits = limits;
+    this.shared = `keiko-ci-shared-${runId}`;
+    this.artifacts = `keiko-ci-artifacts-${runId}`;
+    this.label = `keiko-ci-run=${runId}`;
+    this.prepared = false;
+  }
+
+  static async machine(docker = resolveHostExecutable("docker")) {
+    const { code, text } = await capture(docker, [
+      "info",
+      "--format",
+      "{{.NCPU}} {{.MemTotal}} {{.Architecture}}",
+    ]);
+    if (code !== 0) return undefined;
+    const [cpuCount, memoryBytes, architecture] = text.split(" ");
+    return {
+      cpuCount: Number(cpuCount),
+      memoryBytes: Number(memoryBytes),
+      arch: architecture === "x86_64" ? "x64" : "arm64",
+    };
+  }
+
+  async run(args, log, input) {
+    const code = await runLogged(this.docker, args, { log, input });
+    if (code !== 0)
+      throw new Error(`docker ${args[0]} failed (exit ${String(code)}); see ${log.path}`);
+  }
+
+  async exists(image) {
+    return (await capture(this.docker, ["image", "inspect", image])).code === 0;
+  }
+
+  /** Starts an idle container of `image`, lets `use` work in it, and removes it. */
+  async withContainer(image, log, use) {
+    const name = `keiko-ci-prepare-${this.runId}`;
+    const identity = [
+      "--name",
+      name,
+      "--label",
+      this.label,
+      "--volume",
+      `${this.shared}:${SHARED}`,
+    ];
+    await this.run(["run", "-d", "--init", ...identity, image, "sleep", "infinity"], log);
+    try {
+      return await use(name);
+    } finally {
+      await this.run(["rm", "-f", name], log);
+    }
+  }
+
+  /**
+   * Fills the shared volume with the origin and the agent, and makes sure an image with this
+   * candidate's dependencies exists; it is reused while no manifest changes. A failing install is
+   * not an error here: the jobs then install themselves and report it.
+   */
+  async prepare({ origin, manifests, sha }) {
+    const log = createWriteStream(join(this.directory, "prepare.log"));
+    const recipe = readFileSync(RUNNER_FILE);
+    const runner = `keiko-ci-runner:${digest(recipe)}`;
+    if (!(await this.exists(runner))) {
+      await this.run(["build", "--file", RUNNER_FILE, "--tag", runner, GATES], log);
+    }
+    const dependencies = `keiko-ci-deps:${digest(recipe, manifests)}`;
+    this.prepared = await this.exists(dependencies);
+    await this.withContainer(runner, log, async (name) => {
+      const files = [[origin, ORIGIN], ...AGENT_FILES.map((file) => [join(LIBRARY, file), SHARED])];
+      for (const [source, target] of files) {
+        await this.run(["cp", source, `${name}:${target}`], log);
+      }
+      await this.run(["exec", name, "sudo", "chown", "-R", "runner:", SHARED], log);
+      if (!this.prepared) this.prepared = await this.install(name, dependencies, sha, log);
+    });
+    this.image = this.prepared ? dependencies : runner;
+    await closeLog(log);
+  }
+
+  async install(name, image, sha, log) {
+    const shell = ["exec", "-i", name, "bash", "-eo", "pipefail"];
+    const code = await runLogged(this.docker, shell, { log, input: installScript(sha) });
+    if (code === 0) await this.run(["commit", "--change", "CMD []", name, image], log);
+    return code === 0;
+  }
+
+  async execute(job, log) {
+    const name = `keiko-ci-${this.runId}-${digest(job.key)}`;
+    const machine = { os: "Linux", arch: this.limits.arch.toUpperCase() };
+    const tools = { git: "/usr/bin/git", node: "/usr/local/bin/node", prepared: this.prepared };
+    const spec = agentSpec(job, this.contexts, LINUX_PATHS, machine, tools);
+    const code = await runLogged(this.docker, this.containerArguments(name), {
+      log,
+      input: JSON.stringify(spec),
+    });
+    const result = join(this.directory, `${digest(job.key)}.json`);
+    await capture(this.docker, ["cp", `${name}:${LINUX_PATHS.result}`, result]);
+    await capture(this.docker, ["rm", "-f", name]);
+    return readResult(result, code);
+  }
+
+  containerArguments(name) {
+    return [
+      "run",
+      "-i",
+      "--init",
+      "--name",
+      name,
+      "--label",
+      this.label,
+      `--cpus=${String(this.limits.cpus)}`,
+      `--memory=${String(this.limits.memory)}`,
+      `--memory-swap=${String(this.limits.memory)}`,
+      "--shm-size=2g",
+      ...SANDBOX_OPTIONS.flatMap((option) => ["--security-opt", option]),
+      "--volume",
+      `${this.shared}:${SHARED}:ro`,
+      "--volume",
+      `${this.artifacts}:${LINUX_PATHS.artifacts}`,
+      "--volume",
+      `${CACHE_VOLUME}:${LINUX_PATHS.cache}`,
+      this.image,
+      "node",
+      `${SHARED}/job-agent.mjs`,
+    ];
+  }
+
+  /** Removes what this run created. The runner and dependency images and the cache stay. */
+  async dispose() {
+    const { text } = await capture(this.docker, ["ps", "-aq", "--filter", `label=${this.label}`]);
+    if (text !== "") await capture(this.docker, ["rm", "-f", ...text.split("\n")]);
+    await capture(this.docker, ["volume", "rm", "-f", this.artifacts, this.shared]);
+  }
+}
+
+function installScript(sha) {
+  return `
+git init --quiet .
+git fetch --quiet --depth=1 file://${ORIGIN} ${sha}
+git checkout --quiet --force FETCH_HEAD
+${INSTALL_COMMAND}
+find . -mindepth 1 -maxdepth 1 ! -name node_modules ! -name packages -exec rm -rf {} +
+find packages -mindepth 2 -maxdepth 2 ! -name node_modules -exec rm -rf {} +
+`;
+}
+
+/** Runs macOS jobs on this Mac, each in its own directory and home. */
+export class MacLane {
+  constructor({ directory, origin, contexts, cache }) {
+    this.directory = directory;
+    this.origin = origin;
+    this.contexts = contexts;
+    this.cache = cache;
+    this.agents = new Set();
+  }
+
+  /** Ends the running jobs with everything they started. */
+  dispose() {
+    for (const agent of this.agents) agent.kill("SIGTERM");
+  }
+
+  async execute(job, log) {
+    const root = join(this.directory, "macos", digest(job.key));
+    const home = join(root, "home");
+    // Short on purpose: jobs put Unix sockets there, whose paths end at 104 characters.
+    const scratch = mkdtempSync(join(tmpdir(), "kci-"));
+    const paths = {
+      workspace: join(root, "work", "Keiko", "Keiko"),
+      temp: join(root, "temp"),
+      artifacts: join(this.directory, "macos", "artifacts"),
+      cache: this.cache,
+      origin: `file://${this.origin}`,
+      result: join(root, "result.json"),
+    };
+    for (const path of [paths.workspace, paths.temp, paths.artifacts, paths.cache, home]) {
+      mkdirSync(path, { recursive: true });
+    }
+    for (const file of AGENT_FILES) copyFileSync(join(LIBRARY, file), join(root, file));
+    const machine = { os: "macOS", arch: "ARM64" };
+    const tools = { git: resolveHostExecutable("git"), node: process.execPath };
+    const spec = agentSpec(job, this.contexts, paths, machine, tools);
+    let agent;
+    const code = await runLogged(process.execPath, [join(root, "job-agent.mjs")], {
+      log,
+      input: JSON.stringify(spec),
+      env: macEnvironment(home, scratch, this.cache),
+      started: (child) => this.agents.add((agent = child)),
+    });
+    this.agents.delete(agent);
+    const result = readResult(paths.result, code);
+    for (const path of [root, scratch]) rmSync(path, { recursive: true, force: true });
+    return result;
+  }
+}
+
+/** A clean account's environment: nothing of the developer's shell, tokens or settings. */
+function macEnvironment(home, temp, cache) {
+  const path = [dirname(process.execPath), "/opt/homebrew/bin", "/usr/bin", "/bin"];
+  return {
+    HOME: home,
+    LANG: "en_US.UTF-8",
+    PATH: [...path, "/usr/sbin", "/sbin"].join(":"),
+    SHELL: "/bin/zsh",
+    TMPDIR: temp,
+    KEIKO_OS_KEYCHAIN: "off",
+    // Its own browsers: an install removes the ones no known checkout uses.
+    PLAYWRIGHT_BROWSERS_PATH: join(cache, "ms-playwright"),
+    npm_config_cache: join(homedir(), ".npm"),
+  };
+}

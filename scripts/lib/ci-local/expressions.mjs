@@ -1,0 +1,267 @@
+// Evaluates GitHub Actions expressions for the local CI run (docs/qa/local-ci.md), so the
+// workflow files stay the only description of what CI does. Node builtins only: the job agent runs
+// this inside the container before any dependency is installed.
+//
+// Everything outside the supported grammar throws. A silent `null` would let a condition skip a
+// check that CI runs, and the local verdict would then claim more than it measured.
+
+/** The value needs a credential or service only GitHub has. The step that asks is not checked here. */
+export class UnavailableHereError extends Error {
+  constructor(name) {
+    super(`needs ${name}, which only GitHub has`);
+    this.name = "UnavailableHereError";
+  }
+}
+
+const TOKEN =
+  /\s*(?:(?<number>-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))|'(?<string>(?:[^']|'')*)'|(?<name>[A-Za-z_][A-Za-z0-9_-]*)|(?<operator>&&|\|\||==|!=|<=|>=|[<>!()[\].,]))/uy;
+const LITERALS = new Map([
+  ["true", true],
+  ["false", false],
+  ["null", null],
+]);
+
+function tokenize(source) {
+  const tokens = [];
+  TOKEN.lastIndex = 0;
+  while (source.slice(TOKEN.lastIndex).trim() !== "") {
+    const start = TOKEN.lastIndex;
+    const match = TOKEN.exec(source);
+    if (match === null) throw new Error(`Unsupported expression at "${source.slice(start)}"`);
+    tokens.push(match.groups);
+  }
+  return tokens;
+}
+
+function toNumber(value) {
+  if (value === null || value === undefined || value === "") return 0;
+  if (typeof value === "object") return Number.NaN;
+  return Number(value);
+}
+
+export function isTruthy(value) {
+  return !(value === false || value === 0 || value === "" || value === null || value === undefined);
+}
+
+function looseEquals(left, right) {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (typeof a === "string" && typeof b === "string") return a.toLowerCase() === b.toLowerCase();
+  if (typeof a === typeof b) return a === b;
+  return toNumber(a) === toNumber(b);
+}
+
+/** How GitHub prints a value inside a string. */
+export function toText(value) {
+  if (value === null || value === undefined) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function contains(collection, item) {
+  if (Array.isArray(collection)) return collection.some((entry) => looseEquals(entry, item));
+  return toText(collection).toLowerCase().includes(toText(item).toLowerCase());
+}
+
+const PURE_FUNCTIONS = {
+  contains,
+  startswith: (text, prefix) => toText(text).toLowerCase().startsWith(toText(prefix).toLowerCase()),
+  endswith: (text, suffix) => toText(text).toLowerCase().endsWith(toText(suffix).toLowerCase()),
+  format: (template, ...values) =>
+    toText(template).replaceAll(/\{\{|\}\}|\{(\d+)\}/gu, (whole, index) =>
+      index === undefined ? whole[0] : toText(values[Number(index)]),
+    ),
+  join: (list, separator = ",") =>
+    (Array.isArray(list) ? list : [list]).map(toText).join(toText(separator)),
+  tojson: (value) => JSON.stringify(value ?? null, null, 2),
+  fromjson: (text) => JSON.parse(toText(text)),
+};
+
+const COMPARISONS = {
+  "==": looseEquals,
+  "!=": (left, right) => !looseEquals(left, right),
+  "<": (left, right) => toNumber(left) < toNumber(right),
+  "<=": (left, right) => toNumber(left) <= toNumber(right),
+  ">": (left, right) => toNumber(left) > toNumber(right),
+  ">=": (left, right) => toNumber(left) >= toNumber(right),
+};
+
+function property(target, key) {
+  if (target === null || target === undefined || typeof target !== "object") return null;
+  if (Array.isArray(target)) return target[Number(key)] ?? null;
+  const wanted = toText(key).toLowerCase();
+  const name = Object.keys(target).find((candidate) => candidate.toLowerCase() === wanted);
+  return name === undefined ? null : target[name];
+}
+
+// The parser evaluates as it reads. `live` is false inside the branch a short circuit skips, so an
+// unavailable value there is never demanded, exactly as on GitHub.
+class Evaluator {
+  constructor(source, scope) {
+    this.tokens = tokenize(source);
+    this.position = 0;
+    this.scope = scope;
+  }
+
+  peek() {
+    return this.tokens[this.position]?.operator;
+  }
+
+  take(operator) {
+    if (this.peek() !== operator) return false;
+    this.position += 1;
+    return true;
+  }
+
+  expect(operator) {
+    if (!this.take(operator)) throw new Error(`Expected "${operator}" in expression`);
+  }
+
+  run() {
+    const value = this.or(true);
+    if (this.position !== this.tokens.length) throw new Error("Unexpected end of expression");
+    return value;
+  }
+
+  or(live) {
+    let value = this.and(live);
+    while (this.take("||")) {
+      const right = this.and(live && !isTruthy(value));
+      if (!isTruthy(value)) value = right;
+    }
+    return value;
+  }
+
+  and(live) {
+    let value = this.comparison(live);
+    while (this.take("&&")) {
+      const right = this.comparison(live && isTruthy(value));
+      if (isTruthy(value)) value = right;
+    }
+    return value;
+  }
+
+  comparison(live) {
+    const left = this.unary(live);
+    const operator = this.peek();
+    if (operator === undefined || !Object.hasOwn(COMPARISONS, operator)) return left;
+    this.position += 1;
+    return COMPARISONS[operator](left, this.unary(live));
+  }
+
+  unary(live) {
+    if (this.take("!")) return !isTruthy(this.unary(live));
+    return this.access(this.primary(live), live);
+  }
+
+  access(start, live) {
+    let value = start;
+    for (;;) {
+      if (this.take(".")) {
+        const name = this.tokens[this.position]?.name;
+        if (name === undefined) throw new Error("Expected a property name in expression");
+        this.position += 1;
+        value = property(value, name);
+      } else if (this.take("[")) {
+        value = property(value, this.or(live));
+        this.expect("]");
+      } else {
+        return value;
+      }
+    }
+  }
+
+  primary(live) {
+    if (this.take("(")) {
+      const value = this.or(live);
+      this.expect(")");
+      return value;
+    }
+    const token = this.tokens[this.position];
+    this.position += 1;
+    if (token?.number !== undefined) return Number(token.number);
+    if (token?.string !== undefined) return token.string.replaceAll("''", "'");
+    if (token?.name === undefined) throw new Error("Unsupported expression");
+    return this.named(token.name, live);
+  }
+
+  named(name, live) {
+    if (this.take("(")) return this.call(name.toLowerCase(), this.argumentsOf(live), live);
+    if (LITERALS.has(name)) return LITERALS.get(name);
+    if (!live) return null;
+    return this.scope.context(name.toLowerCase());
+  }
+
+  argumentsOf(live) {
+    const values = [];
+    if (this.take(")")) return values;
+    do values.push(this.or(live));
+    while (this.take(","));
+    this.expect(")");
+    return values;
+  }
+
+  call(name, values, live) {
+    const implementation = Object.hasOwn(PURE_FUNCTIONS, name)
+      ? PURE_FUNCTIONS[name]
+      : this.scope.functions[name];
+    if (implementation === undefined) throw new Error(`Unsupported function ${name}()`);
+    return live ? implementation(...values) : null;
+  }
+}
+
+/**
+ * The names an expression can read. `contexts.secrets` is absent on purpose: reading it, or the
+ * run's own token, raises UnavailableHereError instead of the empty string GitHub would never send.
+ */
+export function expressionScope(contexts, functions = {}) {
+  return {
+    functions,
+    context(name) {
+      if (name === "secrets") throw new UnavailableHereError("a repository secret");
+      if (!Object.hasOwn(contexts, name)) throw new Error(`Unknown expression context ${name}`);
+      return contexts[name];
+    },
+  };
+}
+
+/** A `github` context whose token cannot be read by accident. */
+export function withoutToken(github) {
+  return Object.defineProperty({ ...github }, "token", {
+    enumerable: true,
+    get() {
+      throw new UnavailableHereError("the workflow token");
+    },
+  });
+}
+
+export function evaluate(source, scope) {
+  return new Evaluator(source, scope).run();
+}
+
+const TEMPLATE = /\$\{\{(?<body>(?:[^'}]|'(?:[^']|'')*'|\}(?!\}))*)\}\}/gu;
+
+/** Substitutes every `${{ }}` in a string; a string that is one expression keeps its value type. */
+export function interpolate(value, scope) {
+  if (typeof value !== "string") return value;
+  const whole = /^\s*\$\{\{(?<body>(?:[^'}]|'(?:[^']|'')*'|\}(?!\}))*)\}\}\s*$/u.exec(value);
+  if (whole !== null) return evaluate(whole.groups.body, scope);
+  return value.replaceAll(TEMPLATE, (...match) => toText(evaluate(match.at(-1).body, scope)));
+}
+
+export function interpolateAll(record, scope) {
+  return Object.fromEntries(
+    Object.entries(record ?? {}).map(([key, value]) => [key, toText(interpolate(value, scope))]),
+  );
+}
+
+const STATUS_FUNCTION = /\b(?:success|failure|always|cancelled)\s*\(/u;
+
+/** An `if:` value: braces are optional, and without a status function it implies `success()`. */
+export function evaluateCondition(condition, scope) {
+  if (condition === undefined || condition === null) return isTruthy(scope.functions.success());
+  const text = toText(condition).trim();
+  const whole = /^\$\{\{(?<body>[\s\S]*)\}\}$/u.exec(text);
+  const body = whole === null ? text : whole.groups.body;
+  if (!STATUS_FUNCTION.test(body) && !isTruthy(scope.functions.success())) return false;
+  return isTruthy(evaluate(body, scope));
+}

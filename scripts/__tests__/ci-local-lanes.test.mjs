@@ -1,0 +1,226 @@
+import {
+  chmodSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { LinuxLane, MacLane } from "../lib/ci-local/lanes.mjs";
+
+const CONTEXTS = {
+  github: {
+    sha: "c".repeat(40),
+    base_ref: "dev",
+    event: { number: 7, pull_request: { number: 7, base: { sha: "a" } } },
+  },
+  inputs: {},
+  vars: {},
+};
+const LIMITS = { cpus: 4, memory: 1024, parallel: 2, arch: "arm64" };
+
+let root;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ci-local-lanes-")));
+  mkdirSync(join(root, "state"));
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function jobOf(steps, overrides = {}) {
+  return {
+    id: "suite",
+    key: "ci.yml/suite",
+    definition: {},
+    needs: {},
+    matrix: null,
+    declared: {},
+    standIns: {},
+    env: {},
+    timeoutMinutes: 1,
+    prepared: false,
+    steps: steps.map((step) => ({ label: "step", ...step })),
+    ...overrides,
+  };
+}
+
+/**
+ * A stand-in for the docker client: it records each call, answers `image inspect` from the files in
+ * `state`, and hands out `state/result.json` when a job's result is copied out.
+ */
+function fakeDocker() {
+  const path = join(root, "docker");
+  const body = `#!/bin/sh
+state="${join(root, "state")}"
+printf '%s\\n' "$*" >> "$state/calls"
+case "$1" in
+  info) [ -f "$state/down" ] && exit 1; echo "\${FAKE_INFO:-12 100 aarch64}" ;;
+  image) [ -f "$state/$(echo "$3" | cut -d: -f1)" ] ;;
+  build) touch "$state/keiko-ci-runner" ;;
+  commit) touch "$state/keiko-ci-deps" ;;
+  exec) case "$*" in *" bash "*) cat > "$state/install"; [ ! -f "$state/install-fails" ] ;; esac ;;
+  run) case "$*" in *job-agent.mjs*) cat > "$state/spec"; [ ! -f "$state/crash" ] || exit 137 ;; esac ;;
+  cp) case "$2" in *result.json) [ -f "$state/crash" ] || cp "$state/result.json" "$3" ;; esac ;;
+  ps) [ -f "$state/leftover" ] && echo abc; exit 0 ;;
+esac
+`;
+  writeFileSync(path, body);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+const state = (name, content = "") => writeFileSync(join(root, "state", name), content);
+const calls = () =>
+  readFileSync(join(root, "state", "calls"), "utf8")
+    .trimEnd()
+    .split("\n");
+const PREPARE = { origin: "/origin.git", manifests: "manifests", sha: "f".repeat(40) };
+
+function linuxLane() {
+  return new LinuxLane({
+    runId: "r1",
+    directory: root,
+    contexts: CONTEXTS,
+    limits: LIMITS,
+    docker: fakeDocker(),
+  });
+}
+
+function logFile() {
+  return createWriteStream(join(root, "job.log"));
+}
+
+describe.skipIf(process.platform === "win32")("the Linux lane", () => {
+  it("reads the size of the Docker machine, or answers nothing when Docker is down", async () => {
+    const docker = fakeDocker();
+    expect(await LinuxLane.machine(docker)).toEqual({
+      cpuCount: 12,
+      memoryBytes: 100,
+      arch: "arm64",
+    });
+    state("down");
+    expect(await LinuxLane.machine(docker)).toBeUndefined();
+  });
+
+  it("installs the dependencies once and keeps them for the next run", async () => {
+    const first = linuxLane();
+    await first.prepare(PREPARE);
+    expect(first.image).toMatch(/^keiko-ci-deps:/u);
+    expect(readFileSync(join(root, "state", "install"), "utf8")).toContain(
+      "npm ci --ignore-scripts",
+    );
+    const second = linuxLane();
+    rmSync(join(root, "state", "calls"));
+    await second.prepare(PREPARE);
+    expect(second.image).toBe(first.image);
+    expect(calls().filter((call) => /^(?:build|commit)/u.test(call))).toEqual([]);
+  });
+
+  it("uses other dependencies for other manifests", async () => {
+    const [first, second] = [linuxLane(), linuxLane()];
+    await first.prepare(PREPARE);
+    await second.prepare({ ...PREPARE, manifests: "changed" });
+    expect(second.image).not.toBe(first.image);
+  });
+
+  it("lets the jobs install themselves when the shared install fails", async () => {
+    state("install-fails");
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    expect(lane.image).toMatch(/^keiko-ci-runner:/u);
+    state("result.json", JSON.stringify({ result: "success", outputs: {}, steps: [] }));
+    await lane.execute(jobOf([], { prepared: true }), logFile());
+    expect(JSON.parse(readFileSync(join(root, "state", "spec"), "utf8")).prepared).toBe(false);
+  });
+
+  it("runs a job in a limited container without a mount from this machine", async () => {
+    const answer = { result: "success", outputs: { a: "1" }, steps: [] };
+    state("result.json", JSON.stringify(answer));
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    expect(await lane.execute(jobOf([]), logFile())).toEqual(answer);
+    const start = calls().find((call) => call.includes("job-agent.mjs") && call.startsWith("run"));
+    expect(start).toContain("--cpus=4 --memory=1024 --memory-swap=1024");
+    const volumes = start.match(/--volume \S+/gu);
+    expect(volumes).toHaveLength(3);
+    for (const volume of volumes) expect(volume).toMatch(/^--volume keiko-ci-/u);
+    const spec = JSON.parse(readFileSync(join(root, "state", "spec"), "utf8"));
+    expect(spec.environment).toMatchObject({
+      GITHUB_BASE_REF: "dev",
+      GITHUB_JOB: "suite",
+      RUNNER_ARCH: "ARM64",
+      RUNNER_OS: "Linux",
+    });
+  });
+
+  it("fails a job that ended without a result", async () => {
+    state("crash");
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    expect(await lane.execute(jobOf([]), logFile())).toMatchObject({
+      result: "failure",
+      crashed: "ended with exit code 137",
+    });
+  });
+
+  it("removes only its own containers and volumes", async () => {
+    state("leftover");
+    await linuxLane().dispose();
+    expect(calls()).toEqual([
+      "ps -aq --filter label=keiko-ci-run=r1",
+      "rm -f abc",
+      "volume rm -f keiko-ci-artifacts-r1 keiko-ci-shared-r1",
+    ]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the macOS lane", () => {
+  const macLane = () =>
+    new MacLane({
+      directory: root,
+      origin: join(root, "origin.git"),
+      contexts: CONTEXTS,
+      cache: join(root, "cache"),
+    });
+
+  it("gives a job its own home and nothing of the developer's environment", async () => {
+    process.env.KEIKO_TEST_DEVELOPER_VALUE = "private";
+    try {
+      const run = `test "$HOME" != "${process.env.HOME ?? ""}" && test -z "$KEIKO_TEST_DEVELOPER_VALUE" && test "$RUNNER_OS" = macOS && test "\${#TMPDIR}" -lt 80 && test -d "$TMPDIR"`;
+      expect(await macLane().execute(jobOf([{ run }]), logFile())).toMatchObject({
+        result: "success",
+      });
+    } finally {
+      delete process.env.KEIKO_TEST_DEVELOPER_VALUE;
+    }
+    expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
+  });
+
+  it("carries the failure of a step", async () => {
+    const result = await macLane().execute(jobOf([{ run: "exit 3" }]), logFile());
+    expect(result.steps).toMatchObject([{ outcome: "failure" }]);
+  });
+
+  it("ends the processes of a running job when the run is aborted", async () => {
+    const lane = macLane();
+    const started = join(root, "started");
+    const run = `touch "${started}"; while :; do sleep 0.05; done`;
+    const pending = lane.execute(jobOf([{ run }]), logFile());
+    await vi.waitUntil(() => existsSync(started));
+    lane.dispose();
+    // The step inherits the agent's output, and the lane answers only once every holder closed it.
+    expect(await pending).toMatchObject({ result: "failure" });
+  });
+});

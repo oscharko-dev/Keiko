@@ -1,0 +1,150 @@
+// Drives a local CI run (docs/qa/local-ci.md): plans each workflow job by job as its needs finish,
+// and starts the next one only while the machine has room.
+
+import { createWriteStream } from "node:fs";
+import { join } from "node:path";
+import { finished as streamFinished } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { combineLegs, NOT_SELECTED, planJob, readyJobs } from "./plan.mjs";
+import { logTail } from "./report.mjs";
+
+const POLL_MS = 5_000;
+
+/** One workflow's progress: which jobs are planned and what each finished job answered. */
+class WorkflowProgress {
+  constructor(workflow) {
+    this.workflow = workflow;
+    this.finished = new Map();
+    this.planned = new Set();
+    this.open = new Map();
+  }
+
+  /** Plans every job whose needs are done and returns the legs that can start now. */
+  advance(environment) {
+    const legs = [];
+    for (;;) {
+      const ready = readyJobs(this.workflow, this.finished, this.planned);
+      if (ready.length === 0) return legs;
+      for (const id of ready) legs.push(...this.plan(id, environment));
+    }
+  }
+
+  plan(id, environment) {
+    const legs = planJob(this.workflow, id, this.finished, environment);
+    this.planned.add(id);
+    this.open.set(id, legs);
+    this.settle(id);
+    return legs;
+  }
+
+  /** Closes a job once none of its legs is still waiting or running. */
+  settle(id) {
+    const legs = this.open.get(id);
+    const done = legs.every((leg) => leg.reason !== undefined || leg.result !== undefined);
+    if (done) this.finished.set(id, combineLegs(legs));
+  }
+}
+
+/** Longest known job first, so a long one never starts last; unknown ones count as long. */
+function byDuration(timings) {
+  const known = (job) => timings[job.key] ?? Number.POSITIVE_INFINITY;
+  return (left, right) => {
+    const [a, b] = [known(left), known(right)];
+    return a === b ? 0 : b - a;
+  };
+}
+
+export class LocalRun {
+  /** `lanes` maps a lane name to `{ execute(job, log) }`; `selects` narrows by job name. */
+  constructor({
+    workflows,
+    environment,
+    lanes,
+    monitor,
+    parallel,
+    directory,
+    timings,
+    selects,
+    print,
+  }) {
+    this.progress = workflows.map((workflow) => new WorkflowProgress(workflow));
+    this.environment = environment;
+    this.lanes = lanes;
+    this.monitor = monitor;
+    this.parallel = parallel;
+    this.directory = directory;
+    this.timings = timings;
+    this.selects = selects;
+    this.print = print;
+    this.jobs = [];
+    this.queue = [];
+    this.running = new Map();
+    this.stopped = false;
+  }
+
+  /** Starts nothing more. The lanes end what is running. */
+  stop() {
+    this.stopped = true;
+  }
+
+  enqueue() {
+    for (const progress of this.progress) {
+      const legs = progress.advance(this.environment);
+      for (const leg of legs) this.accept(leg, progress);
+    }
+    this.queue.sort(byDuration(this.timings));
+  }
+
+  accept(leg, progress) {
+    this.jobs.push(leg);
+    if (leg.reason === undefined && !this.selects(leg)) {
+      leg.reason = NOT_SELECTED;
+      progress.settle(leg.id);
+    }
+    if (leg.reason === undefined) this.queue.push(Object.assign(leg, { progress }));
+  }
+
+  start(job) {
+    const number = String(this.jobs.indexOf(job) + 1).padStart(2, "0");
+    job.log = join(this.directory, `${number}-${job.id}.log`);
+    this.monitor.started();
+    this.print(`▶ ${job.name}`);
+    this.running.set(job, this.execute(job));
+  }
+
+  async execute(job) {
+    const log = createWriteStream(job.log);
+    const started = Date.now();
+    const outcome = await this.lanes[job.lane].execute(job, log);
+    log.end();
+    await streamFinished(log);
+    Object.assign(job, outcome, { elapsed: Date.now() - started });
+    this.timings[job.key] = job.elapsed;
+    this.print(`${job.result === "success" ? "✔" : "✘"} ${job.name}`);
+    if (job.result === "failure") this.print(logTail(job.log).join("\n"));
+    job.progress.settle(job.id);
+    return job;
+  }
+
+  fill() {
+    while (
+      !this.stopped &&
+      this.queue.length > 0 &&
+      this.monitor.admits(this.running.size, this.parallel)
+    ) {
+      this.start(this.queue.shift());
+    }
+  }
+
+  async run() {
+    for (;;) {
+      this.enqueue();
+      this.monitor.sample();
+      this.fill();
+      if (this.running.size === 0) return this.jobs;
+      const ended = await Promise.race([...this.running.values(), delay(POLL_MS)]);
+      if (ended !== undefined) this.running.delete(ended);
+    }
+  }
+}
