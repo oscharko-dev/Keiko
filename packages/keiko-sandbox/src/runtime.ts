@@ -415,6 +415,12 @@ interface HostBridge {
 interface ChildReference {
   current: ChildProcess | undefined;
   failure: LinuxGatewayDiagnosticKind | undefined;
+  /** The host ended the run and reports the reason itself. */
+  stopped?: boolean;
+}
+
+interface BridgeStopMessage {
+  readonly kind: "stop";
 }
 
 interface BridgeReadyMessage {
@@ -507,6 +513,10 @@ function isBridgeReadyMessage(value: unknown): value is BridgeReadyMessage {
 
 function isConnectionId(value: unknown): value is number {
   return Number.isSafeInteger(value) && typeof value === "number" && value > 0;
+}
+
+function isBridgeStopMessage(value: unknown): value is BridgeStopMessage {
+  return isRecord(value) && hasExactKeys(value, ["kind"]) && value.kind === "stop";
 }
 
 function isBridgeOpenMessage(value: unknown): value is BridgeOpenMessage {
@@ -645,7 +655,7 @@ function receiveGatewaySocket(
   relayRuntimeSockets(client, handle, onFatal);
 }
 
-function namespaceRelay(onFatal: () => void, gatewayPort: number): Relay {
+function namespaceRelay(onFatal: () => void, onStop: () => void, gatewayPort: number): Relay {
   const service = serviceForwardingEnabled()
     ? createNamespaceRuntimeService(gatewayPort, onFatal)
     : undefined;
@@ -668,6 +678,10 @@ function namespaceRelay(onFatal: () => void, gatewayPort: number): Relay {
     sendBridgeOpen({ kind: "open", connectionId }, onFatal);
   });
   const onMessage = (message: unknown, handle: unknown): void => {
+    if (handle === undefined && isBridgeStopMessage(message)) {
+      onStop();
+      return;
+    }
     if (service?.receive(message, handle) === true) return;
     receiveGatewaySocket(message, handle, pending, connections, onFatal);
   };
@@ -750,9 +764,27 @@ function terminateForRelayFailure(
   reference: ChildReference,
   failure: "host-relay-failed" | "namespace-relay-failed",
 ): void {
-  if (reference.failure !== undefined) return;
+  if (reference.failure !== undefined || reference.stopped === true) return;
   reference.failure = failure;
   reference.current?.kill("SIGKILL");
+}
+
+function stopForHost(reference: ChildReference): void {
+  if (reference.failure !== undefined) return;
+  reference.stopped = true;
+  reference.current?.kill("SIGKILL");
+}
+
+// Killing the outer sandbox process does not always end what runs inside: where the kernel drops the
+// parent-death signal (an AppArmor profile change does), the namespace launcher and its target live
+// on, and the open channel keeps this launcher waiting for them. The namespace side ends its target
+// when it is told to stop or the channel closes, so this ends the run on every host. The message
+// only spares it a failure line of its own; losing it to a closing channel changes nothing else.
+function closeNamespaceChannel(child: ChildProcess): void {
+  if (!child.connected) return;
+  const stop: BridgeStopMessage = { kind: "stop" };
+  child.send(stop, () => undefined);
+  child.disconnect();
 }
 
 async function waitForChildOrRelayFailure(
@@ -966,9 +998,15 @@ async function enableUnshareLoopback(): Promise<void> {
 async function runNamespace(config: CommonConfig): Promise<number> {
   if (config.backend === "unshare") await enableUnshareLoopback();
   const childReference: ChildReference = { current: undefined, failure: undefined };
-  const relay = namespaceRelay(() => {
-    terminateForRelayFailure(childReference, "namespace-relay-failed");
-  }, config.gatewayPort);
+  const relay = namespaceRelay(
+    () => {
+      terminateForRelayFailure(childReference, "namespace-relay-failed");
+    },
+    () => {
+      stopForHost(childReference);
+    },
+    config.gatewayPort,
+  );
   try {
     return await runWithLinuxGatewayCleanup(
       async () => {
@@ -984,6 +1022,9 @@ async function runNamespace(config: CommonConfig): Promise<number> {
           stdio: targetStdio(),
         });
         childReference.current = child;
+        // The host can have ended the run while the target was starting.
+        if (childReference.failure !== undefined || childReference.stopped === true)
+          child.kill("SIGKILL");
         const stopForwarding = forwardSignals(child);
         try {
           return await waitForChildOrRelayFailure(child, childReference);
@@ -1022,6 +1063,7 @@ async function runHost(config: CommonConfig): Promise<number> {
     return await waitForChildOrRelayFailure(child, childReference);
   } finally {
     stopForwarding();
+    closeNamespaceChannel(child);
     bridge.destroyConnections();
     bridge.dispose();
     await service?.close();

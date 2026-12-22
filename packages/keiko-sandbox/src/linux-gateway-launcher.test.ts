@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
-import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,6 +134,14 @@ const RUNTIME_SERVICE_SNIPPET = [
   "process.stdin.once('end', () => server.close()); process.stdin.resume();",
   "server.listen(0, '127.0.0.1', () => process.stdout.write('server listening on http://127.0.0.1:' + server.address().port + '\\n'));",
 ].join("");
+
+const BWRAP_WITHOUT_PARENT_DEATH = [
+  "#!/bin/sh",
+  "PATH=${PATH#*:}",
+  'for argument do shift; [ "$argument" = --die-with-parent ] || set -- "$@" "$argument"; done',
+  'exec bwrap "$@"',
+  "",
+].join("\n");
 
 const MISSING_TARGET_PATH = join(process.cwd(), "missing-linux-gateway-proof-target");
 const DIRECT_NODE_PROOF_ARG_COUNTS = new Map<string, number>([
@@ -930,6 +938,80 @@ describe("real OS-level gateway confinement (Linux namespace bridge, #3422)", ()
       }
     },
     45_000,
+  );
+
+  // Ubuntu's AppArmor profile for Bubblewrap makes the kernel drop the parent-death signal. The run
+  // must end there as well; a wrapper without the option gives every Linux host that behaviour.
+  it.skipIf(!platformIsLinux)(
+    "ends the confined program when Bubblewrap's parent-death signal has no effect",
+    async () => {
+      if (!probeBackends().bubblewrap) throw new Error("linux-bubblewrap-proof-unavailable");
+      const directory = await mkdtemp(join(tmpdir(), "keiko-gateway-orphan-"));
+      const gateway = await listenEphemeral();
+      const env = { ...process.env, PATH: `${directory}:${process.env.PATH ?? ""}` };
+      const availability = {
+        bubblewrap: true,
+        unshare: false,
+        seatbelt: false,
+        docker: false,
+        podman: false,
+      };
+      const wrapped = (port: number, args: readonly string[]): ReturnType<typeof requireWrapped> =>
+        requireWrapped(
+          planIsolatedRun(
+            {
+              command: process.execPath,
+              args: ["-e", ...args],
+              cwd: process.cwd(),
+              network: { mode: "gateway", host: "127.0.0.1", port },
+            },
+            availability,
+            "linux",
+          ),
+        );
+      try {
+        const wrapper = join(directory, "bwrap");
+        await writeFile(wrapper, BWRAP_WITHOUT_PARENT_DEATH);
+        await chmod(wrapper, 0o755);
+
+        const port = await refusingPort();
+        const failed = wrapped(port, [ROUND_TRIP_SNIPPET, String(port)]);
+        const result = await runChild(failed.command, failed.args, env, true);
+        const seen = JSON.stringify(result);
+        expect(result.status, seen).toBe(1);
+        expect(result.launcherDiagnostics, seen).toBe(
+          "keiko-linux-gateway:error:host-relay-failed",
+        );
+        expect(["", "BLOCKED"], seen).toContain(result.stdout);
+
+        const ready = join(directory, "ready");
+        const held = wrapped(gateway.port, [
+          HELD_ROUND_TRIP_SNIPPET,
+          String(gateway.port),
+          ready,
+          join(directory, "never-released"),
+        ]);
+        const cancelled = spawn(process.execPath, validateProofChildArgs(held.command, held.args), {
+          env,
+          shell: false,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        // The confined program holds this pipe, so "close" proves that it ended too.
+        cancelled.stdout.resume();
+        const closed = new Promise<void>((resolve) => {
+          cancelled.once("close", () => {
+            resolve();
+          });
+        });
+        await waitForPath(ready);
+        cancelled.kill("SIGTERM");
+        await closed;
+      } finally {
+        await close(gateway.server);
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+    20_000,
   );
 
   it("records why the Linux-native proof does not run on another platform", () => {

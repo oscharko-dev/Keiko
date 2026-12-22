@@ -268,6 +268,66 @@ describe("Linux gateway launcher in-process orchestration", () => {
     }
   });
 
+  it("closes the namespace channel once the outer process ended, whatever the outcome", async () => {
+    for (const outcome of ["completed", "relay-failed"] as const) {
+      const control = fakeChild();
+      const disconnect = vi.fn();
+      Object.assign(control.child, { connected: true, disconnect });
+      spawnMock.mockReturnValueOnce(control.child);
+      const run = runLinuxGatewayLauncher(hostArgs(19_983));
+      expect(disconnect).not.toHaveBeenCalled();
+      if (outcome === "completed") {
+        control.exit(0);
+        await expect(run).resolves.toBe(0);
+      } else {
+        control.child.emit("message", { kind: "unexpected" });
+        await expect(run).rejects.toThrow("host-relay-failed");
+      }
+      expect(disconnect).toHaveBeenCalledOnce();
+      expect(control.send).toHaveBeenLastCalledWith({ kind: "stop" }, expect.any(Function));
+    }
+  });
+
+  it("ends a target that starts after the channel to the host closed", async () => {
+    const port = await reservePort();
+    installIpcSend((...args: unknown[]): boolean => {
+      callbackFrom(args)?.(null);
+      return true;
+    }, true);
+    const control = fakeChild();
+    spawnMock.mockImplementation(() => {
+      process.emit("disconnect");
+      return control.child;
+    });
+    await expect(runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port))).rejects.toThrow(
+      "namespace-relay-failed",
+    );
+    expect(control.kill).toHaveBeenCalledWith("SIGKILL");
+  });
+
+  it.each(["running", "starting"])(
+    "ends a %s target without a failure of its own when the host stops the run",
+    async (phase) => {
+      const port = await reservePort();
+      installIpcSend((...args: unknown[]): boolean => {
+        callbackFrom(args)?.(null);
+        return true;
+      }, true);
+      const control = fakeChild();
+      const stop = (): void => {
+        process.emit("message", { kind: "stop" }, undefined);
+        process.emit("disconnect");
+      };
+      spawnMock.mockImplementation(() => {
+        if (phase === "starting") stop();
+        else setImmediate(stop);
+        return control.child;
+      });
+      await expect(runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port))).resolves.toBe(1);
+      expect(control.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+    },
+  );
+
   it("keeps the private diagnostic descriptor for the nested launcher only", async () => {
     process.env[LINUX_GATEWAY_DIAGNOSTIC_FD_ENV] = String(LINUX_GATEWAY_DIAGNOSTIC_FD);
     fstatSyncMock.mockReturnValue({} as ReturnType<typeof fstatSync>);
