@@ -34,7 +34,8 @@ export interface InstallReadFailure {
 }
 
 export interface InstallReadFailureLog {
-  readonly record: (step: InstallReadFailureStep, error: unknown) => void;
+  // `place` only tells one place from another, so a place read twice counts once; it is never kept.
+  readonly record: (step: InstallReadFailureStep, error: unknown, place: string) => void;
   readonly failures: () => readonly InstallReadFailure[];
 }
 
@@ -59,8 +60,12 @@ export function installReadFailureKindOf(error: unknown): InstallReadFailureKind
 
 export function createInstallReadFailureLog(): InstallReadFailureLog {
   const recorded: InstallReadFailure[] = [];
+  const seen = new Set<string>();
   return {
-    record: (step, error): void => {
+    record: (step, error, place): void => {
+      const key = `${step}\u0000${place}`;
+      if (seen.has(key)) return;
+      seen.add(key);
       recorded.push({ step, errorKind: installReadFailureKindOf(error) });
     },
     failures: () => [...recorded],

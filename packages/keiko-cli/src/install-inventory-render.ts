@@ -3,14 +3,18 @@
 // Locations are shown with the home folder shortened to `~`; they appear only on the person's own
 // terminal, never in a log. Every entry names its stable reason code, so a support conversation can
 // refer to it, and "current" always says what it means: the newest version found on this computer.
+// Every value that comes from the computer (a version, a location) passes `printableText`, so a
+// hostile manifest or PATH entry cannot rewrite or fake a line of the report.
 
-import type {
-  InstallInventory,
-  InstallInventoryEntry,
-  InstallInventorySkip,
+import {
+  referenceVersionFor,
+  type InstallInventory,
+  type NewestVersions,
+  type InstallInventoryEntry,
+  type InstallInventorySkip,
 } from "./install-inventory.js";
 import { foldsCase, pathApiFor } from "./install-inventory-package.js";
-import { CURRENT_MEANING } from "./install-inventory-text.js";
+import { CURRENT_MEANING, printableText } from "./install-inventory-text.js";
 
 const SKIP_TEXT: Readonly<Record<InstallInventorySkip["reason"], string>> = {
   "running-entry-unavailable": "the running entry is not known",
@@ -35,8 +39,12 @@ function sameStart(path: string, prefix: string, platform: NodeJS.Platform): boo
     : path.startsWith(prefix);
 }
 
-/** `location` with the home folder shortened to `~`, using the platform's own separators. */
+/** `location` with the home folder shortened to `~` and every unsafe character replaced. */
 export function displayLocation(location: string, home: string, platform: NodeJS.Platform): string {
+  return printableText(shortenedLocation(location, home, platform));
+}
+
+function shortenedLocation(location: string, home: string, platform: NodeJS.Platform): string {
   const api = pathApiFor(platform);
   const trimmedHome = home.endsWith(api.sep) ? home.slice(0, -1) : home;
   if (trimmedHome.length === 0) return location;
@@ -49,15 +57,33 @@ export function displayLocation(location: string, home: string, platform: NodeJS
   return location;
 }
 
-export function statusText(
-  entry: InstallInventoryEntry,
-  newestVersion: string | undefined,
-): string {
+type NewestFound = Pick<InstallInventory, "newestVersion" | "newestReleaseVersion">;
+
+function newest(found: NewestFound): NewestVersions {
+  return { newest: found.newestVersion, newestRelease: found.newestReleaseVersion };
+}
+
+function currentText(entry: InstallInventoryEntry, found: NewestFound): string {
+  const releaseBesidePrerelease =
+    entry.version !== undefined &&
+    referenceVersionFor(entry.version, newest(found)) !== found.newestVersion;
+  return releaseBesidePrerelease
+    ? "current, the newest release found on this computer (a newer prerelease is installed too)"
+    : `current, the ${CURRENT_MEANING}`;
+}
+
+function staleText(entry: InstallInventoryEntry, found: NewestFound): string {
+  const reference =
+    entry.version === undefined ? undefined : referenceVersionFor(entry.version, newest(found));
+  return `stale, older than ${printableText(reference ?? "another install")}, the ${CURRENT_MEANING}`;
+}
+
+export function statusText(entry: InstallInventoryEntry, found: NewestFound): string {
   switch (entry.status) {
     case "current":
-      return `current, the ${CURRENT_MEANING}`;
+      return currentText(entry, found);
     case "stale":
-      return `stale, older than ${newestVersion ?? "another install"}, the ${CURRENT_MEANING}`;
+      return staleText(entry, found);
     case "unsupported":
       return "unsupported";
     case "ambiguous":
@@ -77,8 +103,10 @@ function entryLines(
   inventory: InstallInventory,
   context: RenderContext,
 ): readonly string[] {
-  const lines = [`  ${entry.label}`, `    status: ${statusText(entry, inventory.newestVersion)}`];
-  lines.push(`    version: ${entry.version ?? "(not readable)"}`);
+  const lines = [`  ${entry.label}`, `    status: ${statusText(entry, inventory)}`];
+  lines.push(
+    `    version: ${entry.version === undefined ? "(not readable)" : printableText(entry.version)}`,
+  );
   if (entry.location !== undefined) {
     lines.push(`    location: ${displayLocation(entry.location, context.home, context.platform)}`);
   }
@@ -133,7 +161,7 @@ function readFailureLines(inventory: InstallInventory): string[] {
   const places = readFailures.length === 1 ? "1 place" : `${String(readFailures.length)} places`;
   return [
     "",
-    `Could not read ${places} (${causes.join(", ")}). The list above shows what that means for each install.`,
+    `Could not read ${places} (${causes.join(", ")}). An install this affects is marked above; a place that belongs to no install changes nothing.`,
   ];
 }
 
@@ -143,7 +171,8 @@ export function renderInstallInventory(
 ): string {
   const lines = [
     "Installs on this computer:",
-    `  "current" means the ${CURRENT_MEANING}. Keiko does not check for newer releases here.`,
+    `  "current" means the ${CURRENT_MEANING}; a release is compared with releases only.`,
+    "  Keiko does not check for newer releases here.",
     "",
   ];
   if (inventory.entries.length === 0) lines.push("  No Keiko install found in the places checked.");

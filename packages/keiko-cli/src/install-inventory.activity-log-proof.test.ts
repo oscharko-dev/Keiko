@@ -39,6 +39,7 @@ function stateRoot(): string {
 const INVENTORY: InstallInventory = {
   schemaVersion: 1,
   newestVersion: "9.8.7",
+  newestReleaseVersion: "9.8.7",
   entries: [
     {
       kind: "running-entry",
@@ -159,6 +160,31 @@ describe("install inventory activity log proof", () => {
     expect(notices).toEqual([
       "keiko doctor: the Activity Log could not be written (permission-denied); the report above is complete.\n",
     ]);
+  });
+
+  it("reports an Activity Log package that cannot be loaded like a sink that cannot", async () => {
+    const notices: string[] = [];
+    const outcome = await writeDoctorInventoryActivityLog(INVENTORY, {
+      cwd: stateRoot(),
+      env: {},
+      notice: (text) => void notices.push(text),
+      loadStateDirResolver: () => Promise.reject(new Error("activity log package damaged")),
+      loadSink: () => Promise.reject(new Error("must not load")),
+    });
+    expect(outcome).toBe("sink-unavailable");
+    expect(notices).toEqual([
+      "keiko doctor: the Activity Log could not be written (read-failed); the report above is complete.\n",
+    ]);
+  });
+
+  it("treats an empty KEIKO_STATE_DIR as unset, as the process logger does", async () => {
+    const outcome = await writeDoctorInventoryActivityLog(INVENTORY, {
+      cwd: stateRoot(),
+      env: { KEIKO_STATE_DIR: "" },
+      notice: silent,
+      loadSink: () => Promise.resolve({ write: (): void => undefined }),
+    });
+    expect(outcome).toBe("written");
   });
 
   it("follows KEIKO_STATE_DIR like the process logger", async () => {

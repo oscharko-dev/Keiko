@@ -31,36 +31,42 @@ keiko doctor
 The section **Installs on this computer** lists every Keiko install that Keiko can find without
 searching: the running Keiko, the build or package in the current project, every `keiko` on
 `PATH`, and the portable registration and launcher records in the runtime state folder. Locations
-under your home folder are shown with `~`. Each install has a status and a reason code:
+under your home folder are shown with `~`. Each install has a status, a reason code and, where
+something is to do, a **next step**:
 
-| Status            | Meaning                                                                                                                              | Reason codes                                                                                                                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `current`         | The newest version found on this computer. Keiko does not check for newer releases here.                                             | `newest-found`                                                                                                                                                                                                      |
-| `stale`           | A readable version that is older than the newest version found on this computer.                                                     | `older-than-newest`                                                                                                                                                                                                 |
-| `unsupported`     | Clearly not usable here: another program's `keiko`, a Node.js version it rules out, or a portable registration for another platform. | `package-name-mismatch`, `node-engine-mismatch`, `platform-mismatch`                                                                                                                                                |
-| `ambiguous`       | Keiko cannot tell whether the install is current.                                                                                    | `version-unreadable`, `layout-unrecognized`, `portable-attestation-unavailable`, `portable-registration-unreadable`                                                                                                 |
-| `repair-required` | The install or its record is damaged.                                                                                                | `package-json-damaged`, `install-incomplete`, `portable-registration-damaged`, `portable-setup-failed`, `portable-root-unattested`, `launcher-state-damaged`, `launcher-target-missing`, `launcher-target-modified` |
+| Status as printed                         | Meaning                                                                                                                               | Reason codes                                                                                                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `current`                                 | The newest version found on this computer. A release is compared with releases only. Keiko does not check for newer releases here.    | `newest-found`                                                                                                                                                                                                      |
+| `stale`                                   | A readable version that is older than the newest version found on this computer (for a release: older than the newest release found). | `older-than-newest`                                                                                                                                                                                                 |
+| `unsupported`                             | Clearly not usable here: another program's `keiko`, a Node.js version it rules out, or a portable registration for another platform.  | `package-name-mismatch`, `node-engine-mismatch`, `platform-mismatch`                                                                                                                                                |
+| `ambiguous`                               | Keiko cannot tell whether the install is current, for example because its version is missing or is not a Keiko version.               | `version-unreadable`, `layout-unrecognized`, `portable-attestation-unavailable`, `portable-registration-unreadable`                                                                                                 |
+| `needs repair` (status `repair-required`) | The install or its record is damaged.                                                                                                 | `package-json-damaged`, `install-incomplete`, `portable-registration-damaged`, `portable-setup-failed`, `portable-root-unattested`, `launcher-state-damaged`, `launcher-target-missing`, `launcher-target-modified` |
 
-A `keiko` on `PATH` that is marked **hidden by an earlier PATH folder** never starts while the
-earlier one is there. The list **Not checked** names the places Keiko did not look at, for example
-a `PATH` folder that does not exist or a runtime state folder that was never created. A line
-**Could not read** counts places that are there but could not be read, such as a folder Keiko may
-not look into or a `package.json` that is not JSON, with the step and the kind of error; the
-entries above already show what that means for each install.
+The `keiko` that starts when you type `keiko` is the one marked **the first one found** (or **also
+the first Keiko on PATH** when it is the running Keiko). A `keiko` marked **hidden by an earlier
+PATH folder** never starts while the earlier one is there. The list **Not checked** names the
+places Keiko did not look at, for example a `PATH` folder that does not exist or a runtime state
+folder that was never created. A line **Could not read** counts places that are there but could
+not be read, such as a folder Keiko may not look into or a `package.json` that is not JSON, with
+the step and the kind of error; an install this affects is marked in the list.
 
 `keiko doctor` only reads. It never changes, updates or deletes an install, and it makes no network
-request. The Activity Log line it writes holds counts per kind and status, the reason codes, and how many
-places could not be read with their closed step and error kind, never an install's location or
-version. It is written only when the runtime state folder already exists.
+request. For a registered portable install it runs the same check as `keiko repair`, which reads
+the installed files of that portable folder and can take a moment on Windows. The Activity Log line
+it writes holds counts per kind and status, the reason codes, and how many places could not be read
+with their closed step and error kind, never an install's location or version. It is written only
+when the runtime state folder already exists.
 
 **Resolution**
 
 1. Decide which install you want to use. The `current` one is the newest found on this computer.
-2. For each `stale` install, follow its **next step**: update it, or remove it if you no longer use
-   it. A stale global npm install is removed with `npm uninstall -g @oscharko-dev/keiko`; a stale
+2. For every other install, follow its **next step**. A stale global npm install lives in its own
+   npm folder (its location without `node_modules\@oscharko-dev\keiko` on Windows, or without
+   `lib/node_modules/@oscharko-dev/keiko` on macOS and Linux). Update or remove it with that folder
+   as the prefix, for example `npm uninstall -g --prefix <folder> @oscharko-dev/keiko`: a plain
+   `npm uninstall -g` acts on the active npm folder, which is usually the newer install. A stale
    project install is updated with `npm install @oscharko-dev/keiko@latest` in that project.
-3. For a `repair-required` install, run `keiko repair --dry-run` and follow its findings.
-4. For an `ambiguous` install, check by hand which program the `keiko` starts, for example with
+3. For an `ambiguous` install, check by hand which program the `keiko` starts, for example with
    `where.exe keiko` on Windows or `which -a keiko` on macOS and Linux.
-5. Run `keiko doctor` again and confirm that the install you want is listed first and marked
-   `current`.
+4. Run `keiko doctor` again and confirm that the install you want is marked **the first one found**
+   or **also the first Keiko on PATH**, and `current`.

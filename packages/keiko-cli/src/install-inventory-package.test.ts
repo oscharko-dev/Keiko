@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   isExistingDirectory,
+  packageRootOfCliEntry,
   readPackageManifest,
   realPathOrSelf,
 } from "./install-inventory-package.js";
@@ -59,5 +60,19 @@ describe("shared package readers", () => {
     expect(isExistingDirectory(process.cwd(), log)).toBe(true);
     expect(realPathOrSelf(process.cwd(), log)).toBe(realPathOrSelf(process.cwd(), log));
     expect(log.failures()).toEqual([]);
+  });
+});
+
+describe("packageRootOfCliEntry", () => {
+  it("finds the package root of an npm entry, folding case only where the platform does", () => {
+    expect(packageRootOfCliEntry("/opt/keiko/dist/cli/index.js", "linux")).toBe("/opt/keiko");
+    expect(packageRootOfCliEntry("C:\\Keiko\\DIST\\CLI\\INDEX.JS", "win32")).toBe("C:\\Keiko");
+    expect(packageRootOfCliEntry("/opt/keiko/DIST/cli/index.js", "linux")).toBeUndefined();
+  });
+
+  it("refuses an entry outside the dist/cli/index.js layout", () => {
+    expect(packageRootOfCliEntry("/opt/keiko/dist/cli/main.js", "linux")).toBeUndefined();
+    expect(packageRootOfCliEntry("/opt/keiko/build/cli/index.js", "linux")).toBeUndefined();
+    expect(packageRootOfCliEntry("/opt/keiko/dist/bin/index.js", "linux")).toBeUndefined();
   });
 });

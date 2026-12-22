@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
 import type {
   InstallCandidate,
@@ -61,7 +62,8 @@ function parseManifest(text: string): PackageManifest {
   return {
     kind: "readable",
     name: optionalString(record.name),
-    version: optionalString(record.version),
+    // Only a product version is kept: the field is hostile input and the terminal prints it.
+    version: isProductVersion(record.version) ? record.version : undefined,
     enginesNode: enginesNodeOf(record.engines),
   };
 }
@@ -80,7 +82,7 @@ export function readPackageManifest(
   } catch (error) {
     // A manifest that is not JSON, or exists but cannot be read (EACCES, EIO), is damage the
     // person must see.
-    readFailureLog.record("package-manifest", error);
+    readFailureLog.record("package-manifest", error, file);
     return { kind: "damaged" };
   }
 }
@@ -92,7 +94,7 @@ export function realPathOrSelf(path: string, readFailureLog: InstallReadFailureL
     return realpathSync(path);
   } catch (error) {
     // An entry that exists but cannot be resolved keeps its own spelling.
-    readFailureLog.record("real-path", error);
+    readFailureLog.record("real-path", error, path);
     return path;
   }
 }
@@ -109,7 +111,7 @@ export function isExistingDirectory(path: string, readFailureLog: InstallReadFai
     return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
   } catch (error) {
     // A folder the user may not look into is, for the inventory, a folder that is not there.
-    readFailureLog.record("folder-stat", error);
+    readFailureLog.record("folder-stat", error, path);
     return false;
   }
 }

@@ -2,6 +2,11 @@
 // project, the folders on PATH with their fixed shim names and npm layouts, and the runtime state
 // folder. Every file-system call that names a path is recorded; the test fails on any path outside
 // those places (or their ancestors, which the path guards look up), and on any directory listing.
+//
+// Not covered here, on purpose: `attestedPortableInstallRecord` is mocked. It is the check
+// `keiko repair` runs for a registered portable root, it reads only inside that root (and its
+// Start menu registration), and on Windows it hashes the installed payload there. Its reads are
+// its own module's contract, not the inventory's; this test proves the inventory adds no other.
 
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";

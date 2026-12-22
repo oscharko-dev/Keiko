@@ -1,15 +1,17 @@
 // Classifies one folder a person chose (#3618), for the guided update (#3619) and repair (#3620).
 //
 // The folder is recognised by fixed files inside it, never by listing it: a Keiko checkout, an npm
-// package root, a project that has Keiko installed, a folder with Keiko shims (an npm global
-// prefix or `node_modules/.bin`), or a portable install root. Anything else is
-// `layout-unrecognized`. The result has the inventory's entry shape. A path given here is a
-// location to look at, never update or repair authority: the later tasks attest it themselves.
+// package root (in a project or under a global npm prefix), a project that has Keiko installed, a
+// folder with Keiko commands (an npm global prefix or `node_modules/.bin`), or a portable install
+// root. Anything else is `unrecognized`. The result has the inventory's entry shape plus the folder
+// layout, whose label and next step replace the inventory's words for where an install was found.
+// A path given here is a location to look at, never update or repair authority: the later tasks
+// attest it themselves.
 
 import { existsSync } from "node:fs";
 import {
   entryFor,
-  newestComparableVersion,
+  newestComparableVersions,
   type InstallCandidate,
   type InstallInventoryContext,
   type InstallInventoryEntry,
@@ -26,97 +28,131 @@ import {
   pathApiFor,
   readPackageManifest,
 } from "./install-inventory-package.js";
-import { packageRootForShimFolder, shimNamesFor } from "./install-inventory-path.js";
+import { hasShim, isNodeModulesBin, packageRootForShimFolder } from "./install-inventory-path.js";
+import {
+  installFolderLabel,
+  installFolderRecommendation,
+  type InstallFolderLayout,
+} from "./install-inventory-text.js";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
 import { PACKAGE_NAME, layoutFor, targetForHost } from "./portable-shared.js";
 
+interface ClassifiedFolder {
+  readonly layout: InstallFolderLayout;
+  readonly candidate: InstallCandidate;
+}
+
+function baseName(path: string, platform: NodeJS.Platform): string {
+  const name = pathApiFor(platform).basename(path);
+  return foldsCase(platform) ? name.toLowerCase() : name;
+}
+
 function isInstalledPackageRoot(folder: string, platform: NodeJS.Platform): boolean {
   const api = pathApiFor(platform);
-  const name = (path: string): string =>
-    foldsCase(platform) ? api.basename(path).toLowerCase() : api.basename(path);
   const scope = api.dirname(folder);
   return (
-    name(folder) === "keiko" &&
-    name(scope) === "@oscharko-dev" &&
-    name(api.dirname(scope)) === "node_modules"
+    baseName(folder, platform) === "keiko" &&
+    baseName(scope, platform) === "@oscharko-dev" &&
+    baseName(api.dirname(scope), platform) === "node_modules"
   );
 }
 
-function portableCandidate(
+// npm puts a global package in `<prefix>/lib/node_modules` on POSIX and in `<prefix>\node_modules`
+// beside the shims on Windows; anything else is a project's `node_modules`.
+function installedPackageLayout(folder: string, platform: NodeJS.Platform): InstallFolderLayout {
+  const api = pathApiFor(platform);
+  const prefix = api.dirname(api.dirname(api.dirname(folder)));
+  const globalPrefix =
+    platform === "win32" ? hasShim(prefix, platform) : baseName(prefix, platform) === "lib";
+  return globalPrefix ? "global-package" : "project";
+}
+
+function classified(
+  layout: InstallFolderLayout,
+  candidate: InstallCandidate | undefined,
+): ClassifiedFolder | undefined {
+  return candidate === undefined ? undefined : { layout, candidate };
+}
+
+function portableFolder(
   folder: string,
   context: InstallInventoryScope,
-): InstallCandidate | undefined {
+): ClassifiedFolder | undefined {
   const target = targetForHost(context.platform, context.arch);
   if (target === undefined) return undefined;
   const layout = layoutFor(target, folder);
   if (!existsSync(layout.setupManifestPath)) return undefined;
   const manifest = readPackageManifest(layout.appRoot, context.platform, context.readFailureLog);
-  return {
+  return classified("portable", {
     kind: "portable-registration",
     version: manifest.kind === "readable" ? manifest.version : undefined,
     location: layout.installRoot,
     identity: canonicalIdentity(layout.installRoot, context),
     finding: manifest.kind === "damaged" ? "package-json-damaged" : undefined,
-  };
+  });
 }
 
-function checkoutCandidate(
+function checkoutFolder(
   folder: string,
   context: InstallInventoryScope,
-): InstallCandidate | undefined {
+): ClassifiedFolder | undefined {
   const manifest = readPackageManifest(folder, context.platform, context.readFailureLog);
   if (manifest.kind !== "readable" || manifest.name !== PACKAGE_NAME) return undefined;
   if (!hasBuiltKeikoLayout(folder)) return undefined;
-  return packageCandidate({ kind: "project-build", root: folder, context });
+  return classified("checkout", packageCandidate({ kind: "project-build", root: folder, context }));
 }
 
-function shimFolderCandidate(
-  folder: string,
-  context: InstallInventoryScope,
-): InstallCandidate | undefined {
-  const api = pathApiFor(context.platform);
-  const hasShim = shimNamesFor(context.platform).some((name) => existsSync(api.join(folder, name)));
-  if (!hasShim) return undefined;
-  const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
-  if (!existsSync(root)) return unrecognized(folder, context);
-  return packageCandidate({ kind: "path-shim", root, context });
-}
-
-function unrecognized(folder: string, context: InstallInventoryScope): InstallCandidate {
+function unrecognized(folder: string, context: InstallInventoryScope): ClassifiedFolder {
   return {
-    kind: "path-shim",
-    version: undefined,
-    location: folder,
-    identity: canonicalIdentity(folder, context),
-    finding: "layout-unrecognized",
+    layout: "unrecognized",
+    candidate: {
+      kind: "path-shim",
+      version: undefined,
+      location: folder,
+      identity: canonicalIdentity(folder, context),
+      finding: "layout-unrecognized",
+    },
   };
 }
 
-function candidateForFolder(folder: string, context: InstallInventoryScope): InstallCandidate {
+function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder | undefined {
+  if (!hasShim(folder, context.platform)) return undefined;
+  const root = packageRootForShimFolder(folder, context.platform, context.readFailureLog);
+  if (!existsSync(root)) return unrecognized(folder, context);
+  const layout = isNodeModulesBin(folder, context.platform) ? "project" : "shim-folder";
+  return classified(layout, packageCandidate({ kind: "path-shim", root, context }));
+}
+
+function projectFolder(
+  folder: string,
+  context: InstallInventoryScope,
+): ClassifiedFolder | undefined {
+  const root = pathApiFor(context.platform).join(folder, "node_modules", "@oscharko-dev", "keiko");
+  if (!existsSync(root)) return undefined;
+  return classified("project", packageCandidate({ kind: "project-package", root, context }));
+}
+
+function classifyFolder(folder: string, context: InstallInventoryScope): ClassifiedFolder {
   if (isInstalledPackageRoot(folder, context.platform)) {
-    return packageCandidate({ kind: "project-package", root: folder, context });
+    return {
+      layout: installedPackageLayout(folder, context.platform),
+      candidate: packageCandidate({ kind: "project-package", root: folder, context }),
+    };
   }
-  const projectRoot = pathApiFor(context.platform).join(
-    folder,
-    "node_modules",
-    "@oscharko-dev",
-    "keiko",
-  );
   // A Windows npm global prefix keeps its package in `node_modules` beside the shims, so a folder
   // with shims is a shim folder before it is a project.
   return (
-    checkoutCandidate(folder, context) ??
-    shimFolderCandidate(folder, context) ??
-    (existsSync(projectRoot)
-      ? packageCandidate({ kind: "project-package", root: projectRoot, context })
-      : undefined) ??
-    portableCandidate(folder, context) ??
+    checkoutFolder(folder, context) ??
+    shimFolder(folder, context) ??
+    projectFolder(folder, context) ??
+    portableFolder(folder, context) ??
     unrecognized(folder, context)
   );
 }
 
-// The folder's entry, and the places in it that could not be read.
+// The folder's entry with the layout's label and next step, and the places that could not be read.
 export type InstallFolderClassification = InstallInventoryEntry & {
+  readonly layout: InstallFolderLayout;
   readonly readFailures: readonly InstallReadFailure[];
 };
 
@@ -134,7 +170,7 @@ export function classifyInstallFolder(
     ...context,
     readFailureLog: createInstallReadFailureLog(),
   };
-  const candidate = candidateForFolder(
+  const { layout, candidate } = classifyFolder(
     pathApiFor(context.platform).resolve(context.cwd, folder),
     scope,
   );
@@ -145,8 +181,12 @@ export function classifyInstallFolder(
     identity: undefined,
     finding: undefined,
   };
+  const entry = entryFor(candidate, newestComparableVersions([candidate, reference]));
   return {
-    ...entryFor(candidate, newestComparableVersion([candidate, reference])),
+    ...entry,
+    label: installFolderLabel(layout),
+    recommendation: installFolderRecommendation(layout, entry.kind, entry.reason),
+    layout,
     readFailures: scope.readFailureLog.failures(),
   };
 }

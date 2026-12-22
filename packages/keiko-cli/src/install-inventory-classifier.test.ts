@@ -54,9 +54,51 @@ describe("classifyInstallFolder", () => {
     const packageRoot = writePackage(join(root, "node_modules", "@oscharko-dev", "keiko"), "1.6.0");
     expect(classifyInstallFolder(packageRoot, context(root))).toMatchObject({
       kind: "project-package",
+      layout: "project",
+      label: "Keiko installed in a project",
       version: "1.6.0",
       status: "stale",
       reason: "older-than-newest",
+      recommendation: "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
+    });
+  });
+
+  it("recognizes a package root under a global npm prefix and names the prefix command", () => {
+    const root = makeRoot();
+    const prefix = join(root, "npm-global");
+    const packageRoot =
+      process.platform === "win32"
+        ? join(prefix, "node_modules", "@oscharko-dev", "keiko")
+        : join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+    writePackage(packageRoot, "1.6.0");
+    if (process.platform === "win32") writeFileSync(join(prefix, "keiko.cmd"), "", "utf8");
+    const result = classifyInstallFolder(packageRoot, context(root));
+    expect(result).toMatchObject({
+      layout: "global-package",
+      label: "Global npm install of Keiko",
+      status: "stale",
+    });
+    expect(result.recommendation).toContain("npm uninstall -g --prefix <folder>");
+  });
+
+  it("calls a project node_modules/.bin folder a project", () => {
+    const root = makeRoot();
+    const bin = join(root, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, process.platform === "win32" ? "keiko.cmd" : "keiko"), "", "utf8");
+    writePackage(join(root, "node_modules", "@oscharko-dev", "keiko"), "1.7.2");
+    expect(classifyInstallFolder(bin, context(root))).toMatchObject({
+      layout: "project",
+      kind: "path-shim",
+      status: "current",
+    });
+  });
+
+  it("does not call a release stale because the running Keiko is a release candidate", () => {
+    const root = makeRoot();
+    writePackage(root, "1.7.2");
+    expect(classifyInstallFolder(root, context(root), "1.8.0-rc.1")).toMatchObject({
+      status: "current",
     });
   });
 
@@ -74,6 +116,8 @@ describe("classifyInstallFolder", () => {
     writePackage(root, "1.8.0");
     expect(classifyInstallFolder(root, context(root))).toMatchObject({
       kind: "project-build",
+      layout: "checkout",
+      label: "Keiko checkout",
       status: "current",
       version: "1.8.0",
     });
@@ -104,6 +148,8 @@ describe("classifyInstallFolder", () => {
     );
     expect(classifyInstallFolder(shimDir, context(root))).toMatchObject({
       kind: "path-shim",
+      layout: "shim-folder",
+      label: "Folder with keiko commands",
       status: "current",
     });
   });
@@ -120,9 +166,35 @@ describe("classifyInstallFolder", () => {
       writePackage(layout.appRoot, "1.7.2", false);
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         kind: "portable-registration",
+        layout: "portable",
+        label: "Portable Keiko",
         version: "1.7.2",
         status: "current",
       });
+    },
+  );
+
+  it.skipIf(targetForHost(process.platform, arch()) === undefined)(
+    "reports a portable root with a damaged or missing app manifest",
+    () => {
+      const root = makeRoot();
+      const target = targetForHost(process.platform, arch());
+      if (target === undefined) return;
+      const layout = layoutFor(target, join(root, "Keiko"));
+      mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+      writeFileSync(layout.setupManifestPath, "{}", "utf8");
+      expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
+        layout: "portable",
+        version: undefined,
+        reason: "version-unreadable",
+      });
+      mkdirSync(layout.appRoot, { recursive: true });
+      writeFileSync(join(layout.appRoot, "package.json"), "{ broken", "utf8");
+      const damaged = classifyInstallFolder(layout.installRoot, context(root));
+      expect(damaged).toMatchObject({ layout: "portable", reason: "package-json-damaged" });
+      expect(damaged.readFailures).toEqual([
+        { step: "package-manifest", errorKind: "validation-failed" },
+      ]);
     },
   );
 
@@ -130,8 +202,17 @@ describe("classifyInstallFolder", () => {
     const root = makeRoot();
     expect(classifyInstallFolder(root, context(root))).toMatchObject({
       kind: "path-shim",
+      layout: "unrecognized",
+      label: "No Keiko install recognized in this folder",
       reason: "layout-unrecognized",
       status: "ambiguous",
+      recommendation: "Choose the folder that holds the Keiko install.",
     });
+  });
+
+  it("does not take a folder with another program's package as a checkout", () => {
+    const root = makeRoot();
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "other", version: "1.0.0" }));
+    expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
   });
 });

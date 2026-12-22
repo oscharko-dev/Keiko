@@ -6,10 +6,11 @@
 // The line goes through the CLI's own log helper (`cliActivityLogSink`) and only when the runtime
 // state folder already exists, so a `keiko doctor` run never creates `.keiko`. The caller prints its
 // whole report and fixes its exit code first; a log that cannot be loaded never hides the report.
+// The Activity Log package is loaded lazily, here and only here, so a broken one cannot stop any
+// `keiko` command from starting (GEN-PERF-CLI-001).
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -23,6 +24,7 @@ import type {
   InstallInventoryStatus,
 } from "./install-inventory.js";
 import { installReadFailureKindOf } from "./install-inventory-failures.js";
+import { loadActivityLog } from "./lazy-modules.js";
 
 // Every count of the line has the same shape.
 const COUNT_FIELD = { type: "integer", dataClass: "count", required: true } as const;
@@ -176,11 +178,19 @@ export function doctorInventoryActivityLogEvent(
   );
 }
 
+type StateDirResolver = (env: Readonly<Record<string, string | undefined>>, cwd: string) => string;
+
+async function defaultStateDirResolver(): Promise<StateDirResolver> {
+  return (await loadActivityLog()).resolveRuntimeStateDir;
+}
+
 export type DoctorInventoryLogOutcome = "written" | "no-state-dir" | "sink-unavailable";
 
 export interface DoctorInventoryLogDeps {
   // The CLI's log helper; loading it loads the server module, which may be what is broken.
   readonly loadSink: () => Promise<DoctorInventoryLogSink>;
+  // The process logger's own state folder resolver; loading it loads the Activity Log package.
+  readonly loadStateDirResolver?: (() => Promise<StateDirResolver>) | undefined;
   // Where a log that cannot be written is reported: the doctor's stderr.
   readonly notice: (text: string) => void;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
@@ -204,10 +214,11 @@ export async function writeDoctorInventoryActivityLog(
   inventory: InstallInventory,
   deps: DoctorInventoryLogDeps,
 ): Promise<DoctorInventoryLogOutcome> {
-  // The same resolver the process logger uses, so this check and the writer agree on the folder.
-  const stateDir = resolveRuntimeStateDir(deps.env ?? process.env, deps.cwd ?? process.cwd());
-  if (!existsSync(stateDir)) return "no-state-dir";
   try {
+    // The same resolver the process logger uses, so this check and the writer agree on the folder.
+    const resolveStateDir = await (deps.loadStateDirResolver ?? defaultStateDirResolver)();
+    const stateDir = resolveStateDir(deps.env ?? process.env, deps.cwd ?? process.cwd());
+    if (!existsSync(stateDir)) return "no-state-dir";
     const sink = await deps.loadSink();
     sink.write(doctorInventoryActivityLogEvent(inventory, deps.correlationId ?? randomUUID()));
     return "written";

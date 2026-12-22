@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,8 +11,10 @@ import { createInstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   MAX_PATH_ENTRIES,
   collectPathCandidates,
+  hasShim,
   packageRootForShimFolder,
   parsePathValue,
+  splitWindowsPath,
 } from "./install-inventory-path.js";
 
 const tempRoots: string[] = [];
@@ -95,6 +97,12 @@ describe("parsePathValue on Windows", () => {
     ]);
   });
 
+  it("keeps a semicolon inside a quoted entry, as cmd.exe does", () => {
+    expect(splitWindowsPath('"C:\\a;b";C:\\c')).toEqual(['"C:\\a;b"', "C:\\c"]);
+    const parsed = parsePathValue('"C:\\a;b";C:\\c', "win32");
+    expect(parsed.folders.map((folder) => folder.folder)).toEqual(["C:\\a;b", "C:\\c"]);
+  });
+
   it("keeps a drive root intact while removing trailing separators", () => {
     const parsed = parsePathValue("C:\\;C:\\tools\\\\", "win32");
     expect(parsed.folders.map((folder) => folder.folder)).toEqual(["C:\\", "C:\\tools"]);
@@ -111,6 +119,16 @@ describe("parsePathValue on POSIX", () => {
       "/usr/local/bin",
       "/opt/Keiko/bin",
       "/opt/keiko/bin",
+    ]);
+  });
+
+  it("reports an empty entry, which a POSIX shell reads as the current folder, as relative", () => {
+    const parsed = parsePathValue(":/usr/bin::", "linux");
+    expect(parsed.folders.map((folder) => folder.folder)).toEqual(["/usr/bin"]);
+    expect(parsed.skipped.map((skip) => [skip.reason, skip.location])).toEqual([
+      ["path-entry-relative", "."],
+      ["path-entry-relative", "."],
+      ["path-entry-relative", "."],
     ]);
   });
 
@@ -144,6 +162,33 @@ describe("parsePathValue on POSIX", () => {
   });
 });
 
+describe("hasShim", () => {
+  const folder = "C:\\Users\\dev\\AppData\\Roaming\\npm";
+  const existing =
+    (...names: string[]) =>
+    (path: string): boolean =>
+      names.some((name) => path === `${folder}\\${name}`);
+
+  it("sees the three npm shims of one Windows folder as one install, on every host", () => {
+    expect(hasShim(folder, "win32", existing("keiko", "keiko.cmd", "keiko.ps1"))).toBe(true);
+    expect(hasShim(folder, "win32", existing("keiko.ps1"))).toBe(true);
+    expect(hasShim(folder, "win32", existing("keiko.exe"))).toBe(true);
+    expect(hasShim(folder, "win32", existing("keiko.bat"))).toBe(true);
+  });
+
+  it("does not let an extensionless keiko alone make a Windows folder a hit", () => {
+    expect(hasShim(folder, "win32", existing("keiko"))).toBe(false);
+    expect(hasShim(folder, "win32", existing())).toBe(false);
+  });
+
+  it("needs a file named keiko on POSIX", () => {
+    expect(hasShim("/usr/local/bin", "linux", (path) => path === "/usr/local/bin/keiko")).toBe(
+      true,
+    );
+    expect(hasShim("/usr/local/bin", "linux", () => false)).toBe(false);
+  });
+});
+
 describe("packageRootForShimFolder", () => {
   it("knows the Windows npm global prefix and a project's node_modules\\.bin", () => {
     expect(
@@ -164,6 +209,36 @@ describe("packageRootForShimFolder", () => {
   });
 });
 
+function fileSymlinksAvailable(): boolean {
+  const root = makeRoot();
+  try {
+    writeFileSync(join(root, "target"), "", "utf8");
+    symlinkSync(join(root, "target"), join(root, "link"), "file");
+    return true;
+  } catch {
+    // This account may not create file symlinks (Windows without the privilege).
+    return false;
+  }
+}
+
+describe("POSIX global install linked into its package", () => {
+  it.skipIf(process.platform === "win32" || !fileSymlinksAvailable())(
+    "follows <prefix>/bin/keiko to the package that owns dist/cli/index.js",
+    () => {
+      const root = makeRoot();
+      const packageRoot = join(root, "nvm", "lib", "node_modules", "@oscharko-dev", "keiko");
+      mkdirSync(join(packageRoot, "dist", "cli"), { recursive: true });
+      writeFileSync(join(packageRoot, "dist", "cli", "index.js"), "", "utf8");
+      const bin = join(root, "elsewhere", "bin");
+      mkdirSync(bin, { recursive: true });
+      symlinkSync(join(packageRoot, "dist", "cli", "index.js"), join(bin, "keiko"), "file");
+      expect(packageRootForShimFolder(bin, process.platform, noFailures)).toBe(
+        realpathSync(packageRoot),
+      );
+    },
+  );
+});
+
 describe("collectPathCandidates", () => {
   it("counts one install per folder and reports a later folder as shadowed", () => {
     const root = makeRoot();
@@ -180,7 +255,7 @@ describe("collectPathCandidates", () => {
   it("reports a shim folder without a recognizable package as layout-unrecognized", () => {
     const root = makeRoot();
     const folder = join(root, "volta-bin");
-    writeShims(folder, ["keiko"]);
+    writeShims(folder, [process.platform === "win32" ? "keiko.cmd" : "keiko"]);
     const result = collectPathCandidates(contextWithPath(root, folder));
     expect(result.candidates).toEqual([
       expect.objectContaining({

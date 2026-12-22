@@ -34,8 +34,8 @@ describe("createInstallReadFailureLog", () => {
   it("keeps the step and closed kind of each failure in order, never the message", () => {
     const log = createInstallReadFailureLog();
     expect(log.failures()).toEqual([]);
-    log.record("folder-stat", withCode("EACCES"));
-    log.record("real-path", new Error("C:\\Users\\dev"));
+    log.record("folder-stat", withCode("EACCES"), "C:\\Users\\dev\\a");
+    log.record("real-path", new Error("C:\\Users\\dev"), "C:\\Users\\dev\\a");
     expect(log.failures()).toEqual([
       { step: "folder-stat", errorKind: "permission-denied" },
       { step: "real-path", errorKind: "read-failed" },
@@ -43,11 +43,24 @@ describe("createInstallReadFailureLog", () => {
     expect(JSON.stringify(log.failures())).not.toContain("Users");
   });
 
+  it("counts a place read twice in the same step once, and the place itself nowhere", () => {
+    const log = createInstallReadFailureLog();
+    log.record("real-path", withCode("EACCES"), "/home/dev/keiko");
+    log.record("real-path", withCode("EACCES"), "/home/dev/keiko");
+    log.record("real-path", withCode("EACCES"), "/home/dev/other");
+    expect(log.failures()).toEqual([
+      { step: "real-path", errorKind: "permission-denied" },
+      { step: "real-path", errorKind: "permission-denied" },
+    ]);
+    expect(JSON.stringify(log.failures())).not.toContain("home");
+  });
+
   it("hands out a copy, so a reader cannot change what was recorded", () => {
     const log = createInstallReadFailureLog();
-    log.record("launcher-state", new Error("x"));
-    const first = log.failures() as { step: string }[];
-    first.length = 0;
+    log.record("launcher-state", new Error("x"), "/state");
+    const first = log.failures();
+    Reflect.set(first, "length", 0);
+    expect(first).toHaveLength(0);
     expect(log.failures()).toHaveLength(1);
   });
 });

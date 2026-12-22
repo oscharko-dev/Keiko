@@ -27,7 +27,11 @@ vi.mock("./portable-install.js", () => ({
   attestedPortableInstallRecord: (): unknown => {
     if (attestation.mode === "throws") throw new Error("shortcut reader unavailable");
     return attestation.mode === "attested"
-      ? { managedRoot: attestation.root, layout: {}, manifest: {} }
+      ? {
+          managedRoot: attestation.root,
+          layout: { appRoot: `${attestation.root}/app` },
+          manifest: {},
+        }
       : { managedRoot: undefined, layout: undefined, manifest: undefined };
   },
 }));
@@ -367,6 +371,33 @@ describe("portable registration", () => {
     });
   });
 
+  it("shows a running portable Keiko once, recognised by its app folder", () => {
+    const cwd = makeRoot();
+    attestation.root = join(cwd, "Programs", "Keiko");
+    const appRoot = writePackage(`${attestation.root}/app`, { version: "1.7.2" });
+    writeRegistration(stateDirOf(cwd), managedRecord(hostTarget, "1.7.2"));
+    const argv = [process.execPath, join(appRoot, "dist", "cli", "index.js")];
+    expect(collect(context(cwd, { argv })).entries).toEqual([
+      expect.objectContaining({
+        kind: "running-entry",
+        sources: ["running-entry", "portable-registration"],
+        status: "current",
+      }),
+    ]);
+  });
+
+  it("shows only a product version from the registration", () => {
+    const cwd = makeRoot();
+    attestation.root = join(cwd, "Keiko");
+    writeRegistration(stateDirOf(cwd), {
+      ...managedRecord(hostTarget),
+      packageVersion: "1.7.2\u001b[2J",
+    });
+    const entry = collect(context(cwd)).entries[0];
+    expect(entry).toBeDefined();
+    expect(entry?.version).toBeUndefined();
+  });
+
   it("shows an attested portable install with its version and root", () => {
     const cwd = makeRoot();
     attestation.root = join(cwd, "Programs", "Keiko");
@@ -500,5 +531,118 @@ describe("launcher records", () => {
     expect(collect(context(cwd)).entries).toEqual([
       expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-damaged" }),
     ]);
+  });
+});
+
+describe("launcher state that the reader drops without a warning", () => {
+  function writeLauncherState(cwd: string, text: string): void {
+    const stateDir = join(cwd, ".keiko");
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "launcher-state.json"), text, "utf8");
+  }
+
+  it.each([
+    ["entries that are not a list", '{"version":1,"entries":"x"}'],
+    ["another schema version", '{"version":7,"entries":[]}'],
+    ["a record of the wrong shape", '{"version":1,"entries":[{"path":1}]}'],
+    ["a file that is not an object", "[1,2]"],
+  ] as const)("reports %s as damaged", (_label, text) => {
+    const cwd = makeRoot();
+    writeLauncherState(cwd, text);
+    expect(collect(context(cwd)).entries).toEqual([
+      expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-damaged" }),
+    ]);
+  });
+
+  it("lists nothing for an intact, empty launcher state", () => {
+    const cwd = makeRoot();
+    writeLauncherState(cwd, '{"version":1,"entries":[]}');
+    expect(collect(context(cwd)).entries).toEqual([]);
+  });
+
+  it("reports a launcher state path that is a folder as damaged", () => {
+    const cwd = makeRoot();
+    mkdirSync(join(cwd, ".keiko", "launcher-state.json"), { recursive: true });
+    expect(collect(context(cwd)).entries).toEqual([
+      expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-damaged" }),
+    ]);
+  });
+});
+
+describe("state folder resolution", () => {
+  it("treats an empty KEIKO_STATE_DIR as unset, like the Activity Log writer", () => {
+    const cwd = makeRoot();
+    writeRegistration(cwd, managedRecord(otherTarget));
+    const inventory = collect(context(cwd, { env: { PATH: "", KEIKO_STATE_DIR: "" } }));
+    expect(inventory.entries).toEqual([]);
+    expect(inventory.skipped).toContainEqual({
+      source: "portable-registration",
+      reason: "state-dir-absent",
+      location: join(cwd, ".keiko"),
+    });
+  });
+});
+
+describe("hostile and unusual versions", () => {
+  it("keeps only a product version from a manifest and prints nothing else of it", () => {
+    const cwd = makeRoot();
+    writePackage(projectPackageRoot(cwd), {
+      manifest: JSON.stringify({
+        name: "@oscharko-dev/keiko",
+        version: "1.7.2\u001b[2J\nstatus: current",
+        description: "secret-token-value",
+      }),
+    });
+    const inventory = collect(context(cwd));
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({
+        kind: "project-package",
+        version: undefined,
+        reason: "version-unreadable",
+      }),
+    ]);
+    expect(JSON.stringify(inventory)).not.toContain("secret-token-value");
+  });
+
+  it("drops a version longer than a product version can be", () => {
+    const cwd = makeRoot();
+    writePackage(projectPackageRoot(cwd), { version: `1.7.2-${"a".repeat(200)}` });
+    expect(collect(context(cwd)).entries[0]).toMatchObject({ version: undefined });
+  });
+
+  it("compares releases with releases, so a release candidate never makes a release stale", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", version: "1.7.2", identity: "a" }),
+          candidate({ kind: "project-package", version: "1.8.0-rc.1", identity: "b" }),
+          candidate({ kind: "path-shim", version: "1.6.0", identity: "c" }),
+          candidate({ kind: "path-shim", version: "1.7.2-rc.1", identity: "d" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.newestVersion).toBe("1.8.0-rc.1");
+    expect(inventory.newestReleaseVersion).toBe("1.7.2");
+    expect(inventory.entries.map((entry) => [entry.version, entry.status])).toEqual([
+      ["1.7.2", "current"],
+      ["1.8.0-rc.1", "current"],
+      ["1.6.0", "stale"],
+      ["1.7.2-rc.1", "stale"],
+    ]);
+  });
+
+  it("compares prereleases with everything when no release is installed", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ version: "1.8.0-rc.1", identity: "a" }),
+          candidate({ version: "1.8.0-rc.2", identity: "b" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.newestReleaseVersion).toBeUndefined();
+    expect(inventory.entries.map((entry) => entry.status)).toEqual(["stale", "current"]);
   });
 });

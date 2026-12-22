@@ -10,6 +10,7 @@ import {
   CURRENT_MEANING,
   installEntryLabel,
   installRecommendation,
+  printableText,
 } from "./install-inventory-text.js";
 
 function entry(overrides: Partial<InstallInventoryEntry>): InstallInventoryEntry {
@@ -34,7 +35,14 @@ function inventory(
   entries: readonly InstallInventoryEntry[],
   skipped: InstallInventory["skipped"] = [],
 ): InstallInventory {
-  return { schemaVersion: 1, newestVersion: "1.7.2", entries, skipped, readFailures: [] };
+  return {
+    schemaVersion: 1,
+    newestVersion: "1.7.2",
+    newestReleaseVersion: "1.7.2",
+    entries,
+    skipped,
+    readFailures: [],
+  };
 }
 
 describe("displayLocation", () => {
@@ -82,11 +90,56 @@ describe("text for people", () => {
       status: "stale",
       reason: "older-than-newest",
     });
-    expect(statusText(stale, "1.7.2")).toBe(`stale, older than 1.7.2, the ${CURRENT_MEANING}`);
+    expect(statusText(stale, { newestVersion: "1.7.2", newestReleaseVersion: "1.7.2" })).toBe(
+      `stale, older than 1.7.2, the ${CURRENT_MEANING}`,
+    );
     expect(stale.recommendation).toContain("npm install @oscharko-dev/keiko@latest");
-    expect(installRecommendation("path-shim", "older-than-newest")).toBe(
+    expect(installRecommendation("path-shim", "older-than-newest")).toContain(
+      "npm uninstall -g --prefix <folder> @oscharko-dev/keiko",
+    );
+    expect(installRecommendation("portable-registration", "older-than-newest")).toBe(
       "Update it, or remove it if you no longer use it.",
     );
+  });
+
+  it("tells another program on PATH from another program in a folder", () => {
+    expect(installRecommendation("path-shim", "package-name-mismatch")).toContain(
+      "Remove it from PATH",
+    );
+    expect(installRecommendation("project-package", "package-name-mismatch")).toBe(
+      "This folder holds a different program, not Keiko.",
+    );
+  });
+
+  it("compares a release with releases only and says so beside a newer prerelease", () => {
+    const found = { newestVersion: "1.8.0-rc.1", newestReleaseVersion: "1.7.2" };
+    expect(statusText(entry({ version: "1.7.2" }), found)).toBe(
+      "current, the newest release found on this computer (a newer prerelease is installed too)",
+    );
+    expect(statusText(entry({ version: "1.8.0-rc.1" }), found)).toBe(
+      `current, the ${CURRENT_MEANING}`,
+    );
+    const stale = entry({ version: "1.6.0", status: "stale", reason: "older-than-newest" });
+    expect(statusText(stale, found)).toBe(`stale, older than 1.7.2, the ${CURRENT_MEANING}`);
+  });
+
+  it("replaces every character that could steer the terminal", () => {
+    expect(printableText("a\u001b[2J\u001b]0;x\u0007\nb\u009bc\u202ed\u2066e\u007f")).toBe(
+      "a?[2J?]0;x??b?c?d?e?",
+    );
+    expect(printableText("C:\\Users\\dev\\Kéiko 日本")).toBe("C:\\Users\\dev\\Kéiko 日本");
+    const text = renderInstallInventory(
+      inventory(
+        [entry({ location: "/home/dev/a\nstatus: current\u001b[31m" })],
+        [{ source: "path", reason: "path-entry-missing", location: "/x\u001b]0;t\u0007" }],
+      ),
+      { home: "/home/dev", platform: "linux" },
+    );
+    // Apart from the line breaks the report itself writes, nothing would be replaced.
+    const lines = text.split("\n");
+    expect(lines.map((line) => printableText(line))).toEqual(lines);
+    expect(text).toContain("location: ~/a?status: current?[31m");
+    expect(text).toContain("(/x?]0;t?)");
   });
 
   it("labels PATH roles", () => {
@@ -102,7 +155,7 @@ describe("text for people", () => {
   it("has a status text for every status and a next step for every finding", () => {
     for (const reason of INSTALL_INVENTORY_REASONS) {
       const item = entry({ reason, status: INSTALL_INVENTORY_REASON_STATUS[reason] });
-      expect(statusText(item, "1.7.2").length).toBeGreaterThan(0);
+      expect(statusText(item, inventory([])).length).toBeGreaterThan(0);
       if (reason !== "newest-found") expect(item.recommendation).toBeDefined();
     }
   });

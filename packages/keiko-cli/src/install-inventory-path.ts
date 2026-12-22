@@ -30,7 +30,10 @@ import {
 // Far above any real PATH; a longer one is reported as truncated rather than read in full.
 export const MAX_PATH_ENTRIES = 256;
 
-const WINDOWS_SHIM_NAMES = ["keiko", "keiko.cmd", "keiko.ps1", "keiko.exe", "keiko.bat"] as const;
+// On Windows cmd.exe and PowerShell start only names with an executable extension, so these decide
+// whether a folder holds a Keiko; the extensionless `keiko` npm writes beside them (for Git Bash)
+// belongs to the same install and never makes a folder the winner on its own.
+const WINDOWS_SHIM_NAMES = ["keiko.cmd", "keiko.ps1", "keiko.exe", "keiko.bat"] as const;
 const POSIX_SHIM_NAMES = ["keiko"] as const;
 const UNEXPANDED_WINDOWS_VARIABLE = /%[^%\\/]+%/u;
 
@@ -71,9 +74,29 @@ function unquoted(entry: string, platform: NodeJS.Platform): string {
 
 type EntryVerdict = PathFolder | InstallInventorySkip | undefined;
 
+// cmd.exe splits PATH on `;` outside double quotes only, so `"C:\a;b"` stays one folder.
+export function splitWindowsPath(value: string): string[] {
+  const entries: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const character of value) {
+    if (character === '"') quoted = !quoted;
+    if (character === ";" && !quoted) {
+      entries.push(current);
+      current = "";
+    } else {
+      current += character;
+    }
+  }
+  entries.push(current);
+  return entries;
+}
+
 function classifyEntry(raw: string, platform: NodeJS.Platform): EntryVerdict {
   const entry = unquoted(raw, platform).trim();
-  if (entry.length === 0) return undefined;
+  // cmd.exe ignores an empty entry; a POSIX shell searches the current folder for it.
+  if (entry.length === 0)
+    return platform === "win32" ? undefined : pathSkip("path-entry-relative", ".");
   if (platform === "win32" && UNEXPANDED_WINDOWS_VARIABLE.test(entry)) {
     return pathSkip("path-entry-unexpanded", entry);
   }
@@ -95,7 +118,7 @@ export function parsePathValue(
   if (value === undefined || value.trim().length === 0) {
     return { folders: [], skipped: [pathSkip("path-unset", undefined)] };
   }
-  const entries = value.split(platform === "win32" ? ";" : ":");
+  const entries = platform === "win32" ? splitWindowsPath(value) : value.split(":");
   const folders: PathFolder[] = [];
   const skipped: InstallInventorySkip[] = [];
   const seen = new Set<string>();
@@ -114,7 +137,7 @@ export function parsePathValue(
   return { folders, skipped };
 }
 
-function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boolean {
+export function isNodeModulesBin(folder: string, platform: NodeJS.Platform): boolean {
   const api = pathApiFor(platform);
   const name = (path: string): string =>
     foldsCase(platform) ? api.basename(path).toLowerCase() : api.basename(path);
@@ -159,9 +182,14 @@ function shimCandidate(
   return packageCandidate({ kind: "path-shim", root, context, pathRole });
 }
 
-function hasShim(folder: string, platform: NodeJS.Platform): boolean {
+/** Whether `folder` holds a `keiko` the shell would start; all its shims together are one install. */
+export function hasShim(
+  folder: string,
+  platform: NodeJS.Platform,
+  exists: (path: string) => boolean = existsSync,
+): boolean {
   const api = pathApiFor(platform);
-  return shimNamesFor(platform).some((name) => existsSync(api.join(folder, name)));
+  return shimNamesFor(platform).some((name) => exists(api.join(folder, name)));
 }
 
 export function collectPathCandidates(context: InstallInventoryScope): InstallSourceResult {

@@ -14,6 +14,7 @@ import {
   type DoctorInventoryLogDeps,
 } from "./install-inventory-activity-log.js";
 import { renderInstallInventory } from "./install-inventory-render.js";
+import { printableText } from "./install-inventory-text.js";
 import { cliActivityLogSink } from "./cli-activity-log.js";
 import {
   hasBuiltKeikoLayout,
@@ -53,7 +54,8 @@ function readVersion(packageJsonPath: string): string | undefined {
   if (!existsSync(packageJsonPath)) return undefined;
   try {
     const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageJsonLike;
-    return typeof parsed.version === "string" ? parsed.version : undefined;
+    // The manifest is workspace input and its version is printed: no character may steer the terminal.
+    return typeof parsed.version === "string" ? printableText(parsed.version) : undefined;
   } catch {
     return undefined;
   }
@@ -207,6 +209,8 @@ export async function runDoctorCli(
   const exitCode = 0;
   await writeDoctorInventoryActivityLog(inventory, {
     loadSink: cliActivityLogSink,
+    env,
+    ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
     notice: (text): void => {
       io.err(text);
     },

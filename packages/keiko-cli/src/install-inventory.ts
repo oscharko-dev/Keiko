@@ -4,19 +4,22 @@
 // Read-only and bounded. The producers in install-inventory-sources.ts and
 // install-inventory-path.ts read only fixed files at fixed places: the running entry, the current
 // project, the folders on PATH, and the portable registration and launcher records in the runtime
-// state folder. Nothing here lists a directory, walks a disk, or writes a file.
+// state folder. Nothing here walks a disk, searches a home folder or writes a file; the one deeper
+// read is the attestation of a registered portable root (see install-inventory-sources.ts).
 //
 // "current" means "the newest version found on this computer". Keiko makes no network request
 // here and does not claim to know the latest published version. A healthy install must never be
 // called stale, so `stale` needs two readable product versions and a strictly lower one; every
-// unclear case is `ambiguous`.
+// unclear case is `ambiguous`. A release is compared with releases only: a release candidate
+// found somewhere never makes a release stale.
 
 import { arch, homedir } from "node:os";
 import {
   compareProductVersions,
   isProductVersion,
+  isStableProductVersion,
+  KEIKO_PRODUCT_VERSION,
 } from "@oscharko-dev/keiko-contracts/runtime/version";
-import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import {
   createInstallReadFailureLog,
@@ -131,6 +134,8 @@ export interface InstallInventorySkip {
 export interface InstallInventory {
   readonly schemaVersion: typeof INSTALL_INVENTORY_SCHEMA_VERSION;
   readonly newestVersion: string | undefined;
+  // The newest release (no prerelease part) found; what a release is compared with.
+  readonly newestReleaseVersion: string | undefined;
   readonly entries: readonly InstallInventoryEntry[];
   readonly skipped: readonly InstallInventorySkip[];
   // Places that could not be read; the entries and skips above already say what that means.
@@ -231,36 +236,52 @@ function comparableVersion(candidate: InstallCandidate): string | undefined {
     : undefined;
 }
 
-// The newest readable version among installs without a finding. A damaged or mismatched install
-// never makes a healthy one stale.
-export function newestComparableVersion(
-  candidates: readonly InstallCandidate[],
-): string | undefined {
+export interface NewestVersions {
+  // The newest readable version among installs without a finding.
+  readonly newest: string | undefined;
+  // The newest of those that is a release, without a prerelease part.
+  readonly newestRelease: string | undefined;
+}
+
+function newer(current: string | undefined, version: string): string {
+  return current === undefined || compareProductVersions(version, current) > 0 ? version : current;
+}
+
+// A damaged or mismatched install never makes a healthy one stale.
+export function newestComparableVersions(candidates: readonly InstallCandidate[]): NewestVersions {
   let newest: string | undefined;
+  let newestRelease: string | undefined;
   for (const candidate of candidates) {
     const version = comparableVersion(candidate);
     if (version === undefined) continue;
-    if (newest === undefined || compareProductVersions(version, newest) > 0) newest = version;
+    newest = newer(newest, version);
+    if (isStableProductVersion(version)) newestRelease = newer(newestRelease, version);
   }
-  return newest;
+  return { newest, newestRelease };
+}
+
+/** What `version` is compared with: a release with the newest release, a prerelease with all. */
+export function referenceVersionFor(version: string, newest: NewestVersions): string | undefined {
+  return isStableProductVersion(version) ? newest.newestRelease : newest.newest;
 }
 
 export function reasonFor(
   candidate: InstallCandidate,
-  newest: string | undefined,
+  newest: NewestVersions,
 ): InstallInventoryReason {
   if (candidate.finding !== undefined) return candidate.finding;
   const version = comparableVersion(candidate);
-  if (version === undefined || newest === undefined) return "version-unreadable";
-  return compareProductVersions(version, newest) < 0 ? "older-than-newest" : "newest-found";
+  const reference = version === undefined ? undefined : referenceVersionFor(version, newest);
+  if (version === undefined || reference === undefined) return "version-unreadable";
+  return compareProductVersions(version, reference) < 0 ? "older-than-newest" : "newest-found";
 }
 
 export function entryFor(
   candidate: InstallCandidate,
-  newestVersion: string | undefined,
+  newest: NewestVersions,
   sources: readonly InstallInventoryKind[] = [candidate.kind],
 ): InstallInventoryEntry {
-  const reason = reasonFor(candidate, newestVersion);
+  const reason = reasonFor(candidate, newest);
   return {
     kind: candidate.kind,
     sources,
@@ -279,13 +300,12 @@ export function inventoryFrom(
   readFailures: readonly InstallReadFailure[] = [],
 ): InstallInventory {
   const merged = mergeByIdentity(results.flatMap((result) => result.candidates));
-  const newestVersion = newestComparableVersion(merged.map((item) => item.candidate));
-  const entries = merged.map(({ candidate, sources }) =>
-    entryFor(candidate, newestVersion, sources),
-  );
+  const newest = newestComparableVersions(merged.map((item) => item.candidate));
+  const entries = merged.map(({ candidate, sources }) => entryFor(candidate, newest, sources));
   return {
     schemaVersion: INSTALL_INVENTORY_SCHEMA_VERSION,
-    newestVersion,
+    newestVersion: newest.newest,
+    newestReleaseVersion: newest.newestRelease,
     entries,
     skipped: results.flatMap((result) => result.skipped),
     readFailures,

@@ -52,6 +52,11 @@ afterEach(() => {
   }
 });
 
+// Without a state folder the log step must not even load the log helper; a call would print a notice.
+const LOG_MUST_NOT_LOAD = {
+  loadSink: (): Promise<never> => Promise.reject(new Error("the log helper must not load")),
+} as const;
+
 describe("doctor", () => {
   it("detects when a stale global binary is running instead of the local package install", () => {
     const root = makeRoot();
@@ -176,9 +181,11 @@ describe("doctor", () => {
         cwd: root,
         argv: [process.execPath],
         inventory: { home: root, nodeVersion: "v26.13.1" },
+        activityLog: LOG_MUST_NOT_LOAD,
       },
     );
     expect(code).toBe(0);
+    expect(c.err()).toBe("");
     const out = c.out();
     expect(out).toContain("Installs on this computer:");
     expect(out).toContain("Keiko installed in this project");
@@ -193,10 +200,35 @@ describe("doctor", () => {
   it("prints remediation guidance", async () => {
     const root = makeRoot();
     const c = makeCapturedIo();
-    const code = await runDoctorCli([], c.io, {}, { cwd: root, argv: [process.execPath] });
+    const code = await runDoctorCli(
+      [],
+      c.io,
+      {},
+      { cwd: root, argv: [process.execPath], activityLog: LOG_MUST_NOT_LOAD },
+    );
     expect(code).toBe(0);
     expect(c.out()).toContain("Keiko doctor");
     expect(c.out()).toContain("Diagnosis:");
+    expect(c.err()).toBe("");
+  });
+
+  it("prints a local version without the characters that could steer the terminal", async () => {
+    const root = makeRoot();
+    const packageRoot = writeInstalledPackage(root);
+    writeFileSync(
+      join(packageRoot, "package.json"),
+      JSON.stringify({ version: "0.2.0\u001b[2J\nDiagnosis: fine" }),
+      "utf8",
+    );
+    const c = makeCapturedIo();
+    await runDoctorCli(
+      [],
+      c.io,
+      {},
+      { cwd: root, argv: [process.execPath], activityLog: LOG_MUST_NOT_LOAD },
+    );
+    expect(c.out()).toContain("local installed version: 0.2.0?[2J?Diagnosis: fine");
+    expect(c.out()).not.toContain("\u001b");
   });
   describe("Activity Log line", () => {
     function stateRoot(): string {

@@ -3,11 +3,16 @@
 //
 // Each producer reads one named place and nothing around it: the running entry from argv, the
 // current project through the install-layout helpers, and the portable registration and launcher
-// records in the runtime state folder through their own readers. The state folder is resolved
-// exactly as `keiko start` resolves it and is never created; when it does not exist, both state
-// sources are reported as skipped.
+// records in the runtime state folder through their own readers. The state folder is resolved as
+// `keiko repair` resolves it, with an empty `KEIKO_STATE_DIR` counted as unset like the Activity Log
+// writer does, and it is never created; when it does not exist, both state sources are skipped.
+//
+// A managed portable install is confirmed with `attestedPortableInstallRecord`, the check
+// `keiko repair` runs. That check reads inside the registered portable root only, but there it
+// verifies the payload: on Windows it hashes the installed files, which takes longer than the rest.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type {
   InstallCandidate,
   InstallInventoryScope,
@@ -24,7 +29,13 @@ import {
   realPathOrSelf,
 } from "./install-inventory-package.js";
 import { hasBuiltKeikoLayout, localPackageRoot } from "./install-layout.js";
-import { hashContent, loadState, type LauncherStateEntry } from "./launcher-state.js";
+import {
+  hashContent,
+  LAUNCHER_STATE_VERSION,
+  loadState,
+  MAX_STATE_FILE_BYTES,
+  type LauncherStateEntry,
+} from "./launcher-state.js";
 import { attestedPortableInstallRecord } from "./portable-install.js";
 import {
   isPortableInstallRegistrationCorrupt,
@@ -90,13 +101,16 @@ export function collectProjectCandidates(context: InstallInventoryScope): Instal
   return { candidates, skipped: [] };
 }
 
-function existingStateDir(context: InstallInventoryScope): string | undefined {
-  const stateDir = resolveStateDir(context.cwd, context.env);
-  return existsSync(stateDir) ? stateDir : undefined;
+function stateDirLocation(context: InstallInventoryScope): string {
+  const { env } = context;
+  // `resolveStateDir` would turn an empty value into the working folder itself.
+  const effective = env.KEIKO_STATE_DIR === "" ? { ...env, KEIKO_STATE_DIR: undefined } : env;
+  return resolveStateDir(context.cwd, effective);
 }
 
-function stateDirLocation(context: InstallInventoryScope): string {
-  return resolveStateDir(context.cwd, context.env);
+function existingStateDir(context: InstallInventoryScope): string | undefined {
+  const stateDir = stateDirLocation(context);
+  return existsSync(stateDir) ? stateDir : undefined;
 }
 
 function portableCandidate(
@@ -105,7 +119,10 @@ function portableCandidate(
 ): InstallCandidate {
   return {
     kind: "portable-registration",
-    version: registration?.packageVersion,
+    // The registration file is hostile input like any manifest: only a product version is shown.
+    version: isProductVersion(registration?.packageVersion)
+      ? registration.packageVersion
+      : undefined,
     ...partial,
   };
 }
@@ -121,15 +138,16 @@ function attestedPortable(
   } catch (error) {
     // The attestation could not run (for example the Windows shortcut reader was unavailable):
     // the evidence is not clear, so the install is ambiguous, not damaged.
-    context.readFailureLog.record("portable-attestation", error);
+    context.readFailureLog.record("portable-attestation", error, stateDir);
     return portableCandidate(registration, {
       finding: "portable-attestation-unavailable",
       location: undefined,
       identity: undefined,
     });
   }
-  const managedRoot = record?.layout === undefined ? undefined : record.managedRoot;
-  if (managedRoot === undefined) {
+  const layout = record?.layout;
+  const managedRoot = layout === undefined ? undefined : record?.managedRoot;
+  if (layout === undefined || managedRoot === undefined) {
     return portableCandidate(registration, {
       finding: "portable-root-unattested",
       location: undefined,
@@ -139,7 +157,9 @@ function attestedPortable(
   return portableCandidate(registration, {
     finding: undefined,
     location: managedRoot,
-    identity: canonicalIdentity(managedRoot, context),
+    // The portable launcher runs `<appRoot>/dist/cli/index.js`, so a running portable Keiko is
+    // recognised by its app folder, not by the root shown to the person.
+    identity: canonicalIdentity(layout.appRoot, context),
   });
 }
 
@@ -167,7 +187,7 @@ function readRegistration(
     return { kind: "readable", registration: readPortableInstallRegistration(stateDir) };
   } catch (error) {
     // The reader refuses an unsafe state folder or registration file (a link, a non-file).
-    readFailureLog.record("portable-registration", error);
+    readFailureLog.record("portable-registration", error, stateDir);
     return { kind: "portable-registration-unreadable" };
   }
 }
@@ -214,7 +234,7 @@ function launcherHealth(
       : "modified";
   } catch (error) {
     // A shortcut that exists but cannot be read no longer proves what Keiko wrote.
-    readFailureLog.record("launcher-shortcut", error);
+    readFailureLog.record("launcher-shortcut", error, entry.path);
     return "modified";
   }
 }
@@ -234,6 +254,68 @@ function launcherCandidate(
   };
 }
 
+// `launcher-state.ts` keeps its file name private; this is the same fixed name in the state folder.
+const LAUNCHER_STATE_FILE = "launcher-state.json";
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// How many records the launcher state file holds, before `loadState` drops any. `loadState` warns
+// about a file it cannot read or parse and about a record outside the approved folder, but it drops
+// a file of another shape and a malformed record silently. Comparing both counts makes that damage
+// visible too. Returns undefined when there is no file.
+function rawLauncherRecordCount(
+  stateDir: string,
+  context: InstallInventoryScope,
+): number | "damaged" | undefined {
+  const file = pathApiFor(context.platform).join(stateDir, LAUNCHER_STATE_FILE);
+  try {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat === undefined) return undefined;
+    if (!stat.isFile() || stat.size > MAX_STATE_FILE_BYTES) return "damaged";
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!isRecord(parsed) || parsed.version !== LAUNCHER_STATE_VERSION) return "damaged";
+    return Array.isArray(parsed.entries) ? parsed.entries.length : "damaged";
+  } catch (error) {
+    context.readFailureLog.record("launcher-state", error, file);
+    return "damaged";
+  }
+}
+
+interface LoadedLauncherState {
+  readonly entries: readonly LauncherStateEntry[];
+  readonly warnings: number;
+}
+
+function loadLauncherState(stateDir: string, context: InstallInventoryScope): LoadedLauncherState {
+  let warnings = 0;
+  try {
+    const { entries } = loadState(stateDir, {
+      homedir: context.home,
+      onWarn: (): void => {
+        // The reader's own message names paths; the inventory keeps only that it happened.
+        warnings += 1;
+      },
+    });
+    return { entries, warnings };
+  } catch (error) {
+    // `loadState` is best-effort by contract; should it still throw, the records are unreadable.
+    context.readFailureLog.record("launcher-state", error, stateDir);
+    return { entries: [], warnings: warnings + 1 };
+  }
+}
+
+function launcherStateDamaged(
+  stateDir: string,
+  loaded: LoadedLauncherState,
+  context: InstallInventoryScope,
+): boolean {
+  if (loaded.warnings > 0) return true;
+  const rawCount = rawLauncherRecordCount(stateDir, context);
+  return rawCount !== undefined && rawCount !== loaded.entries.length;
+}
+
 // An intact launcher record starts one of the installs listed elsewhere, so only records that
 // need attention become entries.
 export function collectLauncherCandidates(context: InstallInventoryScope): InstallSourceResult {
@@ -241,25 +323,11 @@ export function collectLauncherCandidates(context: InstallInventoryScope): Insta
   if (stateDir === undefined) {
     return skippedSource("launcher-records", "state-dir-absent", stateDirLocation(context));
   }
-  let warnings = 0;
-  let entries: readonly LauncherStateEntry[] = [];
-  try {
-    entries = loadState(stateDir, {
-      homedir: context.home,
-      onWarn: (): void => {
-        // The reader's own message names paths; the inventory keeps only that it happened.
-        warnings += 1;
-      },
-    }).entries;
-  } catch (error) {
-    // `loadState` is best-effort by contract; should it still throw, the records are unreadable.
-    context.readFailureLog.record("launcher-state", error);
-    warnings += 1;
-  }
-  const candidates = entries
+  const loaded = loadLauncherState(stateDir, context);
+  const candidates = loaded.entries
     .map((entry) => launcherCandidate(entry, context.readFailureLog))
     .filter((candidate): candidate is InstallCandidate => candidate !== undefined);
-  if (warnings > 0) {
+  if (launcherStateDamaged(stateDir, loaded, context)) {
     candidates.unshift({
       kind: "launcher-record",
       version: undefined,

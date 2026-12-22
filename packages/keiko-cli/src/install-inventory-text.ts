@@ -13,6 +13,23 @@ import type {
 
 export const CURRENT_MEANING = "newest version found on this computer";
 
+// C0 and C1 control characters and the bidirectional overrides can rewrite or fake terminal lines.
+function isUnsafeForTerminal(codePoint: number): boolean {
+  return (
+    codePoint < 0x20 ||
+    (codePoint >= 0x7f && codePoint <= 0x9f) ||
+    (codePoint >= 0x20_2a && codePoint <= 0x20_2e) ||
+    (codePoint >= 0x20_66 && codePoint <= 0x20_69)
+  );
+}
+
+/** `value` with every character that could steer the terminal replaced by `?`. */
+export function printableText(value: string): string {
+  return Array.from(value, (character) =>
+    isUnsafeForTerminal(character.codePointAt(0) ?? 0) ? "?" : character,
+  ).join("");
+}
+
 const KIND_LABELS: Readonly<Record<InstallInventoryKind, string>> = {
   "running-entry": "Running Keiko",
   "project-build": "This checkout's build",
@@ -53,12 +70,20 @@ const RECOMMENDATIONS: Readonly<Record<InstallInventoryReason, string | undefine
   "launcher-target-modified": REPAIR_DRY_RUN,
 };
 
-// Stale installs get a concrete command where Keiko knows how the install was made.
+// Stale installs get a concrete command where Keiko knows how the install was made. A global npm
+// install is removed or updated with the npm prefix it lives in: plain `npm -g` acts on the active
+// prefix, which is usually the newer install that hides this one.
+const GLOBAL_UPDATE =
+  "Update it, or remove it if you no longer use it, with npm's `--prefix` set to the npm folder of this install, for example `npm uninstall -g --prefix <folder> @oscharko-dev/keiko`.";
 const STALE_RECOMMENDATIONS: Partial<Record<InstallInventoryKind, string>> = {
   "running-entry": "Start the newest install instead, or update this one.",
   "project-package": "Update it in this project: `npm install @oscharko-dev/keiko@latest`.",
   "project-build": "Update this checkout and run `npm run build`.",
+  "path-shim": GLOBAL_UPDATE,
 };
+
+// Only a `keiko` on PATH can be taken off PATH; any other place simply holds another program.
+const OTHER_PROGRAM_IN_FOLDER = "This folder holds a different program, not Keiko.";
 
 export function installEntryLabel(
   kind: InstallInventoryKind,
@@ -66,8 +91,9 @@ export function installEntryLabel(
 ): string {
   const label = KIND_LABELS[kind];
   if (pathRole === "shadowed") return `${label}, hidden by an earlier PATH folder`;
-  if (pathRole === "winner" && kind !== "path-shim")
+  if (pathRole === "winner" && kind !== "path-shim") {
     return `${label}, also the first Keiko on PATH`;
+  }
   return pathRole === "winner" ? `${label}, the first one found` : label;
 }
 
@@ -79,5 +105,42 @@ export function installRecommendation(
   if (reason === "older-than-newest") {
     return STALE_RECOMMENDATIONS[kind] ?? RECOMMENDATIONS["older-than-newest"];
   }
+  if (reason === "package-name-mismatch" && kind !== "path-shim") return OTHER_PROGRAM_IN_FOLDER;
   return RECOMMENDATIONS[reason];
+}
+
+// What a folder chosen for the guided update (#3619) or repair (#3620) turned out to be. These
+// words replace the inventory's kind labels, which describe where an install was found.
+export const INSTALL_FOLDER_LAYOUTS = [
+  "checkout",
+  "project",
+  "global-package",
+  "shim-folder",
+  "portable",
+  "unrecognized",
+] as const;
+export type InstallFolderLayout = (typeof INSTALL_FOLDER_LAYOUTS)[number];
+
+const FOLDER_LABELS: Readonly<Record<InstallFolderLayout, string>> = {
+  checkout: "Keiko checkout",
+  project: "Keiko installed in a project",
+  "global-package": "Global npm install of Keiko",
+  "shim-folder": "Folder with keiko commands",
+  portable: "Portable Keiko",
+  unrecognized: "No Keiko install recognized in this folder",
+};
+
+export function installFolderLabel(layout: InstallFolderLayout): string {
+  return FOLDER_LABELS[layout];
+}
+
+/** The next step for a chosen folder: the inventory's, unless the layout asks for other words. */
+export function installFolderRecommendation(
+  layout: InstallFolderLayout,
+  kind: InstallInventoryKind,
+  reason: InstallInventoryReason,
+): string | undefined {
+  if (layout === "unrecognized") return "Choose the folder that holds the Keiko install.";
+  if (reason === "older-than-newest" && layout === "global-package") return GLOBAL_UPDATE;
+  return installRecommendation(kind, reason);
 }
