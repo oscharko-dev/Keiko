@@ -131,7 +131,9 @@ fi
 # It lives in the checkout's Git directory: `npm ci` removes node_modules.
 build_pending="$(git -C "${repo_root}" rev-parse --path-format=absolute --git-dir)/keiko-sonar-build-pending"
 built() {
-  [[ -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" && ! -f "${build_pending}" ]]
+  # With a gates volume the packages are built in the container, which the marker knows nothing about.
+  [[ -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" ]] &&
+    [[ -n "${node_modules_volume}" || ! -f "${build_pending}" ]]
 }
 if ! built && [[ "${action}" != "check-types" && -z "${node_modules_volume}" ]]; then
   printf 'local-sonar: building the workspace packages first\n'
