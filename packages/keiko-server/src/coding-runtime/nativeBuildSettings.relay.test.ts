@@ -1095,6 +1095,33 @@ describe("npm's global configuration reaches the run through the relay (#4877)",
     expect(run.result.relay?.npmBoundCount).toBe(1);
   });
 
+  it("uses the redirected Windows npm registry for the native build", () => {
+    const global = String.raw`\\profiles\staff\p\Roaming\npm\etc\npmrc`;
+    const run = prepare(person({}), {
+      platform: "win32",
+      env: {
+        APPDATA: String.raw`\\profiles\staff\p\Roaming`,
+        NPM_CONFIG_USERCONFIG: "C:/Users/p/.npmrc",
+      },
+      systemFiles: { [global]: NPMRC },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(2);
+    expect(run.result.npmConfig).toBe("sanitized");
+    expect(everyFileText(run.stateRoot)).not.toContain(NPM_TOKEN);
+    const line = run.lines.find(
+      (event) => event.op === "coding-runtime.native-build-settings.admitted",
+    );
+    expect(line?.extra).toMatchObject({ npmConfig: "sanitized", relayNpmBoundCount: 2 });
+    expect(JSON.stringify(line)).not.toContain("profiles");
+  });
+
+  it("resolves the user's prefix before binding the global registry", () => {
+    const run = prepare(person({ npm: "prefix=/opt/company/node" }), {
+      systemFiles: { "/opt/company/node/etc/npmrc": "registry=https://npm.corp.example/registry/" },
+    });
+    expect(run.result.relay?.npmBoundCount).toBe(1);
+  });
+
   it("relays an administrator's global registry when the person has no .npmrc", () => {
     const run = prepare(person({}), {
       systemFiles: {

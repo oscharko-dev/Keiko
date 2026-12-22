@@ -12,9 +12,7 @@ import {
   type NpmPackageSource,
 } from "./repository-relay/npmPackageSource.js";
 import {
-  npmGlobalConfigPath,
-  operatorNpmConfig,
-  npmUserConfigPath,
+  type NpmConfigFiles,
   readNpmConfigFiles,
   readPackageSourceFile,
   type PackageSourceEnv,
@@ -61,14 +59,11 @@ function packageSourceLocation(
   };
 }
 
-/** The merged npm configuration, or undefined when one of its files exists but was refused. */
-function mergedNpmText(
-  env: PackageSourceEnv,
-  options: UpdatePackageSourceOptions,
-): string | undefined {
-  const location = packageSourceLocation(env, options);
-  const files = readNpmConfigFiles(location, options.read ?? readPackageSourceFile);
-  return files.refused > 0 ? undefined : mergedNpmConfig(files, env);
+function npmFiles(env: PackageSourceEnv, options: UpdatePackageSourceOptions): NpmConfigFiles {
+  return readNpmConfigFiles(
+    packageSourceLocation(env, options),
+    options.read ?? readPackageSourceFile,
+  );
 }
 
 // A configuration file that exists but could not be read may name the registry: its source is
@@ -89,8 +84,15 @@ export function updateNpmPackageSource(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions = {},
 ): NpmPackageSource & { readonly manualUpdateReason?: string } {
-  const text = mergedNpmText(env, options);
-  if (text === undefined) return REFUSED_CONFIG;
+  return updateSourceFromFiles(env, npmFiles(env, options));
+}
+
+function updateSourceFromFiles(
+  env: PackageSourceEnv,
+  files: NpmConfigFiles,
+): NpmPackageSource & { readonly manualUpdateReason?: string } {
+  if (files.refused > 0) return REFUSED_CONFIG;
+  const text = mergedNpmConfig(files, env);
   const source = resolveNpmPackageSource(text, env);
   // The host can authenticate one registry request. Giving npm the variable would make it
   // available for interpolation in every config entry, including unrelated registries.
@@ -104,8 +106,10 @@ export function defaultNpmPackageSource(
   env: PackageSourceEnv,
   options: UpdatePackageSourceOptions = {},
 ): NpmPackageSource {
-  const text = mergedNpmText(env, options);
-  return text === undefined ? REFUSED_CONFIG : resolveNpmPackageSource(text, env, { scope: null });
+  const files = npmFiles(env, options);
+  return files.refused > 0
+    ? REFUSED_CONFIG
+    : resolveNpmPackageSource(mergedNpmConfig(files, env), env, { scope: null });
 }
 
 /**
@@ -212,16 +216,20 @@ export function updateCommandEnvironment(
   egress: OutboundHttpEgressConfig | undefined,
   options: UpdatePackageSourceOptions = {},
 ): Readonly<Record<string, string>> {
-  const location = operatorNpmConfig(packageSourceLocation(env, options));
-  // A candidate can outlive a change to the user's or administrator's npm configuration.
-  const source = updateNpmPackageSource(env, options);
-  if (location === undefined || source.status === "refused") {
+  // Recheck the candidate and pin the paths from that same read for the private install.
+  const files = npmFiles(env, options);
+  const source = updateSourceFromFiles(env, files);
+  if (
+    files.userPath === undefined ||
+    files.globalPath === undefined ||
+    source.status === "refused"
+  ) {
     throw new CommandDeniedError("The npm configuration cannot be resolved safely.", "npm");
   }
   if (source.manualUpdateReason !== undefined) throw new NpmUpdateAuthDeniedError();
   return {
-    npm_config_userconfig: npmUserConfigPath(location),
-    npm_config_globalconfig: npmGlobalConfigPath(location),
+    npm_config_userconfig: files.userPath,
+    npm_config_globalconfig: files.globalPath,
     NODE_USE_SYSTEM_CA: "1",
     ...npmRegistryEnvironment(env),
     ...npmProxyEnvironment(egress),

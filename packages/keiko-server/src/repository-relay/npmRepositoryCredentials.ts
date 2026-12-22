@@ -37,7 +37,7 @@ function unquoted(value: string): string {
 }
 
 /** The `key=value` pairs of an ini-style config; the last occurrence of a key wins. */
-function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
+export function npmrcEntries(npmrc: string): ReadonlyMap<string, string> {
   const entries = new Map<string, string>();
   for (const line of npmrc.split(/\r?\n/u)) {
     const text = line.trim();

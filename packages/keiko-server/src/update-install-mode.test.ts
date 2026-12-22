@@ -290,6 +290,33 @@ describe("detectUpdateInstallMode", () => {
     expect(detectUpdateInstallMode(runtimeFacts, {}).packageManager).toBe("npm");
   });
 
+  it("recognizes the running global npm install on a redirected Windows profile", () => {
+    const root = String.raw`\\profiles\staff\p\Roaming\npm\node_modules\@oscharko-dev\keiko`;
+    const fs = fakeDetectorFs(`${root}\\package.json`);
+    const runtimeFacts = productionUpdateFacts(
+      { KEIKO_CLI_BIN_PATH: `${root}\\dist\\cli\\index.js` },
+      fs,
+    );
+    expect(detectUpdateInstallMode(runtimeFacts, {}, fs)).toMatchObject({
+      status: "supported",
+      packageManager: "npm",
+      installRoot: root,
+    });
+  });
+
+  it.each([
+    String.raw`\\?\C:\profiles\npm`,
+    String.raw`\\.\pipe\npm`,
+    String.raw`\\profiles\staff\..\npm`,
+    String.raw`\\profiles\staff\node_modules\npm`,
+  ])("refuses a noncanonical global target at %s", (prefix) => {
+    const packageRoot = `${prefix}\\node_modules\\@oscharko-dev\\keiko`;
+    expect(detectUpdateInstallMode(facts({ packageRoot }), {}, fakeFiles({}))).toMatchObject({
+      status: "unsupported",
+      reason: "unknown-path",
+    });
+  });
+
   it("infers Yarn from an env-free Yarn global bin path", () => {
     const runtimeFacts = productionUpdateFacts(
       { KEIKO_CLI_BIN_PATH: `${YARN_ROOT}/dist/cli/index.js` },

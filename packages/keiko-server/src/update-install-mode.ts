@@ -3,6 +3,7 @@ import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CommandRule } from "@oscharko-dev/keiko-tools";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { isWindowsNpmShare } from "./repository-relay/packageSourceFiles.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { processServerLogSinkFor } from "./process-log-sink.js";
 import type {
@@ -100,7 +101,9 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
 }
 
 function pathApiFor(value: string): PathApi {
-  return value.includes("\\") || /^[a-z]:[\\/]/iu.test(value) ? win32 : nativePathApi;
+  return value.includes("\\") || /^[a-z]:[\\/]/iu.test(value) || isWindowsNpmShare(value)
+    ? win32
+    : nativePathApi;
 }
 
 function findPackageRoot(
@@ -174,11 +177,15 @@ function isStableNpmPrefix(prefix: string, separator: string): boolean {
   );
 }
 
+function windowsNpmRoot(root: string): boolean {
+  return /^[a-z]:[\\/]/iu.test(root) || isWindowsNpmShare(root);
+}
+
 // npm's global layout is <prefix>/node_modules on Windows and <prefix>/lib/node_modules
 // elsewhere. The reviewed package must be exactly there.
 export function reviewedNpmPrefix(root: string | undefined): string | undefined {
   if (root === undefined) return undefined;
-  const windows = /^[a-z]:[\\/]/iu.test(root);
+  const windows = windowsNpmRoot(root);
   const paths = windows ? win32 : posix;
   const directory = windows ? root.replaceAll("/", "\\") : root;
   if (!paths.isAbsolute(directory)) return undefined;

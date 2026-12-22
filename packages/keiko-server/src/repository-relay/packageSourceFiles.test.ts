@@ -45,6 +45,27 @@ describe("package source file locations", () => {
     ).toBe("C:\\Program Files\\nodejs\\etc\\npmrc");
   });
 
+  it("uses npm's Windows profile prefix unless the operator supplied a more specific path", () => {
+    const location = {
+      platform: "win32",
+      execPath: "C:/Program Files/nodejs/node.exe",
+      realHome: "C:/Users/p",
+    } as const;
+    const profile = { AppData: "D:/Roaming Profile" };
+    const custom = { ...profile, NPM_CONFIG_PREFIX: "E:/tools" };
+    expect(npmGlobalConfigPath({ ...location, env: profile })).toBe(
+      String.raw`D:\Roaming Profile\npm\etc\npmrc`,
+    );
+    expect(npmGlobalConfigPath({ ...location, env: custom })).toBe(String.raw`E:\tools\etc\npmrc`);
+    expect(
+      npmGlobalConfigPath({
+        ...location,
+        env: { ...custom, npm_config_globalconfig: "F:/corp/npmrc" },
+      }),
+    ).toBe(String.raw`F:\corp\npmrc`);
+    expect(npmGlobalConfigPath(linux({ APPDATA: "D:/Roaming" }))).toBe("/opt/node/etc/npmrc");
+  });
+
   it("lists pip's files lowest precedence first, PIP_CONFIG_FILE last", () => {
     expect(pipConfigPaths(linux({ PIP_CONFIG_FILE: "/x/pip.conf" }))).toEqual([
       "/etc/xdg/pip/pip.conf",
@@ -152,6 +173,7 @@ describe("readPackageSourceFile", () => {
     };
     const read = (path: string): string | undefined => files[path];
     expect(readNpmConfigFiles(linux(), read)).toEqual({
+      globalPath: "/opt/node/etc/npmrc",
       userPath: "/home/p/.npmrc",
       user: "user",
       global: "global",

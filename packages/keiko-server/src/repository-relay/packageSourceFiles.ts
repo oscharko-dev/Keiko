@@ -2,6 +2,8 @@ import { lstatSync, readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { isWindowsOrdinaryPathComponent } from "../windowsHostPath.js";
+import { npmrcEntries } from "./npmRepositoryCredentials.js";
 
 /**
  * Where the person's and the administrator's package-manager configuration lives (#4877). Keiko
@@ -24,7 +26,7 @@ export interface PackageSourceLocation {
   /** Keiko's own process environment. */
   readonly env: PackageSourceEnv;
   readonly platform: NodeJS.Platform;
-  /** The Node executable Keiko runs on; npm's default global prefix derives from it. */
+  /** The Node executable Keiko runs on, used when npm has no configured prefix. */
   readonly execPath: string;
 }
 
@@ -125,20 +127,63 @@ export function npmUserConfigPath(location: PackageSourceLocation): string {
   );
 }
 
-/** npm's global prefix: `npm_config_prefix`, or the folder the Node executable is installed in. */
-function npmPrefix(location: PackageSourceLocation): string {
-  const configured = packageSourceEnvValue(location.env, "npm_config_prefix");
-  if (configured !== undefined) return configured;
-  const binDir = pathDirname(location.platform, location.execPath);
-  return location.platform === "win32" ? binDir : pathDirname(location.platform, binDir);
+function ordinaryShareComponent(part: string): boolean {
+  return (
+    part !== "" &&
+    !part.endsWith(".") &&
+    !part.endsWith(" ") &&
+    !part.includes("\0") &&
+    !/[?*"<>\r\n|]/u.test(part) &&
+    isWindowsOrdinaryPathComponent(part)
+  );
 }
 
-/** npm's global configuration: `npm_config_globalconfig`, or `<prefix>/etc/npmrc`. */
-export function npmGlobalConfigPath(location: PackageSourceLocation): string {
-  return (
-    packageSourceEnvValue(location.env, "npm_config_globalconfig") ??
-    pathJoin(location.platform, npmPrefix(location), "etc", "npmrc")
-  );
+/** An ordinary redirected profile share. Device namespaces cannot name an npm installation. */
+export function isWindowsNpmShare(value: string): boolean {
+  const path = value.replaceAll("/", "\\");
+  if (!path.startsWith("\\\\")) return false;
+  const parts = path.slice(2).split("\\");
+  if (parts.at(-1) === "") parts.pop();
+  return parts.length >= 2 && parts.every(ordinaryShareComponent);
+}
+
+function npmPath(path: string, location: PackageSourceLocation): string | undefined {
+  const absolute = absolutePackageConfigPath(path, location);
+  if (location.platform === "win32" && absolute?.startsWith("\\\\") && !isWindowsNpmShare(absolute))
+    return undefined;
+  return absolute;
+}
+
+// npm 11's Windows distribution sets its prefix to %APPDATA%\npm. Resolve the profile
+// before joining the suffix so a drive-relative folder or incomplete share cannot become absolute.
+function defaultNpmPrefix(location: PackageSourceLocation): string | undefined {
+  if (location.platform === "win32") {
+    const roaming = windowsFolder(location, "APPDATA");
+    if (roaming !== undefined) {
+      const folder = npmPath(roaming, location);
+      return folder === undefined ? undefined : win32.join(folder, "npm");
+    }
+  }
+  const binDir = pathDirname(location.platform, location.execPath);
+  const base = location.platform === "win32" ? binDir : posix.dirname(binDir);
+  const prefix = location.env.PREFIX;
+  return npmPath(prefix === "" ? base : (prefix ?? base), location);
+}
+
+/** npm reads user settings before locating its global file. Environment wins per key. */
+export function npmGlobalConfigPath(
+  location: PackageSourceLocation,
+  user?: string,
+): string | undefined {
+  const entries = user === undefined ? undefined : npmrcEntries(user);
+  const global =
+    packageSourceEnvValue(location.env, "npm_config_globalconfig") ?? entries?.get("globalconfig");
+  if (global !== undefined) return npmPath(global, location);
+  const configured =
+    packageSourceEnvValue(location.env, "npm_config_prefix") ?? entries?.get("prefix");
+  const prefix =
+    configured === undefined ? defaultNpmPrefix(location) : npmPath(configured, location);
+  return prefix === undefined ? undefined : pathJoin(location.platform, prefix, "etc", "npmrc");
 }
 
 // The launch directory can be a checkout. Only a fixed host path or an explicit home
@@ -157,40 +202,45 @@ function absolutePackageConfigPath(
   return absolute;
 }
 
-/** Resolve both settings before reading either file, including for a native run. */
-export function operatorNpmConfig(
-  location: PackageSourceLocation,
-): PackageSourceLocation | undefined {
-  const user = absolutePackageConfigPath(npmUserConfigPath(location), location);
-  const global = absolutePackageConfigPath(npmGlobalConfigPath(location), location);
-  if (user === undefined || global === undefined) return undefined;
-  return { ...location, env: { npm_config_userconfig: user, npm_config_globalconfig: global } };
-}
-
 export interface NpmConfigFiles {
   /** Where npm reads the user configuration; the file may not exist. */
   readonly userPath: string | undefined;
+  /** The global configuration selected from the same user file and environment. */
+  readonly globalPath: string | undefined;
   readonly user: string | undefined;
   readonly global: string | undefined;
   /** How many of the two files exist but were refused; their registry is then unknown. */
   readonly refused: number;
 }
 
+const REFUSED_NPM_FILES: NpmConfigFiles = Object.freeze({
+  userPath: undefined,
+  globalPath: undefined,
+  user: undefined,
+  global: undefined,
+  refused: 1,
+});
+
 export function readNpmConfigFiles(
   location: PackageSourceLocation,
   read: PackageSourceFileReader = readPackageSourceFile,
+  readUser: PackageSourceFileReader = read,
 ): NpmConfigFiles {
-  const resolved = operatorNpmConfig(location);
-  if (resolved === undefined)
-    return { userPath: undefined, user: undefined, global: undefined, refused: 1 };
-  const userPath = npmUserConfigPath(resolved);
-  const user = read(userPath);
-  const global = read(npmGlobalConfigPath(resolved));
+  const userPath = npmPath(npmUserConfigPath(location), location);
+  // Reject ambiguous operator paths before either reader can access the launch directory.
+  const initial = npmGlobalConfigPath(location);
+  if (userPath === undefined || initial === undefined) return REFUSED_NPM_FILES;
+  const user = readUser(userPath);
+  if (isRefusedFile(user)) return REFUSED_NPM_FILES;
+  const globalPath = user === undefined ? initial : npmGlobalConfigPath(location, user);
+  if (globalPath === undefined) return REFUSED_NPM_FILES;
+  const global = read(globalPath);
   return {
     userPath,
-    user: isRefusedFile(user) ? undefined : user,
+    globalPath,
+    user,
     global: isRefusedFile(global) ? undefined : global,
-    refused: [user, global].filter(isRefusedFile).length,
+    refused: isRefusedFile(global) ? 1 : 0,
   };
 }
 

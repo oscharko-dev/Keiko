@@ -60,6 +60,111 @@ describe("registryAuthorization (#4877)", () => {
   });
 });
 
+describe("Windows npm configuration lookup (#4877)", () => {
+  const profile = String.raw`\\profiles\staff\p\Roaming`;
+  const global = String.raw`\\profiles\staff\p\Roaming\npm\etc\npmrc`;
+  const user = String.raw`C:\Users\p\.npmrc`;
+  const windows = {
+    platform: "win32",
+    realHome: "C:/Users/p",
+    execPath: "C:/Node/node.exe",
+  } as const;
+
+  it("uses one redirected global file for verification, update checks and the private install", () => {
+    const env = { APPDATA: profile };
+    const options = {
+      ...windows,
+      read: reader({
+        [global]: `registry=${NEXUS}\ncafile=C:/certs/corp.pem`,
+        [user]: "@oscharko-dev:registry=https://packages.example.test/",
+        [String.raw`C:\Node\etc\npmrc`]: "registry=https://other.example.test/",
+      }),
+    };
+    expect(verifierDependencyRegistry(env, undefined, options)).toEqual({ url: NEXUS });
+    expect(updateNpmPackageSource(env, options)).toMatchObject({
+      status: "configured",
+      registryUrl: "https://packages.example.test/",
+      via: "scoped",
+    });
+    expect(updateCommandEnvironment(env, undefined, options)).toEqual({
+      npm_config_userconfig: user,
+      npm_config_globalconfig: global,
+      NODE_USE_SYSTEM_CA: "1",
+    });
+  });
+
+  it.each([
+    { settings: "prefix=E:/custom", overrides: {}, path: String.raw`E:\custom\etc\npmrc` },
+    {
+      settings: "prefix=E:/custom",
+      overrides: { NPM_CONFIG_PREFIX: "F:/tools" },
+      path: String.raw`F:\tools\etc\npmrc`,
+    },
+    {
+      settings: "globalconfig=E:/etc/site",
+      overrides: { npm_config_prefix: "F:/tools" },
+      path: String.raw`E:\etc\site`,
+    },
+    {
+      settings: "globalconfig=E:/etc/site",
+      overrides: { NPM_CONFIG_GLOBALCONFIG: "F:/corp" },
+      path: String.raw`F:\corp`,
+    },
+  ])("pins $path from the effective npm settings", ({ settings, overrides, path }) => {
+    const reads: string[] = [];
+    const env = { APPDATA: profile, ...overrides };
+    const files = reader({ [user]: settings, [path]: `registry=${NEXUS}` });
+    const options = {
+      ...windows,
+      read(file: string): string | undefined {
+        reads.push(file);
+        return files(file);
+      },
+    };
+    expect(updateCommandEnvironment(env, undefined, options).npm_config_globalconfig).toBe(path);
+    expect(reads).toEqual([user, path]);
+    expect(updateNpmPackageSource(env, options)).toMatchObject({ registryUrl: NEXUS });
+    expect(verifierDependencyRegistry(env, undefined, options)).toEqual({ url: NEXUS });
+  });
+
+  it.each([
+    "profile",
+    "D:roaming",
+    String.raw`\roaming`,
+    String.raw`\\profiles`,
+    String.raw`\\?\C:\profile`,
+  ])("refuses an ambiguous roaming folder %s without guessing another registry", (APPDATA) => {
+    const env = { APPDATA };
+    const options = { ...windows, read: reader({}) };
+    expect(updateNpmPackageSource(env, options).status).toBe("refused");
+    expect(verifierDependencyRegistry(env, undefined, options)).toBe("unusable");
+    expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+  });
+
+  it.each(["prefix=./project", "globalconfig=${HOME}/npmrc"])(
+    "refuses an unresolved path in the operator file (%s)",
+    (settings) => {
+      const env = { APPDATA: profile };
+      const options = { ...windows, read: reader({ [user]: settings }) };
+      expect(updateNpmPackageSource(env, options).status).toBe("refused");
+      expect(verifierDependencyRegistry(env, undefined, options)).toBe("unusable");
+      expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+    },
+  );
+
+  it("stops every caller when the redirected file is unreadable", () => {
+    const env = { APPDATA: profile };
+    const options = {
+      ...windows,
+      read: (path: string): typeof REFUSED_PACKAGE_SOURCE_FILE | undefined =>
+        path === global ? REFUSED_PACKAGE_SOURCE_FILE : undefined,
+    };
+    expect(updateNpmPackageSource(env, options).status).toBe("refused");
+    expect(verifierDependencyRegistry(env, undefined, options)).toBe("unusable");
+    expect(() => updateCommandEnvironment(env, undefined, options)).toThrow();
+  });
+});
+
 describe("updateCommandEnvironment (#4877)", () => {
   it.each([
     ["_authToken=${NPM_TOKEN}", TOKEN],

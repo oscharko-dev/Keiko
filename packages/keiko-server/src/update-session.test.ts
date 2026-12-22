@@ -339,7 +339,7 @@ describe("UpdateSessionManager", () => {
     const manager = createTestUpdateSessionManager({
       detector: () => supportedMode("npm"),
       processEnv: {
-        NPM_CONFIG_USERCONFIG: "/corp/home/.npmrc",
+        NPM_CONFIG_USERCONFIG: resolve("corp/home/.npmrc"),
         npm_config_registry: "https://nexus.example.test/repository/npm-group/",
       },
       egress: () => ({
@@ -357,7 +357,7 @@ describe("UpdateSessionManager", () => {
     await waitForPhase(manager, "restart-required");
 
     expect(deps[0]?.policy.pinnedEnv).toMatchObject({
-      npm_config_userconfig: "/corp/home/.npmrc",
+      npm_config_userconfig: resolve("corp/home/.npmrc"),
       npm_config_registry: "https://nexus.example.test/repository/npm-group/",
       npm_config_https_proxy: "http://proxy.example.test:3128",
       npm_config_noproxy: "nexus.example.test",
@@ -375,11 +375,28 @@ describe("UpdateSessionManager", () => {
       packageRoot: String.raw`C:\Users\Alice\AppData\Roaming\npm\node_modules\@oscharko-dev\keiko`,
       prefix: String.raw`C:\Users\Alice\AppData\Roaming\npm`,
     },
+    {
+      packageRoot: String.raw`\\profiles\staff\p\Roaming\npm\node_modules\@oscharko-dev\keiko`,
+      prefix: String.raw`\\profiles\staff\p\Roaming\npm`,
+    },
   ])("pins npm to the reviewed global installation at $prefix", async ({ packageRoot, prefix }) => {
     const prefixes: (string | undefined)[] = [];
     const manager = createTestUpdateSessionManager({
-      detector: () => detectUpdateInstallMode(facts({ packageRoot })),
-      processEnv: { NPM_CONFIG_PREFIX: "/different/installation" },
+      detector: () =>
+        detectUpdateInstallMode(
+          facts({ packageRoot }),
+          {},
+          {
+            existsSync: () => false,
+            readFileSync: () => "",
+            realpathSync: (file) => file,
+            lstatSync: () => ({ isSymbolicLink: (): boolean => false }),
+          },
+        ),
+      processEnv: {
+        NPM_CONFIG_USERCONFIG: resolve("cfg/user/npmrc"),
+        NPM_CONFIG_PREFIX: resolve("different/installation"),
+      },
       runCommandImpl: (_input, runDeps) => {
         prefixes.push(runDeps.policy.pinnedEnv?.npm_config_prefix);
         return Promise.resolve(commandResult());
@@ -418,13 +435,28 @@ describe("UpdateSessionManager", () => {
   it.each([
     { env: { NPM_CONFIG_GLOBALCONFIG: "cfg/admin/npmrc" }, globalPath: "cfg/admin/npmrc" },
     { env: { NPM_CONFIG_PREFIX: "cfg/tools" }, globalPath: "cfg/tools/etc/npmrc" },
+  ])("refuses a checkout-relative update source before spawn ($globalPath)", async ({ env }) => {
+    const runCommandImpl = vi.fn(() => Promise.resolve(commandResult()));
+    const manager = createTestUpdateSessionManager({
+      detector: () => supportedMode("npm"),
+      processEnv: env,
+      runCommandImpl,
+    });
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+    expect(runCommandImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { env: { NPM_CONFIG_GLOBALCONFIG: resolve("cfg/admin/npmrc") }, globalPath: "cfg/admin/npmrc" },
+    { env: { NPM_CONFIG_PREFIX: resolve("cfg/tools") }, globalPath: "cfg/tools/etc/npmrc" },
   ])(
-    "keeps relative npm configuration anchored across the private spawn ($globalPath)",
+    "keeps absolute npm configuration anchored across the private spawn ($globalPath)",
     async ({ env, globalPath }) => {
       const spawned: { cwd?: string; user?: string; global?: string } = {};
       const manager = createTestUpdateSessionManager({
         detector: () => supportedMode("npm"),
-        processEnv: { NPM_CONFIG_USERCONFIG: "cfg/user/npmrc", ...env },
+        processEnv: { NPM_CONFIG_USERCONFIG: resolve("cfg/user/npmrc"), ...env },
         runCommandImpl: (input, runDeps) =>
           runCommand(input, {
             ...runDeps,
