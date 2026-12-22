@@ -25,11 +25,15 @@ function answeredResult(
 ): AskHumanResult {
   const marker = repeat ? { repeat: true as const } : {};
   if (kind === "needs_permission") {
+    // Built field by field: even a stored option never reaches a permission answer.
     return {
       status: "answered",
       requestId,
       kind,
-      answer,
+      answer: {
+        ...(answer.text === undefined ? {} : { text: answer.text }),
+        material: answer.material,
+      },
       authority: "none",
       permission: "not_granted",
       instruction: ASK_HUMAN_PERMISSION_INSTRUCTION,

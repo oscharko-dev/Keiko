@@ -3,7 +3,6 @@ import { ASK_HUMAN_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/ask-huma
 import { redactContent, sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   floorAnswer,
-  isWellFormedText,
   parseAskHumanResponse,
   utf8Bytes,
   type AskHumanMaterialBounds,
@@ -129,6 +128,57 @@ describe("parseAskHumanResponse", () => {
     expect(reason({ ...parts, text: "x".repeat(7) }, 0, SMALL)).toBe("ok");
   });
 
+  it("refuses a lone surrogate or a bidi override in a material title", () => {
+    expect(reason({ action: "answer", material: [{ title: "half \ud83d", text: "a" }] })).toBe(
+      "material_rejected",
+    );
+    expect(reason({ action: "answer", material: [{ title: "a\u202Eb", text: "a" }] })).toBe(
+      "material_rejected",
+    );
+  });
+
+  it("refuses a text longer than the byte bound before it encodes it", () => {
+    // More UTF-16 units than bytes allowed is too large whatever it holds.
+    expect(reason({ action: "answer", text: "x".repeat(11) }, 0, SMALL)).toBe("invalid_response");
+    expect(reason({ action: "answer", text: "\u00e9".repeat(6) }, 0, SMALL)).toBe(
+      "invalid_response",
+    );
+    expect(reason({ action: "answer", text: "\u00e9".repeat(5) }, 0, SMALL)).toBe("ok");
+  });
+
+  it("never calls a getter in a response or its material", () => {
+    let reads = 0;
+    const getter = (): string => {
+      reads += 1;
+      return "changes on every read";
+    };
+    const response = { action: "answer" };
+    Object.defineProperty(response, "text", { enumerable: true, get: getter });
+    expect(reason(response)).toBe("invalid_response");
+    const item = {};
+    Object.defineProperty(item, "text", { enumerable: true, get: getter });
+    expect(reason({ action: "answer", material: [item] })).toBe("invalid_response");
+    expect(reads).toBe(0);
+  });
+
+  it("refuses a proxy whose traps throw, without throwing itself", () => {
+    const hostile = new Proxy(
+      { action: "decline" },
+      {
+        getPrototypeOf: (): never => {
+          throw new Error("trap");
+        },
+      },
+    );
+    expect(reason(hostile)).toBe("invalid_response");
+  });
+
+  it("refuses material nested deeper than a list of pieces", () => {
+    expect(reason({ action: "answer", material: [{ text: { deep: "a" } }] })).toBe(
+      "material_rejected",
+    );
+  });
+
   it("drops a blank text when an option or material carries the answer", () => {
     expect(
       parseAskHumanResponse({ action: "answer", text: "  ", optionIndex: 0 }, 1, BOUNDS),
@@ -173,6 +223,15 @@ describe("floorAnswer", () => {
     expect(material?.bytes).toBe(utf8Bytes(material?.text ?? ""));
   });
 
+  it("marks material as reduced when the floor changed only its title", () => {
+    const result = answer({
+      action: "answer",
+      material: [{ title: `Key ${TOKEN}`, text: "No secret in the text." }],
+      saveMaterial: false,
+    });
+    expect(result.material[0]).toMatchObject({ text: "No secret in the text.", reduced: true });
+  });
+
   it("keeps personal data and code under the default policy and marks unchanged material", () => {
     const text = "Contact jane@example.com; call open() then connect().";
     const result = answer({ action: "answer", material: [{ text }], saveMaterial: false });
@@ -198,10 +257,7 @@ describe("floorAnswer", () => {
 });
 
 describe("text measures", () => {
-  it("counts UTF-8 bytes and finds lone surrogates", () => {
+  it("counts UTF-8 bytes", () => {
     expect(utf8Bytes("a\u00e9\u{1F600}")).toBe(1 + 2 + 4);
-    expect(isWellFormedText("\u{1F600}")).toBe(true);
-    expect(isWellFormedText("\ud83d")).toBe(false);
-    expect(isWellFormedText("\ude00a")).toBe(false);
   });
 });

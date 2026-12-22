@@ -1,29 +1,37 @@
 import type { AskHumanFailureKind } from "./log.js";
 
+export type AskHumanUnavailableKind = Extract<
+  AskHumanFailureKind,
+  "store-read" | "store-write" | "resume"
+>;
+
+const UNAVAILABLE_MESSAGES: Readonly<Record<AskHumanUnavailableKind, string>> = {
+  "store-read": "The Ask Human store could not be read.",
+  "store-write": "The Ask Human store could not record the change.",
+  resume: "The Ask Human store could not return the request.",
+};
+
 /**
- * The owner could not reach its store, so nothing was shown to the person and no result can be
- * trusted. The failure is already logged; a composition maps it to its own error surface.
+ * A store read or write failed, so the call did not take effect and no result can be trusted. A
+ * request whose store write failed was never shown to the person. The failure is already logged; a
+ * composition maps it to its own error surface.
  */
 export class AskHumanUnavailableError extends Error {
   readonly code = "ASK_HUMAN_UNAVAILABLE";
-  readonly failureKind: Extract<AskHumanFailureKind, "store-write" | "resume">;
+  readonly failureKind: AskHumanUnavailableKind;
 
-  constructor(
-    failureKind: Extract<AskHumanFailureKind, "store-write" | "resume">,
-    options?: { readonly cause?: unknown },
-  ) {
-    super(
-      failureKind === "resume"
-        ? "The Ask Human store could not return the request."
-        : "The Ask Human store could not record the request.",
-      options,
-    );
+  constructor(failureKind: AskHumanUnavailableKind, options?: { readonly cause?: unknown }) {
+    super(UNAVAILABLE_MESSAGES[failureKind], options);
     this.name = "AskHumanUnavailableError";
     this.failureKind = failureKind;
   }
 }
 
-/** Too many concurrent writers changed the same run; the bound stops a runaway retry loop. */
+/**
+ * Concurrent writers kept changing the same run or request until the retry bound stopped a runaway
+ * loop. The store was reachable and nothing was written by this call; it is logged as
+ * `store-contention`, and the caller may try again.
+ */
 export class AskHumanContentionError extends Error {
   readonly code = "ASK_HUMAN_CONTENTION";
 

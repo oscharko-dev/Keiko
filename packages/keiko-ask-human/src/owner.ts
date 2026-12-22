@@ -5,9 +5,11 @@
 
 import { randomUUID } from "node:crypto";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
+import { redactContent } from "@oscharko-dev/keiko-security";
 import {
   ASK_HUMAN_LIMITS,
   type AskHumanCallResult,
+  type AskHumanMaterial,
   type AskHumanRequestInput,
   type AskHumanRespondOutcome,
   type AskHumanResponseRefusal,
@@ -15,8 +17,17 @@ import {
   type AskHumanResumption,
   type AskHumanSurface,
 } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
-import { AskHumanContentionError, AskHumanUnavailableError } from "./errors.js";
-import { recordAskHumanFailure, recordAskHumanRequest, type AskHumanLogScope } from "./log.js";
+import {
+  AskHumanContentionError,
+  AskHumanUnavailableError,
+  type AskHumanUnavailableKind,
+} from "./errors.js";
+import {
+  recordAskHumanFailure,
+  recordAskHumanRequest,
+  type AskHumanLogScope,
+  type AskHumanLoggedRefusal,
+} from "./log.js";
 import type {
   AskHumanClock,
   AskHumanIds,
@@ -26,6 +37,7 @@ import type {
   AskHumanRunRecord,
   AskHumanSettlement,
   AskHumanStore,
+  AskHumanWithdrawReason,
   HumanChannel,
   MaterialSink,
 } from "./ports.js";
@@ -61,6 +73,10 @@ export interface AskHumanRequestTarget {
   readonly correlationId: string;
 }
 
+/**
+ * Bounds a composition may raise, never lower below the defaults of `ASK_HUMAN_LIMITS` (owner
+ * decision "no work-ending limits"): a lower value is refused with a `RangeError`.
+ */
 export interface AskHumanOwnerLimits {
   /** Requests per run; default 20. A runaway-loop guard, raised for ordinary work, never lowered. */
   readonly requestsPerRun?: number;
@@ -122,18 +138,31 @@ type Attempt<T> = T | typeof CONFLICT;
 const DEFAULT_IDS: AskHumanIds = { requestId: randomUUID, materialId: randomUUID };
 const DEFAULT_CLOCK: AskHumanClock = { now: Date.now };
 
-function positiveLimit(value: number | undefined, fallback: number, name: string): number {
+/** Production limits start at the defaults; only the test seam may go below them. */
+type LimitFloor = "default" | "one";
+
+function limitValue(
+  value: number | undefined,
+  fallback: number,
+  name: string,
+  floor: LimitFloor,
+): number {
   if (value === undefined) return fallback;
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new RangeError(`The Ask Human limit ${name} must be a positive integer.`);
+  const minimum = floor === "default" ? fallback : 1;
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new RangeError(
+      `The Ask Human limit ${name} must be an integer of at least ${String(minimum)}.`,
+    );
   }
   return value;
 }
 
-function depsOf(options: AskHumanOwnerOptions): Deps {
+function depsOf(options: AskHumanOwnerOptions, floor: LimitFloor): Deps {
   const limits = options.limits ?? {};
+  const positiveLimit = (value: number | undefined, fallback: number, name: string): number =>
+    limitValue(value, fallback, name, floor);
   return {
-    store: options.store,
+    store: classifiedStore(options.store),
     channel: options.channel,
     log: options.log,
     materialSink: options.materialSink,
@@ -174,19 +203,69 @@ async function retrying<T>(attempt: () => Promise<Attempt<T>>): Promise<T> {
   throw new AskHumanContentionError();
 }
 
-/** A store failure is logged once and surfaces as the typed unavailable error. */
+/** A failed store call, tagged with what it was, so the log names the failing operation. */
+class AskHumanStoreFailure extends Error {
+  readonly operation: "read" | "write";
+
+  constructor(operation: "read" | "write", cause: unknown) {
+    super(`An Ask Human store ${operation} failed.`, { cause });
+    this.name = "AskHumanStoreFailure";
+    this.operation = operation;
+  }
+}
+
+async function storeCall<T>(operation: "read" | "write", call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error: unknown) {
+    throw new AskHumanStoreFailure(operation, error);
+  }
+}
+
+function classifiedStore(store: AskHumanStore): AskHumanStore {
+  return {
+    readRun: (key) => storeCall("read", () => store.readRun(key)),
+    readRequest: (requestId) => storeCall("read", () => store.readRequest(requestId)),
+    findSettled: (key, digest) => storeCall("read", () => store.findSettled(key, digest)),
+    listOpen: (surface) => storeCall("read", () => store.listOpen(surface)),
+    commit: (change) => storeCall("write", () => store.commit(change)),
+  };
+}
+
+/** The error a store failure stands for: the store's own, never the tag. */
+function failureCause(error: unknown): unknown {
+  return error instanceof AskHumanStoreFailure ? error.cause : error;
+}
+
+function storeFailureKind(error: unknown): "store-read" | "store-write" {
+  return error instanceof AskHumanStoreFailure && error.operation === "read"
+    ? "store-read"
+    : "store-write";
+}
+
+/**
+ * A failure of the call is logged once: contention as `store-contention` (the typed contention
+ * error reaches the caller), a failed read as `store-read`, anything else as `store-write`, and every
+ * failure while resuming as `resume`; the latter three surface as the typed unavailable error.
+ */
 async function guarded<T>(
   deps: Deps,
   scope: AskHumanLogScope,
-  failureKind: "store-write" | "resume",
+  path: "call" | "resume",
   work: () => Promise<T>,
 ): Promise<T> {
   try {
     return await work();
   } catch (error: unknown) {
     if (error instanceof AskHumanUnavailableError) throw error;
-    recordAskHumanFailure(deps.log, scope, failureKind, error);
-    throw new AskHumanUnavailableError(failureKind, { cause: error });
+    if (error instanceof AskHumanContentionError) {
+      recordAskHumanFailure(deps.log, scope, "store-contention", error);
+      throw error;
+    }
+    const kind: AskHumanUnavailableKind = path === "resume" ? "resume" : storeFailureKind(error);
+    const cause = failureCause(error);
+    recordAskHumanFailure(deps.log, scope, kind, cause);
+    throw new AskHumanUnavailableError(kind, { cause });
   }
 }
 
@@ -223,28 +302,45 @@ function callScope(
   };
 }
 
-function recordScope(record: AskHumanRequestRecord): AskHumanLogScope {
+/**
+ * The scope of a line about a stored request, written by the call `correlationId`. When that call is
+ * not the one that asked, the asking call's correlation becomes the parent, so the lines join.
+ */
+function recordScope(record: AskHumanRequestRecord, correlationId: string): AskHumanLogScope {
   return {
     surface: record.surface,
-    correlationId: record.correlationId,
-    parentCorrelationId: record.parentCorrelationId,
+    correlationId,
+    parentCorrelationId:
+      correlationId === record.correlationId ? record.parentCorrelationId : record.correlationId,
     kind: record.kind,
     requestId: record.requestId,
   };
 }
 
-/** Shows a stored request; a failure is logged and retried on the next `ask` or `recover`. */
-async function presentRecord(deps: Deps, record: AskHumanRequestRecord): Promise<boolean> {
+async function withdrawRecord(
+  deps: Deps,
+  record: AskHumanRequestRecord,
+  reason: AskHumanWithdrawReason,
+  correlationId: string,
+): Promise<void> {
   try {
-    await deps.channel.present(presentedRequest(record));
+    await deps.channel.withdraw(record.requestId, reason);
   } catch (error: unknown) {
-    recordAskHumanFailure(deps.log, recordScope(record), "channel-present", error);
-    return false;
+    recordAskHumanFailure(deps.log, recordScope(record, correlationId), "channel-withdraw", error);
   }
-  if (record.presentation === "shown") return true;
-  try {
-    // A conflict means the request changed meanwhile (for example, it was answered): nothing to do.
-    await deps.store.commit({
+}
+
+/**
+ * Records that a request is shown. When the request changed after it was read, or was shown before,
+ * it is read again: a card that a late `present` showed for a request settled meanwhile goes away.
+ */
+async function confirmShown(
+  deps: Deps,
+  record: AskHumanRequestRecord,
+  correlationId: string,
+): Promise<void> {
+  if (record.presentation === "pending") {
+    const outcome = await deps.store.commit({
       requests: [
         {
           expectedRevision: record.revision,
@@ -252,41 +348,59 @@ async function presentRecord(deps: Deps, record: AskHumanRequestRecord): Promise
         },
       ],
     });
+    if (outcome === "committed") return;
+  }
+  const current = await deps.store.readRequest(record.requestId);
+  if (current?.settlement !== undefined) {
+    await withdrawRecord(deps, current, "settled", correlationId);
+  }
+}
+
+/** Shows a stored request; a failure is logged and retried on the next `ask`, `resume` or `recover`. */
+async function presentRecord(
+  deps: Deps,
+  record: AskHumanRequestRecord,
+  correlationId: string,
+): Promise<boolean> {
+  const scope = recordScope(record, correlationId);
+  try {
+    await deps.channel.present(presentedRequest(record));
+  } catch (error: unknown) {
+    recordAskHumanFailure(deps.log, scope, "channel-present", error);
+    return false;
+  }
+  try {
+    await confirmShown(deps, record, correlationId);
   } catch (error: unknown) {
     // The person already sees the request; the next ask or recover shows it again, idempotently.
-    recordAskHumanFailure(deps.log, recordScope(record), "store-write", error);
+    recordAskHumanFailure(deps.log, scope, storeFailureKind(error), failureCause(error));
   }
   return true;
 }
 
-async function withdrawRecord(
+/** Shows the run's open request again when no channel has accepted it yet. */
+async function reshowOpen(
   deps: Deps,
-  record: AskHumanRequestRecord,
-  reason: "run_ended" | "stopped_asking",
+  run: AskHumanRunRecord,
+  correlationId: string,
 ): Promise<void> {
-  try {
-    await deps.channel.withdraw(record.requestId, reason);
-  } catch (error: unknown) {
-    recordAskHumanFailure(deps.log, recordScope(record), "channel-withdraw", error);
+  if (run.state !== "active" || run.openRequestId === undefined) return;
+  const open = await deps.store.readRequest(run.openRequestId);
+  if (open?.presentation === "pending" && open.settlement === undefined) {
+    await presentRecord(deps, open, correlationId);
   }
 }
 
-async function duplicateResult(
+function duplicateResult(
   deps: Deps,
   context: AskHumanCallContext,
   openRequestId: string,
   input: AskHumanRequestInput,
-): Promise<AskHumanResult> {
-  const open = await deps.store.readRequest(openRequestId);
-  if (open?.presentation === "pending" && open.settlement === undefined) {
-    await presentRecord(deps, open);
-  }
-  recordAskHumanRequest(
-    deps.log,
-    callScope(context, { kind: input.kind, requestId: openRequestId }),
-    "duplicate",
-    { openCount: 1 },
-  );
+): AskHumanResult {
+  // The line describes this call, which never became a request: its kind, no request id.
+  recordAskHumanRequest(deps.log, callScope(context, { kind: input.kind }), "duplicate", {
+    openCount: 1,
+  });
   return { status: "duplicate", openRequestId };
 }
 
@@ -326,6 +440,11 @@ async function gateCall(
   return undefined;
 }
 
+/** Model-written text is stored and shown only after the credential floor. */
+function floored(deps: Deps, text: string): string {
+  return redactContent(text, deps.floor.contentPolicy, deps.floor.secrets);
+}
+
 function newRecord(
   deps: Deps,
   context: AskHumanCallContext,
@@ -338,10 +457,12 @@ function newRecord(
     requestId: deps.ids.requestId(),
     revision: 1,
     kind: input.kind,
-    question: input.question,
-    why: input.why,
-    ...(input.reference === undefined ? {} : { reference: input.reference }),
-    ...(input.options === undefined ? {} : { options: input.options }),
+    question: floored(deps, input.question),
+    why: floored(deps, input.why),
+    ...(input.reference === undefined ? {} : { reference: floored(deps, input.reference) }),
+    ...(input.options === undefined
+      ? {}
+      : { options: input.options.map((option) => floored(deps, option)) }),
     ...(asker === undefined ? {} : { asker }),
     repeatDigest: digest,
     createdAt: deps.clock.now(),
@@ -373,14 +494,14 @@ async function openRequest(
     requests: [{ next: record }],
   });
   if (outcome === "conflict") return CONFLICT;
-  recordAskHumanRequest(deps.log, recordScope(record), "requested", {
+  recordAskHumanRequest(deps.log, recordScope(record, context.correlationId), "requested", {
     requestDigest: digest,
     questionChars: codePointCount(input.question),
     optionCount: input.options?.length ?? 0,
     openCount: 1,
     requestCount: nextRun.requestCount,
   });
-  await presentRecord(deps, record);
+  await presentRecord(deps, record, context.correlationId);
   return { status: "pending", requestId: record.requestId };
 }
 
@@ -398,9 +519,10 @@ async function ask(
   }
   const { input } = validation;
   const digest = askHumanRepeatDigest(input);
-  return guarded(deps, callScope(context, { kind: input.kind }), "store-write", () =>
+  return guarded(deps, callScope(context, { kind: input.kind }), "call", () =>
     retrying(async () => {
       const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
+      await reshowOpen(deps, run, context.correlationId);
       const gated = await gateCall(deps, context, run, input, digest);
       return gated ?? openRequest(deps, context, run, input, digest);
     }),
@@ -448,27 +570,41 @@ function prepareSettlement(deps: Deps, record: AskHumanRequestRecord, raw: unkno
   };
 }
 
-function refusal(reason: AskHumanResponseRefusal): AskHumanRespondOutcome {
+function refusalOutcome(reason: AskHumanResponseRefusal): AskHumanRespondOutcome {
   return { accepted: false, reason };
+}
+
+/** Writes the material to the sink; false when it failed (logged) or no sink is bound. */
+async function savedBySink(
+  deps: Deps,
+  record: AskHumanRequestRecord,
+  material: readonly AskHumanMaterial[],
+  scope: AskHumanLogScope,
+): Promise<boolean> {
+  if (deps.materialSink === undefined) return false;
+  try {
+    await deps.materialSink.save(material, { requestId: record.requestId, ...runKey(record) });
+    return true;
+  } catch (error: unknown) {
+    recordAskHumanFailure(deps.log, scope, "material-sink", error);
+    return false;
+  }
 }
 
 async function saveMaterial(
   deps: Deps,
   record: AskHumanRequestRecord,
   prepared: PreparedSettlement,
+  correlationId: string,
 ): Promise<void> {
   const { settlement } = prepared;
   if (!prepared.saveMaterial || settlement.outcome !== "answered") return;
   const { material } = settlement.answer;
-  if (material.length === 0 || deps.materialSink === undefined) return;
-  let saved = true;
-  try {
-    await deps.materialSink.save(material, { requestId: record.requestId, ...runKey(record) });
-  } catch (error: unknown) {
-    saved = false;
-    recordAskHumanFailure(deps.log, recordScope(record), "material-sink", error);
-  }
-  recordAskHumanRequest(deps.log, recordScope(record), "saved-to-pod", {
+  if (material.length === 0) return;
+  // A composition without a sink saves nothing; the line still says so.
+  const scope = recordScope(record, correlationId);
+  const saved = await savedBySink(deps, record, material, scope);
+  recordAskHumanRequest(deps.log, scope, "saved-to-pod", {
     attachmentCount: material.length,
     savedToPod: saved,
   });
@@ -478,6 +614,7 @@ async function settleRecord(
   deps: Deps,
   record: AskHumanRequestRecord,
   prepared: PreparedSettlement,
+  correlationId: string,
 ): Promise<Attempt<AskHumanRespondOutcome>> {
   const run = (await deps.store.readRun(runKey(record))) ?? freshRun(record);
   const nextRun: AskHumanRunRecord = {
@@ -497,12 +634,21 @@ async function settleRecord(
   if (outcome === "conflict") return CONFLICT;
   recordAskHumanRequest(
     deps.log,
-    recordScope(record),
+    recordScope(record, correlationId),
     SETTLEMENT_PHASES[prepared.settlement.outcome],
     settlementDetails(record, prepared.settlement),
   );
-  await saveMaterial(deps, record, prepared);
+  await saveMaterial(deps, record, prepared, correlationId);
   return { accepted: true };
+}
+
+function refusedResponse(
+  deps: Deps,
+  scope: AskHumanLogScope,
+  refusal: AskHumanLoggedRefusal,
+): AskHumanRespondOutcome {
+  recordAskHumanRequest(deps.log, scope, "response-refused", { refusal });
+  return refusalOutcome(refusal);
 }
 
 async function respond(
@@ -512,17 +658,23 @@ async function respond(
 ): Promise<AskHumanRespondOutcome> {
   let prepared: Preparation | undefined;
   const scope = { surface: target.surface, correlationId: target.correlationId };
-  return guarded(deps, scope, "store-write", () =>
+  return guarded(deps, scope, "call", () =>
     retrying(async () => {
       const record = await deps.store.readRequest(target.requestId);
-      if (record?.surface !== target.surface) return refusal("unknown_request");
-      if (record.settlement !== undefined) return refusal("already_settled");
-      prepared ??= prepareSettlement(deps, record, raw);
-      if (prepared.ok) return settleRecord(deps, record, prepared.value);
-      if (prepared.reason === "material_rejected") {
-        recordAskHumanFailure(deps.log, recordScope(record), "material-rejected");
+      // An unknown id is never logged: it is caller-chosen text, not a request of this store.
+      if (record?.surface !== target.surface)
+        return refusedResponse(deps, scope, "unknown_request");
+      const lineScope = recordScope(record, target.correlationId);
+      if (record.settlement !== undefined) {
+        return refusedResponse(deps, lineScope, "already_settled");
       }
-      return refusal(prepared.reason);
+      prepared ??= prepareSettlement(deps, record, raw);
+      if (prepared.ok) return settleRecord(deps, record, prepared.value, target.correlationId);
+      if (prepared.reason === "invalid_response") {
+        return refusedResponse(deps, lineScope, "invalid_response");
+      }
+      recordAskHumanFailure(deps.log, lineScope, "material-rejected");
+      return refusalOutcome(prepared.reason);
     }),
   );
 }
@@ -533,9 +685,16 @@ async function claimResume(
 ): Promise<Attempt<AskHumanResumption>> {
   const record = await deps.store.readRequest(target.requestId);
   if (record?.surface !== target.surface) {
+    recordAskHumanRequest(
+      deps.log,
+      { surface: target.surface, correlationId: target.correlationId },
+      "resume-refused",
+      { refusal: "unknown_request" },
+    );
     return { resumed: false, result: { status: "unknown_request", requestId: target.requestId } };
   }
   if (record.settlement === undefined) {
+    if (record.presentation === "pending") await presentRecord(deps, record, target.correlationId);
     return { resumed: false, result: { status: "pending", requestId: record.requestId } };
   }
   const result = settledResult(record, record.settlement);
@@ -549,7 +708,7 @@ async function claimResume(
     ],
   });
   if (outcome === "conflict") return CONFLICT;
-  recordAskHumanRequest(deps.log, recordScope(record), "resumed", {
+  recordAskHumanRequest(deps.log, recordScope(record, target.correlationId), "resumed", {
     waitMs: Math.max(0, record.settlement.settledAt - record.createdAt),
   });
   return { resumed: true, result };
@@ -609,7 +768,7 @@ async function finishRun(
   context: AskHumanCallContext,
   state: "stopped_asking" | "ended",
 ): Promise<void> {
-  const closure = await guarded(deps, callScope(context), "store-write", () =>
+  const closure = await guarded(deps, callScope(context), "call", () =>
     retrying(() => closeRun(deps, context, state)),
   );
   if (!closure.changed) return;
@@ -617,11 +776,12 @@ async function finishRun(
   if (settled?.settlement !== undefined) {
     recordAskHumanRequest(
       deps.log,
-      recordScope(settled),
+      recordScope(settled, context.correlationId),
       SETTLEMENT_PHASES[settled.settlement.outcome],
       settlementDetails(settled, settled.settlement),
     );
-    await withdrawRecord(deps, settled, state === "ended" ? "run_ended" : "stopped_asking");
+    const reason = state === "ended" ? "run_ended" : "stopped_asking";
+    await withdrawRecord(deps, settled, reason, context.correlationId);
   } else if (state === "ended") {
     recordAskHumanRequest(deps.log, callScope(context), "run-ended", { openCount: 0 });
   }
@@ -631,16 +791,21 @@ async function recover(
   deps: Deps,
   scope: { readonly surface: AskHumanSurface; readonly correlationId: string },
 ): Promise<AskHumanRecovery> {
-  const open = await guarded(deps, scope, "resume", () => deps.store.listOpen(scope.surface));
+  const open = await guarded(deps, scope, "call", () => deps.store.listOpen(scope.surface));
   let presented = 0;
   for (const record of open) {
-    if (await presentRecord(deps, record)) presented += 1;
+    // One card after the other keeps the channel's order and its load bounded.
+    if (await presentRecord(deps, record, scope.correlationId)) presented += 1; // NOSONAR typescript:S9382 -- sequential by design
   }
-  return { presented, failed: open.length - presented };
+  const failed = open.length - presented;
+  recordAskHumanRequest(deps.log, scope, "recovered", {
+    openCount: open.length,
+    unshownCount: failed,
+  });
+  return { presented, failed };
 }
 
-export function createAskHumanOwner(options: AskHumanOwnerOptions): AskHumanOwner {
-  const deps = depsOf(options);
+function ownerOver(deps: Deps): AskHumanOwner {
   return {
     ask: (context, rawInput) => ask(deps, context, rawInput),
     respond: (target, rawResponse) => respond(deps, target, rawResponse),
@@ -649,4 +814,17 @@ export function createAskHumanOwner(options: AskHumanOwnerOptions): AskHumanOwne
     endRun: (context) => finishRun(deps, context, "ended"),
     recover: (scope) => recover(deps, scope),
   };
+}
+
+/** The one owner of Ask Human requests over the composition's ports. */
+export function createAskHumanOwner(options: AskHumanOwnerOptions): AskHumanOwner {
+  return ownerOver(depsOf(options, "default"));
+}
+
+/**
+ * Test seam: the same owner, but limits may go below the defaults so a test reaches them in a few
+ * steps. Not exported from the package entry; a composition cannot lower a limit.
+ */
+export function createAskHumanOwnerWithTestLimits(options: AskHumanOwnerOptions): AskHumanOwner {
+  return ownerOver(depsOf(options, "one"));
 }

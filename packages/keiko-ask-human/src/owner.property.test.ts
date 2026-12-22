@@ -1,6 +1,7 @@
 // Seeded property: whatever a model and a person do in whatever order, one run never has more than
 // one open request, never counts more requests than its limit, never shows a request twice at once,
-// and every pending request id stays known to the store.
+// and every pending request id stays known to the store. A second property runs batches of calls
+// concurrently, so the compare-and-set writes of racing calls are exercised, not only their order.
 
 import { describe, expect, it } from "vitest";
 import type { AskHumanRequestInput } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
@@ -110,7 +111,7 @@ async function apply(fixture: Fixture, current: Step, pending: string[][]): Prom
   }
 }
 
-async function expectInvariants(fixture: Fixture, pending: readonly string[][]): Promise<void> {
+async function expectRunInvariants(fixture: Fixture, pending: readonly string[][]): Promise<void> {
   for (const run of [0, 1]) {
     const record = await fixture.store.readRun(context(run));
     const stillOpen: string[] = [];
@@ -125,6 +126,10 @@ async function expectInvariants(fixture: Fixture, pending: readonly string[][]):
       LIMIT,
     );
   }
+}
+
+async function expectInvariants(fixture: Fixture, pending: readonly string[][]): Promise<void> {
+  await expectRunInvariants(fixture, pending);
   const shown = fixture.channel.presented.map((card) => card.requestId);
   expect(new Set(shown).size, "a request is shown once").toBe(shown.length);
 }
@@ -138,6 +143,19 @@ async function replay(steps: readonly Step[]): Promise<void> {
   }
 }
 
+/**
+ * Applies each batch of steps at once. `present` is idempotent by request id, so racing calls may
+ * show a card twice; the run invariants must still hold after every batch.
+ */
+async function replayConcurrently(batches: readonly (readonly Step[])[]): Promise<void> {
+  const fixture = ownerFixture({ limits: { requestsPerRun: LIMIT } });
+  const pending: string[][] = [[], []];
+  for (const batch of batches) {
+    await Promise.all(batch.map((current) => apply(fixture, current, pending)));
+    await expectRunInvariants(fixture, pending);
+  }
+}
+
 describe("ask-human owner property", () => {
   it("keeps one open request and the limit for every interleaving", async () => {
     await checkProperty<Step[]>({
@@ -145,6 +163,16 @@ describe("ask-human owner property", () => {
       generate: arrayOf(step, 1, 60),
       shrink: (steps) => shrinkArray(steps),
       property: replay,
+      runs: 150,
+    });
+  });
+
+  it("keeps one open request and the limit when calls race", async () => {
+    await checkProperty<Step[][]>({
+      name: "ask-human one open request and limit under races",
+      generate: arrayOf(arrayOf(step, 1, 4), 1, 30),
+      shrink: (batches) => shrinkArray(batches),
+      property: replayConcurrently,
       runs: 150,
     });
   });

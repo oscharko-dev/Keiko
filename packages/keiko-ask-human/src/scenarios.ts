@@ -5,7 +5,7 @@
 
 import { deepStrictEqual } from "node:assert/strict";
 import type { AskHumanSurface } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
-import type { AskHumanOwner, AskHumanOwnerLimits } from "./owner.js";
+import type { AskHumanOwner } from "./owner.js";
 import type { AskHumanClock, AskHumanIds, AskHumanLogSink, HumanChannel } from "./ports.js";
 import {
   createManualClock,
@@ -19,7 +19,10 @@ import { ASK_HUMAN_SCENARIOS } from "./scenario-table.js";
 
 export { ASK_HUMAN_SCENARIOS };
 
-/** What a composition provides. Every owner it creates must share one durable state. */
+/**
+ * What a composition provides. Every owner it creates must share one durable state. The scenarios
+ * run with the default limits, so a composition creates its owner exactly as in production.
+ */
 export interface AskHumanScenarioComposition {
   /** Creates an owner over the composition's store, as a separate process would. */
   readonly createOwner: (ports: {
@@ -27,14 +30,13 @@ export interface AskHumanScenarioComposition {
     readonly log: AskHumanLogSink;
     readonly clock: AskHumanClock;
     readonly ids: AskHumanIds;
-    readonly limits?: AskHumanOwnerLimits;
   }) => Promise<AskHumanOwner>;
   /** Drops everything but the durable state, as a process restart does. */
   readonly restart: () => Promise<void>;
 }
 
 /** A request created earlier in the scenario: `request:1` is the first. */
-export type ScenarioRequestRef = `request:${number}`;
+export type ScenarioRequestRef = `request:${string}`;
 
 export type AskHumanScenarioStep =
   | {
@@ -45,6 +47,7 @@ export type AskHumanScenarioStep =
       readonly asker?: unknown;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
+      readonly withdrawn?: readonly ScenarioRequestRef[];
     }
   | {
       readonly step: "respond";
@@ -53,6 +56,7 @@ export type AskHumanScenarioStep =
       readonly response: unknown;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
+      readonly withdrawn?: readonly ScenarioRequestRef[];
     }
   | {
       readonly step: "resume";
@@ -60,6 +64,7 @@ export type AskHumanScenarioStep =
       readonly surface?: AskHumanSurface;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
+      readonly withdrawn?: readonly ScenarioRequestRef[];
     }
   | {
       readonly step: "stop_asking" | "end_run";
@@ -73,6 +78,7 @@ export type AskHumanScenarioStep =
       readonly surface?: AskHumanSurface;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
+      readonly withdrawn?: readonly ScenarioRequestRef[];
     }
   | { readonly step: "restart" }
   | { readonly step: "use_owner"; readonly owner: "first" | "second" }
@@ -84,7 +90,6 @@ export type ExpectedLine = Readonly<Record<string, string | number | boolean>>;
 
 export interface AskHumanScenario {
   readonly name: string;
-  readonly limits?: AskHumanOwnerLimits;
   readonly steps: readonly AskHumanScenarioStep[];
 }
 
@@ -99,6 +104,8 @@ const PROJECTED_FIELDS = [
   "savedToPod",
   "openCount",
   "requestCount",
+  "unshownCount",
+  "refusal",
   "issueCount",
   "optionCount",
   "questionChars",
@@ -187,7 +194,6 @@ async function newOwner(state: RunState): Promise<AskHumanOwner> {
     log: state.log,
     clock: state.clock,
     ids: state.ids,
-    ...(state.scenario.limits === undefined ? {} : { limits: state.scenario.limits }),
   });
 }
 
@@ -241,27 +247,31 @@ async function runControl(state: RunState, step: AskHumanScenarioStep): Promise<
   }
 }
 
+/** Where the log and the withdrawals stood before a step, so a step sees only its own effects. */
+interface StepMark {
+  readonly lines: number;
+  readonly withdrawn: number;
+}
+
 function checkStep(
   state: RunState,
   step: AskHumanScenarioStep,
   result: unknown,
-  from: number,
+  from: StepMark,
 ): void {
   if ("result" in step) {
     deepStrictEqual(normalize(result), step.result, `${where(state)}: result`);
   }
   if ("lines" in step) {
-    const lines = state.log.lines.slice(from).map(project);
+    const lines = state.log.lines.slice(from.lines).map(project);
     deepStrictEqual(lines, step.lines, `${where(state)}: log lines`);
   }
-  if ("withdrawn" in step) {
-    const withdrawn = state.channel.withdrawn.map((entry) => refOf(entry.requestId));
-    deepStrictEqual(
-      withdrawn.slice(-step.withdrawn.length),
-      [...step.withdrawn],
-      `${where(state)}: withdrawn`,
-    );
-  }
+  // Every call step states the cards it withdraws; a step that names none withdraws none.
+  const withdrawn = state.channel.withdrawn
+    .slice(from.withdrawn)
+    .map((entry) => refOf(entry.requestId));
+  const expected = "withdrawn" in step ? (step.withdrawn ?? []) : [];
+  deepStrictEqual(withdrawn, [...expected], `${where(state)}: withdrawn`);
 }
 
 /** Runs one scenario against a composition; throws an assertion error at the first difference. */
@@ -274,18 +284,12 @@ export async function runAskHumanScenario(
   const clock = createManualClock();
   const ids = createSequenceIds("scenario");
   const partial = { composition, scenario, channel, log, clock, ids };
-  const first = await composition.createOwner({
-    channel,
-    log,
-    clock,
-    ids,
-    ...(scenario.limits === undefined ? {} : { limits: scenario.limits }),
-  });
+  const first = await composition.createOwner({ channel, log, clock, ids });
   const state: RunState = { ...partial, owners: { first }, current: "first", step: 0 };
   for (const [index, step] of scenario.steps.entries()) {
     state.step = index;
     if (await runControl(state, step)) continue;
-    const from = log.lines.length;
+    const from = { lines: log.lines.length, withdrawn: channel.withdrawn.length };
     const result = await runCall(state, step);
     checkStep(state, step, result, from);
   }

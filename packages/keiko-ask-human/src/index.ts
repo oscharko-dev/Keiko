@@ -10,7 +10,11 @@ export {
   type AskHumanRecovery,
   type AskHumanRequestTarget,
 } from "./owner.js";
-export { AskHumanContentionError, AskHumanUnavailableError } from "./errors.js";
+export {
+  AskHumanContentionError,
+  AskHumanUnavailableError,
+  type AskHumanUnavailableKind,
+} from "./errors.js";
 export type { AskHumanFailureKind, AskHumanLogPhase } from "./log.js";
 export type {
   AskHumanClock,

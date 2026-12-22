@@ -42,7 +42,10 @@ export type AskHumanSettlement =
   | { readonly outcome: "dismissed"; readonly settledAt: number }
   | { readonly outcome: "run_ended"; readonly settledAt: number };
 
-/** A request as plain, serializable data: pending is stored data, never a held connection. */
+/**
+ * A request as plain, serializable data: pending is stored data, never a held connection. The
+ * model-written texts (question, why, reference, options) are stored after the credential floor.
+ */
 export interface AskHumanRequestRecord extends AskHumanRunKey {
   readonly requestId: string;
   readonly revision: number;
@@ -52,7 +55,7 @@ export interface AskHumanRequestRecord extends AskHumanRunKey {
   readonly reference?: string;
   readonly options?: readonly string[];
   readonly asker?: AskHumanAsker;
-  /** SHA-256 hex over kind, question, reference and options (normalized). */
+  /** SHA-256 hex over kind, question, reference and options as the model sent them (normalized). */
   readonly repeatDigest: string;
   readonly createdAt: number;
   readonly correlationId: string;
@@ -92,7 +95,11 @@ export interface AskHumanStore {
   readonly commit: (change: AskHumanCommit) => Promise<"committed" | "conflict">;
 }
 
-export type AskHumanWithdrawReason = "run_ended" | "stopped_asking";
+/**
+ * Why a card goes away without an answer from it: the run ended, the person stopped asking, or the
+ * request was already settled elsewhere when a late `present` showed it.
+ */
+export type AskHumanWithdrawReason = "run_ended" | "stopped_asking" | "settled";
 
 /**
  * Shows a request to the person. Both calls are idempotent by `requestId` and must not depend on

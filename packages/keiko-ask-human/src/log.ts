@@ -3,6 +3,7 @@
 // answer, the reference, titles, file names, paths or URLs. Writing a line never becomes the failure
 // it describes: a throwing sink is counted as loss and the request goes on.
 
+import { types } from "node:util";
 import type {
   AskHumanKind,
   AskHumanSurface,
@@ -16,6 +17,70 @@ import {
 import { securityErrorKind } from "@oscharko-dev/keiko-security";
 import type { AskHumanLogSink } from "./ports.js";
 
+const PHASES = [
+  "requested",
+  "answered",
+  "declined",
+  "dismissed",
+  "duplicate",
+  "budget-exhausted",
+  "run-ended",
+  "resumed",
+  "saved-to-pod",
+  "refused",
+  "response-refused",
+  "resume-refused",
+  "recovered",
+] as const;
+
+export type AskHumanLogPhase = (typeof PHASES)[number];
+
+const FAILURE_KINDS = [
+  "store-read",
+  "store-write",
+  "store-contention",
+  "resume",
+  "material-rejected",
+  "channel-present",
+  "channel-withdraw",
+  "material-sink",
+] as const;
+
+export type AskHumanFailureKind = (typeof FAILURE_KINDS)[number];
+
+/** Why a response or a resume was refused; `material_rejected` writes a failure line instead. */
+const LOGGED_REFUSALS = ["unknown_request", "already_settled", "invalid_response"] as const;
+
+export type AskHumanLoggedRefusal = (typeof LOGGED_REFUSALS)[number];
+
+// The op-catalog generator reads registrations from source and resolves only constants declared in
+// this module, so the contract's closed lists are restated here; `log.test.ts` pins them equal.
+export const LOGGED_SURFACES = [
+  "chat",
+  "workbench",
+  "project-pod",
+  "standalone",
+] as const satisfies readonly AskHumanSurface[];
+export const LOGGED_KINDS = [
+  "missing_knowledge",
+  "needs_internet",
+  "needs_permission",
+  "unclear_request",
+] as const satisfies readonly AskHumanKind[];
+
+const COUNT = { type: "integer", dataClass: "count", required: false } as const;
+const FLAG = { type: "boolean", dataClass: "closed-enum", required: false } as const;
+
+// The fields both operations share: the closed surface and kind, the request id, and the
+// completeness and loss states every line carries.
+const SHARED_FIELDS = {
+  surface: { type: "string", dataClass: "closed-enum", required: true, values: LOGGED_SURFACES },
+  kind: { type: "string", dataClass: "closed-enum", required: false, values: LOGGED_KINDS },
+  requestId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
+  completeness: { type: "string", dataClass: "completeness-state", required: true },
+  loss: { type: "string", dataClass: "loss-state", required: true },
+} as const;
+
 const ASK_HUMAN_REQUEST = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -24,50 +89,22 @@ const ASK_HUMAN_REQUEST = defineActivityLogOperation({
   owner: "keiko-ask-human",
   emitter: "log.recordAskHumanRequest",
   fields: {
-    phase: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: [
-        "requested",
-        "answered",
-        "declined",
-        "dismissed",
-        "duplicate",
-        "budget-exhausted",
-        "run-ended",
-        "resumed",
-        "saved-to-pod",
-        "refused",
-      ],
-    },
-    surface: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["chat", "workbench", "project-pod", "standalone"],
-    },
-    kind: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: false,
-      values: ["missing_knowledge", "needs_internet", "needs_permission", "unclear_request"],
-    },
-    requestId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
+    ...SHARED_FIELDS,
+    phase: { type: "string", dataClass: "closed-enum", required: true, values: PHASES },
     requestDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    questionChars: { type: "integer", dataClass: "count", required: false },
-    optionCount: { type: "integer", dataClass: "count", required: false },
-    attachmentCount: { type: "integer", dataClass: "count", required: false },
-    attachmentBytes: { type: "integer", dataClass: "count", required: false },
-    redactedAttachmentCount: { type: "integer", dataClass: "count", required: false },
-    issueCount: { type: "integer", dataClass: "count", required: false },
-    openCount: { type: "integer", dataClass: "count", required: false },
-    requestCount: { type: "integer", dataClass: "count", required: false },
+    questionChars: COUNT,
+    optionCount: COUNT,
+    attachmentCount: COUNT,
+    attachmentBytes: COUNT,
+    redactedAttachmentCount: COUNT,
+    issueCount: COUNT,
+    openCount: COUNT,
+    requestCount: COUNT,
+    unshownCount: COUNT,
+    refusal: { type: "string", dataClass: "closed-enum", required: false, values: LOGGED_REFUSALS },
     waitMs: { type: "integer", dataClass: "duration", required: false },
-    repeat: { type: "boolean", dataClass: "closed-enum", required: false },
-    savedToPod: { type: "boolean", dataClass: "closed-enum", required: false },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    repeat: FLAG,
+    savedToPod: FLAG,
   },
   causal: "correlation",
   lifecycle: "state",
@@ -85,32 +122,13 @@ const ASK_HUMAN_REQUEST_FAILED = defineActivityLogOperation({
   owner: "keiko-ask-human",
   emitter: "log.recordAskHumanFailure",
   fields: {
+    ...SHARED_FIELDS,
     failureKind: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: [
-        "store-write",
-        "resume",
-        "material-rejected",
-        "channel-present",
-        "channel-withdraw",
-        "material-sink",
-      ],
+      values: FAILURE_KINDS,
     },
-    surface: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["chat", "workbench", "project-pod", "standalone"],
-    },
-    kind: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: false,
-      values: ["missing_knowledge", "needs_internet", "needs_permission", "unclear_request"],
-    },
-    requestId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     causeChain: {
       type: "string-array",
       dataClass: "error-kind",
@@ -118,15 +136,15 @@ const ASK_HUMAN_REQUEST_FAILED = defineActivityLogOperation({
       maxLength: 128,
       maxItems: 5,
     },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
   },
   causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["ask-human-request"],
   proofIds: [
+    "ask-human.request.failed.store-read",
     "ask-human.request.failed.store-write",
+    "ask-human.request.failed.store-contention",
     "ask-human.request.failed.resume",
     "ask-human.request.failed.material-rejected",
     "ask-human.request.failed.channel-present",
@@ -136,28 +154,10 @@ const ASK_HUMAN_REQUEST_FAILED = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
-export type AskHumanLogPhase =
-  | "requested"
-  | "answered"
-  | "declined"
-  | "dismissed"
-  | "duplicate"
-  | "budget-exhausted"
-  | "run-ended"
-  | "resumed"
-  | "saved-to-pod"
-  | "refused";
-
-export type AskHumanFailureKind =
-  | "store-write"
-  | "resume"
-  | "material-rejected"
-  | "channel-present"
-  | "channel-withdraw"
-  | "material-sink";
-
 const FAILURE_ERROR_KINDS: Readonly<Record<AskHumanFailureKind, ActivityLogErrorKind>> = {
+  "store-read": "read-failed",
   "store-write": "write-failed",
+  "store-contention": "conflict",
   resume: "unavailable",
   "material-rejected": "validation-failed",
   "channel-present": "unavailable",
@@ -165,7 +165,29 @@ const FAILURE_ERROR_KINDS: Readonly<Record<AskHumanFailureKind, ActivityLogError
   "material-sink": "write-failed",
 };
 
-/** Where a line belongs: the request's own correlation, so every line of one request joins. */
+// A store failure is a real failure (`error`); the others degrade one step and the request goes on.
+const FAILURE_LEVELS: Readonly<Record<AskHumanFailureKind, "warn" | "error">> = {
+  "store-read": "error",
+  "store-write": "error",
+  "store-contention": "error",
+  resume: "error",
+  "material-rejected": "warn",
+  "channel-present": "warn",
+  "channel-withdraw": "warn",
+  "material-sink": "warn",
+};
+
+const REFUSAL_PHASES: ReadonlySet<AskHumanLogPhase> = new Set([
+  "refused",
+  "response-refused",
+  "resume-refused",
+]);
+
+/**
+ * Where a line belongs. `correlationId` is always the call that writes the line; a line about an
+ * existing request written by another call (respond, resume, stop asking, end run, recover) carries
+ * the asking call's correlation id as `parentCorrelationId`, so the request's lines join.
+ */
 export interface AskHumanLogScope {
   readonly surface: AskHumanSurface;
   readonly correlationId: string;
@@ -184,6 +206,8 @@ export interface AskHumanLineDetails {
   readonly issueCount?: number;
   readonly openCount?: number;
   readonly requestCount?: number;
+  readonly unshownCount?: number;
+  readonly refusal?: AskHumanLoggedRefusal;
   readonly waitMs?: number;
   readonly repeat?: boolean;
   readonly savedToPod?: boolean;
@@ -199,6 +223,8 @@ const DETAIL_KEYS = [
   "issueCount",
   "openCount",
   "requestCount",
+  "unshownCount",
+  "refusal",
   "waitMs",
   "repeat",
   "savedToPod",
@@ -215,10 +241,10 @@ function present(details: AskHumanLineDetails): Record<string, string | number |
 
 function envelope(
   scope: AskHumanLogScope,
-  level: "info" | "warn",
+  level: "info" | "warn" | "error",
   errorKind?: ActivityLogErrorKind,
 ): {
-  readonly level: "info" | "warn";
+  readonly level: "info" | "warn" | "error";
   readonly correlationId: string;
   readonly parentCorrelationId?: string;
   readonly errorKind?: ActivityLogErrorKind;
@@ -252,26 +278,33 @@ export function recordAskHumanRequest(
   details: AskHumanLineDetails = {},
 ): void {
   writeSafely(log, () =>
-    activityLogEvent(ASK_HUMAN_REQUEST, envelope(scope, phase === "refused" ? "warn" : "info"), {
-      phase,
-      completeness: "complete",
-      loss: "none",
-      surface: scope.surface,
-      ...(scope.kind === undefined ? {} : { kind: scope.kind }),
-      ...(scope.requestId === undefined ? {} : { requestId: scope.requestId }),
-      ...present(details),
-    }),
+    activityLogEvent(
+      ASK_HUMAN_REQUEST,
+      envelope(scope, REFUSAL_PHASES.has(phase) ? "warn" : "info"),
+      {
+        phase,
+        completeness: "complete",
+        loss: "none",
+        surface: scope.surface,
+        ...(scope.kind === undefined ? {} : { kind: scope.kind }),
+        ...(scope.requestId === undefined ? {} : { requestId: scope.requestId }),
+        ...present(details),
+      },
+    ),
   );
 }
 
 // Only an own data property counts: an accessor is never invoked, so a hostile getter cannot run
-// code or throw here. A throwing proxy trap propagates to `writeSafely`, which counts the loss.
+// code here.
 function causeOf(value: object): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(value, "cause");
   return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 }
 
-/** Up to five content-free kinds: the error's own, then its causes. Never a message. */
+/**
+ * Up to five content-free kinds: the error's own, then its causes. Never a message. A hostile error
+ * (a proxy) ends the chain at itself, so the failure line is still written.
+ */
 export function askHumanCauseChain(error: unknown): readonly string[] {
   const chain: string[] = [];
   const seen = new Set<object>();
@@ -280,6 +313,9 @@ export function askHumanCauseChain(error: unknown): readonly string[] {
     if (seen.has(current)) break;
     seen.add(current);
     chain.push(securityErrorKind(current));
+    // Only a proxy can throw while its cause is described: the chain ends at it, without calling
+    // a trap, so the line keeps its errorKind and the kinds read so far.
+    if (types.isProxy(current)) break;
     current = causeOf(current);
   }
   return chain;
@@ -295,7 +331,7 @@ export function recordAskHumanFailure(
     const causeChain = error === undefined ? [] : askHumanCauseChain(error);
     return activityLogEvent(
       ASK_HUMAN_REQUEST_FAILED,
-      envelope(scope, "warn", FAILURE_ERROR_KINDS[failureKind]),
+      envelope(scope, FAILURE_LEVELS[failureKind], FAILURE_ERROR_KINDS[failureKind]),
       {
         failureKind,
         completeness: "complete",

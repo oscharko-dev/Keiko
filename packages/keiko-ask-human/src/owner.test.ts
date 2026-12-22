@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { AskHumanMaterial } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
-import { AskHumanContentionError, AskHumanUnavailableError } from "./errors.js";
-import { createAskHumanOwner } from "./owner.js";
-import type { AskHumanStore, MaterialSink } from "./ports.js";
+import {
+  ASK_HUMAN_LIMITS,
+  type AskHumanMaterial,
+} from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { redactContent } from "@oscharko-dev/keiko-security";
+import { AskHumanContentionError } from "./errors.js";
+import { createAskHumanOwner, type AskHumanOwner, type AskHumanOwnerLimits } from "./owner.js";
+import type { AskHumanStore, HumanChannel, MaterialSink } from "./ports.js";
 import { FACT, GUIDE, RUN, fieldsOf, ownerFixture, phases, target } from "./_support.js";
 import {
   createInMemoryAskHumanStore,
@@ -45,6 +49,33 @@ describe("asking", () => {
       },
     ]);
     expect(await store.readRequest(id)).toMatchObject({ presentation: "shown", revision: 2 });
+  });
+
+  it("stores and shows model-written text only after the credential floor", async () => {
+    const token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123";
+    const { owner, store, channel } = ownerFixture();
+    const input = {
+      kind: "unclear_request",
+      question: `Should I use ${token}?`,
+      why: `The config holds ${token}.`,
+      reference: `mirror ${token}`,
+      options: ["No", `Yes, ${token}`],
+    };
+    const id = await askPending(owner, input);
+    const reduced = (text: string): string => redactContent(text, "preserve");
+    expect(channel.presented[0]).toMatchObject({
+      question: reduced(input.question),
+      why: reduced(input.why),
+      reference: reduced(input.reference),
+      options: ["No", reduced(`Yes, ${token}`)],
+    });
+    expect(JSON.stringify(await store.readRequest(id))).not.toContain(token);
+    // The repeat digest is taken from what the model sent, so the same call still repeats.
+    await owner.respond(target(id), { action: "dismiss" });
+    await expect(owner.ask(RUN, input)).resolves.toMatchObject({
+      status: "dismissed",
+      repeat: true,
+    });
   });
 
   it("uses unguessable random request ids unless a composition injects its own", async () => {
@@ -120,14 +151,36 @@ describe("asking", () => {
     expect(channel.presented).toEqual([]);
   });
 
-  it("refuses a limit that is not a positive integer", () => {
+  it("lets a composition raise a limit but never lower it below the default", () => {
+    const production = (limits: AskHumanOwnerLimits): AskHumanOwner =>
+      createAskHumanOwner({
+        store: createInMemoryAskHumanStore(),
+        channel: createRecordingHumanChannel(),
+        log: createRecordingAskHumanLogSink(),
+        limits,
+      });
+    const defaults = {
+      requestsPerRun: ASK_HUMAN_LIMITS.defaultRequestsPerRun,
+      materialMaxItems: ASK_HUMAN_LIMITS.materialMaxItems,
+      materialMaxBytes: ASK_HUMAN_LIMITS.materialMaxBytes,
+      answerMaxBytes: ASK_HUMAN_LIMITS.answerMaxBytes,
+    };
+    for (const [name, value] of Object.entries(defaults)) {
+      expect(() => production({ [name]: value - 1 })).toThrow(RangeError);
+      expect(() => production({ [name]: value })).not.toThrow();
+      expect(() => production({ [name]: value * 2 })).not.toThrow();
+      expect(() => production({ [name]: value + 0.5 })).toThrow(RangeError);
+    }
+  });
+
+  it("lets only the test seam go below a default, and never below one", () => {
     for (const requestsPerRun of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => ownerFixture({ limits: { requestsPerRun } })).toThrow(RangeError);
     }
     expect(() => ownerFixture({ limits: { materialMaxBytes: 0 } })).toThrow(RangeError);
     expect(() => ownerFixture({ limits: { materialMaxItems: 2.5 } })).toThrow(RangeError);
     expect(() => ownerFixture({ limits: { answerMaxBytes: -5 } })).toThrow(RangeError);
-    expect(() => ownerFixture({ limits: { requestsPerRun: 500 } })).not.toThrow();
+    expect(() => ownerFixture({ limits: { requestsPerRun: 1 } })).not.toThrow();
   });
 
   it("raises the limit for ordinary work", async () => {
@@ -209,10 +262,39 @@ describe("responding and resuming", () => {
       accepted: false,
       reason: "invalid_response",
     });
-    expect(phases(log.lines)).toEqual(["requested"]);
+    expect(phases(log.lines)).toEqual(["requested", "response-refused"]);
+    expect(fieldsOf(log.lines[1] ?? { op: "", category: "process" })).toMatchObject({
+      refusal: "invalid_response",
+      requestId: id,
+    });
     await expect(owner.respond(target(id), { action: "answer", text: "now" })).resolves.toEqual({
       accepted: true,
     });
+  });
+
+  it("logs a refused response without the caller-chosen id of an unknown request", async () => {
+    const { owner, log } = ownerFixture();
+    await owner.respond(target("no-such-id"), { action: "decline" });
+    await owner.resume(target("no-such-id"));
+    expect(log.lines.map(fieldsOf)).toEqual([
+      expect.objectContaining({ phase: "response-refused", refusal: "unknown_request" }),
+      expect.objectContaining({ phase: "resume-refused", refusal: "unknown_request" }),
+    ]);
+    expect(JSON.stringify(log.lines)).not.toContain("no-such-id");
+  });
+
+  it("joins the lines of another call to the asking call through the parent correlation", async () => {
+    const { owner, log } = ownerFixture();
+    const id = await askPending(owner, GUIDE, { ...RUN, parentCorrelationId: "corr-turn-0001" });
+    await owner.respond(target(id), { action: "answer", text: "ok" });
+    await owner.resume({ ...target(id), correlationId: "corr-resume-0001" });
+    expect(
+      log.lines.map((line) => [line.extra?.phase, line.correlationId, line.parentCorrelationId]),
+    ).toEqual([
+      ["requested", RUN.correlationId, "corr-turn-0001"],
+      ["answered", "corr-target-0001", RUN.correlationId],
+      ["resumed", "corr-resume-0001", RUN.correlationId],
+    ]);
   });
 
   it("never turns a free-text yes to needs_permission into consent", async () => {
@@ -287,7 +369,7 @@ describe("saving material", () => {
     });
   });
 
-  it("writes no saved line when the composition has no sink", async () => {
+  it("says in the log that nothing was saved when the composition has no sink", async () => {
     const { owner, log } = ownerFixture();
     const id = await askPending(owner);
     await owner.respond(target(id), {
@@ -295,19 +377,70 @@ describe("saving material", () => {
       material: [{ text: "guide" }],
       saveMaterial: true,
     });
-    expect(phases(log.lines)).toEqual(["requested", "answered"]);
+    expect(phases(log.lines)).toEqual(["requested", "answered", "saved-to-pod"]);
+    expect(fieldsOf(log.lines[2] ?? { op: "", category: "process" })).toMatchObject({
+      savedToPod: false,
+      attachmentCount: 1,
+    });
   });
 });
 
 describe("store contention", () => {
-  it("stops a runaway conflict loop with a typed, logged failure", async () => {
+  it("stops a runaway conflict loop with the typed contention error and its own failure line", async () => {
     const inner = createInMemoryAskHumanStore();
     const store: AskHumanStore = { ...inner, commit: () => Promise.resolve("conflict") };
     const { owner, log, channel } = ownerFixture({ store });
-    const failure = await owner.ask(RUN, GUIDE).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(AskHumanUnavailableError);
-    expect((failure as AskHumanUnavailableError).cause).toBeInstanceOf(AskHumanContentionError);
+    await expect(owner.ask(RUN, GUIDE)).rejects.toBeInstanceOf(AskHumanContentionError);
     expect(channel.presented).toEqual([]);
-    expect(phases(log.lines)).toEqual(["store-write"]);
+    expect(phases(log.lines)).toEqual(["store-contention"]);
+    expect(log.lines[0]).toMatchObject({ level: "error", errorKind: "conflict" });
+  });
+});
+
+describe("showing a request", () => {
+  it("takes back a card that a late present showed for a request settled meanwhile", async () => {
+    const recording = createRecordingHumanChannel();
+    const late: { owner?: AskHumanOwner } = {};
+    const channel: HumanChannel = {
+      present: async (request) => {
+        // The run ends while the card is on its way to the person.
+        await late.owner?.endRun(RUN);
+        await recording.present(request);
+      },
+      withdraw: (requestId, reason) => recording.withdraw(requestId, reason),
+    };
+    const owner = createAskHumanOwner({
+      store: createInMemoryAskHumanStore(),
+      channel,
+      log: createRecordingAskHumanLogSink(),
+    });
+    late.owner = owner;
+    const result = await owner.ask(RUN, GUIDE);
+    expect(result.status).toBe("pending");
+    expect(recording.withdrawn.map((entry) => entry.reason)).toEqual(["run_ended", "settled"]);
+  });
+
+  it("shows an unshown open request again on every later call of its run", async () => {
+    const { owner, channel } = ownerFixture();
+    const first = await askPending(owner);
+    await owner.respond(target(first), { action: "decline" });
+    channel.failPresentWith = new Error("present failed");
+    const open = await askPending(owner, FACT);
+    channel.failPresentWith = undefined;
+    // A repeated question returns its earlier result first, and still shows the open card.
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({ repeat: true });
+    expect(channel.presented.map((request) => request.requestId)).toEqual([first, open]);
+  });
+
+  it("shows an unshown request again when a caller collects it while it is pending", async () => {
+    const { owner, channel } = ownerFixture();
+    channel.failPresentWith = new Error("present failed");
+    const id = await askPending(owner);
+    channel.failPresentWith = undefined;
+    await expect(owner.resume(target(id))).resolves.toEqual({
+      resumed: false,
+      result: { status: "pending", requestId: id },
+    });
+    expect(channel.presented.map((request) => request.requestId)).toEqual([id]);
   });
 });

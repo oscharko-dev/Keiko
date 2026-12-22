@@ -9,8 +9,14 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import { redactContent, sha256Hex } from "@oscharko-dev/keiko-security";
-import { exceedsCodePoints, hasControlCharacter, isPlainObject } from "./validation.js";
 import type { AskHumanIds } from "./ports.js";
+import { snapshotData, UNREADABLE } from "./snapshot.js";
+import {
+  exceedsCodePoints,
+  hasControlCharacter,
+  isPlainObject,
+  isWellFormedText,
+} from "./validation.js";
 
 export interface AskHumanMaterialBounds {
   readonly materialMaxItems: number;
@@ -44,11 +50,6 @@ const ANSWER_KEYS: ReadonlySet<string> = new Set([
 const MATERIAL_KEYS: ReadonlySet<string> = new Set(["title", "text"]);
 const encoder = new TextEncoder();
 
-/** False when the text holds a lone surrogate, which no UTF-8 store can keep. */
-export function isWellFormedText(value: string): boolean {
-  return !/\p{Cs}/u.test(value);
-}
-
 export function utf8Bytes(value: string): number {
   return encoder.encode(value).byteLength;
 }
@@ -64,11 +65,16 @@ function onlyKeys(
   return Object.keys(record).every((key) => allowed.has(key));
 }
 
+/**
+ * Well-formed text within `maxBytes` of UTF-8. A string has at least as many UTF-8 bytes as UTF-16
+ * units, so a longer one is refused before it is scanned or encoded.
+ */
+function boundedText(value: string, maxBytes: number): boolean {
+  return value.length <= maxBytes && isWellFormedText(value) && utf8Bytes(value) <= maxBytes;
+}
+
 function optionalText(value: unknown, maxBytes: number): value is string | undefined {
-  return (
-    value === undefined ||
-    (typeof value === "string" && isWellFormedText(value) && utf8Bytes(value) <= maxBytes)
-  );
+  return value === undefined || (typeof value === "string" && boundedText(value, maxBytes));
 }
 
 function optionalIndex(value: unknown, optionCount: number): value is number | undefined {
@@ -81,17 +87,18 @@ function optionalIndex(value: unknown, optionCount: number): value is number | u
 function acceptableMaterialText(value: unknown, bounds: AskHumanMaterialBounds): value is string {
   return (
     typeof value === "string" &&
-    isWellFormedText(value) &&
-    value.trim().length > 0 &&
-    utf8Bytes(value) <= bounds.materialMaxBytes
+    boundedText(value, bounds.materialMaxBytes) &&
+    value.trim().length > 0
   );
 }
 
 function acceptableTitle(value: unknown, bounds: AskHumanMaterialBounds): value is string {
   return (
     typeof value === "string" &&
+    value.length <= bounds.materialTitleMaxChars * 2 &&
     value.trim().length > 0 &&
     !exceedsCodePoints(value, bounds.materialTitleMaxChars) &&
+    isWellFormedText(value) &&
     !hasControlCharacter(value)
   );
 }
@@ -179,21 +186,25 @@ function parseAnswer(
   };
 }
 
-/** Parses an untrusted response against the request's option count. */
+/**
+ * Parses an untrusted response against the request's option count. The response is read once into a
+ * plain-data snapshot (response, material list, material item), and every rule reads that snapshot.
+ */
 export function parseAskHumanResponse(
   raw: unknown,
   optionCount: number,
   bounds: AskHumanMaterialBounds,
 ): ResponseParse {
-  if (!isPlainObject(raw)) return { ok: false, reason: "invalid_response" };
-  const action = raw.action;
+  const data = snapshotData(raw, 3);
+  if (data === UNREADABLE || !isPlainObject(data)) return { ok: false, reason: "invalid_response" };
+  const action = data.action;
   if (isSimpleAction(action)) {
-    return Object.keys(raw).length === 1
+    return Object.keys(data).length === 1
       ? { ok: true, response: { action } }
       : { ok: false, reason: "invalid_response" };
   }
   if (action !== "answer") return { ok: false, reason: "invalid_response" };
-  return parseAnswer(raw, optionCount, bounds);
+  return parseAnswer(data, optionCount, bounds);
 }
 
 export interface FloorSettings {
@@ -208,17 +219,20 @@ function reducedMaterial(
   ids: AskHumanIds,
 ): AskHumanMaterial {
   const text = redactContent(item.text, floor.contentPolicy, floor.secrets);
+  const title =
+    item.title === undefined
+      ? undefined
+      : redactContent(item.title, floor.contentPolicy, floor.secrets);
   return {
     materialId: ids.materialId(),
     provenance: "human-supplied",
-    ...(item.title === undefined
-      ? {}
-      : { title: redactContent(item.title, floor.contentPolicy, floor.secrets) }),
+    ...(title === undefined ? {} : { title }),
     text,
     suppliedAt,
     digest: sha256Hex(text),
     bytes: utf8Bytes(text),
-    reduced: text !== item.text,
+    // The floor changed something the person supplied: the text or the title.
+    reduced: text !== item.text || title !== item.title,
   };
 }
 

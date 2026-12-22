@@ -4,12 +4,19 @@
 
 import {
   ASK_HUMAN_ASSUMPTIONS_INSTRUCTION,
+  ASK_HUMAN_LIMITS,
   ASK_HUMAN_PERMISSION_INSTRUCTION,
   ASK_HUMAN_REFUSAL_MESSAGE,
   type AskHumanKind,
 } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { redactContent } from "@oscharko-dev/keiko-security";
-import type { AskHumanScenario, ExpectedLine, ScenarioRequestRef } from "./scenarios.js";
+import type {
+  AskHumanScenario,
+  AskHumanScenarioStep,
+  ExpectedLine,
+  ScenarioRequestRef,
+} from "./scenarios.js";
+import { codePointCount } from "./validation.js";
 
 const OP = "ask-human.request";
 const FAILED = "ask-human.request.failed";
@@ -38,7 +45,6 @@ const PERMISSION = {
   kind: "needs_permission",
   question: "May I delete the generated folder?",
   why: "Deleting files is outside the current mode.",
-  options: ["Yes, go ahead", "No"],
 } as const;
 
 const CREDENTIAL_TEXT = "Use token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123 for the mirror.";
@@ -62,7 +68,7 @@ function requested(
     openCount: 1,
     requestCount,
     optionCount: input.options?.length ?? 0,
-    questionChars: input.question.length,
+    questionChars: codePointCount(input.question),
   };
 }
 
@@ -90,6 +96,66 @@ function settled(
 function resumed(ref: ScenarioRequestRef, kind: AskHumanKind, waitMs: number): ExpectedLine {
   return { op: OP, phase: "resumed", kind, surface: "chat", requestId: ref, waitMs };
 }
+
+function responseRefused(
+  ref: ScenarioRequestRef,
+  kind: AskHumanKind,
+  refusal: "already_settled" | "invalid_response",
+): ExpectedLine {
+  return { op: OP, phase: "response-refused", kind, surface: "chat", requestId: ref, refusal };
+}
+
+function requestRef(index: number): ScenarioRequestRef {
+  return `request:${String(index)}`;
+}
+
+/** `count` requests in one run, each dismissed at once, starting at request `first`. */
+function dismissedRequests(run: string, first: number, count: number): AskHumanScenarioStep[] {
+  const steps: AskHumanScenarioStep[] = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    const ref = requestRef(first + offset);
+    const input = { ...FACT, question: `Which team owns service ${String(offset + 1)}?` };
+    steps.push(
+      {
+        step: "ask",
+        run,
+        input,
+        result: { status: "pending", requestId: ref },
+        lines: [requested(ref, input, offset + 1)],
+      },
+      {
+        step: "respond",
+        request: ref,
+        response: { action: "dismiss" },
+        result: { accepted: true },
+        lines: [settled("dismissed", ref, FACT.kind, 0)],
+      },
+    );
+  }
+  return steps;
+}
+
+const LIMIT = ASK_HUMAN_LIMITS.defaultRequestsPerRun;
+
+function recovered(openCount: number, unshownCount: number): ExpectedLine {
+  return { op: OP, phase: "recovered", surface: "chat", openCount, unshownCount };
+}
+
+function unknownRequest(
+  phase: "response-refused" | "resume-refused",
+  surface: "chat" | "workbench",
+): ExpectedLine {
+  return { op: OP, phase, surface, refusal: "unknown_request" };
+}
+
+const CREDENTIAL_OPTION = "Use token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123";
+
+const MIRROR = {
+  kind: "unclear_request",
+  question: "Which mirror should the build use?",
+  why: "Two mirrors are configured and they serve different versions.",
+  options: ["The public mirror", CREDENTIAL_OPTION],
+} as const;
 
 function failed(failureKind: string, ref: ScenarioRequestRef, kind: AskHumanKind): ExpectedLine {
   return { op: FAILED, failureKind, kind, surface: "chat", requestId: ref };
@@ -171,7 +237,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "decline" },
         result: { accepted: false, reason: "already_settled" },
-        lines: [],
+        lines: [responseRefused("request:1", GUIDE.kind, "already_settled")],
       },
     ],
   },
@@ -235,16 +301,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: FACT,
         result: { status: "duplicate", openRequestId: "request:1" },
-        lines: [
-          {
-            op: OP,
-            phase: "duplicate",
-            kind: FACT.kind,
-            surface: "chat",
-            requestId: "request:1",
-            openCount: 1,
-          },
-        ],
+        lines: [{ op: OP, phase: "duplicate", kind: FACT.kind, surface: "chat", openCount: 1 }],
       },
       {
         step: "ask",
@@ -305,43 +362,15 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
   },
   {
     name: "the request limit ends asking for the run",
-    limits: { requestsPerRun: 2 },
     steps: [
-      {
-        step: "ask",
-        run: "run-a",
-        input: GUIDE,
-        result: { status: "pending", requestId: "request:1" },
-        lines: [requested("request:1", GUIDE, 1)],
-      },
-      {
-        step: "respond",
-        request: "request:1",
-        response: { action: "decline" },
-        result: { accepted: true },
-        lines: [settled("declined", "request:1", GUIDE.kind, 0)],
-      },
-      {
-        step: "ask",
-        run: "run-a",
-        input: FACT,
-        result: { status: "pending", requestId: "request:2" },
-        lines: [requested("request:2", FACT, 2)],
-      },
-      {
-        step: "respond",
-        request: "request:2",
-        response: { action: "dismiss" },
-        result: { accepted: true },
-        lines: [settled("dismissed", "request:2", FACT.kind, 0)],
-      },
+      ...dismissedRequests("run-a", 1, LIMIT),
       {
         step: "ask",
         run: "run-a",
         input: READING,
         result: {
           status: "budget_exhausted",
-          limit: 2,
+          limit: LIMIT,
           instruction: ASK_HUMAN_ASSUMPTIONS_INSTRUCTION,
         },
         lines: [
@@ -350,7 +379,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
             phase: "budget-exhausted",
             kind: READING.kind,
             surface: "chat",
-            requestCount: 2,
+            requestCount: LIMIT,
           },
         ],
       },
@@ -358,8 +387,8 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         step: "ask",
         run: "run-b",
         input: READING,
-        result: { status: "pending", requestId: "request:3" },
-        lines: [requested("request:3", READING, 1)],
+        result: { status: "pending", requestId: requestRef(LIMIT + 1) },
+        lines: [requested(requestRef(LIMIT + 1), READING, 1)],
       },
     ],
   },
@@ -455,7 +484,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "Too late." },
         result: { accepted: false, reason: "already_settled" },
-        lines: [],
+        lines: [responseRefused("request:1", GUIDE.kind, "already_settled")],
       },
       { step: "end_run", run: "run-a", lines: [] },
       {
@@ -467,7 +496,6 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
   },
   {
     name: "a malformed call is refused and never counts",
-    limits: { requestsPerRun: 1 },
     steps: [
       {
         step: "ask",
@@ -488,6 +516,20 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
       {
         step: "ask",
         run: "run-a",
+        input: { ...FACT, question: "Which team owns \ud800 billing?", why: "Rows\u202Eeman" },
+        result: {
+          status: "refused",
+          issues: [
+            { field: "question", problem: "malformed-text" },
+            { field: "why", problem: "control-character" },
+          ],
+          message: ASK_HUMAN_REFUSAL_MESSAGE,
+        },
+        lines: [{ op: OP, phase: "refused", surface: "chat", issueCount: 2 }],
+      },
+      {
+        step: "ask",
+        run: "run-a",
         input: GUIDE,
         result: { status: "pending", requestId: "request:1" },
         lines: [requested("request:1", GUIDE, 1)],
@@ -500,6 +542,17 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
       {
         step: "ask",
         run: "run-a",
+        input: { ...PERMISSION, options: ["Yes, go ahead", "No"] },
+        result: {
+          status: "refused",
+          issues: [{ field: "options", problem: "not-for-kind" }],
+          message: ASK_HUMAN_REFUSAL_MESSAGE,
+        },
+        lines: [{ op: OP, phase: "refused", surface: "chat", issueCount: 1 }],
+      },
+      {
+        step: "ask",
+        run: "run-a",
         input: PERMISSION,
         result: { status: "pending", requestId: "request:1" },
         lines: [requested("request:1", PERMISSION, 1)],
@@ -508,6 +561,13 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         step: "respond",
         request: "request:1",
         response: { action: "answer", optionIndex: 0 },
+        result: { accepted: false, reason: "invalid_response" },
+        lines: [responseRefused("request:1", PERMISSION.kind, "invalid_response")],
+      },
+      {
+        step: "respond",
+        request: "request:1",
+        response: { action: "answer", text: "Yes, delete it." },
         result: { accepted: true },
         lines: [settled("answered", "request:1", PERMISSION.kind, 0, { count: 0, redacted: 0 })],
       },
@@ -520,7 +580,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
             status: "answered",
             requestId: "request:1",
             kind: "needs_permission",
-            answer: { option: { index: 0, label: "Yes, go ahead" }, material: [] },
+            answer: { text: "Yes, delete it.", material: [] },
             authority: "none",
             permission: "not_granted",
             instruction: ASK_HUMAN_PERMISSION_INSTRUCTION,
@@ -545,7 +605,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", optionIndex: 2 },
         result: { accepted: false, reason: "invalid_response" },
-        lines: [],
+        lines: [responseRefused("request:1", READING.kind, "invalid_response")],
       },
       {
         step: "respond",
@@ -580,7 +640,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         lines: [requested("request:1", GUIDE, 1)],
       },
       { step: "restart" },
-      { step: "recover", result: { presented: 1, failed: 0 }, lines: [] },
+      { step: "recover", result: { presented: 1, failed: 0 }, lines: [recovered(1, 0)] },
       { step: "advance", ms: 5_000 },
       {
         step: "respond",
@@ -590,7 +650,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         lines: [settled("answered", "request:1", GUIDE.kind, 5_000, { count: 0, redacted: 0 })],
       },
       { step: "restart" },
-      { step: "recover", result: { presented: 0, failed: 0 }, lines: [] },
+      { step: "recover", result: { presented: 0, failed: 0 }, lines: [recovered(0, 0)] },
       {
         step: "resume",
         request: "request:1",
@@ -635,7 +695,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "dismiss" },
         result: { accepted: false, reason: "already_settled" },
-        lines: [],
+        lines: [responseRefused("request:1", GUIDE.kind, "already_settled")],
       },
       { step: "use_owner", owner: "first" },
       {
@@ -673,19 +733,18 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         result: { status: "duplicate", openRequestId: "request:1" },
         lines: [
           failed("channel-present", "request:1", GUIDE.kind),
-          {
-            op: OP,
-            phase: "duplicate",
-            kind: FACT.kind,
-            surface: "chat",
-            requestId: "request:1",
-            openCount: 1,
-          },
+          { op: OP, phase: "duplicate", kind: FACT.kind, surface: "chat", openCount: 1 },
         ],
       },
       {
         step: "recover",
         result: { presented: 0, failed: 1 },
+        lines: [failed("channel-present", "request:1", GUIDE.kind), recovered(1, 1)],
+      },
+      {
+        step: "resume",
+        request: "request:1",
+        result: { resumed: false, result: { status: "pending", requestId: "request:1" } },
         lines: [failed("channel-present", "request:1", GUIDE.kind)],
       },
       { step: "channel_fails", present: false },
@@ -694,18 +753,9 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         run: "run-a",
         input: FACT,
         result: { status: "duplicate", openRequestId: "request:1" },
-        lines: [
-          {
-            op: OP,
-            phase: "duplicate",
-            kind: FACT.kind,
-            surface: "chat",
-            requestId: "request:1",
-            openCount: 1,
-          },
-        ],
+        lines: [{ op: OP, phase: "duplicate", kind: FACT.kind, surface: "chat", openCount: 1 }],
       },
-      { step: "recover", result: { presented: 1, failed: 0 }, lines: [] },
+      { step: "recover", result: { presented: 1, failed: 0 }, lines: [recovered(1, 0)] },
     ],
   },
   {
@@ -723,7 +773,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         surface: "workbench",
         result: { resumed: false, result: { status: "unknown_request", requestId: "request:1" } },
-        lines: [],
+        lines: [unknownRequest("resume-refused", "workbench")],
       },
       {
         step: "respond",
@@ -731,13 +781,13 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         surface: "workbench",
         response: { action: "decline" },
         result: { accepted: false, reason: "unknown_request" },
-        lines: [],
+        lines: [unknownRequest("response-refused", "workbench")],
       },
       {
         step: "resume",
         request: "request:9",
         result: { resumed: false, result: { status: "unknown_request", requestId: "request:9" } },
-        lines: [],
+        lines: [unknownRequest("resume-refused", "chat")],
       },
     ],
   },
@@ -792,6 +842,37 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
           }),
         },
         lines: [resumed("request:1", GUIDE.kind, 0)],
+      },
+    ],
+  },
+  {
+    name: "model-written request text passes the credential floor before it is stored",
+    steps: [
+      {
+        step: "ask",
+        run: "run-a",
+        input: MIRROR,
+        result: { status: "pending", requestId: "request:1" },
+        lines: [requested("request:1", MIRROR, 1)],
+      },
+      {
+        step: "respond",
+        request: "request:1",
+        response: { action: "answer", optionIndex: 1 },
+        result: { accepted: true },
+        lines: [settled("answered", "request:1", MIRROR.kind, 0, { count: 0, redacted: 0 })],
+      },
+      {
+        step: "resume",
+        request: "request:1",
+        result: {
+          resumed: true,
+          result: answered("request:1", MIRROR.kind, {
+            option: { index: 1, label: redactContent(CREDENTIAL_OPTION, "preserve") },
+            material: [],
+          }),
+        },
+        lines: [resumed("request:1", MIRROR.kind, 0)],
       },
     ],
   },

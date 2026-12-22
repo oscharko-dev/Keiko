@@ -1,6 +1,7 @@
 // Structural validation of an `ask_human` call (ADR-0188 D2). Structure only: required fields,
-// types, lengths, the closed kind, no unknown fields, no C0 control characters other than tab and
-// line breaks. No word lists and no language rules decide whether a question is good.
+// types, lengths, the closed kind, no unknown fields, no options on `needs_permission`, well-formed
+// Unicode, and no control characters other than tab and line breaks. No word lists and no language
+// rules decide whether a question is good. Every rule reads a plain-data snapshot, never the raw call.
 
 import {
   ASK_HUMAN_KINDS,
@@ -12,6 +13,7 @@ import {
   type AskHumanKind,
   type AskHumanRequestInput,
 } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { snapshotData, UNREADABLE } from "./snapshot.js";
 
 export type AskHumanInputValidation =
   | { readonly ok: true; readonly input: AskHumanRequestInput }
@@ -44,13 +46,28 @@ export function codePointCount(value: string): number {
   return count;
 }
 
-/** C0 control characters other than tab, line feed and carriage return. */
+function isControlCode(code: number): boolean {
+  if (code < 0x20) return code !== 0x09 && code !== 0x0a && code !== 0x0d;
+  // DEL and the C1 controls; then the bidi embedding, override and isolate controls, which can make
+  // plain text on a card read differently from what it is (LRM and RLM marks stay allowed).
+  return (
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
+/** C0 controls other than tab and line breaks, DEL, C1 controls and bidi formatting controls. */
 export function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return true;
+    if (isControlCode(value.charCodeAt(index))) return true;
   }
   return false;
+}
+
+/** False when the text holds a lone surrogate, which no UTF-8 store can keep. */
+export function isWellFormedText(value: string): boolean {
+  return !/\p{Cs}/u.test(value);
 }
 
 export function isPlainObject(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -59,11 +76,17 @@ export function isPlainObject(value: unknown): value is Readonly<Record<string, 
   return prototype === Object.prototype || prototype === null;
 }
 
-/** The problem with one text value, or undefined when it is acceptable. */
+/**
+ * The problem with one text value, or undefined when it is acceptable. The maximum counts the value
+ * as sent, as JSON Schema `maxLength` does; emptiness is judged after trimming.
+ */
 export function textProblem(value: unknown, max: number): AskHumanInputProblem | undefined {
   if (typeof value !== "string") return "wrong-type";
+  // A code point takes at most two UTF-16 units, so a longer string is too long without a walk.
+  if (value.length > max * 2) return "too-long";
   if (value.trim().length === 0) return "empty";
   if (exceedsCodePoints(value, max)) return "too-long";
+  if (!isWellFormedText(value)) return "malformed-text";
   if (hasControlCharacter(value)) return "control-character";
   return undefined;
 }
@@ -130,11 +153,13 @@ function isStringArray(value: unknown): value is readonly string[] {
 
 function checkOptions(
   record: Readonly<Record<string, unknown>>,
+  kind: AskHumanKind | undefined,
   issues: AskHumanInputIssue[],
 ): readonly string[] | undefined {
   if (!Object.hasOwn(record, "options")) return undefined;
   const value = record.options;
-  const problem = optionsProblem(value);
+  // A permission is never granted by picking an answer, so a permission request offers none.
+  const problem = kind === "needs_permission" ? "not-for-kind" : optionsProblem(value);
   if (problem !== undefined) issues.push({ field: "options", problem });
   return isStringArray(value) && problem === undefined ? [...value] : undefined;
 }
@@ -143,18 +168,25 @@ function issue(field: AskHumanInputField, problem: AskHumanInputProblem): AskHum
   return { field, problem };
 }
 
-/** Validates an untrusted `ask_human` call. Every issue is reported, in field order. */
+/**
+ * Validates an untrusted `ask_human` call. Every issue is reported, in field order. The call is read
+ * once into a plain-data snapshot (an object holding at most the options array), and every rule
+ * reads that snapshot.
+ */
 export function validateAskHumanInput(raw: unknown): AskHumanInputValidation {
-  if (!isPlainObject(raw)) return { ok: false, issues: [issue("input", "wrong-type")] };
+  const data = snapshotData(raw, 2);
+  if (data === UNREADABLE || !isPlainObject(data)) {
+    return { ok: false, issues: [issue("input", "wrong-type")] };
+  }
   const issues: AskHumanInputIssue[] = [];
-  if (Object.keys(raw).some((key) => !INPUT_KEYS.has(key))) {
+  if (Object.keys(data).some((key) => !INPUT_KEYS.has(key))) {
     issues.push(issue("input", "unknown-field"));
   }
-  const kind = checkKind(raw, issues);
-  const question = requiredText(raw, "question", ASK_HUMAN_LIMITS.questionMaxChars, issues);
-  const why = requiredText(raw, "why", ASK_HUMAN_LIMITS.whyMaxChars, issues);
-  const reference = checkReference(raw, issues);
-  const options = checkOptions(raw, issues);
+  const kind = checkKind(data, issues);
+  const question = requiredText(data, "question", ASK_HUMAN_LIMITS.questionMaxChars, issues);
+  const why = requiredText(data, "why", ASK_HUMAN_LIMITS.whyMaxChars, issues);
+  const reference = checkReference(data, issues);
+  const options = checkOptions(data, kind, issues);
   if (issues.length > 0 || kind === undefined || question === undefined || why === undefined) {
     return { ok: false, issues };
   }
@@ -179,13 +211,14 @@ function displayLabel(value: unknown): string | undefined {
 
 /**
  * Asker labels are untrusted display text chosen by a client or model. A label that is not a
- * non-empty string within the bound, or that carries a control character, is left off the card;
- * the call itself goes on.
+ * non-empty, well-formed string within the bound, or that carries a control character, is left off
+ * the card; the call itself goes on.
  */
 export function displayAsker(raw: unknown): AskHumanAsker | undefined {
-  if (!isPlainObject(raw)) return undefined;
-  const clientLabel = displayLabel(raw.clientLabel);
-  const modelLabel = displayLabel(raw.modelLabel);
+  const data = snapshotData(raw, 1);
+  if (data === UNREADABLE || !isPlainObject(data)) return undefined;
+  const clientLabel = displayLabel(data.clientLabel);
+  const modelLabel = displayLabel(data.modelLabel);
   if (clientLabel === undefined && modelLabel === undefined) return undefined;
   return {
     ...(clientLabel === undefined ? {} : { clientLabel }),

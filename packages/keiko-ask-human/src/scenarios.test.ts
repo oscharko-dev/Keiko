@@ -3,7 +3,9 @@ import { createAskHumanOwner, type AskHumanOwner } from "./owner.js";
 import {
   ASK_HUMAN_SCENARIOS,
   runAskHumanScenario,
+  type AskHumanScenario,
   type AskHumanScenarioComposition,
+  type AskHumanScenarioStep,
 } from "./scenarios.js";
 import { createInMemoryAskHumanStore } from "./testing.js";
 
@@ -41,6 +43,64 @@ describe("the shared Ask Human scenario table", () => {
     };
     await expect(runAskHumanScenario(inMemoryComposition(), broken)).rejects.toThrow(
       `Ask Human scenario "${first.name}", step 1: result`,
+    );
+  });
+
+  const ASK: AskHumanScenarioStep = {
+    step: "ask",
+    run: "run-a",
+    input: { kind: "missing_knowledge", question: "Who owns billing?", why: "No owner is named." },
+    result: { status: "pending", requestId: "request:1" },
+    lines: [
+      {
+        op: "ask-human.request",
+        phase: "requested",
+        kind: "missing_knowledge",
+        surface: "chat",
+        requestId: "request:1",
+        openCount: 1,
+        requestCount: 1,
+        optionCount: 0,
+        questionChars: 17,
+      },
+    ],
+  };
+  const RUN_ENDED_LINE = {
+    op: "ask-human.request",
+    phase: "run-ended",
+    kind: "missing_knowledge",
+    surface: "chat",
+    requestId: "request:1",
+    openCount: 0,
+    waitMs: 0,
+  } as const;
+
+  it("fails a step that withdraws a card it does not name", async () => {
+    const scenario: AskHumanScenario = {
+      name: "unnamed withdrawal",
+      steps: [ASK, { step: "end_run", run: "run-a", lines: [RUN_ENDED_LINE] }],
+    };
+    await expect(runAskHumanScenario(inMemoryComposition(), scenario)).rejects.toThrow(
+      'Ask Human scenario "unnamed withdrawal", step 2: withdrawn',
+    );
+  });
+
+  it("never lets an earlier step's withdrawal satisfy a later step", async () => {
+    const scenario: AskHumanScenario = {
+      name: "borrowed withdrawal",
+      steps: [
+        ASK,
+        { step: "end_run", run: "run-a", lines: [RUN_ENDED_LINE], withdrawn: ["request:1"] },
+        {
+          step: "end_run",
+          run: "run-b",
+          lines: [{ op: "ask-human.request", phase: "run-ended", surface: "chat", openCount: 0 }],
+          withdrawn: ["request:1"],
+        },
+      ],
+    };
+    await expect(runAskHumanScenario(inMemoryComposition(), scenario)).rejects.toThrow(
+      'Ask Human scenario "borrowed withdrawal", step 3: withdrawn',
     );
   });
 });

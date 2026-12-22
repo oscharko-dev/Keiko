@@ -3,8 +3,9 @@
 
 import type { AskHumanRequestInput } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import {
-  createAskHumanOwner,
+  createAskHumanOwnerWithTestLimits,
   type AskHumanCallContext,
+  type AskHumanOwner,
   type AskHumanOwnerOptions,
 } from "./owner.js";
 import type { AskHumanStore } from "./ports.js";
@@ -52,7 +53,7 @@ export function ownerFixture(
     readonly store?: AskHumanStore;
   } = {},
 ): {
-  readonly owner: ReturnType<typeof createAskHumanOwner>;
+  readonly owner: AskHumanOwner;
   readonly store: AskHumanStore;
   readonly channel: ReturnType<typeof createRecordingHumanChannel>;
   readonly log: ReturnType<typeof createRecordingAskHumanLogSink>;
@@ -62,7 +63,8 @@ export function ownerFixture(
   const channel = createRecordingHumanChannel();
   const log = createRecordingAskHumanLogSink();
   const clock = createManualClock();
-  const owner = createAskHumanOwner({
+  // Tests may lower a limit to reach it in a few steps; production owners cannot.
+  const owner = createAskHumanOwnerWithTestLimits({
     clock,
     ids: createSequenceIds(),
     ...overrides,

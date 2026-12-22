@@ -14,7 +14,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import type { AskHumanStore, MaterialSink } from "./ports.js";
 import { askHumanCauseChain, recordAskHumanRequest } from "./log.js";
-import { AskHumanUnavailableError } from "./errors.js";
+import { AskHumanContentionError, AskHumanUnavailableError } from "./errors.js";
 import { FACT, GUIDE, RUN, ownerFixture, target } from "./_support.js";
 import { createInMemoryAskHumanStore, type RecordedAskHumanLine } from "./testing.js";
 import { codePointCount } from "./validation.js";
@@ -79,7 +79,7 @@ describe("ask-human.request lines", () => {
     expect(record.requestDigest).toMatch(/^[0-9a-f]{64}$/u);
   });
 
-  it("persists every settlement, resume and pod line of one request under one correlation", async () => {
+  it("persists every settlement, resume and pod line of one request, joined to the asking call", async () => {
     const saved: unknown[] = [];
     const materialSink: MaterialSink = {
       save: (material) => {
@@ -107,9 +107,16 @@ describe("ask-human.request lines", () => {
       "resumed",
       "refused",
     ]);
-    expect(new Set(records.slice(0, 4).map((record) => record.correlationId))).toEqual(
-      new Set([RUN.correlationId]),
-    );
+    // The asking call writes the first line; the answering and resuming calls write theirs under
+    // their own correlation, with the asking call as their parent.
+    expect(records[0]).toMatchObject({ correlationId: RUN.correlationId });
+    for (const record of records.slice(1, 4)) {
+      expect(record).toMatchObject({
+        correlationId: "corr-target-0001",
+        parentCorrelationId: RUN.correlationId,
+        requestId: "ask-request-1",
+      });
+    }
     expect(records[1]).toMatchObject({ attachmentCount: 1, redactedAttachmentCount: 1 });
     expect(records[4]).toMatchObject({ level: "warn", issueCount: 2 });
     expect(saved).toHaveLength(1);
@@ -121,6 +128,7 @@ describe("ask-human.request.failed lines", () => {
     const { owner, log, channel } = ownerFixture({ store: failingCommitStore() });
     const error = await owner.ask(RUN, GUIDE).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AskHumanUnavailableError);
+    expect((error as AskHumanUnavailableError).failureKind).toBe("store-write");
     expect(channel.presented).toEqual([]);
     const record = persisted(
       (text) => expectActivityLogProof("ask-human.request.failed.store-write", text),
@@ -128,6 +136,7 @@ describe("ask-human.request.failed lines", () => {
     );
     expect(record).toMatchObject({
       op: "ask-human.request.failed",
+      level: "error",
       correlationId: RUN.correlationId,
       errorKind: "write-failed",
       surface: "chat",
@@ -136,6 +145,60 @@ describe("ask-human.request.failed lines", () => {
       askHumanCauseChain(new SyntheticOutage("x", { cause: new TypeError("y") })),
     );
     expect(JSON.stringify(record)).not.toContain("disk gone");
+  });
+
+  it("store-read: a failed read is a typed error and its own failure line, and nothing is shown", async () => {
+    const inner = createInMemoryAskHumanStore();
+    const store: AskHumanStore = {
+      ...inner,
+      readRun: () => Promise.reject(new SyntheticOutage("table locked")),
+    };
+    const { owner, log, channel } = ownerFixture({ store });
+    const error = await owner.ask(RUN, GUIDE).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AskHumanUnavailableError);
+    expect((error as AskHumanUnavailableError).failureKind).toBe("store-read");
+    expect(channel.presented).toEqual([]);
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.store-read", text),
+      failureLine(log.lines, "store-read"),
+    );
+    expect(record).toMatchObject({ level: "error", errorKind: "read-failed", kind: GUIDE.kind });
+    expect(record.causeChain).toEqual(askHumanCauseChain(new SyntheticOutage("x")));
+  });
+
+  it("store-contention: a runaway conflict loop is the typed contention error and its own line", async () => {
+    const inner = createInMemoryAskHumanStore();
+    const store: AskHumanStore = { ...inner, commit: () => Promise.resolve("conflict") };
+    const { owner, log, channel } = ownerFixture({ store });
+    await expect(owner.ask(RUN, GUIDE)).rejects.toBeInstanceOf(AskHumanContentionError);
+    expect(channel.presented).toEqual([]);
+    const record = persisted(
+      (text) => expectActivityLogProof("ask-human.request.failed.store-contention", text),
+      failureLine(log.lines, "store-contention"),
+    );
+    expect(record).toMatchObject({ level: "error", errorKind: "conflict", surface: "chat" });
+  });
+
+  it("store-write: a card that is shown but cannot be marked shown stays shown and is logged", async () => {
+    const inner = createInMemoryAskHumanStore();
+    let commits = 0;
+    const store: AskHumanStore = {
+      ...inner,
+      commit: (change) => {
+        commits += 1;
+        // The first commit stores the request; the second, marking it shown, fails.
+        return commits === 2
+          ? Promise.reject(new SyntheticOutage("disk full"))
+          : inner.commit(change);
+      },
+    };
+    const { owner, log, channel } = ownerFixture({ store });
+    await expect(owner.ask(RUN, GUIDE)).resolves.toMatchObject({ status: "pending" });
+    expect(channel.presented).toHaveLength(1);
+    expect(failureLine(log.lines, "store-write")).toMatchObject({
+      level: "error",
+      errorKind: "write-failed",
+    });
   });
 
   it("resume: a failed read on resume is a typed error and a failure line", async () => {
@@ -212,7 +275,15 @@ describe("ask-human.request.failed lines", () => {
     await expect(
       owner.recover({ surface: "chat", correlationId: "corr-recover-0001" }),
     ).resolves.toEqual({ presented: 0, failed: 1 });
-    expect(failureLine(log.lines, "channel-present").correlationId).toBe(RUN.correlationId);
+    expect(failureLine(log.lines, "channel-present")).toMatchObject({
+      correlationId: "corr-recover-0001",
+      parentCorrelationId: RUN.correlationId,
+    });
+    expect(log.lines.at(-1)?.extra).toMatchObject({
+      phase: "recovered",
+      openCount: 1,
+      unshownCount: 1,
+    });
   });
 
   it("channel-withdraw: a card that cannot be withdrawn is logged and the run still ends", async () => {
@@ -270,9 +341,9 @@ describe("log sink failures", () => {
     expect(activityLogLossCounters()["port-sink-failed"]).toBeGreaterThan(0);
   });
 
-  it("count a throwing error proxy as loss and still settle the failure path", async () => {
+  it("keep the failure line of a hostile error proxy: its cause chain only ends early", async () => {
     const trap = new Proxy(new Error("proxy"), {
-      getOwnPropertyDescriptor: () => {
+      getOwnPropertyDescriptor: (): never => {
         throw new Error("trap");
       },
     });
@@ -282,11 +353,11 @@ describe("log sink failures", () => {
     await expect(owner.resume(target("ask-request-1"))).rejects.toBeInstanceOf(
       AskHumanUnavailableError,
     );
-    expect(log.lines).toEqual([]);
-    expect(activityLogLossCounters()["port-sink-failed"]).toBe(1);
+    expect(failureLine(log.lines, "resume")).toMatchObject({ errorKind: "unavailable" });
+    expect(activityLogLossCounters()["port-sink-failed"]).toBe(0);
   });
 
-  it("drops a field value the registration refuses instead of writing it", () => {
+  it("leave a refused field value to the sink's formatting, which never persists it", () => {
     const lines: RecordedAskHumanLine[] = [];
     recordAskHumanRequest(
       {
