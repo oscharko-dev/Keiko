@@ -23,12 +23,12 @@ const QUERY =
   [
     "$ErrorActionPreference = 'Stop'",
     "$global:keikoSnapshotSequence = 1 + $global:keikoSnapshotSequence",
-    "try { $rows = @(Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate) } catch { " +
+    "try { $rows = @(Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_Process -Property ProcessId,ParentProcessId,CreationDate) } catch { " +
       "if ($_.FullyQualifiedErrorId -eq 'GetWMIManagementException,Microsoft.PowerShell.Commands.GetWmiObjectCommand' -and $_.Exception.ErrorCode -eq 'AccessDenied') " +
-      '{ Write-Output "denied $global:keikoSnapshotSequence"; exit 5 }; throw }',
+      '{ Microsoft.PowerShell.Utility\\Write-Output "denied $global:keikoSnapshotSequence"; exit 5 }; throw }',
     '$tag = "$global:keikoSnapshotSequence $($rows.Count)"',
     '$lines = foreach ($row in $rows) { "$($row.ProcessId) $($row.ParentProcessId) $($row.CreationDate)" }',
-    'Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
+    'Microsoft.PowerShell.Utility\\Write-Output ("snapshot $tag|" + ($lines -join "|") + "|done $tag")',
     "$lines = $rows = $row = $tag = $null",
   ].join("; ") + "\n";
 
