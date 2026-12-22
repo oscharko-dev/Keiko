@@ -16,7 +16,7 @@ import { isMainModule } from "../../lib/is-main-module.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { addFinishedProject, singleCheckDefect, singleCheckPlan } from "./customer-coding-task.mjs";
 import { installFrom } from "./customer-package.mjs";
-import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import {
   admitted,
@@ -35,6 +35,8 @@ const FILES_PER_PACKAGE = 50;
 // Longer than any limit of Keiko itself, so the lab never cuts a measurement off.
 const TASK_MS = 600_000;
 const STOP_MS = 120_000;
+// Before it touches the project Keiko starts the same program once to ask whether it runs at all.
+const PROBE_MS = 1_000;
 
 /** As package managers leave it: many small folders, and Git does not look into any of them. */
 export function addInstalledPackages(root, files) {
@@ -57,11 +59,12 @@ export function largeTaskDefect({ state, guarded, check, guardToRuntimeMs }) {
   return guardToRuntimeMs === undefined ? "guard-time-not-measured" : undefined;
 }
 
-/** A person stops the task while the guard still prepares the project; the task has to end then. */
-export function earlyStopDefect({ guardSeen, runtimeSeen, status, state }) {
+/** A person stops the task while the guard still prepares the project; the stop has to end it. */
+export function earlyStopDefect({ guardSeen, runtimeSeen, status, state, runtimeStarted }) {
   if (!guardSeen || runtimeSeen) return "stop-not-measured";
   if (status >= 300) return "stop-refused";
-  return state === undefined ? "stop-without-an-end" : undefined;
+  if (state !== "cancelled") return `stop-ended-${state ?? "never"}`;
+  return runtimeStarted ? "runtime-started-after-the-stop" : undefined;
 }
 
 /** The process table of the machine, and the processes of the task that runs now. */
@@ -76,6 +79,7 @@ class Table {
     if (!rows.some(({ pid }) => pid === server)) return; // A failed query, never an empty machine.
     this.server = server;
     this.rows = rows;
+    this.at = at;
     this.task?.observe(rows, at);
   }
 
@@ -166,6 +170,14 @@ async function presentRun(session) {
   return runId === undefined || TERMINAL_STATES.includes(state) ? undefined : runId;
 }
 
+/** A run that is left over would refuse the next task, which then looks like another defect. */
+async function releaseWindow(session) {
+  const runId = await presentRun(session);
+  if (runId === undefined) return;
+  await requestStop(session, runId);
+  await ended(session, runId, STOP_MS);
+}
+
 async function stoppedEarly({ context, table, session }, name) {
   context.twin.planToolSequence(singleCheckPlan(name));
   const processes = table.follow();
@@ -175,7 +187,8 @@ async function stoppedEarly({ context, table, session }, name) {
     let runId;
     await until(
       async () => {
-        facts.guardSeen = processes.named(table.rows, GUARD) !== undefined;
+        const guard = processes.named(table.rows, GUARD);
+        facts.guardSeen = guard !== undefined && livedMs(guard, table.at) > PROBE_MS;
         runId = await presentRun(session);
         return facts.guardSeen && runId !== undefined;
       },
@@ -189,8 +202,12 @@ async function stoppedEarly({ context, table, session }, name) {
     facts.secondsToEnd = secondsSince(began);
   } catch (error) {
     facts.failure = error.message.slice(0, 200);
+    await releaseWindow(session).catch(() => undefined);
   }
   await started;
+  facts.runtimeStarted = [...processes.known.values()].some(
+    ({ name: program }) => program.toLowerCase() === RUNTIME,
+  );
   return report(name, facts, earlyStopDefect(facts));
 }
 

@@ -43,6 +43,11 @@ describe("the first tasks in a very large project", () => {
     expect(earlyStopDefect({ ...good, guardSeen: false })).toBe("stop-not-measured");
     expect(earlyStopDefect({ ...good, runtimeSeen: true })).toBe("stop-not-measured");
     expect(earlyStopDefect({ ...good, status: 409 })).toBe("stop-refused");
-    expect(earlyStopDefect({ ...good, state: undefined })).toBe("stop-without-an-end");
+    expect(earlyStopDefect({ ...good, state: undefined })).toBe("stop-ended-never");
+    for (const state of ["succeeded", "failed", "recovery-required"])
+      expect(earlyStopDefect({ ...good, state })).toBe(`stop-ended-${state}`);
+    expect(earlyStopDefect({ ...good, runtimeStarted: true })).toBe(
+      "runtime-started-after-the-stop",
+    );
   });
 });
