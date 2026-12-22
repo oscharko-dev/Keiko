@@ -222,7 +222,10 @@ async function runReadingTests({ reading, others, marked }, context) {
   const command = ["node node_modules/vitest/vitest.mjs run", ...filters].join(" ");
   // Never fewer than the repository's own local default; more on a large machine, the tests run alone.
   const workers = Math.max(LOCAL_MAX_WORKERS, Math.min(8, Math.floor(availableParallelism() / 2)));
+  // As on a runner: some tests take another path there, and only that path is judged on GitHub.
   const environment = {
+    CI: "true",
+    GITHUB_ACTIONS: "true",
     KEIKO_VITEST_MAX_WORKERS: process.env.KEIKO_VITEST_MAX_WORKERS ?? String(workers),
     ...context.environment,
   };

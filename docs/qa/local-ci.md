@@ -48,7 +48,8 @@ first stage was done after 7. Those are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
 is included by itself, and every test file whose head says `// quick-check: guard`, which a guard does that
-needs a program or lives in a package. The guards of `keiko-ui` are not among them. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
+needs a program or lives in a package. The guards of `keiko-ui` are not among them. As on a runner, these tests
+see `CI=true` and `GITHUB_ACTIONS=true`. On Windows these tests are listed as not checked: they are not proven there. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it

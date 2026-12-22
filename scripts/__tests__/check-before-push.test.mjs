@@ -419,7 +419,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     mkdirSync(runner, { recursive: true });
     const script = [
       'import { writeFileSync } from "node:fs";',
-      "const told = [process.env.KEIKO_VITEST_MAX_WORKERS, ...process.argv.slice(2)];",
+      "const { CI, GITHUB_ACTIONS, KEIKO_VITEST_MAX_WORKERS } = process.env;",
+      "const told = [KEIKO_VITEST_MAX_WORKERS, CI, GITHUB_ACTIONS, ...process.argv.slice(2)];",
       'writeFileSync("started", told.join("\\n"));',
       'console.log("\\u001B[41m FAIL \\u001B[49m scripts/__tests__/a.test.mjs > breaks");',
       'console.log("more\\n".repeat(60));',
@@ -439,9 +440,12 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("add", ".");
     git("commit", "--quiet", "-m", "tests");
     vi.stubEnv("KEIKO_VITEST_MAX_WORKERS", "3");
+    // A developer's shell has neither; the runner has both.
+    vi.stubEnv("CI", "");
+    vi.stubEnv("GITHUB_ACTIONS", "");
     expect(await main([], root)).toBe(0);
-    const [workers, ...args] = readFileSync(join(root, "started"), "utf8").split("\n");
-    expect(workers).toBe("3");
+    const [workers, ci, actions, ...args] = readFileSync(join(root, "started"), "utf8").split("\n");
+    expect([workers, ci, actions]).toEqual(["3", "true", "true"]);
     expect(args).toEqual(expect.arrayContaining(["run", "scripts/__tests__"]));
     expect(args).toContain("--exclude=scripts/__tests__/b.test.mjs");
     expect(printed).toContain("✔ the 1 test files that only read the repository");
