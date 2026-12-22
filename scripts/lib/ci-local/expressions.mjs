@@ -7,8 +7,8 @@
 
 /** The value needs a credential or service only GitHub has. The step that asks is not checked here. */
 export class UnavailableHereError extends Error {
-  constructor(name) {
-    super(`needs ${name}, which only GitHub has`);
+  constructor(name, message = `needs ${name}, which only GitHub has`) {
+    super(message);
     this.name = "UnavailableHereError";
   }
 }
@@ -16,9 +16,8 @@ export class UnavailableHereError extends Error {
 /** Outside the grammar this command knows. GitHub may well evaluate it, so nothing failed here. */
 class UnsupportedExpressionError extends UnavailableHereError {
   constructor(message) {
-    super(message);
+    super("", message);
     this.name = "UnsupportedExpressionError";
-    this.message = message;
   }
 }
 

@@ -18,7 +18,7 @@ const CEILING = 0.9;
 const JOB_CPUS = 2;
 /** Room above the highest use seen, because no two runs are alike. */
 const MARGIN = 1.25;
-const LEAST_NEED_BYTES = 2 * 1024 ** 3;
+const LEAST_NEED_BYTES = 4 * 1024 ** 3;
 /** One more job adds up to four cores, so the machine must be clearly below the ceiling. */
 const ADMISSION_CPU = 0.7;
 const SETTLE_MS = 20_000;
@@ -26,7 +26,7 @@ const SETTLE_MS = 20_000;
 const LEAST_SPAN_MS = 1_000;
 
 /**
- * The limits of one job container and of all together inside this Docker machine. Every container is
+ * The limits of one job container and of all together inside this Docker machine. Every job container is
  * bound to the same `processors`, so together they never get more than 90 % of them, however many run.
  * The memory limit is no reservation: `neededMemory` of all running jobs stays within `containerMemory`.
  */

@@ -107,9 +107,10 @@ case "$1" in
       *job-agent.mjs*)
         cat > "$state/spec"
         [ ! -f "$state/flood" ] || exec yes
+        [ ! -f "$state/refused" ] || exit 125
         [ ! -f "$state/crash" ] || exit 137 ;;
     esac ;;
-  cp) case "$2" in *result.json) [ -f "$state/crash" ] || cp "$state/result.json" "$3" ;; esac ;;
+  cp) case "$2" in *result.json) [ -f "$state/crash" ] || [ -f "$state/refused" ] || cp "$state/result.json" "$3" ;; esac ;;
   ps)
     if [ -f "$state/hang-ps" ]; then exec sleep 60; fi
     [ -f "$state/leftover" ] && echo abc
@@ -285,6 +286,13 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     });
   });
 
+  it("does not call a job failed whose container Docker could not start", async () => {
+    state("refused");
+    const lane = linuxLane();
+    await lane.prepare(PREPARE);
+    await expect(lane.execute(jobOf([]), logFile())).rejects.toThrow(UnavailableHereError);
+  });
+
   it("fails the preparation when a docker command fails", async () => {
     state("build-fails");
     await expect(linuxLane().prepare(PREPARE)).rejects.toThrow("docker build failed (exit 1)");
@@ -456,6 +464,18 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     await expect(pending).rejects.toThrow("release is missing: no such release");
     expect(readdirSync(join(root, "macos"))).toEqual(["artifacts"]);
     expect(readdirSync(root).filter((name) => name.startsWith("kci-"))).toEqual([]);
+  });
+
+  it("does not start a job whose Node.js arrives after the run was stopped", async () => {
+    const started = join(root, "started");
+    const arrival = Promise.withResolvers();
+    const lane = macLane({ release: () => arrival.promise });
+    const pending = lane.execute(jobOf([{ run: `touch "${started}"` }]), logFile());
+    const refused = expect(pending).rejects.toThrow("the run was stopped");
+    const ended = lane.dispose();
+    arrival.resolve(release());
+    await Promise.all([refused, ended]);
+    expect(existsSync(started)).toBe(false);
   });
 
   it("carries the failure of a step", async () => {

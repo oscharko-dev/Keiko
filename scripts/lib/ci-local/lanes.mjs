@@ -49,6 +49,7 @@ const KEPT_IMAGES = 3;
 const CACHE_VOLUME = "keiko-ci-cache";
 const DISPOSE_ATTEMPTS = 5;
 const CLEAN_UP_LIMIT_MS = 30_000;
+const NOT_STARTED = 125;
 const DRAIN_MS = 2_000;
 // bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both.
 // Only a job that prepares the sandbox gets them. Local containers only (docs/qa/local-gates.md).
@@ -316,6 +317,8 @@ export class LinuxLane {
     const result = join(this.directory, `${digest(job.key)}.json`);
     await this.capture(["cp", `${name}:${LINUX_PATHS.result}`, result]);
     await this.capture(["rm", "-f", name]);
+    // Docker's own code for a container it could not start: the job has not begun.
+    if (code === NOT_STARTED) throw new UnavailableHereError("", "Docker could not start it");
     return readResult(result, code);
   }
 
@@ -430,7 +433,7 @@ export class MacLane {
       return await this.node;
     } catch (error) {
       const reason = `the official Node.js release is missing: ${error.message.trim()}`;
-      throw Object.assign(new UnavailableHereError("it"), { message: reason });
+      throw new UnavailableHereError("", reason);
     }
   }
 
@@ -461,7 +464,10 @@ export class MacLane {
     for (const file of AGENT_FILES) copyFileSync(join(LIBRARY, file), join(root, file));
     const machine = { os: "macOS", arch: "ARM64" };
     const tools = { git: resolveHostExecutable("git") };
-    const node = ownNode(await this.officialNode(), join(root, "node"));
+    const release = await this.officialNode();
+    // The download can take a while, and `dispose` ends only what has started.
+    if (this.disposed === true) throw new Error("the run was stopped");
+    const node = ownNode(release, join(root, "node"));
     const spec = agentSpec(job, this.contexts, paths, machine, tools);
     let agent;
     const code = await runLogged(node, [join(root, "job-agent.mjs")], {

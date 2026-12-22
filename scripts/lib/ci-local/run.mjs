@@ -157,11 +157,18 @@ export class LocalRun {
     return job;
   }
 
-  /** What the next run plans with. A job that broke off early would make it plan too little. */
+  /**
+   * What the next run plans with. A job that failed early, or whose conditions left out its heavy steps,
+   * would make it plan too little: only a green job counts, with the highest use seen. A job that ended
+   * without an answer may have run out of memory, so what is known about it is not to be trusted.
+   */
   remember(job) {
-    if (this.stopped || job.result !== "success") return;
+    if (this.stopped) return;
+    if (job.crashed !== undefined) this.timings[job.key] = undefined;
+    if (job.result !== "success") return;
     const { elapsed, memory } = job;
-    this.timings[job.key] = { elapsed, memory };
+    const highest = Math.max(memory ?? 0, this.timings[job.key]?.memory ?? 0);
+    this.timings[job.key] = { elapsed, memory: highest === 0 ? undefined : highest };
   }
 
   /** The longest waiting job the machine has room for now, or nothing. */

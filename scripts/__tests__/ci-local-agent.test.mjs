@@ -243,6 +243,20 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(result.steps[0].unchecked).toBe("Unsupported function unknownfunction()");
   });
 
+  it("leaves an output open that it cannot read, and still answers the job", async () => {
+    const spec = specOf([{ id: "a", run: 'echo "x=1" >> "$GITHUB_OUTPUT"' }]);
+    spec.job.outputs = {
+      known: "${{ steps.a.outputs.x }}",
+      token: "${{ secrets.X }}",
+      strange: "${{ toLower('A') }}",
+    };
+    expect(await runJob(spec)).toMatchObject({
+      result: "success",
+      outputs: { known: "1", token: "", strange: "" },
+      openOutputs: ["token", "strange"],
+    });
+  });
+
   it("tolerates a step that could not be carried out where the workflow does", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const broken = { id: "a", run: "echo ${{ fromJSON('{') }}", "continue-on-error": true };
@@ -564,7 +578,12 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     // What a later step answered with this version would say nothing about the other one.
     const other = (await runJob(specOf([step("1.0.0"), { run: "exit 1" }]))).steps;
     expect(other).toHaveLength(2);
-    for (const { unchecked } of other) expect(unchecked).toContain("Node.js 1.0.0");
+    const reason = `needs Node.js 1.0.0 (here ${process.version}), which only GitHub has`;
+    for (const { unchecked } of other) expect(unchecked).toBe(reason);
+    const standIn = { name: "a part", run: "exit 1" };
+    const open = await runJob(specOf([step("1.0.0"), { run: "true", unavailable: "x", standIn }]));
+    expect(open.result).toBe("success");
+    expect(open.steps).toHaveLength(2);
   });
 });
 

@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   appendFileSync,
   existsSync,
@@ -276,6 +278,24 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(await main([], root)).toBe(0);
     const folder = readFileSync(seen, "utf8");
     expect(folder.startsWith(root)).toBe(false);
+    expect(existsSync(folder)).toBe(false);
+  }, 30_000);
+
+  it("removes its evidence folder on Ctrl-C as well", async () => {
+    const seen = join(root, "seen");
+    const note = `require('node:fs').writeFileSync('${seen}', process.env.KEIKO_EVIDENCE_DIR)`;
+    checkout({ build: `node -e "${note}; setTimeout(() => {}, 20000)"` });
+    const script = join(REPOSITORY, "scripts", "check-before-push.mjs");
+    const child = spawn(process.execPath, [script], { cwd: root, detached: true });
+    const ended = once(child, "exit");
+    await vi.waitUntil(() => existsSync(seen) && readFileSync(seen, "utf8") !== "", {
+      timeout: 15_000,
+    });
+    const folder = readFileSync(seen, "utf8");
+    expect(existsSync(folder)).toBe(true);
+    // As a terminal does it: to the command and everything it started.
+    process.kill(-child.pid, "SIGINT");
+    await ended;
     expect(existsSync(folder)).toBe(false);
   }, 30_000);
 

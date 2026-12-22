@@ -62,8 +62,8 @@ jobs run first and select the rest, as on GitHub.
 
 An action, input, shell or setting of a workflow, job or step the command does not know is reported as not
 checked, and so is every step or job that refers to the answer of an unchecked step. A value handed on
-through a file is not followed. The same holds for an expression outside the grammar the command knows; the
-`workflow hygiene` job reports one that GitHub would refuse. The actions for
+through a file is not followed. The same holds for an expression outside the grammar the command knows; in
+a workflow file, the `workflow hygiene` job reports one that GitHub would refuse. The actions for
 checkout, Node.js, cache and artifacts are replaced by local ones (`actions.mjs`); the dependency install is
 taken from the shared image. Jobs, steps and commands of this repository that need a special answer are listed
 by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
@@ -91,13 +91,14 @@ by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
 - **No folder of your machine is mounted** into a container. The candidate lives in a Docker volume,
   so a container holds no file of the host open.
 
-All containers together are bound to the same 90 % of Docker's processors. A job normally needs far less than its
-16 GB. Each job records the most memory it used, and later runs keep that much free for it, with a quarter on
-top; a job without a green run on this machine counts with 16 GB. Another job starts only while all of them
-fit into 90 % of Docker's memory, its own need is available on the machine on top of a 10 % reserve, the
-processors are less than 70 % busy, and the previous job has had 20 seconds to settle. So the first run is the
-slowest. The report shows the peak of processors, memory and open files, and `result.json` the memory and
-processor seconds of each Linux job.
+All job containers together are bound to the same 90 % of Docker's processors; building the images and the one
+install before the jobs are not. A job normally needs far less than its 16 GB. Each Linux job records the most
+memory it used, and later runs keep that much free for it, with a quarter on top and 4 GB at least. A macOS
+job, or a Linux job without a green run on this machine, counts with 16 GB. Another job starts only while the
+Linux jobs fit into 90 % of Docker's memory, its own need is available on the machine on top of a 10 %
+reserve, the processors are less than 70 % busy, and the previous job has had 20 seconds to settle. So the
+first run is the slowest. The report shows the peak of processors, memory and open files, and `result.json`
+the memory and processor seconds of each Linux job.
 
 ## What it cannot check
 

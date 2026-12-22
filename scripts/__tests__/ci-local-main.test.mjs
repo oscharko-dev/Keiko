@@ -175,6 +175,16 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
     expect(existsSync(join(root, "work", "run.lock"))).toBe(false);
   });
 
+  it.skipIf(process.getuid?.() === 0)("starts although a killed run's folder stays", async () => {
+    leaveKilledRun();
+    const blocked = join(root, "work", "run-AbC", "macos");
+    writeFileSync(join(blocked, "file"), "");
+    chmodSync(blocked, 0o500);
+    expect(await runMain()).toBe(0);
+    chmodSync(blocked, 0o700);
+    expect(written).toMatch(/Could not remove \S+macos\S*: EACCES\./u);
+  });
+
   it("remembers what it could not remove for the next run", async () => {
     leaveKilledRun();
     // Only the killed run's volume cannot go; this run removes its own.

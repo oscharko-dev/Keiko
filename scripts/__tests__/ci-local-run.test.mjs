@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -196,7 +197,7 @@ describe("the scheduler", () => {
 
   it("starts next to a job only what fits into Docker's memory, a smaller one first", async () => {
     const known = (memory) => ({ elapsed: 1, memory: memory * GIB });
-    const timings = { "ci.yml/slow": known(8), "ci.yml/quick": known(1.6) };
+    const timings = { "ci.yml/slow": known(8), "ci.yml/quick": known(4) };
     const lane = recordingLane();
     let together = 0;
     const execute = lane.execute;
@@ -208,12 +209,57 @@ describe("the scheduler", () => {
       running.delete(job.id);
       return answer;
     };
-    const small = { parallel: 4, containerMemory: 11 * GIB };
+    const small = { parallel: 4, containerMemory: 14 * GIB };
     await localRun(lane, { timings: { ...timings }, limits: small }).run.run();
     expect(together).toBe(1);
-    const enough = { parallel: 4, containerMemory: 12 * GIB };
+    const enough = { parallel: 4, containerMemory: 15 * GIB };
     await localRun(lane, { timings: { ...timings }, limits: enough }).run.run();
     expect(together).toBe(2);
+  });
+
+  it("does not count a macOS job in Docker's memory", async () => {
+    const jobs = (first, second) => ({
+      first: { "runs-on": first, steps: [{ run: "true" }] },
+      second: { "runs-on": second, steps: [{ run: "true" }] },
+    });
+    const change = { action: "synchronize", baseRef: "dev", paths: ["a.ts"] };
+    const limits = { parallel: 4, containerMemory: 20 * GIB };
+    for (const order of [
+      ["macos-latest", "ubuntu-latest"],
+      ["ubuntu-latest", "macos-latest"],
+    ]) {
+      const file = JSON.stringify({ on: { pull_request: {} }, jobs: jobs(...order) });
+      const workflows = triggeredWorkflows({ "w.yml": file }, change);
+      let running = 0;
+      let together = 0;
+      const lane = {
+        execute: async () => {
+          running += 1;
+          together = Math.max(together, running);
+          await new Promise((done) => setImmediate(done));
+          running -= 1;
+          return { result: "success", outputs: {}, steps: [] };
+        },
+      };
+      await localRun(lane, { workflows, limits, lanes: { linux: lane, macos: lane } }).run.run();
+      expect(together).toBe(2);
+    }
+  });
+
+  it("keeps the highest use of a job, and trusts none of one that ended without an answer", async () => {
+    const timings = {
+      "ci.yml/quick": { elapsed: 1, memory: 9 },
+      "ci.yml/slow": { elapsed: 1, memory: 9 },
+    };
+    const lane = recordingLane();
+    const execute = lane.execute;
+    lane.execute = async (job, log) => {
+      const answer = { ...(await execute(job, log)), memory: 7 };
+      return job.id === "slow" ? { result: "failure", steps: [], crashed: "code 137" } : answer;
+    };
+    await localRun(lane, { timings }).run.run();
+    expect(timings["ci.yml/quick"].memory).toBe(9);
+    expect(timings["ci.yml/slow"]).toBeUndefined();
   });
 
   it("remembers what a green job used, and nothing of one that failed", async () => {
@@ -468,7 +514,7 @@ describe("the load limits", () => {
 
   it("keeps free what a job used before with a margin, and its limit when that is unknown", () => {
     expect(neededMemory({ memory: 4 * GIB })).toBe(5 * GIB);
-    expect(neededMemory({ memory: 1 })).toBe(2 * GIB);
+    expect(neededMemory({ memory: 1 })).toBe(4 * GIB);
     expect(neededMemory({ memory: 15 * GIB })).toBe(16 * GIB);
     expect(neededMemory({ elapsed: 5 })).toBe(16 * GIB);
     expect(neededMemory(undefined)).toBe(16 * GIB);

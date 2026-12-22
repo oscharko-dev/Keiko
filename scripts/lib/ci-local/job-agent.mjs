@@ -170,6 +170,7 @@ class Job {
     const started = Date.now();
     try {
       const unavailable = this.unavailableReason(step);
+      if (this.unanswerable !== undefined) throw new UnavailableHereError("", this.unanswerable);
       if (unavailable !== undefined) throw new UnavailableHereError(unavailable);
       const variables = lazyVariables(this.env, step.env, this.scope(extra));
       if (!evaluateCondition(step.if, this.scope({ ...extra, env: variables }))) {
@@ -205,7 +206,8 @@ class Job {
 
   async runStandIn(step) {
     const standIn = step.standIn ?? this.spec.standIns?.[step.id];
-    if (standIn === undefined) return;
+    // Without the job's variables or its Node.js version, the stand-in would answer nothing either.
+    if (standIn === undefined || this.unanswerable !== undefined) return;
     // A commit from before the stand-in existed does not have it. The step stays open either way.
     const { script } = standIn;
     if (script !== undefined && !existsSync(join(this.spec.paths.workspace, script))) return;
@@ -258,11 +260,21 @@ class Job {
     return result;
   }
 
-  /** The outputs of the job that read a step nobody answered here. They are empty, not known. */
-  openOutputs() {
-    return Object.entries(this.spec.job.outputs ?? {})
-      .filter(([, value]) => this.unavailableReason({ value }) !== undefined)
-      .map(([name]) => name);
+  /** The job's outputs. One that reads what nobody answered here is empty and named as open. */
+  readOutputs() {
+    const outputs = {};
+    const openOutputs = [];
+    for (const [name, value] of Object.entries(this.spec.job.outputs ?? {})) {
+      try {
+        outputs[name] = toText(interpolate(value, this.scope()));
+        if (this.unavailableReason({ value }) !== undefined) openOutputs.push(name);
+      } catch (error) {
+        if (!(error instanceof UnavailableHereError)) throw error;
+        outputs[name] = "";
+        openOutputs.push(name);
+      }
+    }
+    return { outputs, openOutputs };
   }
 
   shell(step) {
@@ -381,9 +393,8 @@ class Job {
       for (const group of this.groups) killGroup(group);
     }
     if (!this.failed) for (const post of this.posts) post();
-    const outputs = interpolateAll(job.outputs, this.scope());
     const result = this.failed ? "failure" : "success";
-    return { result, outputs, openOutputs: this.openOutputs(), steps: this.results };
+    return { result, ...this.readOutputs(), steps: this.results };
   }
 }
 

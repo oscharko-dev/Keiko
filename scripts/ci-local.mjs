@@ -225,7 +225,12 @@ async function removeLeftovers(name, { docker }, parent) {
   print(`Removing what the run ${name} left behind when it was ended.`);
   await new LinuxLane({ runId: runIdOf(name), docker }).dispose();
   for (const folder of ["macos", "origin.git"]) {
-    rmSync(join(parent, name, folder), { recursive: true, force: true });
+    try {
+      rmSync(join(parent, name, folder), { recursive: true, force: true });
+    } catch (error) {
+      // Only disk space is lost. It must not keep every later run from starting.
+      print(`Could not remove ${error.path}: ${error.code}.`);
+    }
   }
 }
 
