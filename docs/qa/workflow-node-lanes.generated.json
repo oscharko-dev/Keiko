@@ -41,6 +41,7 @@
     ".github/workflows/opencode-release-watch.yml:publish",
     ".github/workflows/opencode-release-watch.yml:report",
     ".github/workflows/opencode-runtime-qualification.yml:qualify",
+    ".github/workflows/osv-scanner.yml:action-advisories",
     ".github/workflows/portable-assets.yml:assemble",
     ".github/workflows/portable-assets.yml:rehearsal-readiness",
     ".github/workflows/portable-assets.yml:release-inputs",

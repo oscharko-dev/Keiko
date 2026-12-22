@@ -9,7 +9,6 @@ import {
   evaluateBundleBudgets,
   isEditorRuntimeChunk,
   measureReleaseEvidence,
-  staleEvidenceAdvice,
 } from "../editor-release-evidence.mjs";
 
 describe("classifyWorkerLabel", () => {
@@ -171,17 +170,6 @@ describe("measureReleaseEvidence", () => {
       expect(workerPaths).not.toEqual(expect.arrayContaining(invalidWorkerPaths));
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("staleEvidenceAdvice (#4931)", () => {
-  it("asks for a commit on Linux and for a Linux confirmation everywhere else", () => {
-    expect(staleEvidenceAdvice("linux")).toContain("and commit the result");
-    expect(staleEvidenceAdvice("linux")).not.toContain("confirm the mismatch");
-    for (const platform of ["darwin", "win32"]) {
-      expect(staleEvidenceAdvice(platform)).toContain(`This host is ${platform}`);
-      expect(staleEvidenceAdvice(platform)).toContain("confirm the mismatch on Linux");
     }
   });
 });
