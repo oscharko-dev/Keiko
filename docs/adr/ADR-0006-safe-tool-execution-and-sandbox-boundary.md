@@ -555,8 +555,11 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   interpreter/package-runner defaults — reduces the impact of exfiltration but does not eliminate
   it (hardcoded URLs, timing side-channels). This is the most significant residual risk in this
   wave. It is documented, not hidden.
-- **Rollback atomicity is best-effort.** Multi-file patch apply uses an in-memory originals buffer
-  and re-writes files on failure. A process kill (OOM, `SIGKILL` from the OS) during rollback can
+- **Rollback atomicity is best-effort.** The production patch writer keeps a same-directory
+  link to each original file during replacement or deletion. Creation uses an exclusive link.
+  Unsupported filesystems refuse the operation. Rollback checks the published file's identity
+  and contents before removing it. If another writer has changed the file, Keiko preserves
+  the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
   leave the working tree in a partially reverted state. There is no write-ahead log or journal. For
   the regulated environment, the mitigating control is that the developer reviews and commits:
   `git status` exposes any partial write, and the repository's VCS history is the recovery path.

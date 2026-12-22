@@ -959,6 +959,144 @@ describe("applyPatch — fail-closed", () => {
 });
 
 describe("applyPatch — multi-file atomicity (rollback)", () => {
+  const writeCases = [
+    {
+      kind: "create",
+      diff: CREATE_DIFF,
+      path: "src/new.txt",
+      before: undefined,
+      after: "created\n",
+    },
+    {
+      kind: "modify",
+      diff: MODIFY_DIFF,
+      path: "src/x.txt",
+      before: "one\ntwo\n",
+      after: "one\nTWO\n",
+    },
+    {
+      kind: "overwrite",
+      diff: CREATE_DIFF,
+      path: "src/new.txt",
+      before: "old\n",
+      after: "created\n",
+    },
+  ];
+
+  const collisions = ["replacement", "byte-identical replacement", "in-place edit"];
+  it.each(writeCases.flatMap((entry) => collisions.map((collision) => ({ ...entry, collision }))))(
+    "preserves a concurrent $collision on cancellation after a $kind",
+    ({ diff, path, before, after, collision }) => {
+      if (before !== undefined) write(path, before);
+      const target = join(root, path);
+      const next = collision === "byte-identical replacement" ? after : "changed\n";
+      const inPlace = collision === "in-place edit";
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          beforeEffect: () => {
+            if (!existsSync(target) || read(path) !== after) return true;
+            if (!inPlace) renameSync(target, join(root, "patch.txt"));
+            writeFileSync(target, next, { flag: inPlace ? "w" : "wx" });
+            return false;
+          },
+        }),
+      ).toThrow("apply failed, rollback incomplete");
+      expect(read(path)).toBe(next);
+      if (!inPlace) expect(read("patch.txt")).toBe(after);
+      const retained = readdirSync(join(root, "src")).filter(
+        (name) => join(root, "src", name) !== target,
+      );
+      expect(retained.map((name) => read(join("src", name)))).toEqual(
+        before === undefined ? [] : [before],
+      );
+    },
+  );
+
+  it.each(writeCases)(
+    "reports an unconfirmed $kind when a wrapper drops retention and throws after writing",
+    ({ diff, path, before, after }) => {
+      if (before !== undefined) write(path, before);
+      const base = createContainedNodeWorkspaceWriter(root);
+      const writer: WorkspaceWriter = {
+        ...base,
+        writeFileUtf8(absolute, content): void {
+          base.writeFileUtf8(absolute, content);
+          throw new Error("after publication");
+        },
+      };
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          writer,
+        }),
+      ).toThrow("apply failed, rollback incomplete");
+      expect(read(path)).toBe(after);
+    },
+  );
+
+  it.each(writeCases)(
+    "rolls back a $kind when a writer wrapper throws after publication",
+    ({ diff, path, before }) => {
+      if (before !== undefined) write(path, before);
+      const target = join(root, path);
+      const original = before === undefined ? undefined : nodeWorkspaceFs.stat(target);
+      const base = createContainedNodeWorkspaceWriter(root);
+      const writer: WorkspaceWriter = {
+        ...base,
+        writeFileUtf8(...args): void {
+          base.writeFileUtf8(...args);
+          throw new Error("after publication");
+        },
+      };
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          writer,
+        }),
+      ).toThrow("apply failed, rolled back");
+      if (before === undefined) expect(existsSync(target)).toBe(false);
+      else {
+        expect(read(path)).toBe(before);
+        expect(nodeWorkspaceFs.stat(target).fileIdentity).toBe(original?.fileIdentity);
+        expect(statSync(target).nlink).toBe(1);
+      }
+      expect(readdirSync(join(root, "src"))).toHaveLength(before === undefined ? 0 : 1);
+    },
+  );
+
+  it.each(writeCases)(
+    "does not replace a concurrent file before a $kind",
+    ({ diff, path, before }) => {
+      if (before !== undefined) write(path, before);
+      const target = join(root, path);
+      let replaced = false;
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          allowOverwrite: true,
+          signal: liveSignal(),
+          beforeEffect: () => {
+            if (!replaced) {
+              if (before !== undefined) renameSync(target, join(root, "previous.txt"));
+              write(path, "concurrent\n");
+              replaced = true;
+            }
+            return true;
+          },
+        }),
+      ).toThrow("apply failed, rolled back");
+      expect(read(path)).toBe("concurrent\n");
+      expect(readdirSync(join(root, "src"))).toHaveLength(1);
+    },
+  );
+
   it.skipIf(process.platform === "win32").each([0o600, 0o755])(
     "restores deleted file permissions after post-delete cancellation (mode %i)",
     (mode) => {

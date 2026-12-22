@@ -92,9 +92,9 @@ export function createScopedWriter(
     }
   };
   return {
-    writeFileUtf8(absolutePath, content): void {
-      assertAllowed(absolutePath);
-      baseWriter.writeFileUtf8(absolutePath, content);
+    writeFileUtf8(...args): void {
+      assertAllowed(args[0]);
+      baseWriter.writeFileUtf8(...args);
     },
     mkdirp(absoluteDir): void {
       if (!canCreateDirectory(absoluteDir, allowedFiles)) {

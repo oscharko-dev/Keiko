@@ -15,7 +15,10 @@ import {
   type WorkspaceInfo,
   type WorkspaceStat,
 } from "@oscharko-dev/keiko-workspace";
-import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import {
+  isWorkspacePathSnapshotCurrent,
+  nodeWorkspaceFs,
+} from "@oscharko-dev/keiko-workspace/internal/fs";
 import { isAllowedContainedPathParent } from "@oscharko-dev/keiko-workspace/internal/realpath-policy";
 import type { EditorDocumentVersion } from "@oscharko-dev/keiko-contracts";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
@@ -37,8 +40,8 @@ import {
 } from "./patch-text-view.js";
 import {
   createContainedNodeWorkspaceWriter,
-  IncompleteRemovalError,
-  type RetainedRemoval,
+  IncompleteWriteError,
+  type RetainedChange,
   type WorkspaceWriter,
 } from "./writer.js";
 import {
@@ -1096,46 +1099,102 @@ function planWrites(
 
 interface CompletedWrite {
   readonly plan: PlannedWrite;
-  readonly removal?: RetainedRemoval | undefined;
+  readonly retained?: RetainedChange | undefined;
+}
+
+// Older injected writers may record an effect or edit the existing file in place. Never infer
+// ownership of a new file from its name. Recheck even an in-place effect before writing it back.
+function inPlaceUndo(
+  writer: WorkspaceWriter,
+  fs: WorkspaceFs,
+  plan: PlannedWrite,
+): RetainedChange | undefined {
+  const { absolute, original, sourceStat } = plan;
+  if (original === undefined || sourceStat?.fileIdentity === undefined) return undefined;
+  const observed = fs.stat(absolute);
+  if (observed.fileIdentity !== sourceStat.fileIdentity || observed.hardLinkCount !== 1)
+    return undefined;
+  const canonical = fs.realPath(absolute);
+  return {
+    restore(): void {
+      const max = Math.max(Buffer.byteLength(original), Buffer.byteLength(plan.newContent ?? ""));
+      const read = fs.readFileUtf8SameDescriptor?.(absolute, max, "reject", observed);
+      if (
+        read === undefined ||
+        (read.rawText !== original && read.rawText !== plan.newContent) ||
+        !isWorkspacePathSnapshotCurrent(fs, absolute, canonical, observed)
+      ) {
+        throw new Error("could not verify the in-place write");
+      }
+      writer.writeFileUtf8(absolute, original);
+    },
+  };
+}
+
+function writePrecondition(fs: WorkspaceFs, plan: PlannedWrite): () => boolean {
+  const { absolute, sourceStat } = plan;
+  if (sourceStat === undefined) return () => !fs.exists(absolute);
+  const canonical = fs.realPath(absolute);
+  return () => isWorkspacePathSnapshotCurrent(fs, absolute, canonical, sourceStat);
+}
+
+function completedInPlaceWrite(
+  writer: WorkspaceWriter,
+  fs: WorkspaceFs,
+  plan: PlannedWrite,
+): CompletedWrite {
+  try {
+    return { plan, retained: inPlaceUndo(writer, fs, plan) };
+  } catch (cause) {
+    throw new IncompleteWriteError("could not bind the in-place write", { cause });
+  }
 }
 
 function applyOne(
   writer: WorkspaceWriter,
+  fs: WorkspaceFs,
   plan: PlannedWrite,
   requireEffect: () => void,
   done: CompletedWrite[],
 ): void {
   requireEffect();
+  const before = done.length;
+  const retain = (retained: RetainedChange): void => {
+    // Record the effect before a wrapper around the writer can fail.
+    done.push({ plan, retained });
+  };
   if (plan.kind === "delete") {
     if (plan.sourceStat === undefined) throw new Error("missing deletion source");
-    const before = done.length;
-    writer.remove(plan.absolute, {
-      expected: plan.sourceStat,
-      retain: (removal): void => {
-        // Record the effect before a wrapper around remove() can fail.
-        done.push({ plan, removal });
-      },
-    });
+    writer.remove(plan.absolute, { expected: plan.sourceStat, retain });
     if (done.length === before) done.push({ plan });
     return;
   }
   const dir = plan.absolute.replace(/[/\\][^/\\]*$/, "");
   writer.mkdirp(dir);
   requireEffect();
-  writer.writeFileUtf8(plan.absolute, plan.newContent ?? "");
-  done.push({ plan });
+  const unchanged = writePrecondition(fs, plan);
+  if (!unchanged()) throw new Error("patch target changed before publication");
+  try {
+    writer.writeFileUtf8(plan.absolute, plan.newContent ?? "", {
+      expected: plan.sourceStat,
+      retain,
+    });
+  } catch (cause) {
+    // An adapter that failed without forwarding retention may already have published.
+    if (done.length === before && !unchanged()) {
+      throw new IncompleteWriteError("could not confirm publication", { cause });
+    }
+    throw cause;
+  }
+  if (done.length === before) done.push(completedInPlaceWrite(writer, fs, plan));
 }
 
-function rollback(writer: WorkspaceWriter, done: readonly CompletedWrite[]): boolean {
+function rollback(done: readonly CompletedWrite[]): boolean {
   let complete = true;
-  for (const { plan, removal } of [...done].reverse()) {
+  for (const { retained } of [...done].reverse()) {
     try {
-      if (plan.kind === "delete") {
-        // A writer without retention cannot safely recreate the file from text alone.
-        if (removal === undefined) complete = false;
-        else removal.restore();
-      } else if (plan.original === undefined) writer.remove(plan.absolute);
-      else writer.writeFileUtf8(plan.absolute, plan.original);
+      if (retained === undefined) complete = false;
+      else retained.restore();
     } catch {
       // Continue restoring independent files and report incomplete restoration to the caller.
       complete = false;
@@ -1146,6 +1205,7 @@ function rollback(writer: WorkspaceWriter, done: readonly CompletedWrite[]): boo
 
 function commit(
   writer: WorkspaceWriter,
+  fs: WorkspaceFs,
   plans: readonly PlannedWrite[],
   requireEffect: () => void,
 ): void {
@@ -1154,16 +1214,16 @@ function commit(
   try {
     for (const plan of plans) {
       path = plan.path;
-      applyOne(writer, plan, requireEffect, done);
+      applyOne(writer, fs, plan, requireEffect, done);
       requireEffect();
     }
-    for (const { plan, removal } of done) {
+    for (const { plan, retained } of done) {
       path = plan.path;
-      removal?.discard();
+      retained?.discard?.();
     }
   } catch (error) {
     // Restoration must remain possible after authority expiry or cancellation.
-    const restored = rollback(writer, done) && !(error instanceof IncompleteRemovalError);
+    const restored = rollback(done) && !(error instanceof IncompleteWriteError);
     if (restored && error instanceof CommandCancelledError) throw error;
     const message = restored ? "apply failed, rolled back" : "apply failed, rollback incomplete";
     throw new PatchApplyError(message, path, [], {
@@ -1221,6 +1281,6 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  commit(writer, plans, requireEffect);
+  commit(writer, fs, plans, requireEffect);
   return summarize(plans);
 }

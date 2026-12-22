@@ -123,12 +123,13 @@ describe("governed handoff enforcement helpers", () => {
     expect(writes).toEqual([allowed]);
   });
 
-  it("only forwards reversible removals in the editable set", () => {
+  it("only forwards reversible mutations in the editable set", () => {
     const expected = { size: 3, isFile: true, isDirectory: false, isSymbolicLink: false };
     const retention = { expected, retain: vi.fn() };
     const remove = vi.fn();
+    const writeFileUtf8 = vi.fn();
     const scoped = createScopedWriter(
-      { writeFileUtf8: vi.fn(), mkdirp: vi.fn(), remove, rename: vi.fn() },
+      { writeFileUtf8, mkdirp: vi.fn(), remove, rename: vi.fn() },
       WORKSPACE_ROOT,
       ["tests/add.test.ts"],
     );
@@ -139,5 +140,10 @@ describe("governed handoff enforcement helpers", () => {
       scoped.remove(denied, retention);
     }).toThrow(/Patch scope forbids writing/u);
     expect(remove).toHaveBeenCalledExactlyOnceWith(allowed, retention);
+    scoped.writeFileUtf8(allowed, "next", retention);
+    expect(() => {
+      scoped.writeFileUtf8(denied, "next", retention);
+    }).toThrow(/Patch scope forbids writing/u);
+    expect(writeFileUtf8).toHaveBeenCalledExactlyOnceWith(allowed, "next", retention);
   });
 });

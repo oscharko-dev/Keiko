@@ -7,6 +7,7 @@ import {
   closeSync,
   constants,
   existsSync,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -17,6 +18,7 @@ import {
   rmSync,
   unlinkSync,
   writeSync,
+  type BigIntStats,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -27,24 +29,28 @@ import {
   type WorkspaceStat,
 } from "@oscharko-dev/keiko-workspace/internal/fs";
 
-export interface RetainedRemoval {
+export interface RetainedChange {
   readonly restore: () => void;
-  readonly discard: () => void;
+  readonly discard?: () => void;
 }
 
-interface RemovalRetention {
-  readonly expected: WorkspaceStat;
-  readonly retain: (original: RetainedRemoval) => void;
+interface Retention<Source = WorkspaceStat> {
+  readonly expected: Source;
+  readonly retain: (original: RetainedChange) => void;
 }
 
 // Staging itself failed after a filesystem effect whose reversal could not be established.
-export class IncompleteRemovalError extends Error {}
+export class IncompleteWriteError extends Error {}
 
 export interface WorkspaceWriter {
-  readonly writeFileUtf8: (absolutePath: string, content: string) => void;
+  readonly writeFileUtf8: (
+    absolutePath: string,
+    content: string,
+    retention?: Retention<WorkspaceStat | undefined>,
+  ) => void;
   readonly mkdirp: (absoluteDir: string) => void;
   /** A patch supplies the inspected source to retain the original until the transaction settles. */
-  readonly remove: (absolutePath: string, retention?: RemovalRetention) => void;
+  readonly remove: (absolutePath: string, retention?: Retention) => void;
   readonly rename: (fromAbsolute: string, toAbsolute: string) => void;
 }
 
@@ -96,42 +102,70 @@ function writeComplete(fd: number, content: string): void {
   }
 }
 
-function writeFileNoFollow(absolutePath: string, content: string): void {
+function writeFileNoFollow(
+  absolutePath: string,
+  content: string,
+  retention?: Retention<WorkspaceStat | undefined>,
+  checkRoot?: () => void,
+): void {
   const dir = dirname(absolutePath);
+  const checkParent = directoryCheck(dir, checkRoot);
+  checkParent();
+  if (retention?.expected !== undefined) assertSnapshot(absolutePath, retention.expected);
   const existingMode = existingFileMode(absolutePath);
   const tempPath = join(
     dir,
     `.${basename(absolutePath)}.keiko-write.${String(process.pid)}.${randomUUID()}.tmp`,
   );
-  let fd: number | undefined;
+  const fd = openSync(
+    tempPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW_WRITE_FLAG,
+    existingMode,
+  );
+  let identity: BigIntStats | undefined;
   try {
-    fd = openSync(
-      tempPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW_WRITE_FLAG,
-      existingMode,
-    );
-    writeComplete(fd, content);
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = undefined;
-    if (existsSync(absolutePath)) assertNoSymlink(absolutePath);
-    renameSync(tempPath, absolutePath);
+    try {
+      identity = fstatSync(fd, { bigint: true });
+      writeComplete(fd, content);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    checkParent();
+    const stat = checkedTemp(tempPath, identity);
+    if (retention === undefined) {
+      if (existsSync(absolutePath)) assertNoSymlink(absolutePath);
+      renameSync(tempPath, absolutePath);
+    } else {
+      publishWrite(absolutePath, { path: tempPath, stat, content }, retention, checkParent);
+    }
     fsyncDirectory(dir);
   } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {
-        // Best-effort close only.
-      }
-    }
-    if (existsSync(tempPath)) {
-      try {
-        unlinkSync(tempPath);
-      } catch {
-        // Best-effort cleanup only.
-      }
-    }
+    if (identity !== undefined && existsSync(tempPath)) cleanTemp(tempPath, identity, checkParent);
+  }
+}
+
+function checkedTemp(path: string, identity: BigIntStats): WorkspaceStat {
+  const stat = nodeWorkspaceFs.stat(path);
+  if (
+    !stat.isFile ||
+    stat.isSymbolicLink ||
+    stat.hardLinkCount !== 1 ||
+    stat.fileIdentity !== `${String(identity.dev)}:${String(identity.ino)}`
+  ) {
+    throw new Error("workspace writer refused a changed temporary file");
+  }
+  assertSnapshot(path, stat);
+  return stat;
+}
+
+function cleanTemp(path: string, identity: BigIntStats, checkParent: () => void): void {
+  try {
+    checkParent();
+    checkedTemp(path, identity);
+    unlinkSync(path);
+  } catch (cause) {
+    throw new IncompleteWriteError("workspace writer could not clean up staging", { cause });
   }
 }
 
@@ -175,6 +209,14 @@ function assertDirectoryIdentity(path: string, expected: WorkspaceStat): void {
   }
 }
 
+function directoryCheck(dir: string, checkRoot?: () => void): () => void {
+  const parent = nodeWorkspaceFs.stat(dir);
+  return (): void => {
+    checkRoot?.();
+    assertDirectoryIdentity(dir, parent);
+  };
+}
+
 function assertSnapshot(path: string, expected: WorkspaceStat): void {
   if (!isWorkspacePathSnapshotCurrent(nodeWorkspaceFs, path, path, expected)) {
     throw new Error("workspace writer refused a changed file");
@@ -195,47 +237,103 @@ function linkedSnapshot(path: string, expected: WorkspaceStat, links: number): W
   return linked;
 }
 
+interface PreparedWrite {
+  readonly path: string;
+  readonly stat: WorkspaceStat;
+  readonly content: string;
+}
+
+// Metadata alone can miss an in-place edit on filesystems with coarse timestamps. Match the bytes
+// on the same no-follow descriptor, then check the name again immediately before removing it.
+function publicationUndo(
+  target: string,
+  write: PreparedWrite,
+  checkParent: () => void,
+): () => void {
+  const published = linkedSnapshot(target, write.stat, 1);
+  return (): void => {
+    checkParent();
+    assertSnapshot(target, published);
+    const bytes = Buffer.from(write.content, "utf8");
+    const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor?.(
+      dirname(target),
+      target,
+      bytes.length,
+      "reject",
+      "complete",
+    );
+    if (read?.bytes?.equals(bytes) !== true || read.stat.fileIdentity !== published.fileIdentity)
+      throw new Error("workspace writer refused a changed publication");
+    checkParent();
+    assertSnapshot(target, published);
+    unlinkSync(target);
+    fsyncDirectory(dirname(target));
+  };
+}
+
+function publishWrite(
+  target: string,
+  write: PreparedWrite,
+  retention: Retention<WorkspaceStat | undefined>,
+  checkParent: () => void,
+): void {
+  if (retention.expected !== undefined) {
+    retention.retain(retainOriginal(target, retention.expected, checkParent, write));
+    return;
+  }
+  // An absent pre-image grants creation only. An exclusive link refuses a concurrently taken name.
+  linkSync(write.path, target);
+  try {
+    checkParent();
+    const linked = linkedSnapshot(write.path, write.stat, 2);
+    assertSnapshot(target, linked);
+    unlinkSync(write.path);
+    retention.retain({ restore: publicationUndo(target, write, checkParent) });
+  } catch (cause) {
+    throw new IncompleteWriteError("workspace writer could not bind publication", { cause });
+  }
+}
+
 // Keep the original file, including its access controls, under an exclusive same-directory name.
 // Filesystems without hard links refuse the operation before the source is removed. Linking back
 // also fails exclusively if another writer has reclaimed the original name.
-function retainRemoval(
+function retainOriginal(
   target: string,
   expected: WorkspaceStat,
-  checkRoot?: () => void,
-): RetainedRemoval {
-  const dir = dirname(target);
-  const parent = nodeWorkspaceFs.stat(dir);
-  const checkParent = (): void => {
-    checkRoot?.();
-    assertDirectoryIdentity(dir, parent);
-  };
+  checkParent: () => void,
+  replacement?: PreparedWrite,
+): RetainedChange {
   checkParent();
   if (!expected.isFile || expected.isSymbolicLink || expected.hardLinkCount !== 1) {
     throw new Error("workspace writer refused an unsafe removal");
   }
   assertSnapshot(target, expected);
-  const staged = join(dir, `.keiko-remove.${randomUUID()}.tmp`);
+  const staged = join(dirname(target), `.keiko-remove.${randomUUID()}.tmp`);
   linkSync(target, staged);
   try {
     checkParent();
     const linked = linkedSnapshot(staged, expected, 2);
+    if (replacement !== undefined) assertSnapshot(replacement.path, replacement.stat);
     assertSnapshot(target, linked);
-    unlinkSync(target);
+    if (replacement === undefined) unlinkSync(target);
+    else renameSync(replacement.path, target);
   } catch (error) {
     try {
       checkParent();
       linkedSnapshot(staged, expected, 2);
       unlinkSync(staged);
     } catch (cause) {
-      throw new IncompleteRemovalError("workspace writer could not undo staging", { cause });
+      throw new IncompleteWriteError("workspace writer could not undo staging", { cause });
     }
     throw error;
   }
   try {
     checkParent();
-    return retainedOriginal(target, staged, linkedSnapshot(staged, expected, 1), checkParent);
+    const undo =
+      replacement === undefined ? undefined : publicationUndo(target, replacement, checkParent);
+    return retainedOriginal(target, staged, linkedSnapshot(staged, expected, 1), checkParent, undo);
   } catch (cause) {
-    throw new IncompleteRemovalError("workspace writer lost the staged file", { cause });
+    throw new IncompleteWriteError("workspace writer lost the staged file", { cause });
   }
 }
 
@@ -244,7 +342,8 @@ function retainedOriginal(
   staged: string,
   expected: WorkspaceStat,
   checkParent: () => void,
-): RetainedRemoval {
+  undo?: () => void,
+): RetainedChange {
   const discard = (): void => {
     checkParent();
     assertSnapshot(staged, expected);
@@ -254,6 +353,9 @@ function retainedOriginal(
   return {
     discard,
     restore(): void {
+      checkParent();
+      assertSnapshot(staged, expected);
+      undo?.();
       checkParent();
       assertSnapshot(staged, expected);
       // Never replace a file created by another writer. If the name is taken, keep the
@@ -270,15 +372,18 @@ function retainedOriginal(
 }
 
 export const nodeWorkspaceWriter: WorkspaceWriter = {
-  writeFileUtf8: (absolutePath: string, content: string): void => {
-    writeFileNoFollow(absolutePath, content);
+  writeFileUtf8: (absolutePath, content, retention): void => {
+    writeFileNoFollow(absolutePath, content, retention);
   },
   mkdirp: (absoluteDir: string): void => {
     mkdirSync(absoluteDir, { recursive: true });
   },
   remove: (absolutePath, retention): void => {
     if (retention === undefined) rmSync(absolutePath, { force: true });
-    else retention.retain(retainRemoval(absolutePath, retention.expected));
+    else
+      retention.retain(
+        retainOriginal(absolutePath, retention.expected, directoryCheck(dirname(absolutePath))),
+      );
   },
   rename: (fromAbsolute: string, toAbsolute: string): void => {
     renameSync(fromAbsolute, toAbsolute);
@@ -321,7 +426,7 @@ function removeContained(
   root: string,
   rootIdentity: WorkspaceStat,
   path: string,
-  retention?: RemovalRetention,
+  retention?: Retention,
 ): void {
   assertContainedParent(root, path);
   if (retention === undefined) {
@@ -332,7 +437,9 @@ function removeContained(
   const checkRoot = (): void => {
     assertDirectoryIdentity(root, rootIdentity);
   };
-  retention.retain(retainRemoval(path, retention.expected, checkRoot));
+  retention.retain(
+    retainOriginal(path, retention.expected, directoryCheck(dirname(path), checkRoot)),
+  );
 }
 
 export function createContainedNodeWorkspaceWriter(workspaceRoot: string): WorkspaceWriter {
@@ -364,10 +471,12 @@ export function createContainedNodeWorkspaceWriter(workspaceRoot: string): Works
   }
 
   return {
-    writeFileUtf8: (absolutePath: string, content: string): void => {
+    writeFileUtf8: (absolutePath, content, retention): void => {
       const resolvedPath = resolveWorkspacePath(absolutePath);
       assertContainedParent(root, resolvedPath);
-      writeFileNoFollow(resolvedPath, content);
+      writeFileNoFollow(resolvedPath, content, retention, () => {
+        assertDirectoryIdentity(root, rootIdentity);
+      });
     },
     mkdirp: (absoluteDir: string): void => {
       mkdirpContained(absoluteDir);

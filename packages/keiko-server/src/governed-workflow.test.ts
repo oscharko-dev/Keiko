@@ -246,12 +246,13 @@ describe("createScopedWriter", () => {
     }).toThrow(/forbids writing/);
   });
 
-  it("forwards the deletion snapshot and retained original only for an allowed path", () => {
+  it("forwards patch retention only for an allowed path", () => {
     const expected = { size: 3, isFile: true, isDirectory: false, isSymbolicLink: false };
     const retention = { expected, retain: vi.fn() };
     const remove = vi.fn();
+    const writeFileUtf8 = vi.fn();
     const scoped = createScopedWriter(
-      { writeFileUtf8: vi.fn(), mkdirp: vi.fn(), remove, rename: vi.fn() },
+      { writeFileUtf8, mkdirp: vi.fn(), remove, rename: vi.fn() },
       "/workspace",
       ["src/app.ts"],
     );
@@ -262,6 +263,11 @@ describe("createScopedWriter", () => {
       scoped.remove(denied, retention);
     }).toThrow(/forbids writing/);
     expect(remove).toHaveBeenCalledExactlyOnceWith(allowed, retention);
+    scoped.writeFileUtf8(allowed, "next", retention);
+    expect(() => {
+      scoped.writeFileUtf8(denied, "next", retention);
+    }).toThrow(/forbids writing/);
+    expect(writeFileUtf8).toHaveBeenCalledExactlyOnceWith(allowed, "next", retention);
   });
 });
 
