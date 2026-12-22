@@ -43,8 +43,11 @@ export class WindowsSystemDirectoryError extends Error {
 export class WindowsSystemBinaryMissingError extends Error {
   public readonly code = "WINDOWS_SYSTEM_BINARY_MISSING" as const;
 
-  public constructor(public readonly inspectionResourceCode?: WindowsHostResourceCode) {
+  public readonly inspectionResourceCode: WindowsHostResourceCode | undefined;
+
+  public constructor(inspectionResourceCode?: WindowsHostResourceCode) {
     super("resolved Windows system binary is unavailable as a regular file");
+    this.inspectionResourceCode = inspectionResourceCode;
     this.name = "WindowsSystemBinaryMissingError";
   }
 }
