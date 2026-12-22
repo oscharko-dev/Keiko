@@ -488,6 +488,16 @@ describe("Coding Workbench translations", () => {
     }
   });
 
+  it("names the Windows helper IT can review if policy prevents its launch", () => {
+    const key = "codingWorkbench.runStatus.windowsProcessTracking";
+    expect(translateCodingWorkbench("en", key)).toContain(
+      "If Windows blocks the supervisor, your IT team can review whether to allow Keiko’s verified copy of keiko-runtime-supervisor.exe.",
+    );
+    expect(translateCodingWorkbench("de", key)).toContain(
+      "Falls Windows den Start blockiert, kann deine IT prüfen, ob sie Keikos geprüfte Kopie von keiko-runtime-supervisor.exe freigibt.",
+    );
+  });
+
   it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
     const key = "codingWorkbench.event.failure.edits-blocked";
     const en = translateCodingWorkbench("en", key);

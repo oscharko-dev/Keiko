@@ -1536,7 +1536,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
   "codingWorkbench.runStatus.windowsProcessTracking":
-    "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it.",
+    "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it. If Windows blocks the supervisor, your IT team can review whether to allow Keiko’s verified copy of keiko-runtime-supervisor.exe.",
   "codingWorkbench.runStatus.processGuardUnavailable":
     "The macOS sandbox confines this run. Keiko cannot independently verify when its processes stop. No action is needed.",
   "codingWorkbench.runStatus.answeredWithoutTools":

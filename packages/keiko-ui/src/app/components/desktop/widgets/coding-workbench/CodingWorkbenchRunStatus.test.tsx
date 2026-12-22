@@ -847,6 +847,8 @@ it("names Windows process tracking without promising the macOS sandbox", async (
   expect(notice).toHaveTextContent(
     "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it.",
   );
+  expect(notice).toHaveTextContent("keiko-runtime-supervisor.exe");
+  expect(notice).toHaveTextContent("your IT team");
   expect(notice).not.toHaveTextContent(/macOS|Seatbelt/u);
   expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
 });

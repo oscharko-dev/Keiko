@@ -1586,7 +1586,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
   "codingWorkbench.runStatus.windowsProcessTracking":
-    "Der Windows-Prozesswächter ist nicht verfügbar. Ohne ihn gelten für Läufe oder Prüfungen die Datei- und Netzwerkrechte deines Kontos. Keiko erfasst Prozesse, soweit Windows es erlaubt.",
+    "Der Windows-Prozesswächter ist nicht verfügbar. Ohne ihn gelten für Läufe oder Prüfungen die Datei- und Netzwerkrechte deines Kontos. Keiko erfasst Prozesse, soweit Windows es erlaubt. Falls Windows den Start blockiert, kann deine IT prüfen, ob sie Keikos geprüfte Kopie von keiko-runtime-supervisor.exe freigibt.",
   "codingWorkbench.runStatus.processGuardUnavailable":
     "Die macOS-Sandbox grenzt diesen Lauf ein. Keiko kann das Ende der Prozesse nicht unabhängig bestätigen. Du musst nichts tun.",
   "codingWorkbench.runStatus.answeredWithoutTools":
