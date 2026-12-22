@@ -64,6 +64,11 @@ import {
   type HelperCopyRemovalDeps,
   type VerifiedHelperExecutionCopy,
 } from "./nativeRuntimeProcessBackend.js";
+import {
+  unavailableHelperReason,
+  type HelperUnavailable,
+  type WorkbenchHelperStatus,
+} from "./windowsHelperAvailability.js";
 import { safeRealDirectory, safeRealFile } from "./nativeRuntimeProcessPaths.js";
 import { declaredPortableRuntimeLane, type PortableRuntimeLane } from "./portableRuntimeLane.js";
 import { verifyLinuxQualificationBundle } from "./linuxPortableSigstore.js";
@@ -98,14 +103,14 @@ const TARGETS = new Set<UpdatePortableTarget>([
   "macos-x64",
 ]);
 
-export interface QualifiedPortableOpenCodeRuntime {
+export interface QualifiedPortableOpenCodeRuntime extends WorkbenchHelperStatus {
   readonly installRoot: string;
   readonly target: UpdatePortableTarget;
   readonly manifest: Readonly<Record<string, unknown>>;
   readonly sidecar: PortableSidecarRuntimeVerification;
   readonly qualification: LongLivedRuntimeQualification;
-  readonly nativeHelperPath: string;
-  readonly nativeHelperSha256?: string;
+  readonly nativeHelperPath?: string | undefined;
+  readonly nativeHelperSha256?: string | undefined;
   /** Set only after this complete evaluation artifact matches the server's independent pins. */
   readonly windowsGatewayHelperSha256?: string;
   /**
@@ -146,6 +151,7 @@ export type PortableRuntimeCommandRunner = (
 ) => PortableRuntimeCommandResult;
 
 export interface PortableOpenCodeDiscoveryInput {
+  readonly workbench?: boolean | undefined;
   readonly env: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform | undefined;
   readonly arch?: string | undefined;
@@ -162,7 +168,7 @@ export interface PortableOpenCodeDiscoveryInput {
   readonly windowsPortableApproval?: CodingRuntimeArtifactApproval | undefined;
 }
 
-interface PortableRuntimeCandidate {
+interface PortableRuntimeCandidate extends WorkbenchHelperStatus {
   readonly installRoot: string;
   readonly resourceRoot: string;
   readonly target: UpdatePortableTarget;
@@ -188,7 +194,7 @@ interface BoundActivation {
   readonly sourceCommitSha: string;
 }
 
-interface CandidateRuntimeBindings {
+interface CandidateRuntimeBindings extends WorkbenchHelperStatus {
   readonly supervisorSha256: string;
   readonly secureReadSha256: string;
   readonly runtimeComponents?: readonly RuntimeQualificationComponentDigest[];
@@ -205,7 +211,7 @@ interface CandidateRuntimeBindings {
 export function releasedWindowsGatewayHelperPin(runtime: {
   readonly target: UpdatePortableTarget;
   readonly platformAssurance: PortableRuntimeLane;
-  readonly nativeHelperSha256?: string;
+  readonly nativeHelperSha256?: string | undefined;
   readonly windowsGatewayHelperSha256?: string;
 }): string | undefined {
   if (runtime.target !== "windows-x64") return undefined;
@@ -344,9 +350,9 @@ export function discoverReleasedWindowsGatewayHelper(input: PortableOpenCodeDisc
       readonly lane: "release-qualified" | "portable-evaluation";
     }
   | undefined {
-  const runtime = discoverQualifiedPortableOpenCode(input);
+  const runtime = discoverQualifiedPortableOpenCode({ ...input, workbench: false });
   const helperSha256 = runtime === undefined ? undefined : releasedWindowsGatewayHelperPin(runtime);
-  return runtime === undefined || helperSha256 === undefined
+  return runtime?.nativeHelperPath === undefined || helperSha256 === undefined
     ? undefined
     : {
         helperPath: runtime.nativeHelperPath,
@@ -451,7 +457,7 @@ function recordNativeLinuxHelper(
 ): void {
   if (
     runtime.target !== "linux-x64" ||
-    !runtime.nativeHelperPath.endsWith("/runtime/native/keiko-runtime-supervisor")
+    !runtime.nativeHelperPath?.endsWith("/runtime/native/keiko-runtime-supervisor")
   )
     return;
   (input.activityLog ?? processServerLogSink()).write(
@@ -481,6 +487,7 @@ function portableRuntimeCandidate(
     bound.activation,
     target,
     platformAssurance,
+    input.workbench === true,
   );
   if (bindings === undefined) return undefined;
   return {
@@ -499,8 +506,9 @@ function candidateRuntimeBindings(
   activation: Record<string, unknown>,
   target: UpdatePortableTarget,
   lane: PortableRuntimeLane,
+  workbench: boolean,
 ): CandidateRuntimeBindings | undefined {
-  const helpers = boundHelperDigests(root, activation, target);
+  const helpers = boundHelperDigests(root, activation, target, workbench);
   if (helpers === undefined) return undefined;
   const sidecar = qualifiedSidecar(root, activation, target, lane);
   if (sidecar === undefined) return undefined;
@@ -683,6 +691,7 @@ function qualifiedRuntime(
       : platformQualification(candidate, binding, port);
   if (qualification === undefined) return undefined;
   const gatewayPin = approvedWindowsEvaluationHelper(candidate, windowsApproval);
+  if (unapprovedPartialRuntime(candidate, gatewayPin)) return undefined;
   return {
     // This legacy field is consumed as the immutable resource root by the backend and secure-read
     // pipeline. Keep that contract while using candidate.installRoot for root-level authorities.
@@ -691,16 +700,35 @@ function qualifiedRuntime(
     manifest: candidate.activation,
     sidecar: candidate.sidecar,
     qualification,
-    nativeHelperSha256: candidate.supervisorSha256,
-    ...(gatewayPin === undefined ? {} : { windowsGatewayHelperSha256: gatewayPin }),
-    nativeHelperPath: helperPath(
-      candidate.resourceRoot,
-      candidate.target,
-      "keiko-runtime-supervisor",
-      candidate.activation,
-    ),
+    ...(candidate.readerUnavailable ? { readerUnavailable: candidate.readerUnavailable } : {}),
+    ...(candidate.windowsSupervisorUnavailable
+      ? { windowsSupervisorUnavailable: candidate.windowsSupervisorUnavailable }
+      : {
+          nativeHelperSha256: candidate.supervisorSha256,
+          ...(gatewayPin === undefined ? {} : { windowsGatewayHelperSha256: gatewayPin }),
+          nativeHelperPath: helperPath(
+            candidate.resourceRoot,
+            candidate.target,
+            "keiko-runtime-supervisor",
+            candidate.activation,
+          ),
+        }),
     platformAssurance: candidate.platformAssurance,
   };
+}
+
+// A Windows evaluation manifest alone cannot authorize an absent image.
+function unapprovedPartialRuntime(
+  candidate: PortableRuntimeCandidate,
+  gatewayPin: string | undefined,
+): boolean {
+  return (
+    candidate.target === "windows-x64" &&
+    candidate.platformAssurance === "evaluation-unqualified" &&
+    (candidate.windowsSupervisorUnavailable !== undefined ||
+      candidate.readerUnavailable !== undefined) &&
+    gatewayPin === undefined
+  );
 }
 
 /** A coherent, independently pinned artifact may use the existing broker, never a manifest's claim. */
@@ -746,7 +774,7 @@ function approvedHelper(
   sha256: string,
   sizeBytes: number,
 ): boolean {
-  // boundHelperDigests has already required exactly one of each helper and checked its actual file.
+  // The binding already checked each declared helper and the bytes of every available file.
   const helpers = candidate.activation.nativeHelpers;
   if (!Array.isArray(helpers)) return false;
   const helper = helpers.map(record).find((entry) => entry?.name === name);
@@ -1321,14 +1349,33 @@ function boundHelperDigests(
   root: string,
   activation: Record<string, unknown>,
   target: UpdatePortableTarget,
-): { readonly supervisorSha256: string; readonly secureReadSha256: string } | undefined {
+  workbench: boolean,
+): Omit<CandidateRuntimeBindings, "sidecar"> | undefined {
   const helpers = Array.isArray(activation.nativeHelpers) ? activation.nativeHelpers : [];
   if (helpers.length !== 2) return undefined;
-  const supervisor = boundHelperDigest(root, helpers, target, "keiko-runtime-supervisor");
-  const secureRead = boundHelperDigest(root, helpers, target, "keiko-secure-workspace-read");
-  return supervisor === undefined || secureRead === undefined
-    ? undefined
-    : { supervisorSha256: supervisor, secureReadSha256: secureRead };
+  const supervisor = boundHelperDigest(
+    root,
+    helpers,
+    target,
+    "keiko-runtime-supervisor",
+    workbench && target === "windows-x64",
+  );
+  const secureRead = boundHelperDigest(
+    root,
+    helpers,
+    target,
+    "keiko-secure-workspace-read",
+    workbench && target !== "linux-x64",
+  );
+  if (supervisor === undefined || secureRead === undefined) return undefined;
+  // Receipt verification always binds both declared digests. Execution pins are emitted
+  // separately and only for a file whose actual bytes were verified.
+  return {
+    supervisorSha256: supervisor.digest,
+    secureReadSha256: secureRead.digest,
+    windowsSupervisorUnavailable: supervisor.unavailable,
+    readerUnavailable: secureRead.unavailable,
+  };
 }
 
 function boundRuntimeComponents(
@@ -1388,7 +1435,8 @@ function boundHelperDigest(
   helpers: readonly unknown[],
   target: UpdatePortableTarget,
   name: "keiko-runtime-supervisor" | "keiko-secure-workspace-read",
-): string | undefined {
+  optional: boolean,
+): { digest: string; unavailable?: HelperUnavailable } | undefined {
   const matches = helpers.map(record).filter((helper) => helper?.name === name);
   if (matches.length !== 1) return undefined;
   const helper = matches[0];
@@ -1400,11 +1448,33 @@ function boundHelperDigest(
     !helperBindingIsValid(helper, target, expectedPath, expectedSize)
   )
     return undefined;
-  const path = safeRealFile(join(root, ...expectedPath.split("/")));
-  const entry = statSync(path);
-  return entry.size === expectedSize && sha256FileSync(path) === expectedDigest
-    ? expectedDigest
-    : undefined;
+  const path = join(root, ...expectedPath.split("/"));
+  return checkedHelperImage(path, expectedDigest, expectedSize, optional);
+}
+
+function checkedHelperImage(
+  path: string,
+  expectedDigest: string,
+  expectedSize: number,
+  optional: boolean,
+): { digest: string; unavailable?: HelperUnavailable } | undefined {
+  try {
+    const entry = lstatSync(path);
+    if (
+      !entry.isFile() ||
+      entry.isSymbolicLink() ||
+      entry.nlink !== 1 ||
+      entry.size !== expectedSize
+    )
+      return undefined;
+    return sha256FileSync(safeRealFile(path)) === expectedDigest
+      ? { digest: expectedDigest }
+      : undefined;
+  } catch (error) {
+    const unavailable = optional ? unavailableHelperReason(error) : undefined;
+    if (unavailable === undefined) throw error;
+    return { digest: expectedDigest, unavailable };
+  }
 }
 
 function helperBindingIsValid(

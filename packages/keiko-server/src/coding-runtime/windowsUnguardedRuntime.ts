@@ -1,3 +1,4 @@
+import type { HelperUnavailable } from "./windowsHelperAvailability.js";
 import { requireCreatedChild } from "./nativeChildCreation.js";
 // #4931 (ADR-0043 D21): corporate application control (AppLocker, WDAC, third-party allowlisting)
 // blocks the unsigned per-run copy of `keiko-runtime-supervisor.exe`. Keiko must still work there,
@@ -114,7 +115,7 @@ export function helperProbeOutcome(
 export function recordProcessGuardUnavailable(
   sink: ServerLogSink,
   runId: string,
-  reason: Exclude<HelperLaunchProbeOutcome, "started">,
+  reason: Exclude<HelperLaunchProbeOutcome, "started"> | HelperUnavailable,
 ): void {
   sink.write(
     activityLogEvent(

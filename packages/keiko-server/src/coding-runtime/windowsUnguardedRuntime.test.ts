@@ -226,6 +226,7 @@ function windowsSetup(
   outcome: HelperLaunchProbeOutcome | typeof probeWindowsHelperLaunch,
   host?: UnguardedProcessHost,
   productionSpawn = false,
+  unavailable?: "missing" | "policy-refused",
 ): WindowsSetup {
   const paths = fixture();
   const request = launch(paths.runtime, paths.workspace);
@@ -237,9 +238,12 @@ function windowsSetup(
       : (): Promise<HelperLaunchProbeOutcome> => Promise.resolve(outcome),
   );
   const backend = createNativeRuntimeProcessBackend({
-    helperPath: paths.helper,
+    helperPath: unavailable ? undefined : paths.helper,
     useWindowsRelayConfinement: true,
-    expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+    windowsSupervisorUnavailable: unavailable,
+    expectedHelperSha256: unavailable
+      ? undefined
+      : createHash("sha256").update("helper").digest("hex"),
     runtimeRoots: [dirname(paths.runtime)],
     workspaceRoot: paths.workspace,
     gatewayConfinement: createRuntimeGatewayConfinement({
@@ -267,6 +271,40 @@ function windowsSetup(
 const admission = { signal: new AbortController().signal, beforeSpawn: (): void => undefined };
 
 describe("a Windows run whose supervisor is blocked", () => {
+  it.each(["missing", "policy-refused"] as const)(
+    "starts and settles once when verified discovery says %s",
+    async (reason) => {
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const setup = windowsSetup("started", os.host, false, reason);
+      const beforeSpawn = vi.fn();
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+        ...admission,
+        beforeSpawn,
+      });
+      if (!result?.ok) throw new Error("launch failed");
+      expect(result.processGuardUnavailable).toBe(true);
+      expect(setup.spawnHelper).not.toHaveBeenCalled();
+      expect(os.spawned).toHaveLength(1);
+      expect(beforeSpawn).toHaveBeenCalledOnce();
+      expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain(reason);
+      expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
+    },
+  );
+
+  it("handles removal between discovery and the private copy, never a changed digest", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup("started", os.host);
+    rmSync(setup.paths.helper);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("launch failed");
+    expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
+    expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain("missing");
+    const next = windowsSetup("started", os.host);
+    writeFileSync(next.paths.helper, "wrong!");
+    expect((await next.supervisor.spawnOwnedTreeAsync?.(next.request, admission))?.ok).toBe(false);
+    expect(os.spawned).toHaveLength(1);
+  });
+
   it("uses the verified fallback when process creation throws synchronously", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
     execute.mockImplementation(() => {

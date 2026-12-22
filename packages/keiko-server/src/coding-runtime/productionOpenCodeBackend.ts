@@ -1,3 +1,4 @@
+import { unavailableWindowsSupervisor } from "./windowsHelperAvailability.js";
 import type { RuntimeSandboxObservation } from "./runtimeSandboxObservation.js";
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import {
@@ -848,7 +849,8 @@ function configuredMcpSelectionFor(
   if (profile === "native") return "implicit";
   return profile === "direct" &&
     input.portable.target === "windows-x64" &&
-    windowsGatewayHelperPin(input.portable) !== undefined &&
+    (windowsGatewayHelperPin(input.portable) !== undefined ||
+      unavailableWindowsSupervisor(input.portable) !== undefined) &&
     input.gatewayReadiness.bindMappedMcpTools !== undefined &&
     hostRunsConfiguredMcp(input)
     ? "explicit"
@@ -2002,22 +2004,39 @@ function runtimeSupervisor(
   if (input.createSupervisor) {
     return input.createSupervisor({ workspaceRoot, portable: input.portable });
   }
-  if (isDevLaneRuntime(input.portable)) {
-    return devLaneSupervisor(input.portable, input, run, toolProfile);
+  const portable = input.portable;
+  if (portable.target === "linux-x64") {
+    return linuxNamespaceGatewaySupervisor(portable, input, run, toolProfile);
   }
-  if (input.portable.target === "linux-x64") {
-    return linuxNamespaceGatewaySupervisor(input.portable, input, run, toolProfile);
-  }
-  const supervisorPin = windowsGatewayHelperPin(input.portable);
-  if (isEvaluationLaneRuntime(input.portable) && input.portable.target !== "windows-x64") {
-    return appSandboxSupervisor(input.portable, input, run, toolProfile);
-  }
+  if (
+    portable.target !== "windows-x64" &&
+    (isDevLaneRuntime(portable) || isEvaluationLaneRuntime(portable))
+  )
+    return appSandboxSupervisor(portable, input, run, toolProfile);
+  const supervisorPin = windowsGatewayHelperPin(portable);
+  const unavailable = unavailableWindowsSupervisor(portable);
+  if (!unavailable && isDevLaneRuntime(portable) && portable.nativeHelperPath === undefined)
+    throw new Error("dev-lane-supervisor-missing");
+  return composedSupervisor(input, run, toolProfile, supervisorPin, unavailable);
+}
+
+function composedSupervisor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+  toolProfile: OpenCodeToolProfile,
+  supervisorPin: string | undefined,
+  unavailable: ReturnType<typeof unavailableWindowsSupervisor>,
+): RuntimeProcessSupervisor {
+  const workspaceRoot = run.context.workspaceRoot;
   const gatewayConfinement = runtimeGatewayConfinement(input.portable, input, run, toolProfile);
   return createRuntimeProcessSupervisor({
     runId: run.minted.authorityRef.runId,
-    ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
+    ...(supervisorPin || unavailable ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: input.portable.nativeHelperPath,
+      ...(unavailable
+        ? { windowsSupervisorUnavailable: unavailable, useWindowsRelayConfinement: true }
+        : {}),
       ...(supervisorPin
         ? {
             useWindowsRelayConfinement: true,
@@ -2045,7 +2064,7 @@ function runtimeSupervisor(
 
 /**
  * The digest the verified runtime supervisor must carry for this runtime, or `undefined` when no
- * supervisor may confine its gateway policy, which refuses every Windows start (ADR-0043 D14/D20). A
+ * supervisor may confine its gateway policy. Only verified unavailability admits plain operation. A
  * release-qualified package, an independently pinned Windows evaluation artifact, a Windows dev
  * checkout and the Windows npm runtime package yield one; other evaluation artifacts and the
  * functional test runtime do not. A compiled artifact pin never claims platform qualification.
@@ -2072,40 +2091,6 @@ function linuxNamespaceGatewaySupervisor(
         backend: "linux-namespace-gateway",
       },
       runtimeRoot: join(portable.installRoot, portable.sidecar.payloadRootPath),
-      gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
-    }),
-    qualifications: [portable.qualification],
-  });
-}
-
-function devLaneSupervisor(
-  portable: DevLanePortableOpenCodeRuntime,
-  input: LaunchInput,
-  run: ProductionRuntimeBackendInput,
-  toolProfile: OpenCodeToolProfile,
-): RuntimeProcessSupervisor {
-  if (portable.target !== "windows-x64")
-    return appSandboxSupervisor(portable, input, run, toolProfile);
-  if (portable.nativeHelperPath === undefined) throw new Error("dev-lane-supervisor-missing");
-  // A checkout's runs go through the supervisor it built and pinned, which confines the tree itself
-  // exactly as a release's does; without that pin the native backend refuses the gateway launch
-  // (ADR-0043 D21).
-  const supervisorPin = localLaneWindowsGatewayHelperPin(portable);
-  return createRuntimeProcessSupervisor({
-    runId: run.minted.authorityRef.runId,
-    ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
-    backend: createNativeRuntimeProcessBackend({
-      helperPath: portable.nativeHelperPath,
-      ...(supervisorPin
-        ? {
-            useWindowsRelayConfinement: true,
-            windowsFilesystemGrants: windowsFilesystemGrants(portable, input, run),
-          }
-        : {}),
-      expectedHelperSha256: portable.nativeHelperSha256,
-      runtimeRoots: [join(portable.installRoot, portable.sidecar.payloadRootPath)],
-      workspaceRoot: run.context.workspaceRoot,
-      identity: portable.qualification,
       gatewayConfinement: runtimeGatewayConfinement(portable, input, run, toolProfile),
     }),
     qualifications: [portable.qualification],

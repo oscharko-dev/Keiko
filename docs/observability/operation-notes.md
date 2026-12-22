@@ -1654,6 +1654,9 @@ with `before-launch` records host refusal or loss of the supervisor before START
 acknowledgement after START does not establish a refusal.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
+The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
+creation after preparation records `spawn-refused`. The lane event carries digests only for
+the native images actually verified.
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
 were tracked and how many successfully signalled descendants disappeared from the final table. A final list still containing the original
 root or any observed descendant leaves the outcome unproven.

@@ -62,6 +62,11 @@ import {
   type SecureWorkspaceTextReadArtifact,
 } from "./secureWorkspaceTextReadArtifact.js";
 import { sha256FileSync } from "../file-sha256.js";
+import {
+  unavailableHelperReason,
+  type HelperUnavailable,
+  type WorkbenchHelperStatus,
+} from "./windowsHelperAvailability.js";
 
 export const KEIKO_CODING_RUNTIME_DEV_LANE_ENV = "KEIKO_CODING_RUNTIME_DEV_LANE";
 export const DEV_LANE_STAGED_PAYLOADS_DIR = ".portable-sidecar-payloads";
@@ -109,15 +114,16 @@ export interface DevLaneSecureReadBinding {
  * lane deliberately carries no platform signature chain and no supervisor qualification —
  * `evidenceClass` and the honest availability booleans record exactly that posture (ADR-0140).
  */
-export interface DevLanePortableOpenCodeRuntime {
+export interface DevLanePortableOpenCodeRuntime extends WorkbenchHelperStatus {
   readonly evidenceClass: "functional-not-platform-qualified";
   readonly lane: DevLaneName;
   readonly installRoot: string;
   readonly target: DevLaneOpenCodeTarget;
   readonly sidecar: PortableSidecarRuntimeVerification;
   readonly qualification: LongLivedRuntimeQualification;
-  readonly secureRead: DevLaneSecureReadBinding;
-  /** Present on Windows, where the native Job Object supervisor is part of the dev-lane layout. */
+  /** An unavailable image grants no binding, including for protected workspace reads. */
+  readonly secureRead?: DevLaneSecureReadBinding | undefined;
+  /** Present only after attestation of the Windows Job Object supervisor. */
   readonly nativeHelperPath?: string | undefined;
   /** The verified Windows supervisor digest is re-checked immediately before every spawn. */
   readonly nativeHelperSha256?: string | undefined;
@@ -129,6 +135,8 @@ export type DevLaneOpenCodeDiscovery =
   | { readonly outcome: "activated"; readonly runtime: DevLanePortableOpenCodeRuntime };
 
 export interface DevLaneOpenCodeDiscoveryInput {
+  /** Only the Workbench may select verified OpenCode without a native helper binding. */
+  readonly workbench?: boolean | undefined;
   readonly env: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform | undefined;
   readonly arch?: string | undefined;
@@ -166,7 +174,8 @@ export function discoverDevLaneOpenCode(
   }
   try {
     return discoverEnabledLane(input);
-  } catch {
+  } catch (error) {
+    if (input.workbench === true) reportDiscoveryFailure(input, error);
     return refused("payload-tampered");
   }
 }
@@ -181,25 +190,21 @@ function discoverEnabledLane(input: DevLaneOpenCodeDiscoveryInput): DevLaneOpenC
   const stagedTargetRoot = join(checkoutRoot.root, DEV_LANE_STAGED_PAYLOADS_DIR, target);
   const payload = verifiedPayload(join(stagedTargetRoot, SIDECAR_NAME), target, approved);
   if (!payload.ok) return refused(payload.refusal);
-  const secureRead = verifiedSecureRead(checkoutRoot.root, stagedTargetRoot, target);
+  const secureRead = verifiedSecureRead(checkoutRoot.root, stagedTargetRoot, target, input);
   if (!secureRead.ok) return refused(secureRead.refusal);
   const runtimeSupervisor = verifiedRuntimeSupervisor(
     checkoutRoot.root,
     stagedTargetRoot,
     target,
-    input.admitRuntimeSupervisor ?? true,
+    input,
   );
-  if (target === "windows-x64" && runtimeSupervisor === undefined)
-    return refused("payload-missing");
-  if (!trustedNativeHelperDirectory(stagedTargetRoot, target)) {
-    return refused("native-helper-directory-untrusted");
-  }
+  if (!runtimeSupervisor.ok) return refused(runtimeSupervisor.refusal);
   return activatedDevLaneRuntime(
     "dev-checkout",
     target,
     stagedTargetRoot,
     payload.sidecar,
-    secureRead.binding,
+    secureRead,
     runtimeSupervisor,
   );
 }
@@ -215,7 +220,8 @@ const NPM_LANE_RUNTIME_DIR = "runtime";
  * It is the dev lane's verification with a different trust anchor, never a weaker one: the OpenCode
  * executable tree, its license and its SBOM must match the review-approved digests, the helper must
  * match the digest of the binary Keiko built, and the native directory may hold nothing else. All of
- * those digests are compiled into this server (npmLaneRuntimeApprovals.ts), so a runtime package
+ * those digests are compiled into this server (npmLaneRuntimeApprovals.ts). Workbench discovery
+ * can omit an unavailable native image without granting its capability. A runtime package
  * cannot vouch for itself and a planted package of the same name verifies or is refused. No opt-in
  * is asked: installing the package is the operator's decision. `inactive` means no package is
  * installed; a present package that fails verification is `refused` and logged.
@@ -254,6 +260,7 @@ export function discoverNpmLaneOpenCode(
           nearness,
         ),
       ),
+      input.workbench === true,
     );
     const selected = selectedNpmLanePackage(judged);
     if (selected === undefined)
@@ -567,7 +574,10 @@ export function judgeNpmLaneRuntimePackage(
 }
 
 /** The full verification of one ranked copy under the approval it was ranked by. */
-function verifiedCandidate(candidate: ApprovedCandidate): NpmLanePackageJudgement {
+function verifiedCandidate(
+  candidate: ApprovedCandidate,
+  workbench = false,
+): NpmLanePackageJudgement {
   const { input, admitted } = candidate;
   if (admitted === undefined) {
     return { discovery: refused("payload-tampered"), signedPin: undefined, verified: true };
@@ -579,13 +589,7 @@ function verifiedCandidate(candidate: ApprovedCandidate): NpmLanePackageJudgemen
     approvalRefusal: admitted.approvalRefusal,
   };
   try {
-    const discovery = discoverNpmLanePackage(
-      input.runtimeRoot,
-      input.target,
-      admitted.approval,
-      input.retiredTrees,
-      admitted.signedPin,
-    );
+    const discovery = discoverNpmLanePackage(input, admitted, workbench);
     return { discovery, ...identity, verified: true };
   } catch (error) {
     reportDiscoveryFailure(input, error);
@@ -607,6 +611,7 @@ function candidateVersion(candidate: ApprovedCandidate): string {
  */
 function judgedInRankOrder(
   candidates: readonly ApprovedCandidate[],
+  workbench: boolean,
 ): readonly (NpmLanePackageJudgement & { readonly nearness: number })[] {
   const ranked = [...candidates].sort(
     (left, right) =>
@@ -615,9 +620,14 @@ function judgedInRankOrder(
       left.nearness - right.nearness,
   );
   const judged: (NpmLanePackageJudgement & { readonly nearness: number })[] = [];
-  let running = false;
+  let selectedVersion: string | undefined;
+  let complete = false;
   for (const candidate of ranked) {
-    if (running) {
+    // At the same approved version prefer a complete install over a nearer partial copy.
+    if (
+      complete ||
+      (selectedVersion !== undefined && candidateVersion(candidate) !== selectedVersion)
+    ) {
       judged.push({
         discovery: refused("payload-unapproved"),
         signedPin: candidate.admitted?.signedPin,
@@ -628,22 +638,35 @@ function judgedInRankOrder(
       });
       continue;
     }
-    const verified = verifiedCandidate(candidate);
-    running = verified.discovery.outcome === "activated";
+    const verified = verifiedCandidate(candidate, workbench);
+    if (verified.discovery.outcome === "activated") {
+      selectedVersion = candidateVersion(candidate);
+      complete = missingBindings(verified) === 0;
+    }
     judged.push({ ...verified, nearness: candidate.nearness });
   }
   return judged;
 }
 
+function missingBindings(candidate: NpmLanePackageJudgement): number {
+  if (candidate.discovery.outcome !== "activated") return 3;
+  const { readerUnavailable, windowsSupervisorUnavailable } = candidate.discovery.runtime;
+  return (
+    Number(readerUnavailable !== undefined) + Number(windowsSupervisorUnavailable !== undefined)
+  );
+}
+
 /**
- * The copy that runs: the first in rank order that verified completely; without any, the nearest
- * copy's refusal. Only verified copies run, so a planted copy can never displace a verified one,
+ * At the newest verified version prefer all bindings, then fewer omissions, then proximity.
+ * With no verified copy, return the nearest refusal. Only verified copies run, so a planted copy can never displace a verified one,
  * and a verified newer copy is never shadowed by the older release npm keeps beside Keiko.
  */
 function selectedNpmLanePackage(
   judged: readonly (NpmLanePackageJudgement & { readonly nearness: number })[],
 ): NpmLanePackageJudgement | undefined {
-  const running = judged.find((candidate) => candidate.discovery.outcome === "activated");
+  const running = [...judged]
+    .sort((a, b) => missingBindings(a) - missingBindings(b))
+    .find((candidate) => candidate.discovery.outcome === "activated");
   if (running !== undefined) return running;
   return [...judged].sort((left, right) => left.nearness - right.nearness)[0];
 }
@@ -691,93 +714,11 @@ function signedVerdict(
 }
 
 function discoverNpmLanePackage(
-  runtimeRoot: string,
-  target: DevLaneOpenCodeTarget,
-  approval: NpmLaneRuntimeApproval,
-  retiredTrees?: ReadonlySet<string>,
-  signedPin?: OpenCodeRuntimeVersionPin,
+  input: NpmLanePackageJudgementInput,
+  { approval, signedPin }: NpmLanePackageApproval,
+  workbench: boolean,
 ): DevLaneOpenCodeDiscovery {
-  const selected = selectNpmLanePackage(runtimeRoot, target, approval, retiredTrees, signedPin);
-  if (!selected.ok) return refused(selected.refusal);
-  const { helper, helperPath, payload } = selected;
-  // The supervisor belongs to the same coherent approval as the payload and helper it launches.
-  const supervisor = npmLaneRuntimeSupervisor(runtimeRoot, target, helper);
-  if (!supervisor.ok) return refused(supervisor.refusal);
-  // The pinned ripgrep (#3897) ships beside the helper. Its name is admitted here; its bytes are
-  // judged at launch against the pinned digest, which degrades search instead of refusing the lane.
-  if (!trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)])) {
-    return refused("native-helper-directory-untrusted");
-  }
-  const secureRead: DevLaneSecureReadBinding = {
-    helperPath,
-    helperSizeBytes: helper.helperSizeBytes,
-    artifact: {
-      target: secureReadTarget(target),
-      installRelativePath: `runtime/${helperRelativePath(target)}`,
-      sha256: helper.helperSha256,
-      protocol: "KSR1/KSS1",
-      sourceCommit: helper.helperSourceCommit,
-      sourceTreeSha256: helper.helperSourceTreeSha256,
-      byteCap: helper.helperMaxBytes ?? SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
-      ...secureWorkspaceReadNativeProtocol(helper.helperSourceTreeSha256, secureReadTarget(target)),
-      // Verified by its content digest against the server's own pin, never by a signature chain.
-      signed: true,
-    },
-  };
-  return activatedDevLaneRuntime(
-    "npm-runtime-package",
-    target,
-    runtimeRoot,
-    payload.sidecar,
-    secureRead,
-    supervisor.supervisor,
-  );
-}
-
-type NpmLaneSupervisorVerification =
-  | { readonly ok: true; readonly supervisor: VerifiedRuntimeSupervisor | undefined }
-  | { readonly ok: false; readonly refusal: DevLaneOpenCodeRefusalReason };
-
-/**
- * The Windows package's Job Object supervisor, admitted only at the digest and size this server
- * compiled in (#4068). A package cannot vouch for it: an approval without a pin is unapproved, a
- * missing file is a missing payload, and any other bytes are tampering.
- */
-function npmLaneRuntimeSupervisor(
-  runtimeRoot: string,
-  target: DevLaneOpenCodeTarget,
-  approval: NpmLaneRuntimeApproval,
-): NpmLaneSupervisorVerification {
-  if (target !== "windows-x64") return { ok: true, supervisor: undefined };
-  const pin = approval.runtimeSupervisor;
-  if (pin === undefined) return { ok: false, refusal: "payload-unapproved" };
-  const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
-  if (!isRegularFile(path)) return { ok: false, refusal: "payload-missing" };
-  if (!supervisorMatchesPin(path, pin)) return { ok: false, refusal: "payload-tampered" };
-  return { ok: true, supervisor: { path, sha256: pin.sha256 } };
-}
-
-type SelectedNpmLanePackage =
-  | {
-      readonly ok: true;
-      readonly payload: Extract<VerifiedDevLanePayload, { readonly ok: true }>;
-      readonly helper: NpmLaneRuntimeApproval;
-      readonly helperPath: string;
-    }
-  | { readonly ok: false; readonly refusal: DevLaneOpenCodeRefusalReason };
-
-/**
- * An installed package is accepted only as the one approved identity: the current pin's payload AND
- * its helper digests (#4359: Keiko runs exactly one OpenCode, so no earlier package is admitted).
- */
-function selectNpmLanePackage(
-  runtimeRoot: string,
-  target: DevLaneOpenCodeTarget,
-  approval: NpmLaneRuntimeApproval,
-  retiredTrees?: ReadonlySet<string>,
-  signedPin?: OpenCodeRuntimeVersionPin,
-): SelectedNpmLanePackage {
-  const helperPath = join(runtimeRoot, helperRelativePath(target));
+  const { runtimeRoot, target, retiredTrees } = input;
   const payload = verifiedPayload(
     join(runtimeRoot, SIDECAR_NAME),
     target,
@@ -785,17 +726,158 @@ function selectNpmLanePackage(
     retiredTrees,
     signedPin,
   );
-  if (!payload.ok) return { ok: false, refusal: payload.refusal };
-  if (!isRegularFile(helperPath)) return { ok: false, refusal: "secure-read-helper-missing" };
-  const helperMatches =
-    sha256FileSync(helperPath) === approval.helperSha256 &&
-    statSync(helperPath).size === approval.helperSizeBytes;
-  if (!helperMatches) return { ok: false, refusal: "secure-read-helper-stale" };
-  const launched = [join(runtimeRoot, SIDECAR_NAME, payload.sidecar.executablePath), helperPath];
+  if (!payload.ok) return refused(payload.refusal);
+  const options = { workbench, diagnostics: input.diagnostics, correlationId: input.correlationId };
+  const reader = npmLaneReader(runtimeRoot, target, approval, options);
+  if (!reader.ok) return refused(reader.refusal);
+  const launched = [join(runtimeRoot, SIDECAR_NAME, payload.sidecar.executablePath)];
+  if (reader.binding !== undefined) launched.push(reader.binding.helperPath);
   const refusal = launchRefusal(target, launched);
-  return refusal === undefined
-    ? { ok: true, payload, helper: approval, helperPath }
-    : { ok: false, refusal };
+  if (refusal !== undefined) return refused(refusal);
+  const supervisor = npmLaneRuntimeSupervisor(runtimeRoot, target, approval, options);
+  if (!supervisor.ok) return refused(supervisor.refusal);
+  return activatedDevLaneRuntime(
+    "npm-runtime-package",
+    target,
+    runtimeRoot,
+    payload.sidecar,
+    reader,
+    supervisor,
+  );
+}
+
+type DiscoveryOptions = Pick<
+  DevLaneOpenCodeDiscoveryInput,
+  "workbench" | "diagnostics" | "correlationId"
+>;
+interface NativePin {
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly sourceTreeSha256: string;
+}
+type NativeCheck =
+  | { readonly ok: true; readonly unavailable?: HelperUnavailable }
+  | { readonly ok: false; readonly refusal: DevLaneOpenCodeRefusalReason };
+
+function validNativePin(pin: NativePin): boolean {
+  return (
+    isSha256(pin.sha256) && isSha256(pin.sourceTreeSha256) && positiveSafeInteger(pin.sizeBytes)
+  );
+}
+
+// Only a failure to inspect the approved image itself can make it unavailable. A missing
+// approval, wrong size, changed digest, link or unclassified I/O failure still refuses the copy.
+function verifyNativeImage(
+  path: string,
+  pin: NativePin,
+  options: DiscoveryOptions,
+  missing: DevLaneOpenCodeRefusalReason,
+  changed: DevLaneOpenCodeRefusalReason,
+): NativeCheck {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
+      return { ok: false, refusal: missing };
+    if (
+      stat.size !== pin.sizeBytes ||
+      statSync(path).size !== pin.sizeBytes ||
+      sha256FileSync(path) !== pin.sha256
+    )
+      return { ok: false, refusal: changed };
+    return { ok: true };
+  } catch (error) {
+    return nativeImageFailure(options, error, missing);
+  }
+}
+
+function nativeImageFailure(
+  options: DiscoveryOptions,
+  error: unknown,
+  missing: DevLaneOpenCodeRefusalReason,
+): NativeCheck {
+  const reason = unavailableHelperReason(error);
+  if (reason === undefined) throw error;
+  if (options.workbench !== true) {
+    if (reason === "missing") return { ok: false, refusal: missing };
+    throw error;
+  }
+  if (reason === "policy-refused") reportDiscoveryFailure(options, error);
+  return { ok: true, unavailable: reason };
+}
+
+function npmLaneReader(
+  runtimeRoot: string,
+  target: DevLaneOpenCodeTarget,
+  helper: NpmLaneRuntimeApproval,
+  options: DiscoveryOptions,
+): VerifiedDevLaneSecureRead {
+  const pin = {
+    sha256: helper.helperSha256,
+    sizeBytes: helper.helperSizeBytes,
+    sourceTreeSha256: helper.helperSourceTreeSha256,
+  };
+  if (
+    options.workbench === true &&
+    (!validNativePin(pin) ||
+      !isCommitSha(helper.helperSourceCommit) ||
+      (helper.helperMaxBytes !== undefined && !positiveSafeInteger(helper.helperMaxBytes)))
+  )
+    return { ok: false, refusal: "payload-unapproved" };
+  const helperPath = join(runtimeRoot, helperRelativePath(target));
+  const checked = verifyNativeImage(
+    helperPath,
+    pin,
+    options,
+    "secure-read-helper-missing",
+    "secure-read-helper-stale",
+  );
+  if (!checked.ok || checked.unavailable !== undefined) return checked;
+  return {
+    ok: true,
+    binding: {
+      helperPath,
+      helperSizeBytes: helper.helperSizeBytes,
+      artifact: {
+        target: secureReadTarget(target),
+        installRelativePath: `runtime/${helperRelativePath(target)}`,
+        sha256: helper.helperSha256,
+        protocol: "KSR1/KSS1",
+        sourceCommit: helper.helperSourceCommit,
+        sourceTreeSha256: helper.helperSourceTreeSha256,
+        byteCap: helper.helperMaxBytes ?? SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
+        ...secureWorkspaceReadNativeProtocol(
+          helper.helperSourceTreeSha256,
+          secureReadTarget(target),
+        ),
+        // Verified by its content digest against the server's own pin, never by a signature chain.
+        signed: true,
+      },
+    },
+  };
+}
+
+type SupervisorVerification =
+  | {
+      readonly ok: true;
+      readonly supervisor?: VerifiedRuntimeSupervisor;
+      readonly unavailable?: HelperUnavailable;
+    }
+  | { readonly ok: false; readonly refusal: DevLaneOpenCodeRefusalReason };
+
+function npmLaneRuntimeSupervisor(
+  runtimeRoot: string,
+  target: DevLaneOpenCodeTarget,
+  approval: NpmLaneRuntimeApproval,
+  options: DiscoveryOptions,
+): SupervisorVerification {
+  if (target !== "windows-x64") return { ok: true };
+  const pin = approval.runtimeSupervisor;
+  if (pin === undefined || (options.workbench === true && !validNativePin(pin)))
+    return { ok: false, refusal: "payload-unapproved" };
+  const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
+  const checked = verifyNativeImage(path, pin, options, "payload-missing", "payload-tampered");
+  if (!checked.ok || checked.unavailable !== undefined) return checked;
+  return { ok: true, supervisor: { path, sha256: pin.sha256 } };
 }
 
 /**
@@ -839,25 +921,36 @@ function activatedDevLaneRuntime(
   target: DevLaneOpenCodeTarget,
   stagedTargetRoot: string,
   sidecar: PortableSidecarRuntimeVerification,
-  secureRead: DevLaneSecureReadBinding,
-  runtimeSupervisor: VerifiedRuntimeSupervisor | undefined,
+  reader: Extract<VerifiedDevLaneSecureRead, { readonly ok: true }>,
+  supervisor: Extract<SupervisorVerification, { readonly ok: true }>,
 ): DevLaneOpenCodeDiscovery {
-  const runtime = {
-    evidenceClass: "functional-not-platform-qualified" as const,
-    lane,
-    installRoot: join(stagedTargetRoot, SIDECAR_NAME),
-    target,
-    sidecar,
-    qualification: devLaneQualification(lane, target, sidecar, secureRead, runtimeSupervisor),
-    secureRead,
+  const bindings = {
+    ...(reader.binding === undefined
+      ? { readerUnavailable: reader.unavailable }
+      : { secureRead: reader.binding }),
+    ...(supervisor.supervisor === undefined
+      ? {}
+      : {
+          nativeHelperPath: supervisor.supervisor.path,
+          nativeHelperSha256: supervisor.supervisor.sha256,
+        }),
+    ...(supervisor.unavailable === undefined
+      ? {}
+      : { windowsSupervisorUnavailable: supervisor.unavailable }),
   };
-  if (runtimeSupervisor === undefined) return { outcome: "activated", runtime };
+  const names = lane === "npm-runtime-package" ? [npmLaneRipgrepName(target)] : [];
+  if (!trustedNativeHelperDirectory(stagedTargetRoot, target, names, bindings))
+    return refused("native-helper-directory-untrusted");
   return {
     outcome: "activated",
     runtime: {
-      ...runtime,
-      nativeHelperPath: runtimeSupervisor.path,
-      nativeHelperSha256: runtimeSupervisor.sha256,
+      evidenceClass: "functional-not-platform-qualified",
+      lane,
+      installRoot: join(stagedTargetRoot, SIDECAR_NAME),
+      target,
+      sidecar,
+      qualification: devLaneQualification(lane, target, sidecar, bindings),
+      ...bindings,
     },
   };
 }
@@ -888,7 +981,7 @@ export function devLaneCheckoutRoot(
 export function localLaneWindowsGatewayHelperPin(
   runtime: Pick<DevLanePortableOpenCodeRuntime, "lane" | "target" | "nativeHelperSha256">,
 ): string | undefined {
-  // Both local lanes (`dev-checkout`, `npm-runtime-package`) carry a pin; only Windows has a broker.
+  // Only a verified Windows supervisor grants a broker pin.
   return runtime.target === "windows-x64" ? runtime.nativeHelperSha256 : undefined;
 }
 
@@ -918,7 +1011,8 @@ export function discoverDevCheckoutWindowsGatewayHelper(
 ): WindowsGatewayHelper | undefined {
   return windowsGatewayHelperOf(
     discoverDevLaneOpenCode({
-      ...input,
+      platform: input.platform,
+      arch: input.arch,
       env: { ...input.env, [KEIKO_CODING_RUNTIME_DEV_LANE_ENV]: "1" },
     }),
   );
@@ -1240,27 +1334,33 @@ function devLaneSummary(
 }
 
 type VerifiedDevLaneSecureRead =
-  | { readonly ok: true; readonly binding: DevLaneSecureReadBinding }
+  | {
+      readonly ok: true;
+      readonly binding?: DevLaneSecureReadBinding;
+      readonly unavailable?: HelperUnavailable;
+    }
   | { readonly ok: false; readonly refusal: DevLaneOpenCodeRefusalReason };
 
 function verifiedSecureRead(
   checkoutRoot: string,
   stagedTargetRoot: string,
   target: DevLaneOpenCodeTarget,
+  options: DiscoveryOptions,
 ): VerifiedDevLaneSecureRead {
   const helperPath = join(stagedTargetRoot, helperRelativePath(target));
   const manifest = devLaneManifestHelper(join(stagedTargetRoot, DEV_LANE_MANIFEST_FILE), target);
-  if (manifest === undefined || !isRegularFile(helperPath)) {
-    return { ok: false, refusal: "secure-read-helper-missing" };
-  }
-  const helperStat = statSync(helperPath);
-  if (
-    sha256FileSync(helperPath) !== manifest.sha256 ||
-    helperStat.size !== manifest.sizeBytes ||
-    hashHelperSourceTree(join(checkoutRoot, HELPER_SOURCE_DIR)) !== manifest.sourceTreeSha256
-  ) {
+  if (manifest === undefined) return { ok: false, refusal: "secure-read-helper-missing" };
+  const checked = verifyNativeImage(
+    helperPath,
+    manifest,
+    options,
+    "secure-read-helper-missing",
+    "secure-read-helper-stale",
+  );
+  if (!checked.ok) return checked;
+  if (hashHelperSourceTree(join(checkoutRoot, HELPER_SOURCE_DIR)) !== manifest.sourceTreeSha256)
     return { ok: false, refusal: "secure-read-helper-stale" };
-  }
+  if (checked.unavailable !== undefined) return checked;
   return {
     ok: true,
     binding: {
@@ -1290,52 +1390,62 @@ function verifiedRuntimeSupervisor(
   checkoutRoot: string,
   stagedTargetRoot: string,
   target: DevLaneOpenCodeTarget,
-  admit: boolean,
-): VerifiedRuntimeSupervisor | undefined {
-  if (target !== "windows-x64") return undefined;
+  options: DevLaneOpenCodeDiscoveryInput,
+): SupervisorVerification {
+  if (target !== "windows-x64") return { ok: true };
   const path = join(stagedTargetRoot, runtimeSupervisorRelativePath(target));
   const manifest = devLaneManifestRuntimeSupervisor(
     join(stagedTargetRoot, DEV_LANE_MANIFEST_FILE),
     target,
   );
-  if (manifest === undefined || !isRegularFile(path)) return undefined;
-  const sha256 = sha256FileSync(path);
-  const valid =
-    sha256 === manifest.sha256 &&
-    statSync(path).size === manifest.sizeBytes &&
-    hashHelperSourceTree(join(checkoutRoot, "native", "runtime-supervisor", "windows")) ===
-      manifest.sourceTreeSha256;
-  if (!valid) return undefined;
-  if (!admit) return { path, sha256 };
-  // `dev:start` regenerates this locally compiled helper before the BFF launches. After this
-  // process admits that fresh digest, neither a rewritten staged manifest nor a replacement
-  // executable may alter the execution authority for the lifetime of the server process.
+  if (
+    manifest?.sourceTreeSha256 !==
+    hashHelperSourceTree(join(checkoutRoot, "native", "runtime-supervisor", "windows"))
+  )
+    return { ok: false, refusal: "payload-missing" };
+  const checked = verifyNativeImage(path, manifest, options, "payload-missing", "payload-missing");
+  if (!checked.ok) return checked;
+  // A probe never adds to the process admission map. Missing images cannot replace a digest
+  // admitted by this process, even if a staged manifest was rewritten after activation.
   const admitted = admittedRuntimeSupervisorDigests.get(path);
-  if (admitted !== undefined && admitted !== sha256) return undefined;
-  admittedRuntimeSupervisorDigests.set(path, sha256);
-  return { path, sha256 };
+  const admit = options.admitRuntimeSupervisor !== false;
+  if (admit && admitted !== undefined && admitted !== manifest.sha256)
+    return { ok: false, refusal: "payload-missing" };
+  if (checked.unavailable !== undefined) return checked;
+  if (admit) admittedRuntimeSupervisorDigests.set(path, manifest.sha256);
+  return { ok: true, supervisor: { path, sha256: manifest.sha256 } };
 }
 
 function trustedNativeHelperDirectory(
   stagedTargetRoot: string,
   target: DevLaneOpenCodeTarget,
   optionalNames: readonly string[] = [],
+  availability: WorkbenchHelperStatus = {},
 ): boolean {
   const nativeDirectory = join(stagedTargetRoot, "native");
-  const expected = new Set([basename(helperRelativePath(target))]);
-  if (target === "windows-x64") expected.add(basename(runtimeSupervisorRelativePath(target)));
-  try {
-    const entries = new Set(readdirSync(nativeDirectory));
-    return (
-      [...expected].every((name) => entries.has(name)) &&
-      [...entries].every((entry) =>
-        expected.has(entry)
-          ? isRegularFile(join(nativeDirectory, entry))
-          : optionalNames.includes(entry),
-      )
+  const expected = new Map([
+    [basename(helperRelativePath(target)), availability.readerUnavailable],
+  ]);
+  if (target === "windows-x64")
+    expected.set(
+      basename(runtimeSupervisorRelativePath(target)),
+      availability.windowsSupervisorUnavailable,
     );
-  } catch {
-    return false;
+  const absent = [...expected.values()].every((reason) => reason === "missing");
+  try {
+    if (!lstatSync(nativeDirectory).isDirectory()) return false;
+    const entries = new Set(readdirSync(nativeDirectory));
+    const accountedFor = [...expected].every(([name, reason]) =>
+      reason === "missing"
+        ? !entries.has(name)
+        : entries.has(name) && isRegularFile(join(nativeDirectory, name)),
+    );
+    return (
+      accountedFor &&
+      [...entries].every((name) => expected.has(name) || optionalNames.includes(name))
+    );
+  } catch (error) {
+    return absent && unavailableHelperReason(error) === "missing";
   }
 }
 
@@ -1398,15 +1508,17 @@ function devLaneQualification(
   lane: DevLaneName,
   target: DevLaneOpenCodeTarget,
   sidecar: PortableSidecarRuntimeVerification,
-  secureRead: DevLaneSecureReadBinding,
-  runtimeSupervisor: VerifiedRuntimeSupervisor | undefined,
+  bindings: WorkbenchHelperStatus &
+    Pick<DevLanePortableOpenCodeRuntime, "secureRead" | "nativeHelperSha256">,
 ): LongLivedRuntimeQualification {
   const binding = JSON.stringify({
     lane,
     target,
     executableTreeSha256: sidecar.executableTreeSha256,
-    helperSha256: secureRead.artifact.sha256,
-    runtimeSupervisorSha256: runtimeSupervisor?.sha256,
+    helperSha256: bindings.secureRead?.artifact.sha256,
+    runtimeSupervisorSha256: bindings.nativeHelperSha256,
+    readerUnavailable: bindings.readerUnavailable,
+    windowsSupervisorUnavailable: bindings.windowsSupervisorUnavailable,
   });
   return {
     platform: target === "windows-x64" ? "win32" : "darwin",

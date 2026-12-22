@@ -656,6 +656,30 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  it.each(["dev-checkout", "npm-runtime-package", "portable-evaluation"] as const)(
+    "prepares an approved Windows %s after a verified supervisor absence",
+    (lane) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-missing-helper-"));
+      try {
+        const original = brokerRuntime(root, lane);
+        const portable: ResolvedPortableOpenCodeRuntime = {
+          ...original,
+          nativeHelperPath: undefined,
+          nativeHelperSha256: undefined,
+          windowsSupervisorUnavailable: "missing",
+        };
+        expect(windowsRuntimeRefusal(portable)).toBeUndefined();
+        const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+        createProductionOpenCodeBackend(backendInput(root, portable)).createRun(runInput(root));
+        expect(factory).toHaveBeenCalledWith(
+          expect.objectContaining({ windowsSupervisorUnavailable: "missing" }),
+        );
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
   // #4068 (ADR-0043 D21): every pinned Windows lane runs through its verified supervisor, which
   // confines the tree itself as the signed-in user; readiness asks no installed service.
   it.each(["dev-checkout", "npm-runtime-package", "portable-evaluation"] as const)(

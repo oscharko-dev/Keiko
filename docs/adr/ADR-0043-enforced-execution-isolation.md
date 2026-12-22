@@ -1443,6 +1443,13 @@ confinement stays. The D18/D19 broker could not meet that order: its installatio
 every helper change and its loopback exemption each need an administrator.
 
 **Runtime selection (#4931).** The following relay guarantees apply to the guarded path.
+The Workbench verifies the sidecar, approval and declared native pins before deciding whether
+Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
+leaves no executable binding for that image. If the private copy cannot be created or started
+for the same reasons, the Workbench uses the same governed plain-child path. Missing metadata,
+a linked or changed executable and unrelated I/O errors remain refusals. A complete copy at
+the same approved version takes precedence. Publication and gateway-service discovery keep
+their independent requirements.
 An operating-system refusal can arrive at the probe or the actual process creation, by throw
 or asynchronous error. Before a fallback launch the server rechecks admission and the same
 gateway and workspace binding. The plain child uses the host network policy and governed tools.

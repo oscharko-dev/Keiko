@@ -1,3 +1,4 @@
+import { unavailableHelperReason, type HelperUnavailable } from "./windowsHelperAvailability.js";
 import { HelperNotCreated, requireCreatedChild } from "./nativeChildCreation.js";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -128,7 +129,8 @@ export type NativeRuntimeHelperSpawn = (
 
 export interface NativeRuntimeProcessBackendOptions {
   readonly useWindowsRelayConfinement?: boolean;
-  readonly helperPath: string;
+  readonly helperPath: string | undefined;
+  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -160,7 +162,8 @@ class MacosSupervisorProfileTooLarge extends Error {
 
 interface ValidatedBackendOptions {
   readonly useWindowsRelayConfinement: boolean;
-  readonly helperPath: string;
+  readonly helperPath: string | undefined;
+  readonly windowsSupervisorUnavailable?: HelperUnavailable | undefined;
   readonly expectedHelperSha256?: string | undefined;
   readonly runtimeRoots: readonly string[];
   readonly workspaceRoot: string;
@@ -222,14 +225,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree> => {
     let prepared: PreparedNativeHelper | undefined;
     try {
-      const { helperPath, expectedHelperSha256 } = this.options;
-      const copy =
-        expectedHelperSha256 === undefined
-          ? undefined
-          : await prepareVerifiedHelperExecutionCopy(helperPath, expectedHelperSha256, {
-              signal: admission.signal,
-              correlationId: request.runId,
-            });
+      const source = await prepareWindowsSupervisor(this.options, admission.signal, request.runId);
+      if ("unavailable" in source)
+        return this.unguardedFallback(request, source.unavailable, admission);
+      const { copy } = source;
       prepared = preparedNativeHelper(copy, request.runId, admission);
       if (copy === undefined) return this.spawnConfined(request, sandbox, prepared);
       const outcome = await this.options.probeHelperLaunch(copy.path, admission.signal);
@@ -268,7 +267,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
   private unguardedFallback(
     request: RuntimeSupervisorLaunchRequest,
-    outcome: Exclude<Awaited<ReturnType<HelperLaunchProbe>>, "started">,
+    outcome: Exclude<Awaited<ReturnType<HelperLaunchProbe>>, "started"> | HelperUnavailable,
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
@@ -416,7 +415,13 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       return spawnHelperCopy(prepared.copy, spawnHelper, [], runId, prepared);
     }
     prepared?.beforeSpawn();
-    return spawnVerifiedHelper(helperPath, expectedHelperSha256, spawnHelper, [], runId);
+    return spawnVerifiedHelper(
+      helperPath ?? invalidRequest(),
+      expectedHelperSha256,
+      spawnHelper,
+      [],
+      runId,
+    );
   }
 
   public signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {
@@ -561,10 +566,14 @@ async function reconcileWindowsJob(
     // Custody, creation and the control receipt share the time left by the original tree.
     proven = await raceAbortDeadline(
       async ({ signal }) => {
-        const copy = await prepareVerifiedHelperExecutionCopy(helperPath, expectedHelperSha256, {
-          signal,
-          correlationId: runId,
-        });
+        const copy = await prepareVerifiedHelperExecutionCopy(
+          helperPath ?? invalidRequest(),
+          expectedHelperSha256,
+          {
+            signal,
+            correlationId: runId,
+          },
+        );
         const prepared = preparedNativeHelper(copy, runId, {
           signal,
           beforeSpawn: () => {
@@ -643,7 +652,9 @@ function launchWindowsRelaySupervisor(
   const pin = options.expectedHelperSha256 ?? invalidRequest();
   const copy =
     prepared === undefined
-      ? verifiedHelperExecutionCopy(options.helperPath, pin, { correlationId: request.runId })
+      ? verifiedHelperExecutionCopy(options.helperPath ?? invalidRequest(), pin, {
+          correlationId: request.runId,
+        })
       : (prepared.copy ?? invalidRequest());
   let packet: Buffer;
   let grants: readonly WindowsFilesystemGrant[];
@@ -733,10 +744,72 @@ function validatedMacosFallback(
     : undefined;
 }
 
+function checkedSupervisorSource(
+  options: NativeRuntimeProcessBackendOptions,
+): Pick<ValidatedBackendOptions, "helperPath" | "windowsSupervisorUnavailable"> {
+  const windowsRelay = windowsRelayConfigured(options);
+  const { helperPath, windowsSupervisorUnavailable } = options;
+  if (windowsSupervisorUnavailable !== undefined) {
+    if (!windowsRelay || helperPath !== undefined || options.expectedHelperSha256 !== undefined)
+      return invalidRequest();
+    return { helperPath: undefined, windowsSupervisorUnavailable };
+  }
+  if (helperPath === undefined) return invalidRequest();
+  if (windowsRelay && options.expectedHelperSha256 !== undefined)
+    return pinnedWindowsSource(helperPath);
+  return { helperPath: safeRealFile(helperPath) };
+}
+
+function windowsRelayConfigured(options: NativeRuntimeProcessBackendOptions): boolean {
+  return (
+    options.useWindowsRelayConfinement === true &&
+    (options.identity?.platform ?? "win32") === "win32" &&
+    options.gatewayConfinement !== undefined
+  );
+}
+
+function pinnedWindowsSource(
+  helperPath: string,
+): Pick<ValidatedBackendOptions, "helperPath" | "windowsSupervisorUnavailable"> {
+  try {
+    lstatSync(helperPath);
+  } catch (error) {
+    const unavailable = unavailableHelperReason(error);
+    if (unavailable) return { helperPath: undefined, windowsSupervisorUnavailable: unavailable };
+    throw error;
+  }
+  return { helperPath: safeRealFile(helperPath) };
+}
+
+async function prepareWindowsSupervisor(
+  options: ValidatedBackendOptions,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<{ copy: VerifiedHelperExecutionCopy | undefined } | { unavailable: HelperUnavailable }> {
+  signal.throwIfAborted();
+  const { helperPath, expectedHelperSha256, windowsSupervisorUnavailable } = options;
+  if (windowsSupervisorUnavailable) return { unavailable: windowsSupervisorUnavailable };
+  if (!expectedHelperSha256) return { copy: undefined };
+  try {
+    const copy = await prepareVerifiedHelperExecutionCopy(
+      helperPath ?? invalidRequest(),
+      expectedHelperSha256,
+      { signal, correlationId },
+    );
+    return { copy };
+  } catch (error) {
+    signal.throwIfAborted();
+    const unavailable = unavailableHelperReason(error);
+    if (!unavailable || !supportsWindowsRelayConfinement(options) || !options.gatewayConfinement)
+      throw error;
+    return { unavailable };
+  }
+}
+
 function validateBackendOptions(
   options: NativeRuntimeProcessBackendOptions,
 ): ValidatedBackendOptions {
-  const helperPath = safeRealFile(options.helperPath);
+  const helper = checkedSupervisorSource(options);
   const expectedHelperSha256 = validExpectedHelperSha256(options.expectedHelperSha256);
   const workspaceRoot = safeRealDirectory(options.workspaceRoot);
   if (options.runtimeRoots.length === 0 || options.runtimeRoots.length > 8) {
@@ -745,7 +818,7 @@ function validateBackendOptions(
   const runtimeRoots = options.runtimeRoots.map(safeRealDirectory);
   const gatewayConfinement = validGatewayConfinement(options.gatewayConfinement);
   return {
-    helperPath,
+    ...helper,
     useWindowsRelayConfinement: options.useWindowsRelayConfinement === true,
     ...(expectedHelperSha256 === undefined ? {} : { expectedHelperSha256 }),
     workspaceRoot,
@@ -897,7 +970,8 @@ function supportsWindowsRelayConfinement(options: ValidatedBackendOptions): bool
     options.identity.platform === "win32" &&
     options.identity.backend === "windows-job-object" &&
     options.identity.arch === "x64" &&
-    options.expectedHelperSha256 !== undefined
+    (options.expectedHelperSha256 !== undefined ||
+      options.windowsSupervisorUnavailable !== undefined)
   );
 }
 
