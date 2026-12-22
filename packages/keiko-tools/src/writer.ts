@@ -867,10 +867,15 @@ function keptOriginal(
   checkParent: () => void,
 ): string | undefined {
   checkParent();
-  if (stagedSnapshot(staged) === undefined) return undefined;
-  // The snapshot carries the link count, so a second name of a restored file is refused here.
-  assertSnapshot(staged, expected);
-  return staged;
+  const file = stagedSnapshot(staged);
+  // A late save may have changed it: it is still the only copy. A second link means that the
+  // restored file has it too, and another identity is a file that somebody else put there.
+  return file?.isFile === true &&
+    file.hardLinkCount === 1 &&
+    file.fileIdentity === expected.fileIdentity &&
+    file.birthtimeNs === expected.birthtimeNs
+    ? staged
+    : undefined;
 }
 
 function retainedOriginal(

@@ -8,6 +8,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -625,6 +626,54 @@ it.each(["src/deep/a.txt", "a.txt"])(
       { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
       expect.any(Error),
       path.slice(0, path.lastIndexOf("/") + 1) + kept,
+      "original",
+    );
+  },
+);
+
+it.each(["late save", "linked root", "swapped folder"])(
+  "names the only copy by its project path after an incomplete rollback (%s)",
+  (state) => {
+    const { root, info } = editWorkspace();
+    useLinkRetention();
+    const folder = join(root, "src");
+    mkdirSync(folder);
+    const target = join(folder, "a.txt");
+    writeFileSync(target, "old\n");
+    const linked = `${root}-link`;
+    roots.push(linked);
+    if (state === "linked root") symlinkSync(root, linked, "junction");
+    const workspace =
+      state === "linked root" ? { ...info, root: linked, selectedRoot: linked } : info;
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    let kept = "";
+    const beforeEffect = (): boolean => {
+      if (readFileSync(target, "utf8") !== "new\n") return true;
+      kept = retainedNames(folder)[0] ?? "";
+      if (state === "late save") writeFileSync(join(folder, kept), "old\nlate save\n");
+      else writeFileSync(target, "outside work\n");
+      if (state === "swapped folder") {
+        renameSync(folder, join(root, "moved"));
+        mkdirSync(folder);
+      }
+      return false;
+    };
+    const diff = replaceFile("src/a.txt", "old", "new");
+    expect(() => applyPatch(workspace, diff, { ...enabled, onCleanup, beforeEffect })).toThrow(
+      "rollback incomplete",
+    );
+    expect(kept).toMatch(/^\.keiko-remove\./u);
+    // Nothing can be said about a folder that is no longer the one the edit worked in.
+    if (state === "swapped folder") {
+      expect(onCleanup.mock.calls).toEqual([
+        [{ pendingCount: 0, recoveredCount: 0, storeFailureCount: 1 }, expect.any(Error)],
+      ]);
+      return;
+    }
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+      { pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 },
+      expect.any(Error),
+      `src/${kept}`,
       "original",
     );
   },

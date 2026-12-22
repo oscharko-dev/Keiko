@@ -1,4 +1,4 @@
-import { dirname, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { PatchApplyResult } from "./types.js";
 import type { CommittedOriginal, RetainedChange, WorkspaceWriter } from "./writer.js";
@@ -231,7 +231,7 @@ export function reportPendingAliases(
       recordPendingCreation(progress, owner);
       const pending = owner?.pendingAlias?.();
       if (!pending) {
-        if (incomplete) reportRetainedOriginal(progress, root, owner);
+        if (incomplete) reportRetainedOriginal(progress, root, done[index]);
         continue;
       }
       recordFailure(progress, "pendingCount", pending.cause);
@@ -254,11 +254,13 @@ function rememberPendingAlias(
   store.remember([receipt]);
 }
 
-function reportRetainedOriginal(progress: Progress, root: string, owner?: RetainedChange): void {
-  const path = owner?.kept?.();
+function reportRetainedOriginal(progress: Progress, root: string, write?: CommittedWrite): void {
+  const kept = write?.retained?.kept?.();
   // Every other file of the batch is back under its own name; only this one still needs the person.
-  if (path === undefined) return;
+  if (write === undefined || kept === undefined) return;
   recordFailure(progress, "pendingCount", new Error("original retained after incomplete rollback"));
+  // The writer works below the real path of a linked root; the person knows the planned one.
+  const path = join(dirname(write.plan.absolute), basename(kept));
   progress.reservedName = relative(root, path).split(sep).join("/");
   progress.reason = "original";
 }

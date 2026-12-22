@@ -109,7 +109,7 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
     const words = within(notice).getByRole("status");
     expect(words).toHaveTextContent(
-      "It has your account’s file and network access, and approvals still apply. Your IT team can allow Keiko’s helper.",
+      "It has your account’s file and network access, and the mode you chose still applies. If your IT team blocks Keiko’s helper, it can also allow it.",
     );
     expect(words).not.toHaveTextContent(/macOS|supervisor|AppContainer/u);
     expect(within(words).queryByRole("button")).toBeNull();
