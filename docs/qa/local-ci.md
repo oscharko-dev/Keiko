@@ -122,9 +122,9 @@ compares the built files and the budgets instead, and refuses evidence with exac
 machine measures. Only GitHub proves the compressed sizes.
 
 **Software of the hosted image.** This image carries less of it. A job that relies on a missing tool fails
-here. A test that skips itself without its tool, such as the PowerShell parser tests, passes here without an
-answer. Install the tool in the workflow step, or in `docker/gates/ci-runner.Dockerfile` when GitHub's image
-has it.
+here. A test that skips itself without its tool passes here without an answer, which is why the image installs
+PowerShell at the version of GitHub's image. Install another such tool in the workflow step, or in
+`docker/gates/ci-runner.Dockerfile` when GitHub's image has it.
 
 ## What it leaves behind
 
