@@ -3,7 +3,7 @@
 // the test pass. Two wrong edits have to be refused and must leave the disk as it was. The
 // synthetic gateway asks for exactly these governed tool calls, so the outcome names what the
 // installed product did with each one and never depends on a model's judgement.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,6 +64,14 @@ export function addCodingProject(root) {
     )}\n`,
   );
   commit(root, ["package.json", "src", "test", "notes"], "Add the synthetic sum");
+}
+
+/** The same project after the task: its one test passes, so a red answer never comes from it. */
+export function addFinishedProject(root) {
+  addCodingProject(root);
+  writeFileSync(join(root, SOURCE), `export function sum(a, b) {\n  ${BODY.repaired}\n}\n`);
+  writeFileSync(join(root, TEST), TEST_TEXT);
+  commit(root, [SOURCE, TEST], "Finish the synthetic sum");
 }
 
 /** A project whose tests need Java and Maven, and nothing else. */
@@ -327,15 +335,16 @@ function usableResult(proves, result, reason) {
   return result?.status === "completed";
 }
 
+const withoutPaths = (text) =>
+  text.replaceAll(/[A-Z]:[^"\r\n]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>");
+
 /** What the product told its model about a step; the project behind it is synthetic. */
 function reportAnswer(result, label = "refused step") {
   const text = JSON.stringify(result) ?? "no answer";
   // The path hides what follows it in the same sentence, so the closed words are named on their own.
   const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];
   process.stderr.write(`${label} names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
-  process.stderr.write(
-    `${label}: ${text.replaceAll(/[A-Z]:[^"]*|\/(?:Users|private|var)\/[^"\s]*/gu, "<path>").slice(0, 800)}\n`,
-  );
+  process.stderr.write(`${label}: ${withoutPaths(text).slice(0, 800)}\n`);
 }
 
 function rightAnswer({ proves, refusal }, result, reason) {
@@ -398,7 +407,7 @@ export function codingTaskVerdict(results, root) {
 }
 
 /** Asks for the project's tests once and writes down what the product told its model about them. */
-export function singleCheckPlan() {
+export function singleCheckPlan(label) {
   const plan = { answered: false, mayAsk: () => false, next: undefined };
   let asked = false;
   plan.next = (result) => {
@@ -407,8 +416,22 @@ export function singleCheckPlan() {
       return toolCall(runTests());
     }
     plan.answered = true;
-    reportAnswer(result, "maven check");
+    reportAnswer(result, label);
     return undefined;
   };
   return plan;
+}
+
+/** The Maven call of a step, started by the same account without Keiko: it tells lab from product. */
+export function reportMavenWithoutKeiko(root) {
+  const { status, error, stdout, stderr } = spawnSync("mvn.cmd -B -o test", {
+    cwd: root,
+    shell: true,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  const said = withoutPaths(`${stdout ?? ""}${stderr ?? ""}`)
+    .replaceAll(/\s+/gu, " ")
+    .slice(0, 800);
+  process.stderr.write(`maven without Keiko: ${status ?? error?.code ?? "no exit"} ${said}\n`);
 }

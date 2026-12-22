@@ -20,10 +20,12 @@ import {
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
 import { requestRunStart, watchRunWithCleanup } from "../coding-workbench-lab/wb-run.mjs";
 import {
+  addFinishedProject,
   addMavenProject,
   CODING_TASK,
   codingTaskPlan,
   codingTaskVerdict,
+  reportMavenWithoutKeiko,
   singleCheckPlan,
 } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
@@ -261,7 +263,7 @@ function assertGuardedRun(context, runId) {
 async function qualifyWindowsBoundary(context, session, first) {
   const task =
     first?.state === "succeeded" ? await completeCodingTask(context, session) : undefined;
-  if (context.condition === "programs-allowed") await reportMavenCheck(context, session);
+  if (context.condition === "programs-allowed") await reportSingleChecks(context, session);
   context.stop();
   const boundary = windowsBoundaryVerdict(context, first);
   if (task === undefined) return boundary;
@@ -271,16 +273,26 @@ async function qualifyWindowsBoundary(context, session, first) {
 }
 
 /**
- * What a guarded step says when its project needs a toolchain folder the account cannot share with
- * the sandbox. Printed for a person to read; it decides no case, so no error here ends one.
+ * What a guarded step says to a project that is only tested, and to one that needs a toolchain
+ * folder the account cannot share with the sandbox. Printed for a person to read; it decides no
+ * case, so no error here ends one.
  */
-async function reportMavenCheck(context, session) {
+async function reportSingleChecks(context, session) {
+  await reportSingleCheck(context, session, "npm check", addFinishedProject);
+  await reportSingleCheck(context, session, "maven check", (root) => {
+    addMavenProject(root);
+    reportMavenWithoutKeiko(root);
+  });
+}
+
+async function reportSingleCheck(context, session, label, addProject) {
   try {
-    const repository = join(dirname(context.repository), "maven-project");
-    createRepository(repository, "https://code.example.invalid/team/maven.git");
-    addMavenProject(repository);
+    const name = label.replace(" ", "-");
+    const repository = join(dirname(context.repository), name);
+    createRepository(repository, `https://code.example.invalid/team/${name}.git`);
+    addProject(repository);
     await selectRepository(session, repository);
-    const plan = singleCheckPlan();
+    const plan = singleCheckPlan(label);
     context.twin.planToolSequence(plan);
     const started = admitted(await startWorkbench(session, repository, "Run the tests."));
     const person = trustWhenAsked(session, realpathSync(repository));
@@ -289,9 +301,9 @@ async function reportMavenCheck(context, session) {
       started.runId,
       "all",
     );
-    process.stdout.write(`maven check: answered ${plan.answered}, run ${finished?.state}\n`);
+    process.stdout.write(`${label}: answered ${plan.answered}, run ${finished?.state}\n`);
   } catch (error) {
-    process.stdout.write(`maven check: not measured, ${error.name} ${error.code ?? ""}\n`);
+    process.stdout.write(`${label}: not measured, ${error.name} ${error.code ?? ""}\n`);
   }
 }
 
