@@ -283,6 +283,11 @@ try {
         $refused = Find-Block 0 $began 'keiko-runtime-supervisor.exe' $sid $profilePath
         Write-Host "helper policy ${Helper}: refused by AppLocker $refused"
         if ($refused -ne ($Helper -eq 'blocked')) { throw 'AppLocker did not treat the supervisor as this case names it' }
+        if ($Helper -eq 'intercepted') {
+            $rows = @((Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json).rows)
+            $guarded = @($rows | Where-Object { $_.helperSeen -or $_.recorded -notcontains 'runtime.process-guard.unavailable' })
+            if ($guarded.Count -gt 0) { throw "$($guarded.Count) repetitions did not run without the helper" }
+        }
         return
     }
     # The cases of each profile in customer-receipts.mjs; its test compares both lists.
@@ -299,10 +304,6 @@ try {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
                 Invoke-CustomerCase 'language' $sid '' $password
             }
-            if ($CustomerProfile -eq 'windows-daily-start') {
-                # Only explains a refused browser step; the case itself decides.
-                try { Invoke-CustomerCase 'browser' $sid '' $password } catch { Write-Host $_.Exception.Message }
-            }
             if ($case -like '*-programs-allowed') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)
                 Invoke-CustomerCase 'allowed' $sid '' $password
@@ -313,6 +314,11 @@ try {
         } catch {
             Write-Host $_.Exception.Message
             $failed += $case
+            if ($CustomerProfile -eq 'windows-daily-start') {
+                # Explains a refused browser step. Never before a case: it would open the account's
+                # first browser window, which is what the case has to see.
+                try { Invoke-CustomerCase 'browser' $sid '' $password } catch { Write-Host $_.Exception.Message }
+            }
         }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
@@ -321,8 +327,8 @@ try {
         # Also after a failed case, so the receipts of the others survive.
         $receipts = Join-Path $labRoot 'results\receipts'
         if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse }
-        if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
+        if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
         Remove-StandardAccount $userName
         Remove-Item $labRoot, $nodeRoot -Recurse -Force -ErrorAction SilentlyContinue

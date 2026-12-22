@@ -458,8 +458,9 @@ jobs:
       staged_root_sha256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
 
   measure-cleanup:
-    # A measurement, not a gate: how long a run's processes and its window need after the run ended,
-    # was stopped or lost its helper process, with that helper allowed and refused by AppLocker.
+    # How long a run's processes and its window need after the run ended, was stopped, or lost its
+    # helper or its runtime. Published releases are only measured; a candidate fails when a run keeps
+    # its window or a process.
     name: Measure the cleanup on Windows (${{ matrix.helper }}, ${{ matrix.case }})
     needs: stage-customer-candidate
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cleanup' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}

@@ -18,6 +18,15 @@ export function parseProcess(line) {
   return { pid: Number(pid), parent: Number(parent), created, name };
 }
 
+const TICKS_PER_MS = 10_000;
+const UNIX_EPOCH_TICKS_MS = 62_135_596_800_000;
+
+/** How long a listed process had been running at `at`; its creation time is the machine's local time. */
+export function livedMs({ created }, at) {
+  const offsetMs = new Date(at).getTimezoneOffset() * 60_000;
+  return at - Math.round(Number(created) / TICKS_PER_MS - UNIX_EPOCH_TICKS_MS + offsetMs);
+}
+
 const identity = ({ pid, created }) => `${pid}@${created}`;
 
 /** Every process below one of the given ones. A child never starts before its parent. */

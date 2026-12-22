@@ -409,6 +409,12 @@ describe("customer environment release workflow", () => {
       "measure-update":
         "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update'",
     });
+    // Published releases reach their fallback only with an intercepted helper; a candidate must
+    // pass with the blocked one.
+    expect(qualification["measure-cleanup"].strategy.matrix).toEqual({
+      helper: `\${{ fromJSON(inputs.customer_candidate == '' && '["allowed","intercepted"]' || '["allowed","blocked"]') }}`,
+      case: ["finished", "stopped", "killed", "lost-at-start"],
+    });
     const measurement = qualification["measure-update"];
     expect(measurement.permissions).toEqual({ contents: "read" });
     const portable = parse(readFileSync(".github/workflows/portable-assets.yml", "utf8"));

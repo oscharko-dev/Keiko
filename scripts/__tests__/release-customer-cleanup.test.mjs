@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
 import {
   descendants,
+  livedMs,
   parseProcess,
   RunProcesses,
 } from "../testing/release-lab/customer-processes.mjs";
@@ -56,6 +57,15 @@ describe("processes of one run", () => {
   });
 });
 
+describe("runtime age", () => {
+  it("reads the local creation time Windows reports", () => {
+    const at = Date.UTC(2026, 11, 22, 7, 0, 1);
+    const local = at - 1_000 - new Date(at).getTimezoneOffset() * 60_000;
+    const created = String((BigInt(local) + 62_135_596_800_000n) * 10_000n);
+    expect(livedMs({ created }, at)).toBe(1_000);
+  });
+});
+
 describe("cleanup summary", () => {
   it("reports median, maximum and every repetition without a proven or finished cleanup", () => {
     const row = { reachedEvent: true, helperSeen: true, unproven: false, state: "succeeded" };
@@ -73,6 +83,7 @@ describe("cleanup summary", () => {
       ended: [],
       reachedEvent: 3,
       helperSeen: 3,
+      runtimeLivedMs: { measured: 0, median: undefined, maximum: undefined },
       processesGoneMs: { measured: 2, median: 500, maximum: 900 },
       acceptsMessageMs: { measured: 3, median: 300, maximum: 400 },
       unproven: 1,

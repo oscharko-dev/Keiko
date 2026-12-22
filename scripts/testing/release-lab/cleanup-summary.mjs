@@ -30,6 +30,7 @@ export function cleanupSummary(repetitions) {
     reachedEvent: rows.length,
     ended: [...new Set(rows.map(({ killed }) => killed).filter((name) => name !== undefined))],
     helperSeen: count(({ helperSeen }) => helperSeen),
+    runtimeLivedMs: spread(rows, "runtimeLivedMs"),
     processesGoneMs: spread(rows, "processesGoneMs"),
     acceptsMessageMs: spread(rows, "acceptsMessageMs"),
     unproven: count(({ unproven }) => unproven),

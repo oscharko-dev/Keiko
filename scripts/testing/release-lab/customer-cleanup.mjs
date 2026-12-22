@@ -15,7 +15,7 @@ import { activityLogLines, assertNpmReleaseTarball } from "../../lib/customer-sh
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
-import { RunProcesses, watchProcesses } from "./customer-processes.mjs";
+import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import {
   observeRun,
@@ -49,7 +49,8 @@ function snapshotOf(result) {
 
 /** One paired window whose runs are followed through the live process table. */
 class CleanupLab {
-  constructor(context, session, name) {
+  constructor(context, session, name, fail) {
+    this.fail = fail;
     this.context = context;
     this.session = session;
     this.name = name;
@@ -75,16 +76,21 @@ class CleanupLab {
     if (this.name === "lost-at-start" && this.lost === undefined) this.loseRuntime();
   }
 
-  /** Ends the runtime in the reading that first shows it, before the product can have listed it. */
+  /**
+   * Ends the runtime in the reading that first shows it. Whether the product had already listed it
+   * is not visible from here, so the row says how long the runtime lived.
+   */
   loseRuntime() {
     const victim = this.processes?.named(this.table, RUNTIME);
     if (victim === undefined) return;
-    this.lost = { at: Date.now(), killed: victim.name };
+    const at = Date.now();
+    this.lost = { at, killed: victim.name, runtimeLivedMs: livedMs(victim, at) };
+    this.processes.freeze(); // From here on the product starts its own cleanup tools.
     try {
       process.kill(victim.pid, "SIGKILL");
     } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-      this.lost.killed = "ended-by-itself";
+      if (error.code === "ESRCH") this.lost.killed = "ended-by-itself";
+      else this.fail(error);
     }
   }
 
@@ -161,7 +167,7 @@ class CleanupLab {
     return { at: Math.max(...answers) };
   }
 
-  async cleanup(runId, { at, answer, killed }) {
+  async cleanup(runId, { at, answer, killed, runtimeLivedMs }) {
     const { processes } = this;
     const gone = elapsedUntil(at, () => processes.goneAt).then((processesGoneMs) => ({
       processesGoneMs,
@@ -174,7 +180,7 @@ class CleanupLab {
       next.probe === undefined
         ? { afterRestart: await this.restart().catch(() => "restart-failed") }
         : {};
-    return { killed, ...ended, ...next, ...restart, probe: undefined };
+    return { killed, runtimeLivedMs, ...ended, ...next, ...restart, probe: undefined };
   }
 
   /** What a person tries when the window stays closed; also lets the next repetition begin. */
@@ -309,9 +315,9 @@ async function measure(name, repetitions, output, source) {
     const artifact = installation(root, source);
     context = await setupProduct(root, "windows-application-control", artifact, twin);
     context.start();
-    const lab = new CleanupLab(context, await prepareWorkbench(context), name);
     const watched = Promise.withResolvers();
     watched.promise.catch(() => undefined); // Reported by the race below, if it is reached.
+    const lab = new CleanupLab(context, await prepareWorkbench(context), name, watched.reject);
     watcher = watchProcesses(
       (table, at) => lab.read(table, at),
       () => watched.reject(new Error("the process watcher ended")),
