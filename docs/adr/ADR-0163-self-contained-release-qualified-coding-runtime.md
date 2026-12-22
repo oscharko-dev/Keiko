@@ -361,7 +361,23 @@ verification keeps the read closed.
 
 For Coding Workbench only on Windows and macOS, a known missing or policy-refused reader selects
 the workspace package's contained descriptor for text. A creation refusal for a verified reader
-takes the same path only after a second verification. A helper that started keeps its own result.
+takes the same path only after a second verification.
+
+On Windows x64, the Workbench also handles a reader that disappears after discovery. The bound
+executable must be absent under intact directories. A creation error alone does not prove this.
+A reaped abnormal exit without any output or error on the reply streams also permits
+contained text after another integrity check. The request pipe may already have closed
+if the reader exited before reading its input. It
+does not identify the cause of the exit. A reader reply, partial output, invalid protocol,
+failed verification, cancellation or timeout never selects this path. A present reader without
+snapshot support still cannot supply a snapshot.
+
+A Windows verification step can use its attested supervisor without the reader. The npm step
+checks the native layout and attests the supervisor and any selected step Node.js. It never
+loads the reader. Native MCP requires its own verified Windows process owner before an
+npm copy can participate in selection. Neither
+consumer may run an unverified helper.
+
 The server retains the deny list, live run binding before and after the operation, complete byte
 limit, strict UTF-8 decoding, no-follow path checks and rejection of hard links. Text snapshots
 retain the descriptor's size and modification time. This mode provides no native directory,

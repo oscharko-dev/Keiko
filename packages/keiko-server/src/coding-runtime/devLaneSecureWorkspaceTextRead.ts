@@ -44,7 +44,7 @@ export function createDevLaneSecureWorkspaceTextReadPort(
         artifact: input.binding.artifact,
         executable: input.binding.helperPath,
         helperSizeBytes: input.binding.helperSizeBytes,
-        resourceRoot: dirname(input.binding.helperPath),
+        resourceRoot: dirname(dirname(input.binding.helperPath)),
       },
       safeCwd: input.safeCwd,
     }),

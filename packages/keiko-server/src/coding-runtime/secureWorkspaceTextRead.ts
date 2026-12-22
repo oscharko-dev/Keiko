@@ -44,6 +44,7 @@ import {
   type SecureWorkspaceReadHelperResponse,
 } from "./secureWorkspaceTextReadProtocol.js";
 import {
+  isValidSecureWorkspaceTextReadArtifact,
   resolveSecureWorkspaceReadArtifact,
   secureWorkspaceReadArtifactByteCap,
   secureWorkspaceReadTargetFor,
@@ -235,7 +236,7 @@ export function exactWorkspaceRead(
 }
 
 export interface SecureWorkspaceTextReadDeps {
-  /** Workbench only. A failed verification or a helper that ran is always authoritative. */
+  /** Workbench only. Verification failures and reader replies remain authoritative. */
   readonly allowContainedReadOnLaunchRefusal?: boolean | undefined;
   /** Re-proves the selected run's binding for every admitted read. */
   readonly resolveWorkspaceRoot: (
@@ -259,6 +260,7 @@ const READER_UNAVAILABLE = {
   missing: "ReaderMissing",
   "policy-refused": "ReaderPolicyRefused",
   "launch-refused": "ReaderLaunchRefused",
+  interrupted: "ReaderInterrupted",
 } as const;
 
 interface ContainedTextInput {
@@ -727,9 +729,22 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     request: SecureWorkspaceTextReadRequest,
     snapshot: boolean,
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
-    const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
-    if (!material.ok) return material;
-    const { workspaceRoot, verifiedArtifact } = material;
+    const workspaceRoot = await resolveLiveWorkspaceRoot(
+      this.deps.resolveWorkspaceRoot,
+      request.runId,
+    );
+    if (workspaceRoot === undefined) return { ok: false, reason: "workspace-unavailable" };
+    const verifiedArtifact = await resolveTextReader(this.deps, request.signal);
+    if (request.signal?.aborted === true) return { ok: false, reason: "cancelled" };
+    if (verifiedArtifact === undefined) return { ok: false, reason: "artifact-unverified" };
+    const signal = readSignal(request.signal);
+    if (verifiedArtifact === "missing")
+      return this.readContained(request, workspaceRoot, {
+        signal,
+        snapshot,
+        unavailable: "missing",
+      });
+    const material = { workspaceRoot, verifiedArtifact };
     if (snapshot && verifiedArtifact.snapshotProtocol !== "KSR2/KSS2")
       return { ok: false, reason: "snapshot-unavailable" };
     const encode = snapshot
@@ -741,20 +756,13 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
       byteCap: secureWorkspaceReadArtifactByteCap(verifiedArtifact),
     });
     try {
-      const signal = readSignal(request.signal);
       let response: Uint8Array;
       try {
         response = await this.deps.processFactory
           .create(verifiedArtifact)
           .run({ stdin: frame, signal });
       } catch (error) {
-        if (
-          this.deps.allowContainedReadOnLaunchRefusal === true &&
-          error instanceof SecureWorkspaceReadProcessError &&
-          error.reason === "launch-refused"
-        )
-          return await this.readAfterLaunchRefusal(request, material, { signal, snapshot });
-        return processRunFailure(error, signal, request.signal);
+        return await this.readAfterLoss(request, workspaceRoot, { signal, snapshot }, error);
       }
       return await this.finishTextRead(request, material, { response, signal, snapshot });
     } finally {
@@ -762,24 +770,36 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     }
   }
 
-  private async readAfterLaunchRefusal(
+  private async readAfterLoss(
     request: SecureWorkspaceTextReadRequest,
-    material: { workspaceRoot: string; verifiedArtifact: SecureWorkspaceTextReadArtifact },
+    workspaceRoot: string,
     read: { signal: AbortSignal; snapshot: boolean },
+    error: unknown,
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
-    if (read.signal.aborted) return processRunFailure(undefined, read.signal, request.signal);
-    // A changed or removed helper between verification and creation is an integrity failure.
-    const artifact = await resolveSecureWorkspaceReadArtifact(
-      material.verifiedArtifact,
-      this.deps.platform ?? { os: process.platform, arch: process.arch },
-      this.deps.artifactVerifier,
-    );
-    if (artifact === undefined) return { ok: false, reason: "artifact-unverified" };
+    const { signal } = read;
+    const unavailable = readerLoss(this.deps, error);
+    if (unavailable === undefined || signal.aborted)
+      return processRunFailure(error, signal, request.signal);
+    const checked = await resolveTextReader(this.deps, signal);
+    if (callerCancelled(signal)) return processRunFailure(error, signal, request.signal);
+    if (checked === undefined) return { ok: false, reason: "artifact-unverified" };
+    if (unavailable === "missing" && checked !== "missing")
+      return processRunFailure(error, signal, request.signal);
+    return this.readContained(request, workspaceRoot, {
+      ...read,
+      unavailable: checked === "missing" ? "missing" : unavailable,
+    });
+  }
+
+  private async readContained(
+    request: SecureWorkspaceTextReadRequest,
+    expectedRoot: string,
+    read: Pick<ContainedReadOptions, "signal" | "snapshot" | "unavailable">,
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
     const result = await containedRead(this.deps, request, {
       ...read,
-      unavailable: "launch-refused",
-      expectedRoot: material.workspaceRoot,
-      byteCap: secureWorkspaceReadArtifactByteCap(artifact),
+      expectedRoot,
+      byteCap: secureWorkspaceReadArtifactByteCap(this.deps.artifact),
     });
     return result.ok && !read.snapshot ? { ok: true, text: result.text } : result;
   }
@@ -989,6 +1009,39 @@ function decodeSnapshotHelperResponse(
   } finally {
     response.fill(0);
   }
+}
+
+// Only the Workbench text path admits a missing Windows reader. Never infer absence
+// from a failed signature, digest, path or identity check.
+async function resolveTextReader(
+  deps: SecureWorkspaceTextReadDeps,
+  signal: AbortSignal | undefined,
+): Promise<SecureWorkspaceTextReadArtifact | "missing" | undefined> {
+  const platform = deps.platform ?? { os: process.platform, arch: process.arch };
+  if (
+    deps.allowContainedReadOnLaunchRefusal === true &&
+    secureWorkspaceReadTargetFor(platform) === "win32-x64" &&
+    isValidSecureWorkspaceTextReadArtifact(deps.artifact, "win32-x64") &&
+    (await deps.processFactory.missing?.(deps.artifact, signal))
+  )
+    return "missing";
+  return resolveSecureWorkspaceReadArtifact(deps.artifact, platform, deps.artifactVerifier);
+}
+
+function readerLoss(
+  deps: SecureWorkspaceTextReadDeps,
+  error: unknown,
+): ContainedReadOptions["unavailable"] | undefined {
+  if (
+    deps.allowContainedReadOnLaunchRefusal !== true ||
+    !(error instanceof SecureWorkspaceReadProcessError)
+  )
+    return undefined;
+  if (error.reason === "launch-refused") return "launch-refused";
+  const platform = deps.platform ?? { os: process.platform, arch: process.arch };
+  if (secureWorkspaceReadTargetFor(platform) !== "win32-x64") return undefined;
+  if (error.reason === "launch-missing") return "missing";
+  return error.reason === "interrupted" ? "interrupted" : undefined;
 }
 
 async function resolveVerifiedReadMaterial(

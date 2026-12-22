@@ -149055,7 +149055,7 @@
     {
       "op": "coding-runtime.workspace-read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:282",
+      "site": "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:284",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149188,7 +149188,7 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:371",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:381",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

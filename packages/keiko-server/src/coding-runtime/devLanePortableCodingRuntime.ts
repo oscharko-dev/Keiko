@@ -137,6 +137,8 @@ export type DevLaneOpenCodeDiscovery =
 export interface DevLaneOpenCodeDiscoveryInput {
   /** Only the Workbench may select verified OpenCode without a native helper binding. */
   readonly workbench?: boolean | undefined;
+  /** Require the verified Windows owner before ranking npm copies, even with an optional reader. */
+  readonly requireWindowsSupervisor?: boolean;
   readonly env: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform | undefined;
   readonly arch?: string | undefined;
@@ -260,7 +262,7 @@ export function discoverNpmLaneOpenCode(
           nearness,
         ),
       ),
-      input.workbench === true,
+      input,
     );
     const selected = selectedNpmLanePackage(judged);
     if (selected === undefined)
@@ -301,11 +303,14 @@ function admittedSupervisorPath(
   runtimeRoot: string,
   target: DevLaneOpenCodeTarget,
   pin: NpmLaneRuntimeSupervisorApproval | undefined,
+  optionalReader: boolean,
 ): string | undefined {
   const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
   const admitted =
     isRegularFile(path) &&
-    trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]) &&
+    trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)], {
+      optionalReader,
+    }) &&
     (pin === undefined || supervisorMatchesPin(path, pin));
   return admitted ? path : undefined;
 }
@@ -323,7 +328,12 @@ function* matchingSupervisors(
 ): Generator<string, undefined> {
   for (const packageRoot of packageRoots) {
     try {
-      const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
+      const path = admittedSupervisorPath(
+        join(packageRoot, NPM_LANE_RUNTIME_DIR),
+        target,
+        pin,
+        input.workbench === true,
+      );
       if (path !== undefined) yield path;
     } catch (error) {
       reportDiscoveryFailure(input, error);
@@ -428,7 +438,12 @@ export function discoverNpmLaneRuntimeSupervisor(
     // With only one copy, the verification caller can judge the bytes and report a precise refusal.
     const rankingPin =
       options.deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
-    const admitted = matchingSupervisors(input, packageRoots, "windows-x64", rankingPin);
+    const admitted = matchingSupervisors(
+      options.purpose === "gateway-service" ? { ...input, workbench: false } : input,
+      packageRoots,
+      "windows-x64",
+      rankingPin,
+    );
     const path =
       options.purpose === "gateway-service"
         ? admitted.next().value
@@ -611,7 +626,7 @@ function candidateVersion(candidate: ApprovedCandidate): string {
  */
 function judgedInRankOrder(
   candidates: readonly ApprovedCandidate[],
-  workbench: boolean,
+  input: DevLaneOpenCodeDiscoveryInput,
 ): readonly (NpmLanePackageJudgement & { readonly nearness: number })[] {
   const ranked = [...candidates].sort(
     (left, right) =>
@@ -638,7 +653,15 @@ function judgedInRankOrder(
       });
       continue;
     }
-    const verified = verifiedCandidate(candidate, workbench);
+    const verified = verifiedCandidate(candidate, input.workbench === true);
+    if (missingRequiredSupervisor(input, verified)) {
+      judged.push({
+        ...verified,
+        discovery: refused("payload-missing"),
+        nearness: candidate.nearness,
+      });
+      continue;
+    }
     if (verified.discovery.outcome === "activated") {
       selectedVersion = candidateVersion(candidate);
       complete = missingBindings(verified) === 0;
@@ -646,6 +669,18 @@ function judgedInRankOrder(
     judged.push({ ...verified, nearness: candidate.nearness });
   }
   return judged;
+}
+
+function missingRequiredSupervisor(
+  input: DevLaneOpenCodeDiscoveryInput,
+  { discovery }: NpmLanePackageJudgement,
+): boolean {
+  return (
+    input.requireWindowsSupervisor === true &&
+    discovery.outcome === "activated" &&
+    discovery.runtime.target === "windows-x64" &&
+    discovery.runtime.nativeHelperPath === undefined
+  );
 }
 
 function missingBindings(candidate: NpmLanePackageJudgement): number {
@@ -1421,12 +1456,11 @@ function trustedNativeHelperDirectory(
   stagedTargetRoot: string,
   target: DevLaneOpenCodeTarget,
   optionalNames: readonly string[] = [],
-  availability: WorkbenchHelperStatus = {},
+  availability: WorkbenchHelperStatus & { readonly optionalReader?: boolean } = {},
 ): boolean {
   const nativeDirectory = join(stagedTargetRoot, "native");
-  const expected = new Map([
-    [basename(helperRelativePath(target)), availability.readerUnavailable],
-  ]);
+  const reader = basename(helperRelativePath(target));
+  const expected = new Map([[reader, availability.readerUnavailable]]);
   if (target === "windows-x64")
     expected.set(
       basename(runtimeSupervisorRelativePath(target)),
@@ -1436,6 +1470,8 @@ function trustedNativeHelperDirectory(
   try {
     if (!lstatSync(nativeDirectory).isDirectory()) return false;
     const entries = new Set(readdirSync(nativeDirectory));
+    // The npm step never runs the reader. A present entry must still be a regular file.
+    if (availability.optionalReader === true && !entries.has(reader)) expected.delete(reader);
     const accountedFor = [...expected].every(([name, reason]) =>
       reason === "missing"
         ? !entries.has(name)

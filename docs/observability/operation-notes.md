@@ -1554,8 +1554,11 @@ expiry; withdrawing one means removing its key in a Keiko release.
 
 For Workbench reads without the optional reader, a routine `server.diagnostic.observation`
 records `coding-runtime.workspace-read` and the source `secure-workspace-text-read.contained`.
-`ReaderMissing` or `ReaderPolicyRefused` is the discovery decision. `ReaderLaunchRefused` means
+`ReaderMissing` or `ReaderPolicyRefused` is the discovery decision. On Windows, `ReaderMissing`
+can also record a confirmed missing executable after discovery. `ReaderLaunchRefused` means
 the operating system refused to create the process and point-of-use verification still passed.
+`ReaderInterrupted` means the Windows reader ended abnormally without a reply, neither reply stream
+reported an error and the reader passed a fresh integrity check.
 The observation records `TEXT_READ` or `TEXT_REFUSED` for the descriptor attempt. The governed
 read records its own result after revalidating the live run. Neither reports the
 file contents, path or operating system error text.

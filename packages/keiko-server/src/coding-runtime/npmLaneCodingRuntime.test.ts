@@ -1168,7 +1168,7 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       });
     });
 
-    it("prefers an intact copy over an equally approved one missing its supervisor", () => {
+    function nearerCopyWithoutSupervisor(): GlobalInstall {
       const install = windowsInstall();
       const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
       const nested = join(keikoRoot, "node_modules", WINDOWS_PACKAGE);
@@ -1178,6 +1178,31 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       write(join(payload, "evidence", "LICENSE"), LICENSE);
       write(join(payload, "evidence", "sbom.cdx.json"), SBOM);
       write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+      return install;
+    }
+
+    it("requires a supervisor before ranking a Windows owner with an optional reader", () => {
+      const install = nearerCopyWithoutSupervisor();
+      rmSync(join(install.runtimeRoot, "native", "keiko-secure-workspace-read.exe"));
+      const discovery = discoverNpmLaneOpenCode({
+        env: install.env,
+        platform: "win32",
+        arch: "x64",
+        workbench: true,
+        requireWindowsSupervisor: true,
+        npmLaneApprovals: { "windows-x64": install.approval },
+      });
+      expect(discovery).toMatchObject({
+        outcome: "activated",
+        runtime: {
+          nativeHelperPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+          readerUnavailable: "missing",
+        },
+      });
+    });
+
+    it("prefers an intact copy over an equally approved one missing its supervisor", () => {
+      const install = nearerCopyWithoutSupervisor();
       expect(workbench(install)).toMatchObject({
         outcome: "activated",
         runtime: {

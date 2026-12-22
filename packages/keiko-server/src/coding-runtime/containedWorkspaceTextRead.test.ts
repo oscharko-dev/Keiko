@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as diagnostics from "../diagnostics-log.js";
+import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js";
+import { createDevLaneSecureWorkspaceTextReadPort } from "./devLaneSecureWorkspaceTextRead.js";
 import { HelperNotCreated } from "./nativeChildCreation.js";
 import {
   createContainedWorkspaceTextReadPort,
@@ -12,7 +17,11 @@ import {
   workspaceReadForRun,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
-import { createNodeSecureWorkspaceReadProcessFactory } from "./secureWorkspaceTextReadNodeProcess.js";
+import {
+  createNodeSecureWorkspaceReadProcessFactory,
+  type SecureWorkspaceReadNodeChild,
+  type SecureWorkspaceReadNodeSpawn,
+} from "./secureWorkspaceTextReadNodeProcess.js";
 import {
   SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
   SECURE_WORKSPACE_TEXT_READ_LEGACY_MAX_BYTES,
@@ -251,4 +260,174 @@ describe("verified Workbench reader creation refused by the OS", () => {
       expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
     },
   );
+});
+
+const windows = { os: "win32", arch: "x64" };
+
+function windowsBinding(): DevLaneSecureReadBinding {
+  const artifact = {
+    target: "win32-x64",
+    installRelativePath: "runtime/native/keiko-secure-workspace-read.exe",
+    sha256: createHash("sha256").update("reader").digest("hex"),
+    protocol: "KSR1/KSS1",
+    sourceCommit: "b".repeat(40),
+    sourceTreeSha256: "c".repeat(64),
+    signed: true,
+  };
+  const helperPath = join(root, artifact.installRelativePath);
+  mkdirSync(dirname(helperPath), { recursive: true });
+  writeFileSync(helperPath, "reader");
+  return { artifact, helperPath, helperSizeBytes: 6 };
+}
+
+function windowsPort(
+  spawn: SecureWorkspaceReadNodeSpawn,
+  verify = (): boolean => true,
+  enabled = true,
+): SecureWorkspaceTextReadPort {
+  const { artifact: original, helperPath, helperSizeBytes } = windowsBinding();
+  const artifact = { ...original, snapshotProtocol: "KSR2/KSS2" as const };
+  return createSecureWorkspaceTextReadPort({
+    platform: windows,
+    resolveWorkspaceRoot: () => root,
+    allowContainedReadOnLaunchRefusal: enabled,
+    artifact,
+    artifactVerifier: { verify },
+    processFactory: createNodeSecureWorkspaceReadProcessFactory({
+      safeCwd: root,
+      binding: { artifact, executable: helperPath, resourceRoot: root, helperSizeBytes },
+      spawn,
+    }),
+  });
+}
+
+function readerClose(
+  output?: "partial" | "stderr" | "empty-success" | "error" | "early-input-close",
+  cancel?: AbortController,
+): SecureWorkspaceReadNodeChild {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    stdin: new PassThrough(),
+    kill: (): boolean => child.emit("close", 1),
+  });
+  queueMicrotask(() => {
+    cancel?.abort();
+    if (output === "early-input-close")
+      child.stdin.emit("error", Object.assign(new Error("reader exited"), { code: "EPIPE" }));
+    if (output === "partial") child.stdout.write("KSS");
+    if (output === "stderr") child.stderr.write("private detail");
+    if (output === "error") child.emit("error", new Error("private detail"));
+    child.emit("close", output === "empty-success" ? 0 : 1);
+  });
+  return child;
+}
+
+async function expectWindowsText(
+  port: SecureWorkspaceTextReadPort,
+  errorClass: string,
+): Promise<void> {
+  const live = { ...request, runId: "reader-run-4944" };
+  await expect(port.readText(live)).resolves.toEqual({ ok: true, text: "sample content" });
+  await expect(port.readTextSnapshot?.(live)).resolves.toMatchObject({
+    ok: true,
+    text: "sample content",
+    info: { type: "file", size: 14 },
+  });
+  expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledTimes(2);
+  expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({
+      operation: "coding-runtime.workspace-read",
+      errorClass,
+      code: "TEXT_READ",
+      correlationId: live.runId,
+    }),
+  );
+  const records = JSON.stringify(vi.mocked(diagnostics.emitServerDiagnostic).mock.calls);
+  for (const detail of [root, live.relativePath, "sample content", "private detail"])
+    expect(records).not.toContain(detail);
+}
+
+describe("loss of a Windows Workbench reader after activation", () => {
+  it("serves text and snapshots only for an absent reader under intact directories", async () => {
+    const binding = windowsBinding();
+    const port = createDevLaneSecureWorkspaceTextReadPort({
+      binding,
+      safeCwd: root,
+      resolveWorkspaceRoot: () => root,
+      platform: windows,
+      allowContainedReadOnLaunchRefusal: true,
+    });
+    const refused = { ok: false, reason: "artifact-unverified" };
+    await expect(port.readTextSnapshot?.(request)).resolves.toEqual({
+      ok: false,
+      reason: "snapshot-unavailable",
+    });
+    rmSync(binding.helperPath);
+    await expectWindowsText(port, "ReaderMissing");
+    writeFileSync(binding.helperPath, "wrong!");
+    await expect(port.readTextSnapshot?.(request)).resolves.toEqual(refused);
+    rmSync(dirname(binding.helperPath), { recursive: true });
+    await expect(port.readText(request)).resolves.toEqual(refused);
+    expect(diagnostics.emitServerDiagnostic).toHaveBeenCalledTimes(2);
+  });
+
+  it("proves removal between verification and spawn and rejects an unrelated ENOENT", async () => {
+    const enoent = Object.assign(new Error("private detail"), { code: "ENOENT" });
+    const launch = vi.fn((path: string): never => {
+      rmSync(path);
+      throw new HelperNotCreated(Promise.resolve(enoent));
+    });
+    await expectWindowsText(windowsPort(launch), "ReaderMissing");
+    expect(launch).toHaveBeenCalledOnce();
+    const port = windowsPort(() => {
+      throw enoent;
+    });
+    await expect(port.readText(request)).resolves.toEqual({ ok: false, reason: "process-failed" });
+  });
+
+  it.each([undefined, "early-input-close"] as const)(
+    "recovers after a silent abnormal close and rechecks the reader each time (%s)",
+    async (output) => {
+      const verify = vi.fn(() => true);
+      await expectWindowsText(
+        windowsPort(() => readerClose(output), verify),
+        "ReaderInterrupted",
+      );
+      expect(verify).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it("keeps a failed integrity check, cancellation and non-Workbench policy closed", async () => {
+    const verify = vi.fn(() => false).mockReturnValueOnce(true);
+    const changed = windowsPort(() => readerClose(), verify);
+    await expect(changed.readText(request)).resolves.toEqual({
+      ok: false,
+      reason: "artifact-unverified",
+    });
+    const cancel = new AbortController();
+    const cancelled = windowsPort(() => readerClose(undefined, cancel));
+    await expect(cancelled.readText({ ...request, signal: cancel.signal })).resolves.toEqual({
+      ok: false,
+      reason: "cancelled",
+    });
+    const strict = windowsPort(() => readerClose(), undefined, false);
+    await expect(strict.readText(request)).resolves.toEqual({
+      ok: false,
+      reason: "process-failed",
+    });
+    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["partial", "process-failed"],
+    ["stderr", "protocol-invalid"],
+    ["error", "process-failed"],
+    ["empty-success", "protocol-invalid"],
+  ] as const)("keeps %s authoritative", async (output, reason) => {
+    const port = windowsPort(() => readerClose(output));
+    await expect(port.readText(request)).resolves.toEqual({ ok: false, reason });
+    expect(diagnostics.emitServerDiagnostic).not.toHaveBeenCalled();
+  });
 });

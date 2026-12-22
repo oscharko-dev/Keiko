@@ -365,6 +365,21 @@ it.each([
     );
   },
 );
+it("still requires a verified Windows MCP owner when the optional reader is missing", async () => {
+  vi.mocked(discoverNpmLaneOpenCode).mockImplementationOnce((host) =>
+    host.workbench === true && host.requireWindowsSupervisor === true
+      ? npmRuntime
+      : { outcome: "inactive" },
+  );
+  expect(await discover({}, "win32")).toHaveProperty("acquire", expect.any(Function));
+  expect(assertMcpNativeStdioOwner).toHaveBeenCalledWith({
+    executable: binding.nativeHelperPath,
+    sha256: binding.nativeHelperSha256,
+  });
+  portableRuntime({ target: "windows-x64" });
+  expect(discoverMcpNativeOwnerArtifact({}, undefined)).toBeUndefined();
+});
+
 it.each(["portable", "development", "npm"])(
   "admits only a verified %s owner with the current capability",
   async (lane) => {
