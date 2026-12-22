@@ -133,6 +133,25 @@ const REPAIRABLE = (errorKind: ActivityLogErrorKind): EditRefusalKind => ({
   errorKind,
 });
 
+// Only the editor's final refusal can name whether a write happened or was restored.
+const WRITE_REFUSAL_KINDS = {
+  EDIT_IDENTITY_MISMATCH: UNREPAIRABLE("authority-denied"),
+  EDIT_LEASE_REFUSED: UNREPAIRABLE("authority-denied"),
+  EDIT_WORKSPACE_UNAVAILABLE: UNREPAIRABLE("unavailable"),
+  EDIT_OUTSIDE_WORKSPACE: UNREPAIRABLE("authority-denied"),
+  EDIT_REVIEW_REQUIRED: UNREPAIRABLE("authority-denied"),
+  EDIT_WRITE_BUSY: UNREPAIRABLE("conflict"),
+  EDIT_VALIDATION_FAILED: UNREPAIRABLE("validation-failed"),
+  EDIT_WRITE_NOT_APPLIED: UNREPAIRABLE("internal"),
+  EDIT_LEASE_ROLLED_BACK: UNREPAIRABLE("authority-denied"),
+  EDIT_CANCELLED_ROLLED_BACK: UNREPAIRABLE("cancelled"),
+  EDIT_WRITE_ROLLED_BACK: UNREPAIRABLE("internal"),
+  EDIT_COMMIT_FAILED: UNREPAIRABLE("internal"),
+  EDIT_RESULT_UNAVAILABLE: UNREPAIRABLE("unavailable"),
+  EDIT_REVIEW_FAILED: UNREPAIRABLE("internal"),
+  EDIT_ROLLBACK_INCOMPLETE: UNREPAIRABLE("internal"),
+} satisfies Partial<Record<EditRefusalReasonCode, EditRefusalKind>>;
+
 // `EDIT_PREPARE_FAILED` names several causes: the entry here is the class of a refusal that carried
 // no (known) cause, which keeps the higher bound as it always did; `classifyEditRefusal` reads the
 // cause when there is one. A refusal that carried no closed code at all takes the higher bound too.
@@ -149,21 +168,7 @@ const EDIT_REFUSAL_KINDS: Readonly<Record<EditRefusalReasonCode, EditRefusalKind
   TIMED_OUT: UNREPAIRABLE("timeout"),
   CANCELLED: UNREPAIRABLE("cancelled"),
   EDIT_MUTATION_FAILED: UNREPAIRABLE("internal"),
-  EDIT_IDENTITY_MISMATCH: UNREPAIRABLE("authority-denied"),
-  EDIT_LEASE_REFUSED: UNREPAIRABLE("authority-denied"),
-  EDIT_WORKSPACE_UNAVAILABLE: UNREPAIRABLE("unavailable"),
-  EDIT_OUTSIDE_WORKSPACE: UNREPAIRABLE("authority-denied"),
-  EDIT_REVIEW_REQUIRED: UNREPAIRABLE("authority-denied"),
-  EDIT_WRITE_BUSY: UNREPAIRABLE("conflict"),
-  EDIT_VALIDATION_FAILED: UNREPAIRABLE("validation-failed"),
-  EDIT_WRITE_NOT_APPLIED: UNREPAIRABLE("internal"),
-  EDIT_LEASE_ROLLED_BACK: UNREPAIRABLE("authority-denied"),
-  EDIT_CANCELLED_ROLLED_BACK: UNREPAIRABLE("cancelled"),
-  EDIT_WRITE_ROLLED_BACK: UNREPAIRABLE("internal"),
-  EDIT_COMMIT_FAILED: UNREPAIRABLE("internal"),
-  EDIT_RESULT_UNAVAILABLE: UNREPAIRABLE("unavailable"),
-  EDIT_REVIEW_FAILED: UNREPAIRABLE("internal"),
-  EDIT_ROLLBACK_INCOMPLETE: UNREPAIRABLE("internal"),
+  ...WRITE_REFUSAL_KINDS,
   FILE_NOT_UTF8: UNREPAIRABLE("validation-failed"),
   RESPONSE_TOO_LARGE: UNREPAIRABLE("unavailable"),
   TRANSPORT_FAILURE: UNREPAIRABLE("unavailable"),
