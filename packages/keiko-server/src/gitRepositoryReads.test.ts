@@ -734,22 +734,6 @@ describe("GET /api/git/history", () => {
     });
   });
 
-  it("returns empty history for a repository with no commits", async () => {
-    const runner = vi
-      .fn<GitProcessRunner>()
-      .mockResolvedValueOnce(ok(`${root}\n`))
-      .mockResolvedValueOnce(
-        fail("fatal: your current branch 'main' does not have any commits yet"),
-      );
-
-    const result = await handleGitHistory(
-      ctx(`/api/git/history?root=${encodeURIComponent(root)}`),
-      deps(runner),
-    );
-
-    expect(result.body).toMatchObject({ available: true, entries: [] });
-  });
-
   // An empty-repository diagnostic from a run the deadline ended proves nothing: the read is incomplete.
   it.each([
     ["reports empty history", undefined, { available: true, entries: [] }],
