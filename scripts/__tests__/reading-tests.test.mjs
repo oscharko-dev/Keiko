@@ -1,33 +1,79 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { onlyReads, readingTests } from "../lib/reading-tests.mjs";
+import { onlyReads, readingTests, typescriptOf } from "../lib/reading-tests.mjs";
 
 const line = (module) => `import { x } from "node:${module}";\n`;
+
+const ts = typescriptOf(resolve(import.meta.dirname, "..", ".."));
 
 describe("which tests only read the repository", () => {
   let root;
   afterEach(() => root && rmSync(root, { recursive: true, force: true }));
 
+  const reads = (source) => onlyReads(ts, source);
+  const git = `${line("child_process")}x("git", []);`.replaceAll("x", "execFileSync");
+  const bound = (source) =>
+    `import { execFileSync, spawnSync } from "node:child_process";\n${source}`;
+
   it.each(["net", "tls", "dgram", "http", "https", "http2"])("not one that opens %s", (module) => {
-    expect(onlyReads(line(module))).toBe(false);
+    expect(reads(line(module))).toBe(false);
+    expect(reads(`const socket = await import("node:${module}");`)).toBe(false);
   });
 
-  it("one that reads files, also when it quotes an import as text", () => {
-    const source = `${line("fs")}const fixture = 'import { spawn } from "node:child_process";';`;
-    expect(onlyReads(source)).toBe(true);
-  });
-
-  it("counts an import made while running, and no call written as text or comment", () => {
-    expect(onlyReads('const http = await import("node:http");')).toBe(false);
-    expect(onlyReads('require("child_process").spawn("sh");')).toBe(false);
-    const git = `${line("child_process")}execFileSync("git", []);`;
+  it("one that reads files, also when it quotes an import or a start as text", () => {
     const text = `const a = 'spawnSync("npm")';\nconst b = \`\nimport x from "node:net";\`;`;
-    expect(onlyReads(`${git}\n${text}\n// spawn("sh")\n/* exec("sh") */`)).toBe(true);
-    expect(onlyReads(`const url = "https://a"; const s = await import("node:tls");`)).toBe(false);
+    expect(reads(`${line("fs")}${text}\n// spawn("sh")\n/* await import("node:tls") */`)).toBe(
+      true,
+    );
+    expect(reads(bound(`execFileSync("git", []);\n${text}`))).toBe(true);
+    expect(reads('import type { Server } from "node:http";')).toBe(true);
+    expect(reads('import type { ChildProcess } from "node:child_process";')).toBe(true);
+  });
+
+  it("one that asks Git, not one that starts anything else", () => {
+    expect(
+      reads(bound('const files = execFileSync("git", ["ls-files"]);\n/a/u.exec(files);')),
+    ).toBe(true);
+    expect(reads(bound('execFileSync("git", []);\nspawnSync(process.execPath, []);'))).toBe(false);
+    expect(reads(bound('execFileSync("git", []);\nrun(spawnSync);'))).toBe(false);
+    expect(reads(bound("const git = 1;"))).toBe(false);
+    expect(reads('import {\n  spawn as start,\n} from "node:child_process";\nstart("sh");')).toBe(
+      false,
+    );
+    const whole = 'import * as cp from "node:child_process";\n';
+    expect(reads(`${whole}cp.execFileSync("git", []);`)).toBe(true);
+    expect(reads(`${whole}cp.execFileSync("git", []);\ncp.spawnSync("npm");`)).toBe(false);
+    expect(reads(`${git}\nrequire("child_process").spawn("sh");`)).toBe(false);
+    expect(reads('const cp = await import("node:child_process");')).toBe(false);
+  });
+
+  it("is not misled by quotes inside a regular expression", () => {
+    const pattern = "const quote = /[\"'`]/u;";
+    const later = "const t = `x`;";
+    expect(reads(bound(`${pattern}\nexecFileSync("git", []);\nspawnSync("npm");\n${later}`))).toBe(
+      false,
+    );
+    expect(reads(`${pattern}\nawait import("node:http");\n${later}`)).toBe(false);
+  });
+
+  it("lists the test files of the guard folders, and none where a folder is missing", () => {
+    root = mkdtempSync(join(tmpdir(), "reading-tests-"));
+    expect(readingTests(root)).toEqual({ reading: [], others: [], marked: [] });
+    const folder = join(root, "scripts", "__tests__", "deep");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.test.mjs"), line("fs"));
+    writeFileSync(join(folder, "b.test.mjs"), line("http"));
+    writeFileSync(join(folder, "helper.mjs"), line("fs"));
+    expect(readingTests(root)).toEqual({
+      reading: ["scripts/__tests__/deep/a.test.mjs"],
+      others: ["scripts/__tests__/deep/b.test.mjs"],
+      marked: [],
+    });
   });
 
   it("takes a guard that says it is one, in the folders and among a package's tests", () => {
@@ -46,28 +92,20 @@ describe("which tests only read the repository", () => {
     });
   });
 
-  it("one that asks Git, not one that starts anything else", () => {
-    const head = line("child_process");
-    const git = 'const files = execFileSync("git", ["ls-files"]);\n/a/u.exec(files);';
-    expect(onlyReads(`${head}${git}`)).toBe(true);
-    expect(onlyReads(`${head}${git}\nspawnSync(process.execPath, []);`)).toBe(false);
-    expect(onlyReads(`${head}run(execFile);`)).toBe(false);
-    expect(onlyReads('import {\n  spawn,\n} from "node:child_process";\nspawn("sh");')).toBe(false);
-  });
-
-  it("lists the test files of the guard folders, and none where a folder is missing", () => {
-    root = mkdtempSync(join(tmpdir(), "reading-tests-"));
-    expect(readingTests(root)).toEqual({ reading: [], others: [], marked: [] });
-    const folder = join(root, "scripts", "__tests__", "deep");
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "a.test.mjs"), line("fs"));
-    writeFileSync(join(folder, "b.test.mjs"), line("http"));
-    writeFileSync(join(folder, "helper.mjs"), line("fs"));
-    expect(readingTests(root)).toEqual({
-      reading: ["scripts/__tests__/deep/a.test.mjs"],
-      others: ["scripts/__tests__/deep/b.test.mjs"],
-      marked: [],
-    });
+  it("finds every file that says it is a guard", () => {
+    const repository = resolve(import.meta.dirname, "..", "..");
+    const { reading, marked } = readingTests(repository);
+    const said = execFileSync(
+      "git",
+      ["grep", "-lE", "^// quick-check: guard", "--", "*.ts", "*.tsx", "*.mjs"],
+      {
+        cwd: repository,
+        encoding: "utf8",
+      },
+    );
+    // A marked file anywhere else, or one the root test run does not collect, would be skipped.
+    const run = [...reading, ...marked].filter((file) => !file.startsWith("packages/keiko-ui/"));
+    expect(run).toEqual(expect.arrayContaining(said.trim().split("\n")));
   });
 
   it("takes the guard that reads every start of a program in the product sources", () => {

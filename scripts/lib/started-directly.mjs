@@ -7,5 +7,7 @@ import { realpathSync } from "node:fs";
 import { isMainModule } from "./is-main-module.mjs";
 
 export function startedDirectly(moduleUrl, argv1 = process.argv[1]) {
-  return argv1 !== undefined && isMainModule(moduleUrl, realpathSync(argv1));
+  if (argv1 === undefined) return false;
+  // Node keeps the link's path in the module's name when it is told to preserve links.
+  return isMainModule(moduleUrl, argv1) || isMainModule(moduleUrl, realpathSync(argv1));
 }

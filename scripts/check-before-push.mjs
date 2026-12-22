@@ -208,7 +208,11 @@ const READING_TESTS_UNPROVEN = "they are not proven on Windows";
 
 /** Runs the tests that only read the repository, alone, and returns what to name as failed. */
 async function runReadingTests({ reading, others, marked }, context) {
-  if (reading.length + marked.length === 0 || process.platform === "win32") return [];
+  if (process.platform === "win32") return [];
+  if (reading.length + marked.length === 0) {
+    console.log("Not checked here: no test file that only reads the repository was found.");
+    return [];
+  }
   // Named by exclusion, so that the command stays short enough for Windows.
   const left = others.map((file) => `--exclude=${file}`);
   const folders = GUARD_FOLDERS.filter((folder) => reading.some((file) => file.startsWith(folder)));
@@ -260,8 +264,7 @@ function printPlan({ run, leftOut }, { reading, others, marked }) {
   const windows = process.platform === "win32";
   console.log(windows ? `left out  ${count}: ${READING_TESTS_UNPROVEN}` : `run       ${count}`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
-  const reason = "they use programs or sockets";
-  console.log(`left out  ${String(others.length)} test files of the same folders: ${reason}`);
+  for (const file of others) console.log(`left out  ${file}: it uses programs or sockets`);
 }
 
 function readWorkflows(cwd) {

@@ -3,7 +3,8 @@
 // whole run. A rule, not a list: a new guard is included by itself.
 
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
 
 /** Where the guards of the repository live. */
 export const GUARD_FOLDERS = Object.freeze([
@@ -15,43 +16,97 @@ export const GUARD_FOLDERS = Object.freeze([
 ]);
 
 // A guard that needs a program, or that lives among a package's own tests, says so itself.
-const MARKED = /^\/\/ quick-check: guard\b/mu;
+export const MARKED = /^\/\/ quick-check: guard\b/mu;
 
-// Only real imports and calls count: a test that reads sources holds such lines as text. Comments go,
-// and the text of single-quoted and template literals, where those fixtures are written.
-const NOT_CODE = new RegExp(
-  [
-    // Comments.
-    /\/\/[^\n]*/u,
-    /\/\*[\s\S]*?\*\//u,
-    // A double-quoted text is kept: module names and the program to start are written that way.
-    /("(?:[^"\\\n]|\\.)*")/u,
-    /'(?:[^'\\\n]|\\.)*'/u,
-    /`(?:[^`\\]|\\.)*`/u,
-  ]
-    .map(({ source }) => source)
-    .join("|"),
-  "gu",
-);
+const SOCKETS = /^(?:node:)?(?:net|tls|dgram|http|https|http2)$/u;
+const PROCESSES = /^(?:node:)?child_process$/u;
 
-/** An import of one of `modules`: at the head of the file, or made while running. */
-function importOf(modules) {
-  const forms = String.raw`(?:^import\b[^;]*?from\s+|\bimport\(\s*|\brequire\(\s*)`;
-  return new RegExp(String.raw`${forms}"(?:node:)?(?:${modules})"`, "mu");
+/** The TypeScript of the checkout, which parses every test file; this module's own as a fallback. */
+export function typescriptOf(cwd) {
+  try {
+    return createRequire(resolve(cwd, "package.json"))("typescript");
+  } catch {
+    return createRequire(import.meta.url)("typescript");
+  }
 }
 
-const SOCKETS = importOf("net|tls|dgram|http|https|http2");
-const PROCESSES = importOf("child_process");
-const STARTS =
-  /(?<![.\w])(?:exec|execSync|execFile|execFileSync|fork|spawn|spawnSync)\(\s*([^\s,)]*)/gu;
+/** The names a declaration binds from `child_process`: functions, or the module as a whole. */
+function boundNames(ts, clause) {
+  if (clause === undefined || clause.isTypeOnly) return [];
+  const { name, namedBindings } = clause;
+  const whole = name === undefined ? [] : [name.text];
+  if (namedBindings === undefined) return whole;
+  if (ts.isNamespaceImport(namedBindings)) return [...whole, namedBindings.name.text];
+  const values = namedBindings.elements.filter((element) => !element.isTypeOnly);
+  return [...whole, ...values.map((element) => element.name.text)];
+}
+
+/** The module a node imports while running, `require` included. */
+function lateImport(ts, node) {
+  if (!ts.isCallExpression(node)) return undefined;
+  const { expression } = node;
+  const imports = expression.kind === ts.SyntaxKind.ImportKeyword;
+  const requires = ts.isIdentifier(expression) && expression.text === "require";
+  const [first] = node.arguments;
+  return (imports || requires) && first && ts.isStringLiteralLike(first) ? first.text : undefined;
+}
+
+function startsGit(ts, node) {
+  const [program] = node.arguments;
+  return program !== undefined && ts.isStringLiteralLike(program) && program.text === "git";
+}
+
+/** Whether every use of an imported name is a call that starts Git, and there is such a call. */
+function startsOnlyGit(ts, file, names) {
+  let calls = 0;
+  let other = false;
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node)) return;
+    if (ts.isIdentifier(node) && names.has(node.text)) {
+      // `spawnSync(…)` or `childProcess.spawnSync(…)`; anything else hands the function on.
+      const { parent } = node;
+      const member = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+      const called = member ? parent : node;
+      const call = called.parent;
+      if (ts.isCallExpression(call) && call.expression === called && startsGit(ts, call))
+        calls += 1;
+      else other = true;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return calls > 0 && !other;
+}
+
+function noteStatic(ts, node, found) {
+  if (!ts.isImportDeclaration(node) || node.importClause?.isTypeOnly) return;
+  const { text } = node.moduleSpecifier;
+  if (SOCKETS.test(text)) found.sockets = true;
+  if (!PROCESSES.test(text)) return;
+  found.processes = true;
+  for (const name of boundNames(ts, node.importClause)) found.names.add(name);
+}
+
+/** What a parsed file imports: whether it opens sockets, and the names bound from `child_process`. */
+function importsOf(ts, file) {
+  const found = { sockets: false, late: false, names: new Set(), processes: false };
+  const visit = (node) => {
+    const late = lateImport(ts, node);
+    if (late !== undefined && SOCKETS.test(late)) found.sockets = true;
+    if (late !== undefined && PROCESSES.test(late)) found.late = true;
+    noteStatic(ts, node, found);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
 
 /** No sockets, and no program other than Git, which the guards ask for the tracked files. */
-export function onlyReads(source) {
-  const code = source.replaceAll(NOT_CODE, (_, text) => text ?? "");
-  if (SOCKETS.test(code)) return false;
-  if (!PROCESSES.test(code)) return true;
-  const programs = [...code.matchAll(STARTS)].map(([, program]) => program);
-  return programs.length > 0 && programs.every((program) => program === '"git"');
+export function onlyReads(ts, source) {
+  const file = ts.createSourceFile("guard.ts", source, ts.ScriptTarget.Latest, true);
+  const { sockets, late, names, processes } = importsOf(ts, file);
+  if (sockets || late) return false;
+  return !processes || startsOnlyGit(ts, file, names);
 }
 
 function testFiles(cwd, folder) {
@@ -79,12 +134,13 @@ function packageSources(cwd) {
  * the files of the guard folders that are left to the full runs.
  */
 export function readingTests(cwd) {
+  const ts = typescriptOf(cwd);
   const read = (file) => readFileSync(join(cwd, file), "utf8");
   const reading = [];
   const others = [];
   for (const file of GUARD_FOLDERS.flatMap((folder) => testFiles(cwd, folder))) {
     const source = read(file);
-    (MARKED.test(source) || onlyReads(source) ? reading : others).push(file);
+    (MARKED.test(source) || onlyReads(ts, source) ? reading : others).push(file);
   }
   const marked = packageSources(cwd)
     .flatMap((folder) => testFiles(cwd, folder))
