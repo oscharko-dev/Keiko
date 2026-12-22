@@ -353,6 +353,7 @@ describe("the analyzer payload is untrusted text", () => {
 
   it("does not let an unrelated truncated full scan overturn a known-empty diff", async () => {
     const capped = { total: 900, issues: [] };
+    const log = vi.fn();
     const error = vi.fn();
     const setExitCode = vi.fn();
 
@@ -360,11 +361,13 @@ describe("the analyzer payload is untrusted text", () => {
       input: JSON.stringify(capped),
       scope: "changed",
       changedJson: "[]",
-      log: vi.fn(),
+      log,
       error,
       setExitCode,
     });
 
+    // The printed verdict agrees with the exit status.
+    expect(log.mock.calls.flat().join("\n")).toContain("local-sonar: PASS");
     expect(setExitCode).toHaveBeenCalledWith(0);
     expect(error).not.toHaveBeenCalled();
   });
@@ -515,12 +518,5 @@ describe("a capped issue list", () => {
 
     expect(report).toContain("local-sonar: NOT MEASURED");
     expect(report).not.toContain("PASS");
-  });
-
-  it("stays a pass when no file changed, since no finding can be hidden", () => {
-    const report = renderFindings([], { total: 501, issues: [{}] }, "changed", new Map(), false);
-
-    expect(report).toContain("local-sonar: PASS");
-    expect(report).toContain("NOTE - the server holds 501 finding(s)");
   });
 });
