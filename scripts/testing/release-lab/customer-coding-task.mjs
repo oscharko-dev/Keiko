@@ -362,6 +362,9 @@ function reportAnswer(result, label = "refused step") {
   // The path hides what follows it in the same sentence, so the closed words are named on their own.
   const codes = text.match(/\b(?:E[A-Z]{3,15}|[\w-]+\.(?:exe|cmd)|errno:? -?\d+)\b/gu) ?? [];
   process.stderr.write(`${label} names: ${[...new Set(codes)].slice(0, 12).join(" ")}\n`);
+  // The temporary Maven probe answers inside a failure, behind what Keiko says about it.
+  const facts = text.indexOf("MAVENFACTS");
+  if (facts !== -1) process.stderr.write(`${label} facts: ${text.slice(facts, facts + 2_500)}\n`);
   process.stderr.write(`${label}: ${withoutPaths(text).slice(0, 800)}\n`);
 }
 

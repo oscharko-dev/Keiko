@@ -102,8 +102,8 @@ try {
     New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Action Block -LocalUser "D:(A;;CC;;;$sid)" | Out-Null
     Write-Host '== only the gateway is left'
     $passed = Invoke-Customer 'gateway' 35
-    $refused = 'unknown, the firewall wrote no log'
-    if (Test-Path $firewallLog) { $refused = @(Select-String -LiteralPath $firewallLog -Pattern ' DROP TCP .* SEND').Count }
+    $refused = 'unknown, its log could not be read'
+    try { $refused = @(Select-String -LiteralPath $firewallLog -Pattern ' DROP TCP .* SEND' -ErrorAction Stop).Count } catch { Write-Host $_.Exception.GetType().Name }
     Write-Host "outgoing connections the firewall refused: $refused"
     if (!$passed) { throw 'The artifact gateway case found a defect' }
 } finally {

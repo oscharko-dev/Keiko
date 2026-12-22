@@ -13,21 +13,29 @@ test("what the sandbox lets Maven do", () => {
   const places = (process.env.PATH ?? "").split(delimiter);
   const bin = places.find((place) => ask(() => readFileSync(join(place, "mvn.cmd")).length > 0) === "true");
   const listed = places.find((place) => /maven/iu.test(place));
-  const cmd = (...line) => {
-    const { status, error, stdout, stderr } = spawnSync("cmd.exe", ["/d", "/c", ...line], { encoding: "utf8", timeout: 20_000 });
-    const text = ((stdout ?? "") + (stderr ?? "")).split(/\r?\n/u).map((part) => part.trim()).filter(Boolean).slice(-4).join(" # ");
-    return (status ?? error?.code) + " " + text.replaceAll(/[A-Za-z]:\\[^\s"#]*/gu, "P").slice(0, 260);
+  const cmd = (last, ...line) => {
+    const { status, error, stdout, stderr } = spawnSync("cmd.exe", ["/d", "/c", ...line], { encoding: "utf8", timeout: 10_000, env: { ...process.env, PROMPT: "$G" } });
+    const lines = ((stdout ?? "") + "\n" + (stderr ?? "")).split(/\r?\n/u).map((part) => part.trim()).filter(Boolean);
+    const end = lines.findIndex((part) => /set ERROR_CODE=1/iu.test(part));
+    const said = (end === -1 ? lines : lines.slice(0, end)).slice(-last).join(" # ").replaceAll("\"", "'");
+    return (status ?? error?.code) + " " + said.replaceAll(/[A-Za-z]:\\[^\s'#]*/gu, "P").slice(-420);
   };
+  const java = process.env.JAVA_HOME;
   const facts = {
-    places: places.length, listed: listed !== undefined, readable: bin !== undefined, java: process.env.JAVA_HOME !== undefined,
-    folder: listed && ask(() => readdirSync(listed).length), up: cmd("cd .. & cd"),
+    readable: bin !== undefined, listed: listed !== undefined, folder: listed && ask(() => readdirSync(listed).length),
+    java: java === undefined ? "not set" : ask(() => readFileSync(join(java, "bin", "java.exe")).length > 0),
+    temp: ask(() => { const file = join(process.env.TEMP ?? "", "probe.txt"); writeFileSync(file, "x"); return readFileSync(file, "utf8"); }),
+    up: cmd(1, "cd .. & cd"),
   };
   if (listed) {
-    facts.plain = cmd(join(listed, "mvn.cmd"), "-v");
+    const launcher = join(listed, "mvn.cmd");
+    facts.typed = cmd(1, "type", launcher);
+    facts.plain = cmd(3, launcher, "-v");
     facts.echoed = ask(() => {
-      const text = readFileSync(join(listed, "mvn.cmd"), "utf8").replace("@echo off", "@echo on").replaceAll("%~dp0", listed + "\\");
+      const text = readFileSync(launcher, "utf8").replace("@echo off", "@echo on").replaceAll("%~dp0", listed + "\\");
       writeFileSync("echoed.cmd", text);
-      return cmd("echoed.cmd", "-v");
+      // Both streams into one, so the refusal stands behind the line that caused it.
+      return cmd(6, "echoed.cmd -v 2>&1");
     });
   }
   throw new Error("MAVENFACTS " + JSON.stringify(facts));
