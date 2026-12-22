@@ -520,20 +520,22 @@ export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
       body: JSON.stringify({ origin }),
       signal: globalThis.AbortSignal.timeout(REOPEN_WAIT_MS),
     });
-    return response.ok && (await response.json())?.state === "opened";
+    const state = response.ok ? (await response.json()).state : undefined;
+    return state === "opened" || state === "busy" ? state : "unavailable";
   } catch {
-    return false;
+    return "unavailable";
   }
 }
 
+const REOPEN_MESSAGES = {
+  opened: "opened a connected browser through the running launcher.",
+  busy: "the running launcher is already opening a browser for an earlier request.",
+  unavailable: "browser connection unavailable; restart Keiko to open a connected browser.",
+};
+
 async function reopenPairedBrowser(runningPort) {
   if (!openBrowserRequested) return;
-  const opened = await reopenDevBrowser(runningPort);
-  console.log(
-    opened
-      ? "[dev:start] opened a connected browser through the running launcher."
-      : "[dev:start] browser connection unavailable; restart Keiko to open a connected browser.",
-  );
+  console.log(`[dev:start] ${REOPEN_MESSAGES[await reopenDevBrowser(runningPort)]}`);
 }
 
 /** The port of a healthy runner that already serves, or `false` when a new one has to start. */

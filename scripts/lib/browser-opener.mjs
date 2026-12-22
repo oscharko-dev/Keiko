@@ -31,45 +31,48 @@ function openerError(failure, message) {
   return Object.assign(new Error(message), { failure });
 }
 
+function startFailure(error) {
+  const reason = error?.code ?? "unknown";
+  return openerError("not-started", `the browser opener could not start (${reason})`);
+}
+
+function startOpener(opener, platform, spawnImpl) {
+  try {
+    return spawnImpl(opener.command, [...opener.args], {
+      // A detached PowerShell host owns no console and opens no window (#4358).
+      detached: platform !== "win32",
+      windowsHide: true,
+      stdio: [opener.stdin === undefined ? "ignore" : "pipe", "ignore", "ignore"],
+    });
+  } catch (error) {
+    // Node throws a start that application control refuses, and reports others through the child.
+    throw startFailure(error);
+  }
+}
+
 /** Resolves to "opened" or "running"; rejects when the opener does not start or fails. */
-export function openExternal(url, seams = {}) {
+export async function openExternal(url, seams = {}) {
   const platform = seams.platform ?? process.platform;
   const opener = resolveExternalOpener(url, platform);
-  const readsStdin = opener.stdin !== undefined;
-  return new Promise((resolveOpened, reject) => {
-    const notStarted = (error) => {
-      reject(
-        openerError(
-          "not-started",
-          `the browser opener could not start (${error?.code ?? "unknown"})`,
-        ),
-      );
-    };
-    let child;
-    try {
-      child = (seams.spawnImpl ?? spawn)(opener.command, [...opener.args], {
-        // A detached PowerShell host owns no console and opens no window (#4358).
-        detached: platform !== "win32",
-        windowsHide: true,
-        stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
-      });
-    } catch (error) {
-      // Node throws a start that application control refuses, and reports others through the child.
-      notStarted(error);
-      return;
-    }
+  const child = startOpener(opener, platform, seams.spawnImpl ?? spawn);
+  const answered = new Promise((resolveOpened, reject) => {
     const timer = globalThis.setTimeout(() => {
       if (opener.timeoutMs === undefined) {
         resolveOpened("running");
         return;
       }
       // Decided before the child is ended: an error of that must not change the answer.
-      reject(openerError("timeout", "the browser opener did not finish in time"));
+      reject(
+        openerError(
+          "timeout",
+          "the browser opener did not finish in time; its window may still appear",
+        ),
+      );
       child.kill();
     }, opener.timeoutMs ?? XDG_OPEN_ANSWER_LIMIT_MS);
     child.on("error", (error) => {
       globalThis.clearTimeout(timer);
-      notStarted(error);
+      reject(startFailure(error));
     });
     child.once("close", (code, signal) => {
       globalThis.clearTimeout(timer);
@@ -79,12 +82,13 @@ export function openExternal(url, seams = {}) {
         reject(openerError(failure, `the browser opener ended with ${String(signal ?? code)}`));
       }
     });
-    // Without a free file descriptor Node gives the child no input at all and reports the error above.
-    // An opener that ends before reading reports itself through its exit code.
-    child.stdin?.on("error", () => undefined);
-    child.stdin?.end(opener.stdin);
-    child.unref();
   });
+  // Without a free file descriptor Node gives the child no input at all and reports the error above.
+  // An opener that ends before reading reports itself through its exit code.
+  child.stdin?.on("error", () => undefined);
+  child.stdin?.end(opener.stdin);
+  child.unref();
+  return answered;
 }
 
 /**
@@ -108,9 +112,15 @@ export async function openPairedUrl(url, { directory, security, platform, open =
       });
     }
   };
-  await security.deliverBrowserHandoff(directory, url, attempt, {
-    platform,
-    securityLogSink: security.unwiredSecurityLogSink(),
-  });
+  try {
+    await security.deliverBrowserHandoff(directory, url, attempt, {
+      platform,
+      securityLogSink: security.unwiredSecurityLogSink(),
+    });
+  } catch (error) {
+    if (refused === undefined || error instanceof security.BrowserOpenerError) throw error;
+    // The second attempt did not get as far as an opener: its page could not be written.
+    throw new Error(`${refused.message}, and no one-time page could be written`, { cause: error });
+  }
   return answer;
 }

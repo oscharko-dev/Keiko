@@ -361,6 +361,40 @@ describe("browser notice authentication lifecycle", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("forgets a failure on screen once the browser was connected", async () => {
+    active = false;
+    vi.mocked(openLauncherBrowser).mockRejectedValueOnce(new TypeError("unavailable"));
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    await screen.findByRole("alert");
+    active = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    active = false;
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still says that the window opened elsewhere when a retry finds the server busy", async () => {
+    active = false;
+    vi.mocked(openLauncherBrowser).mockResolvedValueOnce("opened").mockResolvedValueOnce("busy");
+    render(<BrowserApprovalNotice compact />);
+    const button = await screen.findByRole("button", { name: "Connect browser" });
+    vi.useFakeTimers();
+    const settle = (ms: number): Promise<void> =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    fireEvent.click(button);
+    await settle(0);
+    await settle(15_000);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await settle(0);
+    expect(openLauncherBrowser).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("opened the connection in a new browser");
+  });
+
   it("keeps a failure on screen when the retry comes too early", async () => {
     active = false;
     vi.mocked(openLauncherBrowser)

@@ -688,7 +688,10 @@ describe("dev-start app-session pairing launcher", () => {
       await vi.advanceTimersByTimeAsync(limitMs - 1);
       expect(kill).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(await pending).toMatchObject({ log: [], error: [`${FAILED} did not finish in time`] });
+      expect(await pending).toMatchObject({
+        log: [],
+        error: [`${FAILED} did not finish in time; its window may still appear`],
+      });
       expect(kill).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
@@ -853,6 +856,7 @@ describe("dev-start concurrency lock (KEIKO-0719)", () => {
       throw new Error("Launcher exited while holding the lock");
     });
     const lockedWhileOpening = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       if (String(url).endsWith("/open-browser")) {
         lockedWhileOpening.push(existsSync(DEV_START_LOCK_FILE));
@@ -873,10 +877,14 @@ describe("dev-start concurrency lock (KEIKO-0719)", () => {
       await startUnderLock(() => startDevelopmentRunner({ launch }));
       // An opener may take more than a minute: no second start may wait for it.
       expect(lockedWhileOpening).toEqual([false]);
+      expect(log).toHaveBeenLastCalledWith(
+        "[dev:start] opened a connected browser through the running launcher.",
+      );
       expect(kill).toHaveBeenCalledExactlyOnceWith(runnerPid, 0);
       expect(readFileSync(pidFile, "utf8")).toBe(state);
       expect(existsSync(DEV_START_LOCK_FILE)).toBe(false);
     } finally {
+      log.mockRestore();
       fetch.mockRestore();
       exit.mockRestore();
       kill.mockRestore();
@@ -926,7 +934,7 @@ describe("prepareRunnerCriticalSection (KEIKO-0719 race close)", () => {
 describe("reopening the running dev browser", () => {
   it("requests only the fixed native handoff without retrieving proof", async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ state: "opened" }) });
-    expect(await reopenDevBrowser(1983, fetch)).toBe(true);
+    expect(await reopenDevBrowser(1983, fetch)).toBe("opened");
     expect(fetch).toHaveBeenCalledWith(
       "http://localhost:1983/api/coding-workbench/app-session/open-browser",
       expect.objectContaining({
@@ -945,9 +953,19 @@ describe("reopening the running dev browser", () => {
       timeout.mockRestore();
     }
   });
-  it.each(["busy", "unavailable", "failed"])("keeps a %s outcome unsuccessful", async (state) => {
+  it.each([
+    ["busy", "busy"],
+    ["unavailable", "unavailable"],
+    ["failed", "unavailable"],
+  ])("answers %s with %s", async (state, answer) => {
     expect(
       await reopenDevBrowser(1983, async () => ({ ok: true, json: async () => ({ state }) })),
-    ).toBe(false);
+    ).toBe(answer);
+  });
+  it.each([
+    ["a refused request", async () => ({ ok: false, json: async () => ({ state: "opened" }) })],
+    ["no answer", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("does not take %s for an opened browser", async (_name, fetch) => {
+    expect(await reopenDevBrowser(1983, fetch)).toBe("unavailable");
   });
 });
