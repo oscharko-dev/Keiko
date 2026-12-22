@@ -31,6 +31,10 @@ Where every shipped program is allowed, a file is also edited while another prog
 sharing everything, refusing to let it be deleted, and letting go after one second or after five. The edit whose file
 is free after one second has to succeed. The other three may be refused, but then the file is unchanged, nothing is left beside it
 and the answer claims no damage. Afterwards the same file has to accept the next edit.
+One edit of twenty files is stopped halfway, in the project folder and in a worktree: the last file is
+held, and the first one, which carries uncommitted text of the person, is caught by another program as
+soon as it is changed. Keiko cannot put that file back then, so it has to say so, and the person's
+text has to stay in the project under some name after the run, after a restart and after a read.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
 account.
 
@@ -108,7 +112,8 @@ Ten values of `customer_profile` measure instead of qualifying a release and are
   access while nobody answers whether its scripts may run: without the process guard they must not start before a person agrees. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
   release has to pass everything here, so the job of a published one can end red.
-- `cold-starts` starts the process supervisor and the file reader twenty times each on an idle, a busy
+- `cold-starts` starts the process supervisor, the file reader and a private copy of the Node.js of the
+  project checks twenty times each, with Microsoft Defender on, on an idle, a busy
   (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports
   the median and maximum time until the program answers a check and until a real start answers after
   its data was handed over; the supervisor starts without its confinement there. Where the policy

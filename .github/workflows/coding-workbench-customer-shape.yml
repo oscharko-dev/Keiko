@@ -669,8 +669,8 @@ jobs:
           retention-days: 7
 
   measure-cold-starts:
-    # How long the runtime's native programs need until they identify themselves. A machine has only
-    # one very first start, so several machines begin in each state.
+    # How long the programs of the runtime need until they identify themselves, with Microsoft Defender
+    # on. A machine has only one very first start, so several machines begin in each state.
     name: Measure cold starts (first ${{ matrix.first }}, machine ${{ matrix.machine }})
     needs: stage-customer-candidate
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'cold-starts' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}

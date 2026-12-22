@@ -445,6 +445,7 @@ try {
     Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     if ($ColdStart) {
+        Enable-FileScanner
         # The refused canary proves the policy. To ask with an allowed program would be its first start.
         $began = Get-Date
         try { Invoke-CustomerCase 'cold-start' $sid '' $password } finally { Write-Refusals $began }

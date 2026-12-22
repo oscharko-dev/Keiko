@@ -1,6 +1,6 @@
-// How long the two native programs of the coding runtime need until they identify themselves, as
-// Keiko starts them (#4931): the supervisor from a fresh copy in a folder of its own, the reader from
-// where npm installed it. Its first start after the installation is kept apart from the later ones.
+// How long the runtime's own programs need until they identify themselves, as Keiko starts them
+// (#4931): the supervisor and the Node.js of the project checks from a fresh copy in a folder of their
+// own, the reader from where npm installed it. Its first start after the installation is kept apart from the later ones.
 // Times count from the start call, which is where Keiko's own limits begin. The supervisor starts
 // without its confinement here; customer-cleanup.mjs times how long a real run's supervisor needs to start the runtime.
 import { Buffer } from "node:buffer";
@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { clearTimeout, setTimeout } from "node:timers";
 import { isMainModule } from "../../lib/is-main-module.mjs";
@@ -26,6 +26,7 @@ import { installFrom } from "./customer-package.mjs";
 
 const SUPERVISOR = "keiko-runtime-supervisor.exe";
 const READER = "keiko-secure-workspace-read.exe";
+const STEP_NODE = "node.exe";
 const PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
 // The supervisor's first word: that the program below it exists, or why it does not.
 const REFUSED = 3;
@@ -87,8 +88,8 @@ export function firstAnswer(
 
 const EVERY_PROGRAM_NAMES = { SYSTEMROOT: process.env.SystemRoot ?? "" };
 
-async function onFreshCopy(program, use) {
-  const folder = mkdtempSync(join(realpathSync(tmpdir()), "keiko-native-runtime-"));
+async function onFreshCopy(program, use, prefix = "keiko-native-runtime-") {
+  const folder = mkdtempSync(join(realpathSync(tmpdir()), prefix));
   const copy = join(folder, basename(program));
   copyFileSync(program, copy);
   try {
@@ -108,6 +109,9 @@ export function judged({ failed, answer, answeredMs }, defect) {
 export const probeDefect = (answer) =>
   answer.toString("utf8").trim() === PROBE_ANSWER ? undefined : "another answer";
 
+export const versionDefect = (answer) =>
+  /^v\d+\.\d+\.\d+\r?\n$/u.test(answer.toString("utf8")) ? undefined : "another answer";
+
 const hasHeader = (answer, magic) =>
   answer.length >= 12 && answer.subarray(0, magic.length).toString("latin1") === magic;
 
@@ -123,6 +127,33 @@ export const readDefect = (present) => (answer) => {
   const status = answer.readUInt16LE(6);
   return status === (present ? 0 : 4) ? undefined : `answered with status ${status}`;
 };
+
+/** What Keiko asks a copy before it trusts it with real work. */
+const probes = (programs) => ({
+  "supervisor probe": () =>
+    onFreshCopy(programs[SUPERVISOR], async (copy, cwd) => {
+      const options = { cwd, env: EVERY_PROGRAM_NAMES };
+      const enough = PROBE_ANSWER.length;
+      return judged(
+        await firstAnswer(copy, ["--probe-stdio-owner"], { enough, options }),
+        probeDefect,
+      );
+    }),
+  "step Node.js probe": () =>
+    onFreshCopy(
+      programs[STEP_NODE],
+      async (copy, cwd) => {
+        const options = { cwd, env: EVERY_PROGRAM_NAMES };
+        const handOver = ([input]) => input.end();
+        const enough = "v0.0.0\n".length;
+        return judged(
+          await firstAnswer(copy, ["--version"], { enough, options, handOver }),
+          versionDefect,
+        );
+      },
+      "keiko-step-node-",
+    ),
+});
 
 async function coldStarts(programs, repository) {
   const { encodeLaunchPacket } =
@@ -141,15 +172,7 @@ async function coldStarts(programs, repository) {
       readDefect(relativePath === PRESENT),
     );
   return {
-    "supervisor probe": () =>
-      onFreshCopy(programs[SUPERVISOR], async (copy, cwd) => {
-        const options = { cwd, env: EVERY_PROGRAM_NAMES };
-        const enough = PROBE_ANSWER.length;
-        return judged(
-          await firstAnswer(copy, ["--probe-stdio-owner"], { enough, options }),
-          probeDefect,
-        );
-      }),
+    ...probes(programs),
     // The launch packet goes over the control pipe, and the first word back says that the program
     // below the supervisor exists.
     "supervisor start without confinement": () =>
@@ -223,8 +246,10 @@ function installedPrograms(installDir) {
   const root = join(installDir, "node_modules");
   const files = readdirSync(root, { recursive: true });
   return Object.fromEntries(
-    [SUPERVISOR, READER].map((name) => {
-      const found = files.filter((entry) => basename(entry) === name);
+    [SUPERVISOR, READER, STEP_NODE].map((name) => {
+      const folder = name === STEP_NODE ? "step-node" : "native";
+      const own = join(folder, name);
+      const found = files.filter((entry) => entry.endsWith(`${sep}${own}`));
       if (found.length !== 1) throw new Error(`expected one installed ${name}`);
       return [name, join(root, found[0])];
     }),

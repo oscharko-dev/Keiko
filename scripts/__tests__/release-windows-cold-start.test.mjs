@@ -8,6 +8,7 @@ import {
   launchDefect,
   probeDefect,
   readDefect,
+  versionDefect,
 } from "../testing/release-lab/windows-cold-start.mjs";
 
 const run = (script, more) => firstAnswer(process.execPath, ["-e", script], { enough: 5, ...more });
@@ -36,6 +37,8 @@ describe("cold starts", () => {
     const time = (answer, defect) => judged({ answeredMs: 5, answer: Buffer.from(answer) }, defect);
     expect(time(`${probe}\r\n`, probeDefect)).toEqual({ answeredMs: 5 });
     expect(time("This program was blocked", probeDefect)).toEqual({ failed: "another answer" });
+    expect(time("v26.13.1\r\n", versionDefect)).toEqual({ answeredMs: 5 });
+    expect(time("Blocked", versionDefect)).toEqual({ failed: "another answer" });
     const header = (magic, word, ...more) =>
       Buffer.concat([Buffer.from(magic), Buffer.from([1, 0, word, 0, 0, 0, 0, 0, ...more])]);
     expect(time(header("KRS1", 1), launchDefect)).toEqual({ answeredMs: 5 });
