@@ -327,9 +327,15 @@ describe("customer coding task", () => {
       const done = { held: true, outcome: { usable: true } };
       const refused = (more) => ({
         held: true,
-        outcome: { usable: false, untouched: true, reason: "EDIT_WRITE_NOT_APPLIED", ...more },
+        outcome: {
+          ...{ status: "failed", reason: "EDIT_WRITE_NOT_APPLIED", usable: false, untouched: true },
+          ...more,
+        },
       });
-      const left = { usable: false, disk: "file-left-behind", untouched: false, finished: true };
+      const left = {
+        ...{ status: "completed", reason: "completed", usable: false },
+        ...{ disk: "file-left-behind", untouched: false, finished: true },
+      };
       const verdict = (first, later = done, remaining = []) =>
         lateHoldVerdict({ first, later, remaining });
       expect(verdict(done)).toBeUndefined();
@@ -339,6 +345,9 @@ describe("customer coding task", () => {
       expect(verdict({ held: true, outcome: left })).toBeUndefined();
       expect(verdict(done, done, [".keiko-remove.0.tmp"])).toBe("file-still-left-behind");
       expect(verdict(refused({ untouched: false }))).toBe("changed-despite-refusal");
+      expect(verdict(refused({ untouched: false, finished: true }))).toBe(
+        "changed-despite-refusal",
+      );
       expect(verdict(refused({ reason: "EDIT_ROLLBACK_INCOMPLETE" }))).toBe("wrong-reason");
       expect(verdict(refused({ disk: "unexpected" }))).toBe("unexpected");
       expect(verdict(done, {})).toBe("later-edit-not-measured");

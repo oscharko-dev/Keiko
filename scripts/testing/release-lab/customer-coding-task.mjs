@@ -634,12 +634,13 @@ export function endedEditVerdict({ first, later, remaining }) {
   return later.outcome.usable ? undefined : "later-edit-refused";
 }
 
-function caughtEditDefect({ usable, untouched, disk, reason, finished }) {
+function caughtEditDefect({ status, usable, untouched, disk, reason, finished }) {
   if (disk !== undefined && disk !== "file-left-behind") return disk;
   if (reason === "EDIT_ROLLBACK_INCOMPLETE") return "wrong-reason";
-  if (!usable && reason === undefined && !finished) return "not-on-disk";
-  const refused = !usable && reason !== undefined;
-  return refused && !untouched ? "changed-despite-refusal" : undefined;
+  if (usable) return undefined;
+  // A finished edit is not usable either while its leftover is still held.
+  if (status === "completed") return finished ? undefined : "not-on-disk";
+  return untouched ? undefined : "changed-despite-refusal";
 }
 
 const MAVEN_DOWNLOAD_MS = 120_000;

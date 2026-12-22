@@ -3,6 +3,7 @@
 // stays whole, nothing of Keiko stays beside it, and the next edit works once the hindrance is gone.
 import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
@@ -206,7 +207,10 @@ export async function editWithoutHardLinks(bench, drive) {
   const folder = join(drive, "held-no-hard-links");
   const safe = folder.replaceAll("\\", "/");
   try {
-    execFileSync("git", ["config", "--global", "--add", "safe.directory", safe]);
+    // This account has no HOME, and without one Git takes the folder of Windows.
+    execFileSync("git", ["config", "--global", "--add", "safe.directory", safe], {
+      env: { ...process.env, HOME: homedir() },
+    });
   } catch (error) {
     process.stdout.write(`drive without hard links: not measured, git ${error.code ?? "failed"}\n`);
     return;
