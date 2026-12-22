@@ -262,7 +262,7 @@ interface ExecutionContext {
 
 async function executeCatalogRequest(
   context: ExecutionContext,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: CodingToolActionRequest,
 ): Promise<CodingToolResult> {
   const bridge = context.catalogBridge;
@@ -272,11 +272,9 @@ async function executeCatalogRequest(
     const result = await bridge.execute(request, input, async (signal, mutationGuard) => {
       input.onDelegateStarted?.();
       try {
-        return project(
-          request,
-          await context.ports.delegate.execute(request, signal, mutationGuard),
-          context.hasShell,
-        );
+        const value = await context.ports.delegate.execute(request, signal, mutationGuard);
+        if (request.action === "edit") input.recordRollback?.(value);
+        return project(request, value, context.hasShell);
       } catch (error) {
         // The canonical settlement owner needs the original stack and cause for ADR-0173.
         // Preserve only the old opaque failure marker here, after that owner has settled.
@@ -327,20 +325,76 @@ async function executeParsed(
   if (lane.count >= context.maxInFlight) return empty("busy");
   lane.count += 1;
   try {
-    const result = await routeParsed(context, input, request);
-    if (request.action === "edit")
-      observeEditResult(context.observeEditOutcome, result, editChangedPaths(request));
-    return result;
+    if (request.action === "edit") return await executeEdit(context, input, request);
+    return await routeParsed(context, input, request);
   } finally {
     lane.count -= 1;
   }
+}
+
+interface DelegateInput extends CodingToolFacadeInput {
+  readonly recordRollback?: (value: unknown) => void;
+}
+
+// Cancellation can settle before the write delegate returns. Keep only the closed restoration
+// reason, privately attached to this exact answer, never the late result or its file data.
+const INTERRUPTED_EDIT_REASONS = new WeakMap<
+  CodingToolResult,
+  CodingSafeActivityEditRefusalReason
+>();
+
+function rollbackReason(value: unknown): CodingSafeActivityEditRefusalReason | undefined {
+  const outcome = outcomeRecord(value);
+  if (outcome?.outcome !== "failed") return undefined;
+  switch (outcome.reasonCode) {
+    case "EDIT_ROLLBACK_INCOMPLETE":
+    case "EDIT_CANCELLED_ROLLED_BACK":
+    case "EDIT_LEASE_ROLLED_BACK":
+    case "EDIT_WRITE_ROLLED_BACK":
+      return outcome.reasonCode;
+    default:
+      return undefined;
+  }
+}
+
+// The catalog decides the answer and budget exactly once. The run must also learn whether
+// the workspace was restored, whichever of the two facts arrived first.
+async function executeEdit(
+  context: ExecutionContext,
+  input: CodingToolFacadeInput,
+  request: Extract<CodingToolActionRequest, { readonly action: "edit" }>,
+): Promise<CodingToolResult> {
+  let interrupted: CodingToolResult | undefined;
+  let reason: CodingSafeActivityEditRefusalReason | undefined;
+  const report = (): void => {
+    if (!interrupted || !reason) return;
+    INTERRUPTED_EDIT_REASONS.set(interrupted, reason);
+    try {
+      context.observeEditOutcome?.({ kind: "refused", reasonCode: reason });
+    } catch (error) {
+      emitToolHandlerFailure(context.diagnostics, request.actionId, error);
+    }
+  };
+  const recordRollback = (value: unknown): void => {
+    if (reason !== undefined) return;
+    reason = rollbackReason(value);
+    report();
+  };
+  const result = await routeParsed(context, { ...input, recordRollback }, request);
+  if (result.status === "cancelled" || result.status === "timeout" || result.status === "denied") {
+    interrupted = result;
+    report();
+  } else {
+    observeEditResult(context.observeEditOutcome, result, editChangedPaths(request));
+  }
+  return result;
 }
 
 // An admitted request's one path: the canonical catalog bridge for a covered action, else the
 // governed delegate.
 function routeParsed(
   context: ExecutionContext,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: CodingToolActionRequest,
 ): Promise<CodingToolResult> {
   if (context.catalogBridge?.covers(request) === true) {
@@ -415,9 +469,11 @@ function bodyFreeEditRefusalCause(
 export function codingToolEditPresentation(
   result: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
-  if (result.status !== "failed") return {};
   const candidate =
-    result.reasonCode ?? result.evidence.find((item) => item.kind === "governed-delegate")?.code;
+    result.status === "failed"
+      ? (result.reasonCode ??
+        result.evidence.find((item) => item.kind === "governed-delegate")?.code)
+      : INTERRUPTED_EDIT_REASONS.get(result);
   const refusalReason = CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES.find(
     (code) => code === candidate,
   );
@@ -631,7 +687,7 @@ function gitIndexAction(git: CodingRuntimeGitResult): CodingSafeActivityGitActio
 
 async function executeAdmitted(
   ports: CodingToolFacadePorts,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: CodingToolActionRequest,
   options: Pick<
     ExecutionContext,
@@ -676,7 +732,7 @@ async function executePlainAction(
 
 async function executeStagedEdit(
   ports: CodingToolFacadePorts,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: Extract<CodingToolActionRequest, { readonly action: "edit" }>,
   admission: Extract<CodingToolAdmission, { readonly ok: true }>,
   staging: {
@@ -720,7 +776,7 @@ async function executeStagedEdit(
 // below are both untouched.
 async function executeClaimedEdit(
   ports: CodingToolFacadePorts,
-  input: CodingToolFacadeInput,
+  input: DelegateInput,
   request: Extract<CodingToolActionRequest, { readonly action: "edit" }>,
   admission: Extract<CodingToolAdmission, { readonly ok: true }>,
   staged: {
@@ -737,7 +793,9 @@ async function executeClaimedEdit(
     ports.delegate.execute(request, signal, admission.mutationGuard);
   try {
     const result = await runDelegate();
-    return isAborted(signal) ? empty("cancelled") : project(request, result);
+    if (!isAborted(signal)) return project(request, result);
+    input.recordRollback?.(result);
+    return empty("cancelled");
   } catch (error) {
     return recordHandlerThrow(signal, request.actionId, error, diagnostics);
   }

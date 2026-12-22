@@ -1211,6 +1211,33 @@ describe("a large governed changeset edit through the canonical boundary", () =>
     };
   }
 
+  it.each([
+    ["EDIT_LEASE_ROLLED_BACK", "denied", "workspace-denied", "authority-denied"],
+    ["EDIT_CANCELLED_ROLLED_BACK", "cancelled", "explicit-cancellation", "cancelled"],
+  ] as const)(
+    "keeps the edit refusal and reports the cause of %s in the catalog",
+    async (code, status, reason, errorKind) => {
+      const { bridge, log } = createBridge();
+      const request = replacementEdit("changed");
+      const refusal = {
+        status: "failed" as const,
+        evidence: [{ kind: "governed-delegate" as const, code }],
+      };
+      const input = { body: JSON.stringify(request), capability: "capability" };
+      const result = await bridge.execute(request, input, (_signal, guard) => {
+        expect(guard.check()).toBe(true);
+        return Promise.resolve(refusal);
+      });
+      expect(result).toEqual(refusal);
+      expect(log.events.at(-1)).toMatchObject({
+        op: "tool-catalog.invocation-settled",
+        correlationId: context.correlationId,
+        errorKind,
+        extra: { status, reason, effectStarted: true, budgetDisposition: "committed" },
+      });
+    },
+  );
+
   it("reads the settlement budget of an edit above the generic argument ceiling", () => {
     const small = openCodeCatalogSettlementBudgetMs(replacementEdit("x"));
     expect(small).toBeDefined();

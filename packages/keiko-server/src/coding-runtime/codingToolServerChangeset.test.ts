@@ -1,3 +1,5 @@
+import { deferred } from "../_support.js";
+import { codingToolEditPresentation, createCodingToolFacade } from "./codingToolFacade.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { createCodingToolAuthorityPort } from "./codingToolAuthorityPort.js";
 import { runNativeWorkspaceWrite } from "./nativeWriteGate.js";
@@ -88,7 +90,7 @@ import type {
   RuntimeChangesetApplyInput,
   RuntimeChangesetApplyPort,
 } from "../editor/agentRoutes.js";
-import type { CodingToolMutationGuard } from "./codingToolFacadePorts.js";
+import type { CodingToolEditOutcome, CodingToolMutationGuard } from "./codingToolFacadePorts.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -192,7 +194,10 @@ interface FixtureOptions {
   readonly rewriteInput?: (input: RuntimeChangesetApplyInput) => RuntimeChangesetApplyInput;
 }
 
-function admittedBinding(fixture: EditCheckout): ProducerBinding {
+function editAuthority(fixture: EditCheckout): {
+  readonly port: ReturnType<typeof createCodingToolAuthorityPort>;
+  readonly capability: string;
+} {
   const { authority, trusted, minted, input } = mintEditRun(fixture, RUN_ID);
   const port = createCodingToolAuthorityPort(
     authority,
@@ -207,7 +212,12 @@ function admittedBinding(fixture: EditCheckout): ProducerBinding {
     }),
     { requireProducerBinding: true, reserveEditDelegation: true },
   );
-  const admitted = port.admit(minted.toolFacadeCapability, editRequest());
+  return { port, capability: minted.toolFacadeCapability };
+}
+
+function admittedBinding(fixture: EditCheckout): ProducerBinding {
+  const { port, capability } = editAuthority(fixture);
+  const admitted = port.admit(capability, editRequest());
   if (!admitted.ok || !admitted.binding) throw new Error("Missing admitted edit binding");
   return admitted.binding;
 }
@@ -917,6 +927,125 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     expect(line).not.toContain("before\n");
   });
 
+  function abortDuringWrite(root: string, restore: boolean): AbortSignal {
+    const controller = new AbortController();
+    const writer = createContainedNodeWorkspaceWriter(root);
+    editorRoutes._setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8(path, content, receipt): void {
+        writer.writeFileUtf8(
+          path,
+          content,
+          observeUndo(receipt, (undo) => {
+            if (!restore) throw new Error("PRIVATE_undo");
+            undo();
+          }),
+        );
+        controller.abort();
+      },
+    });
+    return controller.signal;
+  }
+
+  it.each([
+    [true, "EDIT_CANCELLED_ROLLED_BACK", "cancelled"],
+    [false, "EDIT_ROLLBACK_INCOMPLETE", "tool-error"],
+  ] as const)(
+    "reports the real restore result after catalog cancellation (restore succeeds %s)",
+    async (restore, reasonCode, failureOrigin) => {
+      const session = editSession(managedFixture());
+      writeFileSync(join(session.root, "second.tsx"), "second-before\n");
+      const signal = abortDuringWrite(session.root, restore);
+      // The writer runs to completion. Only its response is held until the caller has left.
+      const apply = session.apply.getMockImplementation();
+      if (!apply) throw new Error("Missing runtime apply port");
+      const release = deferred<undefined>();
+      session.apply.mockImplementationOnce(async (input) => {
+        const response = await apply(input);
+        await release.promise;
+        return response;
+      });
+      const changeset = {
+        files: twoFileEdit().changeset.files,
+        selectedFiles: ["component.tsx", "second.tsx"],
+        edits: [
+          replace("component.tsx", "before", "after"),
+          replace("second.tsx", "second-before", "second-after"),
+        ],
+        renames: [],
+        deletions: [],
+      };
+      const result = await session.call({ action: "edit", changeset }, signal);
+      expect(result).toEqual({ status: "cancelled", evidence: [] });
+      expect(session.outcomes).toEqual([]);
+      release.resolve(undefined);
+      await session.discarded;
+      expect(session.outcomes).toEqual([{ kind: "refused", reasonCode }]);
+      expect(codingToolEditPresentation(result)).toEqual({
+        refusalReason: reasonCode,
+        failureOrigin,
+      });
+      const settled = session.events.filter(
+        (event) => event.op === "tool-catalog.invocation-settled",
+      );
+      expect(settled).toMatchObject([
+        {
+          correlationId: "run-4931",
+          errorKind: "cancelled",
+          extra: { status: "cancelled", reason: "parent-cancelled", effectStarted: true },
+        },
+      ]);
+      const refusal = session.events.find((event) => event.op === "coding-runtime.edit.refused");
+      expect(refusal).toMatchObject({
+        errorKind: restore ? "cancelled" : "internal",
+        extra: { reasonCode },
+      });
+      expect(session.apply).toHaveBeenCalledOnce();
+      expect(disk(session, "component.tsx")).toBe(restore ? "before\n" : "after\n");
+      expect(disk(session, "second.tsx")).toBe("second-before\n");
+      expect(JSON.stringify([result, session.outcomes, session.events])).not.toContain("PRIVATE_");
+    },
+  );
+
+  it.each(["EDIT_CANCELLED_ROLLED_BACK", "EDIT_ROLLBACK_INCOMPLETE", "INVALID_EDITS"])(
+    "forwards only a real rollback outcome on staged cancellation (%s)",
+    async (reasonCode) => {
+      const { port, capability } = editAuthority(managedFixture());
+      const registry = createCodingToolInvocationRegistry();
+      disposers.push(() => {
+        registry.dispose();
+      });
+      const controller = new AbortController();
+      const outcomes: CodingToolEditOutcome[] = [];
+      const facade = createCodingToolFacade(
+        {
+          authority: port,
+          delegate: {
+            execute: () => {
+              controller.abort();
+              return Promise.resolve({ outcome: "failed", reasonCode });
+            },
+          },
+        },
+        {
+          invocationRegistry: registry,
+          requireInvocationRegistryForEdits: true,
+          observeEditOutcome: (outcome): void => void outcomes.push(outcome),
+        },
+      );
+      const result = await facade.execute({
+        capability,
+        signal: controller.signal,
+        body: JSON.stringify(editRequest()),
+      });
+      expect(controller.signal.aborted).toBe(true);
+      expect(result).toEqual({ status: "cancelled", evidence: [] });
+      expect(outcomes).toEqual(
+        reasonCode === "INVALID_EDITS" ? [] : [{ kind: "refused", reasonCode }],
+      );
+    },
+  );
+
   it("rolls back an earlier write when cancellation arrives between file effects", async () => {
     const controller = new AbortController();
     const fixture = portFixture();
@@ -1199,7 +1328,12 @@ interface EditSession {
   readonly root: string;
   readonly events: ServerLogEvent[];
   readonly apply: Mock<RuntimeChangesetApplyPort>;
-  readonly call: (request: Record<string, unknown>) => Promise<CodingToolResult>;
+  readonly outcomes: CodingToolEditOutcome[];
+  readonly discarded: Promise<undefined>;
+  readonly call: (
+    request: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<CodingToolResult>;
 }
 
 interface ProjectChecks {
@@ -1264,6 +1398,9 @@ function editSession(
   const materializedPatches = createMaterializedPatchRegistry();
   const apply = editRoute(checkout, broker, materializedPatches, foreign, { input, minted });
   const events: ServerLogEvent[] = [];
+  const outcomes: CodingToolEditOutcome[] = [];
+  const discarded = deferred<undefined>();
+  const verification = editVerification(checkout, minted.authorityRef.runId, checks);
   const facade = createProductionManagedWorktreeToolFacade({
     authority,
     authorityRef: minted.authorityRef,
@@ -1279,8 +1416,17 @@ function editSession(
     serverRuntimeChangeset: apply,
     materializedPatches,
     invocationRegistry: registry,
-    activityLog: { write: (event): void => void events.push(event) },
-    ...editVerification(checkout, minted.authorityRef.runId, checks),
+    activityLog: {
+      write(event): void {
+        events.push(event);
+        if (event.op === "tool-catalog.completion-discarded") discarded.resolve(undefined);
+      },
+    },
+    ...verification,
+    observeEditOutcome: (outcome): void => {
+      verification.observeEditOutcome?.(outcome);
+      outcomes.push(outcome);
+    },
     onRuntimeEvent: (event): void => {
       if (event.kind === "verification-summarized") checks?.summaries.push(event);
     },
@@ -1290,10 +1436,13 @@ function editSession(
     root,
     events,
     apply,
-    call: (request): Promise<CodingToolResult> => {
+    outcomes,
+    discarded: discarded.promise,
+    call: (request, signal): Promise<CodingToolResult> => {
       const actionId = "tool-" + String(++sequence);
       return facade.execute({
         capability: minted.toolFacadeCapability,
+        signal,
         body: JSON.stringify({ ...request, actionId, idempotencyKey: actionId }),
       });
     },

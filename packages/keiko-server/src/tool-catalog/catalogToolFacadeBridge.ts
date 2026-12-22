@@ -668,6 +668,8 @@ const HANDLER_REFUSALS: ReadonlyMap<string, HandlerRefusal> = new Map<string, Ha
   ),
   // The workspace the run is bound to stopped resolving: the run lost its authority to edit.
   ["WORKSPACE_ACCESS_LOST", ["denied", "workspace-denied"]],
+  ["EDIT_LEASE_ROLLED_BACK", ["denied", "workspace-denied"]],
+  ["EDIT_CANCELLED_ROLLED_BACK", ["cancelled", "explicit-cancellation"]],
   ["workspace-read-denied", ["denied", "workspace-denied"]],
   ["workspace-read-not-found", ["invalid", "invalid-arguments"]],
   ["workspace-read-not-text", ["invalid", "invalid-arguments"]],
