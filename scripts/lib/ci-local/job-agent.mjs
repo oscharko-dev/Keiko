@@ -128,9 +128,9 @@ class Job {
     this.results.push({ name: step.label, outcome: conclusion, unchecked, seconds, standIn });
   }
 
-  /** Why this step cannot be answered here before it is even evaluated. */
+  /** Why nothing about this step can be known here, not even whether it would run. */
   unavailableReason(step) {
-    if (step.unavailable !== undefined) return step.unavailable;
+    if (this.unknownEnvironment !== undefined) return this.unknownEnvironment;
     const text = JSON.stringify(step);
     const source = [...this.uncheckedIds].find((id) =>
       [`steps.${id}.`, `steps['${id}']`, "toJSON(steps)"].some((read) => text.includes(read)),
@@ -152,6 +152,7 @@ class Job {
         this.record(step, "skipped");
         return;
       }
+      if (step.unavailable !== undefined) throw new UnavailableHereError(step.unavailable);
       console.log(`\n▶ ${step.label}`);
       const result = await this.execute(step, extra);
       this.record(step, result.ok ? "success" : "failure", {
@@ -321,8 +322,8 @@ class Job {
     const { paths, contexts, job } = this.spec;
     for (const path of [paths.workspace, paths.temp]) mkdirSync(path, { recursive: true });
     writeFileSync(join(paths.temp, "event.json"), JSON.stringify(contexts.github.event));
-    const unavailable = this.readJobEnvironment();
-    for (const step of job.steps) await this.runStep({ unavailable, ...step }, {});
+    this.unknownEnvironment = this.readJobEnvironment();
+    for (const step of job.steps) await this.runStep(step, {});
     if (!this.failed) for (const post of this.posts) post();
     const outputs = interpolateAll(job.outputs, this.scope());
     for (const group of this.groups) killGroup(group);

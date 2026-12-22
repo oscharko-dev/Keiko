@@ -64,7 +64,8 @@ const SANDBOX_ACTION = "./.github/actions/setup-sandbox-isolation";
 
 const DEFAULT_TYPES = ["opened", "synchronize", "reopened"];
 
-function pullRequestTrigger(workflow) {
+/** The `pull_request` trigger of a workflow, or undefined when it has none. */
+export function pullRequestTrigger(workflow) {
   const triggers = workflow.on;
   if (typeof triggers === "string") return triggers === "pull_request" ? {} : undefined;
   if (Array.isArray(triggers)) return triggers.includes("pull_request") ? {} : undefined;

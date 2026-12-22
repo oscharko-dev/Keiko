@@ -5,7 +5,8 @@
 // different size on another processor. The evidence is measured on Linux x64, so its own check would
 // call correct evidence stale on an Apple silicon Mac, and evidence measured there correct. The built
 // files are the same everywhere. This check therefore compares everything but the compressed sizes,
-// and refuses evidence whose compressed sizes are the ones of this machine.
+// judges the budgets, and refuses evidence with exactly the sizes this machine measures. Only GitHub
+// proves the compressed sizes themselves.
 
 import { readFileSync } from "node:fs";
 
@@ -38,6 +39,8 @@ export function originProblem(committed, measured) {
   if (builtFiles(committed) !== builtFiles(measured)) {
     return "it does not describe the current editor bundle. Measure it again on Linux x64.";
   }
+  const broken = ["b1", "b2", "b3"].filter((budget) => !measured[budget].ok);
+  if (broken.length > 0) return `the build exceeds the budget ${broken.join(", ")}.`;
   if (committed.measurementSha256 === measured.measurementSha256) {
     return "it was measured on this kind of machine. GitHub compares it with Linux x64.";
   }

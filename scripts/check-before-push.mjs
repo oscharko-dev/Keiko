@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// The quick check before a push (docs/qa/local-ci.md): every repository check of the pull request's
-// Linux jobs that needs neither a test run nor a container, in a few minutes and in this checkout.
+// The quick check before a push (docs/qa/local-ci.md): the repository checks of the pull request's Linux
+// jobs that need neither a test run nor a container, in a few minutes and in this checkout.
 //
 //   npm run check:before-push              # build once, then every quick check
-//   npm run check:before-push -- --list    # what runs and what is left out, without running it
+//   npm run check:before-push -- --list    # what runs and what does not, without running it
 //
 // The commands are read from the pull_request workflows, so a check added there runs here as well.
 // LEFT_OUT names the ones that are too long or need something a checkout does not have. This is not
@@ -18,12 +18,14 @@ import { join } from "node:path";
 import { parse } from "yaml";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
+import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
-const WORKFLOWS = ".github/workflows";
-const COMMAND =
-  /\b(?:npm run (?:check:|verify:|typecheck|format:check)|node scripts\/check-)[^\n;|&>)]*/gu;
+const WORKFLOWS = join(".github", "workflows");
+const COMMAND = /\b(?:npm|node) [^\n;|&>)]+/gu;
+const SCRIPT = /^(?:npm (?:--workspace \S+ )?run |node (?:--\S+ )*scripts\/)/u;
+const CHECK =
+  /^(?:npm (?:--workspace \S+ )?run (?:-s )?(?:check:|verify:|typecheck|format:check)|node (?:--\S+ )*scripts\/(?:check-|run-npm-audit))/u;
 
 /** What the checks read. The packaged UI evidence can only be judged on a fresh build. */
 export const PREPARATION = Object.freeze([
@@ -53,52 +55,62 @@ function isLinux(job) {
 function pullRequestJobs(files) {
   return files
     .map((source) => parse(source))
-    .filter(({ on }) => typeof on === "object" && Object.hasOwn(on, "pull_request"))
+    .filter((workflow) => pullRequestTrigger(workflow) !== undefined)
     .flatMap(({ jobs }) => Object.values(jobs))
     .filter(isLinux);
 }
 
-/** The distinct repository checks the Linux jobs run, in workflow order. */
-export function workflowChecks(files) {
-  const scripts = pullRequestJobs(files).flatMap(({ steps }) => steps.map(({ run }) => run ?? ""));
-  const found = scripts.flatMap((script) => script.match(COMMAND) ?? []);
-  return [...new Set(found.map((command) => command.trim().replaceAll('"', "")))];
+/** The commands of a step's script: comments removed, continued lines joined. */
+function commandsOf(script) {
+  const lines = script.replaceAll("\\\n", " ").split("\n");
+  const text = lines.filter((line) => !line.trimStart().startsWith("#")).join("\n");
+  const found = text.match(COMMAND) ?? [];
+  return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
 }
 
-const GITHUB_MACHINE = process.platform === "linux" && process.arch === "x64";
+/** The distinct repository scripts the Linux jobs run, in workflow order. */
+export function workflowCommands(files) {
+  const scripts = pullRequestJobs(files).flatMap(({ steps }) => steps.map(({ run }) => run ?? ""));
+  const found = scripts.flatMap(commandsOf).filter((command) => SCRIPT.test(command));
+  return [...new Set(found)];
+}
+
+function reasonToLeaveOut(command) {
+  if (!CHECK.test(command)) return "a build, test, lint or setup step";
+  return LEFT_OUT.find((entry) => entry.command.test(command))?.reason;
+}
 
 /** The command that answers a check here: another one where the processor changes the answer. */
-function commandHere(command, onGithubMachine) {
-  if (onGithubMachine) return command;
+function commandHere(command, arch) {
+  if (arch === "x64") return command;
   return X64_ONLY_COMMANDS.find((entry) => entry.command === command)?.run ?? command;
 }
 
-/** Splits the checks into those that run now and those left out, with their reason. */
-export function plan(checks, onGithubMachine = GITHUB_MACHINE) {
+/** Splits the commands into those that run now and those left out, with their reason. */
+export function plan(commands, arch = process.arch) {
   const leftOut = [];
   const run = [];
-  for (const command of checks.map((check) => commandHere(check, onGithubMachine))) {
-    if (PREPARATION.includes(command)) continue;
-    const entry = LEFT_OUT.find((candidate) => candidate.command.test(command));
-    if (entry === undefined) run.push(command);
-    else leftOut.push({ command, reason: entry.reason });
+  for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
+    const reason = reasonToLeaveOut(command);
+    if (reason === undefined) run.push(commandHere(command, arch));
+    else leftOut.push({ command, reason });
   }
   return { run, leftOut };
 }
 
 /** Starts one command without a shell. `$NAME` words come from `environment`, as in the workflow. */
-function execute(command, environment) {
+function execute(command, { cwd, environment }) {
   const words = command
     .split(/\s+/u)
     .map((word) => (word.startsWith("$") ? environment[word.slice(1)] : word));
-  const unknown = words.indexOf(undefined);
-  if (unknown !== -1) {
+  if (words.includes(undefined)) {
     return Promise.resolve({ command, code: 1, output: "It reads a value unknown here.", ms: 0 });
   }
   const [name, ...args] = words;
   const executable = name === "node" ? process.execPath : resolveHostExecutable(name);
   const started = Date.now();
   const child = spawn(executable, args, {
+    cwd,
     env: { ...process.env, ...environment },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -120,12 +132,12 @@ function report({ command, code, output, ms }) {
 }
 
 /** Runs the commands, `parallel` at once, prints each result and returns the failed ones. */
-export async function runAll(commands, environment, parallel) {
+async function runAll(commands, context, parallel) {
   const failed = [];
   const queue = [...commands];
   const worker = async () => {
     for (let command = queue.shift(); command !== undefined; command = queue.shift()) {
-      const result = await execute(command, environment);
+      const result = await execute(command, context);
       report(result);
       if (result.code !== 0) failed.push(command);
     }
@@ -134,9 +146,12 @@ export async function runAll(commands, environment, parallel) {
   return failed;
 }
 
-function gitText(...args) {
-  const result = spawnSync(resolveHostExecutable("git"), args, { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : undefined;
+function gitIn(cwd) {
+  const executable = resolveHostExecutable("git");
+  return (...args) => {
+    const result = spawnSync(executable, args, { cwd, encoding: "utf8" });
+    return result.status === 0 ? result.stdout.trim() : undefined;
+  };
 }
 
 function printPlan({ run, leftOut }) {
@@ -144,40 +159,64 @@ function printPlan({ run, leftOut }) {
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
 }
 
-function readWorkflows() {
-  return readdirSync(WORKFLOWS)
+function readWorkflows(cwd) {
+  return readdirSync(join(cwd, WORKFLOWS))
     .filter((name) => /\.ya?ml$/u.test(name))
-    .map((name) => readFileSync(join(WORKFLOWS, name), "utf8"));
+    .map((name) => readFileSync(join(cwd, WORKFLOWS, name), "utf8"));
 }
 
-export async function main(argv) {
-  const planned = plan(workflowChecks(readWorkflows()));
-  if (argv.includes("--list")) {
-    printPlan(planned);
-    return 0;
+/** Uncommitted work is not what GitHub checks, and several checks read only the commits. */
+function uncommitted(git) {
+  return git("status", "--porcelain", "--untracked-files=normal") !== "";
+}
+
+/** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
+function pushedRange(git) {
+  if (uncommitted(git)) {
+    return { refusal: "The working tree has uncommitted changes. Commit them first." };
   }
-  const base = gitText("merge-base", "origin/dev", "HEAD");
-  const before = gitText("status", "--porcelain");
-  if (base === undefined) throw new Error("origin/dev is unknown here. Run: git fetch origin dev");
-  if (base !== gitText("rev-parse", "origin/dev")) {
+  const base = git("merge-base", "origin/dev", "HEAD");
+  if (base === undefined) {
+    return { refusal: "origin/dev is unknown here. Run: git fetch origin dev" };
+  }
+  if (base !== git("rev-parse", "origin/dev")) {
     console.log(
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  const environment = { QUALITY_BASE_SHA: base };
-  const failed = await runAll(PREPARATION, environment, 1);
-  // A type check needs up to 4 GB, so the number of checks at once stays small.
-  const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
-  failed.push(...(await runAll(planned.run, environment, parallel)));
-  if (gitText("status", "--porcelain") !== before) {
-    failed.push("the checks regenerated files: review and commit them (git status)");
-  }
-  if (failed.length === 0) {
-    console.log("\nQuick checks passed. Lint, tests and browsers were not run.");
-    return 0;
-  }
-  console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
-  return 1;
+  return { base };
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = await main(process.argv.slice(2));
+function conclude(failed, leftOut) {
+  if (failed.length > 0) {
+    console.log(["\nRED:", ...failed.map((entry) => `  ${entry}`)].join("\n"));
+    return 1;
+  }
+  const count = `${String(leftOut.length)} other commands of the workflows`;
+  console.log(`\nQuick checks passed. Not run: ${count}, with all tests and lint (--list).`);
+  return 0;
+}
+
+export async function main(argv, cwd) {
+  const planned = plan(workflowCommands(readWorkflows(cwd)));
+  if (argv.includes("--list")) {
+    printPlan(planned);
+    return 0;
+  }
+  const git = gitIn(cwd);
+  const { base, refusal } = pushedRange(git);
+  if (refusal !== undefined) {
+    console.log(refusal);
+    return 2;
+  }
+  const context = { cwd, environment: { QUALITY_BASE_SHA: base } };
+  const failed = await runAll(PREPARATION, context, 1);
+  // A type check needs up to 4 GB, so the number of checks at once stays small.
+  const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
+  failed.push(...(await runAll(planned.run, context, parallel)));
+  if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
+  return conclude(failed, planned.leftOut);
+}
+
+if (isMainModule(import.meta.url))
+  process.exitCode = await main(process.argv.slice(2), process.cwd());

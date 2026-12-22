@@ -1,61 +1,106 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LEFT_OUT, plan, PREPARATION, runAll, workflowChecks } from "../check-before-push.mjs";
+import { LEFT_OUT, main, plan, PREPARATION, workflowCommands } from "../check-before-push.mjs";
+import { gitIn } from "../lib/ci-local/candidate.mjs";
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const FILES = readdirSync(WORKFLOWS).map((name) => readFileSync(join(WORKFLOWS, name), "utf8"));
 
-function workflow(run, { on = "pull_request", runsOn = "ubuntu-latest" } = {}) {
-  return JSON.stringify({ on: { [on]: {} }, jobs: { a: { "runs-on": runsOn, steps: [{ run }] } } });
+function workflow(run, { on = { pull_request: {} }, runsOn = "ubuntu-latest" } = {}) {
+  return JSON.stringify({ on, jobs: { a: { "runs-on": runsOn, steps: [{ run }] } } });
 }
 
-describe("the checks read from the workflows", () => {
-  it("finds a check inside a longer script, once, and nothing else", () => {
-    const script =
-      'if npm run check:a -- --base "$BASE"; then\n  npm run check:b\nfi\nnpm run lint';
-    expect(workflowChecks([workflow(script), workflow("npm run check:b")])).toEqual([
+describe("the commands read from the workflows", () => {
+  it("finds a check inside a longer script, once", () => {
+    const script = 'if npm run check:a -- --base "$BASE"; then\n  npm run check:b\nfi\nnpm ci';
+    expect(workflowCommands([workflow(script), workflow("npm run check:b")])).toEqual([
       "npm run check:a -- --base $BASE",
       "npm run check:b",
     ]);
   });
 
-  it("reads only Linux jobs of pull-request workflows", () => {
-    expect(workflowChecks([workflow("npm run check:a", { on: "schedule" })])).toEqual([]);
-    expect(workflowChecks([workflow("npm run check:a", { runsOn: "windows-2025" })])).toEqual([]);
+  it("reads continued lines whole and comments not at all", () => {
+    const script = "# npm run check:old\nnpm run check:a -- \\\n  --strict";
+    expect(workflowCommands([workflow(script)])).toEqual(["npm run check:a -- --strict"]);
+  });
+
+  it("reads only Linux jobs of pull-request workflows, in every trigger form", () => {
+    const run = "npm run check:a";
+    expect(workflowCommands([workflow(run, { on: { schedule: [] } })])).toEqual([]);
+    expect(workflowCommands([workflow(run, { runsOn: "windows-2025" })])).toEqual([]);
+    expect(workflowCommands([workflow(run, { on: ["pull_request"] })])).toEqual([run]);
+  });
+
+  it.each([
+    "npm run -s check:a",
+    "npm --workspace @x/y run typecheck",
+    "node --disable-warning=A scripts/check-a.mjs",
+    "node scripts/run-npm-audit-with-retry.mjs --omit=dev",
+  ])("runs %s", (command) => {
+    expect(plan(workflowCommands([workflow(command)])).run).toEqual([command]);
   });
 
   it("covers the evidence only a fresh UI build can judge, after that build", () => {
-    const { run } = plan(workflowChecks(FILES), true);
+    const { run } = plan(workflowCommands(FILES), "x64");
     expect(run).toContain("npm run check:editor-release-evidence");
-    expect(plan(workflowChecks(FILES), false).run).toContain(
+    expect(run).toContain("npm run check:update-ui-evidence");
+    expect(plan(workflowCommands(FILES), "arm64").run).toContain(
       "node scripts/check-editor-evidence-origin.mjs",
     );
-    expect(run).toContain("npm run check:update-ui-evidence");
     expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
-    expect(run.filter((command) => PREPARATION.includes(command))).toEqual([]);
   });
 
-  it("holds no exception that matches no check any more", () => {
-    const { leftOut } = plan(workflowChecks(FILES));
-    const unused = LEFT_OUT.filter(
-      ({ command }) => !leftOut.some((entry) => command.test(entry.command)),
-    );
-    expect(unused).toEqual([]);
+  it("names every command it does not run, and holds no unused exception", () => {
+    const commands = workflowCommands(FILES);
+    const { run, leftOut } = plan(commands, "x64");
+    const named = [...run, ...leftOut.map(({ command }) => command), ...PREPARATION];
+    expect(commands.filter((command) => !named.includes(command))).toEqual([]);
+    const used = new Set(leftOut.map(({ reason }) => reason));
+    expect(LEFT_OUT.filter(({ reason }) => !used.has(reason))).toEqual([]);
   });
 });
 
-describe("running the checks", () => {
+describe.skipIf(process.platform === "win32")("npm run check:before-push", () => {
   let root;
   let printed;
+  let git;
+
+  /** A checkout whose npm scripts are small programs; `scripts` replaces some of them. */
+  function checkout(scripts = {}) {
+    const pass = 'node -e ""';
+    const names = ["build", "prepare:bin", "build:ui", "verify:generated", "check:a"];
+    const all = { ...Object.fromEntries(names.map((name) => [name, pass])), ...scripts };
+    mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+    const run = 'npm run check:a -- "$QUALITY_BASE_SHA"\nnpm run lint';
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(run));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: all }));
+    writeFileSync(join(root, "generated.txt"), "old\n");
+    git = gitIn(root);
+    git("init", "--quiet", "--initial-branch=dev");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "base");
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+  }
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "check-before-push-"));
-    printed = [];
-    vi.spyOn(console, "log").mockImplementation((line) => printed.push(line));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "check-before-push-")));
+    printed = "";
+    vi.spyOn(console, "log").mockImplementation((line) => {
+      printed += `${line}\n`;
+    });
   });
 
   afterEach(() => {
@@ -63,23 +108,56 @@ describe("running the checks", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function script(name, body) {
-    const path = join(root, name);
-    writeFileSync(path, body);
-    return `node ${path}`;
-  }
+  it("passes, hands over the base and says how much it did not run", async () => {
+    checkout({ "check:a": 'node -e "process.exit(process.argv[1].length === 40 ? 0 : 1)"' });
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("✔ npm run check:a");
+    expect(printed).toContain("Not run: 1 other commands");
+  }, 30_000);
 
   it("runs every check although one fails, and prints the end of the failed one", async () => {
-    const bad = script("bad.mjs", 'console.error("stale evidence"); process.exit(1);');
-    const good = script("good.mjs", 'console.log("fine");');
-    expect(await runAll([bad, good], {}, 2)).toEqual([bad]);
-    expect(printed.join("\n")).toContain("stale evidence");
-    expect(printed.join("\n")).not.toContain("fine");
+    checkout({ build: "node -e \"console.error('broken build'); process.exit(1)\"" });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("broken build");
+    expect(printed).toContain("✔ npm run check:a");
+    expect(printed).toContain("RED:\n  npm run build");
+  }, 30_000);
+
+  it("is red while a regenerated file is not committed, also when it runs again", async () => {
+    const write = "require('node:fs').writeFileSync('generated.txt', 'new')";
+    checkout({ "verify:generated": `node -e "${write}"` });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("review and commit");
+    expect(await main([], root)).toBe(2);
+    git("commit", "--quiet", "-am", "regenerated");
+    expect(await main([], root)).toBe(0);
+  }, 40_000);
+
+  it("refuses new files nobody committed and an unknown base", async () => {
+    checkout();
+    writeFileSync(join(root, "new.ts"), "");
+    expect(await main([], root)).toBe(2);
+    rmSync(join(root, "new.ts"));
+    git("update-ref", "-d", "refs/remotes/origin/dev");
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("git fetch origin dev");
   });
 
-  it("passes the workflow's variables and fails on one it does not know", async () => {
-    const check = script("arg.mjs", 'process.exit(process.argv[2] === "abc" ? 0 : 1);');
-    expect(await runAll([`${check} $BASE`], { BASE: "abc" }, 1)).toEqual([]);
-    expect(await runAll([`${check} $OTHER`], { BASE: "abc" }, 1)).toHaveLength(1);
+  it("warns when dev has commits the branch lacks", async () => {
+    checkout();
+    const behind = git("rev-parse", "HEAD");
+    appendFileSync(join(root, "generated.txt"), "x\n");
+    git("commit", "--quiet", "-am", "dev moved");
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    git("reset", "--quiet", "--hard", behind);
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("Warning: origin/dev has commits");
+  }, 30_000);
+
+  it("lists the plan without running anything", async () => {
+    checkout();
+    expect(await main(["--list"], root)).toBe(0);
+    expect(printed).toContain("run       npm run check:a");
+    expect(printed).toContain("left out  npm run lint");
   });
 });

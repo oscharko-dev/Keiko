@@ -45,8 +45,9 @@ the workflows appears in the report.
 lint, in this checkout and in a few minutes. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
-reason. A check added to a workflow is included without a change here. The result covers your branch as it
-is, so merge `dev` first; the command warns when `dev` has moved on.
+reason. A check added to a workflow is included without a change here. Commit first: it refuses uncommitted
+work, because that is not what you push. The result covers your branch as it is, so fetch and merge `dev`
+first; the command warns when the fetched `dev` has commits the branch lacks.
 
 ## Where the checks come from
 
@@ -63,6 +64,8 @@ special cases, each with its reason:
 - **`X64_ONLY_LEGS`**: jobs whose subject is an x64 binary. They run only where containers are x64.
 - **`DECLARED_STEPS`**: the question whether GitHub already proved this tree. A local run always
   measures, so the answer is no.
+- **`X64_ONLY_COMMANDS`**: checks whose verdict depends on the processor, with a command that answers part
+  of them elsewhere.
 - **`PULL_REQUEST_TEXT_COMMANDS`**: checks of the pull request's title and text, which do not exist yet.
 - **`STAND_INS`**: a repository command that answers part of a step only GitHub can run. Today that is
   the new-code coverage condition in place of the SonarCloud analysis.
@@ -100,7 +103,8 @@ there for that reason is a finding about the job or the product, not noise.
 
 The editor release evidence records compressed sizes, and the same file compresses to another size on
 another processor. The evidence is measured on Linux x64. Elsewhere `check-editor-evidence-origin.mjs`
-compares the built files instead and refuses evidence that was measured on the wrong kind of machine.
+compares the built files and the budgets instead, and refuses evidence with exactly the sizes this
+machine measures. Only GitHub proves the compressed sizes.
 
 **Dependencies before the install step.** The shared install is visible from the start of a job that
 installs. A step that uses a dependency before `npm ci` passes here and fails on GitHub.

@@ -35,6 +35,12 @@ describe("the origin of the committed editor evidence", () => {
     expect(originProblem(committed, structuredClone(committed))).toContain("Linux x64");
   });
 
+  it("refuses a build over a budget, although the evidence describes it", () => {
+    const [evidence, measured] = [structuredClone(committed), elsewhere()];
+    for (const entry of [evidence, measured]) entry.b3.ok = false;
+    expect(originProblem(evidence, measured)).toContain("budget b3");
+  });
+
   it.each([
     ["another file", (evidence) => (evidence.editorRuntimeChunks[0].path += "x")],
     ["another size", (evidence) => (evidence.editorRuntimeChunks[0].rawBytes += 1)],

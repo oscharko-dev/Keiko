@@ -183,6 +183,16 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(outcomes(await runJob(specOf(steps)))).toEqual(["success", "success", "failure"]);
   });
 
+  it("lets the condition of an unavailable step decide first, as GitHub does", async () => {
+    const standIn = { name: "part", run: "exit 1" };
+    const step = { run: "true", unavailable: "x64", standIn };
+    const { steps } = await runJob(specOf([{ run: "exit 1" }, step]));
+    expect(steps.map(({ outcome, unchecked }) => [outcome, unchecked])).toEqual([
+      ["failure", undefined],
+      ["skipped", undefined],
+    ]);
+  });
+
   it("does not answer a step the plan marks as unavailable", async () => {
     const result = await runJob(specOf([{ run: "true", unavailable: "the title" }]));
     expect(result.steps[0].unchecked).toContain("the title");
