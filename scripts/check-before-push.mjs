@@ -8,7 +8,7 @@
 // The commands are read from the pull_request workflows, so a check added there runs here as well.
 // LEFT_OUT names the ones that are too long or need something a checkout does not have. This is not
 // the pull request's CI: the test suites, lint and browsers run only in `npm run ci:local` and on
-// GitHub. Only the Activity Log gate brings its own few tests along.
+// GitHub. Only the Activity Log gate brings its own tests along.
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -206,7 +206,7 @@ function conclude(failed, leftOut) {
     return 1;
   }
   const count = `${String(leftOut.length)} other commands of the workflows`;
-  console.log(`\nQuick checks passed. Not run: ${count}, with all tests and lint (--list).`);
+  console.log(`\nQuick checks passed. Not run: ${count}, with the test suites and lint (--list).`);
   for (const { command, reason } of leftOut.filter(({ partly }) => partly)) {
     console.log(`Only partly checked: ${command} (${reason}).`);
   }

@@ -42,7 +42,7 @@ the workflows appears in the report.
 ## The quick check
 
 `npm run check:before-push` runs the repository checks of the same workflows without containers, test suites
-or lint, in this checkout and in a few minutes. Only the Activity Log gate brings its own few tests along. It builds the packages and the UI once, because evidence such as
+or lint, in this checkout and in a few minutes. Only the Activity Log gate brings its own tests along. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
 evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
 reason. A check added to a workflow is included without a change here. Commit first: it refuses uncommitted

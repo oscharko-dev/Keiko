@@ -2,9 +2,10 @@
 //
 // A build rewrites every `dist` folder. A command that loads the packages meanwhile reads half-written
 // files and fails, so such a command must not run next to another one. The build can be hidden behind
-// npm scripts, workspaces, Node scripts, their imports and the programs they start. All of them are
-// read, and any mention of a build outside a comment counts: a false hit only costs time, a missed one
-// makes a correct tree red by chance.
+// other scripts. This follows npm scripts with their workspaces and pre and post scripts, the Node
+// scripts a command names, their static imports, and `"run", "<script>"` in a source file. It does not
+// follow a name held in a variable. Any mention of a build outside a comment counts: a false hit only
+// costs time, a missed one makes a correct tree red by chance.
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,12 +16,12 @@ const NPM_RUN =
   /npm (?:(?:--workspace|--prefix|-w)[ =](?<before>\S+) )?run (?:-s )?(?<name>[\w:-]+)(?: (?:--workspace|-w)[ =](?<after>\S+))?/gu;
 const SPAWNED_RUN = /"run",\s*"(?<name>[\w:-]+)"/gu;
 const SCRIPT_FILE = /\bscripts\/[\w./-]+\.mjs/gu;
-const SPAWNED_FILE = /execPath,\s*\[\s*"(?<file>scripts\/[\w./-]+\.mjs)"/gu;
 const IMPORT = /(?:from|import) "(?<file>\.[^"]+\.mjs)"/gu;
 
 function folderOf(workspace, folder) {
   if (workspace === undefined) return folder;
-  return workspace.startsWith(SCOPE) ? join("packages", workspace.slice(SCOPE.length)) : ".";
+  if (workspace.startsWith(SCOPE)) return join("packages", workspace.slice(SCOPE.length));
+  return workspace.startsWith("packages/") ? workspace : ".";
 }
 
 /** The npm scripts a command or a Node script starts, with those npm adds before and after each. */
@@ -43,13 +44,10 @@ function npmScripts(root, { text, folder, file }) {
 
 function scriptPaths({ text, file }) {
   if (file === undefined) return [...text.matchAll(SCRIPT_FILE)].map(([path]) => path);
-  return [
-    ...[...text.matchAll(SPAWNED_FILE)].map(({ groups }) => groups.file),
-    ...[...text.matchAll(IMPORT)].map(({ groups }) => join(dirname(file), groups.file)),
-  ];
+  return [...text.matchAll(IMPORT)].map(({ groups }) => join(dirname(file), groups.file));
 }
 
-/** The Node scripts a command names, or a Node script imports or starts, without their comments. */
+/** The Node scripts a command names, or a Node script imports, without their comments. */
 function nodeScripts(root, entry) {
   return scriptPaths(entry)
     .filter((path) => existsSync(join(root, path)))
