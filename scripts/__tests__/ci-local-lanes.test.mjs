@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -268,8 +269,10 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
   it("gives a job its own Node.js, npm and npx, because jobs write into that folder", async () => {
     const own = join(root, "macos");
     const run = [
-      ...["node", "npm", "npx"].map((name) => `[[ "$(command -v ${name})" == "${own}"/* ]]`),
-      `[[ "$(node -p process.execPath)" == "${own}"/* ]]`,
+      ...["node", "npm", "npx"].map(
+        (name) =>
+          `[[ "$(node -p 'fs.realpathSync(process.argv[1])' "$(command -v ${name})")" == "${own}"/* ]]`,
+      ),
       "npm --version && npx --version",
     ].join("\n");
     expect(await macLane().execute(jobOf([{ run, shell: "bash" }]), logFile())).toMatchObject({
@@ -284,12 +287,27 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     mkdirSync(join(npm, "bin"), { recursive: true });
     writeFileSync(join(install, "bin", "node"), "#!/bin/sh\n", { mode: 0o755 });
     writeFileSync(join(install, "lib", "libnode.147.dylib"), "library");
+    symlinkSync("libnode.147.dylib", join(install, "lib", "libnode.dylib"));
     writeFileSync(join(npm, "npmrc"), "prefix = /opt/homebrew");
     writeFileSync(join(npm, "bin", "npm-cli.js"), "");
     symlinkSync(join(npm, "bin", "npm-cli.js"), join(install, "bin", "npm"));
     privateNode(join(root, "copy"), join(install, "bin", "node"));
-    expect(readdirSync(join(root, "copy", "lib"))).toEqual(["libnode.147.dylib", "node_modules"]);
+    const libraries = join(root, "copy", "lib");
+    const names = ["libnode.147.dylib", "libnode.dylib", "node_modules"];
+    expect(readdirSync(libraries)).toEqual(names);
+    expect(readlinkSync(join(libraries, "libnode.dylib"))).toBe("libnode.147.dylib");
     expect(readdirSync(join(root, "copy", "lib", "node_modules", "npm"))).toEqual(["bin"]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("keeps a job's answer when a folder cannot go", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const locked = join(root, "locked");
+    const run = `mkdir -p "$HOME/a/b" && chmod 500 "$HOME/a" && echo "$HOME/a" > "${locked}"`;
+    const result = await macLane().execute(jobOf([{ run }]), logFile());
+    chmodSync(readFileSync(locked, "utf8").trim(), 0o700);
+    expect(result.result).toBe("success");
+    expect(warn.mock.calls.flat()).toEqual([expect.stringContaining("Could not remove")]);
+    vi.restoreAllMocks();
   });
 
   it("says that Node.js cannot be copied, and leaves nothing behind", async () => {

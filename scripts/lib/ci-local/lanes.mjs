@@ -390,7 +390,7 @@ export class MacLane {
     try {
       return await this.runIn(root, scratch, job, log);
     } finally {
-      for (const path of [root, scratch]) rmSync(path, { recursive: true, force: true });
+      for (const path of [root, scratch]) removeFolder(path);
     }
   }
 
@@ -427,6 +427,15 @@ export class MacLane {
   }
 }
 
+/** Removes a job's folder. A folder that stays is named, but does not change the job's answer. */
+function removeFolder(path) {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(`Could not remove ${path}: ${error.message}`);
+  }
+}
+
 /**
  * Copies this Node.js and its npm for one job. On a hosted runner the installation belongs to the job,
  * and jobs write into it; here that must not reach the developer's own.
@@ -434,17 +443,18 @@ export class MacLane {
 export function privateNode(target, executable = process.execPath) {
   const node = join(target, "bin", "node");
   const npm = join(target, "lib", "node_modules", "npm");
-  const mode = constants.COPYFILE_FICLONE;
-  cpSync(executable, node, { mode });
+  // A link stays relative, so it does not lead back into the installation it came from.
+  const copy = { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true };
+  cpSync(executable, node, copy);
   // Homebrew's Node.js keeps its code in a library that it looks for next to itself.
   const libraries = join(dirname(dirname(executable)), "lib");
   for (const file of globSync("libnode*.dylib", { cwd: libraries })) {
-    cpSync(join(libraries, file), join(target, "lib", file), { mode });
+    cpSync(join(libraries, file), join(target, "lib", file), copy);
   }
   const own = dirname(dirname(realpathSync(join(dirname(executable), "npm"))));
   // npm's built-in configuration can name the developer's folder for global packages.
   const filter = (path) => path !== join(own, "npmrc");
-  cpSync(own, npm, { recursive: true, mode, filter });
+  cpSync(own, npm, { ...copy, filter });
   for (const name of ["npm", "npx"]) {
     const entry = join("..", "lib", "node_modules", "npm", "bin", `${name}-cli.js`);
     symlinkSync(entry, join(target, "bin", name));
