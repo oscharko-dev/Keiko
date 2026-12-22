@@ -1633,41 +1633,6 @@ describe("server-resolved git query action (#2298)", () => {
     }
   });
 
-  it("reports a timed-out Git status as a Git failure, not a malformed answer", async () => {
-    const root = mkdtempSync(join(tmpdir(), "keiko-agent-git-timeout-"));
-    const store = createInMemoryUiStore();
-    store.createProject(root, "fixture");
-    writeWorkspaceFile(root, "src/a.ts", "const a = 1;\n");
-    await registerLiveSnapshot({ workspaceRoot: root, activeFile: "src/a.ts" });
-    const runner = vi.fn((args: readonly string[]) =>
-      Promise.resolve(
-        args.includes("status")
-          ? { ...gitFailure(), exitCode: null, timedOut: true }
-          : gitResponseFor(root, args),
-      ),
-    );
-    try {
-      const response = await handleEditorAgentActions(
-        context(
-          action({
-            type: "queryGit",
-            expectedContentHash: undefined,
-            target: { file: "src/a.ts" },
-            queryGit: { path: "src/a.ts", aspects: ["status", "blame"] },
-          }),
-        ),
-        gitDeps(store, runner),
-      );
-      const data = actionResult(response.body).data as { readonly omissions?: unknown };
-      expect(data.omissions).toContainEqual(
-        expect.objectContaining({ aspect: "status", machineReason: "git-error" }),
-      );
-    } finally {
-      store.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   it("retains the staged diff when the unstaged layer is unavailable", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-agent-git-partial-unstaged-"));
     const store = createInMemoryUiStore();

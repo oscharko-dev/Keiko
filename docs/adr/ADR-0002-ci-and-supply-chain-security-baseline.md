@@ -114,8 +114,8 @@ Resolved action SHAs (pinned at decision time, 2026-05-28):
   `914e7df21a07ef503a81201c76d2b11c789d3fca`, binary SHA-256
   `8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8` (linux_amd64)
 
-Note: since 2026-12-22 Dependabot (`dependabot.yml`) opens PRs for security updates only, and
-raises none for actions pinned to a commit SHA. New versions of these actions arrive in a monthly PR of our own ([CONTRIBUTING.md](../../CONTRIBUTING.md),
+Note: since 2026-12-22 Dependabot (`dependabot.yml`) opens PRs for security updates only. New versions
+of these actions arrive in a monthly PR of our own ([CONTRIBUTING.md](../../CONTRIBUTING.md),
 "Dependency updates"). Each such PR will trigger the `Verify pinned action SHAs` job, which confirms
 the updated references are still full SHAs.
 

@@ -1254,15 +1254,6 @@ describe("GET /api/git/branches", () => {
     expect(body).not.toHaveProperty("unbornBranch");
   });
 
-  it.each([
-    ["HEAD check", []],
-    ["branch name read", [exit1]],
-  ])("answers a timeout, not an empty branch list, when the %s is cut", async (_step, before) => {
-    const cut = { ...ok(""), exitCode: null, timedOut: true };
-    const { body } = await branchesBody(ok(""), ...before, cut);
-    expect(body).toMatchObject({ available: false, reason: "timeout", branches: [] });
-  });
-
   it("reports no unborn branch for a detached HEAD", async () => {
     const { body } = await branchesBody(ok(""), exit1, exit1);
     expect(body).not.toHaveProperty("unbornBranch");

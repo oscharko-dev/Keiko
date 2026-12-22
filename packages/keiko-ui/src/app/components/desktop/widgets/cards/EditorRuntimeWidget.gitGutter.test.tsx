@@ -221,27 +221,6 @@ describe("EditorRuntimeWidget Git gutter", () => {
     expect(surface.props?.revealRequest?.id).toBe("outline:3");
   });
 
-  it("keeps the latest jump of a file after another file was shown", async () => {
-    const view = await renderEditor();
-    const props = { windowId: "git-gutter", root: "/repo", file: "src/app.ts" };
-    const line = { revealLineStart: 5, revealLineEnd: 5, revealRequestId: "search:1" };
-    const outline = {
-      id: "outline:2",
-      file: props.file,
-      range: { start: { line: 2, column: 0 }, end: { line: 2, column: 1 } },
-    };
-    view.rerender(<EditorRuntimeWidget {...props} {...line} />);
-    expect(surface.props?.revealRequest?.id).toBe("search:1");
-    const jumped = <EditorRuntimeWidget {...props} {...line} outlineRevealRequest={outline} />;
-    view.rerender(jumped);
-    expect(surface.props?.revealRequest?.id).toBe("outline:2");
-
-    view.rerender(<EditorRuntimeWidget {...props} file="src/other.ts" />);
-    await waitFor(() => expect(surface.props?.revealRequest).toBeUndefined());
-    view.rerender(jumped);
-    await waitFor(() => expect(surface.props?.revealRequest?.id).toBe("outline:2"));
-  });
-
   it("rechecks a timed-out repository status without requesting blame", async () => {
     vi.mocked(fetchGitStatus).mockResolvedValueOnce({
       ...cleanGitStatus("/repo"),
@@ -459,9 +438,7 @@ describe("EditorRuntimeWidget Git gutter", () => {
     rendered.rerender(
       <EditorRuntimeWidget windowId="git-switch" root="/repo-b" file="src/app.ts" />,
     );
-    await waitFor((): void =>
-      expect(fetchGitStatus).toHaveBeenCalledWith("/repo-b", { signal: expect.any(AbortSignal) }),
-    );
+    await waitFor((): void => expect(fetchGitStatus).toHaveBeenCalledWith("/repo-b"));
     const switched = surface.props?.gitGutterRefreshNonce ?? 0;
     act((): void => notifyGitRepositoryStateInvalidated("/canonical/repo-a"));
     expect(surface.props?.gitGutterRefreshNonce).toBe(switched);
@@ -512,23 +489,15 @@ describe("EditorRuntimeWidget Git gutter", () => {
     expect(fetchGitBlame).not.toHaveBeenCalled();
     const blame = surface.props?.editorBlame;
     expect(blame).toBeDefined();
-    const { signal } = new AbortController();
-    await blame?.resolve(signal);
-    expect(fetchGitBlame).toHaveBeenCalledWith(
-      { root: "/repo", path: "src/app.ts", startLine: 1, maxLines: 2_000 },
-      signal,
-    );
+    await blame?.resolve();
+    expect(fetchGitBlame).toHaveBeenCalledWith({
+      root: "/repo",
+      path: "src/app.ts",
+      startLine: 1,
+      maxLines: 2_000,
+    });
     blame?.onCommit("a".repeat(40));
     expect(onOpenGitCommit).toHaveBeenCalledWith("/repo", "a".repeat(40));
-  });
-
-  it("ends the repository status request when the editor closes", async () => {
-    vi.mocked(fetchGitStatus).mockReturnValue(new Promise(() => undefined));
-    const view = await renderEditor();
-    const signal = vi.mocked(fetchGitStatus).mock.calls.at(-1)?.[1]?.signal;
-    expect(signal?.aborted).toBe(false);
-    view.unmount();
-    expect(signal?.aborted).toBe(true);
   });
 
   it("does not expose blame in degraded mode", async () => {

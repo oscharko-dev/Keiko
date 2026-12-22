@@ -89,11 +89,9 @@ package-graph allowlist) that owns the shared git core:
 
 **Consumers.** `keiko-server` (routes, files/store containment, grounded git-history evidence,
 clone) consumes the core; `gitRoutes.ts` re-exports the process surface so route modules and
-tests keep one BFF-local seam. Since #4952 the wire contracts carry `timeout` as a reason of its own,
-so a slow read is never shown as a Git failure or an empty result. The structured diff and blame answers
-carry no reason field, so a timeout there is a 504 `GIT_READ_TIMEOUT`; the raw diff names the reason when the
-repository lookup timed out and answers 504 when the diff run did. The editor agent still receives
-`git-error`.
+tests keep one BFF-local seam. The wire contracts are unchanged: `timeout` maps onto the existing
+`git-error` reason at the route boundary, and the precise classification stays available
+server-side.
 
 **Non-goals.**
 
