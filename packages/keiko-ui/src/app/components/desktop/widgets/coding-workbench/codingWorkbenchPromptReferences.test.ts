@@ -113,6 +113,7 @@ describe("file mentions in the draft", () => {
     expect(removeFileMention("@a.ts", "a.ts")).toBe("");
     expect(removeFileMention("keep @a.tsx", "a.ts")).toBe("keep @a.tsx");
     expect(removeFileMention("fix @a.ts:42 now", "a.ts")).toBe("fix now");
+    expect(removeFileMention("fix @a.ts:42:7 now", "a.ts")).toBe("fix now");
     expect(removeFileMention("fix @a.ts:4-9, then @b.ts:3", "a.ts")).toBe("fix , then @b.ts:3");
   });
 

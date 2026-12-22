@@ -88,7 +88,7 @@ export function draftMentionsPath(draft: string, path: string): boolean {
   return mentionPattern([fileMentionText(path)]).test(draft);
 }
 
-const LINE_NUMBER = /^:\d+(?:-\d+)?/u;
+const LINE_NUMBER = /^:\d+(?:[-:]\d+)?/u;
 
 /** Remove the exact token, its line number and its adjacent separator, preserving the rest of the draft verbatim. */
 export function removeFileMention(

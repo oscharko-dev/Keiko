@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** Choosing an option leaves focus on the select until the person submits the jump. */
 export function ViewerFileJump({
@@ -19,6 +19,10 @@ export function ViewerFileJump({
   readonly onJump: (index: number) => void;
 }): ReactNode {
   const choice = useRef<HTMLSelectElement>(null);
+  // A list read again may move the shown file; the select follows it without losing focus.
+  useLayoutEffect(() => {
+    if (choice.current !== null) choice.current.selectedIndex = Math.max(0, activeIndex);
+  }, [activeIndex]);
   return (
     <form
       className={className}

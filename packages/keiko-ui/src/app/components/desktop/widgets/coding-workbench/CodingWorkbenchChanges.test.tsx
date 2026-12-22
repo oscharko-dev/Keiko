@@ -368,11 +368,12 @@ it("follows the shown file to its new place in a re-read list", async () => {
   );
   const view = render(panel(null));
   const review = await openReview();
-  expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("0");
+  const picker = review.getByRole("combobox", { name: "Changed files" });
+  expect(picker).toHaveValue("0");
+  picker.focus();
   view.rerender(panel("an edit settled"));
-  await waitFor(() =>
-    expect(review.getByRole("combobox", { name: "Changed files" })).toHaveValue("1"),
-  );
+  await waitFor(() => expect(picker).toHaveValue("1"));
+  expect(picker).toHaveFocus();
 });
 
 it("says in the compact file selector that a bounded list is not complete", async () => {

@@ -481,8 +481,7 @@ function ReviewFilePicker({
   const activeIndex = changes.files.findIndex((file) => file.path === changes.selectedPath);
   return (
     <ViewerFileJump
-      // A re-read list may move the shown file: the select starts again at its new place.
-      key={`jump:${changes.selectedPath ?? ""}:${String(activeIndex)}:${String(changes.files.length)}`}
+      key={`jump:${changes.selectedPath ?? ""}`}
       files={changes.files}
       activeIndex={activeIndex}
       className={styles.cmpReviewFileJump}

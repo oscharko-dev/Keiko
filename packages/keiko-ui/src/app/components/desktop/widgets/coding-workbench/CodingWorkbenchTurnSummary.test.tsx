@@ -196,25 +196,39 @@ describe("Workbench turn summary", () => {
       expect(checks.map(({ key }) => key)).toEqual(["check-2", "check-3"]);
     });
 
-    // Review of #4923: both reports took the newest call's outcome, so the cause of the first was
-    // lost, or the second one's was shown for it.
+    // Review of #4923: a report took the newest call's outcome, also when that call never reported.
     it("names each one's own cause", () => {
       const turn = feed.turns.at(-1);
       if (turn === undefined) throw new Error("Missing test turn.");
       const call = (
         callId: string,
+        occurredAt: string,
         verificationOutcome: CodingSafeActivityVerificationOutcome,
       ): CodingSafeActivityTool => ({
         callId,
         tool: "keiko_verification",
         state: "failed",
-        occurredAt: endedAt,
+        occurredAt,
         presentation: { verificationOutcome },
       });
-      const tools = [call("first", "isolation-unavailable"), call("second", "passed")];
-      const events = [targeted(latestAt, 2, false), targeted(endedAt, 3, false)];
-      const { checks } = turnFacts(baseSnapshot, events, { ...feed, turns: [{ ...turn, tools }] });
-      expect(checks.map(({ reason }) => reason)).toEqual(["isolation-unavailable", undefined]);
+      const reasons = (
+        tools: readonly CodingSafeActivityTool[],
+        events: readonly CodingWorkbenchRuntimeSseEvent[],
+      ): readonly unknown[] =>
+        turnFacts(baseSnapshot, events, { ...feed, turns: [{ ...turn, tools }] }).checks.map(
+          ({ reason }) => reason,
+        );
+      const first = targeted(latestAt, 2, false);
+      const ran = call("first", latestAt, "isolation-unavailable");
+      expect(
+        reasons([ran, call("second", endedAt, "passed")], [first, targeted(endedAt, 3, false)]),
+      ).toEqual(["isolation-unavailable", undefined]);
+      expect(
+        reasons(
+          [call("first", latestAt, "passed"), call("late", endedAt, "isolation-unavailable")],
+          [first],
+        ),
+      ).toEqual([undefined]);
     });
   });
 

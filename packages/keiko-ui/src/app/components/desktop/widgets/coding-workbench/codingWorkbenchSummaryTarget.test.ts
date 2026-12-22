@@ -13,6 +13,7 @@ interface Facts {
   readonly task: Readonly<Record<string, unknown>> | undefined;
   readonly location: string;
   readonly selectedBranch: string | undefined;
+  readonly draftHeld?: boolean;
 }
 
 const MATCHING: Facts = {
@@ -48,7 +49,10 @@ function key(facts: Facts): string | undefined {
       readFailed: facts.readFailed,
     },
     runWorkspace: { bound: facts.bound },
-    history: { detail: facts.task === undefined ? null : { task: facts.task } },
+    history: {
+      detail: facts.task === undefined ? null : { task: facts.task },
+      draftHeld: facts.draftHeld,
+    },
     location: facts.location,
     selectedBranch: facts.selectedBranch,
   } as unknown as Input);
@@ -93,6 +97,7 @@ describe("the checkout a turn summary's requests belong to", () => {
     ["another branch is selected", { selectedBranch: "release" }],
     ["the live checkout is elsewhere", { liveRoot: "/worktrees/2" }],
     ["the live checkout could not be read", { readFailed: true }],
+    ["the composer holds another task's draft", { draftHeld: true }],
   ])("is none when %s", (_name, change) => {
     expect(key({ ...MATCHING, ...change })).toBeUndefined();
   });

@@ -3020,7 +3020,7 @@ export function summaryWorkspaceKey({
   const instance = activeWorkspace.activeInstance;
   const bound = runWorkspace.bound;
   const snapshot = state.run.value;
-  const task = history.detail?.task;
+  const task = summaryTask(history);
   if (instance === null || bound === null || snapshot?.runId === undefined || task === undefined)
     return undefined;
   if (!summaryTaskMatches(instance, task, snapshot, bound.workspaceId)) return undefined;
@@ -3028,6 +3028,13 @@ export function summaryWorkspaceKey({
   if (liveWorkspaceRootOf(activeWorkspace) !== bound.root) return undefined;
   // Not the run: a request the person edited returns with its checkout after a further run too.
   return JSON.stringify([task.id, instance.workspaceId, task.branch]);
+}
+
+/** None while the composer holds another task's draft: a request must not stand in front of it. */
+function summaryTask(
+  history: CodingTaskSession,
+): NonNullable<CodingTaskSession["detail"]>["task"] | undefined {
+  return history.draftHeld === true ? undefined : history.detail?.task;
 }
 
 function summarySelectionMatches(
