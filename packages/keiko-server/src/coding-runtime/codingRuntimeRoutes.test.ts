@@ -1908,7 +1908,24 @@ describe("coding runtime routes", () => {
       openCodeGatewayReadinessRegistry: { toolProfile },
     });
 
-    // Only the native service can honour OpenCode's read-only plan agent.
+    // A qualified Windows deployment advertises read-only Plan on the direct profile.
+    const windows = {
+      codingRuntimeHostQualified: true,
+      codingRuntimePortableTarget: "windows-x64",
+    };
+    expect(await selectable({ ...windows, ...registry("direct") })).toEqual(["build", "plan"]);
+    expect(await selectable({ ...windows, ...registry("code-mode") })).toEqual(["build"]);
+    expect(await selectable(windows)).toEqual(["build"]);
+    expect(
+      await selectable({ ...windows, ...registry("direct"), codingRuntimeHostQualified: false }),
+    ).toEqual(["build"]);
+    expect(
+      await selectable({
+        ...windows,
+        ...registry("direct"),
+        codingRuntimePortableTarget: "linux-x64",
+      }),
+    ).toEqual(["build"]);
     expect(await selectable({ codingRuntimeHostQualified: true, ...registry("native") })).toEqual([
       "build",
       "plan",

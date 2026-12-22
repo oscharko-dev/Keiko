@@ -939,7 +939,11 @@ describe("production coding runtime resolver", () => {
   });
 
   describe("primary agent admission at launch (#3897)", () => {
-    function agentHost(toolProfile: OpenCodeToolProfile, configuredMcpSelection?: "unavailable") {
+    function agentHost(
+      toolProfile: OpenCodeToolProfile,
+      configuredMcpSelection?: "unavailable",
+      portableTarget?: "windows-x64",
+    ) {
       const fixture = workspaceFixture();
       const confirmations = confirmationFixture();
       const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
@@ -947,7 +951,7 @@ describe("production coding runtime resolver", () => {
       );
       const host = createProductionCodingRuntimeHost(
         resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile, configuredMcpSelection },
+          backend: { createRun, toolProfile, configuredMcpSelection, portableTarget },
         }),
       );
       if (host === undefined) throw new Error("expected qualified host");
@@ -966,6 +970,16 @@ describe("production coding runtime resolver", () => {
       ["code-mode", false],
     ] as const)("reports whether the %s profile hands the model a shell tool", (profile, shell) => {
       expect(agentHost(profile).host.taskHasShellTool).toBe(shell);
+    });
+
+    it("accepts Plan on the Windows mapped runtime without admitting custom agents", () => {
+      const { host, createRun, request } = agentHost("direct", undefined, "windows-x64");
+      expect(() => host.launchResolver.resolve({ ...request, agent: "reviewer" })).toThrow(
+        CodingRuntimeAgentUnsupportedError,
+      );
+      expect(createRun).not.toHaveBeenCalled();
+      host.launchResolver.resolve({ ...request, agent: "plan" });
+      expect(createRun).toHaveBeenCalledOnce();
     });
 
     it("launches a plan request on the native profile and hands the run a turn port that offers it", () => {

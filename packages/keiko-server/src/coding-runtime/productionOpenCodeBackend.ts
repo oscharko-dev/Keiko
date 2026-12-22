@@ -357,6 +357,7 @@ export function createProductionOpenCodeBackend(
   const backend = { ...input, configuredMcpSelection };
   return Object.freeze({
     toolProfile,
+    portableTarget: input.portable.target,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
     safeActivityProjection,

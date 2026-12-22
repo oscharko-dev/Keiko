@@ -194,7 +194,12 @@ import {
   type RunContinuation,
   type SessionContinuationContext,
 } from "./opencodeSessionContinuation.js";
-import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
+import {
+  isAgentAdmitted,
+  openCodeSelectableAgents,
+  isWindowsMappedWorkbench,
+  mappedPlanAllows,
+} from "./opencodeAgents.js";
 import {
   acceptPromptInputs,
   createOpenCodePromptInputsRunPort,
@@ -1013,9 +1018,11 @@ export interface OpenCodeRunPort {
   readonly actOnInbox?: OpenCodeInboxRunPort["actOnInbox"] | undefined;
   /**
    * The primary agents this composition's tool profile can honour (`openCodeSelectableAgents`):
-   * `plan` exists only on the native profile. A request for another agent is refused here.
+   * a request for an unavailable agent is refused before a prompt is sent.
    */
   readonly selectableAgents?: readonly CodingWorkbenchBuiltInAgent[] | undefined;
+  /** A Windows Plan switch does not enable repository-defined agents. */
+  readonly customAgents?: boolean | undefined;
   readonly abortTask: (runId: string) => Promise<boolean>;
   /**
    * Undo and restore of the run's newest turn (B3, S04, `opencodeRevert.ts`): an undo stops the
@@ -1101,6 +1108,9 @@ interface PreparedRun {
    * `session.switchAgent`; absent is the launch profile's default agent, `build` (#3897).
    */
   agent?: CodingWorkbenchAgent | undefined;
+  windowsMapped?: boolean | undefined;
+  /** The read-only restriction also covers a pending switch to Plan. */
+  selectingPlan?: boolean | undefined;
   /** What the references of this run's accepted prompts added up to (`opencodePromptInputs.ts`). */
   promptFileBytes?: number | undefined;
   /** The media the run's model accepts as prompt attachments (`opencodePromptInputs.ts`). */
@@ -1170,17 +1180,21 @@ export function createOpenCodeRuntimeComposition(
   const toolProfile = captured.toolProfile ?? "direct";
   openCodeVisibleToolNames(toolProfile);
   const runs = new Map<string, PreparedRun>();
+  // One bridge belongs to a run. Consult the current server session at dispatch, never
+  // a caller-supplied tool name, agent, or a stale snapshot of the previous turn.
+  const mappedPlan = (): boolean => Array.from(runs.values()).some(inMappedPlan);
   const mcpRecovery = (runId: string): Promise<void> =>
     recoverJournaledMcpRun(captured, runs, runId);
   const input = {
     ...captured,
     toolProfile,
     mcpRecovery,
+    mappedPlan,
     onRuntimeEvent: nativeMutationRuntimeEvents(captured, mcpRecovery),
   };
   const approvals = createOpenCodeV2ApprovalRequests(input.diagnostics);
   const bridge = createToolBridge(
-    compositionToolBridgeDeps(input, mcpRecovery),
+    compositionToolBridgeDeps(input, mcpRecovery, mappedPlan),
     input.toolBridge,
     input.toolFacadeOrigin,
     { approvals, runs },
@@ -1196,7 +1210,8 @@ export function createOpenCodeRuntimeComposition(
     manager,
     toolBridge: bridge.publicPort,
     runPort: createRunPort(runs, input.diagnostics, input.activityLog, approvals, {
-      selectableAgents: openCodeSelectableAgents(toolProfile),
+      selectableAgents: openCodeSelectableAgents(toolProfile, captured.portable.target),
+      customAgents: toolProfile === "native",
       mcpMutations: input.mcpMutations,
       mcpRecovery,
       snapshots: toolProfile === "native",
@@ -1214,8 +1229,10 @@ export function createOpenCodeRuntimeComposition(
 function compositionToolBridgeDeps(
   input: OpenCodeRuntimeCompositionInput,
   mcpRecovery: (runId: string) => Promise<void>,
+  mappedPlan: () => boolean,
 ): ToolBridgeExecutionDeps {
   return {
+    mappedPlan,
     capability: input.capabilities.toolFacadeCapability,
     facade: input.toolFacade,
     mcpMutations: input.mcpMutations,
@@ -1377,6 +1394,7 @@ interface RunPortProfile {
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
+  readonly customAgents: boolean;
   /** Native runs record turn images for undo. */
   readonly snapshots: boolean;
   /** Native runs offer their MCP servers' OAuth authorization (#3903 AC3). */
@@ -1507,6 +1525,7 @@ function createRunPort(
       selectableAgents,
     ),
     selectableAgents,
+    customAgents: profile.customAgents,
     ...createOpenCodeCommandsRunPort({ readyRun, capabilities: promptInputs, activityLog }),
     ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
@@ -1921,21 +1940,36 @@ function turnPromptInputs(
   };
 }
 
+function inMappedPlan(run: PreparedRun): boolean {
+  return run.windowsMapped === true && (run.agent === "plan" || run.selectingPlan === true);
+}
+
+const MAPPED_PLAN_GUIDANCE =
+  "Plan is read-only. Inspect the project and present the plan in your reply. Wait for the operator to switch to Build before editing files, running commands, or starting verification.";
+
+function planTurnContext(run: ReadyRun, context: string | undefined): string | undefined {
+  if (!inMappedPlan(run)) return context;
+  return context === undefined
+    ? MAPPED_PLAN_GUIDANCE
+    : `${MAPPED_PLAN_GUIDANCE}${PROMPT_CONTEXT_SEPARATOR}${context}`;
+}
+
 function sendTurnPrompt(
   run: ReadyRun,
   text: string,
   initialContext: string | undefined,
   inputs: OpenCodeV2PromptInputs,
 ): Promise<void> {
+  const context = planTurnContext(run, initialContext);
   return run.client.prompt(
     run.sessionId,
-    initialContext === undefined ? text : `${initialContext}${PROMPT_CONTEXT_SEPARATOR}${text}`,
+    context === undefined ? text : `${context}${PROMPT_CONTEXT_SEPARATOR}${text}`,
     undefined,
-    initialContext === undefined
+    context === undefined
       ? undefined
       : {
           displayText: text,
-          hiddenContextSha256: createHash("sha256").update(initialContext).digest("hex"),
+          hiddenContextSha256: createHash("sha256").update(context).digest("hex"),
         },
     inputs,
   );
@@ -2031,8 +2065,8 @@ async function postOnceMore(
 
 /**
  * Makes the session run the requested primary agent (#3897). `true` means the next prompt runs under
- * it, or that none was asked for. An agent this composition cannot honour (`plan` on a mapped
- * profile) or a switch the runtime refuses returns `false` with a body-free diagnostic, never a
+ * it, or that none was asked for. An agent this composition cannot honour or a switch the
+ * runtime refuses returns `false` with a body-free diagnostic, never a
  * silent fallback to the default: a read-only request must not run as an editing agent. The agent
  * is remembered only after the runtime confirmed the switch, so a failed one is simply re-sent.
  */
@@ -2043,20 +2077,23 @@ async function selectPrimaryAgent(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog: ServerLogSink | undefined,
 ): Promise<boolean> {
-  if (!isAgentAdmitted(selectableAgents, requested)) {
+  if (!isAgentAdmitted(selectableAgents, requested, run.windowsMapped !== true)) {
     recordOpenCodeTurnFailure(diagnostics, run, "agent-unsupported");
     return false;
   }
   const current = run.agent ?? DEFAULT_CODING_WORKBENCH_AGENT;
   if (requested === undefined || requested === current) return true;
   if (!(await customAgentListed(run, requested, diagnostics, activityLog))) return false;
+  run.selectingPlan = requested === "plan";
   try {
     await run.client.switchAgent(run.sessionId, requested);
+    run.agent = requested;
   } catch (error) {
     recordOpenCodeTurnFailure(diagnostics, run, "agent", error);
     return false;
+  } finally {
+    run.selectingPlan = false;
   }
-  run.agent = requested;
   recordAgentSelected(activityLog, run.runId, requested, current);
   return true;
 }
@@ -2699,8 +2736,13 @@ async function materializePrepare(
 function preparedFacts(
   input: OpenCodeRuntimeCompositionInput,
   agentModels: OpenCodeAgentModelBinding | undefined,
-): { readonly media: PromptMediaInputs | undefined; readonly refusedAgentModels?: number } {
+): {
+  readonly media: PromptMediaInputs | undefined;
+  readonly refusedAgentModels?: number;
+  readonly windowsMapped: boolean;
+} {
   return {
+    windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
     media: promptMedia(input),
     ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refusedCount }),
   };
@@ -2883,6 +2925,7 @@ async function nativeMcpChecks(
 function nativeMcpRelays(
   input: OpenCodeRuntimeCompositionInput & {
     readonly mcpRecovery?: (runId: string) => Promise<void>;
+    readonly mappedPlan?: () => boolean;
   },
   request: OpenCodeLifecyclePrepareRequest,
   servers: readonly McpServerDefinition[],
@@ -2899,6 +2942,7 @@ function nativeMcpRelays(
     activityLog: input.activityLog,
     mutations: input.mcpMutations,
     readmitMutation: (identity) =>
+      input.mappedPlan?.() !== true &&
       identity.mcpActionDigest !== undefined &&
       input.toolFacade.nativeEffect?.admit({
         capability: input.capabilities.toolFacadeCapability,
@@ -3247,6 +3291,7 @@ function persistPreparedRun(
     readonly continuation?: RunContinuation | undefined;
     readonly mcp?: OpenCodeNativeMcpAdmission | undefined;
     readonly mappedMcp?: boolean | undefined;
+    readonly windowsMapped?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: number | undefined;
   } = {},
@@ -3261,6 +3306,7 @@ function persistPreparedRun(
     request.verification,
     request.env.KEIKO_CODING_MODE,
   );
+  run.windowsMapped = extras.windowsMapped;
   if (continuation !== undefined) run.continuation = continuation;
   if (mcp !== undefined) {
     run.mcp = mcp.grants;
@@ -4781,6 +4827,7 @@ const CLOSE_ABORT = "tool-bridge-close";
 // The execution collaborators travel the whole bridge chain (listener → handler → executor) as
 // one unit; bundling them keeps every signature within the parameter budget (typescript:S107).
 interface ToolBridgeExecutionDeps {
+  readonly mappedPlan: () => boolean;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
   readonly activityLog: ServerLogSink;
@@ -5301,7 +5348,7 @@ async function handleNativePolicyRequest(
   if (run?.ready !== true || sessionRelation === undefined) {
     return { status: 403, body: "", rejection: "approval-unavailable" };
   }
-  if (run.mappedMcp === true && run.mcp?.actions.has(request.permission) !== true) {
+  if (mappedActionUnavailable(run, request.permission)) {
     return answerNativePolicy(
       run,
       request,
@@ -5324,6 +5371,14 @@ async function handleNativePolicyRequest(
     recheck: () => decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() }),
   });
   return answerNativePolicy(run, request, decision, { ...settled, sessionRelation }, deps);
+}
+
+// Managed MCP tools take the policy route, outside the ordinary mapped tool dispatch.
+// Only a read declared by the admitted server may reach the ordinary permission checks in Plan.
+function mappedActionUnavailable(run: PreparedRun, permission: string): boolean {
+  const action = run.mcp?.actions.get(permission);
+  if (inMappedPlan(run)) return action?.risk !== "read";
+  return run.mappedMcp === true && action === undefined;
 }
 
 function nativePolicyInput(
@@ -6730,10 +6785,18 @@ async function executeToolRequest(
     startedAtMs: Date.now(),
   };
   const actionId = service.request?.actionId;
-  const work = startFacadeExecution(facade, capability, headers, body, admission, () => {
-    beginSafeTool(deps.beginTool, service.request);
-    service.delegateStarted = true;
-  });
+  const work = startFacadeExecution(
+    facade,
+    capability,
+    headers,
+    body,
+    admission,
+    () => deps.mappedPlan() && !mappedPlanAllows(service.request),
+    () => {
+      beginSafeTool(deps.beginTool, service.request);
+      service.delegateStarted = true;
+    },
+  );
   releaseAdmissionWhenSettled(work, admission);
   try {
     const result = await raceAbort(work, admission.controller.signal);
@@ -6876,17 +6939,19 @@ function startFacadeExecution(
   headers: Headers,
   body: string,
   admission: AdmittedToolRequest,
+  planRefuses: () => boolean,
   onDelegateStarted: () => void,
 ): Promise<CodingToolResult> {
-  return Promise.resolve().then(() =>
-    facade.execute({
+  return Promise.resolve().then((): CodingToolResult | Promise<CodingToolResult> => {
+    if (planRefuses()) return { status: "denied", evidence: [], guidance: MAPPED_PLAN_GUIDANCE };
+    return facade.execute({
       body,
       capability,
       headers,
       signal: admission.controller.signal,
       onDelegateStarted,
-    }),
-  );
+    });
+  });
 }
 
 // Content-free by design (the tool bridge never logs request or error bodies): the record carries

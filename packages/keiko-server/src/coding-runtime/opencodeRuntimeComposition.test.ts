@@ -474,7 +474,7 @@ interface OpenCodeRuntimeCompositionModule {
         readonly protocolHandshakeAlgorithm: "keiko-opencode-protocol-surface-v2";
       };
       readonly resourceRoot: string;
-      readonly target: "macos-arm64";
+      readonly target: OpenCodeRuntimeCompositionInput["portable"]["target"];
     };
     readonly stateBaseRoot: string;
     readonly contextGeometry: FixtureContextGeometry;
@@ -728,7 +728,10 @@ function v2Envelope(value: unknown): Response {
   return v2Json({ data: value });
 }
 
-function portableFixture(resourceRoot: string): {
+function portableFixture(
+  resourceRoot: string,
+  platformTarget: "windows-x64" | "macos-arm64" = "macos-arm64",
+): {
   readonly executablePath: string;
   readonly verification: PortableSidecarRuntimeVerification & {
     readonly protocolSchemaRawSha256: string;
@@ -777,7 +780,7 @@ function portableFixture(resourceRoot: string): {
         adapterName: "keiko-coding-sidecar",
         adapterVersion: "1",
         protocolVersion: "http-sse",
-        platformTarget: "macos-arm64",
+        platformTarget,
         payloadSha256,
         payloadSha256Prefix: payloadSha256.slice(0, 12),
         sizeBytes: 1,
@@ -809,6 +812,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly portableTarget?: "windows-x64";
   readonly runId?: string;
   readonly buildSettingsHome?: string;
   /**
@@ -1679,7 +1683,7 @@ async function startBridgeFixture(
   const runId = fixtureRunId(control);
   const root = tempDir("keiko-opencode-tool-bridge-");
   const resourceRoot = join(root, "resources");
-  const portable = portableFixture(resourceRoot);
+  const portable = portableFixture(resourceRoot, control?.portableTarget);
   mkdirSync(join(root, "workspace"), { recursive: true });
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -1947,7 +1951,11 @@ async function startBridgeFixture(
     // #3897: the host environment is offered to every profile; only the native profile's
     // allowlist copies anything from it, so a mapped launch must still carry no PATH.
     processEnv: fixtureProcessEnv(control),
-    portable: { verification: portable.verification, resourceRoot, target: "macos-arm64" },
+    portable: {
+      verification: portable.verification,
+      resourceRoot,
+      target: portable.verification.summary.platformTarget,
+    },
     stateBaseRoot: join(root, "state"),
     contextGeometry: fixtureContextGeometry(control),
     capabilities: {
@@ -4022,6 +4030,53 @@ describe("private OpenCode run control", () => {
         configured: "ask",
       });
     }
+
+    it.each(["read", "write"] as const)(
+      "checks the declared MCP risk %s in Windows Plan before effects",
+      async (risk) => {
+        const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
+        const fixture = await startBridgeFixture(
+          { ...facade, nativeEffect: { admit } },
+          undefined,
+          {
+            ...mappedDocsControl(),
+            portableTarget: "windows-x64",
+            mode: "autonomous-delivery",
+            mcpServers: () => [{ ...DOCS_SERVER, tools: { search: risk } }],
+          },
+        );
+        try {
+          expect(
+            await fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "outline", undefined, "plan"),
+          ).toBe(true);
+          const post = async (body: string): Promise<unknown> => {
+            const response = await fixture.runtime.toolBridge.handle({
+              method: "POST",
+              headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+              body,
+            });
+            expect(response.status).toBe(200);
+            return JSON.parse(response.body) as unknown;
+          };
+          expect(await post(mappedPolicy("call_search"))).toMatchObject({
+            effect: risk === "read" ? "allow" : "deny",
+          });
+          const shell = JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: "ses_tool",
+            permission: "shell",
+            configured: "allow",
+            resources: ["npm test"],
+            source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+          });
+          expect(await post(shell)).toMatchObject({ effect: "deny" });
+          expect(admit).toHaveBeenCalledTimes(risk === "read" ? 1 : 0);
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
 
     it.each([
       [false, "ToolError"],
@@ -10902,7 +10957,99 @@ describe("primary agent selection on the run port (#3897)", () => {
     };
   }
 
-  it("lists plan only where the native service runs its own agent policy", async () => {
+  // The fake supervisor is unchanged. The verified runtime target decides which agents
+  // the composition can offer, independently of the helper's availability.
+  it("keeps a Windows Plan read-only through a refused Build switch and lifts the restriction only on confirmation", async () => {
+    let refuseBuild = false;
+    const { control, agentRequests, promptBodies, activityLog } = agentControl({
+      readToolProfile: () => "direct",
+      portableTarget: "windows-x64",
+    });
+    const runControl = {
+      ...control.runControl,
+      promptBodies,
+      agentRequests,
+      abortSessions: [],
+      statusResponses: [{}],
+      agentResponse: (): Response =>
+        refuseBuild
+          ? new Response(JSON.stringify({ _tag: "AgentNotFoundError", agentID: "build" }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            })
+          : new Response(null, { status: 204 }),
+    };
+    const execute = vi.fn(agentFacade.execute);
+    const fixture = await startBridgeFixture({ execute }, undefined, { ...control, runControl });
+    const { runPort: port, toolBridge } = fixture.runtime;
+    let call = 0;
+    async function invoke(request: Readonly<Record<string, unknown>>): Promise<unknown> {
+      const actionId = `ses_tool:call_${String(++call)}`;
+      const response = await toolBridge.handle({
+        method: "POST",
+        headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+        body: JSON.stringify({ actionId, idempotencyKey: actionId, ...request }),
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(response.body) as unknown;
+    }
+    const command = { action: "command", commandId: "test" };
+    try {
+      expect(port.selectableAgents).toEqual(["build", "plan"]);
+      await expect(port.submitTask(FIXTURE_RUN_ID, "outline", undefined, "plan")).resolves.toBe(
+        true,
+      );
+      await expect(invoke({ action: "read", relativePath: "README.md" })).resolves.toMatchObject({
+        status: "observed",
+      });
+      await expect(invoke({ action: "git", operation: "status" })).resolves.toMatchObject({
+        status: "observed",
+      });
+      for (const effect of [
+        command,
+        {
+          action: "edit",
+          changeset: {
+            patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+            files: [{ file: "a.ts", expectedContentHash: "c".repeat(64) }],
+          },
+        },
+        { action: "verification", verifierId: "test" },
+        { action: "git", operation: "pull" },
+        { action: "delivery", intent: "push" },
+      ]) {
+        const refused = await invoke(effect);
+        expect(refused).toMatchObject({ status: "denied" });
+        expect(refused).toHaveProperty("guidance", expect.stringContaining("Plan"));
+      }
+      await settleTurn(port);
+      await expect(port.submitTask(FIXTURE_RUN_ID, "refine")).resolves.toBe(true);
+      await expect(invoke(command)).resolves.toMatchObject({ status: "denied" });
+      await settleTurn(port);
+      refuseBuild = true;
+      await expect(port.submitTask(FIXTURE_RUN_ID, "not yet", undefined, "build")).resolves.toBe(
+        false,
+      );
+      await expect(invoke(command)).resolves.toMatchObject({ status: "denied" });
+      expect(execute).toHaveBeenCalledTimes(2);
+      refuseBuild = false;
+      await expect(port.submitTask(FIXTURE_RUN_ID, "build now", undefined, "build")).resolves.toBe(
+        true,
+      );
+      await expect(invoke(command)).resolves.toMatchObject({ status: "observed" });
+      expect(execute).toHaveBeenCalledTimes(3);
+      expect(promptBodies).toHaveLength(3);
+      expect(
+        activityLog.events
+          .filter((event) => event.op === "coding-runtime.agent.selected")
+          .map((event) => event.extra),
+      ).toMatchObject([{ agent: "plan" }, { agent: "build" }]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("keeps the other mapped deployments on Build", async () => {
     for (const [profile, expected] of [
       ["native", ["build", "plan"]],
       ["direct", ["build"]],

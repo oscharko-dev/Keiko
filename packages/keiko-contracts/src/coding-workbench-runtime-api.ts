@@ -754,9 +754,9 @@ export interface CodingWorkbenchRuntimeReadiness {
   readonly runtimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
   /**
    * The primary agents this deployment's OpenCode tool profile can honour, computed server-side
-   * (#3897). Always carries the default agent (`build`); `plan` is listed only where OpenCode runs
-   * its own tools (the native profile), because a mapped profile would run a read-only request as
-   * an editing agent. The browser offers an agent switch only for what is listed here, and the
+   * (#3897). Always carries the default agent (`build`). Plan requires either the native agent
+   * policy or the Windows Workbench's read-only controls on mapped tools.
+   * The browser offers an agent switch only for what is listed here, and the
    * server refuses (`invalid-intent`) any start or follow-up that names an agent outside it.
    */
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];

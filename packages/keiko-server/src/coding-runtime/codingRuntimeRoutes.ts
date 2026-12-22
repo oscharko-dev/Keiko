@@ -814,9 +814,14 @@ function composedProfileReadiness(
   CodingWorkbenchRuntimeReadiness,
   "selectableAgents" | "promptInputs" | "toolProfile" | "podTools" | "configuredMcpSelection"
 > {
-  const profile = deps.openCodeGatewayReadinessRegistry?.toolProfile ?? "direct";
+  const configured = deps.openCodeGatewayReadinessRegistry?.toolProfile;
+  const profile = configured ?? "direct";
+  const target =
+    deps.codingRuntimeHostQualified === true && configured !== undefined
+      ? deps.codingRuntimePortableTarget
+      : undefined;
   return {
-    selectableAgents: openCodeSelectableAgents(profile),
+    selectableAgents: openCodeSelectableAgents(profile, target),
     promptInputs: openCodePromptInputs(profile),
     // A mapped profile is never labeled native (#4068 W12).
     toolProfile: profile === "native" ? "native" : "mapped",

@@ -61,6 +61,7 @@ import type {
   CodingWorkbenchRuntimeIntent,
   CodingWorkbenchRuntimeReadiness,
   SkillDiscoveryResultV1,
+  UpdatePortableTarget,
 } from "@oscharko-dev/keiko-contracts";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
@@ -247,6 +248,8 @@ export interface ProductionRuntimeBackendResolver {
   readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** Runtime target selected by the server from the activated portable runtime. */
+  readonly portableTarget?: UpdatePortableTarget | undefined;
   /** The same configured MCP selection policy this backend enforces at start. */
   readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
@@ -863,7 +866,7 @@ function launchResolver(
     const context = launchContext(input, preparation, requested);
     // Before the one-use confirmation is consumed or authority minted: a refused agent leaves
     // nothing to undo, and the operator's confirmation stays valid for the corrected request.
-    refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
+    refuseUnsupportedAgent(requested.agent, context.runtimeSource, input.backend);
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
     const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
@@ -903,19 +906,20 @@ function launchResolver(
   return prepare === undefined ? { resolve } : { prepare, resolve };
 }
 
-/**
- * `plan` is OpenCode's own read-only agent and exists only on the native service. Another profile,
- * or a Codex subscription run that has no agent concept, cannot honour it, and running the request
- * as the default editing agent would break the read-only expectation it carries (#3897).
- */
+/** Refuse an unavailable agent before consuming the start confirmation. */
 function refuseUnsupportedAgent(
   agent: CodingWorkbenchAgent | undefined,
   runtimeSource: CodingRuntimeTrustedContext["runtimeSource"],
-  toolProfile: OpenCodeToolProfile,
+  backend: Pick<ProductionRuntimeBackendResolver, "toolProfile" | "portableTarget">,
 ): void {
   if (agent === undefined) return;
-  const selectable = runtimeSource === "keiko-sidecar" ? openCodeSelectableAgents(toolProfile) : [];
-  if (!isAgentAdmitted(selectable, agent)) throw new CodingRuntimeAgentUnsupportedError(agent);
+  const { toolProfile, portableTarget } = backend;
+  const selectable =
+    runtimeSource === "keiko-sidecar" && toolProfile !== undefined
+      ? openCodeSelectableAgents(toolProfile, portableTarget)
+      : [];
+  if (!isAgentAdmitted(selectable, agent, toolProfile === "native"))
+    throw new CodingRuntimeAgentUnsupportedError(agent);
 }
 
 /**
