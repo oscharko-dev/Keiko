@@ -308,6 +308,16 @@ function Start-AppLockerEnforcement {
     (Get-Service AppIDSvc).WaitForStatus('Running', [timespan]::FromSeconds(60))
 }
 
+function Expand-AppLockerLog {
+    # Windows keeps about a thousand entries. A case of several minutes writes that many for programs
+    # it allowed, and the one entry that proves a refusal is overwritten before anybody reads it.
+    $size = 64MB
+    & wevtutil.exe set-log $eventLog "/maxsize:$size"
+    if ($LASTEXITCODE -ne 0 -or (Get-WinEvent -ListLog $eventLog).MaximumSizeInBytes -lt $size) {
+        throw 'not measured: the AppLocker log is too small to keep a refusal'
+    }
+}
+
 function Write-AppLockerState([string]$Name) {
     foreach ($service in 'AppIDSvc', 'AppID', 'applockerfltr') {
         $found = Get-Service $service -ErrorAction SilentlyContinue
@@ -489,6 +499,7 @@ try {
     if ($appIdentity.StartType -eq 'Disabled') {
         throw 'Application Identity service is disabled on this hosted image'
     }
+    Expand-AppLockerLog
     $policyApplied = $true
     Use-LabPolicy (New-LabPolicy $sid $runnerSid $(if ($Cleanup -or $ColdStart) { $allowedPrograms }) -WithLibraries:($Replaced -eq 'libraries-refused'))
     Start-AppLockerEnforcement
