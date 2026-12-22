@@ -52329,7 +52329,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["proven", "unproven"],
+        values: ["proven", "root-only", "unproven"],
       },
     },
     causal: "correlation",

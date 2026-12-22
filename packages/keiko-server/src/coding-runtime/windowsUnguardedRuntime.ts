@@ -46,7 +46,7 @@ export type HelperLaunchProbe = (
 
 const HELPER_PROBE_TIMEOUT_MS = 15_000;
 const HELPER_PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
-const DESCENDANT_POLL_MS = 10_000;
+export const DESCENDANT_POLL_MS = 10_000;
 const ROOT_EXIT_GRACE_MS = 5_000;
 // Bound only the extra observation on escalation, within the existing force window.
 const FORCE_OBSERVATION_MS = 1_000;
@@ -163,6 +163,7 @@ export interface UnguardedProcessHost {
   listProcesses(final?: boolean): Promise<readonly UnguardedProcessEntry[] | undefined>;
   readBootTime?(): string | undefined;
   releaseProcessTable?(): void;
+  waitForProcessTableClose?(): Promise<void>;
   /** True only when Windows explicitly denied every reader launch or WMI query. */
   onlyProcessTablePolicyRefusals?(): boolean;
 }
@@ -684,6 +685,7 @@ export function windowsUnguardedProcessHost(
     releaseProcessTable: (): void => {
       reader.release();
     },
+    waitForProcessTableClose: (): Promise<void> => reader.waitForClose(),
   };
 }
 

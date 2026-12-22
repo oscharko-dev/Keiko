@@ -121,6 +121,7 @@ export interface RuntimeProcessBackend {
   ): Promise<RuntimeProcessTree>;
   processGuardUnavailable?(tree: RuntimeProcessTree): boolean;
   rootExitWithoutTable?(tree: RuntimeProcessTree): boolean;
+  supervisorExitOnly?(tree: RuntimeProcessTree): boolean;
   signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void;
   waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean>;
   reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean>;
@@ -168,7 +169,7 @@ export interface RuntimeReapReceipt {
   readonly treeBindingId: string;
 }
 
-/** An actual plain root exit. This is intentionally outside the set of tree reap proofs. */
+/** A plain child or supervisor exited. This receipt never certifies complete tree cleanup. */
 export interface RuntimeRootExitReceipt {
   readonly rootOnly: true;
   readonly runId: string;
@@ -420,8 +421,13 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   }
 
   private canReleaseRoot(tree: RuntimeProcessTree): boolean {
+    if (this.backend.identity.platform !== "win32") return false;
+    if (
+      this.backend.identity.backend === "windows-job-object" &&
+      this.backend.supervisorExitOnly?.(tree) === true
+    )
+      return true;
     return (
-      this.backend.identity.platform === "win32" &&
       tree.isolation?.() === "process-guard-unavailable" &&
       this.backend.processGuardUnavailable?.(tree) === true &&
       this.backend.rootExitWithoutTable?.(tree) === true

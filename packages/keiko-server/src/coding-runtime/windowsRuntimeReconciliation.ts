@@ -2,9 +2,13 @@ import {
   RESPONSE_HEADER_BYTES,
   validResponsePayloadLength,
 } from "./nativeRuntimeProcessProtocol.js";
-import type { NativeRuntimeHelperProcess } from "./nativeRuntimeProcessTree.js";
+import type {
+  NativeJobObservation,
+  NativeRuntimeHelperProcess,
+} from "./nativeRuntimeProcessTree.js";
 
 import {
+  DESCENDANT_POLL_MS,
   descendantsOf,
   windowsUnguardedProcessHost,
   type InterruptedWindowsRoot,
@@ -139,21 +143,33 @@ function validProof(packet: Buffer): boolean {
   );
 }
 
+function observeVerifierPipes(child: NativeRuntimeHelperProcess, failed: () => void): void {
+  for (const pipe of [
+    child.stdin,
+    child.stdout,
+    child.stderr,
+    child.controlInput,
+    child.controlOutput,
+  ]) {
+    pipe.on("error", failed);
+  }
+}
+
 /** The preparation deadline continues through the helper's private control channel. */
 export function confirmWindowsJobExit(
   child: NativeRuntimeHelperProcess,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<boolean | "no-receipt"> {
   return new Promise((resolve) => {
     let packet = Buffer.alloc(0);
-    let exited = false;
+    let exit: number | null | undefined;
     let ended = false;
     let settled = false;
-    function finish(proven: boolean): void {
+    function finish(proven: boolean | "no-receipt"): void {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", failed);
-      if (!exited) child.stopHelper?.();
+      if (exit === undefined) child.stopHelper?.();
       resolve(proven);
     }
     function failed(): void {
@@ -161,18 +177,15 @@ export function confirmWindowsJobExit(
     }
     signal.addEventListener("abort", failed, { once: true });
     child.onError(failed);
-    for (const pipe of [
-      child.stdin,
-      child.stdout,
-      child.stderr,
-      child.controlInput,
-      child.controlOutput,
-    ]) {
-      pipe.on("error", failed);
+    observeVerifierPipes(child, failed);
+    function drained(): void {
+      if (!ended || exit === undefined) return;
+      // Only a completely empty channel leaves no receipt. Damaged or negative evidence stands.
+      finish(packet.length === 0 ? "no-receipt" : exit === 0 && validProof(packet));
     }
     child.onExit((code) => {
-      exited = true;
-      if (code !== 0 || ended) finish(code === 0 && validProof(packet));
+      exit = code;
+      drained();
     });
     child.controlOutput.on("data", (chunk: Buffer) => {
       if (settled) return;
@@ -181,7 +194,7 @@ export function confirmWindowsJobExit(
     });
     child.controlOutput.once("end", () => {
       ended = true;
-      if (exited) finish(validProof(packet));
+      drained();
     });
     child.controlOutput.once("close", () => {
       if (!ended) failed();
@@ -190,67 +203,166 @@ export function confirmWindowsJobExit(
   });
 }
 
-// LAUNCHED binds the runtime to the supervisor's kill-on-close job. Remember its family while
-// the supervisor still owns the job. A later policy refusal can then be checked without ever
-// signalling by PID or executing the refused helper again.
+function childrenByParent(
+  rows: readonly UnguardedProcessEntry[],
+): ReadonlyMap<number, readonly UnguardedProcessEntry[]> {
+  const children = new Map<number, UnguardedProcessEntry[]>();
+  for (const row of rows) {
+    const siblings = children.get(row.parentPid);
+    if (siblings) siblings.push(row);
+    else children.set(row.parentPid, [row]);
+  }
+  return children;
+}
+
+// Observe the exact helper handle from creation. Only a launch, its live process family
+// and a later clean list together establish that the observed family has gone.
 export class WindowsJobObservation {
-  private snapshot?: Promise<void>;
+  private readonly pid?: number;
+  private snapshot: Promise<void> | undefined;
+  private poll: NodeJS.Timeout | undefined;
+  private stopped?: Promise<void>;
   private readonly known = new Map<number, string>();
+  private readonly possibleParents = new Map<number, bigint>();
   private exited = false;
-  public refused = false;
+  private acknowledged = false;
+  private familySeen = false;
+  private captureFailed = false;
+  private checking = false;
 
   public constructor(
-    private readonly child: NativeRuntimeHelperProcess,
+    child: NativeRuntimeHelperProcess,
     private readonly host: UnguardedProcessHost,
     private readonly context?: RuntimeCleanupContext,
   ) {
     child.onExit(() => {
       this.exited = true;
+      clearInterval(this.poll);
+      if (this.pid !== undefined) this.stopped = this.stopPolling();
     });
+    const pid = child.pid;
+    if (pid === undefined || !validRootPid(pid) || pid === process.pid || this.exited) return;
+    this.pid = pid;
+    const sample = (): void => {
+      if (this.exited) return;
+      this.snapshot ??= this.capture(pid).finally(() => {
+        this.snapshot = undefined;
+      });
+    };
+    this.poll = setInterval(sample, DESCENDANT_POLL_MS);
+    this.poll.unref();
+    sample();
   }
 
   public launched(): void {
-    const pid = this.child.pid;
-    if (pid === undefined || this.exited) return;
-    this.snapshot = this.capture(pid);
+    this.acknowledged = true;
+  }
+
+  private async stopPolling(): Promise<void> {
+    try {
+      await this.snapshot;
+      if (!this.captureFailed) this.host.releaseProcessTable?.();
+      await this.host.waitForProcessTableClose?.();
+    } catch (error) {
+      this.captureFailed = true;
+      reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
+    }
   }
 
   private async capture(pid: number): Promise<void> {
-    let rows: readonly UnguardedProcessEntry[] | undefined;
     try {
-      rows = await this.host.listProcesses(true);
+      const rows = await this.host.listProcesses();
+      this.captureFailed = !rows?.length;
+      if (rows?.length) this.remember(pid, rows);
     } catch (error) {
-      // No observed identities means the original job still needs a native receipt.
+      this.captureFailed = true;
       reportRuntimeCleanupFailure(this.context, "windows-job-capture", error);
-      return;
-    } finally {
-      this.host.releaseProcessTable?.();
     }
-    if (!rows || this.exited) return;
-    const owner = rows.find((row) => row.pid === pid && row.parentPid === process.pid);
-    if (!owner) return;
-    this.known.set(pid, owner.createdAt);
-    this.remember(pid, rows);
+    if (this.captureFailed) {
+      if (this.host.onlyProcessTablePolicyRefusals?.()) clearInterval(this.poll);
+      try {
+        this.host.releaseProcessTable?.();
+      } catch (error) {
+        reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
+      }
+    }
+  }
+
+  // A reused PID severs the identity link, but an orphan can still name the prior
+  // holder as its parent. Keep those links only for checking absence, never for signalling.
+  private rememberPossibleParents(pid: number, rows: readonly UnguardedProcessEntry[]): void {
+    this.possibleParents.set(pid, BigInt(this.known.get(pid) ?? "0"));
+    const children = childrenByParent(rows);
+    const pending = [...this.possibleParents.keys()];
+    for (const parent of pending) {
+      for (const child of children.get(parent) ?? []) {
+        if (child.pid === pid || !this.possibleChild(child)) continue;
+        const previous = this.possibleParents.get(child.pid);
+        const created = BigInt(child.createdAt);
+        if (previous !== undefined && previous <= created) continue;
+        this.possibleParents.set(child.pid, created);
+        pending.push(child.pid);
+      }
+    }
+  }
+
+  private possibleChild(entry: UnguardedProcessEntry): boolean {
+    const earliest = this.possibleParents.get(entry.parentPid);
+    return earliest !== undefined && BigInt(entry.createdAt) >= earliest;
   }
 
   private remember(pid: number, rows: readonly UnguardedProcessEntry[]): void {
-    for (const entry of descendantsOf(pid, rows, this.known))
-      this.known.set(entry.pid, entry.createdAt);
+    const owner = rows.find((row) => row.pid === pid && row.parentPid === process.pid);
+    if (!this.exited && owner && !this.known.has(pid)) this.known.set(pid, owner.createdAt);
+    this.rememberPossibleParents(pid, rows);
+    const known = new Map(this.known);
+    // Without a creation time every possible direct child must remain in the absence check.
+    if (!known.has(pid)) known.set(pid, "0");
+    const family = descendantsOf(
+      pid,
+      rows.filter((entry) => entry.pid !== pid),
+      known,
+    );
+    if (
+      !this.exited &&
+      owner &&
+      this.known.get(pid) === owner.createdAt &&
+      family.some((entry) => entry.parentPid === pid)
+    )
+      this.familySeen = true;
+    for (const entry of family) this.known.set(entry.pid, entry.createdAt);
   }
 
-  public async absent(): Promise<boolean> {
-    await this.snapshot;
-    const pid = this.child.pid;
-    if (!this.exited || pid === undefined || this.known.size < 2) return false;
-    let rows: readonly UnguardedProcessEntry[] | undefined;
+  public async absent(signal?: AbortSignal): Promise<NativeJobObservation> {
+    const pid = this.pid;
+    if (!this.exited || pid === undefined || this.checking) return false;
+    this.checking = true;
     try {
-      rows = await this.host.listProcesses(true);
+      await this.stopped;
+      if (this.captureFailed) {
+        this.captureFailed = false;
+        return false;
+      }
+      if (signal?.aborted) return false;
+      return await this.checkFinalList(pid, signal);
     } finally {
-      this.host.releaseProcessTable?.();
+      this.checking = false;
     }
-    if (!rows?.length) return false;
-    // A surviving grandchild may have lost its intermediate parent since the previous read.
-    this.remember(pid, rows);
-    return !rows.some((entry) => this.known.get(entry.pid) === entry.createdAt);
+  }
+
+  private async checkFinalList(pid: number, signal?: AbortSignal): Promise<NativeJobObservation> {
+    const snapshot = await interruptedSnapshot(this.host, this.context);
+    if (!snapshot) return false;
+    this.remember(pid, snapshot.rows);
+    if (signal?.aborted || snapshot.rows.some((entry) => this.remains(pid, entry))) return false;
+    return this.acknowledged && this.familySeen ? true : "root-only";
+  }
+
+  private remains(pid: number, entry: UnguardedProcessEntry): boolean {
+    return (
+      (entry.pid === pid && !this.known.has(pid)) ||
+      this.known.get(entry.pid) === entry.createdAt ||
+      this.possibleChild(entry)
+    );
   }
 }

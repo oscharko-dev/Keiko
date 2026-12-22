@@ -1704,7 +1704,7 @@ export class CodingRuntimeAuthorityService {
     return this.releaseRevokedSlot(runId, nowIso);
   }
 
-  /** Only the separately bound plain Windows receipt may release a revoked root without
+  /** Only the separately bound Windows root receipt may release a revoked run without
    * proving descendant absence. It cannot be used as evidence of complete tree cleanup. */
   public confirmRootExit(runId: string, receipt: RuntimeRootExitReceipt, nowIso: string): boolean {
     if (

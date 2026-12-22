@@ -668,7 +668,7 @@ export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperati
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["proven", "unproven"],
+      values: ["proven", "root-only", "unproven"],
     },
   },
   causal: "correlation",

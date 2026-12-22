@@ -1102,6 +1102,213 @@ describe("loss of the Windows supervisor after launch", () => {
     return { setup, os, tree: launched.tree };
   }
 
+  function verifierWithoutReceipt(setup: WindowsSetup, outcome: "refused" | "exited"): void {
+    setup.spawnHelper.mockImplementationOnce(() => {
+      if (outcome === "refused") throw Object.assign(new Error("blocked"), { code: "EACCES" });
+      const verifier = new FakeHelper();
+      queueMicrotask(() => {
+        verifier.emit("exit", null);
+        verifier.controlOutput.end();
+      });
+      return verifier;
+    });
+  }
+
+  const otherProcess = { pid: 500, parentPid: 1, createdAt: "300" };
+
+  async function interruptedLaunch(launched: boolean): Promise<{
+    setup: WindowsSetup;
+    os: FakeOs;
+    tree: RuntimeProcessTree;
+  }> {
+    const os = fakeHost([otherProcess]);
+    const initial = deferred<UnguardedProcessEntry[]>();
+    const listProcesses = vi
+      .fn(os.host.listProcesses.bind(os.host))
+      .mockReturnValueOnce(initial.promise);
+    const setup = windowsSetup("started", { ...os.host, listProcesses });
+    const child = Object.assign(new FakeHelper(), { pid: 80 });
+    setup.spawnHelper.mockReturnValueOnce(child);
+    const runtime = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!runtime?.ok) throw new Error("launch failed");
+    if (launched) child.controlOutput.write(jobReply(1));
+    const drained = once(child.controlOutput, "end");
+    child.emit("exit", null);
+    child.controlOutput.end();
+    await drained;
+    initial.resolve([otherProcess]);
+    return { setup, os, tree: runtime.tree };
+  }
+
+  it.each([
+    { launched: false, verifier: "refused" },
+    { launched: false, verifier: "exited" },
+    { launched: true, verifier: "refused" },
+    { launched: true, verifier: "exited" },
+  ] as const)(
+    "releases only the exited supervisor before its first list, launch $launched, verifier $verifier",
+    async ({ launched, verifier }) => {
+      const { setup, os, tree } = await interruptedLaunch(launched);
+      verifierWithoutReceipt(setup, verifier);
+      const result = await setup.supervisor.waitForCompleteTreeExit(tree, 1_000);
+      if (result.status !== "root-exited") throw new Error("expected a root-only receipt");
+      const { runId, treeBindingId } = setup.request;
+      expect(verifyRuntimeRootExitReceipt(result.receipt, runId, treeBindingId)).toBe(true);
+      expect(verifyRuntimeReapReceipt(result.receipt, runId, treeBindingId)).toBe(false);
+      expect(await setup.supervisor.reconcile(tree)).toEqual(result);
+      expect(tree.runtimeExitCode?.(0)).toBeNull();
+      expect(os.listings()).toBe(1);
+      expect(os.killed).toEqual([]);
+      // The named reconciliation command may terminate a job. Only LAUNCHED binds its name.
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(launched ? 2 : 1);
+      const proof = proofOf(setup, "runtime.confinement.job-reconciled");
+      expect(proof.line).toContain("process-table");
+      expect(proof.line).toContain("root-only");
+    },
+  );
+
+  it("uses the bound family when the verifier exits with no receipt", async () => {
+    const { setup, os, tree } = await lostJob();
+    os.setListing(() => [otherProcess]);
+    verifierWithoutReceipt(setup, "exited");
+    const result = await setup.supervisor.waitForCompleteTreeExit(tree, 1_000);
+    expect(result.status).toBe("reaped");
+    expect(tree.runtimeExitCode?.(0)).toBeNull();
+    expect(await setup.supervisor.reconcile(tree)).toEqual(result);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+    expect(os.killed).toEqual([]);
+    expect(proofOf(setup, "runtime.confinement.job-reconciled").line).toContain("process-table");
+  });
+
+  it.each([false, true])(
+    "keeps the slot for an ambiguous early family and rechecks without signals, launch %s",
+    async (launched) => {
+      const { setup, os, tree } = await interruptedLaunch(launched);
+      verifierWithoutReceipt(setup, "exited");
+      os.setListing(() => [{ pid: 80, parentPid: 5, createdAt: "1000" }]);
+      const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1_000);
+      expect(first.status).toBe("recovery-required");
+      os.setListing(() => [{ pid: 81, parentPid: 80, createdAt: "90" }]);
+      expect((await setup.supervisor.reconcile(tree)).status).toBe("recovery-required");
+      os.setListing(() => [{ pid: 82, parentPid: 81, createdAt: "92" }]);
+      expect((await setup.supervisor.reconcile(tree)).status).toBe("recovery-required");
+      os.setListing(() => undefined);
+      expect((await setup.supervisor.reconcile(tree)).status).toBe("recovery-required");
+      os.setListing(() => [otherProcess]);
+      expect((await setup.supervisor.reconcile(tree)).status).toBe("root-exited");
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(launched ? 2 : 1);
+      expect(os.killed).toEqual([]);
+    },
+  );
+
+  it.each([false, true])(
+    "excludes a child older than the original parent, later orphan %s",
+    async (orphan) => {
+      const { setup, os, tree } = await lostJob();
+      verifierWithoutReceipt(setup, "exited");
+      const older = { pid: 300, parentPid: 200, createdAt: "199" };
+      const active = { pid: 200, parentPid: 100, createdAt: "200" };
+      os.setListing(() => (orphan ? [older, active] : [older]));
+      const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1000);
+      if (orphan) {
+        expect(first.status).toBe("recovery-required");
+        os.setListing(() => [{ pid: 400, parentPid: 300, createdAt: "401" }]);
+        expect((await setup.supervisor.reconcile(tree)).status).toBe("reaped");
+      } else expect(first.status).toBe("reaped");
+      expect(os.killed).toEqual([]);
+    },
+  );
+
+  it("tracks possible descendants across reuse of their parent PID during recovery", async () => {
+    const { setup, os, tree } = await lostJob();
+    verifierWithoutReceipt(setup, "exited");
+    const replacement = { pid: 200, parentPid: 1, createdAt: "500" };
+    const intermediate = { pid: 300, parentPid: 200, createdAt: "301" };
+    const descendant = { pid: 400, parentPid: 300, createdAt: "401" };
+    os.setListing(() => [replacement, intermediate]);
+    const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1000);
+    expect(first.status).toBe("recovery-required");
+    os.setListing(() => [replacement, descendant]);
+    expect((await setup.supervisor.reconcile(tree)).status).toBe("recovery-required");
+    os.setListing(() => [replacement]);
+    expect((await setup.supervisor.reconcile(tree)).status).toBe("reaped");
+    expect(os.killed).toEqual([]);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains a late descendant through intermediate parent exit and a lost verifier", async () => {
+    const os = fakeHost([
+      { pid: 80, parentPid: process.pid, createdAt: "80" },
+      { pid: 100, parentPid: 80, createdAt: "100" },
+    ]);
+    const setup = windowsSetup("started", os.host);
+    const child = Object.assign(new FakeHelper(), { pid: 80 });
+    setup.spawnHelper.mockReturnValueOnce(child);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!result?.ok) throw new Error("launch failed");
+      child.controlOutput.write(jobReply(1));
+      await vi.advanceTimersByTimeAsync(0);
+      const later = { pid: 300, parentPid: 200, createdAt: "300" };
+      os.table.push({ pid: 200, parentPid: 100, createdAt: "200" }, later);
+      await vi.advanceTimersByTimeAsync(10_000);
+      child.emit("exit", null);
+      child.controlOutput.end();
+      os.setListing(() => [later]);
+      verifierWithoutReceipt(setup, "exited");
+      const stopped = await setup.supervisor.waitForCompleteTreeExit(result.tree, 1_000);
+      expect(stopped.status).toBe("recovery-required");
+      expect(os.listings()).toBe(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(os.listings()).toBe(1);
+      os.setListing(() => [otherProcess]);
+      expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+      expect(os.killed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(preparationResults)(
+    "reconciles by observation only if the verifier preparation never ran (%s)",
+    async (verdict, canObserve) => {
+      const { setup, os, tree } = await lostJob();
+      os.setListing(() => [otherProcess]);
+      const first = await withHelperPreparationFailure(verdict, () =>
+        setup.supervisor.waitForCompleteTreeExit(tree, 1000),
+      );
+      expect(first.status).toBe(canObserve ? "reaped" : "recovery-required");
+      expect(setup.spawnHelper).toHaveBeenCalledOnce();
+      expect(os.killed).toEqual([]);
+      expect(proofOf(setup, "runtime.confinement.job-reconciled").line).toContain(
+        canObserve ? "process-table" : "helper",
+      );
+    },
+  );
+
+  it("recognizes a verifier with no PID without relying on a known Windows error code", async () => {
+    const { setup, os, tree } = await lostJob();
+    os.setListing(() => [otherProcess]);
+    setup.spawnHelper.mockImplementationOnce(() => {
+      throw new HelperNotCreated(
+        Promise.resolve(
+          Object.assign(new Error("not started"), {
+            code: "EFTYPE",
+            syscall: "spawn verifier.exe",
+            errno: -4000,
+          }),
+        ),
+      );
+    });
+    const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1000);
+    expect(first.status).toBe("reaped");
+    expect(await setup.supervisor.reconcile(tree)).toEqual(first);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+    expect(os.killed).toEqual([]);
+  });
+
   it("uses a fresh process table after losing a helper that Windows will not start again", async () => {
     const { setup, os, tree } = await lostJob();
     os.table.splice(0, 3, { pid: 500, parentPid: 1, createdAt: "300" });
@@ -1994,6 +2201,44 @@ describe("the production Windows process table", () => {
       }
     },
   );
+
+  it("uses one reader for live job samples and waits for close before a final independent table", async () => {
+    const pid = process.pid + 2;
+    const helper = Object.assign(new FakeHelper(), { pid });
+    const polling = new ProcessTableChild((n) => {
+      const rows = [
+        polling.owner,
+        polling.self,
+        `${String(pid)} ${String(process.pid)} 19700101000000.000003+000`,
+        `${String(pid + 1)} ${String(pid)} 19700101000000.000004+000`,
+      ];
+      polling.stdout.write(polling.frame(n, rows));
+    }, null);
+    polling.kill.mockReturnValue(false);
+    const final = new ProcessTableChild((n) => {
+      final.stdout.write(final.frame(n));
+    });
+    createProcess.mockReturnValueOnce(polling).mockReturnValueOnce(final);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const observation = new WindowsJobObservation(helper, windowsUnguardedProcessHost());
+      observation.launched();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(polling.requests).toHaveLength(3);
+      expect(createProcess).toHaveBeenCalledOnce();
+      helper.emit("exit", null);
+      const proof = observation.absent();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(polling.kill).toHaveBeenCalledOnce();
+      expect(createProcess).toHaveBeenCalledOnce();
+      polling.emit("close", null);
+      expect(await proof).toBe(true);
+      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(final.requests).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("binds the interrupted root to its live identity and boot in the first reader", async () => {
     const pid = process.pid + 2;

@@ -1498,15 +1498,25 @@ records cannot prove cleanup. A pre-launch refusal must stand alone, with a clea
 the control stream and the supervisor's refusal exit code 1. This also applies to the macOS
 monitor refusal before a Seatbelt launch.
 
-When a launched Windows supervisor exits without a reap and Windows refuses to create the
-reconciliation helper, Keiko checks the kill-on-close job's observed process family. It must
-have seen the live supervisor parented to the server and at least one descendant at launch.
-After the original control channel drains cleanly, a fresh process table must exclude those
-identities and any newly linked descendants. This observation sends no signals and supplies no
-runtime exit code. Explicit recovery can request another observation. A malformed receipt or a
-live supervisor never qualifies for this path. If shutdown expired before a verifier was
-dispatched, explicit recovery can request the first check of the original job with the
-original wait budget. A timeout after dispatch does not qualify for another dispatch.
+Keiko samples the Windows supervisor's family at creation and at the existing descendant
+polling interval while it lives. These samples share a reader. On supervisor exit Keiko waits
+for the in-flight sample and closes its reader. An independent process list must wait for this
+close and meet the existing deadline. Only supervisor exit and clean control EOF without a receipt
+allow an independent check. Only a complete LAUNCHED binds the job name for the verifier,
+whose command can terminate that job. If the verifier cannot start or itself exits with an
+empty, drained control stream, Keiko checks a fresh process table. Before LAUNCHED the same
+table check is the only permitted operation. A malformed receipt, a refusal packet or a live
+supervisor cannot authorize this path. A timeout before verifier dispatch leaves the original
+check available on explicit recovery. A timeout after dispatch does not permit another dispatch.
+
+A table check never sends signals. It excludes the supervisor identity (or its PID
+when the creation time is unknown), every remaining candidate child, the known identities
+and links to possible parents even after PID reuse. A child older than the earliest
+possible parent cannot belong to it. Equal times remain ambiguous. A launch with the live server-owned
+supervisor and at least one observed child permits an observed-family receipt. Otherwise the
+weaker `root-exited` receipt records only the supervisor's exit. Neither observation supplies a
+runtime exit code. An unreadable final list or a surviving candidate requires recovery.
+Explicit recovery can request a fresh list within the existing shutdown budget.
 
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
 every snapshot can consume the shutdown budget before the final query runs. Each request sends
@@ -1537,11 +1547,10 @@ the run when every snapshot, including the final one confirmed by a clean reader
 the root PID and any process naming it as parent. A late PID, a possible child or an unreadable
 snapshot rules out this early-exit path even after a later clean list.
 
-A distinct `root-exited` receipt binds either observation to the exact revoked run and tree.
+The `root-exited` receipt binds each root-only observation to the exact revoked run and tree.
 Stream drain, disposal and authority revocation must still complete before release. This result
 never proves descendant absence. Unobserved children may survive. A missing root exit or a known
-descendant excludes both paths. Guarded runtimes always require their normal proof. The graceful and forced
-shutdown deadlines are unchanged.
+descendant excludes these paths. The graceful and forced shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
 observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
 

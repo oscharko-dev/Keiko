@@ -1686,14 +1686,16 @@ omitted both its PID and any possible child. The state of unobserved
 descendants is unknown.
 Only `proven` confirms complete cleanup of the observed tree.
 
-`runtime.confinement.job-reconciled` records one cleanup attempt on the original Windows job
-after launch, supervisor exit and control channel drain. A fresh verified helper checks the job.
-If it exists, the helper terminates it and waits for zero active processes. An absent job or an
-empty job requires a complete receipt and a clean helper exit. This cleanup shares the teardown
-deadline. The `proofSource` value `helper` identifies that check. If Windows refuses to create the
-helper, `process-table` identifies a fresh check for the observed family of the original
-kill-on-close job. An unobserved launch, an unreadable table or a surviving family member leaves
-the check unproven. Only the original supervisor's reap receipt supplies the runtime exit code.
+`runtime.confinement.job-reconciled` records the cleanup check after a Windows supervisor
+exits and its control channel drains without a receipt. The `helper` source checks the original
+job only after LAUNCHED. An existing job is terminated and checked for zero active processes.
+The `process-table` source checks the observed family when the verifier cannot start, exits
+without a receipt, or no launch acknowledgment bound the job name. The `proven` outcome
+requires native proof or a fully observed family that has disappeared. The `root-only`
+outcome records the supervisor's exit when the final list excludes every known and possible
+child but the launch or family was never established. An unreadable final table, a surviving
+candidate or damaged verifier evidence leaves the check `unproven`. Only the original
+supervisor's reap receipt supplies the runtime exit code.
 
 `editor.runtime-changeset.denied` records the closed reason for refusing a runtime mutation,
 including a missing or inconsistent run binding. It uses the run correlation when valid. The

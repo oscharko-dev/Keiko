@@ -173,6 +173,7 @@ export class WindowsProcessTable {
   private sequence = 0;
   private stopped = false;
   private released = false;
+  private closing?: Promise<void>;
   private denied = false;
   private boot: string | undefined;
 
@@ -199,6 +200,18 @@ export class WindowsProcessTable {
   public release(): void {
     this.stop();
     this.released = true;
+  }
+
+  public waitForClose(): Promise<void> {
+    const child = this.child;
+    if (!child) return Promise.resolve();
+    // A caller preparing a fresh reader can join closure under its existing deadline.
+    this.closing ??= new Promise<void>((resolve) => {
+      child.once("close", () => {
+        resolve();
+      });
+    });
+    return this.closing;
   }
 
   public async read(final: boolean): Promise<Snapshot> {

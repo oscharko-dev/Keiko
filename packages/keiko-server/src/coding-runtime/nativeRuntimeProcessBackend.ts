@@ -86,6 +86,7 @@ import { confirmWindowsJobExit, WindowsJobObservation } from "./windowsRuntimeRe
 import {
   NativeRuntimeTree,
   type NativeJobCheckResult,
+  type NativeJobObservation,
   type NativeRuntimeHelperProcess,
   type MacosProcessGuardUnavailable,
 } from "./nativeRuntimeProcessTree.js";
@@ -371,6 +372,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     return tree instanceof WindowsUnguardedRuntimeTree && tree.rootExitWithoutTable;
   }
 
+  public supervisorExitOnly(tree: RuntimeProcessTree): boolean {
+    return tree instanceof NativeRuntimeTree && tree.hasSupervisorExitOnly();
+  }
+
   public processGuardUnavailable(tree: RuntimeProcessTree): boolean {
     return tree instanceof WindowsUnguardedRuntimeTree || this.sandboxOnlyTrees.has(tree);
   }
@@ -547,11 +552,11 @@ function spawnWindowsGateway(
     launched: (): void => {
       observation.launched();
     },
-    recheckJob: async (): Promise<boolean> =>
-      observation.refused && (await checkObservedJob(options, runId, observation)),
+    observeJob: (deadlineAtMs): Promise<NativeJobObservation> =>
+      checkObservedJob(options, runId, observation, deadlineAtMs),
     controlWriteFailed: observeControlFailure(options.activityLog, runId),
     reconcileJob: (remainingMs): Promise<NativeJobCheckResult> =>
-      reconcileWindowsJob(options, runId, recoveryHandle, remainingMs, observation),
+      reconcileWindowsJob(options, runId, recoveryHandle, remainingMs),
     launchSweep: (sweep): void => {
       recordWindowsStaleGrantsSwept(options.activityLog, request.runId, sweep);
     },
@@ -587,16 +592,21 @@ function observeControlFailure(
   };
 }
 
+function verifierCreationRefused(error: unknown, dispatched: boolean): boolean {
+  return dispatched
+    ? windowsCreationUnavailable(error, "no-pid")
+    : unavailableHelperPreparation(error) !== undefined;
+}
+
 async function reconcileWindowsJob(
   options: ValidatedBackendOptions,
   runId: string,
   recoveryHandle: string,
   remainingMs: number,
-  observation: WindowsJobObservation,
 ): Promise<NativeJobCheckResult> {
   const deadlineAtMs = performance.now() + remainingMs;
   const check = { dispatched: false };
-  let proven = false;
+  let proven: boolean | "no-receipt" = false;
   try {
     const { helperPath, expectedHelperSha256, spawnHelper } = options;
     if (expectedHelperSha256 === undefined || !/^[0-9a-f]{32}$/u.test(recoveryHandle)) return false;
@@ -631,12 +641,11 @@ async function reconcileWindowsJob(
       recordJobCheck(options.activityLog, runId, "helper", false);
       return "expired-before-dispatch";
     }
-    if (error instanceof Error && "code" in error && isCreationRefusal(error.code)) {
-      observation.refused = true;
-      return checkObservedJob(options, runId, observation, deadlineAtMs);
-    }
+    if (verifierCreationRefused(error, check.dispatched)) return "no-receipt";
   }
-  return recordJobCheck(options.activityLog, runId, "helper", proven);
+  if (proven === "no-receipt") return proven;
+  recordJobCheck(options.activityLog, runId, "helper", proven);
+  return proven;
 }
 
 async function checkWindowsJobCopy(
@@ -645,7 +654,7 @@ async function checkWindowsJobCopy(
   recoveryHandle: string,
   runId: string,
   admission: RuntimeSpawnAdmission,
-): Promise<boolean> {
+): Promise<boolean | "no-receipt"> {
   const prepared = preparedNativeHelper(copy, runId, admission);
   try {
     const args = ["--reconcile", recoveryHandle];
@@ -661,37 +670,37 @@ async function checkObservedJob(
   options: ValidatedBackendOptions,
   runId: string,
   observation: WindowsJobObservation,
-  deadlineAtMs?: number,
-): Promise<boolean> {
-  let proven = false;
+  deadlineAtMs: number,
+): Promise<NativeJobObservation> {
+  let proven: NativeJobObservation = false;
   try {
-    proven =
-      deadlineAtMs === undefined
-        ? await observation.absent()
-        : await raceAbortDeadline(() => observation.absent(), {
-            deadlineAtMs,
-            nowMs: () => performance.now(),
-          });
+    proven = await raceAbortDeadline(({ signal }) => observation.absent(signal), {
+      deadlineAtMs,
+      nowMs: () => performance.now(),
+    });
   } catch (error) {
     recordNativeConfinementFailure(options.activityLog, runId, error);
   }
-  return recordJobCheck(options.activityLog, runId, "process-table", proven);
+  recordJobCheck(options.activityLog, runId, "process-table", proven);
+  return proven;
 }
 
 function recordJobCheck(
   log: ServerLogSink,
   runId: string,
   proofSource: "helper" | "process-table",
-  proven: boolean,
-): boolean {
+  proven: NativeJobObservation,
+): void {
   log.write(
     activityLogEvent(
       RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
       { correlationId: runId },
-      { proofSource, outcome: proven ? "proven" : "unproven" },
+      {
+        proofSource,
+        outcome: proven === "root-only" ? "root-only" : proven ? "proven" : "unproven",
+      },
     ),
   );
-  return proven;
 }
 
 function launchWindowsRelaySupervisor(
