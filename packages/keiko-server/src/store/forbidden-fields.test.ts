@@ -265,6 +265,7 @@ const EXPECTED_TABLES = new Set([
   "coding_history_runs",
   "coding_history_message_bindings",
   "coding_patch_cleanup",
+  "coding_patch_cleanup_intents",
   "coding_runtime_snapshots",
   "coding_runtime_ci_repair_budgets",
   "coding_runtime_description_jobs",
@@ -687,6 +688,23 @@ describe("forbidden-fields — schema column set (AC#5 / ADR-0013 D8)", () => {
     } finally {
       inspector.close();
     }
+  });
+
+  it("limits the Windows cleanup locator to the owned names, fingerprints and lengths", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    expect(columnNames(db, "coding_patch_cleanup_intents")).toEqual([
+      "cleanup_id",
+      "scope",
+      "workspace_root",
+      "target",
+      "write_pid",
+      "identity_digest",
+      "pair_digest",
+      "byte_count",
+      "other_byte_count",
+      "checksum",
+    ]);
   });
 
   it("keeps the Windows recovery record private and limited to identity and cleanup", () => {

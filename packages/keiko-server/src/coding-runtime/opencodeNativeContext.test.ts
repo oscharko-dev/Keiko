@@ -86,6 +86,8 @@ describe("native OpenCode context interface", () => {
     (await contextHook())(event);
     const guidance = event.system[0]?.text;
     expect(guidance).toBe(OPENCODE_NATIVE_CONTEXT_ADDENDUM);
+    expect(guidance).toContain("This session has no general shell.");
+    expect(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM).not.toContain("no general shell");
     expect(guidance).toContain("verify the resulting workspace with keiko_verification");
     expect(guidance).toContain("repair the cause without weakening assertions, and verify again");
     expect(guidance).toContain(

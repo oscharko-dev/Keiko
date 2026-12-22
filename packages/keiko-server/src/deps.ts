@@ -206,6 +206,7 @@ import type { IncomingMessage } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import {
   detectWorkspaceAt,
+  isDenied,
   isWithinWorkspace,
   PathDeniedError,
   resolveExistingAllowedWorkspaceRealRoot,
@@ -405,6 +406,8 @@ import {
   type RelationshipHandlerDeps,
 } from "./relationship-handlers.js";
 import { createNodeGitWorktreeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { resumeWindowsPatchCleanup } from "@oscharko-dev/keiko-tools/internal/writer";
+import { recordChangesetCleanup } from "./editor/changesetCleanupEvidence.js";
 import { verifierDependencyRegistry } from "./package-source-resolution.js";
 // Deps-level termination-evidence port for every managed-worktree git lane composed here
 // (PR #3354 review, comment 3887021650): a worktree operation that times out or is aborted leaves
@@ -8915,6 +8918,28 @@ function codingWorkbenchEvidenceStoreOf(
   );
 }
 
+function resumeRecordedPatchCleanup(bundle: PersistenceBundle, correlationId: string): void {
+  if (process.platform !== "win32" || bundle.dispose === undefined) return;
+  const store = bundle.uiStore.patchCleanup;
+  if (!store?.windows) return;
+  const resolveRoot = createWorkspaceRootAccessResolver(bundle);
+  resumeWindowsPatchCleanup(
+    store,
+    (root, relativePath): boolean => {
+      if (isDenied(relativePath)) return false;
+      const access = workspaceRootAccessOrUndefined(resolveRoot(root, correlationId));
+      if (access?.canonicalRoot !== root) return false;
+      return (
+        access.kind === "managed-task" ||
+        bundle.uiStore.listProjects().some((project) => project.path === root)
+      );
+    },
+    (counts, error): void => {
+      recordChangesetCleanup(correlationId, counts, error);
+    },
+  );
+}
+
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
   const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
@@ -8936,6 +8961,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     bootstrapCorrelationId,
     projections.contentRedactString,
   );
+  resumeRecordedPatchCleanup(bundle, bootstrapCorrelationId);
   restoreRememberedActivations(
     options,
     runtimeConfig,

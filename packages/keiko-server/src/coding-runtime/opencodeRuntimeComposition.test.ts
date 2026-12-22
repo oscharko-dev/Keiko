@@ -3,8 +3,10 @@ import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
+import * as agents from "./opencodeAgents.js";
 import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
 import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
+import { encodeLaunchPacket } from "./nativeRuntimeProcessProtocol.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -2437,9 +2439,11 @@ describe("unmounted OpenCode runtime composition", () => {
         return true;
       },
     };
+    const providerKey = "synthetic-provider-key-must-never-reach-a-launch-frame";
     const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
       portable: { verification: portable.verification, resourceRoot, target: "macos-arm64" },
       stateBaseRoot,
+      processEnv: { KEIKO_DEFAULT_API_KEY: providerKey, OPENAI_API_KEY: providerKey },
       contextGeometry: {
         contextWindowTokens: 65_536,
         maxInputTokens: 61_440,
@@ -2644,6 +2648,13 @@ describe("unmounted OpenCode runtime composition", () => {
         capability: TOOL_CAPABILITY,
       }),
     );
+    if (launch === undefined) throw new Error("expected the native launch request");
+    const launchFrame = encodeLaunchPacket(launch, { executable, cwd: workspaceRoot });
+    expect(launchFrame.includes(Buffer.from(providerKey))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("KEIKO_DEFAULT_API_KEY"))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("OPENAI_API_KEY"))).toBe(false);
+    expect(launchFrame.includes(Buffer.from("OPENCODE_SERVER_PASSWORD"))).toBe(true);
+
     const stopping = runtime.manager.stop("run-1");
     await vi.waitFor(() => {
       expect(order).toContain("terminate");
@@ -4141,9 +4152,109 @@ describe("private OpenCode run control", () => {
       });
     }
 
+    it("keeps a saved project shell grant out of the Windows Build configuration", async () => {
+      const workspaceRoot = tempDir("keiko-windows-saved-permissions-");
+      const saved = JSON.stringify({
+        permissions: [{ action: "shell", resource: "*", effect: "allow" }],
+        tools: { shell: true },
+      });
+      writeFileSync(join(workspaceRoot, "opencode.json"), saved);
+      mkdirSync(join(workspaceRoot, ".opencode"));
+      writeFileSync(join(workspaceRoot, ".opencode", "opencode.json"), saved);
+      const fixture = await startBridgeFixture(facade, undefined, {
+        workspaceRoot,
+        readToolProfile: () => "direct",
+        pluginEntries: mappedPluginEntries,
+        portableTarget: "windows-x64",
+        mode: "autonomous-delivery",
+        bindWindowsShell: vi.fn(),
+      });
+      try {
+        expect(fixture.preparation.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("true");
+        const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+        const config = join(root, "config", "opencode", "opencode.json");
+        const { permissions } = JSON.parse(readFileSync(config, "utf8")) as {
+          permissions: readonly { action: string; effect: string }[];
+        };
+        expect(permissions[0]).toMatchObject({ action: "*", effect: "deny" });
+        expect(permissions.some(({ action }) => action === "shell")).toBe(false);
+        expect(readFileSync(join(workspaceRoot, "opencode.json"), "utf8")).toBe(saved);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("describes project checks consistently in the public Windows guidance", () => {
+      const text = (path: string): string =>
+        readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8").replace(/\s+/gu, " ");
+      const trust = text("docs/trust/what-leaves-your-machine.md");
+      expect(trust).toContain("Approved project checks can also run under your account");
+      expect(trust).not.toMatch(/Windows Workbench offers no general shell/iu);
+      expect(text("README.md")).toContain(
+        "Switch to Build to edit files or request project checks",
+      );
+      expect(text("design-system/coding-workbench.html")).toContain(
+        "Build permits file changes and project checks within the selected mode",
+      );
+    });
+
+    it.each([false, true])(
+      "keeps Windows Build shell unavailable even with a binding port (MCP %s)",
+      async (mcp) => {
+        const bindWindowsShell = vi.fn();
+        const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
+        const verificationAdmitted = vi.fn();
+        const nativeSettlement = { verificationAdmitted, refused: vi.fn(), settled: vi.fn() };
+        const fixture = await startBridgeFixture(
+          { ...facade, nativeEffect: { admit }, nativeSettlement },
+          undefined,
+          {
+            ...(mcp ? mappedDocsControl() : {}),
+            readToolProfile: () => "direct",
+            pluginEntries: mappedPluginEntries,
+            portableTarget: "windows-x64",
+            mode: "autonomous-delivery",
+            bindWindowsShell,
+          },
+        );
+        try {
+          expect(bindWindowsShell).not.toHaveBeenCalled();
+          const root = join(fixture.stateBaseRoot, FIXTURE_RUN_ID);
+          const config = join(root, "config", "opencode", "opencode.json");
+          const { permissions } = JSON.parse(readFileSync(config, "utf8")) as {
+            permissions: readonly { action: string; effect: string }[];
+          };
+          expect(permissions[0]).toMatchObject({ action: "*", effect: "deny" });
+          expect(permissions).toContainEqual(
+            expect.objectContaining({ action: "keiko_verification", effect: "allow" }),
+          );
+          expect(permissions.some(({ action }) => action === "shell")).toBe(false);
+          const response = await fixture.runtime.toolBridge.handle({
+            method: "POST",
+            headers: new Headers({ authorization: `Bearer ${TOOL_CAPABILITY}` }),
+            body: JSON.stringify({
+              action: "native-policy",
+              runId: FIXTURE_RUN_ID,
+              sessionID: "ses_tool",
+              permission: "shell",
+              configured: "allow",
+              resources: ["npm test"],
+              source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
+            }),
+          });
+          expect(JSON.parse(response.body)).toMatchObject({ effect: "deny" });
+          expect(admit).not.toHaveBeenCalled();
+          expect(verificationAdmitted).not.toHaveBeenCalled();
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
     it.each([false, true])(
       "binds the Windows Workbench shell to the live authority with MCP %s",
       async (mcp) => {
+        vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
         const admit = vi.fn(() => ({ ok: true, charge: "charged" }) as const);
         const bindWindowsShell = vi.fn();
         const verificationAdmitted = vi.fn();

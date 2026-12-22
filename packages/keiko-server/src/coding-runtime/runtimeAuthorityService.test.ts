@@ -2416,6 +2416,31 @@ describe("CodingRuntimeAuthorityService fail-closed mint and release guards", ()
     ).toMatchObject({ ok: true });
   });
 
+  it("refuses both issued local capabilities once the run ends", () => {
+    const authority = runService();
+    const minted = mint(authority);
+    if (!minted.ok) throw new Error("mint");
+    const credentials = [
+      [minted.modelGatewayCapability, "model-gateway"],
+      [minted.toolFacadeCapability, "tool-facade"],
+    ] as const;
+    for (const [credential, audience] of credentials) {
+      expect(authority.authenticateCapability(credential, audience, Date.parse(NOW))).toMatchObject(
+        {
+          ok: true,
+        },
+      );
+    }
+    expect(authority.revokeBeforeTerminate(minted.authorityRef.runId)).toBe(true);
+    for (const [credential, audience] of credentials) {
+      expect(authority.authenticateCapability(credential, audience, Date.parse(NOW))).toMatchObject(
+        {
+          ok: false,
+        },
+      );
+    }
+  });
+
   it("abandons only an unlaunched starting run and returns the slot to idle", () => {
     const authority = service();
     const minted = mint(authority, intent, false);

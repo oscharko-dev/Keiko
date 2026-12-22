@@ -1071,19 +1071,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   ): (() => boolean) | undefined {
     const authorized = workbenchAdmission(input);
     if (authorized === undefined) return undefined;
-    if (plan.steps.some((step) => step.kind === "targeted-test" && step.skipReason === undefined)) {
-      return this.targetedHostGuard(input, resolved, authorized, entry);
-    }
-    const needsTrust = plan.steps.some(runsPackageScript);
-    return (): boolean =>
-      authorized() && (!needsTrust || this.scriptTrust(resolved, input.autonomyMode).trusted);
+    if (!plan.steps.some((step) => step.skipReason === undefined)) return authorized;
+    return this.hostScriptGuard(resolved, authorized, entry);
   }
 
   // The first host check precedes the step, either at plan admission or after a proven
   // supervisor non-start. Only then can the tool wait for trust and retry. A later revocation
   // at the command slot must stop the admitted plan without replaying it.
-  private targetedHostGuard(
-    input: VerificationRunInput,
+  private hostScriptGuard(
     resolved: ResolvedVerificationWorkspace,
     authorized: () => boolean,
     entry: InFlightRun,
@@ -1091,7 +1086,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     let admitted = false;
     return (): boolean => {
       if (entry.pendingTrust || !authorized()) return false;
-      const decision = this.scriptTrust(resolved, input.autonomyMode, "targeted-host");
+      const decision = this.scriptTrust(resolved, undefined, "targeted-host");
       if (decision.trusted) {
         admitted = true;
         return true;

@@ -170,6 +170,36 @@ describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () =>
     },
   );
 
+  it.each([
+    "EDIT_WRITE_NOT_APPLIED",
+    "EDIT_WRITE_ROLLED_BACK",
+    "EDIT_CANCELLED_ROLLED_BACK",
+    "EDIT_LEASE_ROLLED_BACK",
+  ] as const)(
+    "returns %s to the tool without changing the prior workspace outcome",
+    async (refused) => {
+      const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        invocationRegistry: createCodingToolInvocationRegistry(),
+        cancelPendingByAuthorityRun: () => 0,
+      });
+      const signal = new AbortController().signal;
+      for (const prior of ["idle-succeeded", "idle-failed"] as const) {
+        if (prior === "idle-failed") {
+          coordinator.register(registration());
+          expect(coordinator.lease.claim(request())).toBe(true);
+          expect(coordinator.lease.complete(request(), false)).toBe(true);
+        }
+        expect(coordinator.register(registration())).toBe(true);
+        const result = coordinator.waitForMutation(request(), signal);
+        expect(coordinator.lease.claim(request())).toBe(true);
+        expect(coordinator.lease.complete(request(), false, { refused })).toBe(true);
+        await expect(result).resolves.toEqual({ refused });
+        await expect(coordinator.waitForIdle(signal)).resolves.toBe(prior);
+      }
+      coordinator.dispose();
+    },
+  );
+
   it("counts failed browser review separately from a preclaim refusal", async () => {
     const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
       invocationRegistry: createCodingToolInvocationRegistry(),

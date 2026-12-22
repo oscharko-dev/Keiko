@@ -1,6 +1,9 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 
-const WINDOWS_CHECK = "Keiko is checking whether the earlier Windows process has ended.";
+const ACKNOWLEDGE_INTERRUPTED_RUN =
+  "Open the interrupted run and choose “Acknowledge recovery” ({code}).";
+const WINDOWS_CHECK =
+  "The result of the Windows process check is still pending. The interrupted run stays in Coding History.";
 const WINDOWS_UNCONFIRMED =
   "Keiko could not confirm that the earlier process has ended. Files in this folder may still change. Check Task Manager or restart Windows.";
 
@@ -370,9 +373,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool profile",
   "codingWorkbench.info.toolProfile.native": "OpenCode native tools",
   "codingWorkbench.info.toolProfile.mappedPlan":
-    "Plan reads the project. In Build, the agent can edit files and request shell commands within the selected mode. Checks may run under your account.",
+    "Plan reads the project. In Build, the agent can edit files and request project checks within the selected mode. Checks may run with your account’s file and network access.",
   "codingWorkbench.info.toolProfile.mapped":
-    "The agent can edit files when the selected mode allows it. Checks require a protected runner. Plan and shell commands are unavailable.",
+    "The agent can edit files when the selected mode allows it. Available project checks depend on the runner. Plan is unavailable.",
   "codingWorkbench.info.modelReadiness": "Model readiness",
   "codingWorkbench.info.modelReadiness.verified": "Verified",
   "codingWorkbench.info.modelReadiness.partial": "Partly verified",
@@ -417,17 +420,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.eyebrow": "Autonomy",
   "codingWorkbench.mode.unconfirmed": "Awaiting server confirmation",
   "codingWorkbench.mode.governed-assist.short":
-    "Reads freely; asks before every file change and command",
+    "Reads and searches, with approval for edits and project checks",
   "codingWorkbench.mode.governed-assist.description":
-    "Reads and searches run freely; every file change and every command asks for approval, and there is no internet access. Git commit, push, and pull request are done by Keiko after separate approval, never by the agent's shell. Files outside the workspace and secret files such as .env and keys are never accessible.",
-  "codingWorkbench.mode.supervised-coding.short":
-    "Routine edits and vetted project commands run; other commands ask",
+    "The agent reads and searches within the task’s authority. Keiko asks before file edits and project checks. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
+  "codingWorkbench.mode.supervised-coding.short": "Routine edits and vetted project checks can run",
   "codingWorkbench.mode.supervised-coding.description":
-    "Routine workspace edits and vetted project commands run; other commands ask for approval, and there is no internet access. Git commit, push, and pull request are done by Keiko after separate approval, never by the agent's shell. Files outside the workspace and secret files such as .env and keys are never accessible.",
+    "The agent can make routine edits and request vetted project checks within the task’s authority. Keiko may ask for approval for other actions. Commit, push, and pull request each require separate approval. .env and private keys stay protected from the agent’s direct file access.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Works without asking within the task's authority; internet only here",
+    "Works without asking within the task’s authority",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "Files, commands, and the internet work without asking within the task's authority. Accepted Code-task commit, push, and draft pull request operations are done by Keiko within the validated Authority Envelope, never by the agent's shell. Files outside the workspace and secret files such as .env and keys are never accessible. Merge remains separately approval-gated.",
+    "The agent can act without asking within the task’s validated authority, including any network access that authority allows. For an accepted coding task, Keiko can commit, push, and open a draft pull request within that authority. Merge requires separate approval. .env and private keys stay protected from the agent’s direct file access.",
   "codingWorkbench.task.eyebrow": "Task",
   "codingWorkbench.task.title": "Describe the bounded coding task",
   "codingWorkbench.task.instructions": "Task instructions",
@@ -2104,10 +2106,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedBranchChanged":
     "The branch of this repository changed to {branch} outside Keiko after the window last read it, so nothing was started and nothing was changed ({code}). Keiko has read the checkout again and shows {branch} now. Check the branch, and press Start again.",
   "codingWorkbench.alert.startRefusedActiveRun": "Check the current run and try again ({code}).",
-  "codingWorkbench.hold.recovery-unacknowledged":
-    "Open the interrupted run and choose “Acknowledge recovery” ({code}).",
-  "codingWorkbench.hold.windows-cleanup-pending": `${WINDOWS_CHECK} ({code})`,
-  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} ({code})`,
+  "codingWorkbench.hold.recovery-unacknowledged": ACKNOWLEDGE_INTERRUPTED_RUN,
+  "codingWorkbench.hold.windows-cleanup-pending":
+    "The Windows process check was still pending. The interrupted run is still in Coding History. Open it, check recovery and try again ({code}).",
+  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} The interrupted run stays in Coding History. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko cannot confirm cleanup of the last run yet. Try again later ({code}).",
   "codingWorkbench.hold.run-executing":

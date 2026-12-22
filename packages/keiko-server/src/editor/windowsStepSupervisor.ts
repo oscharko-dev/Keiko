@@ -939,7 +939,11 @@ function workbenchStepProbe(
       return reason;
     }
     try {
-      return await (input.probeHelperLaunch ?? probeWindowsHelperLaunch)(copy.path, signal);
+      return await (input.probeHelperLaunch ?? probeWindowsHelperLaunch)(
+        copy.path,
+        signal,
+        copy.source,
+      );
     } finally {
       await discardCopy(copy, correlationId);
     }

@@ -1,7 +1,10 @@
 import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { CodingWorkbenchMessageCatalog } from "./coding-workbench-i18n.en";
 
-const WINDOWS_CHECK = "Keiko prüft, ob der frühere Windows-Prozess beendet ist.";
+const ACKNOWLEDGE_INTERRUPTED_RUN =
+  "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).";
+const WINDOWS_CHECK =
+  "Das Ergebnis der Windows-Prozessprüfung steht noch aus. Der unterbrochene Lauf bleibt im Coding-Verlauf.";
 const WINDOWS_UNCONFIRMED =
   "Keiko konnte nicht bestätigen, dass der frühere Prozess beendet ist. Dateien in diesem Ordner können sich noch ändern. Prüfe den Task-Manager oder starte Windows neu.";
 
@@ -398,9 +401,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile": "Tool-Profil",
   "codingWorkbench.info.toolProfile.native": "Native OpenCode-Tools",
   "codingWorkbench.info.toolProfile.mappedPlan":
-    "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Shell-Befehle anfordern. Prüfungen können unter deinem Konto laufen.",
+    "In Planen liest der Agent das Projekt. In Bauen kann er im gewählten Modus Dateien ändern und Projektprüfungen anfordern. Prüfungen können mit den Datei- und Netzwerkrechten deines Kontos laufen.",
   "codingWorkbench.info.toolProfile.mapped":
-    "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt. Prüfungen brauchen eine geschützte Umgebung. Planen und Shell-Befehle sind nicht verfügbar.",
+    "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt. Welche Projektprüfungen möglich sind, hängt von der Ausführungsumgebung ab. Planen ist nicht verfügbar.",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
   "codingWorkbench.info.modelReadiness.verified": "Geprüft",
   "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",
@@ -445,17 +448,17 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.mode.eyebrow": "Autonomie",
   "codingWorkbench.mode.unconfirmed": "Warten auf Serverbestätigung",
   "codingWorkbench.mode.governed-assist.short":
-    "Liest frei; fragt vor jeder Dateiänderung und jedem Befehl",
+    "Liest und sucht. Änderungen und Projektprüfungen brauchen Genehmigung.",
   "codingWorkbench.mode.governed-assist.description":
-    "Lesen und Suchen laufen ohne Rückfrage; jede Dateiänderung und jeder Befehl erfordern eine Genehmigung, Internetzugriff gibt es nicht. Git-Commit, -Push und Pull Request übernimmt Keiko nach separater Genehmigung, nie die Shell des Agenten. Dateien außerhalb des Arbeitsbereichs und geheime Dateien wie .env und Schlüssel sind nie zugänglich.",
+    "Der Agent liest und sucht im Rahmen der Aufgabenbefugnis. Keiko fragt vor Dateiänderungen und Projektprüfungen. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
   "codingWorkbench.mode.supervised-coding.short":
-    "Routinemäßige Änderungen und geprüfte Projektbefehle laufen; andere Befehle fragen",
+    "Routineänderungen und vorgesehene Projektprüfungen sind möglich",
   "codingWorkbench.mode.supervised-coding.description":
-    "Routinemäßige Änderungen im Arbeitsbereich und geprüfte Projektbefehle laufen; andere Befehle erfordern eine Genehmigung, Internetzugriff gibt es nicht. Git-Commit, -Push und Pull Request übernimmt Keiko nach separater Genehmigung, nie die Shell des Agenten. Dateien außerhalb des Arbeitsbereichs und geheime Dateien wie .env und Schlüssel sind nie zugänglich.",
+    "Der Agent kann im Rahmen der Aufgabenbefugnis Routineänderungen vornehmen und vorgesehene Projektprüfungen anfordern. Bei anderen Aktionen kann Keiko um Genehmigung bitten. Commit, Push und Pull Request brauchen jeweils eine separate Genehmigung. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
   "codingWorkbench.mode.autonomous-delivery.short":
-    "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis; Internet nur hier",
+    "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis",
   "codingWorkbench.mode.autonomous-delivery.description":
-    "Dateien, Befehle und Internet funktionieren ohne Rückfrage im Rahmen der Aufgabenbefugnis. Akzeptierte Code-Task-Vorgänge zum Committen, Pushen und Erstellen eines Draft-Pull-Requests übernimmt Keiko innerhalb des validierten Authority Envelope, nie die Shell des Agenten. Dateien außerhalb des Arbeitsbereichs und geheime Dateien wie .env und Schlüssel sind nie zugänglich. Merge bleibt separat genehmigungspflichtig.",
+    "Der Agent kann im Rahmen der bestätigten Aufgabenbefugnis ohne Rückfrage arbeiten. Das gilt auch für erlaubte Netzwerkzugriffe. Für eine angenommene Coding-Aufgabe kann Keiko im selben Rahmen committen, pushen und einen Pull-Request-Entwurf öffnen. Für einen Merge ist eine separate Genehmigung erforderlich. Dateien wie .env und private Schlüssel bleiben beim direkten Dateizugriff des Agenten geschützt.",
   "codingWorkbench.task.eyebrow": "Aufgabe",
   "codingWorkbench.task.title": "Begrenzte Coding-Aufgabe beschreiben",
   "codingWorkbench.task.instructions": "Aufgabenanweisungen",
@@ -2171,10 +2174,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Branch dieses Repositorys wurde außerhalb von Keiko auf {branch} gewechselt, nachdem das Fenster ihn zuletzt gelesen hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko hat den Checkout erneut gelesen und zeigt jetzt {branch}. Prüfe den Branch und drücke erneut auf Start.",
   "codingWorkbench.alert.startRefusedActiveRun":
     "Prüfe den aktuellen Lauf und versuche es erneut ({code}).",
-  "codingWorkbench.hold.recovery-unacknowledged":
-    "Öffne den unterbrochenen Lauf und wähle „Wiederherstellung bestätigen“ ({code}).",
-  "codingWorkbench.hold.windows-cleanup-pending": `${WINDOWS_CHECK} ({code})`,
-  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} ({code})`,
+  "codingWorkbench.hold.recovery-unacknowledged": ACKNOWLEDGE_INTERRUPTED_RUN,
+  "codingWorkbench.hold.windows-cleanup-pending":
+    "Die Prüfung des Windows-Prozesses war noch offen. Der unterbrochene Lauf steht weiter im Coding-Verlauf. Öffne ihn, prüfe die Wiederherstellung und versuche es erneut ({code}).",
+  "codingWorkbench.hold.windows-cleanup-unconfirmed": `${WINDOWS_UNCONFIRMED} Der unterbrochene Lauf bleibt im Coding-Verlauf. ${ACKNOWLEDGE_INTERRUPTED_RUN}`,
   "codingWorkbench.hold.runtime-slot-held":
     "Keiko kann das Aufräumen nach dem letzten Lauf noch nicht bestätigen. Versuche es später erneut ({code}).",
   "codingWorkbench.hold.run-executing":

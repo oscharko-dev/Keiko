@@ -4585,7 +4585,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     readonly workspaceId: string;
     readonly lease: NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
     readonly diagnostics: ServerDiagnosticRecord[];
-    readonly apply: () => EditorAgentActionResult;
+    readonly apply: () => Promise<EditorAgentActionResult>;
   }
 
   function localEditBinding(
@@ -4668,7 +4668,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       workspaceId,
       lease,
       diagnostics,
-      apply: (): EditorAgentActionResult =>
+      apply: (): Promise<EditorAgentActionResult> =>
         applyRuntimeChangeset(
           {
             action,
@@ -4697,9 +4697,9 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
 
   it.each(["local", "folder"])(
     "applies a projected lease to the run-bound %s workspace after selection clears",
-    (kind) => {
+    async (kind) => {
       const edit = boundLocalEdit(kind, "none");
-      expect(edit.apply().status).toBe("succeeded");
+      expect((await edit.apply()).status).toBe("succeeded");
       expect(edit.getBoundWorkspace).toHaveBeenCalledWith(edit.workspaceId, "runtime-run-4682");
       expect(edit.getActive).not.toHaveBeenCalled();
       expect(edit.lease.claim).toHaveBeenCalledOnce();
@@ -4710,12 +4710,12 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
 
   it.each(["absent", "wrong-run", "binding", "root", "foreign", "drift", "lookup", "claim"])(
     "denies a projected lease with %s and records its body-free cause",
-    (fault) => {
+    async (fault) => {
       const edit = boundLocalEdit("local", fault);
       const sink = createBufferedServerLogSink();
       setServerLogger(createServerLogger({ sink, level: "info" }));
       try {
-        expect(edit.apply().status).toBe("failed");
+        expect((await edit.apply()).status).toBe("failed");
         expect(edit.getActive).not.toHaveBeenCalled();
         expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
         expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B0\n");

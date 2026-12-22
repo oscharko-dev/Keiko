@@ -1,3 +1,4 @@
+import { bindDraftRenewal } from "../coding-runtime/codingRuntimeDraftDeliveryStore.js";
 import { sameVerifiedCheckout } from "./verifiedCommitFacts.js";
 import {
   approvalRequestIsLive,
@@ -443,9 +444,9 @@ export class DraftDeliveryController implements DraftDeliveryService {
   ): Promise<CodingRuntimeDeliveryResult> | undefined {
     if (prior?.binding.headSha !== binding.headSha || prior.phase === "recovery-required")
       return undefined;
-    return prior.phase !== "push-proposed" || this.review(prior.proposalId) !== undefined
-      ? Promise.resolve(recorded(prior))
-      : this.reconcileCurrent(context);
+    return prior.phase === "push-proposed"
+      ? this.repeatedProposal(context, prior, binding)
+      : Promise.resolve(recorded(prior));
   }
   private async pushProposal(
     context: DraftDeliveryRunContext,
@@ -497,7 +498,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
     if (recordRefusal !== undefined) return unavailable(recordRefusal);
     const binding = pullRequestBindingOf(current.binding);
     await assertDraftLocalCandidate(this.options, context, binding);
-    if (this.samePrProposal(current, title)) return recorded(current);
+    if (current.phase === "pr-proposed")
+      return this.repeatedProposal(context, current, binding, title);
     if (current.phase !== "pushed") return this.reconcileCurrent(context);
     const remote = await readDraftRemoteState(this.options, context, binding);
     assertKnownDraftIdentity(current, remote);
@@ -565,10 +567,30 @@ export class DraftDeliveryController implements DraftDeliveryService {
       return [];
     }
   }
-  private samePrProposal(record: DraftDeliveryRecord, title: string): boolean {
-    if (record.phase !== "pr-proposed") return false;
-    const proposal = this.review(record.proposalId);
-    return proposal?.command.kind === "pr-create" && proposal.command.title === title;
+  private repeatedProposal(
+    context: DraftDeliveryRunContext,
+    record: DraftDeliveryRecord,
+    binding: DraftDeliveryBinding,
+    title?: string,
+  ): Promise<CodingRuntimeDeliveryResult> {
+    const proposal = this.proposal;
+    if (
+      proposal === undefined ||
+      !sameDraftRecord(record, proposal.record) ||
+      !sameVerifiedCheckout(context, proposal.checkout) ||
+      (proposal.command.kind === "pr-create" && proposal.command.title !== title)
+    )
+      return this.reconcileCurrent(context);
+    if (this.review(record.proposalId) !== undefined) return Promise.resolve(recorded(record));
+    const next = proposalRecord(this.options, binding, proposal.command, record);
+    if (!bindDraftRenewal(proposal, next)) return this.reconcileCurrent(context);
+    // Preserve the reviewed bytes and expected remote head. Execution rechecks both under
+    // a new, separately approved binding. A restart has no in-memory withdrawal proof.
+    storeDraft(this.options, context, next, record.revision);
+    const review = { ...proposal.review, record: next };
+    return Promise.resolve(
+      this.acceptProposal(context, next, proposal.command, review, proposal.expectedRemoteHead),
+    );
   }
   private pullRequestProposal(
     context: DraftDeliveryRunContext,

@@ -152,10 +152,13 @@ bootstrap as `registry-unusable`.
 
 1.23 — #4931 amends D21 (2026-12-21, owner decision): corporate application control (AppLocker,
 WDAC, allowlisting) can block the unsigned per-run supervisor copy. Before Windows launch Keiko
-runs the verified copy in `--probe-stdio-owner` mode. It retries an exit, timeout or mismatched
-answer once. A process creation refusal at the probe or the actual launch, or two unsuccessful
-probe responses, selects a plain child after admission checks. Cancellation, host resource errors
-and trust failures do not authorize a fallback. That tree
+runs the verified copy in `--probe-stdio-owner` mode without a launch frame or run environment.
+Keiko remembers the response for that installed file and version until Keiko exits. A new copy
+of the same source does not open a second probe process. An exit without an answer, a wrong answer
+and silence until the startup deadline are recorded separately. Keiko closes its end of the
+probe pipes and leaves an unidentified process untouched. A process creation refusal at the
+probe or actual launch, or an unsuccessful probe response, selects a plain child after admission
+checks. Cancellation, host resource errors and trust failures do not authorize a fallback. That tree
 has no AppContainer, no network confinement and no Job Object: it is guarded by Keiko's own
 controls (the runtime's egress environment, the workspace write guard, approvals before commands)
 and ends under the identity and cleanup checks in D21. Its sandbox attestation carries `isolation:
@@ -1537,12 +1540,13 @@ monitor refusal before a Seatbelt launch.
 Keiko samples the Windows supervisor's family at creation and at the existing descendant
 polling interval while it lives. These samples share a reader. On supervisor exit Keiko waits
 for the in-flight sample and closes its reader. An independent process list must wait for this
-close and meet the existing deadline. Only supervisor exit and clean control EOF without a receipt
+close. Its existing shutdown budget starts when observation begins, after the verifier check. Only supervisor exit and clean control EOF without a receipt
 allow an independent check. Only a complete LAUNCHED binds the job name for the verifier,
-whose command can terminate that job. If the verifier cannot start or itself exits with an
-empty, drained control stream, Keiko checks a fresh process table. Before LAUNCHED the same
-table check is the only permitted operation. A malformed receipt, a refusal packet or a live
-supervisor cannot authorize this path. A timeout before verifier dispatch leaves the original
+whose command can terminate that job. A fresh process table is permitted if the verifier
+cannot start, exits with an empty drained control stream, or reaches its deadline before or
+after dispatch without reply bytes or control damage. Before LAUNCHED the same
+table check is the only permitted operation. A partial or malformed receipt, a refusal
+packet or a live supervisor cannot authorize this path. A timeout before verifier dispatch leaves the original
 check available on explicit recovery. A timeout after dispatch does not permit another dispatch.
 
 A table check never sends signals. It excludes the supervisor identity (or its PID
@@ -1571,8 +1575,10 @@ process ID creates no such obligation.
 
 When Windows cannot provide any process list, the server can observe only the plain child's exit.
 The reader must be absent, fail at creation without receiving a process ID, or report an
-explicit `AccessDenied` from the WMI query. An error code alone cannot establish that a process
-was created or identify a policy decision. A WMI denial requires a matching sequence,
+explicit `AccessDenied` from the WMI query. Host resource exhaustion at reader creation is
+inconclusive. The next scheduled poll or Stop can request a fresh list. A later policy refusal
+alone cannot turn that earlier failure into proof of a root-only exit. An error code alone cannot
+establish that a process was created or identify a policy decision. A WMI denial requires a matching sequence,
 drained pipes and the reader's
 designated exit code within the original deadline. When the first reader is conclusively refused,
 the same plain run keeps that decision through Stop. It never respawns a refused reader on a
@@ -1599,6 +1605,13 @@ the observed family afterwards. A missing identity, refused query, mismatch or u
 stop leaves a notice that files may still change. Check Task Manager or restart Windows.
 Acknowledging the notice releases the run through the ordinary recovery rule. It does not
 certify that a process ended. An already acknowledged run is never targeted again.
+
+Keiko saves a pending check before querying Windows. If saving the result fails, the
+bootstrap actor retries the same result once and retains it for later status reads in
+any Workbench window. These retries never repeat the query or tree stop. A pending
+row continues to hold the slot and refuses acknowledgment. Confirmation of an uncertain
+result requires the revision of the notice shown to the person. A pending view or an older
+window cannot confirm a notice disclosed while the server reads the acknowledgment request.
 
 **Follow-up after 1.7.3.** Windows can reuse the PID between the last observation and
 `taskkill`. The two operations are not atomic. A later change must bind the stop itself to
@@ -1714,12 +1727,18 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     therefore gives each granted directory a `subst` drive letter in the user's logon session
     (`subst.exe` from System32, letters from `Z:` down, a refused letter skipped), and
     keiko-tools names the image, the working directory, the arguments and every variable through
-    those letters; the grants keep the real paths, where the access entries live. A `.cmd`
-    launcher's command line reaches cmd.exe caret-escaped, so a granted directory that ends an
-    argument is followed by `^"` rather than `"`; it is named through its letter all the same
-    (#4492: Maven's `-Dmaven.repo.local.tail` kept the real profile path, and the resolver's
-    `toRealPath` walk ended in a `NullPointerException`). The walk then starts at the granted
-    directory itself. The letters are removed when the step ends; a step
+    those letters. The grants keep the real paths, where the access entries live. For a `.cmd`
+    or `.bat` launcher, Keiko checks the original path and arguments and identifies npm shims
+    before mapping. It substitutes the granted roots in the launcher path and each raw argument
+    before assembling the escaped command line. The verified System32 `cmd.exe` keeps its
+    original path even when a grant overlaps it. Spaces and apostrophes inside a raw argument
+    can continue a folder name. Commas and semicolons separate paths only before a drive-absolute
+    entry or, for commas, inside Maven's `-Dmaven.repo.local.tail` list.
+    Each `PATH` entry is mapped only if the entire directory belongs to a grant.
+    A shim still receives the escaping its second parse requires. Spaces, brackets, ampersands and
+    carets in the real folder cannot hide the grant from the mapping. A directory at the end of an argument
+    such as Maven's `-Dmaven.repo.local.tail` is named through its letter too (#4492). The walk
+    starts at the granted directory itself. The letters are removed when the step ends. A step
     without free letters is refused as isolation unavailable, and
     `editor.verification.windows-step-drives` records the counts. Measured the same day: Node.js
     `require` and `realpath`, `npm -v`, `java -version`, `javac --release 21` and an offline

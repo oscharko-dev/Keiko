@@ -254,6 +254,12 @@ export type {
   ConstrainedPowerShellProgram,
   WindowsProgramObserver,
 } from "./windows-powershell-program.js";
+export {
+  detachUnconfirmedWindowsProgram,
+  waitForWindowsProgramStart,
+  WINDOWS_PROGRAM_START_MS,
+  type WindowsProgramStart,
+} from "./windows-program-start.js";
 export type { WindowsBrowserApp, WindowsUrlOpener } from "./windows-url-opener.js";
 export type {
   WindowsShortcutCommandOptions,

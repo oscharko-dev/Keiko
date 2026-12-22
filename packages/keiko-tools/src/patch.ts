@@ -5,6 +5,7 @@
 // (ADR-0006 D4). node:fs is never imported here — reads go through WorkspaceFs, writes through
 // WorkspaceWriter, both injected.
 
+import { dirname } from "node:path";
 import {
   containedRealPathInfo,
   isDenied,
@@ -31,7 +32,7 @@ import {
 } from "./errors.js";
 import {
   discardCommittedWrites,
-  reportPendingAlias,
+  reportPendingAliases,
   type PatchCleanupStore,
   type PatchCleanupReporter,
 } from "./patch-cleanup.js";
@@ -46,6 +47,7 @@ import {
 } from "./patch-text-view.js";
 import {
   createContainedNodeWorkspaceWriter,
+  forgetAbsentReservations,
   IncompleteWriteError,
   type RetainedChange,
   type WorkspaceWriter,
@@ -1143,11 +1145,53 @@ function inPlaceUndo(
   };
 }
 
-function writePrecondition(fs: WorkspaceFs, plan: PlannedWrite): () => boolean {
+function writePrecondition(
+  fs: WorkspaceFs,
+  plan: PlannedWrite,
+): (when?: "after-failure") => boolean {
   const { absolute, sourceStat } = plan;
-  if (sourceStat === undefined) return () => !fs.exists(absolute);
+  if (sourceStat === undefined)
+    return (when) =>
+      when === "after-failure" && process.platform === "win32"
+        ? confirmedVacancy(fs, absolute)
+        : !fs.exists(absolute);
   const canonical = fs.realPath(absolute);
-  return () => isWorkspacePathSnapshotCurrent(fs, absolute, canonical, sourceStat);
+  const current = (): boolean =>
+    isWorkspacePathSnapshotCurrent(fs, absolute, canonical, sourceStat);
+  if (process.platform !== "win32" || plan.kind === "delete") return current;
+  return (when) =>
+    current() &&
+    (when !== "after-failure" || (confirmedOriginalBytes(fs, canonical, plan) && current()));
+}
+
+// A failed Windows publication can leave a private staging file. Verify the destination
+// independently before reporting no write. exists() also answers false on access errors.
+function confirmedVacancy(fs: WorkspaceFs, path: string): boolean {
+  try {
+    fs.stat(path);
+    return false;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
+  }
+}
+
+function confirmedOriginalBytes(fs: WorkspaceFs, path: string, plan: PlannedWrite): boolean {
+  if (plan.original === undefined || !plan.sourceStat?.fileIdentity) return false;
+  try {
+    const bytes = Buffer.from(plan.original, "utf8");
+    const read = fs.readFileUtf8WithinRootSameDescriptor?.(
+      dirname(path),
+      path,
+      bytes.length,
+      "reject",
+      "complete",
+    );
+    return (
+      read?.bytes?.equals(bytes) === true && read.stat.fileIdentity === plan.sourceStat.fileIdentity
+    );
+  } catch (cause) {
+    throw new IncompleteWriteError("could not verify the original after refusal", { cause });
+  }
 }
 
 function completionWithoutReceipt(
@@ -1169,6 +1213,7 @@ function applyOne(
   plan: PlannedWrite,
   requireEffect: () => void,
   done: CompletedWrite[],
+  onCleanup: ApplyDeps["onCleanup"],
 ): void {
   requireEffect();
   const before = done.length;
@@ -1191,12 +1236,13 @@ function applyOne(
       writer.writeFileUtf8(plan.absolute, plan.newContent ?? "", {
         expected: plan.sourceStat,
         original: plan.original,
+        onCleanup,
         retain,
       });
     }
   } catch (cause) {
     // An adapter that failed without forwarding retention may already have published.
-    if (done.length === before && !unchanged()) {
+    if (done.length === before && !unchanged("after-failure")) {
       throw new IncompleteWriteError("could not confirm publication", { cause });
     }
     throw cause;
@@ -1228,14 +1274,19 @@ function commit(
   fs: WorkspaceFs,
   plans: readonly PlannedWrite[],
   requireEffect: () => void,
-  { onRollback, onCleanup }: Pick<ApplyDeps, "onRollback" | "onCleanup">,
+  {
+    onRollback,
+    onCleanup,
+    cleanupStore,
+  }: Pick<ApplyDeps, "onRollback" | "onCleanup" | "cleanupStore">,
+  root: string,
 ): readonly CompletedWrite[] {
   const done: CompletedWrite[] = [];
   let path = "";
   try {
     for (const plan of plans) {
       path = plan.path;
-      applyOne(writer, fs, plan, requireEffect, done);
+      applyOne(writer, fs, plan, requireEffect, done, onCleanup);
       requireEffect();
     }
     return done;
@@ -1247,8 +1298,7 @@ function commit(
     } catch {
       outcome = "incomplete";
     }
-    const pending = done.at(-1)?.retained?.pendingAlias;
-    if (pending !== undefined) reportPendingAlias(pending.cause, onCleanup);
+    reportPendingAliases(done, root, cleanupStore, onCleanup);
     return reportRollback(error, path, outcome, onRollback);
   }
 }
@@ -1296,6 +1346,80 @@ function summarize(plans: readonly PlannedWrite[]): PatchApplyResult {
   };
 }
 
+function patchWriters(
+  root: string,
+  writer: WorkspaceWriter | undefined,
+): {
+  writer: WorkspaceWriter;
+  local?: ReturnType<typeof createContainedNodeWorkspaceWriter>;
+} {
+  if (writer) return { writer };
+  const local = createContainedNodeWorkspaceWriter(root);
+  return { writer: local, local };
+}
+
+// Even an SQLite commit or observer failure after verified publication must never
+// turn a completed edit into a request to repeat that edit.
+function cleanupWarning(
+  result: PatchApplyResult,
+  error: unknown,
+  report: ApplyDeps["onCleanup"],
+): PatchApplyResult {
+  const previous = result.cleanup ?? { pendingCount: 0, storeFailureCount: 0, recoveredCount: 0 };
+  const cleanup = { ...previous, storeFailureCount: previous.storeFailureCount + 1 };
+  try {
+    report?.({ ...cleanup }, error);
+  } catch {
+    return { ...result, cleanup: { ...cleanup, reportFailed: true } };
+  }
+  return { ...result, cleanup };
+}
+
+function reportReservationFailure(report: ApplyDeps["onCleanup"], error: unknown): void {
+  try {
+    report?.({ pendingCount: 0, storeFailureCount: 1, recoveredCount: 0 }, error);
+  } catch {
+    throw error;
+  }
+}
+
+function publishPatch(
+  local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
+  plans: readonly PlannedWrite[],
+  deps: ApplyDeps,
+  requireEffect: () => void,
+  publish: () => PatchApplyResult,
+): PatchApplyResult {
+  const store = deps.cleanupStore;
+  if (!local || !store?.windows || process.platform !== "win32") return publish();
+  using temps = new DisposableStack();
+  let result: PatchApplyResult | undefined;
+  try {
+    const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup);
+    requireEffect();
+    const publication = { started: false };
+    try {
+      store.windows.run(records, () => {
+        publication.started = true;
+        try {
+          result = publish();
+        } finally {
+          temps.dispose();
+          forgetAbsentReservations(records, store);
+        }
+      });
+    } catch (error) {
+      if (!publication.started) reportReservationFailure(deps.onCleanup, error);
+      throw error;
+    }
+  } catch (error) {
+    if (result === undefined) throw error;
+    return cleanupWarning(result, error, deps.onCleanup);
+  }
+  if (!result) throw new Error("patch staging did not invoke publication");
+  return result;
+}
+
 // Applies a validated patch atomically. Fail-closed: no write unless applyEnabled === true.
 // Order: gate → validate → abort check → plan (pure) → write with multi-file rollback.
 export function applyPatch(
@@ -1309,7 +1433,7 @@ export function applyPatch(
   const { signal, beforeEffect } = deps;
   const requireEffect = patchEffectGuard(signal, beforeEffect);
   const fs = deps.fs ?? nodeWorkspaceFs;
-  const writer = deps.writer ?? createContainedNodeWorkspaceWriter(workspace.root);
+  const { writer, local } = patchWriters(workspace.root, deps.writer);
   const allowOverwrite = deps.allowOverwrite ?? false;
   const validation = validatePatch(workspace, diff, {
     fs,
@@ -1328,9 +1452,11 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  const done = commit(writer, fs, plans, requireEffect, deps);
-  // Past the final guard every effect has committed. A discard may already have destroyed
-  // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
-  const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
-  return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
+  return publishPatch(local, plans, deps, requireEffect, () => {
+    const done = commit(writer, fs, plans, requireEffect, deps, workspace.root);
+    // Past the final guard every effect has committed. A discard may already have destroyed
+    // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
+    const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
+    return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
+  });
 }

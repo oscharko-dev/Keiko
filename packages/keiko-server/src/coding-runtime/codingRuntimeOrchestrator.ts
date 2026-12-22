@@ -1994,6 +1994,12 @@ function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
   return { ok: false, failureCode: "active-run-conflict", slotHold };
 }
 
+function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
+  return reason === "absent" || reason === "rebooted" || reason === "stopped"
+    ? "done"
+    : "unconfirmed";
+}
+
 function awaitingRecoveryAcknowledgement(snapshot: CodingRuntimeSnapshot | undefined): boolean {
   return snapshot?.state === "recovery-required" && codingRunHoldsSlot(snapshot);
 }
@@ -2715,6 +2721,13 @@ export class CodingRuntimeOrchestrator {
   private activeRunId: string | undefined;
   // Stop and takeover run outside the serial lane. Their manager result owns the settlement.
   private endingRunId: string | undefined;
+  // A failed settlement may outlive the write lock. Only its recovery write may be retried.
+  private pendingRecoveryRunId: string | undefined;
+  private unpublishedTransition:
+    Pick<CodingRuntimeSnapshot, "runId" | "state" | "revision"> | undefined;
+  // Recovery retains the active slot. Distinguish an already published recovery from
+  // a committed row whose store reply was lost before settlement ran.
+  private finalizedRecoveryRunId: string | undefined;
   /**
    * The start in preparation, from the turn its scope is captured until it is active or refused:
    * its task is held and its workspace is busy before any run exists, so another Workbench can
@@ -2901,7 +2914,7 @@ export class CodingRuntimeOrchestrator {
   startHold(): CodingWorkbenchSlotHold {
     const current = this.current();
     if (current?.state === "recovery-required" && codingRunHoldsSlot(current))
-      return recoverySlotHold(current);
+      return recoverySlotHold(this.persistWindowsCleanup(current));
     return this.workspaceSelectionBlock()?.cause ?? "runtime-slot-held";
   }
 
@@ -3325,7 +3338,8 @@ export class CodingRuntimeOrchestrator {
   }
   snapshot(): PublicSnapshot {
     const active = this.current();
-    if (active !== undefined) return this.publicSnapshotWithDescription(active);
+    if (active !== undefined)
+      return this.publicSnapshotWithDescription(this.persistWindowsCleanup(active));
     const settled =
       this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
     return this.publicSnapshotWithDescription(settled);
@@ -3342,13 +3356,16 @@ export class CodingRuntimeOrchestrator {
     return startupMemoryWait === undefined ? snapshot : { ...snapshot, startupMemoryWait };
   }
   getSnapshot(runId: string): PublicSnapshot | undefined {
+    this.retryRecoveryWrite(runId);
     const snapshot = this.deps.snapshots.get(runId);
-    return snapshot ? this.publicSnapshotWithDescription(snapshot) : undefined;
+    return snapshot
+      ? this.publicSnapshotWithDescription(this.persistWindowsCleanup(snapshot))
+      : undefined;
   }
 
   retainedRunRecords(): CodingRetainedRunRecords {
     return {
-      snapshot: (record) => this.publicSnapshotWithDescription(record),
+      snapshot: (record) => this.publicSnapshotWithDescription(this.persistWindowsCleanup(record)),
       idle: () => this.projection.idle(),
       end: (record, kind, input, purge): CodingRuntimeOrchestratorResult => {
         const parsed = this.parseEndRequest(kind, input);
@@ -4091,7 +4108,8 @@ export class CodingRuntimeOrchestrator {
       current.state !== "recovery-required"
     )
       return this.fail("invalid-intent");
-    if (current.windowsCleanup === "pending") return slotRefusal("windows-cleanup-pending");
+    const hold = this.recoveryAcknowledgementHold(current, parsed.value.expectedRevision);
+    if (hold !== undefined) return slotRefusal(hold);
     const acknowledged = this.deps.snapshots.acknowledgeRecovery(runId, this.now().toISOString());
     if (acknowledged.terminalAt !== undefined) {
       this.forgetTerminalRunState(runId);
@@ -4100,6 +4118,19 @@ export class CodingRuntimeOrchestrator {
     }
     this.recordAcknowledgement(acknowledged, false);
     return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
+  }
+
+  private recoveryAcknowledgementHold(
+    current: CodingRuntimeSnapshot,
+    expectedRevision: number | undefined,
+  ): CodingWorkbenchSlotHold | undefined {
+    if (current.windowsCleanup === "pending")
+      return recoverySlotHold(this.persistWindowsCleanup(current));
+    // Reading the record for HTTP admission can save the result. The request can only
+    // confirm a Windows warning if the caller acted on the now-visible revision.
+    if (expectedRevision === undefined && current.windowsCleanup !== "unconfirmed")
+      return undefined;
+    return expectedRevision === current.revision ? undefined : recoverySlotHold(current);
   }
 
   private recordAcknowledgement(acknowledged: CodingRuntimeSnapshot, restored: boolean): void {
@@ -4150,27 +4181,33 @@ export class CodingRuntimeOrchestrator {
     event: CodingWorkbenchRuntimeEvent,
   ): Promise<CodingRuntimeOrchestratorResult> {
     const current = this.current();
-    if (event.runId !== current?.runId) {
-      const settled = this.deps.snapshots.get(event.runId);
-      if (event.kind === "runtime-stopped" && settled && isTerminalRuntimeState(settled.state)) {
-        this.deps.activityLog?.write(
-          activityLogEvent(
-            CODING_RUNTIME_LATE_TERMINAL_OPERATION,
-            { correlationId: runtimeDiagnosticCorrelationId(event.runId) },
-            { runId: event.runId, settledState: settled.state },
-          ),
-        );
-        return { ok: true, snapshot: this.publicSnapshotWithDescription(settled) };
-      }
-      recordRuntimeEventDropped(this.deps.activityLog, event, current);
-      return this.fail("invalid-intent");
-    }
+    if (this.pendingRecoveryRunId === event.runId) return this.fail("runtime-failed");
+    if (event.runId !== current?.runId) return this.ingestInactiveEvent(event, current);
     const recovery = await this.ingestRecoveryEvent(current, event);
     if (recovery !== undefined) return recovery;
     if (event.kind === "failure-redacted") return this.ingestFailureRedacted(current, event);
     this.observeVerificationSummary(current, event);
     const paused = await this.ingestPausedEvent(current, event);
     return paused ?? this.ingestActiveEvent(current, event);
+  }
+
+  private ingestInactiveEvent(
+    event: CodingWorkbenchRuntimeEvent,
+    current: CodingRuntimeSnapshot | undefined,
+  ): CodingRuntimeOrchestratorResult {
+    const settled = this.deps.snapshots.get(event.runId);
+    if (event.kind === "runtime-stopped" && settled && isTerminalRuntimeState(settled.state)) {
+      this.deps.activityLog?.write(
+        activityLogEvent(
+          CODING_RUNTIME_LATE_TERMINAL_OPERATION,
+          { correlationId: runtimeDiagnosticCorrelationId(event.runId) },
+          { runId: event.runId, settledState: settled.state },
+        ),
+      );
+      return { ok: true, snapshot: this.publicSnapshotWithDescription(settled) };
+    }
+    recordRuntimeEventDropped(this.deps.activityLog, event, current);
+    return this.fail("invalid-intent");
   }
 
   private ingestFailureRedacted(
@@ -4668,7 +4705,7 @@ export class CodingRuntimeOrchestrator {
       (error: unknown): void => {
         this.deps.safeActivityProjection?.markUnavailable(runId);
         recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "settlement-failed", error);
-        void this.serial(() => this.recoverFailedSettlement(runId));
+        void this.serialValue(() => this.recoverFailedSettlement(runId));
       },
     );
   }
@@ -4678,15 +4715,44 @@ export class CodingRuntimeOrchestrator {
    * projection is recovery-required (audit 2026-10, finding 11). The run may have settled through
    * another path meanwhile; then nothing is left to recover.
    */
-  private recoverFailedSettlement(runId: string): Promise<void> {
-    const live = this.current();
-    if (live?.runId !== runId || live.state === "recovery-required") return Promise.resolve();
+  private recoverFailedSettlement(runId: string): CodingRuntimeOrchestratorResult {
     try {
-      this.transition(live, "recovery-required", "recovery-required");
+      const row = this.deps.snapshots.get(runId);
+      if (!row || this.hasActiveRunChanged(runId)) return this.fail("runtime-failed");
+      // A failure after commit must not reopen an ended run or overwrite its result.
+      if (TERMINAL_STATES.has(row.state) || row.state === "recovery-required")
+        return this.committedSettlement(row);
+      if (this.activeRunId !== runId) return this.fail("runtime-failed");
+      const recovery = this.transition(row, "recovery-required", "recovery-required");
+      if (!recovery.ok) this.deferRecoveryWrite(runId);
+      return recovery;
     } catch (error) {
+      this.deferRecoveryWrite(runId);
       recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "settlement-failed", error);
+      return this.fail("runtime-failed");
     }
-    return Promise.resolve();
+  }
+
+  private deferRecoveryWrite(runId: string): void {
+    if (this.activeRunId !== runId) return;
+    this.pendingRecoveryRunId = runId;
+    // A takeover may still have an awaiting-approval row until the store recovers.
+    this.dropActiveApproval(runId);
+    this.queuedApprovals.delete(runId);
+  }
+
+  private committedSettlement(row: CodingRuntimeSnapshot): CodingRuntimeOrchestratorResult {
+    if (this.activeRunId === row.runId && this.finalizedRecoveryRunId !== row.runId) {
+      this.publishIfStoreReplyLost(row);
+      this.finalizeTransitionIfTerminal(row, row.state, row.failureCode);
+    } else this.retireSettledController(row.runId);
+    return { ok: true, snapshot: this.publicSnapshotWithDescription(row) };
+  }
+
+  private retryRecoveryWrite(runId: string | undefined): void {
+    if (runId === undefined || this.pendingRecoveryRunId !== runId) return;
+    this.pendingRecoveryRunId = undefined;
+    if (this.activeRunId === runId) this.recoverFailedSettlement(runId);
   }
 
   /**
@@ -4749,7 +4815,12 @@ export class CodingRuntimeOrchestrator {
 
   private taskSettlementRun(runId: string): CodingRuntimeSnapshot | undefined {
     const live = this.current();
-    if (live?.runId !== runId || this.endingRunId === runId || live.state === "recovery-required")
+    if (
+      live?.runId !== runId ||
+      this.endingRunId === runId ||
+      this.pendingRecoveryRunId === runId ||
+      live.state === "recovery-required"
+    )
       return undefined;
     return live;
   }
@@ -5429,6 +5500,16 @@ export class CodingRuntimeOrchestrator {
   }
 
   private readonly pendingWindowsChecks = new Map<string, Promise<void>>();
+  // The bootstrap actor reads status for every restored lane. Keep a measured result on that
+  // actor until the same ledger confirms the write, without repeating a process query or stop.
+  private readonly unsavedWindowsCleanup = new Map<
+    string,
+    {
+      readonly store: CodingRuntimeSnapshotStore;
+      readonly origin: "interrupted" | "carried-over";
+      readonly reason: WindowsRootReconciliation;
+    }
+  >();
 
   private recordWindowsRoot(runId: string, root: InterruptedWindowsRoot): void {
     try {
@@ -5513,19 +5594,20 @@ export class CodingRuntimeOrchestrator {
       !store.recordWindowsCleanup
     )
       return;
+    if (this.unsavedWindowsCleanup.has(runId)) {
+      this.persistWindowsCleanup(snapshot);
+      return;
+    }
     // Reserve synchronously before any process query. No acknowledgement or new
     // run can race the check and its one stop attempt.
     store.recordWindowsCleanup(runId, "pending", this.now().toISOString());
     const check = this.verifyWindowsRoot(store, runId)
       .then((reason) => {
-        const completed = reason === "absent" || reason === "rebooted" || reason === "stopped";
-        store.recordWindowsCleanup?.(
-          runId,
-          completed ? "done" : "unconfirmed",
-          this.now().toISOString(),
-        );
-        const updated = store.get(runId);
-        if (updated) this.logPendingRecovery(updated, origin, reason);
+        this.unsavedWindowsCleanup.set(runId, { store, origin, reason });
+        this.persistWindowsCleanup(snapshot);
+        // Retry a transient write once before startup returns. A longer outage can
+        // recover on a later read without another query or process termination.
+        if (this.unsavedWindowsCleanup.has(runId)) this.persistWindowsCleanup(snapshot);
       })
       .catch((error: unknown) => {
         recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
@@ -5534,6 +5616,29 @@ export class CodingRuntimeOrchestrator {
         this.pendingWindowsChecks.delete(runId);
       });
     this.pendingWindowsChecks.set(runId, check);
+  }
+
+  private persistWindowsCleanup(snapshot: CodingRuntimeSnapshot): CodingRuntimeSnapshot {
+    const { runId } = snapshot;
+    const measured = this.unsavedWindowsCleanup.get(runId);
+    if (!measured) return snapshot;
+    const { store, origin, reason } = measured;
+    const outcome = windowsCleanupOutcome(reason);
+    try {
+      // A failure after commit can leave only the confirming read outstanding.
+      let saved = store.get(runId);
+      if (saved?.windowsCleanup === "pending") {
+        store.recordWindowsCleanup?.(runId, outcome, this.now().toISOString());
+        saved = store.get(runId);
+      }
+      if (saved?.windowsCleanup !== outcome) throw new Error("Windows cleanup write unconfirmed");
+      this.unsavedWindowsCleanup.delete(runId);
+      this.logPendingRecovery(saved, origin, reason);
+      return saved;
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "reconcile-failed", error);
+      return snapshot;
+    }
   }
 
   private async verifyWindowsRoot(
@@ -6487,7 +6592,10 @@ export class CodingRuntimeOrchestrator {
     const prior = this.latestTaskRun(taskId);
     if (prior === undefined) return { gap: "prior-run-missing" };
     if (awaitingRecoveryAcknowledgement(prior))
-      return { gap: "recovery-acknowledgement-required", hold: recoverySlotHold(prior) };
+      return {
+        gap: "recovery-acknowledgement-required",
+        hold: recoverySlotHold(this.persistWindowsCleanup(prior)),
+      };
     return {
       ...scope,
       request: this.continuedIssueRequest(scope.request, prior),
@@ -7437,9 +7545,10 @@ export class CodingRuntimeOrchestrator {
     if (!this.isEndRequestConsistent(parsed, runId, current)) return this.fail("invalid-intent");
     if (!current) return this.stopSettledRun(kind, runId);
     if (current.state === "recovery-required") return this.fail("recovery-required");
+    if (this.endInProgress(runId)) return this.fail("runtime-failed");
     this.captureHistory(runId);
     const stopping = this.createEndStoppingTransition(kind, current);
-    if (!stopping.ok) return stopping;
+    if (stopping?.ok === false) return stopping;
     const settleInterruptedStart = this.interruptStartup(runId);
     this.endingRunId = runId;
     // A throw while completing the end must still release the interrupted start: it waits on this
@@ -7448,11 +7557,20 @@ export class CodingRuntimeOrchestrator {
     try {
       const result = await this.executeEndRequest(kind, current.runId);
       completed = this.completeEndRequest(kind, runId, result);
+    } catch (error) {
+      // The turn may already have yielded to this end. Recover here, outside the serial
+      // lane, because an interrupted start can still be waiting there for our result.
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "settlement-failed", error);
+      completed = this.recoverFailedSettlement(runId);
     } finally {
       if (this.endingRunId === runId) this.endingRunId = undefined;
       settleInterruptedStart?.(completed);
     }
     return completed;
+  }
+
+  private endInProgress(runId: string): boolean {
+    return this.endingRunId === runId || this.pendingRecoveryRunId === runId;
   }
 
   private stopSettledRun(
@@ -7482,11 +7600,24 @@ export class CodingRuntimeOrchestrator {
     if (result?.ok) {
       const settled = this.endSettledResult(runId);
       if (settled !== undefined) return settled;
-      const live = this.current();
+      const live = this.endCompletionSnapshot(kind);
       if (live === undefined) return this.fail("runtime-failed");
       return this.settleReapedFailure(live) ?? this.transition(live, this.endSuccessState(kind));
     }
     return this.transitionActive("recovery-required", "recovery-required");
+  }
+
+  private endCompletionSnapshot(kind: "stop" | "takeover"): CodingRuntimeSnapshot | undefined {
+    const current = this.current();
+    if (current === undefined || kind === "takeover") return current;
+    if (current.state === "stopping") {
+      this.publishIfStoreReplyLost(current);
+      return current;
+    }
+    if (!isLegalCodingWorkbenchRuntimeTransition(current.state, "stopping")) return current;
+    // The operator's Stop crossed a store outage. Its manager completed while we could not
+    // check the first write. Save the stopping transition now before settling the proven result.
+    return this.transition(current, "stopping").ok ? this.current() : undefined;
   }
 
   private parseEndRequest(
@@ -7514,10 +7645,40 @@ export class CodingRuntimeOrchestrator {
   private createEndStoppingTransition(
     kind: "stop" | "takeover",
     current: CodingRuntimeSnapshot,
-  ): CodingRuntimeOrchestratorResult {
-    return kind === "stop"
-      ? this.transition(current, "stopping")
-      : { ok: true as const, snapshot: this.publicSnapshotWithDescription(current) };
+  ): CodingRuntimeOrchestratorResult | undefined {
+    if (kind === "takeover") return undefined;
+    try {
+      return this.transition(current, "stopping");
+    } catch (error) {
+      recordRuntimeLifecycleFailure(
+        this.deps.diagnostics,
+        current.runId,
+        "settlement-failed",
+        error,
+      );
+      return this.confirmStopWrite(current);
+    }
+  }
+
+  private confirmStopWrite(
+    current: CodingRuntimeSnapshot,
+  ): CodingRuntimeOrchestratorResult | undefined {
+    try {
+      const saved = this.deps.snapshots.get(current.runId);
+      if (saved?.state !== "stopping" || saved.revision !== current.revision + 1)
+        return this.fail("runtime-failed");
+      this.publishIfStoreReplyLost(saved);
+    } catch (error) {
+      // The write is ambiguous and waiting for the store could leave a live run in stopping.
+      // This Stop is already authorized. Carry it out and settle only after reading the row.
+      recordRuntimeLifecycleFailure(
+        this.deps.diagnostics,
+        current.runId,
+        "settlement-failed",
+        error,
+      );
+    }
+    return undefined;
   }
 
   private async executeEndRequest(
@@ -7600,7 +7761,7 @@ export class CodingRuntimeOrchestrator {
       return this.fail("invalid-intent");
     }
     if (this.isSuperseded(current)) return this.fail("invalid-intent");
-    const next = this.createTransitionSnapshot(current, state, facts);
+    const next = this.writeTransition(current, state, facts);
     const published = this.publishTransition(next);
     this.recordTransitionEvidence(next, state, facts.failureCode);
     if (this.shouldTransitionToRecoveryRequired(published, state)) {
@@ -7624,6 +7785,35 @@ export class CodingRuntimeOrchestrator {
       allowedMode,
     };
     return this.transitionWith(current, state, facts);
+  }
+
+  private writeTransition(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    facts: TransitionFacts,
+  ): CodingRuntimeSnapshot {
+    try {
+      const next = this.createTransitionSnapshot(current, state, facts);
+      if (this.unpublishedTransition?.runId === current.runId)
+        this.unpublishedTransition = undefined;
+      return next;
+    } catch (error) {
+      this.unpublishedTransition = { runId: current.runId, state, revision: current.revision + 1 };
+      throw error;
+    }
+  }
+
+  private publishIfStoreReplyLost(row: CodingRuntimeSnapshot): void {
+    const pending = this.unpublishedTransition;
+    if (
+      pending?.runId !== row.runId ||
+      pending.state !== row.state ||
+      pending.revision !== row.revision
+    )
+      return;
+    this.unpublishedTransition = undefined;
+    this.publishTransition(row);
+    this.recordTransitionEvidence(row, row.state, row.failureCode);
   }
 
   private createTransitionSnapshot(
@@ -8102,19 +8292,32 @@ export class CodingRuntimeOrchestrator {
     checks: Pick<PublicSnapshot, "latestChecks">,
     failureCode?: CodingWorkbenchRuntimeFailureCode,
   ): void {
-    this.deps.evidence.settle({
-      runId: next.runId,
-      state,
-      revision: next.revision,
-      settledAt: next.updatedAt,
-      ...(failureCode ? { failureCode } : {}),
-      taskDigest: next.taskDigest,
-      workspaceDigest: next.workspaceDigest,
-      operatorDigest: next.operatorDigest,
-      authorityDigest: next.authorityDigest,
-      bindingDigest: next.bindingDigest,
-      provenanceDigest: next.provenanceDigest,
-    });
+    try {
+      this.deps.evidence.settle({
+        runId: next.runId,
+        state,
+        revision: next.revision,
+        settledAt: next.updatedAt,
+        ...(failureCode ? { failureCode } : {}),
+        taskDigest: next.taskDigest,
+        workspaceDigest: next.workspaceDigest,
+        operatorDigest: next.operatorDigest,
+        authorityDigest: next.authorityDigest,
+        bindingDigest: next.bindingDigest,
+        provenanceDigest: next.provenanceDigest,
+      });
+    } finally {
+      // The durable state already changed. An evidence error cannot retain a live owner.
+      this.releaseSettledRun(next, state, checks);
+    }
+  }
+
+  private releaseSettledRun(
+    next: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    checks: Pick<PublicSnapshot, "latestChecks">,
+  ): void {
+    if (state === "recovery-required") this.finalizedRecoveryRunId = next.runId;
     if (TERMINAL_STATES.has(state)) {
       this.settledFacts.set(next.runId, {
         acceptedMode: this.activeEffectiveMode,
@@ -8155,6 +8358,7 @@ export class CodingRuntimeOrchestrator {
     }
   }
   private current(): CodingRuntimeSnapshot | undefined {
+    this.retryRecoveryWrite(this.activeRunId);
     const current = this.activeRunId ? this.deps.snapshots.get(this.activeRunId) : undefined;
     if (!isAcknowledgedRecovery(current) || current.terminalAt === undefined) return current;
     // A continuation in another Workbench can close this row through the shared ledger.

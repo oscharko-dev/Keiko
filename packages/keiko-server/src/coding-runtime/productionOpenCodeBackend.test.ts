@@ -5,6 +5,7 @@ import { createHash, webcrypto } from "node:crypto";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { openCodeCatalogAliasFor } from "../tool-catalog/catalogToolFacadeBridge.js";
 import { createCodingToolFacade } from "./codingToolFacade.js";
+import * as agents from "./opencodeAgents.js";
 import * as composition from "./opencodeRuntimeComposition.js";
 import type {
   SecureWorkspaceNativeFileIO,
@@ -3140,8 +3141,55 @@ describe("ripgrep on the OpenCode launch", () => {
   });
 
   it.each(["pinned", "missing"] as const)(
+    "offers no Windows shell or host toolchain with the supervisor %s",
+    (helper) => {
+      const root = tmpRoot();
+      try {
+        const runtime = windowsDevLaneRuntime(root);
+        const portable =
+          helper === "pinned"
+            ? runtime
+            : {
+                ...runtime,
+                nativeHelperPath: undefined,
+                nativeHelperSha256: undefined,
+                windowsSupervisorUnavailable: "missing" as const,
+              };
+        const base = backendInput(root, portable);
+        const backend = createProductionOpenCodeBackend({
+          ...base,
+          gatewayReadiness: { ...base.gatewayReadiness, bindWindowsShell: vi.fn() },
+          processEnv: CONTENT_ENV,
+        });
+        expect(backend.windowsMappedShell).toBe(false);
+        expect(backend.createRun(runInput(root)).launch.inheritedEnvAllowlist).toEqual([]);
+        const pinned = stage(
+          join(
+            devLaneCheckoutRoot(runtime) ?? root,
+            ".ripgrep",
+            "0.0.0-test",
+            "win32-x64",
+            "rg.exe",
+          ),
+        );
+        const result = launch(root, portable, {
+          native: false,
+          key: "win32-x64",
+          processEnv: { ...CONTENT_ENV, JAVA_HOME: root, ComSpec: "cmd.exe" },
+        });
+        expect(buildSandboxEnv(result.processEnv ?? {}, result.allowlist)).toEqual({
+          PATH: pinned,
+        });
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each(["pinned", "missing"] as const)(
     "projects the Windows shell toolchain with a %s supervisor and no ambient overrides",
     (helper) => {
+      vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
       const root = tmpRoot();
       try {
         const runtime = windowsDevLaneRuntime(root);
@@ -3206,6 +3254,7 @@ describe("ripgrep on the OpenCode launch", () => {
   );
 
   it("keeps the Windows shell toolchain without an unverified ripgrep provider", () => {
+    vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
     const root = tmpRoot();
     try {
       const provider = stage(join(root, "host", WINDOWS_HOST ? "rg.exe" : "rg"));
@@ -3229,6 +3278,7 @@ describe("ripgrep on the OpenCode launch", () => {
   });
 
   it("requires the server's shell binding port for Windows mapped shell capabilities and inheritance", () => {
+    vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
     const root = tmpRoot();
     try {
       const base = backendInput(root, windowsDevLaneRuntime(root));

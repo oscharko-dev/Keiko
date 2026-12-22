@@ -542,6 +542,18 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("accepts a recovery acknowledgement bound to an exact observed revision", () => {
+    const body = { requestId: "request-4", acknowledged: true };
+    expect(
+      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({ ...body, expectedRevision: 7 }),
+    ).toEqual({ ok: true, value: { ...body, expectedRevision: 7 } });
+    for (const expectedRevision of [-1, 0.5, "7", null]) {
+      expect(
+        parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({ ...body, expectedRevision }),
+      ).toMatchObject({ ok: false });
+    }
+  });
+
   it("accepts only a content-free requested mode for runtime readiness", () => {
     const request = { requestedMode: "supervised-coding" };
     expect(parseCodingWorkbenchRuntimeReadinessRequest(request)).toEqual({

@@ -7,6 +7,7 @@ import { commitFacadeFixture } from "./verifiedCommitFacadeTestSupport.js";
 import { publishDraftDeliveryRecord } from "../coding-runtime/productionDraftDeliveryRuntime.js";
 import { redactLogFields } from "@oscharko-dev/keiko-activity-log";
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
+import { bindApprovalRequest } from "../coding-runtime/approvalRequest.js";
 import { parseCodingToolRequest } from "../coding-runtime/codingToolIpc.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
@@ -149,11 +150,12 @@ describe("issue-bound draft delivery controller", () => {
       return Promise.resolve();
     };
     expect(await service.proposePush(repeated.signal)).toMatchObject({ status: "unavailable" });
+    const refused: unknown = expect.objectContaining({
+      phase: "refused",
+      reason: "authority-denied",
+    });
     expect(fixture.events).toContainEqual(
-      expect.objectContaining({
-        op: "git.draft-delivery",
-        extra: expect.objectContaining({ phase: "refused", reason: "authority-denied" }),
-      }),
+      expect.objectContaining({ op: "git.draft-delivery", extra: refused }),
     );
     expect(service.matchesApproval(proposalId)).toBe(true);
     const lease = service.consumeApproval(proposalId);
@@ -813,7 +815,173 @@ describe("durable delivery continuation", () => {
   );
 });
 
+type DraftRuntime = ReturnType<typeof commitFacadeFixture>;
+type DraftCall = ReturnType<DraftRuntime["facade"]["execute"]>;
+interface DeliveryCard {
+  readonly result: DraftCall;
+  readonly proposalId: string;
+}
+
+function draftRuntime(intent: "push" | "pull-request", onCard: (id: string) => void): DraftRuntime {
+  return commitFacadeFixture({
+    service: createVerifiedCommitService({
+      ...fixture.options,
+      snapshots: fixture.snapshots,
+      context: () => fixture.context,
+      messageAllowed: () => Promise.resolve(true),
+    }),
+    draftDeliveryService: fixture.service,
+    root: fixture.root,
+    mode: "supervised-coding",
+    live: () => fixture.live,
+    report: () => {
+      throw new Error("Unexpected verification");
+    },
+    onRuntimeEvent: ({ permissionRequest }): void => {
+      if (permissionRequest?.actionKind !== intent) return;
+      onCard(permissionRequest.requestId);
+    },
+  });
+}
+
+function draftCards(intent: "push" | "pull-request"): {
+  readonly bridge: DraftRuntime["bridge"];
+  readonly execute: (proposalId: string) => DraftCall;
+  readonly propose: (signal?: AbortSignal) => Promise<DeliveryCard>;
+} {
+  let index = 0;
+  let shown = deferred();
+  const ids: string[] = [];
+  const runtime = draftRuntime(intent, (id): void => {
+    ids.push(id);
+    shown.resolve();
+  });
+  const call = (fields: object, signal?: AbortSignal): DraftCall => {
+    const key = `delivery-${String(++index)}`;
+    return runtime.facade.execute({
+      capability: "runtime-capability",
+      signal,
+      body: JSON.stringify({
+        action: "delivery",
+        actionId: key,
+        idempotencyKey: key,
+        intent,
+        ...fields,
+      }),
+    });
+  };
+  return {
+    bridge: runtime.bridge,
+    execute: (proposalId: string): DraftCall => call({ phase: "execute", proposalId }),
+    async propose(signal?: AbortSignal): Promise<DeliveryCard> {
+      shown = deferred();
+      const count = ids.length;
+      const title = intent === "pull-request" ? { title: "feat: bounded change" } : {};
+      const result = call({ phase: "propose", ...title }, signal);
+      await Promise.race([shown.promise, result]);
+      expect(ids).toHaveLength(count + 1);
+      const proposalId = ids[count];
+      if (!proposalId) throw new Error("Missing fresh delivery card");
+      return { result, proposalId };
+    },
+  };
+}
+
 describe("pending delivery retry semantics", () => {
+  it.each([
+    ["push", "denied"],
+    ["push", "cancelled"],
+    ["pull-request", "denied"],
+    ["pull-request", "cancelled"],
+  ] as const)(
+    "asks again immediately for an unchanged %s after the previous card was %s",
+    async (intent, outcome) => {
+      if (intent === "pull-request") await pushed();
+      const cards = draftCards(intent);
+      const request = new AbortController();
+      const first = await cards.propose(request.signal);
+      const prior = fixture.changes.at(-1);
+      if (!prior) throw new Error("Missing delivery proposal");
+      if (outcome === "denied") cards.bridge.declineProposal?.("run-1", first.proposalId);
+      else request.abort();
+      expect((await first.result).status).toBe(outcome);
+      const retry = await cards.propose();
+      expect(retry.proposalId).not.toBe(first.proposalId);
+      expect(fixture.snapshots.get("run-1")?.draftDelivery).toEqual({
+        ...prior,
+        revision: prior.revision + 1,
+        proposalId: retry.proposalId,
+      });
+      expect(cards.bridge.issueDelivery?.("run-1", first.proposalId)).toBeUndefined();
+      expect((await cards.execute(first.proposalId)).status).toBe("denied");
+      expect((await cards.execute(retry.proposalId)).status).toBe("denied");
+      expect(fixture.pushCount).toBe(intent === "push" ? 0 : 1);
+      expect(fixture.createCount).toBe(0);
+      expect(cards.bridge.issueDelivery?.("run-1", retry.proposalId)).toBeDefined();
+      expect((await retry.result).status).toBe("completed");
+      expect((await cards.execute(retry.proposalId)).status).toBe("completed");
+      expect((await cards.execute(retry.proposalId)).status).toBe("denied");
+      expect(fixture.pushCount).toBe(1);
+      expect(fixture.createCount).toBe(intent === "push" ? 0 : 1);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses a remote head change after a renewed pull request card is approved",
+    async () => {
+      await pushed();
+      const cards = draftCards("pull-request");
+      const first = await cards.propose();
+      cards.bridge.declineProposal?.("run-1", first.proposalId);
+      expect((await first.result).status).toBe("denied");
+      const next = await cards.propose();
+      expect(cards.bridge.issueDelivery?.("run-1", next.proposalId)).toBeDefined();
+      expect((await next.result).status).toBe("completed");
+
+      const readBranchHead = fixture.adapter.readBranchHead.bind(fixture.adapter);
+      vi.spyOn(fixture.adapter, "readBranchHead").mockImplementation((request) =>
+        request.headBranchName === fixture.context.headRef
+          ? Promise.resolve({ ok: true, value: "f".repeat(40) })
+          : readBranchHead(request),
+      );
+      await cards.execute(next.proposalId);
+      expect(fixture.snapshots.get("run-1")?.draftDelivery).toMatchObject({
+        phase: "recovery-required",
+        reason: "remote-drift",
+      });
+      expect(fixture.createCount).toBe(0);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it("does not renew a live, then consumed push by replacing the stored proposal", async () => {
+    const service = fixture.service;
+    const proposalId = id(await service.proposePush());
+    const proposal = service.review(proposalId);
+    if (!proposal) throw new Error("Missing proposal");
+    const controller = new AbortController();
+    bindApprovalRequest(proposal.approvalBinding, controller.signal);
+    expect(id(await service.proposePush())).toBe(proposalId);
+    const record = proposal.record;
+    expect(() =>
+      fixture.snapshots.recordDraftDelivery(
+        { ...record, revision: record.revision + 1, proposalId: "delivery-other" },
+        record.revision,
+      ),
+    ).toThrow("invalid draft delivery phase transition");
+    expect(service.issueApproval(proposalId)).toBeDefined();
+    const lease = service.consumeApproval(proposalId);
+    expect(lease).toBeDefined();
+    controller.abort();
+    await service.proposePush();
+    expect(fixture.changes.filter(({ phase }) => phase === "push-proposed")).toHaveLength(1);
+    expect(await service.executeApproved(proposalId, lease, { check: () => true })).toMatchObject({
+      status: "unavailable",
+    });
+    expect(fixture.pushCount).toBe(0);
+  });
+
   it("returns the same reviewed PR proposal for an identical retry", async () => {
     await pushed();
     const first = await fixture.service.proposePullRequest("feat: bounded change");

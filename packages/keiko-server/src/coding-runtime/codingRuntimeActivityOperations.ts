@@ -606,6 +606,7 @@ export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOper
         "probe-failed",
         "probe-timeout",
         "probe-mismatch",
+        "probe-silent-exit",
       ],
     },
   },
@@ -663,6 +664,12 @@ export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperati
       dataClass: "closed-enum",
       required: true,
       values: ["helper", "process-table"],
+    },
+    timeoutPhase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["before-dispatch", "after-dispatch", "process-table"],
     },
     outcome: {
       type: "string",

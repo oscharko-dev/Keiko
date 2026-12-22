@@ -1,14 +1,167 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ApplyDeps } from "@oscharko-dev/keiko-tools";
 import { withImmediateTransaction } from "./transaction.js";
 
 type Store = NonNullable<ApplyDeps["cleanupStore"]>;
 type Receipt = ReturnType<Store["pending"]>[number];
 
-// Only committed originals are disposable. A crash before this transaction leaves unknown
-// originals for human recovery. A crash after unlinking leaves an idempotent absent-file check.
+type Journal = NonNullable<Store["windows"]>;
+type Intent = Parameters<Journal["run"]>[0][number];
+type Row = Record<string, SQLOutputValue>;
+
+function field(row: Row, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string") throw new Error("invalid patch cleanup field");
+  return value;
+}
+
+function integer(row: Row, key: string): number {
+  const value = row[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value))
+    throw new Error("invalid patch cleanup length");
+  return value;
+}
+
+// All ten values are written and read in the same closed order. This checksum detects
+// damage. Deletion authority also requires the recorded live identities and bytes.
+function values(item: Intent): readonly (string | number)[] {
+  return [
+    item.token,
+    item.scope,
+    item.root,
+    item.target,
+    item.writePid,
+    item.identityDigest,
+    item.pairDigest,
+    item.byteCount,
+    item.otherByteCount,
+  ];
+}
+function checksum(item: Intent): string {
+  return sha256Hex(JSON.stringify(values(item)));
+}
+
+function readIntent(db: DatabaseSync, token: string): { item: Intent; valid: boolean } | undefined {
+  const row = db
+    .prepare("SELECT * FROM coding_patch_cleanup_intents WHERE cleanup_id=?")
+    .get(token);
+  if (!row) return undefined;
+  const item: Intent = {
+    token,
+    scope: field(row, "scope"),
+    root: field(row, "workspace_root"),
+    target: field(row, "target"),
+    writePid: integer(row, "write_pid"),
+    identityDigest: field(row, "identity_digest"),
+    pairDigest: field(row, "pair_digest"),
+    byteCount: integer(row, "byte_count"),
+    otherByteCount: integer(row, "other_byte_count"),
+  };
+  return { item, valid: row.checksum === checksum(item) };
+}
+
+function readReceipt(db: DatabaseSync, token: string): Receipt | undefined {
+  const row = db
+    .prepare(
+      "SELECT scope,identity_digest,content_digest FROM coding_patch_cleanup WHERE cleanup_id=?",
+    )
+    .get(token);
+  if (!row) return undefined;
+  return {
+    token,
+    scope: field(row, "scope"),
+    identityDigest: field(row, "identity_digest"),
+    contentDigest: field(row, "content_digest"),
+  };
+}
+
+function forget(db: DatabaseSync, token: string): void {
+  db.prepare("DELETE FROM coding_patch_cleanup WHERE cleanup_id=?").run(token);
+  db.prepare("DELETE FROM coding_patch_cleanup_intents WHERE cleanup_id=?").run(token);
+}
+
+function requireDurability(db: DatabaseSync): void {
+  if (db.isTransaction) throw new Error("patch recovery requires its own transaction");
+  const journal = db.prepare("PRAGMA main.journal_mode").get()?.journal_mode;
+  if (journal === "off" || (journal === "memory" && db.location() !== null))
+    throw new Error("patch recovery requires a durable journal");
+  if (!synchronousJournal(db)) db.exec("PRAGMA main.synchronous=FULL");
+  if (!synchronousJournal(db)) throw new Error("patch recovery requires a flushed journal");
+}
+
+function synchronousJournal(db: DatabaseSync): boolean {
+  const level = db.prepare("PRAGMA main.synchronous").get()?.synchronous;
+  return level === 2 || level === 3;
+}
+
+function reserve(db: DatabaseSync, records: readonly Intent[]): void {
+  requireDurability(db);
+  withImmediateTransaction(db, () => {
+    const insert = db.prepare(`INSERT INTO coding_patch_cleanup_intents
+ (cleanup_id,scope,workspace_root,target,write_pid,identity_digest,pair_digest,byte_count,other_byte_count,checksum)
+ VALUES(?,?,?,?,?,?,?,?,?,?)`);
+    for (const record of records) insert.run(...values(record), checksum(record));
+  });
+}
+
+function requireReserved(db: DatabaseSync, records: readonly Intent[]): void {
+  for (const record of records) {
+    const row = readIntent(db, record.token);
+    if (!row?.valid || checksum(row.item) !== checksum(record))
+      throw new Error("patch staging reservation lost");
+  }
+}
+
+function windowsJournal(db: DatabaseSync): Journal {
+  return {
+    run(records, publish): void {
+      // A competing startup can claim a just-flushed reservation. Recheck all of
+      // them before any link and serialize until publication or rollback has settled.
+      reserve(db, records);
+      const outcome = withImmediateTransaction(db, () => {
+        requireReserved(db, records);
+        try {
+          publish();
+          return { ok: true } as const;
+        } catch (error) {
+          return { ok: false, error } as const;
+        }
+      });
+      // Preserve the receipt of a refused edit, including the result of its rollback.
+      if (!outcome.ok) throw outcome.error;
+    },
+    legacy(scope, visit): void {
+      const row = db.prepare("SELECT 1 FROM coding_patch_cleanup WHERE scope=?").get(scope);
+      if (!row) return;
+      requireDurability(db);
+      withImmediateTransaction(db, visit);
+    },
+    claim(scope, visit): void {
+      const rows = db
+        .prepare(
+          `SELECT cleanup_id FROM coding_patch_cleanup_intents
+       WHERE ? IS NULL OR scope=? ORDER BY write_pid, rowid`,
+        )
+        .all(scope ?? null, scope ?? null);
+      if (!rows.length) return;
+      requireDurability(db);
+      for (const row of rows)
+        withImmediateTransaction(db, () => {
+          const token = field(row, "cleanup_id");
+          const found = readIntent(db, token);
+          if (!found || (scope !== undefined && found.item.scope !== scope)) return;
+          if (visit(found.item, found.valid, readReceipt(db, token))) forget(db, token);
+        });
+    },
+  };
+}
+
+// Private locators never enter digest-only receipt queries. Owned pairs are claimed
+// above and a damaged intent can never fall through to the legacy removal path.
 export function createPatchCleanupStore(db: DatabaseSync): Store {
   return {
+    windows: windowsJournal(db),
     remember(batch): void {
       withImmediateTransaction(db, () => {
         const insert = db.prepare(
@@ -21,7 +174,9 @@ export function createPatchCleanupStore(db: DatabaseSync): Store {
     pending(scope): readonly Receipt[] {
       const page = db
         .prepare(
-          "SELECT cleanup_id AS token, identity_digest, content_digest FROM coding_patch_cleanup WHERE scope = ? ORDER BY position LIMIT 65",
+          `SELECT cleanup_id AS token, identity_digest, content_digest FROM coding_patch_cleanup c WHERE scope = ?
+           AND NOT EXISTS (SELECT 1 FROM coding_patch_cleanup_intents i WHERE i.cleanup_id = c.cleanup_id)
+           ORDER BY position LIMIT 65`,
         )
         .all(scope)
         .map(({ token, identity_digest: identityDigest, content_digest: contentDigest }) => {
@@ -47,8 +202,7 @@ export function createPatchCleanupStore(db: DatabaseSync): Store {
     },
     forget(tokens): void {
       withImmediateTransaction(db, () => {
-        const remove = db.prepare("DELETE FROM coding_patch_cleanup WHERE cleanup_id = ?");
-        for (const token of tokens) remove.run(token);
+        for (const token of tokens) forget(db, token);
       });
     },
   };

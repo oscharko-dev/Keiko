@@ -1537,6 +1537,8 @@ export interface CodingWorkbenchRuntimeResearchRevokeRequest {
 export interface CodingWorkbenchRuntimeRecoveryAcknowledgementRequest {
   readonly requestId: string;
   readonly acknowledged: true;
+  /** Required when the Windows cleanup result needs the person's confirmation. */
+  readonly expectedRevision?: number;
 }
 
 export type CodingWorkbenchRuntimeResultStatus = "cancelled" | "failed" | "signalled" | "succeeded";
@@ -2412,9 +2414,18 @@ export function parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeRecoveryAcknowledgementRequest> {
   if (!isRecord(value)) return invalid("recovery acknowledgement must be an object");
-  const errors = exactKeys(value, ["requestId", "acknowledged"], "recoveryAcknowledgement");
+  const errors = exactKeys(
+    value,
+    ["requestId", "acknowledged", "expectedRevision"],
+    "recoveryAcknowledgement",
+  );
   validateRequestId(value.requestId, errors);
   if (value.acknowledged !== true) errors.push("acknowledged must be true");
+  if (
+    value.expectedRevision !== undefined &&
+    (!Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 0)
+  )
+    errors.push("expectedRevision must be a non-negative safe integer");
   return result(value, errors);
 }
 

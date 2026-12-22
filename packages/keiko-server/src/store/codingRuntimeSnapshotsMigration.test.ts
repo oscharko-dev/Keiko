@@ -612,11 +612,27 @@ it("opens the V112 Workbench preview without losing pending cleanup or old snaps
   runMigrations(db);
   runMigrations(db);
   expect(db.prepare(query).get()).toEqual(before);
+  expect(db.prepare("SELECT * FROM coding_patch_cleanup_intents").all()).toEqual([]);
   expect(db.prepare("SELECT * FROM coding_windows_runtime_recovery").all()).toEqual([]);
   expect(db.prepare("SELECT rollback_incomplete FROM coding_runtime_snapshots").get()).toEqual({
     rollback_incomplete: 0,
   });
   expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
+it("upgrades the later 112 preview with a private cleanup locator without replacing receipts", () => {
+  const db = databaseAtVersion(112);
+  db.exec("DROP TABLE IF EXISTS coding_patch_cleanup_intents");
+  const receipt = ["1".repeat(36), "2".repeat(64), "3".repeat(64), "4".repeat(64)];
+  db.prepare(
+    "INSERT INTO coding_patch_cleanup(cleanup_id,scope,identity_digest,content_digest) VALUES(?,?,?,?)",
+  ).run(...receipt);
+  runMigrations(db);
+  runMigrations(db);
+  expect(db.prepare("SELECT * FROM coding_patch_cleanup_intents").all()).toEqual([]);
+  expect(db.prepare("SELECT cleanup_id FROM coding_patch_cleanup").all()).toEqual([
+    { cleanup_id: receipt[0] },
+  ]);
 });
 
 it("adds private Windows recovery storage at V112 without inferring a legacy root", () => {

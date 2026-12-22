@@ -1,3 +1,7 @@
+import {
+  resolveWindowsPowerShellExecutable,
+  WINDOWS_PROGRAM_START_MS,
+} from "@oscharko-dev/keiko-security";
 // #4931 (ADR-0043 D21): application control blocks the per-run supervisor copy on corporate Windows.
 // The run must still start, as a plain child process, end its whole tree, and say in its evidence
 // and the Activity Log that the process guard was unavailable.
@@ -56,7 +60,6 @@ import {
 } from "./runtimeProcessSupervisor.js";
 import {
   descendantsOf,
-  helperProbeOutcome,
   parseProcessTable,
   probeWindowsHelperLaunch,
   type HelperLaunchProbeOutcome,
@@ -409,12 +412,12 @@ describe("a Windows run whose supervisor is blocked", () => {
 
   it("uses the verified fallback when process creation throws synchronously", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
-    execute.mockImplementation(() => {
+    createProcess.mockImplementationOnce(() => {
       throw Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN", syscall: "spawn" });
     });
     const setup = windowsSetup(probeWindowsHelperLaunch, os.host);
     const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
-    expect(execute).toHaveBeenCalledOnce();
+    expect(createProcess).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
       ok: true,
       sandboxAttestation: { isolation: "process-guard-unavailable" },
@@ -486,6 +489,33 @@ describe("a Windows run whose supervisor is blocked", () => {
       if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
     },
   );
+
+  it("remembers a refusal of the real helper when its earlier probe passed", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup(probeWindowsHelperLaunch, os.host, true);
+    const child = quietHelperProbe();
+    createProcess
+      .mockImplementationOnce(() => {
+        child.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\r\n');
+        return child;
+      })
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error("spawn refused"), { code: "UNKNOWN", syscall: "spawn" });
+      });
+
+    const first = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!first?.ok) throw new Error("expected fallback");
+    expect(first.processGuardUnavailable).toBe(true);
+    await setup.backend.reconcileTreeExit(first.tree);
+    expect(createProcess).toHaveBeenCalledTimes(2);
+
+    const next = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!next?.ok) throw new Error("expected cached fallback");
+    expect(next.processGuardUnavailable).toBe(true);
+    expect(createProcess).toHaveBeenCalledTimes(2);
+    expect(os.spawned).toHaveLength(2);
+    await setup.backend.reconcileTreeExit(next.tree);
+  });
 
   it("never treats an admission error or a resource error as a refusal to create the process", async () => {
     const os = fakeHost([]);
@@ -1503,6 +1533,223 @@ describe("loss of the Windows supervisor after launch", () => {
     expect(existsSync(directory)).toBe(false);
   }
 
+  type CheckPhase = "before-dispatch" | "after-dispatch" | "partial";
+  const checkMs = 5_000;
+
+  function stallVerifier(setup: WindowsSetup, phase: CheckPhase): Promise<undefined> {
+    const entered = deferred<undefined>();
+    vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockImplementation(async (signal) => {
+      if (phase === "before-dispatch") {
+        entered.resolve(undefined);
+        await once(signal, "abort");
+        signal.throwIfAborted();
+      }
+      return {
+        root: dirname(setup.paths.helper),
+        protect: (): Promise<void> => Promise.resolve(),
+        attest: (): Promise<void> => Promise.resolve(),
+      };
+    });
+    setup.spawnHelper.mockImplementationOnce(() => {
+      const verifier = new FakeHelper();
+      if (phase === "partial") verifier.controlOutput.write(jobReply(2).subarray(0, 7));
+      entered.resolve(undefined);
+      return Object.assign(verifier, {
+        stopHelper(): void {
+          verifier.emit("exit", null);
+          verifier.controlOutput.end();
+        },
+      });
+    });
+    return entered.promise;
+  }
+
+  async function duringVerifierTimeout(
+    { setup, tree, os }: Awaited<ReturnType<typeof lostJob>>,
+    phase: CheckPhase,
+    inspect: (
+      pending: ReturnType<RuntimeProcessSupervisor["waitForCompleteTreeExit"]>,
+    ) => Promise<void>,
+    checkEvent = true,
+  ): Promise<void> {
+    const platform = process.platform;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const entered = stallVerifier(setup, phase);
+      const stopTree = vi.spyOn(os.host, "killTree");
+      const pending = setup.supervisor.waitForCompleteTreeExit(tree, checkMs);
+      void pending.catch(() => undefined);
+      await Promise.race([entered, pending]);
+      await vi.advanceTimersByTimeAsync(checkMs);
+      await inspect(pending);
+      expect(stopTree).not.toHaveBeenCalled();
+      expect(os.killed).toEqual([]);
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(phase === "before-dispatch" ? 1 : 2);
+      if (checkEvent)
+        expect(setup.activityLog.events).toContainEqual(
+          expect.objectContaining({
+            op: "runtime.confinement.job-reconciled",
+            correlationId: setup.request.runId,
+            extra: expect.objectContaining({
+              proofSource: "helper",
+              outcome: "unproven",
+              timeoutPhase: phase === "partial" ? "after-dispatch" : phase,
+            }) as unknown,
+          }),
+        );
+      if (phase !== "before-dispatch")
+        await expectDiscardedOnce(dirname(String(setup.spawnHelper.mock.calls[1]?.[0])));
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  }
+
+  it.each(["before-dispatch", "after-dispatch"] as const)(
+    "gives the independent table a fresh existing wait after verifier timeout %s",
+    async (phase) => {
+      const job = await lostJob();
+      const final = deferred<UnguardedProcessEntry[]>();
+      const list = vi.spyOn(job.os.host, "listProcesses").mockReturnValueOnce(final.promise);
+      await duringVerifierTimeout(job, phase, async (pending) => {
+        expect(list).toHaveBeenCalledExactlyOnceWith(true);
+        await vi.advanceTimersByTimeAsync(checkMs - 1);
+        final.resolve([otherProcess]);
+        const stopped = await pending;
+        expect(stopped.status).toBe("reaped");
+        expect(job.tree.runtimeExitCode?.(0)).toBeNull();
+        expect(await job.setup.supervisor.reconcile(job.tree)).toEqual(stopped);
+        expect(job.setup.activityLog.events).toContainEqual(
+          expect.objectContaining({
+            op: "runtime.confinement.job-reconciled",
+            correlationId: job.setup.request.runId,
+            extra: expect.objectContaining({
+              proofSource: "process-table",
+              outcome: "proven",
+            }) as unknown,
+          }),
+        );
+      });
+    },
+  );
+
+  it("rechecks a surviving process only by observation after a dispatched verifier times out", async () => {
+    const job = await lostJob();
+    job.os.setListing(() => [{ pid: 200, parentPid: 100, createdAt: "200" }]);
+    await duringVerifierTimeout(job, "after-dispatch", async (pending) => {
+      expect((await pending).status).toBe("recovery-required");
+      expect(job.os.listings()).toBe(1);
+      job.os.setListing(() => undefined);
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("recovery-required");
+      job.os.setListing(() => [otherProcess]);
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("reaped");
+      expect(job.os.listings()).toBe(1);
+    });
+  });
+
+  it("keeps a possible child when supervisor creation time is missing after verifier timeout", async () => {
+    const job = await interruptedLaunch(true);
+    job.os.setListing(() => [{ pid: 81, parentPid: 80, createdAt: "90" }]);
+    await duringVerifierTimeout(job, "after-dispatch", async (pending) => {
+      expect((await pending).status).toBe("recovery-required");
+      expect(job.os.listings()).toBe(1);
+      job.os.setListing(() => [otherProcess]);
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("root-exited");
+    });
+  });
+
+  it("does not grant the independent table more than its own existing wait", async () => {
+    const job = await lostJob();
+    const final = deferred<UnguardedProcessEntry[]>();
+    const list = vi.spyOn(job.os.host, "listProcesses").mockReturnValueOnce(final.promise);
+    await duringVerifierTimeout(job, "after-dispatch", async (pending) => {
+      expect(list).toHaveBeenCalledExactlyOnceWith(true);
+      await vi.advanceTimersByTimeAsync(checkMs);
+      expect(await Promise.race([pending, Promise.resolve("still waiting")])).toMatchObject({
+        status: "recovery-required",
+      });
+      final.resolve([otherProcess]);
+      expect(job.setup.activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "runtime.confinement.job-reconciled",
+          correlationId: job.setup.request.runId,
+          extra: expect.objectContaining({
+            proofSource: "process-table",
+            outcome: "unproven",
+            timeoutPhase: "process-table",
+          }) as unknown,
+        }),
+      );
+    });
+  });
+
+  it("does not turn a partial verifier packet into an empty reply at its deadline", async () => {
+    const job = await lostJob();
+    job.os.setListing(() => [otherProcess]);
+    await duringVerifierTimeout(job, "partial", async (pending) => {
+      expect((await pending).status).toBe("recovery-required");
+      expect((await job.setup.supervisor.reconcile(job.tree)).status).toBe("recovery-required");
+      expect(job.os.listings()).toBe(0);
+    });
+  });
+
+  it("retains the independent proof when the job-check event cannot be written", async () => {
+    const job = await lostJob();
+    job.os.setListing(() => [otherProcess]);
+    const sink = job.setup.activityLog;
+    const write = sink.write.bind(sink);
+    let rejected = 0;
+    vi.spyOn(sink, "write").mockImplementation((event) => {
+      if (event.op === "runtime.confinement.job-reconciled") {
+        rejected += 1;
+        throw new Error("job check event unavailable");
+      }
+      write(event);
+    });
+    await duringVerifierTimeout(
+      job,
+      "after-dispatch",
+      async (pending) => {
+        expect((await pending).status).toBe("reaped");
+        expect(rejected).toBe(2);
+        expect(job.os.listings()).toBe(1);
+      },
+      false,
+    );
+  });
+
+  it("retains a dispatched verifier setup failure across a delayed deadline", async () => {
+    const { setup, tree, os } = await lostJob();
+    os.setListing(() => [otherProcess]);
+    const platform = process.platform;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      vi.spyOn(custody, "prepareWindowsHelperCopyCustody").mockResolvedValue({
+        root: dirname(setup.paths.helper),
+        protect: (): Promise<void> => Promise.resolve(),
+        attest: (): Promise<void> => Promise.resolve(),
+      });
+      setup.spawnHelper.mockImplementationOnce(() => {
+        const elapsed = performance.now() + checkMs + 1;
+        vi.spyOn(performance, "now").mockReturnValue(elapsed);
+        throw new TypeError("native-runtime-helper-pipes-unavailable");
+      });
+      expect((await setup.supervisor.waitForCompleteTreeExit(tree, checkMs)).status).toBe(
+        "recovery-required",
+      );
+      expect((await setup.supervisor.reconcile(tree)).status).toBe("recovery-required");
+      expect(os.listings()).toBe(0);
+      expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
   it("aborts stalled reconciliation custody without waiting for the OS to return", async () => {
     await duringReconciliation(async (setup, tree) => {
       const entered = deferred<AbortSignal>();
@@ -1690,90 +1937,221 @@ describe("loss of the Windows supervisor after launch", () => {
   });
 });
 
+function quietHelperProbe(): EventEmitter & {
+  readonly stdout: PassThrough;
+  readonly stdin: PassThrough;
+  readonly kill: ReturnType<typeof vi.fn>;
+  readonly unref: ReturnType<typeof vi.fn>;
+} {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  return Object.assign(new EventEmitter(), {
+    pid: 123,
+    stdin,
+    stdout,
+    stderr,
+    stdio: [stdin, stdout, stderr],
+    kill: vi.fn(),
+    unref: vi.fn(),
+  });
+}
+
 describe("the helper launch probe", () => {
-  it.each([
-    ["EACCES", 1, "spawn-refused"],
-    ["EFTYPE", 1, "spawn-refused"],
-    ["FUTURE_OS_ERROR", 1, "spawn-refused"],
-    ["EBUSY", 1, "spawn-refused"],
-    ["ENOENT", 1, "spawn-refused"],
-    [1, 2, "probe-failed"],
-  ] as const)(
-    "classifies callback code %s with the right retry count",
-    async (code, count, outcome) => {
-      execute.mockImplementation(
-        (_file, _args, _options, callback: (error: Error, stdout: string) => void) => {
-          queueMicrotask(() => {
-            callback(
-              Object.assign(new Error("launch failed"), {
-                code,
-                errno: -4094,
-                syscall: "spawn helper.exe",
-              }),
-              "",
-            );
-          });
-          return { pid: typeof code === "number" ? 123 : undefined };
-        },
-      );
-      await expect(probeWindowsHelperLaunch("helper", admission.signal)).resolves.toBe(outcome);
-      expect(execute).toHaveBeenCalledTimes(count);
+  it.each([0, 1])(
+    "abandons silent exit %s without opening a second message process",
+    async (code) => {
+      const child = quietHelperProbe();
+      createProcess.mockReturnValueOnce(child);
+      const started = probeWindowsHelperLaunch("helper", admission.signal);
+      child.emit("exit", code);
+      child.stdout.end();
+      await expect(started).resolves.toBe("probe-silent-exit");
+      expect(createProcess).toHaveBeenCalledOnce();
+      expect(execute).not.toHaveBeenCalled();
+      expect(child.kill).not.toHaveBeenCalled();
     },
   );
 
-  it("keeps evidence that a helper ran even when Windows refuses to create the second probe", async () => {
-    let count = 0;
-    execute.mockImplementation(
-      (_path, _args, _options, callback: (error: Error, stdout: string) => void) => {
-        const first = ++count === 1;
-        const code = first ? 1 : "EACCES";
-        queueMicrotask(() => {
-          callback(
-            Object.assign(new Error("failure"), {
-              code,
-              syscall: "spawn helper.exe",
-              errno: -4094,
-            }),
-            "",
-          );
-        });
-        return { pid: first ? 123 : undefined };
-      },
-    );
-    await expect(probeWindowsHelperLaunch("helper", admission.signal)).resolves.toBe(
-      "probe-failed",
-    );
-    expect(execute).toHaveBeenCalledTimes(2);
+  it("leaves a silent live process alone when the native startup deadline ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const child = quietHelperProbe();
+      createProcess.mockReturnValueOnce(child);
+      const result = probeWindowsHelperLaunch("helper", admission.signal);
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS);
+      await expect(result).resolves.toBe("probe-timeout");
+      expect(createProcess).toHaveBeenCalledOnce();
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(child.unref).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("does not mistake a probe transport error after creation for a refused start", async () => {
-    const failure = Object.assign(new Error("post-launch"), { code: "UNKNOWN" });
-    execute.mockImplementation(
-      (_path, _args, _options, callback: (error: Error, stdout: string) => void) => {
-        queueMicrotask(() => {
-          callback(failure, "");
-        });
-        return { pid: 123 };
-      },
+  it("refuses foreign output immediately, before the process ends or the deadline elapses", async () => {
+    const child = quietHelperProbe();
+    createProcess.mockReturnValueOnce(child);
+    const started = probeWindowsHelperLaunch("helper", admission.signal);
+    child.stdout.write("different application");
+    await expect(started).resolves.toBe("probe-mismatch");
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(createProcess).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a fragmented correct answer shortly before the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const child = quietHelperProbe();
+      createProcess.mockReturnValueOnce(child);
+      const started = probeWindowsHelperLaunch("helper", admission.signal);
+      child.stdout.write('{"schemaVersion":1,');
+      await vi.advanceTimersByTimeAsync(WINDOWS_PROGRAM_START_MS - 1);
+      child.stdout.write('"ownedStdio":"windows-job"}\r\n');
+      await expect(started).resolves.toBe("started");
+      expect(createProcess).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses the installed file identity across different copies and probes a changed file", async () => {
+    const child = quietHelperProbe();
+    const next = quietHelperProbe();
+    createProcess.mockReturnValueOnce(child).mockReturnValueOnce(next);
+    const { helper } = fixture();
+    const source = { path: helper, identity: "approved-build:first-file" };
+    const first = probeWindowsHelperLaunch("first-copy", admission.signal, source);
+    child.stdout.end();
+    await expect(first).resolves.toBe("probe-silent-exit");
+    await expect(probeWindowsHelperLaunch("second-copy", admission.signal, source)).resolves.toBe(
+      "probe-silent-exit",
     );
-    await expect(probeWindowsHelperLaunch("helper", admission.signal)).rejects.toBe(failure);
-    expect(execute).toHaveBeenCalledOnce();
+    expect(createProcess).toHaveBeenCalledOnce();
+    writeFileSync(helper, "helper");
+    const updated = probeWindowsHelperLaunch("updated-copy", admission.signal, {
+      path: helper,
+      identity: "approved-build:changed-file",
+    });
+    next.stdout.end('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+    await expect(updated).resolves.toBe("started");
+    await expect(
+      probeWindowsHelperLaunch("older-prepared-copy", admission.signal, source),
+    ).resolves.toBe("probe-silent-exit");
+    expect(createProcess).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not accept an answer delivered after the deadline ahead of the timer", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const child = quietHelperProbe();
+      createProcess.mockReturnValueOnce(child);
+      const started = probeWindowsHelperLaunch("helper", admission.signal);
+      clock.mockReturnValue(WINDOWS_PROGRAM_START_MS);
+      child.stdout.write('{"schemaVersion":1,"ownedStdio":"windows-job"}\n');
+      await expect(started).resolves.toBe("probe-timeout");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([0, 1])(
+    "stopping caller %s of a shared probe leaves the other caller and its verdict intact",
+    async (stopped) => {
+      const child = quietHelperProbe();
+      createProcess.mockReturnValueOnce(child);
+      const { helper } = fixture();
+      const source = { path: helper, identity: "approved-build:file" };
+      const callers = [new AbortController(), new AbortController()];
+      const [first, second] = callers.map((owner) =>
+        probeWindowsHelperLaunch("verified-copy", owner.signal, source),
+      );
+      const cancelled = stopped === 0 ? first : second;
+      const active = stopped === 0 ? second : first;
+      callers[stopped]?.abort();
+      await expect(cancelled).rejects.toThrow();
+      child.stdout.end();
+      await expect(active).resolves.toBe("probe-silent-exit");
+      await expect(probeWindowsHelperLaunch("next-copy", admission.signal, source)).resolves.toBe(
+        "probe-silent-exit",
+      );
+      expect(createProcess).toHaveBeenCalledOnce();
+      expect(child.kill).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the Workbench fallback without sending a frame to an unidentified program", async () => {
+    const child = quietHelperProbe();
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup(probeWindowsHelperLaunch, os.host);
+    const secretEnv = {
+      OPENCODE_SERVER_PASSWORD: "synthetic-password-for-start-test",
+      KEIKO_MODEL_GATEWAY_CAPABILITY: "synthetic-model-capability-for-start-test",
+      KEIKO_TOOL_FACADE_CAPABILITY: "synthetic-tool-capability-for-start-test",
+    };
+    const refusal = deferred<undefined>();
+    createProcess.mockImplementationOnce(() => {
+      refusal.resolve(undefined);
+      return child;
+    });
+    const started = setup.supervisor.spawnOwnedTreeAsync?.(
+      { ...setup.request, env: { ...setup.request.env, ...secretEnv } },
+      admission,
+    );
+    await refusal.promise;
+    child.stdout.end();
+    const result = await started;
+    expect(result).toMatchObject({
+      ok: true,
+      sandboxAttestation: { isolation: "process-guard-unavailable" },
+    });
+    expect(createProcess).toHaveBeenCalledOnce();
+    expect(createProcess.mock.calls[0]?.[1]).toEqual(["--probe-stdio-owner"]);
+    expect(child.stdin.readableLength).toBe(0);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(setup.spawnHelper).not.toHaveBeenCalled();
+    expect(os.spawned).toHaveLength(1);
+    const evidence = proofOf(setup, "runtime.process-guard.unavailable").line;
+    expect(evidence).toContain("probe-silent-exit");
+    for (const [name, value] of Object.entries(secretEnv)) {
+      expect(evidence).not.toContain(name);
+      expect(evidence).not.toContain(value);
+    }
+    if (result?.ok) await setup.backend.reconcileTreeExit(result.tree);
+  });
+
+  it.each(["EACCES", "EFTYPE", "FUTURE_OS_ERROR", "EBUSY", "ENOENT"])(
+    "classifies creation error %s without retrying",
+    async (code) => {
+      const child = Object.assign(new EventEmitter(), { pid: undefined });
+      createProcess.mockReturnValueOnce(child);
+      const result = probeWindowsHelperLaunch("helper", admission.signal);
+      child.emit("error", Object.assign(new Error("launch failed"), { code, syscall: "spawn" }));
+      await expect(result).resolves.toBe("spawn-refused");
+      expect(createProcess).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not mistake a transport error after creation for a refused start", async () => {
+    const child = quietHelperProbe();
+    const failure = Object.assign(new Error("post-launch"), { code: "UNKNOWN" });
+    createProcess.mockReturnValueOnce(child);
+    const result = probeWindowsHelperLaunch("helper", admission.signal);
+    child.emit("error", failure);
+    await expect(result).rejects.toBe(failure);
+    expect(createProcess).toHaveBeenCalledOnce();
   });
 
   it.each(["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"])(
     "propagates callback resource failure %s",
     async (code) => {
+      const child = Object.assign(new EventEmitter(), { pid: undefined });
       const failure = Object.assign(new Error("unavailable resource"), { code });
-      execute.mockImplementation(
-        (_file, _args, _options, callback: (error: Error, stdout: string) => void) => {
-          queueMicrotask(() => {
-            callback(failure, "");
-          });
-          return { pid: undefined };
-        },
-      );
-      await expect(probeWindowsHelperLaunch("helper", admission.signal)).rejects.toBe(failure);
-      expect(execute).toHaveBeenCalledTimes(1);
+      createProcess.mockReturnValueOnce(child);
+      const result = probeWindowsHelperLaunch("helper", admission.signal);
+      child.emit("error", failure);
+      await expect(result).rejects.toBe(failure);
+      expect(createProcess).toHaveBeenCalledOnce();
     },
   );
 
@@ -1831,28 +2209,16 @@ describe("the helper launch probe", () => {
   it("never attempts a probe on a cancelled admission", async () => {
     const signal = AbortSignal.abort(new Error("cancelled"));
     await expect(probeWindowsHelperLaunch("helper", signal)).rejects.toThrow("cancelled");
-    expect(execute).not.toHaveBeenCalled();
+    expect(createProcess).not.toHaveBeenCalled();
   });
 
   it("does not turn a programming error into permission to run unguarded", async () => {
-    execute.mockImplementation(() => {
+    createProcess.mockImplementationOnce(() => {
       throw new TypeError("invalid options");
     });
     await expect(probeWindowsHelperLaunch("helper", admission.signal)).rejects.toThrow(
       "invalid options",
     );
-  });
-
-  it("names a refused process creation, a failed run, a timeout and a wrong answer", () => {
-    const refused = Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
-    const exited = Object.assign(new Error("exit 1"), { code: 1 });
-    expect(helperProbeOutcome(refused, "", false)).toBe("spawn-refused");
-    expect(helperProbeOutcome(exited, "", false)).toBe("probe-failed");
-    expect(helperProbeOutcome(null, "", true)).toBe("probe-timeout");
-    expect(helperProbeOutcome(null, "something else", false)).toBe("probe-mismatch");
-    expect(
-      helperProbeOutcome(null, '{"schemaVersion":1,"ownedStdio":"windows-job"}\r\n', false),
-    ).toBe("started");
   });
 });
 
@@ -2194,6 +2560,22 @@ describe("the production Windows process table", () => {
     }, false);
     await expect(invalid.read(true)).rejects.toBeInstanceOf(WindowsSystemDirectoryError);
     expect(invalid.policyRefused).toBe(false);
+  });
+
+  it("keeps a reader inconclusive when resource exhaustion prevents PowerShell inspection", async () => {
+    const start = (): never => {
+      resolveWindowsPowerShellExecutable(
+        {},
+        () => {
+          throw Object.assign(new Error("PRIVATE_inspection_directory"), { code: "EMFILE" });
+        },
+        () => true,
+      );
+      throw new Error("Unproven PowerShell must never launch");
+    };
+    const reader = new WindowsProcessTable(start, false);
+    await expect(reader.read(false)).rejects.toMatchObject({ inspectionResourceCode: "EMFILE" });
+    expect(reader.policyRefused).toBe(false);
   });
 
   it.runIf(process.platform === "win32").each(["installed", "constrained"])(
@@ -2660,6 +3042,96 @@ describe("the production Windows process table", () => {
     createProcess.mockReturnValue(child);
     await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toBeUndefined();
   });
+
+  function failFirstReader(code: string, delivery: "throw" | "deferred"): void {
+    createProcess.mockImplementationOnce(() => {
+      const error = Object.assign(new Error("PRIVATE_reader_path"), { code });
+      if (delivery === "throw") throw error;
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit("error", error));
+      return child;
+    });
+  }
+
+  it.each([
+    ["EMFILE", "throw", false],
+    ["EAGAIN", "deferred", false],
+    ["ENOMEM", "throw", true],
+    ["ENFILE", "deferred", true],
+  ] as const)(
+    "retries the reader at Stop after %s (%s) and checks the surviving child (still alive %s)",
+    async (code, delivery, survives) => {
+      const pid = process.pid + 2;
+      const descendant = pid + 1;
+      const root = new FakeChild(pid);
+      root.stopRoot.mockImplementation(() => {
+        root.emit("exit", 1);
+      });
+      const killTree = vi.fn<UnguardedProcessHost["killTree"]>(() => {
+        root.emit("exit", 1);
+        return Promise.resolve();
+      });
+      const killProcess = vi.fn<UnguardedProcessHost["killProcess"]>(() => Promise.resolve());
+      const reader = new ProcessTableChild((n) => {
+        const rows = [reader.owner, reader.self];
+        if (n === 1) rows.push(`${String(pid)} ${String(process.pid)} 19700101000000.000003+000`);
+        if (n <= 2 || survives)
+          rows.push(`${String(descendant)} ${String(pid)} 19700101000000.000004+000`);
+        reader.stdout.write(reader.frame(n, rows));
+      });
+      failFirstReader(code, delivery);
+      createProcess.mockReturnValue(reader);
+      const setup = windowsSetup("spawn-refused", {
+        ...windowsUnguardedProcessHost(),
+        startProcess: () => root,
+        killTree,
+        killProcess,
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      setup.supervisor.terminate(launched.tree, "graceful");
+      const result = await setup.supervisor.waitForCompleteTreeExit(launched.tree, 5_000);
+      expect(result.status).toBe(survives ? "recovery-required" : "reaped");
+      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(reader.requests).toHaveLength(3);
+      expect(killTree).toHaveBeenCalledExactlyOnceWith(pid);
+      expect(killProcess).toHaveBeenCalledExactlyOnceWith(descendant);
+      expect(root.stopRoot).not.toHaveBeenCalled();
+      expectReapReceipt(setup.activityLog, survives ? "unproven" : "proven");
+      expect(JSON.stringify(setup.activityLog.events)).not.toContain("PRIVATE_");
+    },
+  );
+
+  it.each(["EMFILE", "EPERM"])(
+    "requires recovery when the reader still cannot start after resource exhaustion (%s)",
+    async (code) => {
+      failFirstReader("EAGAIN", "deferred");
+      createProcess.mockImplementation(() => {
+        throw Object.assign(new Error("PRIVATE_reader_path"), { code });
+      });
+      const os = fakeHost([]);
+      const host = windowsUnguardedProcessHost();
+      const setup = windowsSetup("spawn-refused", {
+        ...host,
+        startProcess: os.host.startProcess.bind(os.host),
+        killTree: os.host.killTree.bind(os.host),
+        killProcess: os.host.killProcess.bind(os.host),
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", 1);
+      });
+      await expect(setup.supervisor.reconcile(launched.tree)).resolves.toEqual({
+        status: "recovery-required",
+      });
+      expect(createProcess).toHaveBeenCalledTimes(2);
+      expect(host.onlyProcessTablePolicyRefusals?.()).toBe(false);
+      expect(os.child().stopRoot).toHaveBeenCalledOnce();
+      expect(os.killed).toEqual([]);
+      expectReapReceipt(setup.activityLog, "unproven");
+    },
+  );
 
   it.each(["EACCES", "EPERM", "UNKNOWN", "EFTYPE", "ENOENT", "EIO", "EBUSY", "UNLISTED"])(
     "reports only the confirmed plain root exit when no reader was created (%s)",

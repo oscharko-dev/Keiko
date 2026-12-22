@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough, Writable } from "node:stream";
+import * as agents from "./coding-runtime/opencodeAgents.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   Gateway,
@@ -11205,7 +11206,43 @@ function nativeCodeModeRequestTools(): ModelVisibleRequestTool[] {
   return modelVisibleTools(fixture.tools);
 }
 
-describe("direct Windows Workbench shell offers", () => {
+it.each([false, true])(
+  "admits direct readiness without shell and rejects an unexpected shell before forwarding (MCP %s)",
+  async (withMcp) => {
+    const runId = "run-without-shell";
+    const readiness = createOpenCodeGatewayReadinessRegistry("direct");
+    expect(readiness.bindWindowsShell).toBeUndefined();
+    const mcp = modelVisibleTools([{ name: "docs_lookup", parameters: { type: "object" } }]);
+    if (withMcp) readiness.bindMappedMcpTools?.(runId, [["docs_lookup"]]);
+    const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId } }),
+      () => chat,
+      readiness,
+    );
+    const tools = [...modelVisibleTools(), ...(withMcp ? mcp : [])];
+    const pending = readiness.waitForObservedRequest(runId, new AbortController().signal);
+    const send = (content: string): Promise<RouteResult | typeof STREAMING> =>
+      handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({ model: "coding", messages: [{ role: "user", content }], tools }),
+        deps,
+      );
+    expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 200 });
+    expect(await pending).toBe(true);
+    tools.push(...modelVisibleTools(PINNED_NATIVE_TOOLS.filter(({ name }) => name === "shell")));
+    expect(await send("continue")).toMatchObject({ status: 403 });
+    expect(chat).not.toHaveBeenCalled();
+  },
+);
+
+describe("direct Windows Workbench shell contract when enabled", () => {
+  beforeEach(() => {
+    const offer = vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
+    return (): void => {
+      offer.mockRestore();
+    };
+  });
+
   const RUN = "run-with-windows-shell";
   const SHELL = modelVisibleTools(PINNED_NATIVE_TOOLS.filter(({ name }) => name === "shell"));
   const MCP = modelVisibleTools([{ name: "docs_lookup", parameters: { type: "object" } }]);

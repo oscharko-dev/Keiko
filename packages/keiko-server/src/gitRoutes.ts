@@ -72,6 +72,7 @@ import { DENIED_MESSAGE } from "./files-deny.js";
 import { parseGitBlamePorcelain } from "./gitBlameParser.js";
 import { parseGitEditorUnifiedDiff } from "./gitDiffParser.js";
 import { redactedDiffViewBody, type DiffViewLog } from "./gitDiffView.js";
+import { isWriterStagingName } from "./gitPorcelainStatus.js";
 import { settleCapCutStatus } from "./gitStatusBounded.js";
 
 // The git core moved to @oscharko-dev/keiko-git (shared with keiko-tools). Route modules and
@@ -694,24 +695,17 @@ function computeStatusCounts(changes: readonly GitChangedFile[]): StatusCounts {
   return { stagedCount, unstagedCount, untrackedCount, conflictedCount, dirty };
 }
 
-function computeStatusTruncated(
-  processTruncated: boolean,
-  recordCount: number,
-  maxChanges: number,
-  scopedPath: string | undefined,
-  scopedChangeCount: number,
-): boolean {
-  return (
-    processTruncated ||
-    (scopedPath === undefined ? recordCount - 1 > maxChanges : scopedChangeCount > maxChanges)
-  );
-}
-
 interface CollectedStatusChanges {
   readonly branch: string | undefined;
   readonly detached: boolean;
   readonly changes: GitChangedFile[];
   readonly scopedChangeCount: number;
+}
+
+function hiddenWriterRecord(record: string): boolean {
+  return (
+    (record.startsWith("?? ") || record.startsWith("!! ")) && isWriterStagingName(record.slice(3))
+  );
 }
 
 // Walks the NUL-separated porcelain records once, splitting out the branch header from the
@@ -734,6 +728,7 @@ function collectStatusChanges(
       detached = parsedBranch.detached;
       continue;
     }
+    if (hiddenWriterRecord(record)) continue;
     const parsed = parseStatusRecord(record, records[index + 1], selectedRootPrefix);
     if (parsed === null) continue;
     if (parsed.consumedOldPathRecord) index += 1;
@@ -775,13 +770,8 @@ export function parseStatus(
     conflictedCount: counts.conflictedCount,
     changes: collected.changes,
     selectedRootIgnored: selectedRootIsIgnored(records, selectedRootPrefix),
-    truncated: computeStatusTruncated(
-      processTruncated,
-      records.length,
-      maxChanges,
-      scopedPath,
-      collected.scopedChangeCount,
-    ),
+    // A rename's old name shares its row. Count only eligible changes against the list bound.
+    truncated: processTruncated || collected.scopedChangeCount > maxChanges,
     maxChanges,
     // A byte-cut listing proves only the records it shows: the total is unknown, never a count.
     ...(processTruncated ? {} : { totalChanges: collected.scopedChangeCount }),
@@ -1380,7 +1370,8 @@ async function runUntrackedDiff(
   );
   if (untracked.exitCode !== 0 || !hasCleanDiffStatus(untracked)) return failedDiff(untracked);
   if (untracked.truncated) return { ...untracked, exitCode: 1, stdout: "" };
-  if (!isExactUntrackedPath(untracked, gitRelativePath)) return original;
+  if (!isExactUntrackedPath(untracked, gitRelativePath) || isWriterStagingName(gitRelativePath))
+    return original;
   const snapshot = await readContainedUntrackedSnapshot(
     repo,
     selectedPath,

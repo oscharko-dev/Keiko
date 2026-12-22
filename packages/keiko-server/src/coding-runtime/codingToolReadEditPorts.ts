@@ -350,6 +350,7 @@ async function attemptNativePrimitive<T extends NativePrimitiveResult>(
   const io = deps.secureWorkspaceTextRead.nativeFileIO;
   if (io === undefined)
     return recordNativePrimitiveFailure(deps, request, binding, "native-io-unavailable");
+  resumeAliases(deps, [request.relativePath], binding, signal, guard);
   const result = await invoke(io, {
     relativePath: request.relativePath,
     signal,
@@ -762,6 +763,7 @@ type GovernedRead =
       readonly reason: GovernedWorkspaceReadFailure;
       readonly binding: RuntimeProducerBinding | undefined;
       readonly error?: unknown;
+      readonly pendingCleanup?: string;
       // The closed verdict of the secure read's walk, set only when the helper answered
       // `access-denied` (#3873 review); the line it explains is written from here.
       readonly absence?: WorkspacePathAbsence;
@@ -876,6 +878,8 @@ async function attemptGovernedRead(
   const preflight = readPreflight(deps, relativePath, signal, mutationGuard);
   if (!preflight.ok) return { ok: false, reason: "preflight-refused", binding: initialBinding };
   const binding = preflight.binding;
+  const pendingCleanup = resumeAliases(deps, [relativePath], binding, signal, mutationGuard);
+  if (pendingCleanup !== undefined) return { ok: false, reason: "denied", binding, pendingCleanup };
   const result = await readGovernedValue(deps, relativePath, signal, snapshot);
   if (!result.ok) return boundReadFailure(result, binding);
   if (!readPostflight(deps, result, binding, signal, mutationGuard)) {
@@ -961,6 +965,7 @@ function recordReadFailure(
 function materializationReadPort(
   deps: CodingToolReadEditPortDeps,
   mutationGuard: CodingToolMutationGuard,
+  onPendingCleanup: (name: string) => void,
 ): ReplacementReadPort {
   return {
     readText: async ({ relativePath, signal }): Promise<GovernedWorkspaceReadResult> => {
@@ -982,7 +987,10 @@ function materializationReadPort(
         mutationGuard,
         "edit-materialization",
       );
-      if (!read.ok) return { ok: false, reason: read.reason };
+      if (!read.ok) {
+        if (read.pendingCleanup !== undefined) onPendingCleanup(read.pendingCleanup);
+        return { ok: false, reason: read.reason };
+      }
       recordMaterializationRead(deps, read.binding, relativePath, "completed");
       return { ok: true, text: read.text };
     },
@@ -1684,6 +1692,14 @@ interface MaterializedEdit {
 const PATCH_BUDGET_MESSAGE =
   "The materialized changeset does not fit the run's remaining patch budget; split it into smaller calls or finish with the changes already applied.";
 
+function replacementEvidence(changeset: CodingToolReplacementChangeset): EditFormEvidence {
+  return {
+    editForm: "replacements",
+    deletionCount: changeset.deletions?.length ?? 0,
+    renameCount: changeset.renames?.length ?? 0,
+  };
+}
+
 // #3873: a replacement edit becomes the unified-diff changeset the rest of this path validates,
 // reviews and applies; a refusal names the file and the reason the model can act on. Its reads
 // are governed reads, its materialized diff is charged against the run's patch budget before any
@@ -1697,16 +1713,14 @@ async function materializedEdit(
   if (!("changeset" in request) || !isReplacementChangeset(request.changeset)) {
     return { request, evidence: { editForm: "unified-diff" } };
   }
-  const evidence: EditFormEvidence = {
-    editForm: "replacements",
-    deletionCount: request.changeset.deletions?.length ?? 0,
-    renameCount: request.changeset.renames?.length ?? 0,
-  };
-  const result = await materializeReplacementChangeset(
-    materializationReadPort(deps, mutationGuard),
-    request.changeset,
-    signal,
-  );
+  const evidence = replacementEvidence(request.changeset);
+  const cleanup: { pending?: string } = {};
+  const reads = materializationReadPort(deps, mutationGuard, (name) => {
+    cleanup.pending = name;
+  });
+  const result = await materializeReplacementChangeset(reads, request.changeset, signal);
+  if (cleanup.pending !== undefined)
+    return { outcome: refusedEditPreparation(deps, { pendingCleanup: cleanup.pending }, evidence) };
   if (result.status !== "materialized") {
     return { outcome: materializationRefused(deps, result, evidence) };
   }
@@ -1829,6 +1843,28 @@ async function bindPreparedEdit(
   return bound;
 }
 
+type RefusedEditPreparation =
+  { readonly refused: EditPrepareCause } | { readonly pendingCleanup: string };
+
+function refusedEditPreparation(
+  deps: CodingToolReadEditPortDeps,
+  prepared: RefusedEditPreparation,
+  evidence: EditFormEvidence,
+): EditOutcome {
+  const correlationId = editContextCorrelationId(deps);
+  if ("refused" in prepared)
+    return editRefused(deps, correlationId, "EDIT_PREPARE_FAILED", {
+      prepareCause: prepared.refused,
+      ...evidence,
+    });
+  return editRefused(deps, correlationId, "EDIT_WRITE_NOT_APPLIED", {
+    message:
+      "Keiko kept the files as they were. Close any program using the folder and retry. If cleanup is still pending, have the folder checked.",
+    affectedRelativePath: prepared.pendingCleanup,
+    ...evidence,
+  });
+}
+
 async function executeMaterializedEdit(
   deps: CodingToolReadEditPortDeps,
   { request, evidence }: MaterializedEdit,
@@ -1836,12 +1872,8 @@ async function executeMaterializedEdit(
   mutationGuard: CodingToolMutationGuard,
 ): Promise<EditOutcome> {
   const prepared = prepareEdit(deps, request, signal, mutationGuard);
-  if ("refused" in prepared) {
-    return editRefused(deps, editContextCorrelationId(deps), "EDIT_PREPARE_FAILED", {
-      prepareCause: prepared.refused,
-      ...evidence,
-    });
-  }
+  if ("refused" in prepared || "pendingCleanup" in prepared)
+    return refusedEditPreparation(deps, prepared, evidence);
   const correlationId = editCorrelationId(prepared.action);
   const serverInput = serverPreparedEditInput(prepared);
   const apply = deps.serverRuntimeChangeset;
@@ -2303,6 +2335,51 @@ function waitForEditorSession(delayMs: number, signal: AbortSignal): Promise<boo
   });
 }
 
+// Both the native reader and the changeset preflight correctly reject multi-link files.
+// Finish only proven prior maintenance before either sees the target. An edit still needs
+// its own current approval, mutation lease and final content checks.
+function resumeAliases(
+  deps: CodingToolReadEditPortDeps,
+  paths: readonly string[],
+  binding: RuntimeProducerBinding | undefined,
+  signal: AbortSignal | undefined,
+  guard: CodingToolMutationGuard,
+): string | undefined {
+  const resume = deps.serverRuntimeChangeset?.resumeAlias;
+  if (!resume || !binding) return;
+  const root = deps.resolveWorkspaceRoot?.();
+  if (root === undefined || !deps.resolveWorkspaceRootAccess) return;
+  for (const relativePath of paths.filter(aliasTargetAllowed)) {
+    const pending = resume({
+      root,
+      relativePath,
+      runId: binding.runId,
+      current: () =>
+        hasLiveWorkspaceAccess(deps) && discoveryPostflight(deps, root, binding, signal, guard),
+    });
+    if (pending !== undefined) return pending;
+  }
+  return undefined;
+}
+
+function aliasTargetAllowed(path: string): boolean {
+  return isSecureWorkspaceTextRelativePath(path) && !isDenied(path);
+}
+
+function changesetCleanupPaths(changeset: EditorAgentChangeset): string[] {
+  return changeset.files
+    .filter(({ file }) => changeset.selectedFiles?.includes(file) ?? true)
+    .map(({ file }) => file);
+}
+
+function matchingEditorContext(
+  deps: CodingToolReadEditPortDeps,
+  binding: RuntimeProducerBinding | undefined,
+): ReturnType<typeof resolveEditorContext> {
+  const context = resolveEditorContext(deps);
+  return context !== undefined && editorContextMatches(context, binding) ? context : undefined;
+}
+
 // The checkGuard(mutationGuard) call this delegates into (validatedChangeset) runs at PREPARE
 // time — before bindLiveEditorSession's up-to-~11.75s session-binding wait and before the actual
 // mutating editorAgentClient.action() call. It is NOT the final mutation-authority recheck. The
@@ -2317,16 +2394,23 @@ function prepareEdit(
   request: EditorChangesetRequest,
   signal: AbortSignal | undefined,
   mutationGuard: CodingToolMutationGuard,
-): PreparedEdit | { readonly refused: EditPrepareCause } {
+): PreparedEdit | RefusedEditPreparation {
   const validated = validatedChangeset(deps, request, signal, mutationGuard);
   if ("refused" in validated) return validated;
   const { changeset } = validated;
   const binding = mutationBinding(mutationGuard);
   if (binding === null || (binding === undefined && deps.enforceProducerBinding === true))
     return { refused: "binding-unavailable" };
-  const context = resolveEditorContext(deps);
-  if (context === undefined || !editorContextMatches(context, binding))
-    return { refused: "editor-context-unavailable" };
+  const context = matchingEditorContext(deps, binding);
+  if (context === undefined) return { refused: "editor-context-unavailable" };
+  const pendingCleanup = resumeAliases(
+    deps,
+    changesetCleanupPaths(changeset),
+    binding,
+    signal,
+    mutationGuard,
+  );
+  if (pendingCleanup !== undefined) return { pendingCleanup };
   const requiresReview = resolveReviewRequirement(deps);
   const action = changesetAction(request, changeset, editTarget(deps, context, requiresReview));
   const leaseRequest = registerMutationLease(deps, action, binding, mutationGuard, requiresReview);

@@ -1839,6 +1839,34 @@ const WORKBENCH_RECOVERY_SQL = `
         SELECT RAISE(ABORT, 'Windows cleanup is pending');
       END;`;
 
+// V112 keeps private restart locators separate from digest-only cleanup receipts.
+// The two available 112 previews may have shipped to test machines without this table.
+const WINDOWS_PATCH_INTENTS_SQL = `CREATE TABLE coding_patch_cleanup_intents (
+ cleanup_id TEXT PRIMARY KEY NOT NULL CHECK (length(cleanup_id) = 36),
+ scope TEXT NOT NULL CHECK(length(scope)=64),
+ workspace_root TEXT NOT NULL,
+ target TEXT NOT NULL,
+ write_pid INTEGER NOT NULL CHECK(write_pid >= 0),
+ identity_digest TEXT NOT NULL CHECK(length(identity_digest)=64),
+ pair_digest TEXT NOT NULL CHECK(length(pair_digest)=64),
+ byte_count INTEGER NOT NULL CHECK(byte_count>=0),
+ other_byte_count INTEGER NOT NULL CHECK(other_byte_count>=-1),
+ checksum TEXT NOT NULL CHECK(length(checksum)=64)
+) STRICT;
+CREATE INDEX coding_patch_cleanup_intents_scope ON coding_patch_cleanup_intents(scope);`;
+
+function needsPreviewCleanupIntents(db: DatabaseSync): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 WHERE
+    EXISTS (SELECT 1 FROM pragma_table_info('coding_patch_cleanup') WHERE name = 'cleanup_id') AND
+    NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'coding_patch_cleanup_intents')`,
+      )
+      .get() !== undefined
+  );
+}
+
 function needsPreviewRecovery(db: DatabaseSync): boolean {
   return (
     db
@@ -4007,7 +4035,8 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 112,
     sql: `ALTER TABLE coding_patch_cleanup RENAME COLUMN token TO cleanup_id;
-    ${WORKBENCH_RECOVERY_SQL}`,
+    ${WORKBENCH_RECOVERY_SQL}
+    ${WINDOWS_PATCH_INTENTS_SQL}`,
   },
 ];
 
@@ -4049,8 +4078,12 @@ function setUserVersion(db: DatabaseSync, v: number): void {
 
 function planPendingMigrations(db: DatabaseSync, start: number): readonly Migration[] {
   const pending = MIGRATIONS.filter(({ version }) => version > start);
-  if (start === 112 && needsPreviewRecovery(db)) {
-    return [{ version: 112, sql: WORKBENCH_RECOVERY_SQL }, ...pending];
+  if (start === 112) {
+    const preview = [
+      needsPreviewRecovery(db) ? WORKBENCH_RECOVERY_SQL : "",
+      needsPreviewCleanupIntents(db) ? WINDOWS_PATCH_INTENTS_SQL : "",
+    ].filter(Boolean);
+    if (preview.length > 0) return [{ version: 112, sql: preview.join("\n") }, ...pending];
   }
   if (start >= FRESH_SESSION_REASON_SCHEMA_VERSION) return pending;
   // When both steps are pending, no database has committed the old column. Add the final

@@ -17,7 +17,11 @@ import { createWorkspaceReconciliationService } from "../task-workspace/reconcil
 import type { CodingRuntimeMintResult } from "./runtimeAuthorityService.js";
 import type { Mock } from "vitest";
 import { execFileSync } from "node:child_process";
-import {
+import { syncBuiltinESMExports } from "node:module";
+import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
+import { applyPatch } from "@oscharko-dev/keiko-tools";
+import { createPatchCleanupStore } from "../store/patchCleanup.js";
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -73,6 +77,7 @@ import {
 } from "../editor/agentAuthorityRegistry.js";
 import {
   _resetEditorAgentStateForTests,
+  _setEditorAgentPatchWriterForTests,
   createRuntimeChangesetApplyPort,
   type RuntimeChangesetApplyInput,
   type RuntimeChangesetApplyPort,
@@ -308,6 +313,7 @@ function diskReader(root: string): SecureWorkspaceTextReadPort {
     readText: ({ relativePath }): Promise<SecureWorkspaceTextReadResult> => {
       const file = join(root, relativePath);
       if (!existsSync(file)) return Promise.resolve({ ok: false, reason: "not-found" });
+      if (fs.statSync(file).nlink !== 1) return Promise.resolve({ ok: false, reason: "denied" });
       const result = decodeSecureWorkspaceText(readFileSync(file));
       return Promise.resolve(result.ok ? { ok: true, text: result.text } : result);
     },
@@ -399,6 +405,7 @@ function route(
   info: Admission,
   selected: BoundWorkspaceView,
   fault?: Fault,
+  windowsCleanup = false,
 ): EditRoutes {
   const invocationRegistry = createCodingToolInvocationRegistry();
   const leases = createCodingRuntimeEditorMutationLeaseCoordinator({
@@ -424,7 +431,11 @@ function route(
     codingRuntimeSnapshotStore: s.ledger.forWorkbench(0),
     materializedPatches,
   };
+  const platform = windowsCleanup
+    ? vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+    : undefined;
   const commit = createRuntimeChangesetApplyPort(deps);
+  platform?.mockRestore();
   const apply = vi.fn<RuntimeChangesetApplyPort>((input) =>
     commit(dispatch(input, s, selected, fault)),
   );
@@ -433,7 +444,7 @@ function route(
     leases,
     workspaceRootAccessResolver,
     materializedPatches,
-    apply,
+    apply: Object.assign(apply, commit),
     deps,
   };
 }
@@ -454,6 +465,7 @@ interface EditRun {
   readonly repo: string;
   readonly other: string;
   readonly raw: string;
+  readonly readFile: (relativePath: string, signal?: AbortSignal) => Promise<CodingToolResult>;
   readonly edit: (changeset: object, signal?: AbortSignal) => Promise<CodingToolResult>;
   readonly apply: Mock<RuntimeChangesetApplyPort>;
 }
@@ -463,11 +475,14 @@ async function setup(
   fault?: Fault,
   runId = RUN,
   createClient?: Parameters<typeof connectWorkbenchReview>[5],
+  restartAfterSharingFailure: boolean | "rollback" = false,
 ): Promise<EditRun> {
   const s = services(kind);
   if (fault === "sibling-root") addSiblingRoot(s);
   const selected = await select(s, kind);
   const info = admission(s, selected, mode, runId);
+  if (restartAfterSharingFailure)
+    reopenWithHeldAlias(info.root, s.store, restartAfterSharingFailure === "rollback");
   const { root, ws, authority, minted, context } = info;
   if (fault !== "missing") record(s, info, fault === "other-project" ? s.foreign : selected);
   const {
@@ -477,7 +492,7 @@ async function setup(
     materializedPatches,
     apply,
     deps,
-  } = route(s, info, selected, fault);
+  } = route(s, info, selected, fault, Boolean(restartAfterSharingFailure));
   const log = createBufferedServerLogSink();
   const reviewAccess = vi.fn(workspaceRootAccessResolver);
   const browser = createPairedBrowserFixture();
@@ -570,6 +585,19 @@ async function setup(
     repo: s.repo,
     other: s.other,
     raw: selected.instance.workspaceId,
+    readFile(relativePath, signal): Promise<CodingToolResult> {
+      const id = "read-" + String(++n);
+      return facade.execute({
+        capability: minted.toolFacadeCapability,
+        signal,
+        body: JSON.stringify({
+          action: "read",
+          actionId: id,
+          idempotencyKey: id + "-key",
+          relativePath,
+        }),
+      });
+    },
     edit,
     apply,
   };
@@ -698,7 +726,137 @@ function expectUnchanged(root: string): void {
   for (const name of ["src/c.ts", "src/n.ts", "src/new/n.ts"])
     expect(read(root, name)).toBeUndefined();
 }
+// The external keiko-tools module consumes the native named exports. Keep fault injection
+// local to this synchronous patch and release the simulated hold only after SQLite reopens.
+function reopenWithHeldAlias(root: string, store: Services["store"], rollback: boolean): void {
+  const target = join(root, "src", "a.ts");
+  const database = join(root, "..", "cleanup.sqlite");
+  const db = new DatabaseSync(database);
+  runMigrations(db);
+  const rename = fs.renameSync;
+  const unlink = fs.unlinkSync;
+  const block = (): never => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  const moving = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (rollback && to === join(root, "src", "b.ts")) block();
+    if (!rollback && to === target && (from !== to || fs.statSync(target).nlink === 2)) block();
+    rename(from, to);
+  });
+  const removing = vi.spyOn(fs, "unlinkSync").mockImplementation((path) => {
+    if (typeof path === "string" && path.includes(".keiko-remove.")) block();
+    unlink(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    expect(() =>
+      applyPatch(
+        {
+          root,
+          selectedRoot: root,
+          name: undefined,
+          version: undefined,
+          testFramework: "unknown",
+          sourceDirs: [],
+          testDirs: [],
+          languages: [],
+          ignoreLines: [],
+        },
+        rollback
+          ? "--- a/src/a.ts\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-one\n-two\n" +
+              "--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-bee\n+BEE\n"
+          : "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n",
+        {
+          applyEnabled: true,
+          signal: new AbortController().signal,
+          cleanupStore: createPatchCleanupStore(db),
+        },
+      ),
+    ).toThrow(rollback ? "apply failed, rolled back" : "apply failed, no files written");
+    expect(fs.statSync(target).nlink).toBe(2);
+    expect(read(root, "src/a.ts")).toBe(A);
+    expect(read(root, "src/b.ts")).toBe(B);
+    db.close();
+    const restarted = new DatabaseSync(database);
+    cleanups.push(() => {
+      restarted.close();
+    });
+    runMigrations(restarted);
+    Object.assign(store, { patchCleanup: createPatchCleanupStore(restarted) });
+    const rows = restarted.prepare("SELECT * FROM coding_patch_cleanup").all();
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain("a.ts");
+    writeFileSync(target, "latest\ntwo\n");
+    expect(fs.statSync(target).nlink).toBe(2);
+  } finally {
+    if (db.isOpen) db.close();
+    moving.mockRestore();
+    removing.mockRestore();
+    platform.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
+
 describe("Workbench edit from production lease to disk (#4931)", () => {
+  it.each([
+    ["supervised-coding", true],
+    ["governed-assist", true],
+    ["supervised-coding", "rollback"],
+  ] as const)(
+    "reopens Windows cleanup receipts before a %s edit after %s and reads the other application's latest bytes",
+    async (mode, scenario) => {
+      const f = await setup("folder", mode, undefined, RUN, undefined, scenario);
+      const path = join(f.root, "src", "a.ts");
+      expect(fs.statSync(path).nlink).toBe(2);
+      const result = f.edit({
+        ...forms.replace[0],
+        files: [{ file: "src/a.ts", expectedContentHash: digest("latest\ntwo\n") }],
+      });
+      if (f.review) {
+        const ask = await Promise.race([
+          f.review.nextAction(),
+          result.then((): never => {
+            throw new Error("Missing review after cleanup");
+          }),
+        ]);
+        expect(read(f.root, "src/a.ts")).toBe("latest\ntwo\n");
+        expect(fs.statSync(path).nlink).toBe(1);
+        expect((await f.review.decide(ask, true)).status).toBe(200);
+      }
+      expect((await result).status).toBe("completed");
+      expect(read(f.root, "src/a.ts")).toBe("latest\nTWO\n");
+      expect(fs.statSync(path).nlink).toBe(1);
+      expect(
+        fs.readdirSync(join(f.root, "src")).some((name) => name.includes(".keiko-remove.")),
+      ).toBe(false);
+      expectUnchanged(f.other);
+    },
+  );
+  it("finishes only its own prior staging cleanup during an authorized read after restart", async () => {
+    const f = await setup("folder", "governed-assist", undefined, RUN, undefined, true);
+    const dir = join(f.root, "src");
+    const file = join(dir, "a.ts");
+    const original = fs.statSync(file, { bigint: true }).ino;
+    const unrelated = join(dir, ".keiko-remove.10213243-5465-4768-a89a-0123456789ab.tmp");
+    writeFileSync(unrelated, "untouched\n");
+    expect(await f.readFile("src/b.ts")).toMatchObject({ status: "completed" });
+    expect(fs.statSync(file).nlink).toBe(2);
+    expect(await f.readFile("src/a.ts", AbortSignal.abort())).toMatchObject({
+      status: "cancelled",
+    });
+    expect(fs.statSync(file).nlink).toBe(2);
+    expect(await f.readFile("src/a.ts")).toMatchObject({
+      status: "completed",
+      read: { text: "latest\ntwo\n" },
+    });
+    expect(fs.statSync(file, { bigint: true })).toMatchObject({ ino: original, nlink: 1n });
+    expect(readFileSync(file, "utf8")).toBe("latest\ntwo\n");
+    expect(readFileSync(unrelated, "utf8")).toBe("untouched\n");
+    expect(f.apply).not.toHaveBeenCalled();
+    expect(f.outcomes).toEqual([]);
+  });
+
   it("can finish an admitted Git checkout edit after its selection is cleared", async () => {
     const f = await setup("git", "supervised-coding");
     f.clearSelection();
@@ -1174,6 +1332,53 @@ describe("Workbench review settlement over HTTP", () => {
         paused.resume();
         disconnect();
       }
+    },
+  );
+
+  it.each(["release", "stop"] as const)(
+    "keeps one browser approval across a sharing conflict until %s",
+    async (finish) => {
+      const f = await setup("folder", "governed-assist");
+      if (!f.review) throw new Error("Missing browser review channel");
+      const controller = new AbortController();
+      const edit = f.edit(forms.replace[0], controller.signal);
+      const ask = await f.review.nextAction();
+      const writer = createContainedNodeWorkspaceWriter(f.root);
+      const blocked = deferred<undefined>();
+      const claim = vi.spyOn(f.leases.lease, "claim");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      cleanups.push(() => {
+        vi.useRealTimers();
+        claim.mockRestore();
+      });
+      _setEditorAgentPatchWriterForTests({
+        ...writer,
+        writeFileUtf8(path): never {
+          const host = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+          queueMicrotask(() => {
+            host.mockRestore();
+            blocked.resolve(undefined);
+          });
+          throw Object.assign(new Error("locked"), {
+            code: "EBUSY",
+            syscall: "rename",
+            path,
+            dest: path,
+          });
+        },
+      });
+      const decision = f.review.decide(ask, true);
+      await blocked.promise;
+      _setEditorAgentPatchWriterForTests(undefined);
+      if (finish === "stop") controller.abort();
+      else await vi.advanceTimersByTimeAsync(2_000);
+      expect((await decision).status).toBe(200);
+      expect((await edit).status).toBe(finish === "stop" ? "cancelled" : "completed");
+      expect(await f.idle()).toBe("idle-succeeded");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(claim).toHaveBeenCalledOnce();
+      expect(f.effort.verificationRevision(RUN)).toBe(finish === "stop" ? 0 : 1);
+      expect(read(f.root, "src/a.ts")).toBe(finish === "stop" ? A : "one\nTWO\n");
     },
   );
 

@@ -71,7 +71,11 @@ import {
   withholdOpenKeyTail,
   type PemScan,
 } from "./pem-boundary-scan.js";
-import { buildWindowsShellInvocation, resolveSystemBinaryPath } from "./windows-shell.js";
+import {
+  buildWindowsShellInvocation,
+  planWindowsShellInvocation,
+  resolveSystemBinaryPath,
+} from "./windows-shell.js";
 import {
   STEP_PROTECTION,
   STEP_UNAVAILABLE,
@@ -1264,11 +1268,19 @@ class WindowsStepDeadline {
   private preparation?: { readonly expiry: AbortController; readonly signal: AbortSignal };
   private timer?: NodeJS.Timeout;
 
+  private readonly commandSignal: AbortSignal;
+  private readonly limitMs: number;
+  private readonly preparationLimitMs: number | undefined;
+
   public constructor(
-    private readonly commandSignal: AbortSignal,
-    private readonly limitMs: number,
-    private readonly preparationLimitMs: number | undefined,
-  ) {}
+    commandSignal: AbortSignal,
+    limitMs: number,
+    preparationLimitMs: number | undefined,
+  ) {
+    this.commandSignal = commandSignal;
+    this.limitMs = limitMs;
+    this.preparationLimitMs = preparationLimitMs;
+  }
 
   public remaining(): number | undefined {
     if (this.preparation === undefined && this.executionStart === undefined) return undefined;
@@ -1802,11 +1814,11 @@ function windowsStepInvocation(
   deps: RunCommandDeps,
   resolved: string,
   plan: ReturnType<typeof planWindowsStepNode>,
-): ReturnType<typeof buildWindowsShellInvocation> {
+): ReturnType<typeof planWindowsShellInvocation> {
   if (plan.kind === "applied" && plan.invocation !== undefined) {
-    return { ...plan.invocation, windowsVerbatimArguments: false };
+    return plan.invocation;
   }
-  return buildWindowsShellInvocation(resolved, input.args, {
+  return planWindowsShellInvocation(resolved, input.args, {
     platform: "win32",
     env: deps.processEnv,
   });
@@ -2387,11 +2399,11 @@ function commandTimedOutAtClose(ctx: ExecContext): boolean {
 
 /** Only a proven non-start. The Workbench must still authorize any host execution. */
 export class WindowsStepUnavailableError extends CommandDeniedError {
-  public constructor(
-    command: string,
-    public readonly reason: keyof typeof STEP_UNAVAILABLE,
-  ) {
+  public readonly reason: keyof typeof STEP_UNAVAILABLE;
+
+  public constructor(command: string, reason: keyof typeof STEP_UNAVAILABLE) {
     super("isolation unavailable: " + STEP_UNAVAILABLE[reason], command);
+    this.reason = reason;
   }
 }
 

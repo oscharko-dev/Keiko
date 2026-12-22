@@ -12,7 +12,12 @@ import {
   createNodeSecureWorkspaceReadProcessFactory,
   type SecureWorkspaceReadNodeChild,
 } from "./secureWorkspaceTextReadNodeProcess.js";
-import { encodeSecureWorkspaceNativeRequest } from "./secureWorkspaceTextReadProtocol.js";
+import {
+  decodeSecureWorkspaceReadRequest,
+  encodeSecureWorkspaceNativeRequest,
+  encodeSecureWorkspaceReadRequest,
+  SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
+} from "./secureWorkspaceTextReadProtocol.js";
 import type { PortableSecureWorkspaceReadBinding } from "./secureWorkspaceTextReadPortable.js";
 
 const artifact = {
@@ -115,6 +120,57 @@ describe("Node secure workspace-read process adapter", () => {
         windowsHide: true,
       }),
     );
+    fake.stdout.write("KSS1");
+    fake.close(0);
+    await expect(run).resolves.toEqual(Buffer.from("KSS1"));
+  });
+
+  it("sends a Windows reader only the bound read request and no launch environment", async () => {
+    const fake = fakeChild();
+    const write = vi.spyOn(fake.child.stdin, "end");
+    const windowsArtifact = {
+      ...artifact,
+      target: "win32-x64",
+      installRelativePath: "runtime/native/keiko-secure-workspace-read.exe",
+    } as const;
+    const spawn = vi.fn(() => fake.child);
+    const factory = createNodeSecureWorkspaceReadProcessFactory({
+      binding: {
+        ...binding,
+        artifact: windowsArtifact,
+        executable: "C:\\Keiko\\runtime\\native\\keiko-secure-workspace-read.exe",
+        resourceRoot: "C:\\Keiko",
+      },
+      safeCwd: "C:\\Keiko\\runtime",
+      spawn,
+    });
+    const read = {
+      root: "C:\\workspace",
+      relativePath: "src/source.txt",
+      byteCap: SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
+    };
+    const run = factory.create(windowsArtifact).run({
+      stdin: encodeSecureWorkspaceReadRequest(read),
+      signal: new AbortController().signal,
+    });
+    expect(spawn.mock.calls).toEqual([
+      [
+        "C:\\Keiko\\runtime\\native\\keiko-secure-workspace-read.exe",
+        [],
+        {
+          cwd: "C:\\Keiko\\runtime",
+          env: {},
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+        },
+      ],
+    ]);
+    const frame = write.mock.calls[0]?.[0];
+    if (frame === undefined) throw new Error("expected reader frame");
+    expect(write).toHaveBeenCalledOnce();
+    expect(decodeSecureWorkspaceReadRequest(frame)).toEqual(read);
+    expect(frame.byteLength).toBe(20 + Buffer.byteLength(read.root + read.relativePath));
     fake.stdout.write("KSS1");
     fake.close(0);
     await expect(run).resolves.toEqual(Buffer.from("KSS1"));

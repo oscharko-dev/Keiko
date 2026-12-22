@@ -218,6 +218,14 @@ describe("OpenCode launch profile", () => {
     expect(finalPermissionAction(rules, "keiko_workspace_read")).toBe("allow");
   });
 
+  it("uses Keiko search and discovery in the mapped profile without admitting ripgrep tools", () => {
+    const rules = v2Rules(createFixedOpenCodeV2Config(CONTEXT_GEOMETRY, undefined, "direct"));
+    expect(finalPermissionAction(rules, "keiko_repository_search")).toBe("allow");
+    expect(finalPermissionAction(rules, "keiko_workspace_discover")).toBe("allow");
+    expect(finalPermissionAction(rules, "grep")).toBe("deny");
+    expect(finalPermissionAction(rules, "glob")).toBe("deny");
+  });
+
   it("emits the standalone-equivalent native configuration with the project layer off", () => {
     const profile = buildOpenCodeLaunchProfile({
       executable: "/managed/opencode",

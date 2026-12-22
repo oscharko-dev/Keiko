@@ -48,6 +48,7 @@ import {
   runBoundTarget,
   type CodingWorkbenchFollowUpInputs,
   type CodingWorkbenchMutationCommand,
+  type CodingWorkbenchRecoveryTarget,
   type CodingWorkbenchRetryTarget,
 } from "./coding-workbench-runtime-mutations";
 import { requestGatewayModelCatalogRefresh } from "@/app/components/desktop/widgets/shared/gatewaySetupBus";
@@ -99,7 +100,7 @@ export interface RuntimeMutationActions {
   readonly takeover: () => Promise<void>;
   /** Retries the run the target names, bound to it at the click (#4698 review). */
   readonly retry: (taskIntent: string, target: CodingWorkbenchRetryTarget) => Promise<void>;
-  readonly acknowledgeRecovery: () => Promise<void>;
+  readonly acknowledgeRecovery: (target: CodingWorkbenchRecoveryTarget) => Promise<void>;
   readonly pause: () => Promise<void>;
   readonly resume: (requestedMode: CodingWorkbenchMode) => Promise<void>;
   readonly submitFollowUp: (
@@ -892,8 +893,10 @@ export function useCodingWorkbenchRuntimeMutations(
     [runBoundMutation],
   );
   const acknowledgeRecovery = useCallback(
-    (): Promise<void> =>
-      enqueueMutation("recovery-ack", (current) => createRecoveryAcknowledgementMutation(current)),
+    (target: CodingWorkbenchRecoveryTarget): Promise<void> =>
+      enqueueMutation("recovery-ack", (current) =>
+        createRecoveryAcknowledgementMutation(current, target),
+      ),
     [enqueueMutation],
   );
   const pause = useCallback(

@@ -235,11 +235,18 @@ export function resolveSystemBinaryPath(
   return resolveWindowsSystemBinary(binaryName, env, existsAsFile, identityCheck);
 }
 
-function buildWrappedInvocation(
+// A supervised step only learns its drive letters after the real folders have been granted.
+// Keep the script and arguments separate until then. Other images need no cmd.exe rendering.
+export interface WindowsInvocationPlan {
+  readonly command: string;
+  readonly args: readonly string[] | ((through: (value: string) => string) => readonly string[]);
+}
+
+function planWrappedInvocation(
   resolvedCommandPath: string,
   args: readonly string[],
   options: WindowsShellInvocationOptions,
-): WindowsShellInvocation {
+): WindowsInvocationPlan {
   const env = options.env ?? process.env;
   assertSafelyTransportable(resolvedCommandPath, "resolved command path");
   for (const [index, arg] of args.entries()) {
@@ -247,11 +254,8 @@ function buildWrappedInvocation(
   }
   const doubleEscapeMetaChars = isCmdShim(resolvedCommandPath);
   const normalizedCommand = win32.normalize(resolvedCommandPath);
-  const escapedParts = [
-    escapeCommand(normalizedCommand),
-    ...args.map((arg) => escapeArgument(arg, doubleEscapeMetaChars)),
-  ];
-  const commandLine = '"' + escapedParts.join(" ") + '"';
+  // Capture the checked vector. Replacing the .bin folder can hide the shim's second parse.
+  const checked = [...args];
   return {
     command: resolveSystemBinaryPath(
       "cmd.exe",
@@ -259,9 +263,26 @@ function buildWrappedInvocation(
       options.existsAsFile,
       options.systemDirectoryIdentity,
     ),
-    args: ["/d", "/s", "/c", commandLine],
-    windowsVerbatimArguments: true,
+    args: (through) => {
+      const escapedParts = [
+        escapeCommand(through(normalizedCommand)),
+        ...checked.map((arg) => escapeArgument(through(arg), doubleEscapeMetaChars)),
+      ];
+      return ["/d", "/s", "/c", '"' + escapedParts.join(" ") + '"'];
+    },
   };
+}
+
+export function planWindowsShellInvocation(
+  resolvedCommandPath: string,
+  args: readonly string[],
+  opts?: WindowsShellInvocationOptions,
+): WindowsInvocationPlan {
+  const platform = opts?.platform ?? process.platform;
+  if (platform !== "win32" || !isWindowsCommandScript(resolvedCommandPath)) {
+    return { command: resolvedCommandPath, args };
+  }
+  return planWrappedInvocation(resolvedCommandPath, args, opts ?? {});
 }
 
 // Wraps a resolved `.cmd`/`.bat` executable in a hardened `cmd.exe /d /s /c "..."` invocation so a
@@ -276,9 +297,13 @@ export function buildWindowsShellInvocation(
   args: readonly string[],
   opts?: WindowsShellInvocationOptions,
 ): WindowsShellInvocation {
-  const platform = opts?.platform ?? process.platform;
-  if (platform !== "win32" || !isWindowsCommandScript(resolvedCommandPath)) {
-    return { command: resolvedCommandPath, args, windowsVerbatimArguments: false };
+  const plan = planWindowsShellInvocation(resolvedCommandPath, args, opts);
+  if (typeof plan.args !== "function") {
+    return { command: plan.command, args: plan.args, windowsVerbatimArguments: false };
   }
-  return buildWrappedInvocation(resolvedCommandPath, args, opts ?? {});
+  return {
+    command: plan.command,
+    args: plan.args((value) => value),
+    windowsVerbatimArguments: true,
+  };
 }

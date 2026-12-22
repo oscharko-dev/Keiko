@@ -579,7 +579,7 @@ describe("planIsolationProbe (#4496)", () => {
 
   it.each([
     ...[2, 3, 7, 8, 14, 18, 99].map((code) => ({ code, probe: "started" as const })),
-    { code: 8, probe: "probe-mismatch" as const },
+    { code: 8, probe: "probe-failed" as const },
   ])(
     "preserves the Workbench target probe refusal $code after $probe without running a step",
     async ({ code, probe }) => {
@@ -632,7 +632,43 @@ describe("planIsolationProbe (#4496)", () => {
     },
   );
 
-  it.each(["probe-failed", "probe-timeout", "probe-mismatch"] as const)(
+  it.each(["probe-silent-exit", "probe-timeout", "probe-mismatch"] as const)(
+    "selects the host without attempting a second supervisor after %s",
+    async (outcome) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-probe-step-")));
+      const selected = vi.fn();
+      const acquire = vi.fn(STEP_SUPERVISOR.acquire);
+      try {
+        const result = await executeVerificationEnforced({
+          plan: { workspaceRoot: root, steps: [] },
+          workspace: detectWorkspaceAt(root),
+          signal: new AbortController().signal,
+          correlationId: "workbench-step",
+          windowsWorkbenchHost: () => true,
+          onWindowsWorkbenchHost: selected,
+          isolation: {
+            probe: { available: true, backend: "windows-appcontainer" },
+            installed: NONE,
+            durationMs: 1,
+            windowsStep: {
+              supervisor: { ...STEP_SUPERVISOR, acquire },
+              probeWorkbench: () => Promise.resolve(outcome),
+            },
+          },
+        });
+        expect(selected).toHaveBeenCalledOnce();
+        expect(acquire).not.toHaveBeenCalled();
+        expect(result.probe).toEqual({ available: false, backend: "none" });
+        expect(result.networkEnforcement).toBe("inherit");
+      } finally {
+        platform.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["probe-failed"] as const)(
     "keeps Windows isolation after a started supervisor probe returns %s",
     async (outcome) => {
       const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");

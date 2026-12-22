@@ -23,6 +23,7 @@ import {
   isWindowsMappedWorkbench,
   openCodeSelectableAgents,
   runtimeServesMappedKnowledge,
+  windowsWorkbenchShellEnabled,
   runtimeServesPods,
 } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
@@ -638,6 +639,7 @@ function backendOptionalPorts(
 
 function hasWindowsMappedShell(backend: ProductionRuntimeBackendResolver): boolean {
   return (
+    windowsWorkbenchShellEnabled() &&
     backend.windowsMappedShell === true &&
     isWindowsMappedWorkbench(backend.toolProfile ?? "direct", backend.portableTarget)
   );

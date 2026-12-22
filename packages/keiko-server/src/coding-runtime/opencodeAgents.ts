@@ -22,6 +22,12 @@ export function isWindowsMappedWorkbench(
   return profile === "direct" && target === "windows-x64";
 }
 
+// On Windows, 1.7.3 limits project commands to governed checks. The mode and supervisor
+// cannot enable general commands. Keep the binding code for separate qualification.
+export function windowsWorkbenchShellEnabled(): boolean {
+  return false;
+}
+
 /** Native Plan uses OpenCode's policy. Windows Plan also gates Keiko's mapped tools on the server. */
 export function openCodeSelectableAgents(
   profile: OpenCodeToolProfile,

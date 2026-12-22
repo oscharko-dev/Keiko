@@ -195,6 +195,7 @@ import type {
   CodingToolInvocationRegistry,
   CodingToolInvocationTakeResult,
 } from "./codingToolInvocationRegistry.js";
+import { windowsWorkbenchShellEnabled } from "./opencodeAgents.js";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import { SHELL_VERIFICATION_STATUS_RULE } from "./codingRuntimeVerificationContinuation.js";
 import {
@@ -224,7 +225,9 @@ export function runHasShell(
 ): boolean {
   return (
     input.toolProfile === "native" ||
-    (input.toolProfile === "direct" && input.windowsMappedShell === true)
+    (input.toolProfile === "direct" &&
+      input.windowsMappedShell === true &&
+      windowsWorkbenchShellEnabled())
   );
 }
 
@@ -500,13 +503,20 @@ function editChangedPaths(request: CodingToolActionRequest): readonly string[] {
 function codingToolEditOutcome(result: CodingToolResult): CodingToolEditOutcome | undefined {
   if (result.status === "completed") return { kind: "applied" };
   if (result.status !== "failed") return undefined;
-  const code =
-    result.reasonCode ?? result.evidence.find((item) => item.kind === "governed-delegate")?.code;
+  const code = returnedEditReason(result);
   return {
     kind: "refused",
     reasonCode: code === undefined || code === "failed" ? "UNCLASSIFIED" : code,
     ...bodyFreeEditRefusalCause(EDIT_REFUSAL_CAUSES.get(result)),
   };
+}
+
+function returnedEditReason(
+  result: Extract<CodingToolResult, { status: "failed" }>,
+): string | undefined {
+  return (
+    result.reasonCode ?? result.evidence.find((item) => item.kind === "governed-delegate")?.code
+  );
 }
 
 function bodyFreeEditRefusalCause(
@@ -523,10 +533,7 @@ export function codingToolEditPresentation(
   result: CodingToolResult,
 ): CodingSafeActivityToolPresentation {
   const candidate =
-    result.status === "failed"
-      ? (result.reasonCode ??
-        result.evidence.find((item) => item.kind === "governed-delegate")?.code)
-      : INTERRUPTED_EDIT_REASONS.get(result);
+    result.status === "failed" ? returnedEditReason(result) : INTERRUPTED_EDIT_REASONS.get(result);
   const refusalReason = CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES.find(
     (code) => code === candidate,
   );
@@ -1343,6 +1350,9 @@ function forwardsReasonCode(request: CodingToolActionRequest, reasonCode: string
 const REPOSITORY_REQUIRED_GUIDANCE =
   "This workspace is a plain folder, not a Git repository, so Git tools (status, diff, stage, commit, sync, push, pull request) are unavailable here. Keep working with file edits, commands and verification, and report the result; do not try to initialize a repository or run Git another way.";
 
+const VERIFICATION_LIMIT_GUIDANCE =
+  "A verification step was ended because it reached a resource limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: for output-limit the command wrote an endless stream of output (a runaway loop, not an ordinary verbose test log), so find and stop what prints without end; for memory-limit narrow the check to the changed code.";
+
 const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   // A window past the read byte bound is cut to whole lines with nextStartLine, so a read refused as
   // too large has a first line that alone exceeds the bound (audit 2026-11-06, finding 6).
@@ -1387,7 +1397,8 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     // A step that ran into a limit settled neither red nor green: its result says what to do next.
     // The runaway ceiling is the only output bound, so a verbose but healthy suite never lands here.
     VERIFICATION_RESOURCE_EXCEEDED:
-      "A verification step was ended because it reached a resource limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: for output-limit the command wrote an endless stream of output (a runaway loop, not an ordinary verbose test log), so find and stop what prints without end; for memory-limit narrow the check to the changed code. Where you have a shell of your own, the repository's own command run there counts as the verification.",
+      VERIFICATION_LIMIT_GUIDANCE +
+      " Where you have a shell of your own, the repository's own command run there counts as the verification.",
     VERIFICATION_TIMED_OUT:
       "A verification step ran out of its wall-time limit before it finished; the detail names the closed limit. This is not a failing test and nothing was verified. Do not retry the same verifier unchanged: narrow the check to the changed code (the targeted-test verifier), or look for a test that hangs.",
     NO_RUNNABLE_STEPS: `This verifier has nothing to run for that package. Where the detail names several packages, pass one as packageDir. Otherwise run the repository's own test command for the changed code in your shell (for example mvn test, ./gradlew test, npm test or pytest), where its result counts as that verification. ${SHELL_VERIFICATION_STATUS_RULE} Never add a script or build file only to satisfy this verifier, and do not retry the same verifier unchanged.`,
@@ -1429,6 +1440,7 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
 };
 
 const VERIFICATION_WITHOUT_SHELL: Readonly<Record<string, string>> = {
+  VERIFICATION_RESOURCE_EXCEEDED: VERIFICATION_LIMIT_GUIDANCE,
   VERIFICATION_NOT_RUN:
     "Not every verification step ran. Report skipped checks and their reasons. For a missing script, choose a verifier the project defines. Never add a package.json or a script only to satisfy this verifier. Do not retry the same verifier unchanged or work around a denial.",
   NO_RUNNABLE_STEPS:
