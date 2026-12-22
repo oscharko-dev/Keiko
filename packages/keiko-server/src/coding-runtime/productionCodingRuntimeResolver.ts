@@ -17,7 +17,12 @@ import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
-import { isAgentAdmitted, openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
+import {
+  isAgentAdmitted,
+  openCodeSelectableAgents,
+  runtimeServesMappedKnowledge,
+  runtimeServesPods,
+} from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import { openCodeVisibleToolNames, type OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import {
@@ -1047,7 +1052,15 @@ function withBoundKnowledgePod(
 ): ProductionRuntimeBackendInput["request"] {
   const scopes = request.knowledgeScopes ?? [];
   if (scopes.length === 0) return request;
-  if (!runtimeServesPods(context.runtimeSource, toolProfile)) {
+  if (
+    !runtimeServesPods(context.runtimeSource, toolProfile) &&
+    !runtimeServesMappedKnowledge(
+      context.runtimeSource,
+      toolProfile,
+      input.backend.portableTarget,
+      input.backend.configuredMcpSelection,
+    )
+  ) {
     input.knowledgePods?.recordBind(request.runId, "unsupported-runtime");
     throw new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime");
   }

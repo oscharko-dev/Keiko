@@ -774,11 +774,12 @@ export interface CodingWorkbenchRuntimeReadiness {
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
   /**
-   * Whether the composed Keiko sidecar runtime serves Jira, GitHub and Knowledge Pods to a run
-   * (#4698 review): only OpenCode's native tools carry them, and a Codex subscription run never does. Absent or false reads as no Pods: the browser offers none and
-   * the server refuses a selected Pod as `pod-runtime-unsupported`.
+   * The full Pod set (Jira, GitHub and Knowledge) on the native sidecar. A subscription run
+   * never serves Pods. The mapped sidecar reports Knowledge separately.
    */
   readonly podTools?: boolean | undefined;
+  /** A qualified mapped sidecar may offer selected Knowledge Pods for read-only context. */
+  readonly knowledgePodTools?: boolean | undefined;
   /**
    * Configured MCP choice reported by the qualified backend. Implicit starts with the enabled
    * registry, explicit starts with no picks, and unavailable offers no configured servers.
@@ -2824,6 +2825,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "promptInputs",
   "toolProfile",
   "podTools",
+  "knowledgePodTools",
   "configuredMcpSelection",
   "runtimeVersion",
   "executionLocations",
@@ -2850,8 +2852,9 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
-  if (value.podTools !== undefined && typeof value.podTools !== "boolean") {
-    errors.push("podTools is invalid");
+  for (const key of ["podTools", "knowledgePodTools"]) {
+    if (value[key] !== undefined && typeof value[key] !== "boolean")
+      errors.push(`${key} is invalid`);
   }
   validateOptionalEnum(
     value.configuredMcpSelection,

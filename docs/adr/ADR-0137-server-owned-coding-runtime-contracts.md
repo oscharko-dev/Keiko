@@ -3773,6 +3773,11 @@ relay entry and reader identity; nothing is shared between runs or Workbench slo
 run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
 "Memories used" list whichever Workbench serves it.
 
+- On Windows, the qualified direct profile with explicit MCP selection also offers
+  `keiko-knowledge` for read-only context. The same binding, confirmation, local scope and model-use
+  policy apply with a verified supervisor or a verified unavailable supervisor. The mapped relay
+  checks the admitted run host's tool catalog alongside any explicitly chosen Settings servers.
+  Selecting Knowledge alone starts no configured server. Jira, GitHub and recall stay native.
 - A Coding run advertises `knowledge.documents` for its selected Knowledge Pods. Its tool description
   names that run and explains inventory, search, and source windows. Chat also offers its dedicated
   requirements and review tools. Chat and Coding resolve a document window from the current

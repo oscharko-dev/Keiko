@@ -6,6 +6,8 @@ import {
   gatewayMappedMcpServerEligibility,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { OPENCODE_MCP_READINESS_MAX_MS } from "./opencodeNativeMcpReadiness.js";
+import { isWindowsMappedWorkbench } from "./opencodeAgents.js";
+import type { OpenCodeMcpRelayInput } from "./opencodeNativeMcpRelay.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
@@ -293,7 +295,7 @@ export interface ProductionOpenCodeBackendInput {
    */
   readonly codingJiraPods?: CodingJiraPods | undefined;
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
-  /** The Knowledge Pods a native run may read through the same managed relay. */
+  /** The Knowledge Pods a run may read through the same managed relay. */
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
   /** MemoriaViva's mid-run recall, served through the same managed relay. */
   readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
@@ -686,6 +688,18 @@ function withMcpExecutableDirectories(
   return [...(path === undefined ? [] : [path]), ...directories].join(delimiter);
 }
 
+/** A selected Pod's catalog comes only from the same run host that executes its reads. */
+function mappedCatalogReader(
+  configured: ConfiguredMcpConnections | undefined,
+  knowledge: ReturnType<CodingKnowledgePods["connections"]> | undefined,
+): OpenCodeMcpRelayInput["connectMappedCatalog"] {
+  if (configured === undefined || knowledge === undefined) return configured?.connect;
+  return (name, runId) =>
+    name === CODING_KNOWLEDGE_SERVER_NAME
+      ? knowledge.readCatalog(runId)
+      : configured.connect(name, runId);
+}
+
 // The relay answers on the gateway's own attested origin, which the native sandbox already admits.
 function mcpRelayFor(
   input: LaunchInput,
@@ -702,21 +716,21 @@ function mcpRelayFor(
     pods.github === undefined
       ? withJira
       : pods.github.pods.connections(withJira, pods.github.binding, pods.github.authority);
-  const withKnowledge =
-    pods.knowledge === undefined
-      ? withGitHub
-      : pods.knowledge.pods.connections(
-          withGitHub,
-          pods.knowledge.binding,
-          pods.knowledge.authority,
-        );
+  const knowledge = pods.knowledge?.pods.connections(
+    withGitHub,
+    pods.knowledge.binding,
+    pods.knowledge.authority,
+  );
+  const withKnowledge = knowledge ?? withGitHub;
   const { memory } = pods;
   return {
     mcpRelay: {
       relay: input.mcpRelay,
       origin: new URL(input.gatewayUrl).origin,
       secrets: input.processEnv ?? {},
-      connectMappedCatalog: mapped ? input.mcpConnections?.connect : undefined,
+      connectMappedCatalog: mapped
+        ? mappedCatalogReader(input.mcpConnections, knowledge)
+        : undefined,
       managed:
         memory === undefined
           ? withKnowledge
@@ -848,8 +862,7 @@ function configuredMcpSelectionFor(
 ): ConfiguredMcpSelection {
   if (input.mcpServers === undefined) return "unavailable";
   if (profile === "native") return "implicit";
-  return profile === "direct" &&
-    input.portable.target === "windows-x64" &&
+  return isWindowsMappedWorkbench(profile, input.portable.target) &&
     (windowsGatewayHelperPin(input.portable) !== undefined ||
       unavailableWindowsSupervisor(input.portable) !== undefined) &&
     input.gatewayReadiness.bindMappedMcpTools !== undefined &&
@@ -862,7 +875,10 @@ function servesMappedMcp(
   input: QualifiedMcpBackendInput,
   request: ProductionRuntimeBackendInput["request"],
 ): boolean {
-  return input.configuredMcpSelection === "explicit" && (request.mcpServers?.length ?? 0) > 0;
+  return (
+    input.configuredMcpSelection === "explicit" &&
+    ((request.mcpServers?.length ?? 0) > 0 || request.knowledgePod !== undefined)
+  );
 }
 
 function mappedMcpInputs(
@@ -870,32 +886,36 @@ function mappedMcpInputs(
   run: ProductionRuntimeBackendInput,
 ): Pick<
   OpenCodeRuntimeCompositionInput,
-  "mappedMcp" | "mcpServers" | "mcpRelay" | "mcpMutations" | "memoryRecallRows"
+  | "mappedMcp"
+  | "mcpServers"
+  | "mcpGrantedServers"
+  | "mcpRelay"
+  | "mcpMutations"
+  | "memoryRecallRows"
 > {
   if (!servesMappedMcp(input, run.request)) return {};
+  const pods: RunPods = {
+    github: undefined,
+    knowledge: boundKnowledge(input, run),
+    memory: undefined,
+  };
   return {
     mappedMcp: true,
     memoryRecallRows: memoryRecallRowsFor(run),
-    mcpServers: selectedRunMcpServers(runMcpRegistry(run.request), run.request.mcpServers),
+    ...mcpServersFor(run, undefined, pods),
     mcpMutations: input.mcpMutations,
-    ...mcpRelayFor(
-      input,
-      undefined,
-      {
-        github: undefined,
-        knowledge: undefined,
-        memory: undefined,
-      },
-      true,
-    ),
+    ...mcpRelayFor(input, undefined, pods, true),
   };
 }
 
 /** Settings records names and risk classes. Prepare checks the selected live catalogues' bytes. */
 function requireMappedMcpToolBudget(request: ProductionRuntimeBackendInput["request"]): void {
   const servers = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  const knowledge = request.knowledgePod;
+  const offered =
+    knowledge === undefined ? servers : [...servers, codingKnowledgeServerDefinition(knowledge)];
   let count = 0;
-  for (const server of servers) {
+  for (const server of offered) {
     count += Object.keys(server.tools).length;
     if (count > GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxTools) {
       throw new CodingRuntimeMcpServerUnavailableError();
@@ -911,7 +931,9 @@ function admittedOpenCodeMcpRequest(
   const mapped = servesMappedMcp(input, request);
   const snapshot = withMcpServerSnapshot(
     input,
-    input.configuredMcpSelection === "implicit" || mapped,
+    // A Pod by itself selects no Settings server, even when the client omitted mcpServers.
+    input.configuredMcpSelection === "implicit" ||
+      (mapped && (request.mcpServers?.length ?? 0) > 0),
     request,
   );
   const admitted =

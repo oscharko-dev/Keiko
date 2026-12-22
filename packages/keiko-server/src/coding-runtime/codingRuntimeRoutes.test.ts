@@ -1945,6 +1945,42 @@ describe("coding runtime routes", () => {
   });
 
   // #4698 review: the picker offers Pods only where the resolver would bind them.
+  it("offers Knowledge alone on the qualified Windows mapped relay", async () => {
+    const read = async (
+      target: string,
+      profile: string | undefined,
+      qualified: boolean,
+      selection: string,
+    ): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
+        runtime({
+          codingRuntimeOrchestrator: undefined,
+          codingRuntimeHostQualified: qualified,
+          codingRuntimePortableTarget: target,
+          codingRuntimeConfiguredMcpSelection: selection,
+          openCodeGatewayReadinessRegistry: { toolProfile: profile },
+        }),
+      );
+      return result.body;
+    };
+    expect(await read("windows-x64", "direct", true, "explicit")).toMatchObject({
+      podTools: false,
+      knowledgePodTools: true,
+    });
+    for (const [target, profile, qualified, selection] of [
+      ["windows-x64", undefined, true, "explicit"],
+      ["windows-x64", "code-mode", true, "explicit"],
+      ["windows-x64", "direct", false, "explicit"],
+      ["windows-x64", "direct", true, "unavailable"],
+      ["macos-arm64", "direct", true, "explicit"],
+    ] as const) {
+      expect(await read(target, profile, qualified, selection)).not.toHaveProperty(
+        "knowledgePodTools",
+      );
+    }
+  });
+
   it("reports Pod tools only for the native profile", async () => {
     const podTools = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
       const result = await handleCodingRuntimeReadiness(

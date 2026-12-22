@@ -827,6 +827,16 @@ describe("Coding Workbench runtime API contracts", () => {
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
     ).toMatchObject({ ok: false });
+    for (const knowledgePodTools of [true, false]) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools }),
+      ).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(
+      validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools: "yes" }),
+    ).toMatchObject({ ok: false });
     for (const podTools of [true, false]) {
       expect(validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools })).toMatchObject({
         ok: true,

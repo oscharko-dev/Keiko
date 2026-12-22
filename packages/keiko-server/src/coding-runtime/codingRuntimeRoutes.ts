@@ -83,7 +83,11 @@ import type {
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
-import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
+import {
+  openCodeSelectableAgents,
+  runtimeServesMappedKnowledge,
+  runtimeServesPods,
+} from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -812,7 +816,12 @@ function composedProfileReadiness(
   deps: UiHandlerDeps,
 ): Pick<
   CodingWorkbenchRuntimeReadiness,
-  "selectableAgents" | "promptInputs" | "toolProfile" | "podTools" | "configuredMcpSelection"
+  | "selectableAgents"
+  | "promptInputs"
+  | "toolProfile"
+  | "podTools"
+  | "knowledgePodTools"
+  | "configuredMcpSelection"
 > {
   const configured = deps.openCodeGatewayReadinessRegistry?.toolProfile;
   const profile = configured ?? "direct";
@@ -829,6 +838,14 @@ function composedProfileReadiness(
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", profile),
+    ...(runtimeServesMappedKnowledge(
+      "keiko-sidecar",
+      profile,
+      target,
+      deps.codingRuntimeConfiguredMcpSelection,
+    )
+      ? { knowledgePodTools: true }
+      : {}),
     ...(deps.codingRuntimeHostQualified === true
       ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection ?? "unavailable" }
       : {}),

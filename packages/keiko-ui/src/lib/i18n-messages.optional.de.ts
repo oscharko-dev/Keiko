@@ -3476,8 +3476,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jiraAdministrationWaiting":
     "Der Jira Pod ist gerade nicht bereit. Die Freigabe bleibt gespeichert und gilt wieder, sobald der Pod bereit ist; du kannst sie hier ausschalten.",
   "chat.connectors.pods": "Pods",
-  "chat.connectors.podsUnsupported":
-    "Pods brauchen die eigenen Tools von OpenCode, die diese Coding-Runtime nicht ausführt.",
+  "chat.connectors.podsUnsupported": "Diese Coding-Runtime bietet keine Pods an.",
   "chat.connectors.noPods": "Noch keine Jira Pods",
   "chat.connectors.attention": "Prüfen",
   "chat.connectors.access": "Zugriff",

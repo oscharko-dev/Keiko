@@ -109,6 +109,8 @@ export interface ConnectorsMenuProps {
    * the MCP servers stay as they are.
    */
   readonly podsUnsupported?: boolean | undefined;
+  /** The mapped runtime offers local Knowledge without the Jira or GitHub pickers. */
+  readonly knowledgeOnly?: boolean | undefined;
 }
 
 type MappedChoiceRefusal = Exclude<NonNullable<McpServerChoice["mappedEligibility"]>, "eligible">;
@@ -816,10 +818,10 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
           />
           <p className={styles.cmpEmpty}>{t("chat.connectors.podsUnsupported")}</p>
         </section>
-      ) : (
+      ) : props.knowledgeOnly === true ? null : (
         <PodSection {...props} />
       )}
-      {props.github === undefined ? null : (
+      {props.knowledgeOnly === true || props.github === undefined ? null : (
         <GitHubPodSection menu={props.github} busy={props.busy} onManage={props.onManagePods} />
       )}
       {props.knowledge === undefined ? null : (

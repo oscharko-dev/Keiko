@@ -3,6 +3,7 @@ import {
   DEFAULT_CODING_WORKBENCH_AGENT,
   isCodingWorkbenchAgent,
   isCodingWorkbenchBuiltInAgent,
+  type CodingWorkbenchRuntimeReadiness,
   type CodingWorkbenchAgent,
   type CodingWorkbenchBuiltInAgent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -40,10 +41,7 @@ export function mappedPlanAllows(request: CodingToolActionRequest | undefined): 
 }
 
 /**
- * Whether a run's runtime serves Jira, GitHub and Knowledge Pods (#4698 review): only Keiko's
- * sidecar running OpenCode's own tools carries the Pod MCP relays. The single rule; the launch
- * resolver binds Pods by it and readiness reports it as `podTools`, so the Workbench never offers
- * a Pod the start would refuse.
+ * The full set of Pod tools, including Jira and GitHub, stays native.
  */
 export function runtimeServesPods(
   runtimeSource: CodingWorkbenchRuntimeSource,
@@ -67,4 +65,18 @@ export function isAgentAdmitted(
   if (agent === undefined || agent === DEFAULT_CODING_WORKBENCH_AGENT) return true;
   if (isCodingWorkbenchBuiltInAgent(agent)) return selectable?.includes(agent) === true;
   return customAgents && isCodingWorkbenchAgent(agent) && selectable?.includes("plan") === true;
+}
+
+/** The Windows mapped sidecar can relay a selected Knowledge Pod with its read-only tools. */
+export function runtimeServesMappedKnowledge(
+  runtimeSource: CodingWorkbenchRuntimeSource,
+  profile: OpenCodeToolProfile,
+  target: UpdatePortableTarget | undefined,
+  selection: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"],
+): boolean {
+  return (
+    runtimeSource === "keiko-sidecar" &&
+    isWindowsMappedWorkbench(profile, target) &&
+    selection === "explicit"
+  );
 }

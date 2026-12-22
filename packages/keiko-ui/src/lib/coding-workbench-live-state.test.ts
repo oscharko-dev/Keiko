@@ -13,6 +13,7 @@ import {
   createInitialCodingWorkbenchRuntimeState,
   NO_CODING_WORKBENCH_PROMPT_INPUTS,
   offeredCodingWorkbenchAgents,
+  offeredCodingWorkbenchPodTools,
   offeredCodingWorkbenchMcpSelection,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchPairingState,
@@ -124,6 +125,31 @@ function readyState(
   if (pairing === null) return state;
   return codingWorkbenchRuntimeReducer(state, { kind: "pairing-set", pairing });
 }
+
+it("offers Knowledge alone on the managed gateway until the capability goes away", () => {
+  const state = codingWorkbenchRuntimeReducer(createInitialCodingWorkbenchRuntimeState(), {
+    kind: "runtime-set",
+    readiness: {
+      ...readiness(),
+      toolProfile: "mapped",
+      podTools: false,
+      knowledgePodTools: true,
+      configuredMcpSelection: "explicit",
+    },
+  });
+  expect(offeredCodingWorkbenchPodTools(state)).toBe("knowledge");
+  expect(
+    offeredCodingWorkbenchPodTools({ ...state, runtimePreference: "codex-subscription" }),
+  ).toBe(false);
+  expect(
+    offeredCodingWorkbenchPodTools(
+      codingWorkbenchRuntimeReducer(state, {
+        kind: "runtime-set",
+        readiness: readiness(),
+      }),
+    ),
+  ).toBe(false);
+});
 
 describe("configured MCP readiness", () => {
   it.each(["implicit", "explicit", "unavailable"] as const)(

@@ -20,7 +20,6 @@ import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-c
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
-import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import { isAdmittedOpenCodeNativeToolContract } from "./opencodeNativeTools.js";
 import { raceAbort } from "../abort-race.js";
 import {
@@ -47,7 +46,9 @@ export interface OpenCodeMcpRelayInput {
   readonly managed?: CodingJiraConnections | undefined;
   /** Receives a managed server name only after the broker has reserved its relay. */
   readonly onManagedBound?: ((serverName: string) => void) | undefined;
-  readonly connectMappedCatalog?: ConfiguredMcpConnections["connect"] | undefined;
+  readonly connectMappedCatalog?:
+    | ((name: string, runId: string) => Promise<Pick<ExternalMcpConnection, "signal" | "tools">>)
+    | undefined;
   readonly relay: McpCredentialRelay;
   /** Keiko's attested loopback origin. */
   readonly origin: string;

@@ -150,6 +150,7 @@ export type CodingWorkbenchConnectors = Pick<
   | "onServersChange"
   | "onOpen"
   | "podsUnsupported"
+  | "knowledgeOnly"
 > & {
   readonly onPodChange: (podId: string | null) => boolean;
 };
@@ -165,14 +166,15 @@ interface WorkbenchConnectorSelection {
 
 /**
  * The one place the runtime's Pod capability meets the selection (#4698 review): only a runtime
- * whose readiness said it serves Pods (`podTools`) sends a picked Pod with the start. One that said
+ * whose readiness offers a Pod sends it with the start. One that said
  * it does not shows a single line in place of the Pod lists; one not read yet offers and sends none.
  */
 export function withPodTools(
   selection: WorkbenchConnectorSelection,
-  podTools: boolean | null,
+  podTools: boolean | "knowledge" | null,
 ): WorkbenchConnectorSelection {
   if (podTools === true) return selection;
+  const knowledgeOnly = podTools === "knowledge";
   return {
     ...selection,
     menu: {
@@ -180,14 +182,15 @@ export function withPodTools(
       pods: [],
       boundPodId: undefined,
       github: undefined,
-      knowledge: undefined,
+      knowledgeOnly,
+      knowledge: knowledgeOnly ? selection.menu.knowledge : undefined,
       jiraAdministrationEnabled: false,
       onPodChange: () => false,
       podsUnsupported: podTools === false,
     },
     jiraPodId: undefined,
     githubPodId: undefined,
-    knowledgeScopes: undefined,
+    knowledgeScopes: knowledgeOnly ? selection.knowledgeScopes : undefined,
     connectorScopes: undefined,
   };
 }

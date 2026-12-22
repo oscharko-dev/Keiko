@@ -52,7 +52,7 @@ import type {
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createRepositoryCredentialRelay } from "../repository-relay/repositoryCredentialRelay.js";
-import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
+import { bindNativeMcpRelays, prepareMappedMcpCatalog } from "./opencodeNativeMcpRelay.js";
 import {
   devLaneCheckoutRoot,
   discoverDevLaneOpenCode,
@@ -80,7 +80,13 @@ import {
   refusedLaunch,
 } from "./launchFailure.js";
 import { CODING_MEMORY_SERVER_NAME, type CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
-import { CODING_KNOWLEDGE_SERVER_NAME, type CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import { podFixture, specification } from "../_requirementSupport.js";
+import { invokeRunTool } from "./test-support/runToolRelay.js";
+import {
+  CODING_KNOWLEDGE_SERVER_NAME,
+  createCodingKnowledgePods,
+  type CodingKnowledgePods,
+} from "./codingKnowledgePodMcp.js";
 import type { OpenCodeRipgrepResolution } from "./opencodeRipgrepLaunch.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type {
@@ -126,6 +132,39 @@ function verifiedRipgrep(directory: string): OpenCodeRipgrepResolution {
     directory,
   };
 }
+async function assertMappedKnowledgeRead(
+  composed: Parameters<typeof composition.createOpenCodeRuntimeComposition>[0] | undefined,
+  runId: string,
+): Promise<void> {
+  expect(composed).toMatchObject({ toolProfile: "direct", mappedMcp: true });
+  if (!composed) throw new Error("Missing composition");
+  const servers = composed.mcpServers?.(runId) ?? [];
+  expect(servers.map(({ name }) => name)).toEqual([CODING_KNOWLEDGE_SERVER_NAME]);
+  expect(composed.mcpGrantedServers).toEqual(new Set([CODING_KNOWLEDGE_SERVER_NAME]));
+  const relay = composed.mcpRelay;
+  const managed = relay?.managed;
+  const [server] = servers;
+  if (managed === undefined || server === undefined) throw new Error("Missing run relay");
+  const check = await prepareMappedMcpCatalog(relay, servers, runId, new AbortController().signal);
+  if (check === undefined) throw new Error("Missing admission");
+  const checked = vi.fn((connection: Parameters<typeof check>[1]) => {
+    check(server, connection);
+  });
+  const result = await invokeRunTool(
+    {
+      ...managed,
+      serve: (name, request, context) => managed.serve(name, request, context, checked),
+    },
+    server.name,
+    "tools/call",
+    { name: "knowledge.documents", arguments: { view: "inventory" } },
+    runId,
+  );
+  expect(checked).toHaveBeenCalledOnce();
+  expect(result.structuredContent).toMatchObject({ outcome: "succeeded" });
+  expect(result.structuredContent?.items).toHaveLength(1);
+}
+
 function unconnectedMcpFixture(): NonNullable<ProductionOpenCodeBackendInput["mcpConnections"]> {
   const generation = new AbortController();
   return {
@@ -1336,6 +1375,79 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  it.for(["verified", "missing", "policy-refused"] as const)(
+    "offers the selected Knowledge Pod through Windows mapped MCP with a %s helper",
+    async (helper, { onTestFinished }) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-knowledge-")));
+      onTestFinished(() => {
+        rmSync(root, { force: true, recursive: true });
+      });
+      const original = brokerRuntime(root, "portable-evaluation");
+      const portable: ResolvedPortableOpenCodeRuntime =
+        helper === "verified"
+          ? original
+          : {
+              ...original,
+              nativeHelperPath: undefined,
+              nativeHelperSha256: undefined,
+              windowsSupervisorUnavailable: helper,
+            };
+      const fixture = await podFixture(
+        [
+          { capsuleId: "cap-one", text: specification(1).text },
+          { capsuleId: "cap-two", text: specification(2).text },
+        ],
+        { bindPods: false, redactor: (value) => value },
+      );
+      onTestFinished(() => {
+        fixture.cleanup();
+      });
+      const pods = createCodingKnowledgePods(undefined);
+      pods.attach(fixture.deps);
+      onTestFinished(() => pods.close());
+      const input = runInput(root);
+      const { runId } = input.request;
+      const [capsuleId] = fixture.capsuleIds;
+      if (capsuleId === undefined) throw new Error("Missing capsule");
+      const knowledgePod = pods.resolve(runId, [{ kind: "capsule", capsuleId }]);
+      if (knowledgePod === undefined) throw new Error("Missing selection");
+      const registry = vi.fn((): readonly McpServerDefinition[] => [
+        {
+          name: CODING_KNOWLEDGE_SERVER_NAME,
+          description: undefined,
+          enabled: true,
+          transport: { kind: "remote", url: "https://docs.example.test/mcp" },
+          tools: { docs: "read" },
+        },
+      ]);
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, portable),
+        mcpServers: registry,
+        codingKnowledgePods: pods,
+        mcpRelay: createMcpCredentialRelay(),
+        mcpConnections: unconnectedMcpFixture(),
+      });
+      const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+      onTestFinished(() => {
+        compose.mockRestore();
+      });
+      const request = { ...input.request, knowledgePod };
+      const run = backend.createRun({
+        ...input,
+        request,
+        jiraAuthority: { runId, currentScopes: () => [] },
+      });
+      onTestFinished(async () => {
+        await run.dispose?.();
+      });
+      expect(registry).not.toHaveBeenCalled();
+      expect(() =>
+        backend.admitMcpServers?.({ ...request, mcpServers: [CODING_KNOWLEDGE_SERVER_NAME] }),
+      ).toThrow(CodingRuntimeMcpServerNameReservedError);
+      await assertMappedKnowledgeRead(compose.mock.calls.at(-1)?.[0], runId);
+    },
+  );
+
   it("binds only the explicitly selected Windows MCP server to the managed mapped run", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-selected-")));
     const input = runInput(root);
@@ -1423,6 +1535,19 @@ describe("production OpenCode backend composition", () => {
       };
       try {
         await expect(attempt(["docs", "reference"])).resolves.toBeUndefined();
+        const withKnowledge = {
+          ...input.request,
+          mcpServers: ["docs", "reference"],
+          knowledgePod: {
+            scopes: [{ kind: "capsule" as const, capsuleId: "cap" }],
+            digest: "a".repeat(64),
+          },
+        };
+        expect(() =>
+          entry === "admission"
+            ? backend.admitMcpServers?.(withKnowledge)
+            : backend.createRun({ ...input, request: withKnowledge }),
+        ).toThrow(CodingRuntimeMcpServerUnavailableError);
         await expect(attempt(["docs", "reference", "extra"])).rejects.toThrow(
           CodingRuntimeMcpServerUnavailableError,
         );

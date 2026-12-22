@@ -481,6 +481,38 @@ describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
 
 // #4698 review: a runtime that cannot serve Pods never gets one sent, and the menu says why.
 describe("the runtime's Pod capability", () => {
+  it("keeps only Knowledge scopes on the mapped relay alongside explicit server choices", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list, "explicit"));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    const knowledgeScopes = [{ kind: "capsule" as const, capsuleId: "cap-one" }];
+    const masked = withPodTools(
+      {
+        ...result.current,
+        knowledgeScopes,
+        githubPodId: OTHER_POD,
+        connectorScopes: ["issue-tracker.admin"],
+      },
+      "knowledge",
+    );
+    expect(masked.menu.knowledge).toBeDefined();
+    expect(masked.menu.knowledge).toBe(result.current.menu.knowledge);
+    expect(masked.menu).toMatchObject({
+      pods: [],
+      github: undefined,
+      jiraAdministrationEnabled: false,
+      knowledgeOnly: true,
+    });
+    expect(masked).toMatchObject({
+      jiraPodId: undefined,
+      githubPodId: undefined,
+      connectorScopes: undefined,
+      knowledgeScopes,
+      mcpServers: [],
+    });
+  });
+
   it("sends a picked Pod only where readiness said the runtime serves Pods", async () => {
     const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
@@ -515,7 +547,9 @@ describe("the runtime's Pod capability", () => {
     await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
     act(() => result.current.menu.onPodChange(READY_POD));
     await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
-    const offered = (runtimePreference: "managed-gateway" | "codex-subscription"): boolean | null =>
+    const offered = (
+      runtimePreference: "managed-gateway" | "codex-subscription",
+    ): ReturnType<typeof offeredCodingWorkbenchPodTools> =>
       offeredCodingWorkbenchPodTools({ runtimePreference, podTools: true });
 
     const codex = withPodTools(result.current, offered("codex-subscription"));

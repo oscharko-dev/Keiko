@@ -198,9 +198,9 @@ export interface CodingWorkbenchRuntimeState {
   readonly toolProfile: CodingWorkbenchRuntimeToolProfile | null;
   /**
    * Whether the server's last readiness read said its runtime serves Pods (#4698 review); null until
-   * one did. Only `true` offers Pods: the start would refuse them anywhere else.
+   * one did. A mapped runtime can offer Knowledge alone.
    */
-  readonly podTools: boolean | null;
+  readonly podTools: boolean | "knowledge" | null;
   /** The last readiness selection policy, kept while readiness is re-read. */
   readonly configuredMcpSelection: CodingWorkbenchMcpSelectionPolicy;
   /** The run whose identity this window already adopted, so later snapshots cannot undo a choice. */
@@ -749,8 +749,15 @@ export function offeredCodingWorkbenchPromptInputs(
  */
 export function offeredCodingWorkbenchPodTools(
   state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "podTools">,
-): boolean | null {
+): CodingWorkbenchRuntimeState["podTools"] {
   return state.runtimePreference === "managed-gateway" ? state.podTools : false;
+}
+
+function reportedPodTools(
+  readiness: CodingWorkbenchRuntimeReadiness,
+): CodingWorkbenchRuntimeState["podTools"] {
+  if (readiness.podTools === true) return true;
+  return readiness.runtimeAvailable && readiness.knowledgePodTools === true ? "knowledge" : false;
 }
 
 /** Configured MCP selection follows the managed runtime's advertised policy. */
@@ -1009,7 +1016,7 @@ const runtimeActionHandlers = {
           runtime: ready(action.readiness),
           selectableAgents: action.readiness.selectableAgents,
           toolProfile: action.readiness.toolProfile ?? null,
-          podTools: action.readiness.podTools ?? false,
+          podTools: reportedPodTools(action.readiness),
           configuredMcpSelection: action.readiness.runtimeAvailable
             ? (action.readiness.configuredMcpSelection ?? "implicit")
             : "pending",
