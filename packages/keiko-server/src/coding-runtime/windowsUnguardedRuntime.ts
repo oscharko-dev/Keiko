@@ -360,11 +360,13 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
     this.retireReusedParents(root, table);
     const known = new Map([[root, this.rootCreatedAt], ...this.descendants]);
     const eligible = this.rootReused ? table.filter((item) => item.parentPid !== root) : table;
-    this.trackCandidates(descendantsOf(root, eligible, known));
+    // A replacement may have come and gone between the last two observations.
+    // The first table missing a holder already makes its newly seen children uncertain.
     const present = new Set(table.map((entry) => entry.pid));
     for (const pid of known.keys()) {
       if (!present.has(pid)) this.absentParents.add(pid);
     }
+    this.trackCandidates(descendantsOf(root, eligible, known));
   }
 
   private trackCandidates(entries: readonly UnguardedProcessEntry[]): void {

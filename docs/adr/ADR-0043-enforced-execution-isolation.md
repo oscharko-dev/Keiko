@@ -1450,13 +1450,15 @@ Cleanup requires the spawned root's exit, a readable final process table, absenc
 identity and absence of known descendants, including descendants first observed in that table.
 A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
 root through the original child handle and sweep independently identified descendants.
-A new branch first observed after its parent disappeared is ambiguous. Keiko withholds signals
+A branch first seen in or after the table where its parent disappears is ambiguous. Keiko withholds signals
 to that branch and cannot confirm cleanup while it remains visible. A snapshot cannot make
 identity verification and signalling atomic.
 
 On the guarded path the normal receipt requires one launch followed by one empty-job reap,
 a clean end of the control stream and a successful supervisor exit. Malformed or repeated
-records cannot prove cleanup.
+records cannot prove cleanup. A pre-launch refusal must stand alone, with a clean end of
+the control stream and the supervisor's refusal exit code 1. This also applies to the macOS
+monitor refusal before a Seatbelt launch.
 
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
 every snapshot can consume the shutdown budget before the final query runs. Each request asks

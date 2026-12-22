@@ -709,10 +709,8 @@ function nativeTreeCodexHarness(options: {
     },
     attach: (): Promise<ExpectedCodexLifecycleAttachment> => {
       if (options.refusal) controlOutput.write(refusal);
-      else {
-        helperExit?.(1);
-        controlOutput.end();
-      }
+      helperExit?.(1);
+      controlOutput.end();
       return new Promise((_resolve, reject) => {
         setTimeout(() => {
           reject(new Error("attach-failed"));
@@ -5282,13 +5280,16 @@ describe("coding runtime manager", () => {
           }),
         };
         const controlOutput = new PassThrough();
+        let helperExit: ((code: number | null) => void) | undefined;
         const helper = {
           stdin: new PassThrough(),
           stdout: new PassThrough(),
           stderr: new PassThrough(),
           controlInput: new PassThrough(),
           controlOutput,
-          onExit: (): void => undefined,
+          onExit: (callback: (code: number | null) => void): void => {
+            helperExit = callback;
+          },
           onError: (): void => undefined,
         };
         const refusal = Buffer.alloc(14);
@@ -5335,7 +5336,8 @@ describe("coding runtime manager", () => {
               helper.stderr.write(
                 "Error: EACCES: permission denied, open 'synthetic-start-path'\n",
               );
-              controlOutput.write(refusal);
+              controlOutput.end(refusal);
+              helperExit?.(1);
               return new Promise<{ readonly ok: false; readonly reason: string }>((resolve) => {
                 setTimeout(() => {
                   resolve({ ok: false, reason: "readiness-failed" });

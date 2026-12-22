@@ -263,7 +263,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   public sendControl(kind: 2 | 3): void {
-    if (!this.ended) this.child.controlInput.write(encodeControlPacket(kind));
+    if (!this.ended && this.refusal === undefined)
+      this.child.controlInput.write(encodeControlPacket(kind));
   }
 
   public hasReapProof(): boolean {
@@ -281,20 +282,26 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     return this.proved;
   }
 
+  private completeTranscript(): boolean {
+    return (
+      this.helperExited &&
+      !this.draining &&
+      !this.controlFailed &&
+      this.child.controlOutput.readableEnded &&
+      this.responseBytes.length === 0
+    );
+  }
+
   private canReconcile(): boolean {
     // The LAUNCHED response binds this job to our helper. An error on a live
     // helper, a refusal, or an incomplete drain is not permission to act on a name.
     return (
       this.supervisor === "win32" &&
       this.launched &&
-      this.helperExited &&
-      !this.draining &&
-      !this.controlFailed &&
-      this.child.controlOutput.readableEnded &&
+      this.completeTranscript() &&
       this.refusal === undefined &&
       this.pendingWindowsReap === undefined &&
-      this.rootExit === undefined &&
-      this.responseBytes.length === 0
+      this.rootExit === undefined
     );
   }
 
@@ -319,6 +326,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     if (
       (this.ended && !this.draining) ||
       this.pendingWindowsReap !== undefined ||
+      this.refusal !== undefined ||
       this.responseBytes.length + chunk.length > MAX_PACKET_BYTES
     ) {
       this.failControl();
@@ -352,14 +360,11 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       return true;
     }
     if (kind === 2 && this.acceptReapPacket(packet.subarray(RESPONSE_HEADER_BYTES))) return true;
-    if (
-      kind === 3 &&
-      packet.length === RESPONSE_HEADER_BYTES + 2 &&
-      this.responseBytes.length === 0
-    ) {
-      this.acceptRefusal(packet);
-      this.finish(null);
-    } else this.failControl();
+    if (kind === 3 && packet.length === RESPONSE_HEADER_BYTES + 2) {
+      this.recordRefusal(packet);
+      if (this.responseBytes.length === 0) return true;
+    }
+    this.failControl();
     return false;
   }
 
@@ -381,28 +386,25 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     return true;
   }
 
-  private acceptRefusal(packet: Buffer): void {
+  private recordRefusal(packet: Buffer): void {
+    // The first refusal names the failure even if trailing data invalidates its evidence.
     const words = SUPERVISOR_REFUSALS[this.supervisor];
     this.refusal =
       words[packet.readUInt16LE(RESPONSE_HEADER_BYTES)] ?? UNKNOWN_REFUSAL[this.supervisor];
-    // The Windows supervisor itself states that it refused before creating the tree: there is
-    // nothing to reap, so the run's start failure names the refusal instead of an unproven reap.
-    if (!this.launched && REFUSED_BEFORE_TREE_EXISTED.has(this.refusal)) this.proved = true;
-    // The macOS launch command only emits this refusal before its runtime spawn. This path
-    // was opened for a new launch, so no recovery or reconciliation command can answer it.
-    if (!this.launched && this.refusal === "macos-supervisor-monitor-unavailable")
+  }
+
+  private confirmRefusal(refusal: string): void {
+    // Both launch helpers return 1 through cleanup for a refusal before runtime creation.
+    // Only that exit and the complete refusal alone can prove absence or allow Seatbelt.
+    if (this.launched || this.proved || this.terminalCode !== 1) return;
+    if (REFUSED_BEFORE_TREE_EXISTED.has(refusal)) this.proved = true;
+    if (refusal === "macos-supervisor-monitor-unavailable")
       this.resolveMacosLaunch("monitor-unavailable");
   }
 
   private confirmWindowsReap(): void {
     const proof = this.pendingWindowsReap;
-    if (
-      !proof ||
-      this.controlFailed ||
-      this.terminalCode !== 0 ||
-      !this.child.controlOutput.readableEnded
-    )
-      return;
+    if (!proof || this.terminalCode !== 0) return;
     this.rootExit = proof.rootExitCode;
     this.resourceLimit = proof.resourceLimit;
     this.proved = true;
@@ -483,7 +485,10 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   private completeProof(): void {
-    this.confirmWindowsReap();
+    if (this.completeTranscript()) {
+      if (this.refusal !== undefined) this.confirmRefusal(this.refusal);
+      else this.confirmWindowsReap();
+    }
     this.resolveMacosLaunch(undefined);
     this.resolveProofWaiters(this.proved);
   }

@@ -237,8 +237,10 @@ describe("macOS supervisor fallback", () => {
     async (reason) => {
       const f = macosFallbackFixture(reason === "helper-start-failed");
       const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
-      if (reason === "monitor-unavailable")
-        f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+      if (reason === "monitor-unavailable") {
+        f.child.controlOutput.end(response(3, Buffer.from([6, 0])));
+        f.child.emit("exit", 1);
+      }
       await expect(spawned).resolves.toMatchObject({
         ok: true,
         tree: f.fallbackTree,
@@ -271,6 +273,23 @@ describe("macOS supervisor fallback", () => {
     },
   );
 
+  it("never launches a Seatbelt fallback from a refusal followed by another frame", async () => {
+    const f = macosFallbackFixture();
+    const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    f.child.controlOutput.end(response(1));
+    f.child.emit("exit", 1);
+    await expect(spawned).resolves.toMatchObject({
+      ok: true,
+      tree: { treeId: f.launch.recoveryHandle },
+    });
+    expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
+    expect(f.admission.beforeSpawn).toHaveBeenCalledOnce();
+    expect(f.write).not.toHaveBeenCalledWith(
+      expect.objectContaining({ op: "runtime.process-guard.seatbelt-fallback" }),
+    );
+  });
+
   it("does not start a fallback after the caller cancelled", async () => {
     const f = macosFallbackFixture();
     const controller = new AbortController();
@@ -279,7 +298,8 @@ describe("macOS supervisor fallback", () => {
       signal: controller.signal,
     });
     controller.abort();
-    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    f.child.controlOutput.end(response(3, Buffer.from([6, 0])));
+    f.child.emit("exit", 1);
     await spawned;
     expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
   });
@@ -288,7 +308,8 @@ describe("macOS supervisor fallback", () => {
     const f = macosFallbackFixture();
     const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
     f.child.controlOutput.write(response(1));
-    f.child.controlOutput.write(response(3, Buffer.from([6, 0])));
+    f.child.controlOutput.end(response(3, Buffer.from([6, 0])));
+    f.child.emit("exit", 1);
     await expect(spawned).resolves.toMatchObject({
       ok: true,
       tree: { treeId: f.launch.recoveryHandle },

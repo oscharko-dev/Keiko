@@ -404,6 +404,105 @@ describe("NativeRuntimeTree supervisor refusals", () => {
     return Buffer.concat([header, body]);
   }
 
+  describe.each([
+    ["win32", 8, "supervisor-grants-acl"],
+    ["darwin", 6, "macos-supervisor-monitor-unavailable"],
+  ] as const)("%s refusal transcript", (platform, code, reason) => {
+    it.each([
+      ["split", "trailing byte", Buffer.from([0])],
+      ["joined", "trailing byte", Buffer.from([0])],
+      ["split", "launch", launchedPacket(Buffer.alloc(0))],
+      ["joined", "launch", launchedPacket(Buffer.alloc(0))],
+    ] as const)(
+      "withholds proof and fallback for a %s refusal followed by %s",
+      async (mode, _kind, tail) => {
+        const h = harness();
+        const launched = vi.fn();
+        const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform, { launched });
+        const proof = tree.waitForProof(1_000);
+        const fallback = tree.macosFallbackReason(new AbortController().signal);
+        const packet = refusalPacket(code);
+        const drained = once(h.controlOutput, "end");
+        if (mode === "split") {
+          h.controlOutput.write(packet);
+          h.controlOutput.end(tail);
+        } else h.controlOutput.end(Buffer.concat([packet, tail]));
+        h.emitExit(1);
+        await drained;
+        await expect(proof).resolves.toBe(false);
+        await expect(fallback).resolves.toBeUndefined();
+        expect(tree.hasReapProof()).toBe(false);
+        expect(tree.failureReason()).toBe(reason);
+        expect(launched).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([0, 2, null])("refuses a contradictory helper exit %s", async (exitCode) => {
+      const h = harness();
+      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+      const fallback = tree.macosFallbackReason(new AbortController().signal);
+      h.emitExit(exitCode);
+      h.controlOutput.end(refusalPacket(code));
+      await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+      await expect(fallback).resolves.toBeUndefined();
+      expect(tree.failureReason()).toBe(reason);
+    });
+
+    it.each(["close", "error"] as const)(
+      "requires clean EOF after refusal on %s",
+      async (fault) => {
+        const h = harness();
+        const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+        const fallback = tree.macosFallbackReason(new AbortController().signal);
+        h.controlOutput.write(refusalPacket(code));
+        tree.sendControl(3);
+        expect(h.controlInput.readableLength).toBe(0);
+        h.emitExit(1);
+        h.controlOutput.destroy(fault === "error" ? new Error("read") : undefined);
+        await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+        await expect(fallback).resolves.toBeUndefined();
+        expect(tree.failureReason()).toBe(reason);
+      },
+    );
+
+    it("waits for the refusal exit after the final fragment and EOF", async () => {
+      const h = harness();
+      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+      const proof = tree.waitForProof(1_000);
+      const controller = new AbortController();
+      const cancelled = tree.macosFallbackReason(controller.signal);
+      const packet = refusalPacket(code);
+      const drained = once(h.controlOutput, "end");
+      h.controlOutput.write(packet.subarray(0, -1));
+      h.controlOutput.end(packet.subarray(-1));
+      await drained;
+      controller.abort();
+      await expect(cancelled).resolves.toBeUndefined();
+      expect(tree.hasReapProof()).toBe(false);
+      h.emitExit(1);
+      await expect(proof).resolves.toBe(platform === "win32");
+      await expect(tree.macosFallbackReason(new AbortController().signal)).resolves.toBe(
+        platform === "darwin" ? "monitor-unavailable" : undefined,
+      );
+      expect(tree.failureReason()).toBe(reason);
+    });
+  });
+
+  it.each(["split", "joined"])(
+    "never starts Seatbelt after an earlier reap in a %s refusal transcript",
+    async (mode) => {
+      const h = harness();
+      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "darwin");
+      const fallback = tree.macosFallbackReason(new AbortController().signal);
+      if (mode === "split") {
+        h.controlOutput.write(proofPacket());
+        h.controlOutput.end(refusalPacket(6));
+      } else h.controlOutput.end(Buffer.concat([proofPacket(), refusalPacket(6)]));
+      h.emitExit(1);
+      await expect(fallback).resolves.toBeUndefined();
+    },
+  );
+
   it.each([
     [1, "supervisor-protocol"],
     [3, "supervisor-process-create"],
@@ -414,15 +513,17 @@ describe("NativeRuntimeTree supervisor refusals", () => {
     [18, "supervisor-no-desktop"],
     [19, "supervisor-image-path"],
     [99, "supervisor-unknown"],
-  ])("names refusal code %i as %s and ends the tree", (code, reason) => {
+  ])("names refusal code %i as %s and observes the helper exit", (code, reason) => {
     const h = harness();
     const exits: (number | null)[] = [];
     const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
     tree.onTreeExit((exit) => exits.push(exit));
     expect(tree.failureReason()).toBeUndefined();
-    h.controlOutput.emit("data", refusalPacket(code));
+    h.controlOutput.end(refusalPacket(code));
     expect(tree.failureReason()).toBe(reason);
-    expect(exits).toEqual([null]);
+    expect(exits).toEqual([]);
+    h.emitExit(1);
+    expect(exits).toEqual([1]);
   });
 
   // The start path reported `runtime-reap-unproven` for a launch the supervisor refused before it
@@ -435,14 +536,20 @@ describe("NativeRuntimeTree supervisor refusals", () => {
     [9, "supervisor-grants-capability"],
     [10, "supervisor-gateway-connect"],
     [12, "supervisor-environment-guard"],
+    [13, "supervisor-relay-frame"],
+    [14, "supervisor-relay-profile"],
+    [15, "supervisor-relay-start"],
     [18, "supervisor-no-desktop"],
     [19, "supervisor-image-path"],
   ])("proves nothing was left to reap after refusal %i (%s)", async (code) => {
     const h = harness();
     const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
-    h.controlOutput.emit("data", refusalPacket(code));
-    expect(tree.hasReapProof()).toBe(true);
+    h.emitExit(1);
+    h.controlOutput.write(refusalPacket(code));
+    expect(tree.hasReapProof()).toBe(false);
+    h.controlOutput.end();
     await expect(tree.waitForProof(50)).resolves.toBe(true);
+    expect(tree.hasReapProof()).toBe(true);
   });
 
   it.each([
@@ -455,7 +562,8 @@ describe("NativeRuntimeTree supervisor refusals", () => {
   ])("leaves the reap unproven after refusal %i (%s)", async (code) => {
     const h = harness();
     const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
-    h.controlOutput.emit("data", refusalPacket(code));
+    h.controlOutput.end(refusalPacket(code));
+    h.emitExit(1);
     expect(tree.hasReapProof()).toBe(false);
     await expect(tree.waitForProof(50)).resolves.toBe(false);
   });
@@ -468,7 +576,8 @@ describe("NativeRuntimeTree supervisor refusals", () => {
     launched.writeUInt16LE(1, 4);
     launched.writeUInt16LE(1, 6);
     h.controlOutput.emit("data", launched);
-    h.controlOutput.emit("data", refusalPacket(8));
+    h.controlOutput.end(refusalPacket(8));
+    h.emitExit(1);
     expect(tree.failureReason()).toBe("supervisor-grants-acl");
     expect(tree.hasReapProof()).toBe(false);
     await expect(tree.waitForProof(50)).resolves.toBe(false);
@@ -496,7 +605,8 @@ describe("NativeRuntimeTree supervisor refusals", () => {
     async (supervisor, code, reason) => {
       const h = harness();
       const tree = new NativeRuntimeTree("a".repeat(32), h.helper, supervisor);
-      h.controlOutput.emit("data", refusalPacket(code));
+      h.controlOutput.end(refusalPacket(code));
+      h.emitExit(1);
       expect(tree.failureReason()).toBe(reason);
       expect(tree.hasReapProof()).toBe(false);
       await expect(tree.waitForProof(50)).resolves.toBe(false);

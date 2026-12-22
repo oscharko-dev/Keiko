@@ -506,13 +506,21 @@ describe("a Windows run whose supervisor is blocked", () => {
       return [...os.table];
     });
     await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(false);
+    expect(os.killed).toEqual([300]);
+    os.setListing(() => []);
     await expect(setup.backend.reconcileTreeExit(result.tree)).resolves.toBe(true);
-    expect(os.killed).toEqual([300, 400]);
+    expect(os.killed).toEqual([300]);
   });
 
-  it.each([100, 200])(
-    "withholds cleanup for a child first seen after parent %i was absent",
-    async (pid) => {
+  it.each([
+    [100, 1],
+    [100, 2],
+    [200, 1],
+    [200, 2],
+  ] as const)(
+    "withholds cleanup for a child first seen after parent %i disappeared (snapshot %i)",
+    async (pid, snapshot) => {
       const os = fakeHost([
         { pid: 100, parentPid: 1, createdAt: "100" },
         { pid: 200, parentPid: 100, createdAt: "200" },
@@ -524,7 +532,7 @@ describe("a Windows run whose supervisor is blocked", () => {
       // The old holder disappeared. A new holder could start and exit between snapshots.
       os.table.splice(0, os.table.length, { pid: 900, parentPid: 1, createdAt: "300" });
       os.setListing((call) => {
-        if (call === 2) os.table.push({ pid: 400, parentPid: pid, createdAt: "400" });
+        if (call === snapshot) os.table.push({ pid: 400, parentPid: pid, createdAt: "400" });
         return [...os.table];
       });
       const proof = await setup.backend.reconcileTreeExit(result.tree);
@@ -696,6 +704,8 @@ describe("a Windows run whose supervisor is blocked", () => {
     release([
       { pid: 100, parentPid: 1, createdAt: "100" },
       { pid: 300, parentPid: 100, createdAt: "300" },
+      // The poll is the only evidence that 400 actually belonged to this holder of 300.
+      { pid: 400, parentPid: 300, createdAt: "400" },
     ]);
     await expect(proof).resolves.toBe(true);
     expect(os.killed).toEqual([400]);
@@ -1264,7 +1274,8 @@ describe("the production Windows process table", () => {
       events.push("query");
       const rows = [reader.owner, reader.self];
       if (sequence <= 2) rows.push(`${String(root.pid)} 1 100`);
-      if (sequence === 3) rows.push(`${String(descendant)} ${String(root.pid)} 300`);
+      if (sequence === 2 || sequence === 3)
+        rows.push(`${String(descendant)} ${String(root.pid)} 300`);
       const output = reader.frame(sequence, rows);
       reader.stdout.write(output.slice(0, -1));
       reader.stdout.write(output.slice(-1));
