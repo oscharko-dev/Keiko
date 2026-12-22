@@ -772,15 +772,23 @@ function nativeEditNotUtf8(name: string, state: Readonly<Record<string, unknown>
 function shellExitEvidence(state: Readonly<Record<string, unknown>>): {
   readonly exitCode?: number;
   readonly exitStatusCheck?: VerificationKind;
+  readonly checkScopeDigest?: string;
   readonly ownWorkdir?: true;
 } {
   const exitCode = shellExitCode(state);
   if (exitCode === undefined) return {};
   const exitStatusCheck = shellLineCheck(state);
   if (exitStatusCheck === undefined) return { exitCode };
-  return shellOwnWorkdir(state)
-    ? { exitCode, exitStatusCheck, ownWorkdir: true }
-    : { exitCode, exitStatusCheck };
+  const input = record(state.input);
+  const ownWorkdir = shellOwnWorkdir(state);
+  if (ownWorkdir && typeof input?.workdir !== "string") return { exitCode };
+  const checkScopeDigest = digest([ownWorkdir ? input?.workdir : ".", input?.command]);
+  return {
+    exitCode,
+    exitStatusCheck,
+    checkScopeDigest,
+    ...(ownWorkdir ? { ownWorkdir: true as const } : {}),
+  };
 }
 
 /**

@@ -5192,6 +5192,51 @@ describe("native verification publication through the production facade", () => 
     expect(events).toHaveLength(1);
   });
 
+  it("keeps native verification targets distinct across package scopes and credited checks", () => {
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const executed = vi.fn();
+    const { nativeSettlement } = verificationFacade({
+      toolProfile: "native",
+      verificationRevision: () => 3,
+      verificationAdmitted: () => executed,
+      records: [],
+      events,
+      runToReport: () => Promise.resolve(verificationReport("passed")),
+    });
+    if (!nativeSettlement?.verificationAdmitted) throw new Error("expected native verification");
+    for (const [index, scope] of ["a", "b", "a"].entries()) {
+      const call = {
+        messageId: "message-verification-1",
+        callId: "tool-verification-" + String(index),
+      };
+      nativeSettlement.verificationAdmitted(call, "test", ["npm test", "npm run lint"]);
+      const input = {
+        ...call,
+        tool: "shell",
+        state: index === 0 ? ("failed" as const) : ("succeeded" as const),
+        exitCode: index === 0 ? 1 : 0,
+        exitStatusCheck: "test" as const,
+        ownWorkdir: true,
+        checkScopeDigest: scope.repeat(64),
+      };
+      expect(nativeSettlement.settled(input)).toBe("counted");
+    }
+    const ids = events.map((e) => e.verificationTargetDigest);
+    expect(events.map((e) => e.verificationSummary?.verifierId)).toEqual([
+      "test",
+      "test",
+      "lint",
+      "test",
+      "lint",
+    ]);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[0]).toBe(ids[3]);
+    expect(ids[2]).not.toBe(ids[4]);
+    expect(new Set(ids).size).toBe(4);
+    expect(executed.mock.calls).toEqual(ids.map((id) => [id]));
+    expect(JSON.stringify(events)).not.toContain("a".repeat(64));
+  });
+
   // Keiko 1.3.1 qualification, T4: the lab repository documents `npm run check`; a pass of that line
   // proves the type check and lint its script chains, read from the task workspace's package.json.
   describe("checks a passing line also proved (Keiko 1.3.1 qualification)", () => {

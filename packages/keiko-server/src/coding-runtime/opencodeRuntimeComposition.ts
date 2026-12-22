@@ -3388,6 +3388,7 @@ function displayActivitySignal(
   delete display.exitCode;
   delete display.exitStatusCheck;
   delete display.ownWorkdir;
+  delete display.checkScopeDigest;
   if (signal.exitCode === undefined) return display;
   return { ...display, presentation: { ...display.presentation, exitCode: signal.exitCode } };
 }
@@ -3484,10 +3485,14 @@ function observeNativeMcpCompletion(
 /** A finished shell call's exit status, the check it speaks for and where it ran (#3901). */
 function nativeExitEvidence(
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
-): Pick<CodingToolNativeSettlementInput, "exitCode" | "exitStatusCheck" | "ownWorkdir"> {
+): Pick<
+  CodingToolNativeSettlementInput,
+  "exitCode" | "exitStatusCheck" | "ownWorkdir" | "checkScopeDigest"
+> {
   return {
     ...(signal.exitCode === undefined ? {} : { exitCode: signal.exitCode }),
     ...(signal.exitStatusCheck === undefined ? {} : { exitStatusCheck: signal.exitStatusCheck }),
+    ...(signal.checkScopeDigest === undefined ? {} : { checkScopeDigest: signal.checkScopeDigest }),
     ...(signal.ownWorkdir === undefined ? {} : { ownWorkdir: signal.ownWorkdir }),
   };
 }

@@ -3779,6 +3779,21 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     expect(listing).not.toHaveProperty("ownWorkdir");
   });
 
+  it("binds a native check to its command and working directory without exposing either", () => {
+    const target = (command: string, workdir?: string): unknown => {
+      const [signal] = toolSignals(shellHistory({ ...completed(0), input: { command, workdir } }));
+      return (signal as Record<string, unknown>).checkScopeDigest;
+    };
+    const a = target("npm test", "packages/a");
+    expect(a).toMatch(/^[a-f0-9]{64}$/u);
+    expect(target("npm test", "packages/a")).toBe(a);
+    expect(target("npm test", "packages/b")).not.toBe(a);
+    expect(target("npm test")).toBe(target("npm test", "."));
+    expect(target("cd packages/a && npm test")).not.toBe(target("cd packages/b && npm test"));
+    expect(target("npm test -- test/a.js")).not.toBe(target("npm test -- test/b.js"));
+    expect(target("ls")).toBeUndefined();
+  });
+
   it("carries no exit status for a job moved to the background or a malformed one", () => {
     const background = { status: "completed", input: { command: "npm run dev", background: true } };
     for (const state of [background, completed("3"), completed(1.5)]) {

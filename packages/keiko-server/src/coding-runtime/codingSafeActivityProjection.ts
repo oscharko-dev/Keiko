@@ -453,6 +453,8 @@ export type CodingSafeActivitySignal =
       readonly exitStatusCheck?: VerificationKind | undefined;
       /** The finished call ran in a working directory it named itself, not the session's. */
       readonly ownWorkdir?: boolean | undefined;
+      /** In-memory identity of the complete command and its working directory. */
+      readonly checkScopeDigest?: string | undefined;
       /**
        * Where the timeline places the row when that is not this signal's own instant: a subagent's
        * report settles its launch call after later prompts, and the row stays where the call was

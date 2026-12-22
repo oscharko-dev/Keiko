@@ -444,8 +444,10 @@ generic "verification is not complete" request at the end of a run. Three facts 
   "Run the check now" button (de: "Prüfung nachholen") no longer exist (owner decision 2026-11-28);
   an older stored `no-check-run` row renders the same ordinary failed run with its sentence.
 - A successful turn can include a request for checks that the environment refused. Each
-  summary belongs to its verifier, package directory, target and workspace revision. A later
-  edit invalidates earlier evidence, including a check still executing at the time. At settlement
+  summary belongs to its verifier, package directory, target and workspace revision. Native
+  shell checks also distinguish the entire command and the working directory. Keiko keeps
+  that identity as a private digest through settlement, including for checks credited to the
+  same command. A later edit invalidates earlier evidence, including a check still executing at the time. At settlement
   Keiko reports at most one current measured summary per verifier. A pass for a different target
   cannot erase a failed or stale check. The individual cards remain in the history. A terminal
   status read supplies those results to the status line and run information even after a

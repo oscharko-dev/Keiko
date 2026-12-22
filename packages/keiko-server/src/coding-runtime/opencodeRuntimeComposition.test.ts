@@ -4449,6 +4449,7 @@ describe("private OpenCode run control", () => {
           ).resolves.toBe(true);
           await vi.waitFor(() => {
             expect(runControl.mcpStatusReads.length).toBeGreaterThan(0);
+            expect(starting).toEqual([1]);
           });
           const terminal = fixture.runtime.runPort.waitForTerminal(
             FIXTURE_RUN_ID,
@@ -7346,6 +7347,11 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         expect(terminal).not.toHaveProperty("exitCode");
         expect(terminal).not.toHaveProperty("exitStatusCheck");
         expect(terminal).not.toHaveProperty("ownWorkdir");
+        expect(terminal).not.toHaveProperty("checkScopeDigest");
+        expect(
+          settled.mock.calls.find(([value]) => value.exitStatusCheck === "test")?.[0]
+            .checkScopeDigest,
+        ).toMatch(/^[0-9a-f]{64}$/u);
         // The timeline says why a command failed: its exit status, the command, the bounded ends
         // of what it printed and how long it ran. The check evidence and the workdir stay out.
         const presentation = {

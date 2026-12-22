@@ -477,6 +477,8 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
    * package.json read at its admission need not be the one its scripts ran from.
    */
   readonly ownWorkdir?: boolean | undefined;
+  /** In-memory identity of the complete command and its working directory. */
+  readonly checkScopeDigest?: string | undefined;
   /**
    * Whether the call wrote the task workspace, as its admission named it (#3901): `false` for an
    * edit of the run's private plan notes, which is planning, not a change a check must cover.
@@ -492,6 +494,7 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
 
 /** A native verification command's result, as the runtime's own exit status reports it. */
 export interface CodingToolNativeVerificationResult {
+  readonly checkScopeDigest?: string | undefined;
   readonly kind: VerificationKind;
   readonly passed: boolean;
   /** The run's edit revision when the command was admitted: a pass proves no later edit. */

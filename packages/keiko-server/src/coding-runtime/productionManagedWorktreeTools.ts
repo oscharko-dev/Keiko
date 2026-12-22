@@ -3183,7 +3183,14 @@ function publishNativeVerification(
   sequence: number,
   result: CodingToolNativeVerificationResult,
 ): void {
-  const targetDigest = codingVerificationTargetDigest(result.kind);
+  // A shell line only supersedes the same check in the same directory. It cannot
+  // clear the failure of a managed check or a different command with the same kind.
+  const targetDigest =
+    result.checkScopeDigest === undefined
+      ? codingVerificationTargetDigest(result.kind)
+      : createHash("sha256")
+          .update(JSON.stringify(["native-shell", result.kind, result.checkScopeDigest]))
+          .digest("hex");
   result.executed?.(targetDigest);
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
