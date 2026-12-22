@@ -172,12 +172,10 @@ export type CodingWorkbenchRuntimeFailureCode =
   | (typeof CODING_SESSION_READ_FAILURE_CODES)[number];
 
 /**
- * #4068: refusals of a start the Windows broker cannot confine. A confined Windows run reads only
- * what it is granted, and Keiko grants a workspace only as a Keiko-managed worktree (ADR-0043 D18).
- * A start in the operator's own checkout or folder is refused before anything spawns with
- * `workspace-location-unsupported`; one whose worktree lies on another volume than Windows, where
- * the AppContainer cannot resolve its path, with `workspace-volume-unsupported`. No run exists when
- * they are answered, so no run snapshot ever carries one: they are not run failure codes.
+ * #4068: a protected Windows folder is refused before launch as `workspace-location-unsupported`.
+ * The verified supervisor must first answer its probe before the AppContainer volume restriction
+ * applies. A different volume then returns `workspace-volume-unsupported` and the pending run
+ * settles as failed. Neither refusal code is stored as a run failure code.
  * `workspace-selection-mismatch` is the same kind: the start stated a repository other than the
  * server's active workspace (the Workbench showed one folder while the global pointer was on
  * another) and is refused before any authority, snapshot or history exists.

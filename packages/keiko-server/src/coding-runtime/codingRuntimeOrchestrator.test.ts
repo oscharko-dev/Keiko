@@ -4435,6 +4435,29 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
+  it("returns a Windows volume refusal after the helper decision and settles the failed start", async () => {
+    const captured = captureDiagnostics();
+    const f = fixture(undefined, undefined, [], captured.diagnostics);
+    f.manager.start.mockResolvedValueOnce({
+      ok: false,
+      retryable: false,
+      failureCode: "workspace-volume-unsupported",
+    });
+    await expect(f.orchestrator.start(start)).resolves.toEqual({
+      ok: false,
+      failureCode: "workspace-volume-unsupported",
+      runId: "run-1",
+    });
+    expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({ state: "failed" });
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(captured.records).toContainEqual(
+      expect.objectContaining({
+        operation: "coding-runtime.start",
+        code: "stage=start:reason=workspace-volume-unsupported:non-system-volume",
+      }),
+    );
+  });
+
   it("reports selected MCP startup failure and keeps its settled run", async () => {
     const captured = captureDiagnostics();
     const f = fixture(undefined, undefined, [], captured.diagnostics);

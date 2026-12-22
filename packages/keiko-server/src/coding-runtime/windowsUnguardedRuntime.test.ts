@@ -229,6 +229,7 @@ function windowsSetup(
   host?: UnguardedProcessHost,
   productionSpawn = false,
   unavailable?: "missing" | "policy-refused",
+  windowsWorkspaceOnAnotherVolume = false,
 ): WindowsSetup {
   const paths = fixture();
   const request = launch(paths.runtime, paths.workspace);
@@ -242,6 +243,7 @@ function windowsSetup(
   const backend = createNativeRuntimeProcessBackend({
     helperPath: unavailable ? undefined : paths.helper,
     useWindowsRelayConfinement: true,
+    windowsWorkspaceOnAnotherVolume,
     windowsSupervisorUnavailable: unavailable,
     expectedHelperSha256: unavailable
       ? undefined
@@ -292,6 +294,56 @@ describe("a Windows run whose supervisor is blocked", () => {
       expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
     },
   );
+
+  it.each(["missing", "policy-refused", "probe-refused"] as const)(
+    "starts on a different Windows drive when the helper is %s",
+    async (reason) => {
+      const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+      const refusedProbe = reason === "probe-refused";
+      const setup = windowsSetup(
+        refusedProbe ? "spawn-refused" : "started",
+        os.host,
+        false,
+        refusedProbe ? undefined : reason,
+        true,
+      );
+      const beforeSpawn = vi.fn();
+      const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, {
+        ...admission,
+        beforeSpawn,
+      });
+      if (!result?.ok) throw new Error("expected the plain runtime to start");
+      expect(beforeSpawn).toHaveBeenCalledOnce();
+      expect(setup.spawnHelper).not.toHaveBeenCalled();
+      expect(os.spawned).toHaveLength(1);
+      expect(os.spawned[0]?.cwd).toBe(setup.request.cwd);
+      expect(result.processGuardUnavailable).toBe(true);
+      expect(proofOf(setup, "runtime.process-guard.unavailable").line).toContain(
+        refusedProbe ? "spawn-refused" : reason,
+      );
+      expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
+    },
+  );
+
+  it("refuses a different volume only after the verified Windows supervisor starts", async () => {
+    const os = fakeHost([]);
+    const probe = vi.fn(() => Promise.resolve("started" as const));
+    const setup = windowsSetup(probe, os.host, false, undefined, true);
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    expect(probe).toHaveBeenCalledOnce();
+    expect(result).toEqual({ ok: false, failureCode: "workspace-volume-unsupported" });
+    expect(setup.spawnHelper).not.toHaveBeenCalled();
+    expect(os.spawned).toHaveLength(0);
+    expect(setup.activityLog.events).toContainEqual(
+      expect.objectContaining({
+        op: "runtime.confinement.failed",
+        correlationId: setup.request.runId,
+        errorKind: "conflict",
+        extra: expect.objectContaining({ launchPhase: "workspace-path" }) as unknown,
+      }),
+    );
+    expect(JSON.stringify(setup.activityLog.events)).not.toContain(setup.paths.workspace);
+  });
 
   it("handles removal between discovery and the private copy, never a changed digest", async () => {
     const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);

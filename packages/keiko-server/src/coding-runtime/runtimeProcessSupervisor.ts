@@ -149,8 +149,16 @@ export type RuntimeSupervisorSpawnResult =
         | "runtime-profile-open"
         | "runtime-unqualified"
         | "runtime-egress-unenforceable"
+        | "workspace-volume-unsupported"
         | "spawn-failed";
     };
+
+/** A verified Windows supervisor started, but its AppContainer cannot resolve this workspace. */
+export class WindowsWorkspaceVolumeUnsupported extends Error {
+  public constructor() {
+    super("workspace-volume-unsupported:non-system-volume");
+  }
+}
 
 export interface RuntimeReapReceipt {
   readonly runId: string;
@@ -312,8 +320,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       const tree = this.backend.spawnOwnedTree(request, preflight.sandbox);
       return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
-      return { ok: false, failureCode: "spawn-failed" };
+      return recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
     } finally {
       this.spawning = false;
     }
@@ -331,8 +338,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       const tree = await spawnAsync(request, preflight.sandbox, admission);
       return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
-      return { ok: false, failureCode: "spawn-failed" };
+      return recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
     } finally {
       this.spawning = false;
     }
@@ -442,7 +448,14 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   }
 }
 
-function recordSpawnFailure(sink: ServerLogSink, runId: string, error: unknown): void {
+function recordSpawnFailure(
+  sink: ServerLogSink,
+  runId: string,
+  error: unknown,
+): RuntimeSupervisorSpawnResult {
+  // The backend logged this admission refusal before attempting the runtime launch.
+  if (error instanceof WindowsWorkspaceVolumeUnsupported)
+    return { ok: false, failureCode: "workspace-volume-unsupported" };
   const errorKind: ActivityLogErrorKind =
     error instanceof TypeError ? "validation-failed" : "internal";
   sink.write(
@@ -456,6 +469,7 @@ function recordSpawnFailure(sink: ServerLogSink, runId: string, error: unknown):
       },
     ),
   );
+  return { ok: false, failureCode: "spawn-failed" };
 }
 
 function runtimeSandboxRequest(

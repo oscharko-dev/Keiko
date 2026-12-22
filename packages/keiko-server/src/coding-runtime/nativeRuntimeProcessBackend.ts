@@ -88,13 +88,14 @@ import {
   recordWindowsTreeReaped,
   runtimeProfileAttestsGit,
 } from "./runtimeGatewayProcessSandbox.js";
-import type {
-  PreparedRuntimeSandboxLaunch,
-  RuntimeProcessBackend,
-  RuntimeProcessTree,
-  RuntimeSpawnAdmission,
-  RuntimeSupervisorLaunchRequest,
-  RuntimeTreeSignal,
+import {
+  WindowsWorkspaceVolumeUnsupported,
+  type PreparedRuntimeSandboxLaunch,
+  type RuntimeProcessBackend,
+  type RuntimeProcessTree,
+  type RuntimeSpawnAdmission,
+  type RuntimeSupervisorLaunchRequest,
+  type RuntimeTreeSignal,
 } from "./runtimeProcessSupervisor.js";
 
 import {
@@ -143,6 +144,8 @@ export interface NativeRuntimeProcessBackendOptions {
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   /** The directories the confined Windows tree may reach (#4068); sent only with the gateway. */
   readonly windowsFilesystemGrants?: readonly WindowsFilesystemGrant[] | undefined;
+  /** A restriction of the confirmed AppContainer launch only. */
+  readonly windowsWorkspaceOnAnotherVolume?: boolean | undefined;
   /** Activity-log port for the closed gateway-confinement refusal below; defaults to the process sink. */
   readonly activityLog?: ServerLogSink | undefined;
   readonly probeAvailability?: (() => BackendAvailability) | undefined;
@@ -171,6 +174,7 @@ interface ValidatedBackendOptions {
   readonly spawnHelper: NativeRuntimeHelperSpawn;
   readonly gatewayConfinement?: RuntimeGatewayConfinement | undefined;
   readonly windowsFilesystemGrants: readonly WindowsFilesystemGrant[];
+  readonly windowsWorkspaceOnAnotherVolume: boolean;
   readonly activityLog: ServerLogSink;
   readonly probeAvailability: () => BackendAvailability;
   readonly resolveGitExecutable: () => AttestedDarwinGitExecutable;
@@ -496,6 +500,9 @@ function spawnWindowsGateway(
     sandbox.args.some((arg, index) => arg !== request.args[index])
   )
     invalidRequest();
+  // The Workbench reaches the relay only after the verified supervisor answered its probe.
+  // Never downgrade to a plain launch just because a workspace is on another volume.
+  if (options.windowsWorkspaceOnAnotherVolume) throw new WindowsWorkspaceVolumeUnsupported();
   // #4068 (ADR-0043 D21): the verified supervisor confines the tree itself, as the signed-in user,
   // in an AppContainer without any network capability; its only way out is the supervisor's
   // per-run pipe to the gateway port the open names. No installed broker and no elevation.
@@ -828,6 +835,7 @@ function validateBackendOptions(
     workspaceRoot,
     runtimeRoots,
     windowsFilesystemGrants: validWindowsFilesystemGrants(options.windowsFilesystemGrants),
+    windowsWorkspaceOnAnotherVolume: options.windowsWorkspaceOnAnotherVolume === true,
     identity:
       options.identity ??
       Object.freeze({
@@ -893,7 +901,13 @@ function recordNativeConfinementFailure(sink: ServerLogSink, runId: string, erro
       activityLogEvent(
         RUNTIME_CONFINEMENT_FAILED_OPERATION,
         { level: "error", correlationId: runId, errorKind: nativeConfinementErrorKind(error) },
-        { frames: keikoStackFrames(error), causeChain: causeChain(error) },
+        {
+          ...(error instanceof WindowsWorkspaceVolumeUnsupported
+            ? { launchPhase: "workspace-path" as const }
+            : {}),
+          frames: keikoStackFrames(error),
+          causeChain: causeChain(error),
+        },
       ),
     );
   } catch (sinkError) {
@@ -909,7 +923,11 @@ function nativeConfinementErrorKind(error: unknown): ActivityLogErrorKind {
   if (!(error instanceof Error)) return "internal";
   if (error instanceof AbortDeadlineRaceError)
     return error.reason === "timeout" ? "timeout" : "cancelled";
-  if (error.message === "runtime-gateway-confinement-drift") return "conflict";
+  if (
+    error instanceof WindowsWorkspaceVolumeUnsupported ||
+    error.message === "runtime-gateway-confinement-drift"
+  )
+    return "conflict";
   if (error.message === GATEWAY_UNSUPPORTED_ON_HOST_REASON) return "unavailable";
   return error instanceof TypeError ? "validation-failed" : "internal";
 }

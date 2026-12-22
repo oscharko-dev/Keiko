@@ -821,11 +821,7 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
-  // #4068: a confined Windows tree reads its workspace through a capability grant. The operator's own
-  // folder starts as on macOS, unless the inheritable grant would expose a drive, the profile or
-  // Keiko's state; an AppContainer cannot resolve a path on another volume than Windows. Those
-  // starts would spawn and then fail or overreach, so each is refused first with its own code.
-  it("starts a Windows run in an own folder and refuses protected folders or another volume", () => {
+  it("protects Windows folders with or without the supervisor and defers the volume check", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-location-"));
     try {
       const portable = windowsDevLaneRuntime(root);
@@ -882,23 +878,61 @@ describe("production OpenCode backend composition", () => {
           failureCode: "workspace-location-unsupported",
         });
       }
-      expect(refusal(start(windows, "D:\\state\\task-workspaces\\t1", "managed-task"))).toEqual({
-        ok: false,
-        failureCode: "workspace-volume-unsupported",
-      });
-      expect(refusal(start(windows, "D:\\repos\\keiko", "ordinary"))).toEqual({
-        ok: false,
-        failureCode: "workspace-volume-unsupported",
-      });
-      // The managed worktree on the system volume starts, and so does any run without the broker.
-      expect(start(windows, "c:\\state\\task-workspaces\\t1", "managed-task")).not.toThrow();
+      const withoutHelper = {
+        ...windows,
+        portable: {
+          ...portable,
+          nativeHelperPath: undefined,
+          nativeHelperSha256: undefined,
+          windowsSupervisorUnavailable: "missing" as const,
+        },
+      };
+      for (const candidate of [windows, withoutHelper]) {
+        expect(start(candidate, "D:\\state\\task-workspaces\\t1", "managed-task")).not.toThrow();
+        expect(start(candidate, "D:\\repos\\keiko", "ordinary")).not.toThrow();
+        expect(start(candidate, "c:\\state\\task-workspaces\\t1", "managed-task")).not.toThrow();
+        for (const folder of ["D:\\", "C:\\Users", env.USERPROFILE, windows.runtimeStateRoot]) {
+          expect(refusal(start(candidate, folder, "ordinary")), folder).toEqual({
+            ok: false,
+            failureCode: "workspace-location-unsupported",
+          });
+        }
+      }
       expect(
         start(
-          { ...windows, portable: releaseQualifiedNativeRuntime(root) },
-          "C:\\Users\\ada",
+          { ...windows, portable: npmLaneMacRuntime(join(root, "mac")) },
+          env.USERPROFILE,
           "ordinary",
         ),
       ).not.toThrow();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("binds the selected volume to the pinned Windows launch before the helper decision", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-volume-"));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const input = { ...backendInput(root, portable), processEnv: { SystemDrive: "E:" } };
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const reachedLaunch = new Error("reached-native-launch");
+      for (const [drive, other] of [
+        ["E:", false],
+        ["D:", true],
+      ] as const) {
+        factory.mockImplementationOnce(() => {
+          throw reachedLaunch;
+        });
+        const run = runInput(drive + "\\repos\\app");
+        expect(() => createProductionOpenCodeBackend(input).createRun(run)).toThrow(reachedLaunch);
+        expect(factory).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            workspaceRoot: run.context.workspaceRoot,
+            windowsWorkspaceOnAnotherVolume: other,
+          }),
+        );
+      }
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

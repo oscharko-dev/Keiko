@@ -403,16 +403,15 @@ function nativeHostMemoryAdmission(
  * operator's own checkout or folder are both granted to the run's workspace capability, as on macOS
  * either can be the workspace. An own folder that is a drive root, the user's profile or a folder
  * above it, or one that holds Keiko's own state is refused: an inheritable read grant there would
- * hand the run credentials and Keiko's state. An AppContainer cannot resolve a path on another
- * volume than Windows. Each is refused before anything spawns, with its own code, so the Workbench
- * can name what to change. A workspace whose access cannot be resolved at all is left to the
- * existing checks, which name that cause.
+ * hand the run credentials and Keiko's state. The same protected locations stay refused when
+ * the helper is unavailable. The AppContainer volume check belongs to the confined launch.
+ * A workspace whose access cannot be resolved is left to the existing checks for that cause.
  */
 export function assertWindowsWorkspaceLocation(
   input: Pick<ProductionOpenCodeBackendInput, "portable" | "processEnv" | "runtimeStateRoot">,
   run: Pick<ProductionRuntimeBackendInput, "context" | "resolveWorkspaceRootAccess">,
 ): void {
-  if (windowsGatewayHelperPin(input.portable) === undefined) return;
+  if (input.portable.target !== "windows-x64") return;
   if (
     run.resolveWorkspaceRootAccess()?.kind === "ordinary" &&
     !grantableWindowsCheckout(run.context.workspaceRoot, input)
@@ -421,13 +420,6 @@ export function assertWindowsWorkspaceLocation(
       "workspace-location-unsupported",
       false,
       "protected-folder",
-    );
-  }
-  if (onAnotherWindowsVolume(run.context.workspaceRoot, input.processEnv ?? process.env)) {
-    throw new CodingRuntimeLaunchRejectedError(
-      "workspace-volume-unsupported",
-      false,
-      "non-system-volume",
     );
   }
 }
@@ -2064,6 +2056,10 @@ function composedSupervisor(
         ? {
             useWindowsRelayConfinement: true,
             expectedHelperSha256: supervisorPin,
+            windowsWorkspaceOnAnotherVolume: onAnotherWindowsVolume(
+              workspaceRoot,
+              input.processEnv ?? process.env,
+            ),
             windowsFilesystemGrants: windowsFilesystemGrants(input.portable, input, run),
           }
         : {}),

@@ -1550,7 +1550,11 @@ function recordRuntimeStartFailure(
   error?: unknown,
 ): void {
   const launchReason =
-    reason === "launch-resolution" ? launchRejectionDiagnosticReason(error) : undefined;
+    reason === "launch-resolution"
+      ? launchRejectionDiagnosticReason(error)
+      : reason === "workspace-volume-unsupported"
+        ? "non-system-volume"
+        : undefined;
   const diagnosticCode = `stage=start:reason=${reason}`;
   emitServerDiagnostic(diagnostics, {
     correlationId: runtimeDiagnosticCorrelationId(runId),
@@ -7078,7 +7082,8 @@ export class CodingRuntimeOrchestrator {
       classifyManagerStartFailure(result.failureCode),
     );
     if (
-      result.failureCode === "mcp-server-unavailable" &&
+      (result.failureCode === "mcp-server-unavailable" ||
+        result.failureCode === "workspace-volume-unsupported") &&
       settled.ok &&
       settled.snapshot.state === "failed"
     ) {

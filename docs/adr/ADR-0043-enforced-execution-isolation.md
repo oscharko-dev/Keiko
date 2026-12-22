@@ -1181,9 +1181,12 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
 - **Work location.** Amended by D21 (2026-11-19): the operator's own checkout or folder is granted
   through the same worktree capability, except a drive root, the user profile itself and Keiko's
   own state, which are refused as `workspace-location-unsupported` (reason `protected-folder`). A
-  workspace on another volume stays refused as `workspace-volume-unsupported` (reason
-  `non-system-volume`). Both are HTTP 409 with a sentence that names what to change, and both are
-  decided before anything spawns. Readiness no longer restricts `executionLocations` on Windows.
+  protected location remains refused even when the supervisor is unavailable. The AppContainer
+  volume restriction applies only after the verified supervisor starts and answers its probe.
+  A different volume then returns `workspace-volume-unsupported` (reason `non-system-volume`)
+  before the relay receives a launch packet. Both refusals return HTTP 409. If the supervisor
+  is unavailable, the plain child may run in an admitted workspace on another drive. The volume
+  alone never selects a plain launch. Readiness does not restrict `executionLocations` on Windows.
 
 Inbound control (amended 2026-11-06, #4068; proposed 2026-11-07 by the #4068 assignee under the
 scope transfer of 2026-10-24, pending repository-owner approval). The host drives OpenCode through the server the runtime opens
