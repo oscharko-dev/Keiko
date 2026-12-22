@@ -59,8 +59,8 @@ matter, which permits batching: a plugin package tree is listed first and inspec
 
 ### D3 — Fail closed
 
-An inspection that cannot run (PowerShell missing or blocked by application control, timed out,
-malformed output) proves nothing: every file of that read is refused with the
+An inspection that cannot run (PowerShell missing, blocked by AppLocker or Constrained Language
+Mode, timed out, malformed output) proves nothing: every file of that read is refused with the
 existing closed reason. Refusals map onto the existing `not-owner-private` / `not-regular-file`
 reasons, so contracts and consumer evidence are unchanged; the detailed phase is a body-free
 `security.windows-owner-private.refused` event (`windows-owner-private` failure class).
@@ -156,19 +156,14 @@ the vaults it has opened; `/api/health` carries it as the closed `credentialCust
 | `protected`  | The directory was not private. Keiko gave it D4's protected owner-only DACL, inheritable. The key file itself was private, so the key was not readable.                              |
 | `exposed`    | A key file was reachable by another principal. Keiko protected it, but the key may have been read: the person is told to replace stored secrets such as a Jira token.                |
 | `refused`    | An object is not private and could not be made private, was replaced, or is not a regular file or directory. The key is not read; the vault fails closed.                            |
-| `unattested` | The inspection itself could not run (PowerShell blocked or unavailable). Nothing is known and nothing is claimed; the vault keeps working as it did before (`warn`). Under script rules also: an object could not be judged, or both were seen private, as found or after a repair, but a folder above them could not be shown to keep its entries (reason `untrusted-folder`, D8). |
+| `unattested` | The inspection itself could not run (PowerShell blocked or unavailable). Nothing is known and nothing is claimed; the vault keeps working as it did before (`warn`).                 |
 
 `unattested` deliberately does not fail closed, unlike D3. D3 refuses optional operator inputs;
 refusing here would take every stored credential away from a host that worked before this
-amendment, only because it blocks PowerShell. Such a host keeps the earlier
+amendment, only because it blocks PowerShell P/Invoke. Such a host keeps the earlier
 platform-inherited custody, visibly: `unattested` is a state of its own in the summary and is never
 read as `attested`, and a later attested vault does not hide it. A repair that cannot be verified
 afterwards is refused: the object was seen reachable by another principal.
-
-Amended 2026-12-22: below a folder that another account may change, the inspection of D8 cannot
-prove which object it judged. Such an answer never attests. What it saw open is still repaired,
-and reported as `exposed` or refused as above; a folder it repaired, and two private objects, are
-`unattested`.
 
 A Windows credential-store tier (DPAPI or the Credential Manager) is not part of this decision.
 
@@ -204,8 +199,9 @@ of both bounds ends the program from outside (D8).
 The verdict stays fail closed in every case. The two failures are told apart: the local-volume
 refusal carries the phase `host-start` and no longer says the volume is not local. A program that was
 slow, timed out or never ran is one `security.windows-program.run` line with its duration, the language
-mode and, if it never ran, Windows' own error code. A quick program that ran writes none; the check
-that asked judges its answer and records a refusal.
+mode and, if it never ran, the reason: Windows' own error code, `host-ended` or `constrained-language`.
+The process query also records there that it ran and got no answer (`query-unanswered`). A quick program
+that answered writes none; the check that asked judges its answer and records a refusal.
 
 ### D7 — The local-volume refusal carries a verdict; a pass is remembered for passive reads only
 
@@ -245,7 +241,7 @@ application control that refuses Windows PowerShell altogether.
   detector and the runtime discovery are each pinned by a test that a remembered pass is not
   consulted there.
 
-### D8 — Under script rules the same questions are answered without .NET methods
+### D8 — Under script rules the volume and process questions are answered without .NET methods
 
 Added 2026-12-22. Application control with script rules (AppLocker, WDAC) puts every PowerShell of a
 person in Constrained Language Mode. It refuses `[Console]`, `[Convert]`, reflection and P/Invoke, so
@@ -253,11 +249,12 @@ the programs of D1 and D6 failed there before they read their input: the portabl
 own folder, owner-private files were refused, and `keiko stop` could not confirm its process. Cmdlets,
 operators and Windows' own programs stay allowed.
 
-**One question first.** The programs for the local volume, ownership and process identity ask the host
-for its language mode before anything else. A host that allows the language runs the program of D1
-and D6 unchanged. Any other host prints one fixed marker and ends, and Keiko runs the constrained
-program for the same question instead. It remembers that until the process ends, so only the first
-synchronous and the first asynchronous question cost two programs. The browser opener is one program for both modes (ADR-0141).
+**One question first.** Every bounded program asks the host for its language mode before anything else. A
+host that allows the language runs the program of D1 and D6 unchanged. Any other host prints one fixed
+marker and ends, and Keiko runs the constrained program for the same question instead, where there is
+one: for the local volume and for the process identity. It remembers that until the process ends, so
+only the first synchronous and the first asynchronous question cost two programs. The browser opener is
+one program for both modes (ADR-0141).
 
 A constrained program uses only cmdlets and language elements, and names every cmdlet outside
 PowerShell's always loaded core with its module. Paths go in and the process command line comes out as
@@ -265,46 +262,9 @@ character codes, so no code page can change them; everything else is short ASCII
 of the host cannot wrap. It needs its end marker to count: the watchdog of D6 is made of refused
 calls, so the outer limit (host start plus work) ends it instead.
 
-**Ownership, bound to the path.** Without a handle, permissions are read by path, and D2's binding is
-replaced by a stricter condition. A path proves something only while it cannot be pointed at another
-object:
-
-- The judged path is the resolved one. Links, substituted and mapped drives and short names above the
-  object are followed first; the object itself is not followed, and a link there is refused.
-- **The folders on the way.** Windows renames no folder while something below it is open. Node therefore
-  opens one object in every inspected folder before the program starts and closes it after the answer
-  was judged. It checks that the object was opened through real folders and not through a link: the
-  object's identity and the folders above it are read several times in turn.
-- The program reads every folder of that path from the drive root down, then the object: the
-  permissions, and the attributes before and after them, because reading permissions follows a link. An
-  object counts only when each folder above it is a real folder and passes the existing ancestor
-  policy: only the user, SYSTEM, Administrators or the Windows servicing account owns it, and nobody
-  else may do more in it than read and create subfolders.
-- **The object itself** can be renamed while it is open. To put another one in its place a new entry in
-  its folder is needed. That folder must therefore pass the stricter `directory-parent` policy: nobody
-  else may create anything in it, not even a subfolder. An object directly in a drive's top folder does
-  not pass where other accounts may create folders there, which is the Windows default; what lies in a
-  private folder below it does.
-- Node reads the identity (`dev`, `ino`) and the link count by path, before and after the program. A
-  different identity is refused as `replaced`, which covers the user's own programs saving the file
-  meanwhile, and the larger link count is the one that is judged. D2's comparison with the opened
-  descriptor follows unchanged.
-- The descriptor arrives as SDDL text. `windows-sddl.ts` turns it into the binary form, so the policy
-  stays the one function of D1. Text outside its grammar is refused like a damaged descriptor, never
-  guessed; an abbreviated account name that it does not know is nobody's trusted account; an entry other
-  than a plain allow or deny is refused. The short names of the built-in Administrator and Guest accounts do not say which machine
-  or domain they belong to, so where the user is such an account nothing is judged: owner-private files
-  are refused and the vault stays `unattested`.
-- Windows' `whoami`, started by Keiko itself, names the user. The process token's default owner cannot
-  be read, so under D1's policy only the user counts as owner, and an elevated process refuses files
-  that belong to Administrators. D5 accepts SYSTEM and Administrators as owner here as well.
-
-The constrained answer may refuse more than D1 and never accepts more. A file refused because of a
-folder above it is one `security.windows-owner-private.refused` line with the phase `folder`: others may
-do more there than the policies above allow, it belongs to another account, it is a link, or its
-permissions cannot be read. A file that cannot be judged itself is one line with the phase `inspect` and
-the cause: `path-unsupported`, `permissions-unreadable`, `account-ambiguous`, `account-unknown` when
-`whoami` did not answer, or Node's own error code.
+**Ownership stays closed.** The proof of D1 and D2 needs a handle, which no program can open there. The
+inspection ends as a program that did not run (`constrained-language`), so D3 refuses the files and the
+vault stays `unattested` (D5), as before this amendment.
 
 **Local volume.** Windows names the kind of the drive letter first, so no folder on a network drive is
 opened. Then it names the attributes of the nearest existing folder, and a folder that is itself a link
@@ -316,10 +276,8 @@ them, and `unverifiable` otherwise (D7).
 
 **Process identity.** The command line comes from the same WMI class as before.
 
-**Not covered.** The native file dialog needs .NET types and stays unavailable under script rules.
-
-Two programs instead of one are deliberate. The path condition refuses hosts that D1 accepts today,
-so replacing D1 would take these features away from them.
+**A function never has an alias's name.** PowerShell runs a built-in alias before a function of the same
+name. Keiko refuses to encode a fixed program that defines such a function.
 
 ## Consequences
 
@@ -334,8 +292,8 @@ so replacing D1 would take these features away from them.
   host, measured in the test suite. It runs when a run settles or resumes, not per turn. Protecting
   a run's state directory adds the two write processes once per prepared Windows run, and handing a
   resumed run's copy back to it one more.
-- Hosts whose script rules put PowerShell in Constrained Language Mode use these features through
-  D8, except below a folder that other accounts may change. A host that blocks PowerShell altogether cannot; the refusal is explicit and closed.
+- Enterprise hosts that block PowerShell P/Invoke cannot use these features; the refusal is
+  explicit and closed.
 - Other owner-trust checks (trusted toolchain executables, Keiko-created state reported as
   `platform-inherited`) are unchanged by this decision and keep their current Windows behaviour.
 - Each vault whose key comes from the key file costs one inspection per process on Windows (D5),

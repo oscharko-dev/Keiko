@@ -309,7 +309,9 @@ describe("Windows local volume authority", () => {
           securityLogSink,
         });
       });
-      expect(message).toBe("Windows managed root must be on a local volume");
+      expect(message).toBe(
+        "Windows managed root could not be verified as a local volume: the check did not finish in time",
+      );
       const refused = events.find((event) => event.op === "security.windows-local-volume.refused");
       expect(refused).toMatchObject({ level: "error", errorKind: "timeout" });
       expect(refused?.extra).toMatchObject({ failureKind: "work-timeout", phase: "verify" });

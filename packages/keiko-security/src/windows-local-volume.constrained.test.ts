@@ -95,9 +95,34 @@ describe("the local volume question without .NET methods", () => {
     expect(programs[1]).toContain(windowsModuleImport("Microsoft.PowerShell.Management"));
     expect(programs[1]).not.toContain("Cim");
     expect(programs[1]).toContain("$local = 2, 3, 6 -contains $_.DriveType");
+    // Without the filter the last drive in the list would answer for this one.
+    expect(programs[1]).toContain(`-Class Win32_LogicalDisk -Filter "DeviceID='$drive'"`);
     expect(programs[1]).toContain("if ($folder.PSIsContainer)");
     // A listing that failed must not read as a complete one.
     expect(programs[1]).toContain("catch { 'V|unavailable' }");
+  });
+
+  it("learns nothing from an answer that was cut off, instead of blaming the volume", () => {
+    let asked = 0;
+    const cutOff: WindowsProgramRunner = () => {
+      asked += 1;
+      return asked === 1
+        ? { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" }
+        : {
+            status: 0,
+            stdout: `${WINDOWS_PROGRAM_STARTED_MARKER}\r\nD|3|1A2B3C4D\r\n`,
+            stderr: "",
+          };
+    };
+    expect(() => {
+      assertWindowsLocalVolume(PATH, {
+        platform: "win32",
+        resolvePowerShell: () => POWERSHELL,
+        runner: cutOff,
+        folder: () => FACTS,
+        securityLogSink: nullSecurityLogSink(),
+      });
+    }).toThrow(expect.objectContaining({ verdict: "unverifiable" }));
   });
 
   it.each([

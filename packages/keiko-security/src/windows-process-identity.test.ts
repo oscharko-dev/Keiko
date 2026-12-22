@@ -159,17 +159,22 @@ describe("readWindowsProcessCommandLine", () => {
   });
 
   it.each([
-    ["a process that does not exist", { stdout: STARTED }],
-    ["a failed query", { status: 1, stdout: STARTED }],
-    ["a host that never started", { status: null, error: timedOut() }],
-    ["a query the watchdog cut off", { status: 0xffffffff, stdout: STARTED }],
-    ["an answer without the start marker", { stdout: COMMAND_LINE }],
-    ["a spawn failure", { status: null, error: new Error("spawn EACCES") }],
-  ])("proves nothing for %s", (_label, result) => {
+    ["a failed query", { status: 1, stdout: `${STARTED}${COMMAND_LINE}` }, "query-unanswered"],
+    ["a host that never started", { status: null, error: timedOut() }, undefined],
+    ["a query the watchdog cut off", { status: 0xffffffff, stdout: STARTED }, undefined],
+    ["an answer without the start marker", { stdout: COMMAND_LINE }, "host-ended"],
+    ["a spawn failure", { status: null, error: new Error("spawn EACCES") }, "Error"],
+  ])("proves nothing for %s, and records it once", (_label, result, failureKind) => {
     const events: SecurityLogEvent[] = [];
     expect(read(result, undefined, events)).toBeUndefined();
-    // The run records its own outcome; the reader must not add a second line.
-    expect(events.length).toBeLessThanOrEqual(1);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.extra?.failureKind).toBe(failureKind);
+  });
+
+  it("proves nothing for a process that does not exist, which is no failure", () => {
+    const events: SecurityLogEvent[] = [];
+    expect(read({ stdout: STARTED }, undefined, events)).toBeUndefined();
+    expect(events).toEqual([]);
   });
 
   it.each([0, -1, 1.5, Number.NaN, 2 ** 32])(

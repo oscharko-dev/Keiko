@@ -630,8 +630,8 @@ function keyFromKeyfile(options: ResolveLocalVaultKeyOptions): Buffer {
 // from ONE open descriptor whose identity the attestation is bound to, after the key file and its
 // directory were attested (and, when needed, made) private to the current principal (#4358). A
 // refusal throws before the key is read. The outcome is recorded by the custody owner, on the
-// Activity Log and in the process summary that `/api/health` and `keiko status` show: what
-// an inspection cannot prove stays `unattested` there and is never read as attested.
+// Activity Log and in the process summary that `/api/health` and `keiko status` show: an
+// inspection that cannot run stays `unattested` there and is never read as attested.
 function readWindowsAttestedKey(keyfile: string, options: ResolveLocalVaultKeyOptions): Buffer {
   const fd = openSync(keyfile, "r");
   try {

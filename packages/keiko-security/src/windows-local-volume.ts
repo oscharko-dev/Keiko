@@ -383,12 +383,14 @@ const HOST_START_MESSAGE =
   "Windows managed root could not be verified as a local volume: Windows PowerShell did not start in time";
 const NOT_RUN_MESSAGE =
   "Windows managed root could not be verified as a local volume: the check did not run";
+const WORK_TIMEOUT_MESSAGE =
+  "Windows managed root could not be verified as a local volume: the check did not finish in time";
 const NOT_LOCAL_MESSAGE = "Windows managed root must be on a local volume";
 
 function refusalMessage(error: unknown): string {
   if (error instanceof WindowsProgramHostStartError) return HOST_START_MESSAGE;
   if (error instanceof WindowsProgramNotRunError) return NOT_RUN_MESSAGE;
-  if (error instanceof WindowsProgramWorkTimeoutError) return NOT_LOCAL_MESSAGE;
+  if (error instanceof WindowsProgramWorkTimeoutError) return WORK_TIMEOUT_MESSAGE;
   return error instanceof Error ? error.message : NOT_LOCAL_MESSAGE;
 }
 

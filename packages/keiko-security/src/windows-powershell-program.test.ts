@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
+  encodePowerShellProgram,
   boundedPowerShellProgram,
   boundedPowerShellTimeoutMs,
   constrainedInputLine,
@@ -163,6 +164,21 @@ describe("boundedPowerShellProgram", () => {
 
   it.each([0, -1, 1.5, Number.NaN, 600_001])("refuses the work limit %s", (limit) => {
     expect(() => boundedPowerShellProgram("exit 0", limit)).toThrow(TypeError);
+  });
+});
+
+describe("encodePowerShellProgram", () => {
+  // Found on Windows: `function R` never ran, because PowerShell took R as Invoke-History.
+  it.each(["function R($c) { $c }", "FUNCTION\tGc { 1 }", "'x'; filter sort { $_ }"])(
+    "refuses a function that PowerShell would resolve to an alias: %s",
+    (source) => {
+      expect(() => encodePowerShellProgram(source)).toThrow("built-in alias");
+    },
+  );
+
+  it("accepts other function names and the aliases themselves", () => {
+    const source = "function decode($r) { $r | sort }; function New-R { gc x }";
+    expect(Buffer.from(encodePowerShellProgram(source), "base64").toString("utf16le")).toBe(source);
   });
 });
 

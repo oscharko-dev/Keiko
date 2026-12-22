@@ -367,7 +367,7 @@ export function readPrivateFile(
         windowsOwnerPrivateVerdict(facts, principal, opened, "none").kind !== "owner-private"
       )
         throw new InputError(
-          `Limit access to the ${purpose} file to its owner, let nobody else change the folders above it, and try again.`,
+          `Limit access to the ${purpose} file to its owner and try again.`,
           "permission",
         );
     }

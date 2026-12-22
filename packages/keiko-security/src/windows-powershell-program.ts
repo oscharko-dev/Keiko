@@ -62,8 +62,36 @@ export function kernel32PInvokePrelude(assemblyName: string): string {
 `;
 }
 
+// The built-in aliases of Windows PowerShell 5.1. An alias wins over a function of the same name, so such a
+// function never runs and the alias runs in its place.
+const BUILT_IN_ALIASES: ReadonlySet<string> = new Set(
+  (
+    "% ? ac asnp cat cd cfs chdir clc clear clhy cli clp cls clv cnsn compare copy cp cpi cpp curl cvpa dbp del " +
+    "diff dir dnsn ebp echo epal epcsv epsn erase etsn exsn fc fhx fl foreach ft fw gal gbp gc gci gcb gcm gcs gdr " +
+    "ghy gi gin gjb gl gm gmo gp gps gpv group gsn gsnp gsv gtz gu gv gwmi h history icm iex ihy ii ipal ipcsv " +
+    "ipmo ipsn irm ise iwmi iwr kill lp ls man md measure mi mount move mp mv nal ndr ni nmo npssc nsn nv ogv oh " +
+    "popd ps pushd pwd r rbp rcjb rcsn rd rdr ren ri rjb rm rmdir rmo rni rnp rp rsn rsnp rujb rv rvpa rwmi sajb " +
+    "sal saps sasv sbp sc scb select set shcm si sl sleep sls sort sp spjb spps spsv start stz sujb sv swmi tee " +
+    "trcm type wget where wjb write"
+  ).split(" "),
+);
+
+/** The functions a program defines under a name that Windows PowerShell resolves to an alias. */
+function functionsHiddenByAliases(source: string): readonly string[] {
+  const names = [...source.matchAll(/\b(?:function|filter)\s+([^\s({]+)/giu)].map(
+    ([, name]) => name,
+  );
+  return names.filter(
+    (name): name is string => name !== undefined && BUILT_IN_ALIASES.has(name.toLowerCase()),
+  );
+}
+
 /** `-EncodedCommand` form of a fixed program: Base64 of its UTF-16LE text. */
 export function encodePowerShellProgram(source: string): string {
+  // Every program is a fixed text that a test encodes, so this stops a bad name before it ships.
+  if (functionsHiddenByAliases(source).length > 0) {
+    throw new TypeError("a PowerShell function must not have the name of a built-in alias");
+  }
   return Buffer.from(source, "utf16le").toString("base64");
 }
 
@@ -244,7 +272,8 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["full", "constrained", "unknown"],
     },
-    // Why nothing ran, for `unavailable`: Windows' own code, or how the host ended.
+    // Why there is no answer, for `unavailable`: Windows' own code, how the host ended, or that the
+    // program ran and could not answer.
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
   },
   causal: "none",
@@ -290,9 +319,19 @@ export class WindowsProgramWorkTimeoutError extends Error {
 // A cause chain is short; the bound only guards against one that loops.
 const MAX_CAUSE_DEPTH = 8;
 
+/** Whether a run already recorded `error` itself: the three errors a bounded program ends with. */
+export function windowsProgramRecorded(error: unknown): boolean {
+  return (
+    error instanceof WindowsProgramNotRunError ||
+    error instanceof WindowsProgramHostStartError ||
+    error instanceof WindowsProgramWorkTimeoutError
+  );
+}
+
 /**
  * Whether `error`, or an error it was made from, says that Windows PowerShell never ran the question:
- * it is missing, was refused or did not come up in time. Every other error means that it ran, and then
+ * it, or another Windows program the check needs, is missing, or it was refused or did not come up in
+ * time. Every other error means that it ran, and then
  * refused, failed or needed too long. The checks built on these programs keep the cause, so this also
  * answers for a refused volume or ownership check.
  */
@@ -512,8 +551,8 @@ function emitProgramRun(
 }
 
 /**
- * Records that a program was not even tried, because the inbox PowerShell could not be resolved, for a
- * caller that answers "nothing was learned". A run records its own outcome.
+ * Records, for a caller that answers "nothing was learned", what a run does not record itself: the inbox
+ * PowerShell could not be resolved, or the program ran and could not answer.
  */
 export function emitWindowsProgramUnavailable(
   sink: SecurityLogSink | undefined,

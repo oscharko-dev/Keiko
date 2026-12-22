@@ -2060,7 +2060,7 @@ const CREDENTIAL_CUSTODY_STATUS: Readonly<Record<CredentialCustodyState, string>
   exposed:
     "exposed (the credential key file was readable by another Windows account before Keiko protected it; replace stored tokens such as the Jira token)",
   unattested:
-    "unattested (Keiko could not confirm that the credential key file is private to this account: Windows PowerShell is blocked, or another account may change a folder above it; nothing is claimed)",
+    "unattested (Windows could not be asked whether the credential key file is private to this account; nothing is claimed)",
 };
 
 function credentialCustodyStatusLine(health: HealthProbeResult): string {

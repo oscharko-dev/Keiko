@@ -12,6 +12,7 @@ import {
   emitWindowsProgramUnavailable,
   runBoundedPowerShellProgram,
   windowsModuleImport,
+  windowsProgramRecorded,
   type BoundedPowerShellResult,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
@@ -92,8 +93,19 @@ function queryCommandLine(
     runner: options.runner ?? spawnSync,
     securityLogSink: options.securityLogSink,
   });
-  const answered = result.started && result.error === undefined && result.status === 0;
-  return answered ? commandLineOf(result) : undefined;
+  if (!result.started || result.error !== undefined || result.status !== 0) {
+    throw new WindowsProcessQueryUnansweredError(result.error);
+  }
+  return commandLineOf(result);
+}
+
+/** The program ran, but Windows did not answer the query. */
+class WindowsProcessQueryUnansweredError extends Error {
+  public override readonly name = "WindowsProcessQueryUnansweredError";
+  public readonly code = "query-unanswered";
+  public constructor(cause?: unknown) {
+    super("windows-process-identity-unanswered", { cause });
+  }
 }
 
 /**
@@ -105,17 +117,14 @@ export function readWindowsProcessCommandLine(
   options: WindowsProcessIdentityOptions,
 ): string | undefined {
   if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID) return undefined;
-  let executable: string;
   try {
-    executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
-  } catch (error) {
-    emitWindowsProgramUnavailable(options.securityLogSink, "process-identity", error);
-    return undefined;
-  }
-  try {
+    const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
     return queryCommandLine(pid, executable, options);
-  } catch {
-    // The run recorded why it failed; nothing was learned about the process.
+  } catch (error) {
+    // Nothing was learned about the process.
+    if (!windowsProgramRecorded(error)) {
+      emitWindowsProgramUnavailable(options.securityLogSink, "process-identity", error);
+    }
     return undefined;
   }
 }
