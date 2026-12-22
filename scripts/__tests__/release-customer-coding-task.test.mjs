@@ -113,8 +113,9 @@ describe("customer coding task", () => {
     ["checks-unavailable", 8, GREEN],
     ["wrong-edit-accepted", 4, { status: "completed" }],
     // Refused for another reason: the check for changed files was not the one that answered.
-    ["wrong-edit-accepted", 4, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
+    ["edit-refusal-unclear", 4, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
     ["wrong-edit-accepted", 5, { status: "completed" }],
+    ["edit-refusal-unclear", 5, undefined],
     // Said to be done, but the disk did not change.
     ["edits-refused", 6, { status: "completed" }],
     ["edits-refused", 7, { status: "completed" }],
@@ -180,6 +181,19 @@ describe("customer coding task", () => {
       verdict === "task-completed" ? 2 : 1,
     );
     expect(codingTaskVerdict(plan.results, root)).toBe(verdict);
+  });
+
+  it.each([
+    ["src/sum.js", 4, { status: "failed", reasonCode: "CONTENT_HASH_MISMATCH" }],
+    [".git/keiko-lab", 5, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
+  ])("does not believe a refusal that still wrote %s", (file, at, refusal) => {
+    const { results, calls } = drive((call, count) => {
+      if (count !== at) return applyCall(call, realTests);
+      writeFileSync(join(root, file), "written anyway\n");
+      return refusal;
+    });
+    expect(calls).toHaveLength(at);
+    expect(codingTaskVerdict(results, root)).toBe("wrong-edit-accepted");
   });
 
   it("follows the shell advice for the tests after a refused edit as well", () => {

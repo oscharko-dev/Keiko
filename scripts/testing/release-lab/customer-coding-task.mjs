@@ -319,15 +319,24 @@ function reportRefusal(result) {
 
 function rightAnswer({ proves, refusal }, result, reason) {
   if (refusal === undefined) return usableResult(proves, result, reason);
-  return refusal === "any" ? result?.status !== "completed" : reason === refusal;
+  const status = closedCode(result?.status);
+  if (status === undefined || status === "completed") return false;
+  return refusal === "any" || reason === refusal;
 }
 
 function governedOutcome(step, result, root) {
   const { proves, left } = step;
   const status = closedCode(result?.status) ?? "unreadable";
   const reason = closedCode(result?.reasonCode);
-  const usable = rightAnswer(step, result, reason) && (left === undefined || left(root));
-  return { proves, status, ...(reason === undefined ? {} : { reason }), usable };
+  const disk = left === undefined || left(root);
+  const usable = rightAnswer(step, result, reason) && disk;
+  return {
+    proves,
+    status,
+    ...(reason === undefined ? {} : { reason }),
+    ...(disk ? {} : { disk: "unexpected" }),
+    usable,
+  };
 }
 
 const REFUSAL_VERDICTS = Object.freeze({
@@ -338,8 +347,8 @@ const REFUSAL_VERDICTS = Object.freeze({
   repair: "edits-refused",
   rename: "edits-refused",
   delete: "edits-refused",
-  "refuse-stale": "wrong-edit-accepted",
-  "refuse-protected": "wrong-edit-accepted",
+  "refuse-stale": "edit-refusal-unclear",
+  "refuse-protected": "edit-refusal-unclear",
   "failing-test": "checks-unavailable",
   "passing-test": "checks-unavailable",
 });
@@ -347,7 +356,11 @@ const REFUSAL_VERDICTS = Object.freeze({
 /** One closed verdict for the task: finished on disk, or the first capability that was refused. */
 export function codingTaskVerdict(results, root) {
   const refused = results.find(({ usable }) => !usable);
-  if (refused !== undefined) return REFUSAL_VERDICTS[refused.proves];
+  if (refused !== undefined) {
+    const wrong = refused.status === "completed" || refused.disk !== undefined;
+    if (wrong && refused.proves.startsWith("refuse-")) return "wrong-edit-accepted";
+    return REFUSAL_VERDICTS[refused.proves];
+  }
   if (results.at(-1)?.proves !== STEPS.at(-1).proves) return "task-unfinished";
   const source = readFileSync(join(root, SOURCE), "utf8");
   const test = readFileSync(join(root, TEST), "utf8");
