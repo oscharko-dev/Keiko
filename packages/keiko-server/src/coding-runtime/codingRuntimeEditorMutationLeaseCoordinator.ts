@@ -88,19 +88,14 @@ export interface CodingRuntimeEditorMutationLeaseCoordinator {
   readonly lease: CodingRuntimeEditorMutationLeasePort;
   readonly register: (registration: CodingRuntimeEditorMutationLeaseRegistration) => boolean;
   /**
-   * Abandons a lease that this coordinator's OWN caller (codingToolReadEditPorts.ts) registered
-   * at prepare time but never carried to the editor route -- e.g. NO_ACTIVE_SESSION (no live
-   * Workbench bridge within the bounded wait) or WORKSPACE_ACCESS_LOST. Because the true commit
-   * boundary is `lease.claim()` (called from agentRoutes.ts's applyChangeset, immediately before
-   * the tree is touched), a lease discarded here is UNCLAIMED by construction on every production
-   * path today, so it never marks the run's mutation outcome failed: a refusal that never touched
-   * the tree must not fail an otherwise successful turn (epic #3384 cascade -- a refused edit used
-   * to fail the whole run with "pending-mutations-unsettled" even though nothing was pending or
-   * attempted). This is intentionally distinct from `lease.discard` (the general port capability
-   * every attached lease port exposes to ITS OWN caller), whose existing contract of marking the
-   * outcome failed on discard is unchanged.
+   * Abandon a prepared lease. A lost browser reply can follow an actual submission.
+   * In that case evict only its own still-pending review. A claimed write already has
+   * an owner and will report its own result, as will any previous settlement.
    */
-  readonly discard: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
+  readonly discard: (
+    request: CodingRuntimeEditorMutationLeaseRequest,
+    phase?: "submitted",
+  ) => boolean;
   readonly revokeRun: (runId: string) => boolean;
   readonly waitForIdle: (signal: AbortSignal) => Promise<CodingRuntimeMutationIdleOutcome>;
   /** Capture before dispatch: only this exact lease's terminal effect can complete the tool. */
@@ -113,7 +108,10 @@ export interface CodingRuntimeEditorMutationLeaseCoordinator {
 
 export interface CodingRuntimeEditorMutationLeaseCoordinatorDeps {
   readonly invocationRegistry: Pick<CodingToolInvocationRegistry, "revokeRun">;
-  readonly cancelPendingByAuthorityRun: (runId: string) => number;
+  readonly cancelPendingByAuthorityRun: (
+    runId: string,
+    only?: Pick<EditIdentity, "actionId" | "sessionId" | "idempotencyKey">,
+  ) => number;
 }
 
 export function createCodingRuntimeEditorMutationLeaseBroker(): CodingRuntimeEditorMutationLeaseBroker {
@@ -272,8 +270,13 @@ export function createCodingRuntimeEditorMutationLeaseCoordinator(
     lease,
     register: (registration): boolean =>
       !outcome.rollbackIncomplete && registerRecord(records, revokedRuns, registration, disposed),
-    discard: (request): boolean =>
-      discardUnclaimedLease(records, idleWaiters, outcome, request, disposed),
+    discard: (request, phase): boolean => {
+      if (phase === "submitted" && locate(request)?.claimed) return false;
+      const discarded = discardUnclaimedLease(records, idleWaiters, outcome, request, disposed);
+      if (discarded && phase === "submitted")
+        deps.cancelPendingByAuthorityRun(request.authorityRef.runId, request);
+      return discarded;
+    },
     revokeRun: (runId): boolean =>
       revokeRun(deps, records, revokedRuns, idleWaiters, outcome, runId, disposed),
     waitForIdle: (signal): Promise<CodingRuntimeMutationIdleOutcome> =>
@@ -389,15 +392,8 @@ function settledMutationOutcome(
   return completion === "rejected" && !claimed ? "rejected" : "failed";
 }
 
-// See the `discard` doc comment on `CodingRuntimeEditorMutationLeaseCoordinator`: this is the
-// coordinator's OWN discard, reached only when codingToolReadEditPorts.ts abandons a lease it
-// registered at prepare time but never carried past the bounded editor-session wait. On every
-// production path today `record.claimed` is false here -- `claim()` only flips it true at the
-// true commit boundary in agentRoutes.ts's applyChangeset, immediately before the tree is
-// touched -- so this discard leaves `outcome.latestSucceeded` exactly as it was: a refusal that
-// never reached that boundary must not fail an otherwise successful turn. A CLAIMED record
-// reaching this path (no caller produces one today; kept for defense-in-depth) still marks the
-// outcome failed, because an abandoned CLAIMED mutation is a real, unresolved change to the tree.
+// A preclaim refusal cannot change the run's previous mutation outcome. Explicit
+// abandonment of a claimed effect still signals an unresolved workspace change.
 function discardUnclaimedLease(
   records: Map<string, LeaseRecord>,
   idleWaiters: Set<IdleWaiter>,

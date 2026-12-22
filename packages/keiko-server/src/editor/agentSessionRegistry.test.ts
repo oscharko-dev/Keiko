@@ -468,6 +468,29 @@ describe("editor agent session registry", () => {
     expect(registry.queueAction(secondMutation, secondMutation).kind).toBe("queued");
   });
 
+  it("evicts only the exact pending action for an abandoned edit", () => {
+    const timer = fakeScheduler();
+    const registry = createEditorAgentRegistry(timer);
+    const authorityRef = { runId: "run-4931", envelopeDigest: "a".repeat(64) };
+    const original = action({ authorityRef });
+    const sibling = action({ authorityRef, sessionId: "session-2" });
+    for (const entry of [original, sibling])
+      expect(registry.queueAction(entry, entry, { runtimeOwned: true }).kind).toBe("queued");
+    expect(
+      registry.cancelPendingByAuthorityRun(authorityRef.runId, { ...original, actionId: "other" }),
+    ).toBe(0);
+    expect(
+      registry.cancelPendingByAuthorityRun(authorityRef.runId, {
+        ...original,
+        idempotencyKey: "other",
+      }),
+    ).toBe(0);
+    expect(registry.cancelPendingByAuthorityRun(authorityRef.runId, original)).toBe(1);
+    expect(registry.pendingCount(original.sessionId)).toBe(0);
+    expect(registry.pendingCount(sibling.sessionId)).toBe(1);
+    registry.reset();
+  });
+
   it("uses the long deadline only for patch and changeset review", () => {
     const scheduler = fakeScheduler();
     const registry = createEditorAgentRegistry(scheduler);

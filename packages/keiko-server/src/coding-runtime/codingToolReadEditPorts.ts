@@ -1882,15 +1882,48 @@ async function executeBrowserPreparedEdit(
     prepared.leaseRequest === undefined
       ? undefined
       : deps.mutationLeaseCoordinator?.waitForMutation(prepared.leaseRequest, prepared.signal);
-  const result = await deps.editorAgentClient.action(bound.action, prepared.signal);
-  if (result.ok && editorStatusCompleted(result.value.result.status))
+  let result: Awaited<ReturnType<EditorAgentActionClient["action"]>> | undefined;
+  try {
+    result = await deps.editorAgentClient.action(bound.action, prepared.signal);
+  } catch (error) {
+    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error, "browser");
+  }
+  if (result?.ok && editorStatusCompleted(result.value.result.status))
     return completedEdit(deps, correlationId, completion, evidence);
-  discardMutationLease(deps, prepared.leaseRequest);
-  // A preflight denial may have settled this lease before the response crossed
-  // HTTP. Discard has now also settled any request that never reached the server.
-  const settled = await completion;
-  if (typeof settled === "object")
-    return editRefused(deps, correlationId, settled.refused, evidence);
+  return unconfirmedEdit(deps, { prepared, correlationId, evidence, completion, result });
+}
+
+function unconfirmedEdit(
+  deps: CodingToolReadEditPortDeps,
+  {
+    prepared,
+    correlationId,
+    evidence,
+    completion,
+    result,
+  }: {
+    readonly prepared: PreparedEdit;
+    readonly correlationId: string;
+    readonly evidence: EditFormEvidence;
+    readonly completion: Promise<CodingRuntimeMutationOutcome> | undefined;
+    readonly result: Awaited<ReturnType<EditorAgentActionClient["action"]>> | undefined;
+  },
+): EditOutcome | Promise<EditOutcome> {
+  // A lost response can race a completed approval or an in-progress commit.
+  // Only an unanswered, unclaimed review can be withdrawn at this point.
+  if (
+    prepared.leaseRequest &&
+    completion &&
+    !deps.mutationLeaseCoordinator?.discard(prepared.leaseRequest, "submitted")
+  )
+    return completedEdit(deps, correlationId, completion, evidence);
+  if (!result)
+    return editRefused(
+      deps,
+      correlationId,
+      prepared.signal.aborted ? "CANCELLED" : "EDIT_TRANSPORT_ERROR",
+      evidence,
+    );
   return editRefused(deps, correlationId, editFailureReasonCode(result), {
     ...editFailureDetail(result),
     ...evidence,

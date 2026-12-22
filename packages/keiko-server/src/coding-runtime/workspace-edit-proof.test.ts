@@ -1,3 +1,4 @@
+import { deferred } from "../_support.js";
 import {
   codingToolEditPresentation,
   codingToolHumanDecisionPresentation,
@@ -36,6 +37,11 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createNodeGitWorktreeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { ensureManagedTaskWorkspaceIdentity } from "../deps.js";
 import { createWorkspaceScriptTrustService } from "../workspace-script-trust.js";
+import {
+  editorAgentRegistry,
+  createEditorAgentRegistry,
+  EDITOR_AGENT_REVIEW_TIMEOUT_MS,
+} from "../editor/agentSessionRegistry.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "../task-workspace/active-store.js";
@@ -390,7 +396,7 @@ function route(
   const invocationRegistry = createCodingToolInvocationRegistry();
   const leases = createCodingRuntimeEditorMutationLeaseCoordinator({
     invocationRegistry,
-    cancelPendingByAuthorityRun: () => 0,
+    cancelPendingByAuthorityRun: editorAgentRegistry.cancelPendingByAuthorityRun,
   });
   cleanups.push(leases.dispose, () => {
     invocationRegistry.dispose();
@@ -835,6 +841,84 @@ describe("Workbench edit from production lease to disk (#4931)", () => {
     expect(result.status).toBe("invalid");
     expect(f.apply).not.toHaveBeenCalled();
     expect(read(f.other, "x.ts")).toBeUndefined();
+  });
+});
+
+describe("Workbench review settlement over HTTP", () => {
+  it.each(["pending", "approved", "rejected"] as const)(
+    "recovers a lost POST response while %s",
+    async (state) => {
+      const f = await setup("folder", "governed-assist");
+      const { review } = f;
+      if (!review) throw new Error("Missing browser review channel");
+      const send = review.client.action.bind(review.client);
+      const release = deferred<undefined>();
+      vi.spyOn(review.client, "action").mockImplementationOnce(async (request, signal) => {
+        const submitted = await send(request, signal);
+        expect(submitted).toMatchObject({ ok: true, value: { result: { status: "queued" } } });
+        await release.promise;
+        return {
+          ok: false,
+          error: { kind: "transport", code: "TRANSPORT_FAILURE", message: "Disconnected" },
+        };
+      });
+      const first = f.edit(forms.replace[0]);
+      const ask = await review.nextAction();
+      expectUnchanged(f.root);
+      if (state !== "pending")
+        expect((await review.decide(ask, state === "approved")).status).toBe(200);
+      release.resolve(undefined);
+      const result = await first;
+      expect(result.status).toBe(
+        { approved: "completed", rejected: "denied", pending: "failed" }[state],
+      );
+      expect(editorAgentRegistry.pendingCount(ask.sessionId)).toBe(0);
+      if (state === "pending")
+        expect(codingToolEditPresentation(result).refusalReason).toBe("TRANSPORT_FAILURE");
+      if (state === "rejected")
+        expect(codingToolHumanDecisionPresentation(result).refusalCause).toBe("approval-declined");
+      if (state === "approved") expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
+      else expectUnchanged(f.root);
+      expect(await f.idle()).toBe("idle-succeeded");
+      if (state !== "pending") return;
+      const second = f.edit(forms.replace[0]);
+      const pending = await review.nextAction();
+      expect(pending.actionId).not.toBe(ask.actionId);
+      expect((await review.decide(ask, true)).status).not.toBe(200);
+      expectUnchanged(f.root);
+      expect(editorAgentRegistry.pendingCount(ask.sessionId)).toBe(1);
+      expect((await review.decide(pending, true)).status).toBe(200);
+      expect((await second).status).toBe("completed");
+      expect(read(f.root, "src/a.ts")).toBe("one\nTWO\n");
+    },
+  );
+  it("settles the exact lease when the unanswered review expires", async () => {
+    const f = await setup("folder", "governed-assist");
+    if (!f.review) throw new Error("Missing browser review channel");
+    const ready = deferred<undefined>();
+    const timer = vi.fn<(handler: () => void, ms: number) => unknown>(() => {
+      ready.resolve(undefined);
+      return 1;
+    });
+    const timed = createEditorAgentRegistry({ setTimer: timer });
+    const queue = vi
+      .spyOn(editorAgentRegistry, "queueAction")
+      .mockImplementationOnce(timed.queueAction.bind(timed));
+    const edit = f.edit(forms.replace[0]);
+    await ready.promise;
+    expect(timer.mock.calls[0]?.[1]).toBe(EDITOR_AGENT_REVIEW_TIMEOUT_MS);
+    timer.mock.calls[0]?.[0]();
+    expect(typeof queue.mock.calls[0]?.[2]?.onExpire).toBe("function");
+    const result = await edit;
+    expect(result.status).toBe("failed");
+    expect(codingToolEditPresentation(result).refusalReason).toBe("TIMED_OUT");
+    expect(f.log.events.find((event) => event.op === "coding-runtime.edit.refused")).toMatchObject({
+      correlationId: RUN,
+      errorKind: "timeout",
+      extra: { reasonCode: "TIMED_OUT", executionPath: "browser" },
+    });
+    expect(await f.idle()).toBe("idle-succeeded");
+    expectUnchanged(f.root);
   });
 });
 

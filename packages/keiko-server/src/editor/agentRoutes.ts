@@ -4207,6 +4207,7 @@ async function admitEditorAction(
     decision,
     admitted.inspection,
     runtimeMutation,
+    deps,
     correlationId,
   );
 }
@@ -4281,6 +4282,7 @@ function queueAndEmitAction(
   decision: EditorAgentActionPolicyDecision,
   inspection: AdmissionInspection,
   runtimeMutation: RuntimeMutationClassification,
+  deps: EditorAgentRouteDeps | undefined,
   correlationId: string | undefined,
 ): RouteResult {
   const boundAction = snapshot === undefined ? action : bindActiveBufferTarget(action, snapshot);
@@ -4299,7 +4301,12 @@ function queueAndEmitAction(
     return { status: 409, body: { result } };
   }
   const runtimeOwned = runtimeMutation.kind === "runtime";
-  const outcome = editorAgentRegistry.queueAction(boundAction, emitAction, { runtimeOwned });
+  const outcome = editorAgentRegistry.queueAction(boundAction, emitAction, {
+    runtimeOwned,
+    onExpire: (): void => {
+      completeRuntimeMutation(action, runtimeMutation, deps, { refused: "TIMED_OUT" });
+    },
+  });
   rememberIdempotency(action.idempotencyKey, requestHash, outcome.result);
   auditAction(action, snapshot, decision, outcome.result, undefined, runtimeOwned);
   if (outcome.kind === "rejected") return rejectedQueueResult(outcome, correlationId);

@@ -1744,7 +1744,7 @@ function createLeaseCoordinator(
 ): ReturnType<typeof createCodingRuntimeEditorMutationLeaseCoordinator> {
   return createCodingRuntimeEditorMutationLeaseCoordinator({
     invocationRegistry,
-    cancelPendingByAuthorityRun: (runId) => editorAgentRegistry.cancelPendingByAuthorityRun(runId),
+    cancelPendingByAuthorityRun: editorAgentRegistry.cancelPendingByAuthorityRun,
   });
 }
 
