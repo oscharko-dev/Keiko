@@ -128,8 +128,20 @@ async function expectRunInvariants(fixture: Fixture, pending: readonly string[][
   }
 }
 
+/** A card still on screen (shown and never withdrawn) always belongs to an unsettled request. */
+async function expectCardsMatchRequests(fixture: Fixture): Promise<void> {
+  const withdrawn = new Set(fixture.channel.withdrawn.map((entry) => entry.requestId));
+  const visible = new Set(fixture.channel.presented.map((card) => card.requestId));
+  for (const id of visible) {
+    if (withdrawn.has(id)) continue;
+    const request = await fixture.store.readRequest(id);
+    expect(request?.settlement, "a visible card belongs to an unsettled request").toBeUndefined();
+  }
+}
+
 async function expectInvariants(fixture: Fixture, pending: readonly string[][]): Promise<void> {
   await expectRunInvariants(fixture, pending);
+  await expectCardsMatchRequests(fixture);
   const shown = fixture.channel.presented.map((card) => card.requestId);
   expect(new Set(shown).size, "a request is shown once").toBe(shown.length);
 }
@@ -153,6 +165,7 @@ async function replayConcurrently(batches: readonly (readonly Step[])[]): Promis
   for (const batch of batches) {
     await Promise.all(batch.map((current) => apply(fixture, current, pending)));
     await expectRunInvariants(fixture, pending);
+    await expectCardsMatchRequests(fixture);
   }
 }
 

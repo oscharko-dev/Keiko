@@ -3,11 +3,12 @@
 // that each import below fires its rule:
 //   - `adr-0188-ask-human-only-contracts-security` (.dependency-cruiser.cjs): the server source
 //     and the Activity Log implementation;
-//   - `adr-0188-ask-human-no-io` (scripts/check-import-policy.mjs): node:fs, node:sqlite and
-//     node:vm.
+//   - `adr-0188-ask-human-no-io` (scripts/check-import-policy.mjs): node:fs, node:sqlite,
+//     node:vm and node:module.
 // Kept out of type-check, build, lint and knip like every fixture under this folder.
 import "../../../../packages/keiko-server/src/index.js";
 import "@oscharko-dev/keiko-activity-log";
 import "node:fs";
 import "node:sqlite";
 import "node:vm";
+import "node:module";

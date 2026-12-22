@@ -41,8 +41,8 @@ owner keeps no state between calls: everything is in the store, so any process h
 can serve any call.
 
 `./scenarios` exports a table of behaviour scenarios and a runner. Every composition runs the same
-table against its own store and channel, with the default limits; the package runs it against the
-in-memory store (`./testing`).
+table against its own store, with the default limits and the runner's recording channel, log and
+clock; the package runs it against the in-memory store (`./testing`).
 
 ### D2 — Wire contract and closed results
 
@@ -151,18 +151,20 @@ when nothing was saved, also when the composition binds no `MaterialSink`.
 | `resume`            | `unavailable`       | error | Any store failure while resuming; the call throws `AskHumanUnavailableError`.                           |
 | `material-rejected` | `validation-failed` | warn  | The response is refused; the request stays open.                                                        |
 | `channel-present`   | `unavailable`       | warn  | The request stays pending and is shown again on the next call of its run, a resume or recover.          |
-| `channel-withdraw`  | `unavailable`       | warn  | The run still ends or stops.                                                                            |
+| `channel-withdraw`  | `unavailable`       | warn  | The settlement, run end or stop stands; another card may stay until the channel catches up.             |
 | `material-sink`     | `write-failed`      | warn  | The answer stands; the saved-to-pod line says not saved.                                                |
 
 A failed write that only marks a shown request as shown is logged as `store-write`, and the call
 goes on: the person already sees the card.
+Any other unexpected failure inside a call (a throwing clock, id source or floor) is also logged as
+`store-write`, because it stops the call before its change is complete.
 
 Lines carry ids, digests, closed kinds, counts and durations, never the question, the why, the
 answer, the reference, titles, file names, paths or URLs, and never a request id a caller chose for
-an unknown request. A line's correlation id is always the call that writes it. Lines written by
-`ask` keep that call's own parent correlation; a line about a stored request written by another
-call (respond, resume, stop asking, end run, recover) carries the asking call's correlation id as
-its parent, so the lines of one request join. A failing log sink never fails the request; the loss
+an unknown request. A line's correlation id is always the call that writes it. A line about a
+request that another call asked (written by respond, resume, stop asking, end run, recover, or by a
+later ask that repeats it or shows it again) carries the asking call's correlation id as its parent,
+so the lines of one request join; every other line keeps its own call's parent correlation. A failing log sink never fails the request; the loss
 is counted as `port-sink-failed`. A hostile error only shortens the cause chain; the failure line is
 still written. The failure class `ask-human-request` binds both operations, and a fault-injection
 test proves each failure kind with a persisted line.

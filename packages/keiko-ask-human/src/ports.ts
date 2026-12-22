@@ -96,8 +96,9 @@ export interface AskHumanStore {
 }
 
 /**
- * Why a card goes away without an answer from it: the run ended, the person stopped asking, or the
- * request was already settled elsewhere when a late `present` showed it.
+ * Why a request's cards go away: the run ended, the person stopped asking, or the request was
+ * settled (answered, declined or dismissed from any process or window, also from this very card,
+ * or already settled when a late `present` showed it).
  */
 export type AskHumanWithdrawReason = "run_ended" | "stopped_asking" | "settled";
 

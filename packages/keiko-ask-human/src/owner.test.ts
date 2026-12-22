@@ -333,12 +333,15 @@ describe("responding and resuming", () => {
     const id = await askPending(owner, GUIDE, { ...RUN, parentCorrelationId: "corr-turn-0001" });
     await owner.respond(target(id), { action: "answer", text: "ok" });
     await owner.resume({ ...target(id), correlationId: "corr-resume-0001" });
+    // A later ask that repeats the question writes a line about the same request.
+    await owner.ask({ ...RUN, correlationId: "corr-repeat-0001" }, GUIDE);
     expect(
       log.lines.map((line) => [line.extra?.phase, line.correlationId, line.parentCorrelationId]),
     ).toEqual([
       ["requested", RUN.correlationId, "corr-turn-0001"],
       ["answered", "corr-target-0001", RUN.correlationId],
       ["resumed", "corr-resume-0001", RUN.correlationId],
+      ["answered", "corr-repeat-0001", RUN.correlationId],
     ]);
   });
 

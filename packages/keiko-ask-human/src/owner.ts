@@ -246,8 +246,9 @@ function storeFailureKind(error: unknown): "store-read" | "store-write" {
 
 /**
  * A failure of the call is logged once: contention as `store-contention` (the typed contention
- * error reaches the caller), a failed read as `store-read`, anything else as `store-write`, and every
- * failure while resuming as `resume`; the latter three surface as the typed unavailable error.
+ * error reaches the caller), a failed read as `store-read`, a failed commit or any other unexpected
+ * failure inside the call (a throwing clock, id source or floor) as `store-write`, and every failure
+ * while resuming as `resume`; the latter three surface as the typed unavailable error.
  */
 async function guarded<T>(
   deps: Deps,
@@ -425,7 +426,8 @@ async function gateCall(
   const earlier = await deps.store.findSettled(runKey(context), digest);
   if (earlier?.settlement !== undefined) {
     const phase = SETTLEMENT_PHASES[earlier.settlement.outcome];
-    recordAskHumanRequest(deps.log, { ...scope, requestId: earlier.requestId }, phase, {
+    // About a request another call asked: the line joins that request's lines.
+    recordAskHumanRequest(deps.log, recordScope(earlier, context.correlationId), phase, {
       requestDigest: digest,
       repeat: true,
     });
@@ -530,10 +532,15 @@ async function ask(
   }
   const { input } = validation;
   const digest = askHumanRepeatDigest(input);
+  // An unshown open request is shown again once per call, not once per contended retry.
+  let reshown = false;
   return guarded(deps, callScope(context, { kind: input.kind }), "call", () =>
     retrying(async () => {
       const run = (await deps.store.readRun(runKey(context))) ?? freshRun(context);
-      await reshowOpen(deps, run, context.correlationId);
+      if (!reshown) {
+        reshown = true;
+        await reshowOpen(deps, run, context.correlationId);
+      }
       const gated = await gateCall(deps, context, run, input, digest);
       return gated ?? openRequest(deps, context, run, input, digest);
     }),
@@ -650,7 +657,12 @@ async function settleRecord(
     settlementDetails(record, prepared.settlement),
   );
   // The person may have answered from another process or window: every card of the request goes.
-  await withdrawRecord(deps, record, "settled", correlationId);
+  await withdrawRecord(
+    deps,
+    record,
+    prepared.stopAsking ? "stopped_asking" : "settled",
+    correlationId,
+  );
   await saveMaterial(deps, record, prepared, correlationId);
   return { accepted: true };
 }

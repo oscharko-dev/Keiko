@@ -6,7 +6,13 @@
 import { deepStrictEqual } from "node:assert/strict";
 import type { AskHumanSurface } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import type { AskHumanOwner } from "./owner.js";
-import type { AskHumanClock, AskHumanIds, AskHumanLogSink, HumanChannel } from "./ports.js";
+import type {
+  AskHumanClock,
+  AskHumanIds,
+  AskHumanLogSink,
+  AskHumanWithdrawReason,
+  HumanChannel,
+} from "./ports.js";
 import {
   createManualClock,
   createRecordingAskHumanLogSink,
@@ -38,6 +44,9 @@ export interface AskHumanScenarioComposition {
 /** A request created earlier in the scenario: `request:1` is the first. */
 export type ScenarioRequestRef = `request:${string}`;
 
+/** A card the step takes away and why: `request:1 settled`. */
+export type ScenarioWithdrawal = `${ScenarioRequestRef} ${AskHumanWithdrawReason}`;
+
 export type AskHumanScenarioStep =
   | {
       readonly step: "ask";
@@ -47,7 +56,7 @@ export type AskHumanScenarioStep =
       readonly asker?: unknown;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioRequestRef[];
+      readonly withdrawn?: readonly ScenarioWithdrawal[];
     }
   | {
       readonly step: "respond";
@@ -56,7 +65,7 @@ export type AskHumanScenarioStep =
       readonly response: unknown;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioRequestRef[];
+      readonly withdrawn?: readonly ScenarioWithdrawal[];
     }
   | {
       readonly step: "resume";
@@ -64,21 +73,21 @@ export type AskHumanScenarioStep =
       readonly surface?: AskHumanSurface;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioRequestRef[];
+      readonly withdrawn?: readonly ScenarioWithdrawal[];
     }
   | {
       readonly step: "stop_asking" | "end_run";
       readonly run: string;
       readonly surface?: AskHumanSurface;
       readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioRequestRef[];
+      readonly withdrawn?: readonly ScenarioWithdrawal[];
     }
   | {
       readonly step: "recover";
       readonly surface?: AskHumanSurface;
       readonly result: unknown;
       readonly lines: readonly ExpectedLine[];
-      readonly withdrawn?: readonly ScenarioRequestRef[];
+      readonly withdrawn?: readonly ScenarioWithdrawal[];
     }
   | { readonly step: "restart" }
   | { readonly step: "use_owner"; readonly owner: "first" | "second" }
@@ -266,10 +275,10 @@ function checkStep(
     const lines = state.log.lines.slice(from.lines).map(project);
     deepStrictEqual(lines, step.lines, `${where(state)}: log lines`);
   }
-  // Every call step states the cards it withdraws; a step that names none withdraws none.
+  // Every call step states the cards it withdraws and why; a step that names none withdraws none.
   const withdrawn = state.channel.withdrawn
     .slice(from.withdrawn)
-    .map((entry) => refOf(entry.requestId));
+    .map((entry) => `${refOf(entry.requestId)} ${entry.reason}`);
   const expected = "withdrawn" in step ? (step.withdrawn ?? []) : [];
   deepStrictEqual(withdrawn, [...expected], `${where(state)}: withdrawn`);
 }

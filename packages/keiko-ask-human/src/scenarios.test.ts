@@ -85,17 +85,40 @@ describe("the shared Ask Human scenario table", () => {
     );
   });
 
+  it("fails a step whose card goes away for another reason than it names", async () => {
+    const scenario: AskHumanScenario = {
+      name: "wrong reason",
+      steps: [
+        ASK,
+        {
+          step: "end_run",
+          run: "run-a",
+          lines: [RUN_ENDED_LINE],
+          withdrawn: ["request:1 settled"],
+        },
+      ],
+    };
+    await expect(runAskHumanScenario(inMemoryComposition(), scenario)).rejects.toThrow(
+      'Ask Human scenario "wrong reason", step 2: withdrawn',
+    );
+  });
+
   it("never lets an earlier step's withdrawal satisfy a later step", async () => {
     const scenario: AskHumanScenario = {
       name: "borrowed withdrawal",
       steps: [
         ASK,
-        { step: "end_run", run: "run-a", lines: [RUN_ENDED_LINE], withdrawn: ["request:1"] },
+        {
+          step: "end_run",
+          run: "run-a",
+          lines: [RUN_ENDED_LINE],
+          withdrawn: ["request:1 run_ended"],
+        },
         {
           step: "end_run",
           run: "run-b",
           lines: [{ op: "ask-human.request", phase: "run-ended", surface: "chat", openCount: 0 }],
-          withdrawn: ["request:1"],
+          withdrawn: ["request:1 run_ended"],
         },
       ],
     };

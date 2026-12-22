@@ -184,9 +184,10 @@ const REFUSAL_PHASES: ReadonlySet<AskHumanLogPhase> = new Set([
 ]);
 
 /**
- * Where a line belongs. `correlationId` is always the call that writes the line; a line about an
- * existing request written by another call (respond, resume, stop asking, end run, recover) carries
- * the asking call's correlation id as `parentCorrelationId`, so the request's lines join.
+ * Where a line belongs. `correlationId` is always the call that writes the line; a line about a
+ * stored request that another call asked (written by respond, resume, stop asking, end run, recover,
+ * or a later ask that shows it again) carries the asking call's correlation id as
+ * `parentCorrelationId`, so the request's lines join.
  */
 export interface AskHumanLogScope {
   readonly surface: AskHumanSurface;
