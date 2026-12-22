@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "4eecce7fd3e0f77e838e618e2d4a9cb5823f70b014c19538dbcb12ebdddd3a9e",
+    "catalogDigest": "51db26845d25f492d10aebd373914a1daff2528a628cf671b1995701417d3bdc",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -57802,6 +57802,7 @@
             "values": [
               "none",
               "inspection-unavailable",
+              "untrusted-folder",
               "protect-failed",
               "unavailable",
               "replaced",
@@ -57822,8 +57823,8 @@
         "failureClasses": ["security-vault-key-resolution"],
         "proofIds": ["security.vault.custody.decision"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:67",
-        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:268"]
+        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:72",
+        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:280"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58393,8 +58394,8 @@
         "failureClasses": ["windows-local-volume"],
         "proofIds": ["security.windows-local-volume.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:32",
-        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:229"]
+        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:38",
+        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:414"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58420,11 +58421,17 @@
             "required": true,
             "maxLength": 64
           },
+          "causeKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
+          },
           "phase": {
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["input", "resolve", "inspect", "protect"]
+            "values": ["input", "resolve", "inspect", "folder", "protect"]
           }
         },
         "causal": "none",
@@ -58433,8 +58440,11 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.windows-owner-private.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:47",
-        "emitterSites": ["packages/keiko-security/src/windows-owner-private.ts:290"]
+        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:64",
+        "emitterSites": [
+          "packages/keiko-security/src/windows-owner-private.ts:269",
+          "packages/keiko-security/src/windows-owner-private.ts:383"
+        ]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58620,13 +58630,25 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["local-volume", "owner-private", "process-identity"]
+            "values": ["local-volume", "owner-private", "process-identity", "process-table"]
           },
           "outcome": {
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
             "values": ["completed", "host-start-timeout", "work-timeout", "unavailable"]
+          },
+          "languageMode": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["full", "constrained", "unknown"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
           }
         },
         "causal": "none",
@@ -58635,8 +58657,8 @@
         "failureClasses": ["windows-program-latency"],
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:157",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:323"]
+        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:249",
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:544"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -77946,7 +77968,12 @@
         "requiredProofOperations": ["security.windows-program.run"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["security.windows-program.run"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "error-kind",
+          "loss-state"
+        ],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -142279,6 +142306,12 @@
               "analyzerProjection": "failure-cluster",
               "safeContextFields": [
                 {
+                  "name": "causeKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
                   "name": "failureKind",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -142335,6 +142368,18 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "languageMode",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -142347,7 +142392,7 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -145556,7 +145601,7 @@
     {
       "op": "security.vault.custody",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-vault-custody.ts:70",
+      "site": "packages/keiko-security/src/windows-vault-custody.ts:75",
       "package": "keiko-security"
     },
     {
@@ -145610,19 +145655,19 @@
     {
       "op": "security.windows-local-volume.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-local-volume.ts:35",
+      "site": "packages/keiko-security/src/windows-local-volume.ts:41",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-owner-private.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-owner-private.ts:50",
+      "site": "packages/keiko-security/src/windows-owner-private.ts:67",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-program.run",
       "category": "diagnostic",
-      "site": "packages/keiko-security/src/windows-powershell-program.ts:160",
+      "site": "packages/keiko-security/src/windows-powershell-program.ts:252",
       "package": "keiko-security"
     },
     {

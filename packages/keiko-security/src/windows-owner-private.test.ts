@@ -2,7 +2,7 @@ import { nullSecurityLogSink } from "./log-port.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,9 +11,13 @@ import {
   protectWindowsOwnerPrivateFile,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
+  WINDOWS_OWNER_PRIVATE_TIMEOUT_MS,
 } from "./windows-owner-private.js";
 import type { WindowsLocalVolumeRunner } from "./windows-local-volume.js";
-import { WINDOWS_PROGRAM_STARTED_MARKER } from "./windows-powershell-program.js";
+import {
+  setWindowsProgramObserver,
+  WINDOWS_PROGRAM_STARTED_MARKER,
+} from "./windows-powershell-program.js";
 import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
   expectActivityLogProof,
@@ -310,6 +314,25 @@ describe("protecting a file Keiko writes", () => {
     expect(lines.join("")).not.toContain(FILE);
   });
 
+  it("announces how long each Windows program may block before it runs", () => {
+    const order: string[] = [];
+    setWindowsProgramObserver((boundMs) => void order.push(String(boundMs)));
+    try {
+      protectWindowsOwnerPrivateFile("C:\\Users\\me\\state.json", {
+        runner: (command) => {
+          order.push(win32.basename(command));
+          return { status: 0, stdout: `"pc\\me","S-1-5-21-1-2-3-1001"\r\n`, stderr: "" };
+        },
+        resolveSystemBinary: binaries,
+        securityLogSink: nullSecurityLogSink(),
+      });
+    } finally {
+      setWindowsProgramObserver(undefined);
+    }
+    const bound = String(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
+    expect(order).toEqual([bound, "whoami.exe", bound, "icacls.exe", bound, "icacls.exe"]);
+  });
+
   it("fails closed when icacls fails or no SID can be read, and logs body-free", () => {
     const { sink, lines } = recordingSink();
     const failing: WindowsLocalVolumeRunner = (command) =>
@@ -330,8 +353,9 @@ describe("protecting a file Keiko writes", () => {
         resolveSystemBinary: binaries,
         securityLogSink: sink,
       });
-    }).toThrow("windows-owner-private-protect-failed");
+    }).toThrow(expect.objectContaining({ code: "account-unknown" }));
     expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("account-unknown");
     expect(lines.join("\n")).not.toMatch(/mcp-servers|Zugriff|S-1-5-21/u);
   });
 

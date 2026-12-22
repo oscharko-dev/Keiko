@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, parse, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
@@ -58,6 +58,33 @@ describe("resolveStateDir", () => {
     symlinkSync(outside, join(cwd, DEFAULT_STATE_DIR_NAME), "junction");
     expect(() => resolveContainedStateDir(cwd, {}, cwd)).toThrow(
       expect.objectContaining({ code: "STATE_DIR_ESCAPE" }),
+    );
+  });
+
+  it("says from the top folder of a drive which step helps", () => {
+    const top = parse(process.cwd()).root;
+    const home = makeRoot();
+    const says = (step: string): Error =>
+      expect.objectContaining({
+        message: expect.stringMatching(
+          new RegExp(`top folder of that drive .*Change to ${step}`, "u"),
+        ) as string,
+      }) as Error;
+    expect(() => resolveContainedStateDir(top, {}, home)).toThrow(says("another folder"));
+    const chosen = resolveContainedStateDir(top, {}, home, join(home, "state"));
+    // The home folder would not help here: the chosen folder lies inside it as well.
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, {});
+    }).toThrow(says("a folder that does not contain the state directory"));
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, { KEIKO_UI_DATA_DIR: join(home, "data") });
+    }).toThrow(says("a folder that does not contain KEIKO_UI_DATA_DIR"));
+  });
+
+  it("names the home folder rule from there when the chosen state directory breaks that one", () => {
+    const top = parse(process.cwd()).root;
+    expect(() => resolveContainedStateDir(top, {}, makeRoot(), makeRoot())).toThrow(
+      "outside the user's home directory",
     );
   });
 

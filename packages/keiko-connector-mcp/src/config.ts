@@ -367,7 +367,7 @@ export function readPrivateFile(
         windowsOwnerPrivateVerdict(facts, principal, opened, "none").kind !== "owner-private"
       )
         throw new InputError(
-          `Limit access to the ${purpose} file to its owner and try again.`,
+          `Keiko could not confirm that the ${purpose} file is private to your account. Limit access to the file to its owner, keep it in a folder that nobody else can change, and try again.`,
           "permission",
         );
     }

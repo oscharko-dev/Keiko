@@ -63455,6 +63455,12 @@
           "analyzerProjection": "failure-cluster",
           "safeContextFields": [
             {
+              "name": "causeKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",
@@ -63511,6 +63517,18 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "languageMode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -63523,7 +63541,7 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

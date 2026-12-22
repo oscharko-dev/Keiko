@@ -2208,6 +2208,12 @@ jobs:
         # its arguments, and Windows writes no `file:` handoff page that a managed browser may refuse.
         # The real host runs the production program with `Start-Process` echoed instead of started.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-url-opener.windows.real.test.ts
+      - name: Verify the Windows checks under PowerShell script rules
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        # ADR-0182 D8: application control with script rules takes the .NET methods from PowerShell.
+        # The real host answers both programs of each check, and the constrained one may never accept
+        # what the full one refuses; every other host skips the suite.
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
       - name: Verify Windows path and watch pins
         if: runner.os == 'Windows' && matrix.leg == 'full'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched
