@@ -17,9 +17,8 @@ import {
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { hasRepositoryConflicts, MutationOutcome } from "./git-client-ui";
+import { hasRepositoryConflicts, MutationOutcome, type BranchReadFailure } from "./git-client-ui";
 import { HistoryPane } from "./HistoryPane";
-import type { BranchReadFailure } from "./BranchSelector";
 import {
   CHANGES_COUNT_STYLE,
   COMPACT_BTN,

@@ -76,7 +76,12 @@ import {
   useRepositoryStatusRefresh,
 } from "./useRepositoryStatusRefresh";
 import type { GitClientSeam, GitMutationOutcome } from "./git-client-seam";
-import { GitReadTimeout, hasRepositoryConflicts, MutationOutcome } from "./git-client-ui";
+import {
+  type BranchReadFailure,
+  GitReadTimeout,
+  hasRepositoryConflicts,
+  MutationOutcome,
+} from "./git-client-ui";
 import {
   reportGitClientOperationDiagnostic,
   reportGitClientRetryAttempt,
@@ -84,7 +89,6 @@ import {
 import { GovernedMergeCard } from "../GovernedMergeCard";
 import { GovernedPullRequestCard } from "../GovernedPullRequestCard";
 import { Icons } from "../../../Icons";
-import type { BranchReadFailure } from "./BranchSelector";
 import { RepositoryToolbar } from "./RepositoryToolbar";
 import { ConnectPanel, RepositoryErrorNotice } from "./ConnectPanel";
 import { ConnectToChatDialog } from "./ConnectToChatDialog";
