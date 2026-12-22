@@ -219,15 +219,11 @@ export function classifyEditRefusal(
     : "UNCLASSIFIED";
   const kind = refusalKind(code, cause);
   const unrepairable = kind.refusalClass === "unrepairable";
+  const retryBound = unrepairable ? UNREPAIRABLE_EDIT_REFUSAL_BOUND : REPAIRABLE_EDIT_REFUSAL_BOUND;
   return {
     reasonCode: code,
     ...kind,
-    bound:
-      code === "EDIT_ROLLBACK_INCOMPLETE"
-        ? 1
-        : unrepairable
-          ? UNREPAIRABLE_EDIT_REFUSAL_BOUND
-          : REPAIRABLE_EDIT_REFUSAL_BOUND,
+    bound: code === "EDIT_ROLLBACK_INCOMPLETE" ? 1 : retryBound,
     failureCode: unrepairable ? "edits-blocked" : "edit-retries-exhausted",
   };
 }
