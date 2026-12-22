@@ -304,6 +304,9 @@ try {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid '' -WithScripts)
                 Invoke-CustomerCase 'language' $sid '' $password
             }
+            if ($CustomerProfile -eq 'windows-daily-start') {
+                try { Invoke-CustomerCase 'facts' $sid '' $password } catch { Write-Host $_.Exception.Message }
+            }
             if ($case -like '*-programs-allowed') {
                 Use-LabPolicy (New-LabPolicy $sid $runnerSid $allowedPrograms)
                 Invoke-CustomerCase 'allowed' $sid '' $password

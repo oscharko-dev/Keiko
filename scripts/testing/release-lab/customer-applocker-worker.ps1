@@ -35,6 +35,13 @@ try {
         if ($answers.Mode -ne 'ConstrainedLanguage') { throw 'PowerShell is not in Constrained Language Mode' }
         if ($answers.ConsoleWrite -or $answers.ConsoleRead) { throw 'The console calls were not refused' }
         if ([int]"0$($answers.ProcessList)" -le 0) { throw 'A process list from cmdlets alone did not answer' }
+    } elseif ($Case -eq 'facts') {
+        # What Windows PowerShell answers to a program under the current rules. Decides no case.
+        Set-Location -LiteralPath $config.Checkout
+        $ErrorActionPreference = 'Continue'
+        & $config.Node 'scripts/testing/release-lab/powershell-facts.mjs' (Join-Path $output 'facts.json') 2>&1 |
+            ForEach-Object { "$_" } | Set-Content -LiteralPath (Join-Path $output 'facts.log') -Encoding utf8
+        $ErrorActionPreference = 'Stop'
     } elseif ($Case -eq 'browser') {
         # Whether this machine opens a browser at all, asked without Keiko: once directly and once
         # as a program does that hands the address over with a small environment.
