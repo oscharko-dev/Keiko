@@ -96,12 +96,14 @@ describe("programs that protection software replaces", () => {
     expect(searchDefect(searchPlan())).toBe("search-not-measured");
   });
 
-  it("measures every answer the job script knows", () => {
-    const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
-    const [, known] = /\[ValidateSet\(([^)]*)\)\]\[string\]\$Replaced/u.exec(script);
+  it("measures every answer the job script knows, each in one profile", () => {
     const workflow = readFileSync(".github/workflows/coding-workbench-customer-shape.yml", "utf8");
-    const [, measured] = / {8}answer:\n((?: {10}- .*\n)+)/u.exec(workflow);
-    const names = measured.match(/[\w-]+(?=\n)/gu);
-    expect(names.toSorted()).toEqual(known.replaceAll("'", "").split(", ").toSorted());
+    const script = readFileSync("scripts/testing/release-lab/customer-applocker.ps1", "utf8");
+    const [line] = /^ {8}answer: .*$/mu.exec(workflow);
+    const measured = [...line.matchAll(/'(\[[^']+\])'/gu)].flatMap(([, list]) => JSON.parse(list));
+    const [, known] = /\[ValidateSet\(([^)]*)\)\]\[string\]\$Replaced/u.exec(script);
+    expect(measured.toSorted()).toEqual(
+      [...known.matchAll(/'([^']+)'/gu)].map(([, name]) => name).toSorted(),
+    );
   });
 });

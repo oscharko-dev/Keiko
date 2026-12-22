@@ -101,8 +101,8 @@ Ten values of `customer_profile` measure instead of qualifying a release and are
   one it refuses, so that Keiko sees a started process and no error. The stand-in ends at once, after a
   few seconds with 0 or 1 as if a person closed the message, after 30 or 120 seconds, or never. Here
   it takes the place of the process supervisor alone and ends after a few seconds; one more machine has no
-  protection. `replaced-programs-more` replaces all three unsigned programs in every way, in two cases
-  Windows PowerShell too, and once only the signed runtime; its last machine has AppLocker. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
+  protection. `replaced-programs-more` replaces all three unsigned programs in the other ways, in two cases
+  Windows PowerShell too, and once only the signed runtime; one more machine has AppLocker. Coding tasks run in the project folder and in a new worktree, in every autonomy mode,
   those with Full access and with Ask for approval in a real browser window, whose pictures the job
   retains. Two more tasks run a Maven project. The job prints how often
   each program was started, how long each step took and which process started the runtime. Every
