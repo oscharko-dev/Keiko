@@ -118,11 +118,11 @@ export function launchDefect(answer) {
   return `refused with ${answer.length < HEADER_BYTES ? "nothing" : answer.readUInt16LE(12)}`;
 }
 
-/** Status 0 brings the file, 1 says that the lab's own request was wrong, the others refuse. */
+/** Status 0 brings the file and 4 says that there is none to read; anything else went wrong. */
 export const readDefect = (present) => (answer) => {
   if (!hasHeader(answer, "KSS1")) return "another answer";
   const status = answer.readUInt16LE(6);
-  return status !== 1 && (status === 0) === present ? undefined : `answered with status ${status}`;
+  return status === (present ? 0 : 4) ? undefined : `answered with status ${status}`;
 };
 
 async function coldStarts(programs, repository) {
