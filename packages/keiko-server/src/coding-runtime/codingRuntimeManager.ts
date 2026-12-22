@@ -576,7 +576,7 @@ export interface CodingRuntimeSidecarLaunchTarget {
 export type CodingRuntimeSidecarLaunchTargetResult =
   { readonly ok: true; readonly target: CodingRuntimeSidecarLaunchTarget } | FailureResult;
 
-interface NormalizedCodingRuntimeManagerDeps {
+interface NormalizedCodingRuntimeManagerDeps extends CodingRuntimeManagerDeps {
   readonly supervisor: RuntimeProcessSupervisor;
   readonly processEnv: NodeJS.ProcessEnv;
   readonly now: () => number;
@@ -596,25 +596,7 @@ interface NormalizedCodingRuntimeManagerDeps {
   readonly canSpawnRuntime: ((request: CodingRuntimeLaunchRequest) => boolean) | undefined;
   readonly qualifyCodexEgress:
     ((request: CodingRuntimeLaunchRequest) => ReviewedCodexEgressPolicy | undefined) | undefined;
-  readonly portableRuntimeResolver:
-    | ((request: CodingRuntimeLaunchRequest) =>
-        | {
-            readonly verification: PortableSidecarRuntimeVerification;
-            readonly resourceRoot: string;
-            readonly target: PortableSidecarAvailabilityInput["target"];
-            readonly admission?: PortableRuntimeAdmissionPolicy | undefined;
-          }
-        | undefined)
-    | undefined;
-  readonly revokeRuntime: (runId: string) => boolean | Promise<boolean>;
-  readonly abortInFlightActions: (runId: string) => boolean | Promise<boolean>;
-  readonly markRuntimeRecoveryRequired: (runId: string) => boolean | Promise<boolean>;
-  readonly releaseRuntimeAfterReap: (
-    runId: string,
-    receipt: RuntimeReapReceipt,
-  ) => boolean | Promise<boolean>;
-  readonly releaseRuntimeAfterRootExit?:
-    ((runId: string, receipt: RuntimeRootExitReceipt) => boolean | Promise<boolean>) | undefined;
+  readonly portableRuntimeResolver: CodingRuntimeManagerDeps["portableRuntimeResolver"];
 }
 
 type CodingRuntimeTerminalStatus = Extract<
