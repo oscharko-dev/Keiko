@@ -13,6 +13,17 @@ function cssBlock(selector: string): string {
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("uses the warning colour for blocked tool rows and their command cards", () => {
+    for (const selector of [
+      '.toolCard[data-failure-origin="keiko-refused"] .toolIcon',
+      '.cmpToolFailureOrigin[data-origin="keiko-refused"]',
+      '.cmpCmdCard[data-failure-origin="keiko-refused"]',
+    ]) {
+      expect(cssBlock(selector)).toContain("var(--feedback-warning)");
+      expect(cssBlock(selector)).not.toContain("var(--feedback-danger)");
+    }
+  });
+
   // 1.1.9 lab: the Workbench scrolls inside its own session stream, and its window body only frames
   // it. With `overflow: hidden` the body was still a scroll container, so focusing the composer
   // after an approval scrolled it 675 px past its 560 px of content: the window showed nothing, and
