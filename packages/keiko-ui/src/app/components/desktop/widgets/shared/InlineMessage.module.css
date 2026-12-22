@@ -10,6 +10,10 @@
   background: var(--surface-primary);
 }
 
+.cmpMessage[data-tone="info"] {
+  --cmp-message-accent: var(--feedback-info);
+}
+
 .cmpMessage[data-tone="warn"] {
   --cmp-message-accent: var(--feedback-warning);
 }
@@ -33,6 +37,46 @@
   border-radius: var(--radius-control);
   background: color-mix(in oklch, var(--cmp-message-accent, var(--text-tertiary)) 15%, transparent);
   color: var(--cmp-message-accent, var(--text-tertiary));
+}
+
+.cmpMessage[data-compact] {
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.cmpMessage[data-compact] .cmpIcon {
+  inline-size: var(--space-7);
+  block-size: var(--space-7);
+}
+
+.cmpWords,
+.cmpWords > span {
+  display: block;
+}
+
+.cmpClose {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.cmpClose:hover {
+  background: color-mix(in oklch, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+
+.cmpClose:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .cmpBody {

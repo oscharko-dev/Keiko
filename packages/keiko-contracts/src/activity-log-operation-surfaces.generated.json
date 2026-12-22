@@ -710,6 +710,7 @@
   "runtime.confinement.stale-grants-swept": "tools-workflows",
   "runtime.confinement.tree-reaped": "tools-workflows",
   "runtime.confinement.unavailable": "tools-workflows",
+  "runtime.process-guard.notice-closed": "tools-workflows",
   "runtime.process-guard.seatbelt-fallback": "tools-workflows",
   "runtime.process-guard.unavailable": "tools-workflows",
   "runtime.process-guard.unguarded-reap": "tools-workflows",

@@ -1549,10 +1549,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Waiting for your decision",
   "codingWorkbench.runStatus.readiness": "Readiness details",
   "codingWorkbench.runStatus.agent.plan": "Plan agent",
-  "codingWorkbench.runStatus.windowsProcessTracking":
-    "The Windows process supervisor is unavailable. Runs or checks without it use your account’s file permissions and network access. Keiko tracks processes when Windows allows it. If Windows blocks the supervisor, your IT team can review whether to allow Keiko’s verified copy of keiko-runtime-supervisor.exe.",
-  "codingWorkbench.runStatus.processGuardUnavailable":
-    "The macOS sandbox confines this run. Keiko cannot independently verify when its processes stop. No action is needed.",
+  "codingWorkbench.protection.windows.title": "This run works without the Windows sandbox",
+  "codingWorkbench.protection.windows.body":
+    "Keiko’s sandbox helper isn’t available on this computer, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. If your organization blocks the helper, your IT team can allow it.",
+  "codingWorkbench.protection.macos.title": "The macOS sandbox confines this run",
+  "codingWorkbench.protection.macos.body":
+    "Keiko can’t independently confirm when the run’s processes end. You don’t need to do anything.",
+  "codingWorkbench.protection.link": "How Keiko protects runs",
+  "codingWorkbench.protection.newTab": "(opens in a new tab)",
+  "codingWorkbench.protection.close": "Close notice",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

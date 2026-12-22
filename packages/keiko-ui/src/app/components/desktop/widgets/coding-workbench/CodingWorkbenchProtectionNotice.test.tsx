@@ -1,0 +1,257 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { axe } from "jest-axe";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
+import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
+import { createInitialCodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
+import { CodingWorkbenchRunStatus } from "./CodingWorkbenchRunStatus";
+import { resetProtectionNoticeForTests } from "./protectionNoticeState";
+
+const reportClientDiagnostic = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
+  reportClientDiagnostic,
+}));
+
+const PATH = "/api/coding-workbench/protection-notice";
+const WINDOWS = { processGuardUnavailable: true, windowsProcessTracking: true } as const;
+const MACOS = { processGuardUnavailable: true } as const;
+
+/** One running Keiko, as every page sees it over HTTP: it remembers the close until `restart`. */
+const keiko = {
+  closed: false,
+  failing: false,
+  requests: [] as string[],
+  hold: undefined as Promise<void> | undefined,
+  restart(): void {
+    this.closed = false;
+  },
+};
+
+async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const method = init?.method ?? "GET";
+  const path = input instanceof Request ? input.url : String(input);
+  if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
+  keiko.requests.push(method);
+  if (keiko.failing) throw new TypeError("offline");
+  // The answer is what the server knew when the request arrived, however late it is delivered.
+  if (method === "PUT") keiko.closed = (JSON.parse(String(init?.body)) as { closed: true }).closed;
+  const body = JSON.stringify({ closed: keiko.closed });
+  await keiko.hold;
+  return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+}
+
+function status(
+  run: Partial<CodingWorkbenchRuntimeSnapshot>,
+  extra: { readonly starting?: boolean } = {},
+): React.JSX.Element {
+  const value = {
+    schemaVersion: "1",
+    state: "running",
+    revision: 4,
+    updatedAt: "2026-12-22T10:00:00.000Z",
+    runId: "run-1",
+    ...run,
+  } as CodingWorkbenchRuntimeSnapshot;
+  const state = {
+    ...createInitialCodingWorkbenchRuntimeState(),
+    run: { status: "ready", value, error: null } as const,
+  };
+  return <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} {...extra} />;
+}
+
+/** Another browser tab, or the same one after a reload: it knows nothing yet. */
+function freshPage(): void {
+  resetProtectionNoticeForTests();
+}
+
+const NOTICE = "coding-runtime-process-guard";
+const closeButton = (): HTMLElement => screen.getByRole("button", { name: "Close notice" });
+
+async function settled(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+beforeEach(() => {
+  freshPage();
+  Object.assign(keiko, { closed: false, failing: false, requests: [], hold: undefined });
+  vi.stubGlobal("fetch", vi.fn(serve));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  reportClientDiagnostic.mockClear();
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
+});
+
+describe("the notice about a run without the Windows sandbox (#4931)", () => {
+  it("is a calm, announced info with a link to the explanation and one close control", async () => {
+    const { container } = render(status(WINDOWS));
+    const notice = await screen.findByTestId(NOTICE);
+    expect(notice).toHaveAttribute("data-tone", "info");
+    expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
+    const words = within(notice).getByRole("status");
+    expect(words).toHaveTextContent("the file and network access of your account");
+    expect(words).toHaveTextContent("Your mode, approvals and the audit trail still apply.");
+    expect(words).not.toHaveTextContent(/macOS|supervisor|AppContainer/u);
+    expect(within(words).queryByRole("button")).toBeNull();
+    expect(within(words).queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      within(notice).getByRole("link", { name: "How Keiko protects runs (opens in a new tab)" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#without-the-windows-sandbox",
+    );
+    expect(closeButton()).toHaveAttribute("title", "Close notice");
+    expect(await axe(container, { rules: { region: { enabled: false } } })).toHaveNoViolations();
+  });
+
+  it("speaks German", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    await loadLocaleMessages("de");
+    render(<I18nProvider>{status(WINDOWS)}</I18nProvider>);
+    const notice = await screen.findByTestId(NOTICE);
+    await waitFor(() =>
+      expect(notice).toHaveAccessibleName("Dieser Lauf arbeitet ohne Windows-Sandbox"),
+    );
+    expect(within(notice).getByRole("button", { name: "Hinweis schließen" })).toBeVisible();
+    expect(
+      within(notice).getByRole("link", { name: "So schützt Keiko Läufe (öffnet einen neuen Tab)" }),
+    ).toBeVisible();
+  });
+
+  it("closes in every Workbench of the page at once and stays closed for the next run", async () => {
+    const page = (run: string): React.JSX.Element => (
+      <>
+        {status({ ...WINDOWS, runId: run })}
+        {status({ ...WINDOWS, runId: "run-other" })}
+      </>
+    );
+    const { rerender } = render(page("run-1"));
+    expect(await screen.findAllByTestId(NOTICE)).toHaveLength(2);
+    fireEvent.click(within(screen.getAllByTestId(NOTICE)[0]!).getByRole("button"));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    rerender(page("run-2"));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("stays closed in another browser tab, without showing first", async () => {
+    keiko.closed = true;
+    render(status(WINDOWS));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    await settled();
+    expect(keiko.requests).toEqual(["GET"]);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("leaves an open tab when the person returns to it after closing it elsewhere", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    keiko.closed = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByTestId(NOTICE)).toBeNull());
+  });
+
+  it("shows again only after Keiko was started again", async () => {
+    const { rerender } = render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    await settled();
+    keiko.restart();
+    rerender(status({ ...WINDOWS, runId: "run-2" }));
+    expect(await screen.findByTestId(NOTICE)).toBeVisible();
+  });
+
+  it("does not reopen on an answer that was on its way before the close", async () => {
+    const { rerender } = render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    let deliver = (): void => undefined;
+    keiko.hold = new Promise((resolve) => {
+      deliver = resolve;
+    });
+    rerender(status({ ...WINDOWS, runId: "run-2" }));
+    fireEvent.click(closeButton());
+    keiko.hold = undefined;
+    deliver();
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(keiko.requests).toEqual(["GET", "GET", "PUT"]);
+  });
+
+  it("stays closed here when the close was lost, and hands it over at the next look", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    keiko.failing = true;
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(reportClientDiagnostic).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    keiko.failing = false;
+    await settled();
+    fireEvent.focus(window);
+    await waitFor(() => expect(keiko.closed).toBe(true));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("shows the fact when the server's answer is lost", async () => {
+    keiko.failing = true;
+    render(status(WINDOWS));
+    expect(await screen.findByTestId(NOTICE)).toBeVisible();
+    expect(reportClientDiagnostic).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves the focus to the run's details, which keep the words and the link", async () => {
+    render(status(WINDOWS));
+    await screen.findByTestId(NOTICE);
+    closeButton().focus();
+    fireEvent.click(closeButton());
+    const summary = screen.getByText("Readiness details");
+    expect(summary).toHaveFocus();
+    fireEvent.click(summary);
+    const fact = screen.getByTestId("coding-runtime-protection");
+    expect(fact).toBeVisible();
+    expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
+    expect(within(fact).getByRole("link")).toHaveAttribute(
+      "href",
+      expect.stringContaining("#without-the-windows-sandbox"),
+    );
+    await settled();
+  });
+
+  it("waits while a new Start is pending and returns with the displayed run", async () => {
+    const failed = { ...WINDOWS, state: "failed" } as const;
+    const { rerender } = render(status(failed));
+    await screen.findByTestId(NOTICE);
+    rerender(status(failed, { starting: true }));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(screen.queryByTestId("coding-runtime-protection")).toBeNull();
+    rerender(status(failed));
+    expect(await screen.findByTestId(NOTICE)).toBeVisible();
+    await settled();
+  });
+
+  it("asks nothing and shows nothing for a run with its process guard", async () => {
+    render(status({}));
+    await settled();
+    expect(keiko.requests).toEqual([]);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(screen.queryByTestId("coding-runtime-protection")).toBeNull();
+  });
+});
+
+it("says on macOS that the sandbox still confines the run", async () => {
+  render(status(MACOS));
+  const notice = await screen.findByTestId(NOTICE);
+  expect(notice).toHaveAccessibleName("The macOS sandbox confines this run");
+  expect(notice).toHaveTextContent("You don’t need to do anything.");
+  expect(notice).not.toHaveTextContent(/Endpoint Security|Windows/u);
+  expect(within(notice).getByRole("link")).toHaveAttribute(
+    "href",
+    expect.stringContaining("#coding-run-confinement"),
+  );
+});

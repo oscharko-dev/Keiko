@@ -1601,10 +1601,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.phase.decision": "Wartet auf deine Entscheidung",
   "codingWorkbench.runStatus.readiness": "Bereitschaftsdetails",
   "codingWorkbench.runStatus.agent.plan": "Plan-Agent",
-  "codingWorkbench.runStatus.windowsProcessTracking":
-    "Der Windows-Prozesswächter ist nicht verfügbar. Ohne ihn gelten für Läufe oder Prüfungen die Datei- und Netzwerkrechte deines Kontos. Keiko erfasst Prozesse, soweit Windows es erlaubt. Falls Windows den Start blockiert, kann deine IT prüfen, ob sie Keikos geprüfte Kopie von keiko-runtime-supervisor.exe freigibt.",
-  "codingWorkbench.runStatus.processGuardUnavailable":
-    "Die macOS-Sandbox grenzt diesen Lauf ein. Keiko kann das Ende der Prozesse nicht unabhängig bestätigen. Du musst nichts tun.",
+  "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
+  "codingWorkbench.protection.windows.body":
+    "Keikos Hilfsprogramm für die Sandbox ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Falls deine Organisation das Programm blockiert, kann deine IT es freigeben.",
+  "codingWorkbench.protection.macos.title": "Die macOS-Sandbox grenzt diesen Lauf ein",
+  "codingWorkbench.protection.macos.body":
+    "Keiko kann nicht unabhängig bestätigen, wann die Prozesse des Laufs enden. Du musst nichts tun.",
+  "codingWorkbench.protection.link": "So schützt Keiko Läufe",
+  "codingWorkbench.protection.newTab": "(öffnet einen neuen Tab)",
+  "codingWorkbench.protection.close": "Hinweis schließen",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "Das Modell hat geantwortet, ohne Werkzeuge zu nutzen. Es wurden keine Dateien geändert und keine Befehle ausgeführt.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

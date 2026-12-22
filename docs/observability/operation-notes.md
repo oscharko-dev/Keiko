@@ -1698,6 +1698,11 @@ removal of every drive mapping, including stranded letters.
 The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
 creation after preparation records `spawn-refused`. The lane event carries digests only for
 the native images actually verified.
+
+`runtime.process-guard.notice-closed` records that a person closed the notice about such a run, under
+the request correlation. Its closed `outcome` is `closed`, or `already-closed` when another window
+or tab was first. The close holds until Keiko is started again; no file keeps it.
+
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
 were tracked and how many successfully signalled descendants disappeared from the final table.
 A final list still containing the original root or any observed descendant leaves the outcome

@@ -1,7 +1,7 @@
 "use client";
 
 import { IncompleteRestorationNotice } from "./CodingRunContextNotice";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useLocale } from "@/lib/i18n";
 import type {
   CodingWorkbenchRuntimeResearchGrant,
@@ -29,7 +29,12 @@ import {
   runStartedAt,
   type CodingWorkbenchRunPhase,
 } from "./codingWorkbenchRunFacts";
-import { Icons } from "../../Icons";
+import {
+  CodingWorkbenchProtectionNotice,
+  RunProtectionFact,
+  type RunProtection,
+} from "./CodingWorkbenchProtectionNotice";
+import { useProtectionNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
@@ -198,20 +203,28 @@ function NativeRetry({
 
 function ReadinessDetails({
   state,
+  protection,
+  summaryRef,
   t,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
+  readonly protection: RunProtection | undefined;
+  readonly summaryRef: Ref<HTMLElement>;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const facts = readinessFacts(state, t);
-  if (facts.length === 0) return null;
+  if (facts.length === 0 && protection === undefined) return null;
   return (
     <details className={styles.cmpRunStatusReadiness}>
-      <summary onClick={(event) => reportCodingWorkbenchSummaryActivated("readiness", event)}>
+      <summary
+        ref={summaryRef}
+        onClick={(event) => reportCodingWorkbenchSummaryActivated("readiness", event)}
+      >
         {t("codingWorkbench.runStatus.readiness")}
         <DisclosureChevron />
       </summary>
-      <p data-testid="coding-runtime-readiness">{facts}</p>
+      {protection === undefined ? null : <RunProtectionFact protection={protection} />}
+      {facts.length === 0 ? null : <p data-testid="coding-runtime-readiness">{facts}</p>}
     </details>
   );
 }
@@ -298,33 +311,47 @@ function RestorationNotice({
   return <IncompleteRestorationNotice />;
 }
 
-function ProcessGuardNotice({
+/** Which protection the displayed run lacks; its marker is the run's own and outlives a close. */
+function runProtection(
+  state: CodingWorkbenchRuntimeState,
+  starting: boolean,
+): RunProtection | undefined {
+  // While a new Start is pending the displayed run is not the one being reported, so its notice
+  // waits until the Start settles and that run is shown again.
+  const run = state.run.value;
+  if (starting || run?.processGuardUnavailable !== true) return undefined;
+  return run.windowsProcessTracking === true ? "windows" : "macos";
+}
+
+// The notice and the details that keep its words after it is closed. The close button leaves with
+// the notice, so the focus moves to those details first.
+function ProtectionAndReadiness({
   state,
-  starting,
+  protection,
   t,
+  children,
 }: {
   readonly state: CodingWorkbenchRuntimeState;
-  readonly starting: boolean;
+  readonly protection: RunProtection | undefined;
   readonly t: CodingWorkbenchTranslate;
+  readonly children: ReactNode;
 }): ReactNode {
-  // The marker belongs to the displayed run. While a new Start is pending that run is not the one
-  // being reported, so its notice waits until the Start settles and that run is shown again.
-  if (starting || state.run.value?.processGuardUnavailable !== true) return null;
-  const InfoIcon = Icons.info;
+  const details = useRef<HTMLElement>(null);
+  const notice = useProtectionNotice(protection === undefined ? undefined : state.run.value?.runId);
   return (
-    <output
-      className={`${styles.cmpRunStatusNote} ${styles.cmpProcessGuardHint}`}
-      data-testid="coding-runtime-process-guard"
-    >
-      <InfoIcon aria-hidden="true" />
-      <span>
-        {t(
-          state.run.value.windowsProcessTracking === true
-            ? "codingWorkbench.runStatus.windowsProcessTracking"
-            : "codingWorkbench.runStatus.processGuardUnavailable",
-        )}
-      </span>
-    </output>
+    <>
+      {protection !== undefined && notice.open ? (
+        <CodingWorkbenchProtectionNotice
+          protection={protection}
+          onClose={() => {
+            details.current?.focus();
+            notice.close();
+          }}
+        />
+      ) : null}
+      {children}
+      <ReadinessDetails state={state} protection={protection} summaryRef={details} t={t} />
+    </>
   );
 }
 
@@ -414,10 +441,10 @@ export function CodingWorkbenchRunStatus({
         </p>
       ) : null}
       <RestorationNotice state={state} history={rollbackHistoryRunId} starting={starting} />
-      <ProcessGuardNotice state={state} starting={starting} t={t} />
-      <StopCauseNote state={state} t={t} />
-      <VerificationGapDetailNote state={state} t={t} />
-      <ReadinessDetails state={state} t={t} />
+      <ProtectionAndReadiness state={state} protection={runProtection(state, starting)} t={t}>
+        <StopCauseNote state={state} t={t} />
+        <VerificationGapDetailNote state={state} t={t} />
+      </ProtectionAndReadiness>
     </div>
   );
 }

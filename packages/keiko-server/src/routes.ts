@@ -481,6 +481,7 @@ import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
 import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import { createProtectionNoticeHandlers } from "./protection-notice.js";
 
 // A route handler returns the HTTP status and the JSON body to serialize, or STREAMING when it has
 // written directly to the ServerResponse (SSE) and the server must not write a JSON body.
@@ -587,6 +588,8 @@ function modelSpeedThresholds(ctx: RouteContext, deps: UiHandlerDeps): ModelSpee
   }
   return resolved.thresholds;
 }
+
+const protectionNotice = createProtectionNoticeHandlers();
 
 function health(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const launchId = deps.env[KEIKO_UI_LAUNCH_ID_ENV];
@@ -1949,6 +1952,18 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "PUT",
     pattern: "/api/coding-workbench/model-choice",
     handler: handlePutCodingModelChoice,
+  },
+  // #4931: the notice about a run without its process guard is closed once per program start, for
+  // every window, task and browser tab together.
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/protection-notice",
+    handler: protectionNotice.read,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/coding-workbench/protection-notice",
+    handler: protectionNotice.close,
   },
   // #4443: an explicit saved text citation can resolve an ordinary Editor target.
   {

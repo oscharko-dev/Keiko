@@ -293,21 +293,13 @@
           <b>Run finished</b>. Starting the next run clears the previous results.
         </p>
         <p>
-          When the macOS process guard is unavailable, the run status shows a quiet information icon
-          and the notice
-          <b>
-            The macOS sandbox confines this run. Keiko cannot independently verify when its
-            processes stop. No action is needed.
-          </b>
-          When Windows uses process tracking, the same icon shows
-          <b>
-            The Windows process supervisor is unavailable. Runs or checks without it use your
-            account’s file permissions and network access. Keiko tracks processes when Windows
-            allows it. If Windows blocks the supervisor, your IT team can review whether to allow
-            Keiko’s verified copy of keiko-runtime-supervisor.exe.
-          </b>
-          The notice follows the displayed run and waits while a new Start is pending. The run
-          retains its own progress and Stop control.
+          A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
+          person can close: <b>This run works without the Windows sandbox</b> on Windows,
+          <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs
+          to the displayed run and waits while a new Start is pending. Closing it closes it in every
+          window, task and tab until Keiko is started again. <b>Readiness details</b> keep its words
+          and its link, and take the focus when the notice closes. The run retains its own progress
+          and Stop control.
         </p>
         <p>
           When the runtime offers Build alone, the information panel names the agent and explains

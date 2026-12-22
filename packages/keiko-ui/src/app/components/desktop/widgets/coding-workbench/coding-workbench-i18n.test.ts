@@ -476,8 +476,8 @@ describe("Coding Workbench translations", () => {
     expect(translateCodingWorkbench("de", tools)).toContain(
       "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
     );
-    const guard = "codingWorkbench.runStatus.processGuardUnavailable";
-    expect(translateCodingWorkbench("en", guard)).toContain("No action is needed.");
+    const guard = "codingWorkbench.protection.macos.body";
+    expect(translateCodingWorkbench("en", guard)).toContain("You don’t need to do anything.");
     expect(translateCodingWorkbench("de", guard)).toContain("Du musst nichts tun.");
     const check = "codingWorkbench.activity.verification.isolation-unavailable";
     expect(translateCodingWorkbench("en", check)).toContain("run the check yourself");
@@ -488,14 +488,16 @@ describe("Coding Workbench translations", () => {
     }
   });
 
-  it("names the Windows helper IT can review if policy prevents its launch", () => {
-    const key = "codingWorkbench.runStatus.windowsProcessTracking";
-    expect(translateCodingWorkbench("en", key)).toContain(
-      "If Windows blocks the supervisor, your IT team can review whether to allow Keiko’s verified copy of keiko-runtime-supervisor.exe.",
-    );
-    expect(translateCodingWorkbench("de", key)).toContain(
-      "Falls Windows den Start blockiert, kann deine IT prüfen, ob sie Keikos geprüfte Kopie von keiko-runtime-supervisor.exe freigibt.",
-    );
+  it("says what a run without the Windows sandbox lacks, what holds and who can change it", () => {
+    const key = "codingWorkbench.protection.windows.body";
+    const en = translateCodingWorkbench("en", key);
+    const de = translateCodingWorkbench("de", key);
+    expect(en).toContain("the file and network access of your account");
+    expect(en).toContain("Your mode, approvals and the audit trail still apply.");
+    expect(en).toContain("your IT team can allow it");
+    expect(de).toContain("die Datei- und Netzwerkrechte deines Kontos");
+    expect(de).toContain("Modus, Freigaben und Prüfprotokoll gelten weiter.");
+    expect(de).toContain("kann deine IT es freigeben");
   });
 
   it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {

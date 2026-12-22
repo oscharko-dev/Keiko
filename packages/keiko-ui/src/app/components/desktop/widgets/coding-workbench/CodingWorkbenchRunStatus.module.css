@@ -88,16 +88,24 @@
   color: var(--feedback-danger);
 }
 
-.cmpProcessGuardHint {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1);
+.cmpRunStatus > section {
+  flex: 1 1 100%;
+  min-width: 0;
 }
 
-.cmpProcessGuardHint > svg {
-  flex: 0 0 auto;
-  inline-size: var(--space-4);
-  block-size: var(--space-4);
+.cmpProtectionLink {
+  display: inline-block;
+  min-block-size: 24px;
+  color: var(--text-accent);
+  line-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cmpProtectionLink:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .cmpRunStatusReadiness {
