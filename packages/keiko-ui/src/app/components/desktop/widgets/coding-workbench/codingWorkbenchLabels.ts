@@ -793,6 +793,16 @@ function refreshFailureAlert(
   return failure === undefined ? null : t(failure[1]);
 }
 
+// Pairing has its own recovery. Only offer a catalog reread beside the failure it can fix.
+export function canRefreshModelsFromAlert(state: CodingWorkbenchRuntimeState): boolean {
+  return (
+    state.pairing === "paired" &&
+    state.runtimePreference === "managed-gateway" &&
+    shownMutationError(state) === null &&
+    refreshFailureResource(state)?.[0] === "source"
+  );
+}
+
 /** The error selected by visibleAlert; never report another resource's concurrent failure. */
 export function visibleAlertFailure(
   state: CodingWorkbenchRuntimeState,

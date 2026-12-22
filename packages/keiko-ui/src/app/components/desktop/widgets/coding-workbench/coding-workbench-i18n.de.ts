@@ -2074,6 +2074,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Authentifizierungseinrichtung konnte nicht aktualisiert werden.",
   "codingWorkbench.alert.modelSourceRefreshFailed":
     "Modellquelle konnte nicht aktualisiert werden.",
+  "codingWorkbench.alert.refreshModels": "Modelle aktualisieren",
   "codingWorkbench.alert.runtimeRefreshFailed": "Runtime konnte nicht aktualisiert werden.",
   "codingWorkbench.alert.runtimeUnqualified":
     "Auf dieser Installation kann kein Coding-Lauf gestartet werden. Prüfe die Startdiagnose im Aktivitätsprotokoll, bevor du die Installation änderst.",

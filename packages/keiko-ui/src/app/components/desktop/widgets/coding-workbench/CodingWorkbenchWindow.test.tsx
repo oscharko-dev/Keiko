@@ -8065,6 +8065,27 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
     });
 
+    it("refreshes the failed model source after pairing without sending the draft", async () => {
+      const source = {
+        status: "error" as const,
+        value: null,
+        error: { code: "NETWORK_ERROR", message: "unavailable", retryable: true },
+      };
+      publishCatalog([]);
+      const model = { pairing: "paired" as const, selectedModelId: "model-a" };
+      const live = renderNewTask(liveState({ ...model, canStart: false, source }));
+      const input = screen.getByRole("textbox", { name: "Task instructions" });
+      fireEvent.change(input, { target: { value: "keep this edit" } });
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Model source could not be refreshed.");
+      const refresh = within(alert).getByRole("button", { name: "Refresh models" });
+      await userEvent.setup().click(refresh);
+      expect(live.refreshSource).toHaveBeenCalledExactlyOnceWith();
+      expect(live.setSelectedModel).not.toHaveBeenCalled();
+      expect(live.start).not.toHaveBeenCalled();
+      expect(input).toHaveValue("keep this edit");
+    });
+
     it("offers a session recheck after all pairing reads fail", () => {
       publishCatalog([MODEL_A]);
       renderNewTask(liveState({ pairing: "failed", canStart: false, selectedModelId: "model-a" }));

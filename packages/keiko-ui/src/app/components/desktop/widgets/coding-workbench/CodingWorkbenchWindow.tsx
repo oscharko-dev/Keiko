@@ -258,6 +258,7 @@ import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import {
   activeRunState,
+  canRefreshModelsFromAlert,
   changesetDeliveryAlert,
   cx,
   generatingRunState,
@@ -2247,16 +2248,35 @@ function PairingRecovery(): ReactNode {
 
 function WorkbenchAlert({
   message,
-  failure,
+  state,
+  refresh,
 }: {
   readonly message: string | null;
-  readonly failure: CodingWorkbenchClientError | null;
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly refresh: CodingWorkbenchRuntimeActions["refreshSource"];
 }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
   if (message === null) return null;
+  const report = workbenchFailureReport(visibleAlertFailure(state));
   return (
     <p className={styles.alert} role="alert">
       <span aria-hidden="true">!</span> {message}
-      {workbenchFailureReport(failure)}
+      {canRefreshModelsFromAlert(state) ? (
+        <span className={styles.inlineActions}>
+          <button
+            className={styles.button}
+            type="button"
+            onClick={(): void => {
+              void refresh();
+            }}
+          >
+            {t("codingWorkbench.alert.refreshModels")}
+          </button>
+          {report}
+        </span>
+      ) : (
+        report
+      )}
     </p>
   );
 }
@@ -2642,7 +2662,7 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
           <WorkbenchHeader columns={columns} />
           <div className={styles.body}>
             {state.pairing === "failed" && <PairingRecovery />}
-            <WorkbenchAlert message={alert} failure={visibleAlertFailure(state)} />
+            <WorkbenchAlert message={alert} state={state} refresh={columns.actions.refreshSource} />
             <CodingWorkbenchSetupHint
               setup={columns.setup}
               readiness={columns.modelReadiness}

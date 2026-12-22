@@ -2001,6 +2001,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.authenticationSetupRefreshFailed":
     "Authentication setup could not be refreshed.",
   "codingWorkbench.alert.modelSourceRefreshFailed": "Model source could not be refreshed.",
+  "codingWorkbench.alert.refreshModels": "Refresh models",
   "codingWorkbench.alert.runtimeRefreshFailed": "Runtime could not be refreshed.",
   "codingWorkbench.alert.runtimeUnqualified":
     "Starting a coding run stays unavailable until this installation's coding runtime is confirmed active. Check startup diagnostics in the Activity Log before changing this installation.",

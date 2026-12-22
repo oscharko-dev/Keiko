@@ -23,6 +23,7 @@ import type { SetupCondition } from "@/lib/setup-condition";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import {
   activeRunState,
+  canRefreshModelsFromAlert,
   changesetDeliveryAlert,
   eventDetail,
   eventOffersErrorReport,
@@ -1116,6 +1117,24 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     expect(visibleAlert(failedMutationState(), tv, false, null, null, "perf/green")).not.toContain(
       "BranchChanged",
     );
+  });
+
+  it("offers a model reread only for the paired gateway alert the operator sees", () => {
+    const failure = failedMutationState();
+    const source = { status: "error" as const, error: failure.mutation.error, value: null };
+    const state = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      pairing: "paired" as const,
+      source,
+    };
+    expect(canRefreshModelsFromAlert(state)).toBe(true);
+    expect(canRefreshModelsFromAlert({ ...state, pairing: "unpaired" })).toBe(false);
+    expect(canRefreshModelsFromAlert({ ...state, pairing: "failed" })).toBe(false);
+    expect(canRefreshModelsFromAlert({ ...state, runtimePreference: "codex-subscription" })).toBe(
+      false,
+    );
+    expect(canRefreshModelsFromAlert({ ...state, mutation: failure.mutation })).toBe(false);
+    expect(canRefreshModelsFromAlert({ ...state, profile: source })).toBe(false);
   });
 
   it("selects the visible mutation before a concurrent resource failure for reporting", () => {
