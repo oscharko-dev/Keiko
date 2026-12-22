@@ -132,6 +132,7 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   // class name only.
   "fresh_session_reason",
   "fresh_history_dispatched",
+  "process_guard_unavailable",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",
@@ -684,7 +685,7 @@ describe("forbidden-fields — schema column set (AC#5 / ADR-0013 D8)", () => {
     }
   });
 
-  it("coding runtime snapshots are content-free and have no process or credential fields", () => {
+  it("coding runtime snapshots omit process details and credentials", () => {
     const dbPath = join(tmpDir, "runtime.db");
     const store = createNodeUiStore(dbPath);
     store.close();

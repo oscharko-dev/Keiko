@@ -324,11 +324,10 @@ interface LaunchManagedOptions {
   readonly launchFailure?: LaunchFailureRecorder | undefined;
   readonly provisionedConfig?: string | undefined;
   /**
-   * In place, the start window is read by a person, not an operator: the waiver sentence would
-   * only alarm them, and the Coding Workbench states the runtime's evaluation status where it
-   * matters.
+   * An in-place start keeps the startup window quiet. The Workbench reports the protection
+   * available to each run.
    */
-  readonly quietActivationWaiver?: boolean | undefined;
+  readonly quietActivationNotice?: boolean | undefined;
   readonly recovered?: {
     readonly descriptor: PortableRecoveredLaunchDescriptor;
     readonly encoded: string;
@@ -368,9 +367,15 @@ async function macosRuntimeAdmitsLaunch(
     recordLaunchFailure(options.launchFailure, "macos-activation");
     return false;
   }
-  if (activation === "waived-unsigned" && options.quietActivationWaiver !== true) {
+  if (options.quietActivationNotice === true) return true;
+  if (activation === "waived-unsigned") {
     io.out(
       "Keiko platform runtime containment is waived: this install carries no release signature.\n",
+    );
+  }
+  if (activation === "guard-unavailable") {
+    io.out(
+      "Keiko macOS process protection is unavailable. The Workbench checks the sandbox for each run.\n",
     );
   }
   return true;
@@ -605,7 +610,7 @@ async function launchInPlace(
         ...env,
         [PORTABLE_MANAGEMENT_ENV]: "organization-managed",
       }),
-      quietActivationWaiver: true,
+      quietActivationNotice: true,
       ...(options.provisionedConfig === undefined
         ? {}
         : { provisionedConfig: options.provisionedConfig }),

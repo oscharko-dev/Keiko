@@ -7,6 +7,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/native-runtime-wire";
 export {
   MAX_PACKET_BYTES,
+  MAX_NATIVE_RUNTIME_ARGUMENT_BYTES,
   RESPONSE_HEADER_BYTES,
   WINDOWS_FILESYSTEM_GRANTS_MAX,
   encodeControlPacket,

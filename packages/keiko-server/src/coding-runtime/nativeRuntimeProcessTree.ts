@@ -17,6 +17,7 @@ export interface NativeRuntimeHelperProcess {
   readonly stderr: Readable;
   readonly controlInput: Writable;
   readonly controlOutput: Readable;
+  readonly failedToStart?: boolean | undefined;
   onExit(listener: (code: number | null) => void): void;
   onError(listener: () => void): void;
 }
@@ -28,6 +29,7 @@ const CONTROL_DRAIN_GRACE_MS = 2_000;
 
 /** The operating system of the supervisor that answers on the control pipe. */
 export type NativeRuntimeSupervisorPlatform = "win32" | "darwin" | "linux";
+export type MacosProcessGuardUnavailable = "helper-start-failed" | "monitor-unavailable";
 
 type RefusalWords = Readonly<Record<number, string>>;
 
@@ -135,6 +137,7 @@ export interface NativeRuntimeLaunchSweep {
 
 /** What the supervisor of a tree reports about it, as it reports it. */
 export interface NativeRuntimeTreeObserver {
+  readonly launched?: () => void;
   readonly launchSweep?: (sweep: NativeRuntimeLaunchSweep) => void;
   /** The tree's root exit code from the reap proof (#4495); a number, never text. */
   readonly reaped?: (rootExitCode: number) => void;
@@ -155,6 +158,14 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   public readonly stdin: Writable;
   public readonly stdout: Readable;
   public readonly stderr: Readable;
+  private resolveMacosLaunch: (reason: MacosProcessGuardUnavailable | undefined) => void = () =>
+    undefined;
+  private readonly macosLaunch = new Promise<MacosProcessGuardUnavailable | undefined>(
+    (resolve) => {
+      this.resolveMacosLaunch = resolve;
+    },
+  );
+  private terminalCode: number | null = null;
   private readonly exitCallbacks = new Set<(code: number | null) => void>();
   private readonly proofWaiters = new Set<(proved: boolean) => void>();
   private responseBytes = Buffer.alloc(0);
@@ -205,7 +216,28 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   public onTreeExit(callback: (code: number | null) => void): void {
-    this.exitCallbacks.add(callback);
+    if (this.ended) {
+      queueMicrotask(() => {
+        callback(this.terminalCode);
+      });
+    } else this.exitCallbacks.add(callback);
+  }
+
+  public async macosFallbackReason(
+    signal: AbortSignal,
+  ): Promise<MacosProcessGuardUnavailable | undefined> {
+    if (signal.aborted || this.supervisor !== "darwin") return undefined;
+    if (this.child.failedToStart === true) return "helper-start-failed";
+    return await new Promise((resolve) => {
+      const abort = (): void => {
+        resolve(undefined);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      void this.macosLaunch.then((reason) => {
+        signal.removeEventListener("abort", abort);
+        resolve(reason);
+      });
+    });
   }
 
   public sendControl(kind: 2 | 3): void {
@@ -262,7 +294,10 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private acceptResponsePacket(packet: Buffer): void {
     const kind = packet.readUInt16LE(6);
     if (kind === 1 && this.acceptLaunchPacket(packet)) {
+      const firstLaunch = !this.launched;
       this.launched = true;
+      this.resolveMacosLaunch(undefined);
+      if (firstLaunch) this.observer.launched?.();
       return;
     }
     if (kind === 2 && this.acceptReapPacket(packet.subarray(RESPONSE_HEADER_BYTES))) return;
@@ -299,6 +334,10 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     // The Windows supervisor itself states that it refused before creating the tree: there is
     // nothing to reap, so the run's start failure names the refusal instead of an unproven reap.
     if (!this.launched && REFUSED_BEFORE_TREE_EXISTED.has(this.refusal)) this.proved = true;
+    // The macOS launch command only emits this refusal before its runtime spawn. This path
+    // was opened for a new launch, so no recovery or reconciliation command can answer it.
+    if (!this.launched && this.refusal === "macos-supervisor-monitor-unavailable")
+      this.resolveMacosLaunch("monitor-unavailable");
   }
 
   // Only the Windows supervisor's reap proof carries the root's exit code (#4495), and only the
@@ -345,6 +384,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       return;
     }
     this.ended = true;
+    this.terminalCode = code;
     if (awaitControlDrain && !this.controlClosed()) {
       this.draining = true;
       this.drainTimer = setTimeout(() => {
@@ -352,6 +392,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       }, CONTROL_DRAIN_GRACE_MS);
       this.drainTimer.unref();
     } else {
+      this.resolveMacosLaunch(undefined);
       this.resolveProofWaiters(this.proved);
     }
     for (const callback of this.exitCallbacks) callback(code);
@@ -367,6 +408,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     this.draining = false;
     if (this.drainTimer !== undefined) clearTimeout(this.drainTimer);
     this.drainTimer = undefined;
+    this.resolveMacosLaunch(undefined);
     this.resolveProofWaiters(this.proved);
   }
 

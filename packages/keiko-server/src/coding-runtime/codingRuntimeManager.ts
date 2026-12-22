@@ -228,6 +228,7 @@ export type CodingRuntimeStartResult =
       readonly ok: true;
       readonly runId: string;
       readonly status: "ready";
+      readonly processGuardUnavailable?: true | undefined;
     }
   | {
       readonly ok: false;
@@ -1479,7 +1480,13 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       if (cancelled !== undefined)
         return this.failCodexStart(request, active, cancelled.failureCode);
     }
-    return this.completeAttestedRuntime(request, active, deadline, lifecycleAdapter);
+    return this.completeAttestedRuntime(
+      request,
+      active,
+      deadline,
+      lifecycleAdapter,
+      launched.processGuardUnavailable,
+    );
   }
 
   private async launchPreparedTree(
@@ -1540,10 +1547,17 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     request: CodingRuntimeLaunchRequest,
     active: ActiveRuntime,
     deadline: number,
-    lifecycleAdapter?: OpenCodeLifecycleAdapter,
+    lifecycleAdapter: OpenCodeLifecycleAdapter | undefined,
+    processGuardUnavailable: true | undefined,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
     if (request.adapterKind === "opencode-compatible" && lifecycleAdapter !== undefined) {
-      return this.completeOpenCodeStart(request, active, lifecycleAdapter, deadline);
+      return this.completeOpenCodeStart(
+        request,
+        active,
+        lifecycleAdapter,
+        deadline,
+        processGuardUnavailable,
+      );
     }
     active.status = "ready";
     this.emit(runtimeEvent(active, this.nextSequence(active), "runtime-started", {}));
@@ -1735,6 +1749,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active: ActiveRuntime,
     adapter: OpenCodeLifecycleAdapter,
     deadline: number,
+    processGuardUnavailable: true | undefined,
   ): Promise<CodingRuntimeStartResult> {
     const handshakeFailure = await openCodeHandshakeFailure(
       adapter,
@@ -1755,7 +1770,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       active.status = "ready";
       this.startLifecycleMonitor(active);
       this.emit(runtimeEvent(active, this.nextSequence(active), "runtime-started", {}));
-      return { ok: true, runId: request.runId, status: "ready" };
+      return {
+        ok: true,
+        runId: request.runId,
+        status: "ready",
+        ...(processGuardUnavailable === true ? { processGuardUnavailable } : {}),
+      };
     }
     if (handshakeFailure === undefined || this.active !== active) {
       return refusedLaunchFailure(active, failure("runtime-crashed", false));

@@ -90,7 +90,7 @@ export function encodeNativeAppHandoffStart(
 
 const MAX_ARGUMENTS = 64;
 const MAX_ENVIRONMENT_ENTRIES = 64;
-const MAX_ARGUMENT_BYTES = 4 * 1024;
+export const MAX_NATIVE_RUNTIME_ARGUMENT_BYTES = 4 * 1024;
 const MAX_ENVIRONMENT_VALUE_BYTES = 16 * 1024;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_]\w{0,127}$/u;
 
@@ -259,7 +259,7 @@ function validateText(value: string, maxBytes: number, fail: () => never): void 
 
 function validateLaunchArguments(args: readonly string[], fail: () => never): void {
   if (args.length > MAX_ARGUMENTS) fail();
-  for (const argument of args) validateText(argument, MAX_ARGUMENT_BYTES, fail);
+  for (const argument of args) validateText(argument, MAX_NATIVE_RUNTIME_ARGUMENT_BYTES, fail);
 }
 
 function invalidRequest(): never {

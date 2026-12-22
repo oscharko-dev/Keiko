@@ -1459,6 +1459,28 @@ async function analyzeRunTimeline(root: string, stateDir: string, runId: string)
 }
 
 describe("CodingRuntimeOrchestrator", () => {
+  it("records the manager's process protection result in the run ledger and Workbench snapshot", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeSnapshotStore(db);
+    const f = fixtureFrom({ snapshotStore });
+    f.manager.start.mockImplementationOnce((request) => ({
+      ok: true,
+      runId: request.runId,
+      status: "ready",
+      processGuardUnavailable: true,
+    }));
+
+    const result = await f.orchestrator.start(start);
+
+    expect(successfulSnapshot(result)).toMatchObject({
+      runId: "run-1",
+      processGuardUnavailable: true,
+    });
+    expect(snapshotStore.get("run-1")?.processGuardUnavailable).toBe(true);
+    expect(f.orchestrator.snapshot().processGuardUnavailable).toBe(true);
+  });
+
   it("exports and analyzes one run's binding and lifecycle among five concurrent runs", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-coding-run-timeline-"));
     const stateDir = join(root, "state");
