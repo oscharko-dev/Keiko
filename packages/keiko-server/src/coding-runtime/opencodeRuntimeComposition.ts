@@ -3399,7 +3399,7 @@ function prepareFailureReason(error: unknown): string {
   return "config-materialization-failed";
 }
 
-function preparedRun(
+export function preparedRun(
   runId: string,
   runRoot: string,
   workspaceRoot: string,
@@ -3439,7 +3439,15 @@ function adapterSafeActivitySink(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
 ): Pick<Parameters<typeof createOpenCodeRuntimeAdapter>[0], "safeActivitySink"> {
-  const settle = nativeToolSettlementObserver(input, run);
+  const settle = nativeToolSettlementObserver(
+    input,
+    run,
+    input.mcpMutations === undefined
+      ? undefined
+      : (signal): void => {
+          observeNativeMcpCompletion(input, run, signal);
+        },
+  );
   const activity = input.safeActivity;
   if (activity === undefined && settle === undefined) return {};
   return {
@@ -3493,13 +3501,17 @@ function historyOwnsCall(
   );
 }
 
-function nativeToolSettlementObserver(
-  input: OpenCodeRuntimeCompositionInput,
+/** Settle committed producer history through the same run that admitted each effect. */
+export function nativeToolSettlementObserver(
+  input: Pick<OpenCodeRuntimeCompositionInput, "toolProfile" | "toolFacade" | "activityLog">,
   run: PreparedRun,
+  observeCompletion:
+    | ((signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>) => void)
+    | undefined,
 ): ((signal: CompositionSafeActivitySignal) => void) | undefined {
   const settlement =
     input.toolProfile === "code-mode" ? undefined : input.toolFacade.nativeSettlement;
-  if (settlement === undefined && input.mcpMutations === undefined) return undefined;
+  if (settlement === undefined && observeCompletion === undefined) return undefined;
   return (signal): void => {
     if (signal.kind !== "tool" || signal.messageId === undefined) return;
     const owner = historyOwnsCall(input.toolProfile, run, signal.tool) ? settlement : undefined;
@@ -3507,13 +3519,14 @@ function nativeToolSettlementObserver(
     if (signal.state === "denied") {
       // The producer can refuse a call before Keiko receives a policy request.
       // Settle its identity as denied without reporting an execution or a write.
-      owner?.refused(call);
-      owner?.settled({ ...call, tool: signal.tool, state: "failed" });
+      if (owner === undefined) return;
+      owner.refused(call);
+      owner.settled({ ...call, tool: signal.tool, state: "failed" });
       return;
     }
     if (signal.state !== "succeeded" && signal.state !== "failed") return;
     observeNativeFileWrite(input, run, signal);
-    observeNativeMcpCompletion(input, run, signal);
+    observeCompletion?.(signal);
     owner?.settled({
       ...call,
       tool: signal.tool,
@@ -3526,7 +3539,7 @@ function nativeToolSettlementObserver(
 }
 
 function observeNativeFileWrite(
-  input: OpenCodeRuntimeCompositionInput,
+  input: Pick<OpenCodeRuntimeCompositionInput, "activityLog">,
   run: PreparedRun,
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
 ): void {
@@ -4376,7 +4389,7 @@ function continuedSessionLine(
   };
 }
 
-async function createAndEchoV2Session(
+export async function createAndEchoV2Session(
   client: OpenCodeV2HttpClient,
   directory: string,
   signal: AbortSignal | undefined,
@@ -4899,7 +4912,7 @@ function renderedResultLog(input: OpenCodeRuntimeCompositionInput): RenderedResu
 // them changes. A caller that still needs a real HTTP endpoint (the scripted functional harness's
 // fake sidecar) owns its OWN tiny listener wrapping this SAME `handle` -- never a second
 // production path (see opencodeFunctionalHarness/_support.ts).
-function createToolBridge(
+export function createToolBridge(
   deps: ToolBridgeExecutionDeps,
   configuredLimits: OpenCodeRuntimeCompositionInput["toolBridge"],
   toolFacadeOrigin: string,
