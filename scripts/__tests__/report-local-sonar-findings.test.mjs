@@ -516,4 +516,11 @@ describe("a capped issue list", () => {
     expect(report).toContain("local-sonar: NOT MEASURED");
     expect(report).not.toContain("PASS");
   });
+
+  it("stays a pass when no file changed, since no finding can be hidden", () => {
+    const report = renderFindings([], { total: 501, issues: [{}] }, "changed", new Map(), false);
+
+    expect(report).toContain("local-sonar: PASS");
+    expect(report).toContain("NOTE - the server holds 501 finding(s)");
+  });
 });

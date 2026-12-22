@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,16 +35,20 @@ function runStep(output, status) {
     "docker/gates/run-sonar.sh": `printf '%s\\n' '${output}'\nexit ${String(status)}`,
     sudo: "exit 0",
     git: "echo base",
+    // A stand-in, since stock macOS has none; it keeps the limit it was given.
+    timeout: 'printf "%s" "$1" > limit\nshift\nexec "$@"',
   };
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(root, name), 0o755);
   }
-  return spawnSync("bash", ["-e", "-c", step.run], {
+  const result = spawnSync("bash", ["-e", "-c", step.run], {
     cwd: root,
     encoding: "utf8",
     env: { PATH: `${root}:${process.env.PATH ?? ""}`, RUNNER_TEMP: root, BASE_SHA: "base" },
   });
+  const limit = existsSync(join(root, "limit")) ? readFileSync(join(root, "limit"), "utf8") : "";
+  return { ...result, limit };
 }
 
 describe.skipIf(process.platform === "win32")("the early Sonar signal", () => {
@@ -51,6 +63,13 @@ describe.skipIf(process.platform === "win32")("the early Sonar signal", () => {
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("Not measured");
     }
+  });
+
+  it("ends a hung analyzer before the job's own limit would", () => {
+    const { limit } = runStep("local-sonar: PASS - no unresolved finding.", 0);
+
+    expect(limit).toMatch(/^\d+m$/u);
+    expect(Number.parseInt(limit, 10)).toBeLessThan(job["timeout-minutes"]);
   });
 
   it("leaves whole-file shell findings out, so they cannot end the run before a verdict", () => {

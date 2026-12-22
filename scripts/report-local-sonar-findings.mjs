@@ -186,7 +186,13 @@ export function selectFindings(payload, options, inactive = RULES_SONARCLOUD_DOE
  * Truncation is reported, never silent: a reader who sees 500 findings must be told that the server
  * had more, or they will read a capped list as a complete one.
  */
-export function renderFindings(findings, payload, scope, leftOut = new Map()) {
+export function renderFindings(
+  findings,
+  payload,
+  scope,
+  leftOut = new Map(),
+  indeterminate = isTruncated(payload),
+) {
   const lines = findings.map(
     (finding) =>
       `  ${finding.severity} ${finding.rule}  ${finding.path}:${String(finding.line)}\n    ${finding.message}`,
@@ -195,7 +201,7 @@ export function renderFindings(findings, payload, scope, leftOut = new Map()) {
   const capped = total > payload.issues.length;
   const subject = scope === SCOPE_CHANGED ? "the files you changed" : "this project";
   // An empty selection out of a capped list is no verdict: the finding may be among the rest.
-  const clean = capped
+  const clean = indeterminate
     ? `local-sonar: NOT MEASURED - no finding on ${subject} among those fetched.`
     : `local-sonar: PASS - no unresolved finding on ${subject}.`;
   const header =
@@ -285,9 +291,9 @@ export function runLocalSonarReport(io = {}) {
   const added = addedLines(io);
   const findings = selectFindings(payload, { scope, changed, added });
   const leftOut = leftOutRules(payload, { scope, changed, added });
-  print(io, findings, renderFindings(findings, payload, scope, leftOut));
   const truncated = isTruncated(payload);
   const indeterminate = truncatedVerdictIsIndeterminate(payload, scope, changed);
+  print(io, findings, renderFindings(findings, payload, scope, leftOut, indeterminate));
   return { findings, indeterminate, truncated };
 }
 
