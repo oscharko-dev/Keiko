@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { clearTimeout, setTimeout } from "node:timers";
 import { isMainModule } from "../../lib/is-main-module.mjs";
+import { fileIdentityFacts } from "./windows-file-identity.mjs";
 
 const SYSTEM_ROOT = process.env.SystemRoot ?? "C:\\Windows";
 const POWERSHELL = join(SYSTEM_ROOT, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -179,6 +180,7 @@ async function main([mode, program, output]) {
     mode === "shell-refused"
       ? { shell: await refusedShell() }
       : {
+          fileIdentity: await fileIdentityFacts(),
           executables: await executableErrors(program),
           processList: { asWritten: await askProcesses(false), named: await askProcesses(true) },
         };

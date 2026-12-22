@@ -66,7 +66,9 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   process or keeps its window closed.
 - `host-facts` asks Windows without Keiko, as a standard account under program rules, under script
   rules and with Windows PowerShell refused: which error a refused, missing or damaged program gives, and
-  whether and how fast Windows PowerShell lists all processes. It installs no package.
+  whether and how fast Windows PowerShell lists all processes. It also asks what a file keeps of its
+  file id and creation time while another one replaces it, also while a second program holds it
+  open. It installs no package.
 - `guard` runs the coding task on Windows while Keiko's own process guard is active: once under a
   policy that allows the runtime's programs, once without any AppLocker rule, and once without that
   rule and without the image's JAVA_HOME, MAVEN_HOME and M2_HOME. A difference
@@ -74,6 +76,14 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   an administrator installed. After a refused edit the project
   is still tested once; before its first edit it has no test, so this shows only that the runner
   starts. For published releases the job is green when the known refusal occurs again.
+- `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
+  every other machine. The only source of packages is a fresh Sonatype Nexus on the same machine that
+  asks everybody for a login. Keiko itself is installed from it, a Workbench task installs an npm
+  package, runs the test that needs it and installs a Python package. The task is then repeated
+  without a login, with a wrong one, with a disabled account and with one that may read no
+  package. Each of those has to end with an answer that names the login or the permission, and no login may appear in
+  the state folder, a support report, a tool answer to the model or a program's command line. Before the
+  rule the same account has to reach both public registries, afterwards neither.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

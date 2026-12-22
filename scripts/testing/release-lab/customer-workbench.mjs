@@ -65,7 +65,12 @@ export async function activateCustomerModel(session, modelId = CUSTOMER_SHAPE_MO
   await assertCustomerShapeModelActivation(activated.status, modelId, () => activated.json);
 }
 
-async function startWorkbench(session, repository, taskIntent, model = CUSTOMER_SHAPE_MODEL) {
+export async function startWorkbench(
+  session,
+  repository,
+  taskIntent,
+  model = CUSTOMER_SHAPE_MODEL,
+) {
   return requestRunStart(session, {
     repository: realpathSync(repository),
     text: taskIntent,
@@ -74,7 +79,7 @@ async function startWorkbench(session, repository, taskIntent, model = CUSTOMER_
   });
 }
 
-function admitted(result) {
+export function admitted(result) {
   const snapshot = result.json.snapshot ?? result.json;
   if (result.status >= 300 || typeof snapshot.runId !== "string") {
     const code = result.json.error?.code ?? "no error code";

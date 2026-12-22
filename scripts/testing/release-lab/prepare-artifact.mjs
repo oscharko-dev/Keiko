@@ -31,6 +31,7 @@ import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PACKAGE_NAME = "@oscharko-dev/keiko";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+const PUBLIC_REGISTRY = "https://registry.npmjs.org/";
 const INSTALL_TIMEOUT_MS = 900_000;
 
 function flagValue(argv, index, flag) {
@@ -161,7 +162,7 @@ function stageTarball(options, workDir) {
       [
         "pack",
         `${PACKAGE_NAME}@${options.source}`,
-        "--registry=https://registry.npmjs.org/",
+        `--registry=${options.registry ?? PUBLIC_REGISTRY}`,
         "--silent",
       ],
       workDir,
@@ -188,6 +189,7 @@ function stageTarball(options, workDir) {
   return destination;
 }
 
+/** `registry` is for a caller whose machine reaches packages only through a gateway. */
 export function prepareArtifact(options) {
   const out = resolve(options.out);
   claimOutputDirectory(out);
@@ -210,7 +212,7 @@ export function prepareArtifact(options) {
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
-      "--registry=https://registry.npmjs.org/",
+      `--registry=${options.registry ?? PUBLIC_REGISTRY}`,
     ],
     installDir,
   );

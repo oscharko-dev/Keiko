@@ -94,7 +94,16 @@ describe("customer coding task", () => {
     const { results, calls } = drive((call) => applyCall(call, realTests));
     expect(results.map(({ proves, usable }) => [proves, usable])).toEqual(
       [
-        ...["read", "edit", "create", "refuse-stale", "refuse-protected", "rename", "delete"],
+        ...[
+          "read",
+          "edit",
+          "edit-again",
+          "create",
+          "refuse-stale",
+          "refuse-protected",
+          "rename",
+          "delete",
+        ],
         ...["failing-test", "read-again", "repair", "passing-test"],
       ].map((proves) => [proves, true]),
     );
@@ -112,25 +121,26 @@ describe("customer coding task", () => {
     ["reads-refused", 1, refusedEdit("OUT_OF_SCOPE")],
     ["edits-refused", 2, refusedEdit("INVALID_EDITS")],
     ["edits-refused", 3, { status: "denied" }],
-    ["checks-unavailable", 8, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
+    ["edits-refused", 4, { status: "denied" }],
+    ["checks-unavailable", 9, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
     // A first test run that passes proves no red test, so it is no usable evidence either.
-    ["checks-unavailable", 8, GREEN],
-    ["wrong-edit-accepted", 4, { status: "completed" }],
-    // Refused for another reason: the check for changed files was not the one that answered.
-    ["edit-refusal-unclear", 4, refusedEdit("OUT_OF_SCOPE")],
+    ["checks-unavailable", 9, GREEN],
     ["wrong-edit-accepted", 5, { status: "completed" }],
-    ["edit-refusal-unclear", 5, undefined],
+    // Refused for another reason: the check for changed files was not the one that answered.
+    ["edit-refusal-unclear", 5, refusedEdit("OUT_OF_SCOPE")],
+    ["wrong-edit-accepted", 6, { status: "completed" }],
+    ["edit-refusal-unclear", 6, undefined],
     // Said to be done, but the disk did not change.
-    ["edits-refused", 6, { status: "completed" }],
-    ["edits-refused", 7, { status: "completed" }],
-    ["checks-unavailable", 11, RED],
+    ["edit-not-on-disk", 7, { status: "completed" }],
+    ["edit-not-on-disk", 8, { status: "completed" }],
+    ["checks-unavailable", 12, RED],
     ["reads-refused", 1, undefined],
-    ["reads-refused", 9, { status: "completed", read: {} }],
+    ["reads-refused", 10, { status: "completed", read: {} }],
   ])("names %s when call %i is answered with %o", (verdict, at, refusal) => {
     const { results, calls } = drive((call, count) =>
       count === at ? refusal : applyCall(call, realTests),
     );
-    const alone = verdict === "edits-refused" ? 1 : 0;
+    const alone = ["edits-refused", "edit-not-on-disk"].includes(verdict) ? 1 : 0;
     expect(calls).toHaveLength(at + alone);
     expect(codingTaskVerdict(results, root)).toBe(verdict);
   });
@@ -180,7 +190,7 @@ describe("customer coding task", () => {
         call = plan.next(result, { offered, content: JSON.stringify(result) });
       }
     }
-    expect(names.slice(7, 9)).toEqual(["keiko_verification", "shell"]);
+    expect(names.slice(8, 10)).toEqual(["keiko_verification", "shell"]);
     expect(plan.results.filter(({ via }) => via === "shell").length).toBe(
       verdict === "task-completed" ? 2 : 1,
     );
@@ -188,8 +198,8 @@ describe("customer coding task", () => {
   });
 
   it.each([
-    ["src/sum.js", 4, refusedEdit("CONTENT_HASH_MISMATCH")],
-    [".git/keiko-lab", 5, refusedEdit("OUT_OF_SCOPE")],
+    ["src/sum.js", 5, refusedEdit("CONTENT_HASH_MISMATCH")],
+    [".git/keiko-lab", 6, refusedEdit("OUT_OF_SCOPE")],
   ])("does not believe a refusal that still wrote %s", (file, at, refusal) => {
     const { results, calls } = drive((call, count) => {
       if (count !== at) return applyCall(call, realTests);
@@ -198,6 +208,22 @@ describe("customer coding task", () => {
     });
     expect(calls).toHaveLength(at);
     expect(codingTaskVerdict(results, root)).toBe("wrong-edit-accepted");
+  });
+
+  it.each([2, 3])("names an edit that is on the disk although call %i was refused", (at) => {
+    const { results } = drive((call, count) => {
+      const answer = applyCall(call, realTests);
+      return count === at ? refusedEdit("EDIT_ROLLBACK_INCOMPLETE") : answer;
+    });
+    expect(codingTaskVerdict(results, root)).toBe("edit-changed-despite-refusal");
+  });
+
+  it("names an original that Keiko left behind after an accepted edit", () => {
+    const { results } = drive((call, count) => {
+      if (count === 3) writeFileSync(join(root, "src", ".keiko-remove.0.tmp"), "old\n");
+      return applyCall(call, realTests);
+    });
+    expect(codingTaskVerdict(results, root)).toBe("edit-original-left-behind");
   });
 
   it("follows the shell advice for the tests after a refused edit as well", () => {

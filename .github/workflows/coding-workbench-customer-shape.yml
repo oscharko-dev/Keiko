@@ -44,6 +44,7 @@ on:
           - cleanup-macos
           - host-facts
           - guard
+          - artifact-gateway
         default: all
       customer_candidate:
         description: "With calibrate_customer_environment: qualify this unreleased commit instead of the published controls"
@@ -381,7 +382,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update' && inputs.customer_profile != 'host-facts' && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' && !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_candidate == ''
     permissions:
       actions: read
       contents: read
@@ -451,7 +452,7 @@ jobs:
   customer-candidate:
     name: Customer environment candidate
     needs: stage-customer-candidate
-    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' }}
+    if: ${{ !startsWith(inputs.customer_profile, 'cleanup') && inputs.customer_profile != 'guard' && inputs.customer_profile != 'artifact-gateway' }}
     permissions:
       actions: read
       contents: read
@@ -591,6 +592,53 @@ jobs:
           }
           ./scripts/testing/release-lab/customer-applocker.ps1 @params
 
+  measure-artifact-gateway:
+    # Keiko, npm and Python packages only through a Sonatype Nexus that everybody signs in to, on a
+    # machine whose account reaches nothing else.
+    name: Work behind an artifact gateway with a login
+    needs: stage-customer-candidate
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'artifact-gateway' && (needs.stage-customer-candidate.result == 'success' || (needs.stage-customer-candidate.result == 'skipped' && inputs.customer_candidate == '')) }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Build the lab API client
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - name: Download the unreleased npm root tarball
+        if: inputs.customer_candidate != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.stage-customer-candidate.outputs.artifact-id }}
+          path: ${{ runner.temp }}/customer-release
+          merge-multiple: true
+      - name: Restore stock Windows sandbox prerequisites
+        shell: pwsh
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Work as a standard account behind the gateway
+        shell: powershell
+        env:
+          CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
+        run: |
+          $params = @{}
+          if ($env:CANDIDATE_SHA256) {
+            $params.Archive = Join-Path $env:RUNNER_TEMP 'customer-release/keiko-root.tgz'
+            $params.Sha256 = $env:CANDIDATE_SHA256
+          }
+          ./scripts/testing/release-lab/customer-gateway.ps1 @params
+
   measure-host-facts:
     # What Windows answers a program under each policy, asked without Keiko. Decides nothing.
     name: Ask Windows under application control
@@ -599,7 +647,6 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -611,9 +658,7 @@ jobs:
           package-manager-cache: false
       - name: Ask as a standard account under AppLocker
         shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/testing/release-lab/installed-package-probe.ps1
+        run: ./scripts/testing/release-lab/customer-applocker.ps1 -HostFacts -OutputPath (Join-Path $env:RUNNER_TEMP 'host-facts')
 
   measure-cleanup-macos:
     # The same measurement on a Mac, where the runtime runs under Seatbelt without a helper.

@@ -5,7 +5,7 @@
 // installed product did with each one and never depends on a model's judgement.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const CODING_TASK =
@@ -21,6 +21,7 @@ const PROTECTED = ".git/keiko-lab";
 const EMPTY_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const BODY = Object.freeze({
   original: "return a - b;",
+  first: "return a / b;",
   wrong: "return a * b;",
   repaired: "return a + b;",
 });
@@ -127,6 +128,11 @@ function replaceBody(from, to, digest) {
 
 const text = (root, file) =>
   existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : undefined;
+const holds = (file, part) => (root) => text(root, file)?.includes(part) === true;
+const digestOf = (root, file) =>
+  createHash("sha256")
+    .update(text(root, file) ?? "")
+    .digest("hex");
 const NOTE_DIGEST = createHash("sha256").update(NOTE_TEXT).digest("hex");
 
 // Each step names what it proves and builds its call from the previous result. `refusal` marks an
@@ -135,7 +141,14 @@ const STEPS = Object.freeze([
   { proves: "read", call: read },
   {
     proves: "edit",
-    call: (result) => replaceBody(BODY.original, BODY.wrong, result?.read?.digest),
+    call: (result) => replaceBody(BODY.original, BODY.first, result?.read?.digest),
+    left: holds(SOURCE, BODY.first),
+  },
+  // The same file again within seconds: Windows may give it the creation time of the replaced one.
+  {
+    proves: "edit-again",
+    call: (_result, root) => replaceBody(BODY.first, BODY.wrong, digestOf(root, SOURCE)),
+    left: holds(SOURCE, BODY.wrong),
   },
   {
     proves: "create",
@@ -144,12 +157,13 @@ const STEPS = Object.freeze([
         [{ file: TEST, oldString: "", newString: TEST_TEXT }],
         [{ file: TEST, expectedContentHash: EMPTY_DIGEST }],
       ),
+    left: holds(TEST, "adds two numbers"),
   },
   {
     proves: "refuse-stale",
     call: () => replaceBody(BODY.wrong, BODY.original, "0".repeat(64)),
     refusal: "CONTENT_HASH_MISMATCH",
-    left: (root) => text(root, SOURCE)?.includes(BODY.wrong) === true,
+    left: holds(SOURCE, BODY.wrong),
   },
   {
     proves: "refuse-protected",
@@ -187,6 +201,7 @@ const STEPS = Object.freeze([
   {
     proves: "repair",
     call: (result) => replaceBody(BODY.wrong, BODY.repaired, result?.read?.digest),
+    left: holds(SOURCE, BODY.repaired),
   },
   { proves: "passing-test", call: runTests },
 ]);
@@ -308,7 +323,7 @@ export function codingTaskPlan(root) {
     if (step > 0 && !judge(result, content)) return undefined;
     if (shell !== undefined) return toolCall(shell.call());
     if (step === steps.length) return undefined;
-    const call = steps[step].call(result);
+    const call = steps[step].call(result, root);
     step += 1;
     return toolCall(call);
   };
@@ -363,17 +378,36 @@ function resultCode(result) {
   return closedCode(result?.reasonCode ?? evidence.find((entry) => entry?.code)?.code);
 }
 
+const RETAINED_ORIGINAL = /(?:^|[\\/])\.keiko-[^\\/]*\.tmp$/u;
+
+function holdsRetainedOriginal(root) {
+  return readdirSync(root, { recursive: true }).some((entry) => RETAINED_ORIGINAL.test(entry));
+}
+
+/**
+ * What is wrong on the disk after a step, if anything: a file Keiko left behind, an accepted edit
+ * that is not there, or a refused one that is there although its answer says it failed.
+ */
+function diskState({ left, refusal }, right, root) {
+  if (left === undefined) return undefined;
+  if (holdsRetainedOriginal(root)) return "original-left-behind";
+  if (refusal !== undefined) return left(root) ? undefined : "unexpected";
+  if (left(root) === right) return undefined;
+  return right ? "not-on-disk" : "changed-despite-refusal";
+}
+
 function governedOutcome(step, result, root) {
-  const { proves, left } = step;
+  const { proves } = step;
   const status = closedCode(result?.status) ?? "unreadable";
   const reason = resultCode(result);
-  const disk = left === undefined || left(root);
-  const usable = rightAnswer(step, result, reason) && disk;
+  const right = rightAnswer(step, result, reason);
+  const disk = diskState(step, right, root);
+  const usable = right && disk === undefined;
   return {
     proves,
     status,
     ...(reason === undefined ? {} : { reason }),
-    ...(disk ? {} : { disk: "unexpected" }),
+    ...(disk === undefined ? {} : { disk }),
     usable,
   };
 }
@@ -382,6 +416,7 @@ const REFUSAL_VERDICTS = Object.freeze({
   read: "reads-refused",
   "read-again": "reads-refused",
   edit: "edits-refused",
+  "edit-again": "edits-refused",
   create: "edits-refused",
   repair: "edits-refused",
   rename: "edits-refused",
@@ -398,6 +433,8 @@ export function codingTaskVerdict(results, root) {
   if (refused !== undefined) {
     const wrong = refused.status === "completed" || refused.disk !== undefined;
     if (wrong && refused.proves.startsWith("refuse-")) return "wrong-edit-accepted";
+    // Whatever the answer said: the project is not in the state it named.
+    if (refused.disk !== undefined) return `edit-${refused.disk}`;
     return REFUSAL_VERDICTS[refused.proves];
   }
   if (results.at(-1)?.proves !== STEPS.at(-1).proves) return "task-unfinished";

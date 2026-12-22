@@ -1,0 +1,312 @@
+// A customer whose machines reach every package only through an artifact gateway with a personal
+// login (#4931). Runs as the standard account that the job keeps away from the internet: installs
+// Keiko from the gateway, lets a Workbench task install npm and Python packages and test them, and
+// then repeats the installation with each login that a gateway refuses.
+import { execFileSync, spawn } from "node:child_process";
+import { Buffer } from "node:buffer";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { URL } from "node:url";
+import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
+import { isMainModule } from "../../lib/is-main-module.mjs";
+import { labSources } from "../gateway-lab/nexus.mjs";
+import { createRepository } from "../qualify-coding-workbench-customer-shape.mjs";
+import { withoutPaths } from "./customer-coding-task.mjs";
+import { reportTimeline, setupProduct } from "./customer-product.mjs";
+import {
+  activateCustomerModel,
+  admitted,
+  pairCustomerProduct,
+  selectRepository,
+  startWorkbench,
+  trustWhenAsked,
+  watchRun,
+} from "./customer-workbench.mjs";
+import { prepareArtifact } from "./prepare-artifact.mjs";
+
+const PUBLIC = ["https://registry.npmjs.org/left-pad", "https://pypi.org/simple/six/"];
+// A sentence helps a person only if it names the login or the permission as the reason.
+const NAMES_THE_REASON = /\b(?:sign[- ]?in|log[- ]?in|credentials?|password|permission)\b/iu;
+const LARGEST_SCANNED_BYTES = 64 * 1024 * 1024;
+
+async function statusOf(url) {
+  try {
+    const signal = globalThis.AbortSignal.timeout(10_000);
+    return (await globalThis.fetch(url, { signal })).status;
+  } catch {
+    return "unreachable";
+  }
+}
+
+/** Whether this account reaches the public registries, and whether the gateway asks for a login. */
+async function networkFacts(gateway) {
+  const { npmRegistry } = labSources({ url: gateway });
+  return {
+    public: await Promise.all(PUBLIC.map(statusOf)),
+    gatewayWithoutLogin: await statusOf(new URL("left-pad", npmRegistry)),
+  };
+}
+
+const encoded = ({ user, password }) =>
+  Buffer.from(`${user}:${password}`, "utf8").toString("base64");
+
+/** The person's own npm and pip configuration: the gateway as the only source, with a login or none. */
+export function writeLogin(home, appData, gateway, account) {
+  const { npmRegistry, pypiIndex } = labSources({ url: gateway });
+  const { host, pathname } = new URL(npmRegistry);
+  const auth = account === undefined ? "" : `//${host}${pathname}:_auth=${encoded(account)}\n`;
+  writeFileSync(join(home, ".npmrc"), `registry=${npmRegistry}\n${auth}`, { mode: 0o600 });
+  const index = new URL(pypiIndex);
+  if (account !== undefined) {
+    index.username = account.user;
+    index.password = account.password;
+  }
+  const pip = `[global]\nindex-url = ${index.href}\ntrusted-host = ${index.hostname}\n`;
+  mkdirSync(join(appData, "pip"), { recursive: true });
+  writeFileSync(join(appData, "pip", "pip.ini"), pip, { mode: 0o600 });
+}
+
+const PAD_TEST = [
+  'import assert from "node:assert/strict";',
+  'import { test } from "node:test";',
+  'import pad from "left-pad";',
+  'test("pads a number", () => assert.equal(pad(7, 3, "0"), "007"));',
+  "",
+].join("\n");
+
+/** A project whose test needs one package from npm. */
+export function addDependentProject(root, name) {
+  createRepository(root, `https://code.example.invalid/team/${name}.git`);
+  const manifest = {
+    name,
+    version: "1.0.0",
+    private: true,
+    type: "module",
+    scripts: { test: "node --test" },
+    dependencies: { "left-pad": "1.3.0" },
+  };
+  writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(root, ".gitignore"), "node_modules\nvendor\n");
+  mkdirSync(join(root, "test"));
+  writeFileSync(join(root, "test", "pad.test.js"), PAD_TEST);
+  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("add", ".");
+  const person = ["-c", "user.name=Lab", "-c", "user.email=lab@example.invalid"];
+  git(...person, "commit", "-m", "Add a test that needs a package");
+}
+
+const shell = (command, description) => ({
+  name: "shell",
+  arguments: JSON.stringify({ command, description }),
+});
+// The file on the disk proves an installation; what a program printed does not.
+const NPM_INSTALL = Object.freeze({
+  proves: "npm-install",
+  call: shell("npm install --no-audit --no-fund", "Install the npm packages"),
+  done: (root) => existsSync(join(root, "node_modules", "left-pad", "package.json")),
+});
+const PIP_INSTALL = Object.freeze({
+  proves: "pip-install",
+  call: shell(
+    "python -m pip install --disable-pip-version-check --target vendor six==1.17.0",
+    "Install the Python package",
+  ),
+  done: (root) => existsSync(join(root, "vendor", "six.py")),
+});
+const TEST = Object.freeze({
+  proves: "test",
+  call: {
+    name: "keiko_verification",
+    arguments: JSON.stringify({ verifierId: "test", targetPath: "", packageDir: "" }),
+  },
+  done: (_root, result) => result?.status === "completed",
+});
+
+/** Asks for every step once, whatever the one before it answered. */
+export function installationPlan(root, steps) {
+  const plan = { results: [], next: undefined };
+  let asked = false;
+  plan.next = (result, { content } = {}) => {
+    if (asked) {
+      const { proves, done } = steps[plan.results.length];
+      const answer = typeof content === "string" ? content : (JSON.stringify(content) ?? "");
+      plan.results.push({ proves, done: done(root, result), answer });
+    }
+    asked = true;
+    return steps[plan.results.length]?.call;
+  };
+  return plan;
+}
+
+async function runTask({ context, session }, name, steps) {
+  const repository = join(context.root, name);
+  addDependentProject(repository, name);
+  await selectRepository(session, repository);
+  const root = realpathSync(repository);
+  const plan = installationPlan(root, steps);
+  context.twin.planToolSequence(plan);
+  const intent = "Install the packages of this project and run its tests.";
+  const { runId } = admitted(await startWorkbench(session, repository, intent));
+  const finished = await watchRun(trustWhenAsked(session, root).session, runId, "all");
+  return { state: finished?.state, results: plan.results };
+}
+
+/** Every program's command line while tasks run: a login must never appear in one. */
+function watchCommandLines(file) {
+  const query = [
+    "while ($true) { Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID }",
+    `ForEach-Object { $_.CommandLine } | Add-Content -Encoding utf8 -LiteralPath '${file}'`,
+  ].join(" | ");
+  const command = `${query}; Start-Sleep -Milliseconds 700 }`;
+  const args = ["-NoProfile", "-NonInteractive", "-Command", command];
+  return spawn("powershell.exe", args, { stdio: "ignore", windowsHide: true });
+}
+
+function contentsBelow(root) {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => statSync(file).size <= LARGEST_SCANNED_BYTES)
+    .map((file) => readFileSync(file));
+}
+
+/** The kinds of place where a login turned up, never its content. */
+export function leakedLogins(places, accounts) {
+  const secrets = accounts.flatMap((account) => [account.password, encoded(account)]);
+  const holdsOne = (content) => secrets.some((secret) => content.includes(secret));
+  return Object.entries(places).flatMap(([place, contents]) =>
+    contents.some(holdsOne) ? [place] : [],
+  );
+}
+
+/** What this case found wrong, one closed word each; an empty list is the only good answer. */
+export function gatewayDefects(answers, leaks) {
+  const judged = answers.flatMap(({ login, results }) => {
+    if (results.length === 0) return [`${login}:no-answer`];
+    return results.flatMap(({ proves, done, answer }) => {
+      if (login === "valid") return done ? [] : [`${login}:${proves}`];
+      if (done) return [`${login}:${proves}-succeeded`];
+      return NAMES_THE_REASON.test(answer) ? [] : [`${login}:${proves}-unexplained`];
+    });
+  });
+  return [...leaks.map((place) => `login-in-${place}`), ...judged];
+}
+
+function report(login, { state, results }) {
+  process.stdout.write(`login ${login}: run ${state}\n`);
+  for (const { proves, done, answer } of results) {
+    const said = answer
+      .split(/\r?\n|\\n/u)
+      .map(withoutPaths)
+      .join(" ")
+      .replaceAll(/\s+/gu, " ");
+    process.stdout.write(`  ${proves} done=${done}: ${said.slice(0, 900)}\n`);
+  }
+}
+
+async function everyLogin(lab, { gateway, logins }) {
+  const answers = [];
+  for (const [login, account] of Object.entries(logins)) {
+    writeLogin(homedir(), process.env.APPDATA, gateway, account);
+    const steps = login === "valid" ? [NPM_INSTALL, TEST, PIP_INSTALL] : [NPM_INSTALL, PIP_INSTALL];
+    const answer = await runTask(lab, `login-${login}`, steps);
+    report(login, answer);
+    answers.push({ login, ...answer });
+  }
+  return answers;
+}
+
+function supportReport({ root, installDir, stateDir }) {
+  const directory = join(root, "support");
+  const bin = join(installDir, "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js");
+  const args = [bin, "support", "export", "--state-dir", stateDir, "--out", directory];
+  execFileSync(process.execPath, args, { stdio: "ignore" });
+  const contents = contentsBelow(directory);
+  if (contents.length === 0) throw new Error("not measured: no support report was written");
+  return contents;
+}
+
+async function exercise(context, input) {
+  const { gateway, reader, expired, withoutPackages } = input;
+  const wrong = { user: reader.user, password: "not-the-password-of-this-person" };
+  const logins = {
+    ...{ valid: reader, missing: undefined, wrong, expired },
+    "without-permission": withoutPackages,
+  };
+  const commandLines = join(context.root, "command-lines");
+  mkdirSync(commandLines);
+  const session = await pairCustomerProduct(context);
+  await activateCustomerModel(session);
+  const sampler = watchCommandLines(join(commandLines, "seen.txt"));
+  let answers;
+  try {
+    answers = await everyLogin({ context, session }, { gateway, logins });
+  } finally {
+    sampler.kill();
+  }
+  const seen = contentsBelow(commandLines);
+  if (!seen.some((text) => text.includes("node"))) {
+    throw new Error("not measured: no command line was seen");
+  }
+  const places = {
+    state: contentsBelow(context.stateDir),
+    "support-report": supportReport(context),
+    "model-request": answers.flatMap(({ results }) => results.map(({ answer }) => answer)),
+    "command-line": seen,
+  };
+  return gatewayDefects(answers, leakedLogins(places, [reader, wrong, expired, withoutPackages]));
+}
+
+async function qualifyGateway(input) {
+  const root = mkdtempSync(join(realpathSync(homedir()), "keiko-customer-lab-"));
+  const twin = await startCustomerShapeLiteLlmTwin({});
+  let context;
+  try {
+    writeLogin(homedir(), process.env.APPDATA, input.gateway, input.reader);
+    const { installDir, productVersion, tarballSha256 } = prepareArtifact({
+      out: join(root, "consumer"),
+      from: "npm",
+      source: input.version,
+      registry: labSources({ url: input.gateway }).npmRegistry,
+      sha256: input.sha256,
+    });
+    process.stdout.write(`installed ${productVersion} from the gateway sha256 ${tarballSha256}\n`);
+    context = await setupProduct(root, "artifact-gateway", { installDir }, twin);
+    context.start();
+    return await exercise({ ...context, root, installDir }, input);
+  } finally {
+    context?.stop();
+    await twin.close();
+    reportTimeline(join(root, "state"));
+    rmSync(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+}
+
+async function main([file, mode]) {
+  const input = JSON.parse(readFileSync(file, "utf8"));
+  const facts = await networkFacts(input.gateway);
+  process.stdout.write(`network ${JSON.stringify(facts)}\n`);
+  if (mode === "network") return;
+  const limited = facts.public.every((status) => status === "unreachable");
+  if (!limited || facts.gatewayWithoutLogin !== 401) {
+    throw new Error("not measured: this account is not limited to a gateway with a login");
+  }
+  process.env.PATH = [dirname(process.execPath), ...input.path, process.env.PATH].join(delimiter);
+  const defects = await qualifyGateway(input);
+  process.stdout.write(`artifact gateway: ${defects.join(" ") || "complete"}\n`);
+  if (defects.length > 0) process.exitCode = 1;
+}
+
+if (isMainModule(import.meta.url)) await main(process.argv.slice(2));
