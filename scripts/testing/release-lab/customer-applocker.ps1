@@ -96,6 +96,24 @@ function New-ExePolicy([string]$Sid, [string]$RunnerSid) {
         ($rules -join '') + '</RuleCollection></AppLockerPolicy>'
 }
 
+function Wait-EffectiveExePolicy {
+    # The local policy becomes effective only after Windows processed it as computer policy.
+    & gpupdate.exe /target:computer /force | Out-Null
+    for ($poll = 0; $poll -lt 60; $poll++) {
+        $effective = [xml](Get-AppLockerPolicy -Effective -Xml)
+        $enforced = @($effective.AppLockerPolicy.RuleCollection | Where-Object {
+            $_.Type -eq 'Exe' -and $_.EnforcementMode -eq 'Enabled' -and $_.ChildNodes.Count -gt 0
+        })
+        if ($enforced.Count -gt 0) { return }
+        Start-Sleep -Seconds 1
+    }
+    # Rule types and modes only; the policy text names accounts.
+    $effective.AppLockerPolicy.RuleCollection | ForEach-Object {
+        Write-Host "effective $($_.Type) $($_.EnforcementMode) rules=$($_.ChildNodes.Count)"
+    }
+    throw 'Executable AppLocker rules did not reach the effective policy'
+}
+
 function Install-LabPrerequisites([string]$Sid) {
     $node = (Get-Command node.exe).Source
     $git = (Get-Command git.exe).Source
@@ -153,10 +171,7 @@ try {
     Start-Service AppIDSvc
     $policyApplied = $true
     Set-AppLockerPolicy -XmlPolicy $policy
-    $effective = [xml](Get-AppLockerPolicy -Effective -Xml)
-    if (!($effective.AppLockerPolicy.RuleCollection | Where-Object { $_.Type -eq 'Exe' -and $_.EnforcementMode -eq 'Enabled' })) {
-        throw 'Executable AppLocker rules did not reach the effective policy'
-    }
+    Wait-EffectiveExePolicy
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     # The controls of this profile in customer-receipts.mjs; its test compares both lists.
     $cases = if ($Archive) { @('staged') } else { @('negative') }

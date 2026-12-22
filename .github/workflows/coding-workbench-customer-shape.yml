@@ -37,6 +37,7 @@ on:
           - workbench-recovery
           - pod-turns
           - workbench-memory
+          - in-app-update
         default: all
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
@@ -370,7 +371,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'in-app-update'
     permissions:
       actions: read
       contents: read
@@ -378,3 +379,44 @@ jobs:
     with:
       qualify_stage: false
       profile: ${{ inputs.customer_profile }}
+
+  measure-in-app-update:
+    # A measurement, not a gate: what an in-app update of a published release leaves on disk when
+    # Node.js came from its official Windows installer, whose npm reads its prefix from APPDATA.
+    name: Measure the in-app update on Windows
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'in-app-update'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install Node.js with its official installer
+        shell: pwsh
+        run: |
+          $version = '26.13.1'
+          $msi = Join-Path $env:RUNNER_TEMP "node-v$version-x64.msi"
+          $base = "https://nodejs.org/dist/v$version"
+          Invoke-WebRequest "$base/node-v$version-x64.msi" -OutFile $msi
+          $sums = (Invoke-WebRequest "$base/SHASUMS256.txt").Content -split "`n"
+          $line = $sums | Where-Object { $_ -match "node-v$([regex]::Escape($version))-x64\.msi$" }
+          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne ($line -split '\s+')[0]) { throw 'Unexpected installer digest' }
+          $setup = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          if ($setup.ExitCode -notin 0, 3010) { throw "The Node.js installer ended with $($setup.ExitCode)" }
+          $node = Join-Path $env:ProgramFiles 'nodejs'
+          if ((& "$node\node.exe" --version) -ne "v$version") { throw 'The installer did not provide the expected Node.js' }
+          Get-Content "$node\node_modules\npm\npmrc"
+          $node | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Build the lab API client
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+          npm config list --location=user
+      - name: Update a running published release and compare what is installed
+        shell: pwsh
+        run: node scripts/testing/release-lab/measure-in-app-update.mjs 1.7.1 "$env:RUNNER_TEMP/in-app-update.json"
