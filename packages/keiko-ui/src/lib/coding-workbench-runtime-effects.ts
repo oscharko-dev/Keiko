@@ -208,9 +208,12 @@ function useRunStatusRefresh(
   state: CodingWorkbenchRuntimeState,
   refreshRun: (quiet?: boolean) => Promise<void>,
 ): void {
+  // An in-place pairing after sleep does not need to cause a focus event. The previous
+  // session's failed or stale status must not decide whether this slot can start.
+  const established = useCodingAppSessionEstablishments();
   useEffect(() => {
     void refreshRun();
-  }, [refreshRun]);
+  }, [refreshRun, established]);
   useRunRereadOnReturn(refreshRun);
   usePendingAdmissionMemoryRefresh(pendingCodingWorkbenchAdmission(state.mutation), refreshRun);
   usePostRunDescriptionRefresh(state.run.value, refreshRun);

@@ -21,6 +21,7 @@ import {
   takeOverCodingWorkbenchRuntime,
 } from "./coding-workbench-runtime-api";
 import { ApiError } from "./api-shared-primitives";
+import { notifyCodingAppSessionEstablished } from "./coding-app-session-client";
 import {
   CODING_WORKBENCH_OBSERVATION_BATCH_MS,
   useCodingWorkbenchRuntimeEventStream,
@@ -939,6 +940,29 @@ describe("useCodingWorkbenchRuntime", () => {
       vi.mocked(getCodingWorkbenchRuntimeStatus).mockResolvedValue(idle());
       return { view, unmount: view.unmount };
     }
+
+    it("reads the current slot after idle re-pairing before offering Start again", async () => {
+      const { view, unmount } = await startableWindow();
+      const status = vi.mocked(getCodingWorkbenchRuntimeStatus);
+      status.mockRejectedValueOnce(
+        new ApiError("CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED", "expired", 401),
+      );
+      await act(() => view.result.current.actions.refreshRun());
+      expect(view.result.current.state.canStart).toBe(false);
+      const pending = deferred<CodingWorkbenchRuntimeSnapshot>();
+      status.mockClear().mockReturnValueOnce(pending.promise);
+      act(() => notifyCodingAppSessionEstablished());
+      expect(status).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+      expect(view.result.current.state.canStart).toBe(false);
+      await act(async () => {
+        pending.resolve(idle());
+        await pending.promise;
+      });
+      await waitFor(() => expect(view.result.current.state.canStart).toBe(true));
+      expect(view.result.current.state.selectedModelId).toBe("model-redacted");
+      expect(startCodingWorkbenchRuntime).not.toHaveBeenCalled();
+      unmount();
+    });
 
     it.each(["same batch", "after render"])(
       "allows a new Start after a refused admission (%s)",

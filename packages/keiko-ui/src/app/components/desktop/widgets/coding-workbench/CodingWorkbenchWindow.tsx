@@ -1894,6 +1894,20 @@ function useSelectedConversationReadiness(
     ? configuredCatalogModels(catalog).find((model) => model.id === state.selectedModelId)
     : undefined;
   usePendingSelectionRefresh(selected, state.source);
+  // A profile may succeed while the shared catalog read fails. Show the existing passive
+  // refresh for this settled failure instead of leaving the selection pending indefinitely.
+  if (
+    state.runtimePreference === "managed-gateway" &&
+    state.pairing === "paired" &&
+    state.source.status === "ready" &&
+    catalog?.modelCatalogStatus === "failed"
+  )
+    return {
+      ...state,
+      canStart: false,
+      canRetry: false,
+      source: { status: "error", value: null, error: null },
+    };
   if (!managed) return state;
   if (isActivatedUsableCodingModel(selected)) return state;
   return {

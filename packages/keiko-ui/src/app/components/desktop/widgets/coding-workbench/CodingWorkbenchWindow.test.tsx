@@ -140,6 +140,8 @@ const chatCatalogMock = vi.hoisted(() => ({
   // `clearSessionModelsForPendingRefresh`, useChatSession.ts) publishing an empty list mid-flight.
   models: [] as ModelCapability[],
   configuredModelIds: undefined as readonly string[] | undefined,
+  modelCatalogStatus:
+    undefined as import("../../hooks/useChatSession").UseChatSessionResult["modelCatalogStatus"],
   modelCatalogRead:
     undefined as import("../../hooks/useChatSession").UseChatSessionResult["modelCatalogRead"],
 }));
@@ -389,6 +391,7 @@ vi.mock("../../context/ChatSessionContext", async (importOriginal) => {
       models: chatCatalogMock.models,
       configuredModelIds: chatCatalogMock.configuredModelIds,
       modelCatalogRead: chatCatalogMock.modelCatalogRead,
+      modelCatalogStatus: chatCatalogMock.modelCatalogStatus,
       noEligibleModels: true,
     }),
   };
@@ -676,6 +679,7 @@ beforeEach(async () => {
   chatCatalogMock.models = [];
   chatCatalogMock.configuredModelIds = undefined;
   chatCatalogMock.modelCatalogRead = undefined;
+  chatCatalogMock.modelCatalogStatus = undefined;
   catalogRefreshMock.settled = false;
   mcpServerChoices.servers = [];
   // Every other suite in this file leaves the journey read unmocked-in-spirit: it never sets up an
@@ -8249,6 +8253,45 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(live.setSelectedModel).not.toHaveBeenCalled();
       expect(live.start).not.toHaveBeenCalled();
       expect(input).toHaveValue("keep this edit");
+    });
+
+    it("offers a passive refresh if only the shared catalog failed after idle and keeps the original draft", async () => {
+      publishCatalog([MODEL_A, MODEL_B]);
+      const live = actions();
+      const state = liveState({ pairing: "paired", selectedModelId: MODEL_A.id });
+      runtimeHookMock.mockReturnValue({ state, actions: live });
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+      const workspace = activeWorkspaceWithBinding("/repos/keiko", "/worktrees/t");
+      const show = (): ReactElement => (
+        <ActiveWorkspaceProvider value={workspace}>
+          <CodingWorkbenchWindow selectedRoot={undefined} />
+        </ActiveWorkspaceProvider>
+      );
+      const view = render(show());
+      const input = screen.getByRole("textbox", { name: "Task instructions" });
+      fireEvent.change(input, { target: { value: "kept after sleep" } });
+      const start = screen.getByRole("button", { name: "Start coding run" });
+      expect(start).not.toHaveAttribute("aria-disabled", "true");
+      chatCatalogMock.models = [];
+      chatCatalogMock.modelCatalogRead = undefined;
+      chatCatalogMock.modelCatalogStatus = "loading";
+      view.rerender(show());
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+      chatCatalogMock.modelCatalogStatus = "failed";
+      view.rerender(show());
+      const refresh = screen.getByRole("button", { name: "Refresh models" });
+      expect(start).toHaveAttribute("aria-disabled", "true");
+      await userEvent.setup().click(refresh);
+      expect(live.refreshSource).toHaveBeenCalledExactlyOnceWith();
+      publishCatalog([MODEL_A, MODEL_B]);
+      chatCatalogMock.modelCatalogStatus = "ready";
+      view.rerender(show());
+      expect(start).not.toHaveAttribute("aria-disabled", "true");
+      expect(input).toHaveValue("kept after sleep");
+      expect(live.setSelectedModel).not.toHaveBeenCalled();
+      expect(live.adoptModel).not.toHaveBeenCalled();
+      expect(live.start).not.toHaveBeenCalled();
     });
 
     it("offers a session recheck after all pairing reads fail", () => {
