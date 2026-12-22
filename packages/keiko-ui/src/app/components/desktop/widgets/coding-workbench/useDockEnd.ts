@@ -27,15 +27,18 @@ interface Watch {
 }
 
 /**
- * Notes that the region's content changed since the last painted frame. A browser reports a scroll
- * at the start of a frame, ahead of the animation callback that clears the note.
+ * Notes that the region's content changed, until the scroll it can cause was reported. WebKit reports
+ * that scroll ahead of the next frame's animation callbacks, Chromium and Firefox only ahead of those
+ * of the frame after. The second callback therefore clears the note, not the first.
  */
 function watchContent(region: HTMLElement): Watch {
   let frame: number | undefined;
   const observer = new MutationObserver(() => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      frame = undefined;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+      });
     });
   });
   observer.observe(region, {

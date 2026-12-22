@@ -208,12 +208,23 @@ describe("useDockEnd", () => {
     grow(140);
     await changeContent();
     await new Promise((painted) => requestAnimationFrame(painted));
+    await new Promise((painted) => requestAnimationFrame(painted));
     scrollTo(0);
     grow(180);
     expect(screen.getByTestId("dock").scrollTop).toBe(0);
   });
 
-  // The first change belongs to the frame that is painted, the second one to the next.
+  // Chromium and Firefox report the scroll of a layout one frame after the change was painted.
+  it("returns to its end when the browser reports its own scroll a frame after the change", async () => {
+    render(<Dock />);
+    grow(140);
+    await changeContent();
+    await new Promise((painted) => requestAnimationFrame(painted));
+    scrollTo(20);
+    expect(screen.getByTestId("dock").scrollTop).toBe(140);
+  });
+
+  // Each note lasts two frames of its own: the frames of the first change must not end the second's.
   it("keeps the note of a second change when the first one's frame is painted", async () => {
     const frames = new Map<number, FrameRequestCallback>();
     let last = 0;
@@ -228,7 +239,9 @@ describe("useDockEnd", () => {
     await changeContent();
     const first = [...frames.keys()].at(-1) ?? 0;
     await changeContent();
+    // Had the second change not called the first one's frame off, both of its frames would run here.
     frames.get(first)?.(0);
+    if (frames.has(first)) frames.get(last)?.(0);
     scrollTo(20);
     expect(screen.getByTestId("dock").scrollTop).toBe(140);
   });
