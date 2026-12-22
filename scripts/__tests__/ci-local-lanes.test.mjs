@@ -112,6 +112,7 @@ case "$1" in
     esac ;;
   cp) case "$2" in *result.json) [ -f "$state/crash" ] || [ -f "$state/refused" ] || cp "$state/result.json" "$3" ;; esac ;;
   ps)
+    case "$*" in *State*) [ ! -f "$state/lost" ] || exit 1; cat "$state/refused"; exit 0 ;; esac
     if [ -f "$state/hang-ps" ]; then exec sleep 60; fi
     [ -f "$state/leftover" ] && echo abc
     exit 0 ;;
@@ -286,12 +287,26 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     });
   });
 
-  it("does not call a job failed whose container Docker could not start", async () => {
-    state("refused");
+  it.each(["", "created"])("does not call a job failed that never started (%j)", async (now) => {
+    state("refused", now);
     const lane = linuxLane();
     await lane.prepare(PREPARE);
     await expect(lane.execute(jobOf([]), logFile())).rejects.toThrow(UnavailableHereError);
   });
+
+  it.each(["running", "exited", "no answer"])(
+    "calls a job failed that Docker lost after its start (%s)",
+    async (now) => {
+      state("refused", now);
+      if (now === "no answer") state("lost");
+      const lane = linuxLane();
+      await lane.prepare(PREPARE);
+      expect(await lane.execute(jobOf([]), logFile())).toMatchObject({
+        result: "failure",
+        crashed: "ended with exit code 125",
+      });
+    },
+  );
 
   it("fails the preparation when a docker command fails", async () => {
     state("build-fails");

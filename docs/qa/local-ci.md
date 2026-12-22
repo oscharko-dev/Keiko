@@ -92,9 +92,9 @@ by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
   so a container holds no file of the host open.
 
 All job containers together are bound to the same 90 % of Docker's processors; building the images and the one
-install before the jobs are not. A job normally needs far less than its 16 GB. Each Linux job records the most
-memory it used, and later runs keep that much free for it, with a quarter on top and 4 GB at least. A macOS
-job, or a Linux job without a green run on this machine, counts with 16 GB. Another job starts only while the
+install before the jobs are not. A job normally needs far less than its 16 GB. Each green Linux job records
+the most memory it used, and later runs keep that much free for it, with a quarter on top and 4 GB at least. A macOS
+job, a Linux job without a green run on this machine, or one that last ended without an answer, counts with 16 GB. Another job starts only while the
 Linux jobs fit into 90 % of Docker's memory, its own need is available on the machine on top of a 10 %
 reserve, the processors are less than 70 % busy, and the previous job has had 20 seconds to settle. So the
 first run is the slowest. The report shows the peak of processors, memory and open files, and `result.json`

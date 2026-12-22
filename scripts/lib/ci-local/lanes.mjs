@@ -49,7 +49,7 @@ const KEPT_IMAGES = 3;
 const CACHE_VOLUME = "keiko-ci-cache";
 const DISPOSE_ATTEMPTS = 5;
 const CLEAN_UP_LIMIT_MS = 30_000;
-const NOT_STARTED = 125;
+const DOCKER_FAILED = 125;
 const DRAIN_MS = 2_000;
 // bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both.
 // Only a job that prepares the sandbox gets them. Local containers only (docs/qa/local-gates.md).
@@ -316,10 +316,19 @@ export class LinuxLane {
     const code = await this.client(options, log, JSON.stringify(spec));
     const result = join(this.directory, `${digest(job.key)}.json`);
     await this.capture(["cp", `${name}:${LINUX_PATHS.result}`, result]);
+    const neverStarted = code === DOCKER_FAILED && (await this.neverStarted(name));
     await this.capture(["rm", "-f", name]);
-    // Docker's own code for a container it could not start: the job has not begun.
-    if (code === NOT_STARTED) throw new UnavailableHereError("", "Docker could not start it");
+    if (neverStarted) {
+      throw new UnavailableHereError("", "Docker could not start it");
+    }
     return readResult(result, code);
+  }
+
+  /** Docker's own failure can also end a running job, so its exit code alone proves nothing. */
+  async neverStarted(name) {
+    const list = ["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"];
+    const { code, text } = await this.capture(list);
+    return code === 0 && (text === "" || text === "created");
   }
 
   containerArguments(name, sandbox) {

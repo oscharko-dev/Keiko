@@ -260,7 +260,7 @@ class Job {
     return result;
   }
 
-  /** The job's outputs. One that reads what nobody answered here is empty and named as open. */
+  /** The job's outputs. One that reads what nobody answered here is named as open. */
   readOutputs() {
     const outputs = {};
     const openOutputs = [];
