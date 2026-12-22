@@ -599,6 +599,7 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -610,7 +611,9 @@ jobs:
           package-manager-cache: false
       - name: Ask as a standard account under AppLocker
         shell: powershell
-        run: ./scripts/testing/release-lab/process-table-tests.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/testing/release-lab/installed-package-probe.ps1
 
   measure-cleanup-macos:
     # The same measurement on a Mac, where the runtime runs under Seatbelt without a helper.
