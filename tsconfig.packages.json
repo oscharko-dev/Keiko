@@ -87,6 +87,9 @@
     },
     {
       "path": "./packages/keiko-connector-mcp/tsconfig.json"
+    },
+    {
+      "path": "./packages/keiko-ask-human/tsconfig.json"
     }
   ]
 }
