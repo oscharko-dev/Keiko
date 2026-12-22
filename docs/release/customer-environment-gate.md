@@ -66,8 +66,10 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   rules and with Windows PowerShell refused: which error a refused, missing or damaged program gives, and
   whether and how fast Windows PowerShell lists all processes. It installs no package.
 - `guard` runs the coding task on Windows while Keiko's own process guard is active: once under a
-  policy that allows the runtime's programs and once without any AppLocker rule. A difference
-  between the two comes from the policy, not from Keiko. After a refused edit the project
+  policy that allows the runtime's programs, once without any AppLocker rule, and once without that
+  rule and without the image's JAVA_HOME, MAVEN_HOME and M2_HOME. A difference
+  between the first two comes from the policy, one between the last two from a toolchain folder that
+  an administrator installed. After a refused edit the project
   is still tested once; before its first edit it has no test, so this shows only that the runner
   starts. For published releases the job is green when the known refusal occurs again.
 

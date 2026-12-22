@@ -135,6 +135,12 @@ try {
         }
         Set-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "Windows PowerShell $($PSVersionTable.PSVersion) answers in $mode" -Encoding utf8
         if ($mode -ne $expected) { throw "Expected PowerShell in $expected" }
+        foreach ($name in 'JAVA_HOME', 'MAVEN_HOME', 'M2_HOME') {
+            if ($config.WithoutToolHomes) { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
+            $folder = [Environment]::GetEnvironmentVariable($name)
+            $place = if (!$folder) { 'not set' } elseif ($folder -like "$env:ProgramFiles\*") { 'below Program Files' } else { 'elsewhere' }
+            Add-Content -LiteralPath (Join-Path $output "${Case}.log") -Value "$name $place" -Encoding utf8
+        }
         $env:GITHUB_SHA = $config.Commit
         $env:GITHUB_RUN_ID = $config.RunId
         $env:GITHUB_RUN_ATTEMPT = $config.Attempt

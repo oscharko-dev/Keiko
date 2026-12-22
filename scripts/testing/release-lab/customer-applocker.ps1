@@ -12,13 +12,16 @@ param(
     [switch]$HostFacts,
     # Only the machine that allows the runtime's programs, on request without any AppLocker rule. It
     # tells a refusal by Keiko's own process guard from one by this lab's policy.
-    [switch]$GuardOnly, [switch]$WithoutPolicy
+    [switch]$GuardOnly, [switch]$WithoutPolicy,
+    # The hosted image names toolchain folders of its administrator, such as JAVA_HOME. Without them
+    # the measurement tells whether one of those folders decides about a project's own tests.
+    [switch]$WithoutToolHomes
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\windows-standard-account.ps1"
 Assert-DisposableWindowsRunner
 if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
-if ($WithoutPolicy -and !$GuardOnly) { throw 'Only the guard measurement runs without a policy' }
+if (($WithoutPolicy -or $WithoutToolHomes) -and !$GuardOnly) { throw 'Only the guard measurement changes the machine of a case' }
 if ($GuardOnly -and ($Cleanup -or $HostFacts)) { throw 'One run measures one thing' }
 if ($HostFacts -and ($Cleanup -or $Archive)) { throw 'The host facts install no Keiko' }
 if ($Helper -ne 'blocked' -and !$Cleanup) { throw 'The cases of the gate name their own policy' }
@@ -259,6 +262,7 @@ function Install-LabPrerequisites([string]$Sid) {
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
         BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
+        WithoutToolHomes = [bool]$WithoutToolHomes
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
 }
