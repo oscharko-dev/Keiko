@@ -92,6 +92,7 @@ interface FilesWindowCfg extends WindowCfgRecord {
   readonly activeFilePath?: string;
   readonly activeDirectoryPath?: string;
   readonly resolvedRoot?: string;
+  readonly selectionRoot?: string;
 }
 
 interface EditorWindowCfg extends WindowCfgRecord {

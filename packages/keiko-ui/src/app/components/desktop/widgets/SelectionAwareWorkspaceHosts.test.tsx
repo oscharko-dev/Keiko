@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type ComponentProps, type ReactNode } from "react";
 import type {
   WorkspaceManifest,
   WorkspaceRootDescriptor,
@@ -15,6 +15,8 @@ import type { Chat, ProjectWithAvailability } from "@/lib/types";
 import type { ChatSessionApi } from "../hooks/useChatSession";
 import type { WorkspaceManifestView } from "../hooks/useWorkspaceManifest";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
+import type { FilesWidget } from "./cards/FilesWidget";
+import { useFilesNavigation } from "./cards/useFilesNavigation";
 import type { EditorWidgetProps } from "./cards/EditorWidget";
 import {
   ChatWindowSessionHost,
@@ -33,10 +35,12 @@ import { chatReferenceFingerprint } from "./chatReferenceFingerprint";
 import { createInitialLayout } from "./cards/editorPaneGeometry";
 import { chatWindowRuntimeTarget } from "../windows/chatWindowActivity";
 
+const reportFilesScopeDecisionMock = vi.hoisted(() => vi.fn());
 const reportClientDiagnosticMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
   reportClientDiagnostic: reportClientDiagnosticMock,
+  reportFilesScopeDecision: reportFilesScopeDecisionMock,
 }));
 
 const addRoot = vi.hoisted(() => vi.fn());
@@ -188,18 +192,44 @@ vi.mock("../workspace-trust/useWorkspaceTrust", () => ({
   }),
 }));
 
-// The real Explorer only needs to expose the root-bar affordance for this test; its own navigation
-// behaviour is covered by FilesWidget's suite.
+// Keep the real navigation initializer so a remount exercises the same restore as FilesWidget.
+const filesActiveFileChange = vi.hoisted(() => ({
+  current: undefined as ComponentProps<typeof FilesWidget>["onActiveFileChange"],
+}));
 const filesRootSelectionTarget = vi.hoisted(() => ({ current: "/work" }));
 vi.mock("./cards/FilesWidget", () => ({
-  FilesWidget: ({ onRootChange }: { readonly onRootChange?: (next: string) => void }): ReactNode =>
-    onRootChange === undefined ? (
-      <div data-testid="files-without-root-bar" />
+  FilesWidget: ({
+    root,
+    resolvedRoot,
+    activeFilePath,
+    initialDirectoryPath,
+    onRootChange,
+    onActiveFileChange,
+  }: ComponentProps<typeof FilesWidget>): ReactNode => {
+    filesActiveFileChange.current = onActiveFileChange;
+    const navigation = useFilesNavigation(
+      root ?? "",
+      onRootChange,
+      initialDirectoryPath,
+      resolvedRoot,
+    );
+    return onRootChange === undefined ? (
+      <div
+        data-testid="files-without-root-bar"
+        data-directory={navigation.path}
+        data-file={activeFilePath}
+        data-resolved-root={resolvedRoot}
+      />
     ) : (
-      <button type="button" onClick={() => onRootChange(filesRootSelectionTarget.current)}>
+      <button
+        type="button"
+        data-directory={navigation.path}
+        onClick={() => onRootChange(filesRootSelectionTarget.current)}
+      >
         go up
       </button>
-    ),
+    );
+  },
 }));
 
 function root(rootRef: string, canonicalRoot: string): WorkspaceRootDescriptor {
@@ -521,6 +551,84 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
       },
     });
   }
+
+  it("restores selection only in its owning worktree after a paired-session remount (FU-1221-04.1)", async () => {
+    const first = "/managed/first";
+    const second = "/managed/second";
+    const cfg = {
+      root: "/repo",
+      resolvedRoot: first,
+      activeDirectoryPath: "docs",
+      activeFilePath: "docs/readme.md",
+    };
+    const view = render(filesHost(cfg, managedContext(first), first));
+    const original = await screen.findByTestId("files-without-root-bar");
+    expect(original).toHaveAttribute("data-directory", "docs");
+    expect(original).toHaveAttribute("data-file", "docs/readme.md");
+
+    manifestAccessRef.current = "unpaired";
+    view.rerender(filesHost(cfg, managedContext(second), second));
+    expect(screen.queryByTestId("files-without-root-bar")).toBeNull();
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+
+    manifestAccessRef.current = "available";
+    view.rerender(filesHost(cfg, managedContext(second), second));
+    const switched = await screen.findByTestId("files-without-root-bar");
+    expect(switched).not.toHaveAttribute("data-directory");
+    expect(switched).not.toHaveAttribute("data-file");
+    expect(switched).not.toHaveAttribute("data-resolved-root");
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledWith(expect.any(String), {
+      decision: "root-replaced",
+    });
+  });
+
+  it("keeps a pinned folder's canonical alias but rejects a departed worktree selection", async () => {
+    const cfg = {
+      root: "/checkout",
+      rootBinding: "coding-repository",
+      resolvedRoot: "/canonical/checkout",
+      activeDirectoryPath: "docs",
+    };
+    const view = render(filesHost(cfg, managedContext("/managed")));
+    expect(await screen.findByRole("button", { name: "go up" })).toHaveAttribute(
+      "data-directory",
+      "docs",
+    );
+    view.unmount();
+
+    const stale = { ...cfg, resolvedRoot: "/repo/.keiko/task-workspaces/first" };
+    render(filesHost(stale, context()));
+    expect(await screen.findByRole("button", { name: "go up" })).not.toHaveAttribute(
+      "data-directory",
+    );
+  });
+
+  it("keeps an unpinned folder's selection under its canonical alias but not in another worktree", async () => {
+    // The saved selection is the one the window itself writes for a server-side canonical root.
+    const ctx = context();
+    const first = render(filesHost({ root: "/var/project" }, ctx, "/var/project"));
+    await screen.findByTestId("files-without-root-bar");
+    filesActiveFileChange.current?.("docs/readme.md", "/private/var/project", "docs");
+    const cfg = { root: "/var/project", ...vi.mocked(ctx.updateCfg).mock.calls[0]?.[0] };
+    expect(cfg).toMatchObject({ resolvedRoot: "/private/var/project" });
+    first.unmount();
+
+    const view = render(filesHost(cfg, context(), "/var/project"));
+    expect(await screen.findByTestId("files-without-root-bar")).toHaveAttribute(
+      "data-directory",
+      "docs",
+    );
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+    view.unmount();
+
+    render(filesHost(cfg, managedContext("/managed/other"), "/managed/other"));
+    expect(await screen.findByTestId("files-without-root-bar")).not.toHaveAttribute(
+      "data-directory",
+    );
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledWith(expect.any(String), {
+      decision: "root-replaced",
+    });
+  });
 
   it("renders the paired-session note instead of the raw denials while unpaired", () => {
     const activeRoot = "/managed/task";

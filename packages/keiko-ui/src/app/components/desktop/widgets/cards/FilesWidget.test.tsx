@@ -584,6 +584,79 @@ describe("FilesWidget", () => {
     });
   });
 
+  it("retries a timed-out Files status without treating the folder as unavailable", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitStatus).mockResolvedValueOnce({
+      ...availableGitStatus([]),
+      available: false,
+      state: "unavailable",
+      reason: "timeout",
+    });
+    render(<FilesWidget root="/diff-repo" />);
+    expect(await screen.findByText("Reading Git status timed out.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await findDiffButton("first.ts")).toBeInTheDocument();
+  });
+
+  it.each(["timeout", "git-error"] as const)(
+    "shows loading while a failed (%s) Git status is read again",
+    async (reason) => {
+      mockDiffFiles();
+      let answer: (status: GitRepositoryStatusResponse) => void = () => undefined;
+      vi.mocked(fetchGitStatus)
+        .mockResolvedValueOnce({
+          ...availableGitStatus([]),
+          available: false,
+          state: "unavailable",
+          reason,
+        })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+        );
+      render(<FilesWidget root="/diff-repo" />);
+      const failed = reason === "timeout" ? "Reading Git status timed out." : "Git unavailable";
+      expect(await screen.findByText(failed)).toBeInTheDocument();
+
+      window.dispatchEvent(new Event("focus"));
+
+      expect(await screen.findByText("Git status loading")).toBeInTheDocument();
+      expect(screen.queryByText("Git unavailable")).toBeNull();
+      await act(async () => {
+        answer(availableGitStatus([]));
+        await Promise.resolve();
+      });
+      expect(await screen.findByText(/^Git main/u)).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the last good Git status visible while it is read again", async () => {
+    mockDiffFiles();
+    let answer: (status: GitRepositoryStatusResponse) => void = () => undefined;
+    vi.mocked(fetchGitStatus)
+      .mockResolvedValueOnce(availableGitStatus([]))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+    render(<FilesWidget root="/diff-repo" />);
+    const summary = await screen.findByText(/^Git main/u);
+
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+
+    expect(summary).toBeInTheDocument();
+    expect(screen.queryByText("Git status loading")).toBeNull();
+    await act(async () => {
+      answer(availableGitStatus([]));
+      await Promise.resolve();
+    });
+  });
+
   it("gives up a Git status read the server never answers so the next refresh starts a fresh one (#4795)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
@@ -619,6 +692,7 @@ describe("FilesWidget", () => {
         await vi.advanceTimersByTimeAsync(75_000);
       });
       expect(signals[0]?.aborted).toBe(true);
+      expect(screen.getByText("Reading Git status timed out.")).toBeInTheDocument();
 
       window.dispatchEvent(new Event("focus"));
       await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
@@ -1283,6 +1357,24 @@ describe("FilesWidget", () => {
     await act(async () => pending.resolve(diffResponse("first.ts", "+late body")));
 
     expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+  });
+
+  it("retries a timed-out Files diff against the same selection", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff)
+      .mockRejectedValueOnce(new ApiError("GIT_READ_TIMEOUT", "server detail", 504))
+      .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveRole("status");
+    await userEvent.click(
+      within(screen.getByTestId("files-diff-viewer")).getByRole("button", { name: "Retry" }),
+    );
+    expect(await screen.findByText("+recovered")).toBeInTheDocument();
+    expect(vi.mocked(fetchGitDiff).mock.calls.at(-1)?.[0]).toEqual({
+      root: "/diff-repo",
+      path: "first.ts",
+    });
   });
 
   it("keeps a late Files diff response from replacing the newer diff", async () => {

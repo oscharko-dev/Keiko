@@ -1707,7 +1707,7 @@ policy, authority and workspace checks. Seatbelt owns the fallback tree's shutdo
 The fallback also applies to gateway runs when the supervisor or the system extension does not
 start. It has **no Endpoint Security process-exit proof**: the Endpoint Security process guard is
 absent, so no native monitor attests that every descendant has exited, and the run's confinement
-rests on the Seatbelt profile alone. The run records the missing process guard and the UI shows a
+rests on the Seatbelt profile alone. On the `keiko-native` profile the fallback keeps the native resource monitor's sampled bounds: resident memory at a quarter of host memory and 1,024 processes, sampled once per second, after which the member's processes are ended. The `keiko-gateway` profile has no such monitor on the fallback; the gap is tracked in #4947. The run records the missing process guard and the UI shows a
 calm hint (no red, no blocked colour), worded to be true during and after the run. The packaged runtime's
 signature, seal and qualification receipt still verify before any run is offered. A missing Seatbelt
 backend or an ambiguous supervisor outcome leaves the launch fail-closed. The gateway-only

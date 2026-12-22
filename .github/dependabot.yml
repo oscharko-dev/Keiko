@@ -1,4 +1,8 @@
 version: 2
+# Security updates only (owner decision, 2026-12-22): `open-pull-requests-limit: 0` stops every
+# routine version update and leaves security updates untouched. Each version pull request ran the full
+# required-check matrix and took hosted runners from the pull request in review. Version updates are
+# collected about once a month in one pull request of our own (CONTRIBUTING.md, "Dependency updates").
 updates:
   - package-ecosystem: npm
     directory: /
@@ -6,7 +10,7 @@ updates:
       interval: daily
       time: "05:00"
       timezone: Europe/Berlin
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     commit-message:
       prefix: deps
       include: scope
@@ -15,13 +19,8 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-      # One pull request per day for every npm version update (owner decision, 2026-09-25): thirteen
-      # single-bump pull requests each ran a full required-check matrix and filled the free plan's
-      # 20-job hosted-runner queue ahead of a release publish. Security updates keep their own group.
-      npm-version-updates:
-        applies-to: version-updates
-        patterns:
-          - "*"
+    # What the monthly collection must hold back, and why. It also applies the moment version updates
+    # are switched on again.
     ignore:
       # Holds are written with `update-types`, never `versions`: Dependabot applies a `versions`
       # range to security updates too, so a fix released only inside a held range would open no
@@ -109,17 +108,9 @@ updates:
       interval: daily
       time: "05:30"
       timezone: Europe/Berlin
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     commit-message:
       prefix: ci
       include: scope
-    groups:
-      # Same owner decision for pinned actions: one pull request per day carrying every action bump,
-      # which also keeps `github/codeql-action/init` and `/analyze` moving together (the closeout
-      # document records why a one-sided CodeQL bump is a problem).
-      actions-version-updates:
-        applies-to: version-updates
-        patterns:
-          - "*"
     cooldown:
       default-days: 7

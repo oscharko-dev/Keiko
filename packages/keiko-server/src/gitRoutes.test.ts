@@ -137,6 +137,77 @@ afterEach(async () => {
 });
 
 describe("one deadline for a whole Git read (#4795)", () => {
+  it.each([
+    ["status", handleGitStatus, "status"],
+    ["branches", handleGitBranches, "for-each-ref"],
+    ["summary", handleGitSummary, "status"],
+    ["remotes", handleGitRemotes, "remote"],
+    ["history", handleGitHistory, "log"],
+  ] as const)(
+    "refuses partial %s after the deadline even when Git exits zero",
+    async (route, handle, command) => {
+      const activity = captureActivityLog();
+      const runner = vi.fn<GitProcessRunner>((args) => {
+        if (args.includes(command)) {
+          return Promise.resolve({ ...ok(""), timedOut: true, truncated: true });
+        }
+        return Promise.resolve(ok(args.includes("rev-parse") ? `${root}\n` : ""));
+      });
+      const base = deps(runner);
+      const result = await handle(
+        ctx(`/api/git/${route}?root=${encodeURIComponent(root)}`, "close-race"),
+        { ...base, gitRouteOptions: { ...base.gitRouteOptions, activityLog: activity.sink } },
+      );
+      expect(activity.withOp("git.process.failed")[0]).toMatchObject({
+        correlationId: "close-race",
+        errorKind: "timeout",
+        extra: { failureKind: "timeout", exitCode: 0, timedOut: true, truncated: true },
+      });
+      expect(result).toMatchObject({ status: 200, body: { available: false, reason: "timeout" } });
+    },
+  );
+
+  it.each([
+    [
+      "diff",
+      handleGitDiff,
+      "diff?scope=worktree&",
+      { status: 200, body: { available: false, reason: "git-missing" } },
+    ],
+    [
+      "structured diff",
+      handleGitStructuredDiff,
+      "diff/structured?scope=unstaged&",
+      { status: 500, body: { error: { code: "GIT_DIFF_FAILED" } } },
+    ],
+    [
+      "blame",
+      handleGitBlame,
+      "blame?path=app.ts&startLine=1&maxLines=1&",
+      { status: 500, body: { error: { code: "GIT_BLAME_FAILED" } } },
+    ],
+  ] as const)(
+    "preserves launch failure when the %s deadline races spawn",
+    async (_name, handle, path, expected) => {
+      const activity = captureActivityLog();
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(ok(`${root}\n`))
+        .mockResolvedValue({ ...fail("spawn git ENOENT", 127), timedOut: true, truncated: true });
+      const base = deps(runner);
+      const result = await handle(
+        ctx(`/api/git/${path}root=${encodeURIComponent(root)}`, "launch-race"),
+        { ...base, gitRouteOptions: { ...base.gitRouteOptions, activityLog: activity.sink } },
+      );
+      expect(activity.withOp("git.process.failed")[0]).toMatchObject({
+        correlationId: "launch-race",
+        errorKind: "unavailable",
+        extra: { failureKind: "git-missing", exitCode: 127, timedOut: true },
+      });
+      expect(result).toMatchObject(expected);
+    },
+  );
+
   it("gives each run the time left and settles a run after the deadline without starting Git", async () => {
     let clock = 0;
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
@@ -225,6 +296,26 @@ describe("one deadline for a whole Git read (#4795)", () => {
     }
   });
 
+  it.each([
+    ["structured diff", handleGitStructuredDiff, "/api/git/diff/structured?scope=unstaged&"],
+    ["blame", handleGitBlame, "/api/git/blame?path=app.ts&startLine=1&maxLines=1&"],
+  ] as const)(
+    "never returns an empty %s when repository resolution times out",
+    async (_name, handle, path) => {
+      const runner = vi.fn<GitProcessRunner>();
+      const result = await handle(
+        ctx(`${path}root=${encodeURIComponent(root)}`, "membership-timeout"),
+        deps(runner),
+        { runner, readDeadlineMs: 0 },
+      );
+      expect(runner).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        status: 504,
+        body: { error: { code: "GIT_READ_TIMEOUT", correlationId: "membership-timeout" } },
+      });
+    },
+  );
+
   it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
     const activity = captureActivityLog();
@@ -243,7 +334,7 @@ describe("one deadline for a whole Git read (#4795)", () => {
 
     expect(runner).not.toHaveBeenCalled();
     expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({ available: false });
+    expect(result.body).toMatchObject({ available: false, reason: "timeout" });
     // The log tells a spent read deadline (Git never started) apart from a Git that hung.
     const failures = activity.withOp("git.process.failed");
     expect(failures.length).toBeGreaterThan(0);
@@ -1622,6 +1713,11 @@ describe("GET /api/git/diff", () => {
       );
 
       expect(response.status).not.toBe(200);
+      if (result.timedOut)
+        expect(response).toMatchObject({
+          status: 504,
+          body: { error: { code: "GIT_READ_TIMEOUT" } },
+        });
     },
   );
 
@@ -2299,8 +2395,13 @@ describe("GET /api/git/diff/structured", () => {
       );
 
       expect(result).toMatchObject({
-        status: 500,
-        body: { error: { code: "GIT_DIFF_FAILED", correlationId: "cid-diff-operational" } },
+        status: failure.timedOut ? 504 : 500,
+        body: {
+          error: {
+            code: failure.timedOut ? "GIT_READ_TIMEOUT" : "GIT_DIFF_FAILED",
+            correlationId: "cid-diff-operational",
+          },
+        },
       });
       expect(JSON.stringify(result.body)).not.toContain("private/repository");
     },
@@ -2522,8 +2623,13 @@ describe("GET /api/git/blame", () => {
       );
 
       expect(result).toMatchObject({
-        status: 500,
-        body: { error: { code: "GIT_BLAME_FAILED", correlationId: "cid-blame-operational" } },
+        status: failure.timedOut ? 504 : 500,
+        body: {
+          error: {
+            code: failure.timedOut ? "GIT_READ_TIMEOUT" : "GIT_BLAME_FAILED",
+            correlationId: "cid-blame-operational",
+          },
+        },
       });
       expect(JSON.stringify(result.body)).not.toContain("private/repository");
     },

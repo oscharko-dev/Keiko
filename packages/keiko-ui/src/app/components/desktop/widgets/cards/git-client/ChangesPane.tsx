@@ -109,11 +109,11 @@ interface ChangesPaneProps {
   readonly stagingBusy: boolean;
   readonly stagingOutcome: GitMutationOutcome | null;
   readonly stagingError: string | null;
-  readonly history: GitHistoryResponse | null;
+  readonly history: { readonly response: GitHistoryResponse | null; readonly retry: () => void };
   readonly historyLoading: boolean;
   readonly historyError: string | null;
   readonly historyLoadingMore: boolean;
-  readonly historyLoadMoreError: string | null;
+  readonly historyLoadMoreError: "timeout" | "failed" | null;
   // #3650: the server bounds how far history can page; once a Load-more request comes back
   // clamped to that ceiling, further clicks would only replay the same final page forever.
   readonly historyLimitReached: boolean;
@@ -258,13 +258,14 @@ export function ChangesPane({
         }}
       >
         <HistoryPane
-          history={history}
+          history={history.response}
           loading={historyLoading}
           error={historyError}
           loadingMore={historyLoadingMore}
           loadMoreError={historyLoadMoreError}
           limitReached={historyLimitReached}
           onLoadMore={onLoadMoreHistory}
+          onRetry={history.retry}
           selectedSha={selectedCommitSha}
           onSelect={onSelectCommit}
         />
@@ -429,10 +430,12 @@ function ChangesList({
 // #3653: a rejected status read used to render as a plain, dead-end error paragraph with no way
 // to retry. Extracted so `changesListUnavailableState` stays under the repo's line budget.
 function StatusErrorState({
+  timedOut,
   statusError,
   onRetryStatus,
   t,
 }: {
+  readonly timedOut: boolean;
   readonly statusError: string;
   readonly onRetryStatus: () => void;
   readonly t: ReturnType<typeof useOptionalWidgetTranslate>;
@@ -442,9 +445,9 @@ function StatusErrorState({
       className="rv-empty"
       style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}
     >
-      <p role="alert" style={{ margin: 0 }}>
+      <output role={timedOut ? undefined : "alert"} style={{ margin: 0 }}>
         {statusError}
-      </p>
+      </output>
       <button
         type="button"
         style={{ ...SECONDARY_BTN, alignSelf: "flex-start" }}
@@ -517,7 +520,14 @@ function changesListUnavailableState(
   t: ReturnType<typeof useOptionalWidgetTranslate>,
 ): ReactNode | null {
   if (statusError !== null) {
-    return <StatusErrorState statusError={statusError} onRetryStatus={onRetryStatus} t={t} />;
+    return (
+      <StatusErrorState
+        timedOut={status?.reason === "timeout"}
+        statusError={statusError}
+        onRetryStatus={onRetryStatus}
+        t={t}
+      />
+    );
   }
   if (statusLoading && status === null) {
     return (

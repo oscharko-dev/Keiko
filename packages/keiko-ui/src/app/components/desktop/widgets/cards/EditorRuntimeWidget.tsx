@@ -208,7 +208,7 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
-import { bffRequestErrorKind } from "@/lib/http";
+import { bffRequestErrorKind, isGitReadTimeout } from "@/lib/http";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { useEditorThemeVariant } from "../../hooks/useEditorThemeVariant";
 import { useModalInteractionLock } from "../../hooks/useModalInteractionLock";
@@ -1648,6 +1648,70 @@ function editorLoadErrorMessage(
     : state.message;
 }
 
+type SurfaceReveal = EditorSurfaceProps["revealRequest"];
+
+// The sources retain their last requests across renders. Only a new request can take
+// the cursor from a more recent jump, regardless of which control issued that jump.
+function useLatestSurfaceReveal(
+  target: string | null,
+  file: string | undefined,
+  line: SurfaceReveal,
+  ...jumps: readonly (EditorOutlineRevealRequest | undefined)[]
+): SurfaceReveal {
+  // Retain a slot per source so switching files cannot make an old jump look new.
+  const requests = [line, ...jumps.map((jump) => (jump?.file === file ? jump : undefined))];
+  const ids = requests.map((request) => request?.id);
+  const [last, setLast] = useState(() => ({
+    target,
+    ids,
+    selected: requests.find((request) => request !== undefined)?.id,
+  }));
+  const changedTarget = last.target !== target;
+  if (!changedTarget && ids.every((id, index) => id === last.ids[index])) {
+    return requests.find((request) => request?.id === last.selected);
+  }
+  const fresh = requests.find(
+    (request, index) => request !== undefined && (changedTarget || request.id !== last.ids[index]),
+  );
+  const current = fresh ?? requests.find((request) => request?.id === last.selected);
+  setLast({ target, ids, selected: current?.id });
+  return current;
+}
+
+// A Git deadline can affect the status, the change markers, or a requested blame annotation.
+// Each reader retires its own retry with its request. A manual retry never enables blame.
+function useEditorGitRetry(): {
+  readonly observeDeadline: (result: unknown, signal: AbortSignal, retry: () => void) => void;
+  readonly retry: (() => void) | undefined;
+} {
+  const [pending, setPending] = useState<ReadonlyMap<AbortSignal, () => void>>(new Map());
+  const observeDeadline = useCallback(
+    (result: unknown, signal: AbortSignal, retry: () => void): void => {
+      if (signal.aborted || !isGitReadTimeout(result)) return;
+      setPending((current) => new Map(current).set(signal, retry));
+      signal.addEventListener(
+        "abort",
+        () => {
+          setPending((current) => {
+            if (!current.has(signal)) return current;
+            const next = new Map(current);
+            next.delete(signal);
+            return next;
+          });
+        },
+        { once: true },
+      );
+    },
+    [],
+  );
+  const retry = (): void => {
+    setPending(new Map());
+    const live = [...pending].filter(([signal]) => !signal.aborted);
+    for (const run of new Set(live.map(([, action]) => action))) run();
+  };
+  return { observeDeadline, retry: pending.size === 0 ? undefined : retry };
+}
+
 function EditorRuntimeWidget({
   windowId,
   sessionActive = true,
@@ -1920,6 +1984,8 @@ function EditorRuntimeWidget({
   useEffect(() => setFileHistoryOpen(false), [file, root]);
   const [formatRequestNonce, setFormatRequestNonce] = useState(0);
   const [gitGutterRefreshNonce, setGitGutterRefreshNonce] = useState(0);
+  const { observeDeadline, retry: retryGitRead } = useEditorGitRetry();
+  const refreshGit = useCallback((): void => setGitGutterRefreshNonce((value) => value + 1), []);
   const [gitGutterPeek, setGitGutterPeek] = useState<EditorGitGutterPeek | null>(null);
   // GEN-UI-INTERACTION-003: the Save toolbar button stays in the tab order with
   // aria-disabled (not native disabled) and guard their onClick internally, so activating one while
@@ -1937,27 +2003,27 @@ function EditorRuntimeWidget({
     if (root === undefined) {
       return;
     }
-    let cancelled = false;
+    const request = new AbortController();
     fetchGitStatus(root)
       .then((status) => {
-        if (!cancelled) {
-          setWorkspaceGitSummary(
-            status.available
-              ? {
-                  requestedRoot: root,
-                  repositoryRoot: status.repositoryRoot ?? status.root,
-                }
-              : null,
-          );
-        }
+        if (request.signal.aborted) return;
+        observeDeadline(status, request.signal, refreshGit);
+        setWorkspaceGitSummary(
+          status.available
+            ? {
+                requestedRoot: root,
+                repositoryRoot: status.repositoryRoot ?? status.root,
+              }
+            : null,
+        );
       })
-      .catch(() => {
-        if (!cancelled) setWorkspaceGitSummary(null);
+      .catch((error: unknown) => {
+        if (request.signal.aborted) return;
+        observeDeadline(error, request.signal, refreshGit);
+        setWorkspaceGitSummary(null);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [root, gitGutterRefreshNonce]);
+    return () => request.abort();
+  }, [root, gitGutterRefreshNonce, observeDeadline, refreshGit]);
   const activeWorkspaceGitSummary =
     workspaceGitSummary?.requestedRoot === root ? workspaceGitSummary : null;
   const workspaceGitRepositoryRoot = activeWorkspaceGitSummary?.repositoryRoot ?? null;
@@ -1986,7 +2052,7 @@ function EditorRuntimeWidget({
   // Issue #1205: live cursor and diagnostic-count state backing the unified status bar.
   const [cursor, setCursor] = useState<EditorPosition | null>(null);
   const [callHierarchyRevealRequest, setCallHierarchyRevealRequest] = useState<
-    { readonly id: string; readonly range: EditorRange } | undefined
+    EditorOutlineRevealRequest | undefined
   >(undefined);
   const callHierarchyRevealSeqRef = useRef(0);
   const [diagnosticsSummary, setDiagnosticsSummary] = useState<EditorDiagnosticsSummary | null>(
@@ -2124,6 +2190,7 @@ function EditorRuntimeWidget({
     setOutlineSymbols([]);
     setOutlineLoading(false);
     setSymbolRevealRequest(undefined);
+    setCallHierarchyRevealRequest(undefined);
     symbolCacheRef.current = null;
     // Switching the active file leaves any per-file recovery-compare view or pending reload
     // confirmation; both are scoped to the file that opened them.
@@ -3540,6 +3607,7 @@ function EditorRuntimeWidget({
       if (location.path === file) {
         callHierarchyRevealSeqRef.current += 1;
         setCallHierarchyRevealRequest({
+          file: location.path,
           id: `call-hierarchy:${String(callHierarchyRevealSeqRef.current)}`,
           range: location.range,
         });
@@ -3677,7 +3745,10 @@ function EditorRuntimeWidget({
         const [staged, unstaged] = await Promise.all([
           fetchGitStructuredDiff({ root, path: file, scope: "staged" }, signal),
           fetchGitStructuredDiff({ root, path: file, scope: "unstaged" }, signal),
-        ]);
+        ]).catch((error: unknown) => {
+          observeDeadline(error, signal, refreshGit);
+          throw error;
+        });
         return {
           staged: hunksForPath(staged, file),
           unstaged: hunksForPath(unstaged, file),
@@ -3685,7 +3756,7 @@ function EditorRuntimeWidget({
       },
       onPeek: setGitGutterPeek,
     };
-  }, [file, largeFileDegraded, root, sourceControlT]);
+  }, [file, largeFileDegraded, root, sourceControlT, observeDeadline, refreshGit]);
   const editorBlame = useMemo<EditorBlameHost | undefined>(() => {
     if (
       root === undefined ||
@@ -3710,12 +3781,21 @@ function EditorRuntimeWidget({
           commit: line.commitHash.slice(0, 8),
         }),
       formatAge: (authorTime: string) => relativeAge(locale, authorTime),
-      resolve: async () => {
+      resolve: async (signal, retry) => {
         const response = await fetchGitBlame({
           root,
           path: file,
           startLine: 1,
           maxLines: GIT_EDITOR_BLAME_MAX_LINES,
+        }).catch((error: unknown) => {
+          if (
+            signal !== undefined &&
+            retry !== undefined &&
+            activeSessionKeyRef.current === sessionKey
+          ) {
+            observeDeadline(error, signal, retry);
+          }
+          throw error;
         });
         return activeSessionKeyRef.current === sessionKey && response.path === file
           ? response
@@ -3723,7 +3803,7 @@ function EditorRuntimeWidget({
       },
       onCommit: (commitHash: string) => onOpenGitCommit(root, commitHash),
     };
-  }, [file, largeFileDegraded, locale, onOpenGitCommit, root, sourceControlT]);
+  }, [file, largeFileDegraded, locale, onOpenGitCommit, root, sourceControlT, observeDeadline]);
 
   useEffect(() => {
     setGitGutterPeek(null);
@@ -4420,7 +4500,6 @@ function EditorRuntimeWidget({
     setRenameReview(null);
   }, []);
 
-  // Manual navigation reveal requests retain outline and call hierarchy priority.
   const buildLineRevealRequest = (): EditorSurfaceProps["revealRequest"] => {
     if (revealLineStart === undefined) return undefined;
     const end = definedOr(revealLineEnd, revealLineStart);
@@ -4438,14 +4517,14 @@ function EditorRuntimeWidget({
       },
     };
   };
-  const lineRevealRequest = buildLineRevealRequest();
-  const chooseOutlineRevealRequest = (): EditorSurfaceProps["revealRequest"] =>
-    outlineRevealRequest?.file === file ? outlineRevealRequest : symbolRevealRequest;
-  const outlineSelectionRequest = chooseOutlineRevealRequest();
-  const buildSurfaceRevealRequest = (): EditorSurfaceProps["revealRequest"] => {
-    return callHierarchyRevealRequest ?? outlineSelectionRequest ?? lineRevealRequest;
-  };
-  const surfaceRevealRequest = buildSurfaceRevealRequest();
+  const surfaceRevealRequest = useLatestSurfaceReveal(
+    editorSessionKeyOrNull(root, file),
+    file,
+    buildLineRevealRequest(),
+    outlineRevealRequest,
+    symbolRevealRequest,
+    callHierarchyRevealRequest,
+  );
   const callHierarchyLabels = {
     title: optionalT("editor.callHierarchy.title"),
     incoming: optionalT("editor.callHierarchy.incoming"),
@@ -5261,6 +5340,18 @@ function EditorRuntimeWidget({
     </>
   );
 
+  const renderGitReadRetry = (): ReactNode => {
+    if (retryGitRead === undefined) return null;
+    return (
+      <output className="ed-recovery">
+        <span>{optionalT("chat.git.reason.timedOut")}</span>
+        <button type="button" className="ed-reload" onClick={retryGitRead}>
+          {commonT("editor.runtime.retry")}
+        </button>
+      </output>
+    );
+  };
+
   const renderEditorChrome = (): ReactNode => (
     <div className={`editor ${runtimeStyles.themeTokens}`} data-workspace-scroll-owner="virtual">
       <div className="ed-tabs mono">
@@ -5279,6 +5370,7 @@ function EditorRuntimeWidget({
       >
         {toolbarNotice}
       </div>
+      {renderGitReadRetry()}
       {renderWorkspaceWatchBanner()}
       {renderLocalHistoryProtectionBanner()}
       {renderExternalChangeBanner()}

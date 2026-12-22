@@ -12,7 +12,11 @@ export interface EditorBlameLabels {
 }
 
 export interface EditorBlameHost {
-  readonly resolve: () => Promise<GitEditorBlameResponse | null>;
+  /** A retry belongs to the current annotation request. Disabling blame retires both. */
+  readonly resolve: (
+    signal?: AbortSignal,
+    retry?: () => void,
+  ) => Promise<GitEditorBlameResponse | null>;
   readonly labels: EditorBlameLabels;
   readonly describe: (line: GitEditorBlameLine, age: string) => string;
   readonly formatAge: (authorTime: string) => string;
@@ -124,6 +128,7 @@ interface BlameState {
   enabled: boolean;
   disposed: boolean;
   sequence: number;
+  request: AbortController | null;
   lines: Map<number, GitEditorBlameLine>;
   lineIds: string[];
   truncationIds: string[];
@@ -177,9 +182,21 @@ function applyBlame(
   );
 }
 
-function requestBlame(state: BlameState, args: RegisterEditorBlameArgs, request: number): void {
+function retireBlameRequest(state: BlameState): void {
+  state.sequence += 1;
+  state.request?.abort();
+  state.request = null;
+}
+
+function requestBlame(state: BlameState, args: RegisterEditorBlameArgs): void {
+  retireBlameRequest(state);
+  const request = state.sequence;
+  state.request = new AbortController();
+  const retry = (): void => {
+    if (state.enabled && !state.disposed && state.sequence === request) requestBlame(state, args);
+  };
   void args
-    .resolve()
+    .resolve(state.request.signal, retry)
     .then((response) => {
       if (response === null || state.disposed || !state.enabled || request !== state.sequence)
         return;
@@ -193,9 +210,11 @@ function requestBlame(state: BlameState, args: RegisterEditorBlameArgs, request:
 
 function toggleBlame(state: BlameState, args: RegisterEditorBlameArgs): void {
   state.enabled = !state.enabled;
-  const request = ++state.sequence;
-  if (state.enabled) requestBlame(state, args, request);
-  else clearBlame(state, args);
+  if (state.enabled) requestBlame(state, args);
+  else {
+    retireBlameRequest(state);
+    clearBlame(state, args);
+  }
 }
 
 function openBlameLine(state: BlameState, args: RegisterEditorBlameArgs, lineNumber: number): void {
@@ -211,7 +230,7 @@ function openBlameLine(state: BlameState, args: RegisterEditorBlameArgs, lineNum
 // re-enabling requires an explicit re-toggle that fetches fresh data for the new model (matching
 // diagnostics-bridge.ts's model-swap handling).
 function handleModelSwap(state: BlameState, args: RegisterEditorBlameArgs): void {
-  state.sequence += 1;
+  retireBlameRequest(state);
   clearBlame(state, args);
   state.enabled = false;
 }
@@ -221,6 +240,7 @@ function createBlameState(): BlameState {
     enabled: false,
     disposed: false,
     sequence: 0,
+    request: null,
     lines: new Map(),
     lineIds: [],
     truncationIds: [],
@@ -262,7 +282,7 @@ export function registerEditorBlame(args: RegisterEditorBlameArgs): EditorBlameB
     dispose(): void {
       state.disposed = true;
       state.enabled = false;
-      state.sequence += 1;
+      retireBlameRequest(state);
       mouse.dispose();
       modelChange.dispose();
       toggleAction.dispose();

@@ -922,6 +922,7 @@ describe("workspace widget renderer registry", () => {
       activeFilePath: "src/app.ts",
       activeDirectoryPath: "/repo/src",
       resolvedRoot: "/repo",
+      selectionRoot: "/repo",
     });
     expect(screen.queryByRole("button", { name: "Change root" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open file" }));

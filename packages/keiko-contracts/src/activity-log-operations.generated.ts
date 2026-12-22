@@ -7695,6 +7695,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "status-read",
           "branches-read",
           "summary-read",
+          "remotes-read",
         ],
       },
       gitClientOperationOutcome: {
@@ -8119,6 +8120,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "status-read",
           "branches-read",
           "summary-read",
+          "remotes-read",
           "repository-clone",
           "repository-register",
         ],
@@ -8160,6 +8162,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "status-read",
           "branches-read",
           "summary-read",
+          "remotes-read",
         ],
       },
       outcome: {

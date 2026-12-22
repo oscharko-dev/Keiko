@@ -734,21 +734,29 @@ describe("GET /api/git/history", () => {
     });
   });
 
-  it("returns empty history for a repository with no commits", async () => {
-    const runner = vi
-      .fn<GitProcessRunner>()
-      .mockResolvedValueOnce(ok(`${root}\n`))
-      .mockResolvedValueOnce(
-        fail("fatal: your current branch 'main' does not have any commits yet"),
+  // An empty-repository diagnostic from a run the deadline ended proves nothing: the read is incomplete.
+  it.each([
+    ["reports empty history", undefined, { available: true, entries: [] }],
+    ["reports the timeout", true, { available: false, reason: "timeout", entries: [] }],
+  ] as const)(
+    "%s when an exit-128 empty-repository diagnostic has timedOut=%s",
+    async (_name, timedOut, expected) => {
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(ok(`${root}\n`))
+        .mockResolvedValueOnce({
+          ...fail("fatal: your current branch 'main' does not have any commits yet", 128),
+          ...(timedOut === undefined ? {} : { timedOut }),
+        });
+
+      const result = await handleGitHistory(
+        ctx(`/api/git/history?root=${encodeURIComponent(root)}`),
+        deps(runner),
       );
 
-    const result = await handleGitHistory(
-      ctx(`/api/git/history?root=${encodeURIComponent(root)}`),
-      deps(runner),
-    );
-
-    expect(result.body).toMatchObject({ available: true, entries: [] });
-  });
+      expect(result.body).toMatchObject(expected);
+    },
+  );
 
   it("rejects a non-integer limit with a 400", async () => {
     const runner = vi.fn<GitProcessRunner>();

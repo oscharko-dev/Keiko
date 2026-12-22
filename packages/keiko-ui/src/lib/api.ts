@@ -2157,9 +2157,12 @@ export async function fetchGitHistory(input: {
   return api.fetchGitHistory(fetchJson, input);
 }
 
-export async function fetchGitRemotes(root: string): Promise<GitRemotesResponse> {
-  const api = await loadGitWorkbenchApi("git-read");
-  return api.fetchGitRemotes(fetchJson, root);
+export async function fetchGitRemotes(
+  root: string,
+  options?: GitReadRequestOptions,
+): Promise<GitRemotesResponse> {
+  const api = await loadGitWorkbenchApi("git-read", options?.correlationId);
+  return api.fetchGitRemotes(fetchJson, root, options);
 }
 
 export async function fetchGitDiff(
