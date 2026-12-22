@@ -133,7 +133,10 @@ describe("production portable runtime platform attestation", () => {
       result: "passed",
     });
     expect(runner.calls[0]?.args).toEqual(runner.calls[1]?.args);
-    expect(runner.calls[0]?.args.at(-1)).toContain("Write-Output $s.SignerCertificate.Thumbprint");
+    expect(runner.calls[0]?.args.at(-1)).toContain(
+      "Microsoft.PowerShell.Security\\Get-AuthenticodeSignature",
+    );
+    expect(runner.calls[0]?.args.at(-1)).toMatch(/;\$s\.SignerCertificate\.Thumbprint$/u);
     expect(runner.calls[2]?.options.env).not.toHaveProperty("KEIKO_SIGNER_TARGET");
     expect(runner.calls[0]?.options.env.KEIKO_SIGNER_TARGET).toBe(
       realpathSync(join(installRoot, "Keiko.exe")),
