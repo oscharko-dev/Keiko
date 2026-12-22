@@ -221,10 +221,20 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     expect(outcomes(result)).toEqual(["success", "failure"]);
   });
 
-  it("takes the prepared install once and repeats the command for real afterwards", async () => {
+  it("takes the prepared install once, and only on the manifests it was made from", async () => {
+    const commit = {
+      run: `git init -q . && echo {} > package.json && git add package.json &&
+        git -c user.name=a -c user.email=a@b.invalid commit -qm a`,
+    };
     const install = { run: "exit 9\n" };
-    const spec = specOf([install, install], { prepared: true, installCommand: "exit 9" });
-    expect(outcomes(await runJob(spec))).toEqual(["success", "failure"]);
+    const manifests = "100644 blob 0967ef424bce6791893e9a57bb952f80fd536e93\tpackage.json";
+    const prepared = { prepared: true, installCommand: "exit 9", manifests };
+    const spec = specOf([commit, install, install], prepared);
+    expect(outcomes(await runJob(spec))).toEqual(["success", "success", "failure"]);
+    const other = { run: `echo '{ }' > package.json && git add . && git commit -qm b --amend` };
+    const identity = { GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@b.invalid" };
+    const changed = specOf([{ ...other, env: identity }, install], prepared);
+    expect(outcomes(await runJob(changed))).toEqual(["success", "failure"]);
   });
 
   it("stores and fetches artifacts with GitHub's file layout", async () => {

@@ -65,17 +65,38 @@ function checkout(inputs, job) {
   git("remote", "add", "origin", origin);
   const source = checkoutSource(inputs.ref || job.sha);
   const target = `+${source}:refs/remotes/pull/${String(job.pullNumber)}/merge`;
-  if (inputs["fetch-depth"] === "0") {
+  const depth = inputs["fetch-depth"] || "1";
+  if (depth === "0") {
     // The whole history is asked for: borrow the origin's objects instead of copying them per job.
     const objects = join(fileURLToPath(origin), "objects");
     writeFileSync(join(workspace, ".git", "objects", "info", "alternates"), `${objects}\n`);
     const everything = ["+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"];
     git("fetch", "--quiet", "origin", ...everything, target);
   } else {
-    git("fetch", "--quiet", "--no-tags", "--depth=1", "origin", target);
+    git("fetch", "--quiet", "--no-tags", `--depth=${depth}`, "origin", target);
   }
   git("checkout", "--quiet", "--force", "--detach", target.split(":")[1]);
   return OK;
+}
+
+const MANIFESTS = ["package.json", "package-lock.json", ".npmrc"];
+
+/** The rows of `git ls-tree -r` that decide what an install writes. Equal rows, equal install. */
+export function manifestRows(tree) {
+  return tree
+    .split("\n")
+    .filter((row) => MANIFESTS.includes(row.split("\t").at(-1).split("/").at(-1)))
+    .join("\n");
+}
+
+/** True when the workspace holds the manifests the prepared image was installed from. */
+export function matchesPreparedTree(job) {
+  const tree = execFileSync(job.git, ["ls-tree", "-r", "HEAD"], {
+    cwd: job.paths.workspace,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return manifestRows(tree) === job.manifests;
 }
 
 // ---- actions/setup-node ------------------------------------------------------------------------

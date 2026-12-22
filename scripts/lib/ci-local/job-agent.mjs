@@ -11,7 +11,7 @@ import { text } from "node:stream/consumers";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
-import { localAction } from "./actions.mjs";
+import { localAction, matchesPreparedTree } from "./actions.mjs";
 import {
   evaluateCondition,
   expressionScope,
@@ -240,7 +240,8 @@ class Job {
   /** The image was built by this same command on this same lockfile, so it is not repeated. */
   installsPreparedTree(step) {
     if (!this.spec.prepared || step.run.trim() !== this.spec.installCommand) return false;
-    if (this.installed === true) return false;
+    // A job can check out another commit than the candidate, whose install would differ.
+    if (this.installed === true || !matchesPreparedTree(this.spec)) return false;
     this.installed = true;
     console.log("Dependencies come from the image this run installed once with this command.");
     return true;

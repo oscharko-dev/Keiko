@@ -19,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
+import { setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -43,6 +44,7 @@ const LINUX_PATHS = Object.freeze({
 const KEPT_IMAGES = 3;
 const CACHE_VOLUME = "keiko-ci-cache";
 const DISPOSE_ATTEMPTS = 5;
+const DRAIN_MS = 2_000;
 // bubblewrap creates user namespaces and mounts a fresh /proc; Docker's default profile refuses both.
 // Only a job that prepares the sandbox gets them. Local containers only (docs/qa/local-gates.md).
 const SANDBOX_OPTIONS = ["seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"];
@@ -63,6 +65,13 @@ function runLogged(command, args, { log, input, started, ...options }) {
   return new Promise((resolveExit, reject) => {
     child.once("error", reject);
     child.once("close", (code) => resolveExit(code ?? 1));
+    child.once("exit", () => {
+      // A program a job left running keeps the output open. It must not keep the run waiting.
+      const close = () => {
+        for (const stream of [child.stdout, child.stderr]) stream.destroy();
+      };
+      setTimeout(close, DRAIN_MS).unref();
+    });
   });
 }
 
@@ -111,6 +120,7 @@ function agentSpec(job, contexts, paths, machine, tools) {
     sha: contexts.github.sha,
     pullNumber: contexts.github.event.number,
     installCommand: INSTALL_COMMAND,
+    manifests: tools.manifests,
     prepared: job.prepared && tools.prepared === true,
     git: tools.git,
     node: tools.node,
@@ -234,6 +244,7 @@ export class LinuxLane {
    * not an error here: the jobs then install themselves and report it.
    */
   async prepare({ origin, manifests, sha }) {
+    this.manifests = manifests;
     const log = createWriteStream(join(this.directory, "prepare.log"));
     const recipe = readFileSync(RUNNER_FILE);
     const runner = `keiko-ci-runner:${digest(recipe)}`;
@@ -278,7 +289,12 @@ export class LinuxLane {
   async execute(job, log) {
     const name = `keiko-ci-${this.runId}-${digest(job.key)}`;
     const machine = { os: "Linux", arch: this.limits.arch.toUpperCase() };
-    const tools = { git: "/usr/bin/git", node: "/usr/local/bin/node", prepared: this.prepared };
+    const tools = {
+      git: "/usr/bin/git",
+      node: "/usr/local/bin/node",
+      prepared: this.prepared,
+      manifests: this.manifests,
+    };
     const spec = agentSpec(job, this.contexts, LINUX_PATHS, machine, tools);
     const options = this.containerArguments(name, job.sandbox === true);
     const code = await this.client(options, log, JSON.stringify(spec));

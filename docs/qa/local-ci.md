@@ -39,6 +39,15 @@ The headline says `PASSED: every job` only when nothing was left unchecked. Othe
 CHECKED`, never under `PASSED`. A job whose condition is false is listed under `SKIPPED`, so every job of
 the workflows appears in the report.
 
+## The quick check
+
+`npm run check:before-push` runs the repository checks of the same workflows without containers, tests or
+lint, in this checkout and in a few minutes. It builds the packages and the UI once, because evidence such as
+the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
+evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
+reason. A check added to a workflow is included without a change here. The result covers your branch as it
+is, so merge `dev` first; the command warns when `dev` has moved on.
+
 ## Where the checks come from
 
 There is no list of checks. The command parses every workflow with a `pull_request` trigger from the

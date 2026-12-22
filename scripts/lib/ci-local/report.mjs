@@ -44,8 +44,8 @@ function verdictOf(failed, green) {
   return green.length > 0 ? "passed" : "nothing";
 }
 
-/** Splits the finished jobs into the lists a reader needs. */
-export function summarize(jobs) {
+/** Splits the jobs into the lists a reader needs. `names` tells the jobs asked for with `--job`. */
+export function summarize(jobs, names = () => true) {
   const ran = jobs.filter((job) => job.result !== undefined);
   const failed = ran.filter((job) => job.result === "failure");
   const green = ran.filter((job) => job.result === "success");
@@ -55,7 +55,7 @@ export function summarize(jobs) {
     partial: green.filter(isPartial),
     skipped: ran.filter((job) => job.result === "skipped"),
     unchecked: [...uncheckedJobs(jobs), ...ran.flatMap(uncheckedSteps)],
-    verdict: verdictOf(failed, green),
+    verdict: verdictOf(failed, green.filter(names)),
   };
 }
 
@@ -70,7 +70,8 @@ export function logTail(path, count = 25) {
 
 function headline(summary) {
   if (summary.failed.length > 0) return `RED: ${String(summary.failed.length)} job(s) failed.`;
-  if (summary.verdict === "nothing") return "NOTHING CHECKED: no job ran here.";
+  if (summary.verdict === "nothing")
+    return "NOTHING CHECKED: none of the jobs you asked for ran here.";
   if (summary.unchecked.length === 0) return "PASSED: every job of this pull request ran here.";
   return "PASSED HERE, BUT NOT COMPLETE: the items under NOT CHECKED still need GitHub.";
 }
@@ -80,9 +81,9 @@ function peakLine(peak) {
   return `Peak load: CPU ${percent(peak.cpu)}, memory ${percent(peak.memory)}, ${String(peak.openFiles)} open files.`;
 }
 
-/** The printed report. `run` is `{ identity, jobs, elapsed, peak, directory }`. */
+/** The printed report. `run` is `{ identity, jobs, names, elapsed, peak, directory }`. */
 export function renderReport(run) {
-  const summary = summarize(run.jobs);
+  const summary = summarize(run.jobs, run.names);
   const rows = [
     `ci-local: ${headline(summary)}`,
     `Head ${run.identity.head}, base ${run.identity.base}, tree ${run.identity.tree}.`,

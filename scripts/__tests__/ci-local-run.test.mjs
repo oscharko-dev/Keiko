@@ -144,6 +144,18 @@ describe("the scheduler", () => {
     expect(jobs["Quick check"].result).toBe("success");
   });
 
+  it("fails only the job whose lane broke", async () => {
+    const lane = recordingLane();
+    const { execute } = lane;
+    lane.execute = (job, log) => {
+      if (job.id === "slow") throw new Error("no result");
+      return execute(job, log);
+    };
+    const jobs = byName(await localRun(lane).run.run());
+    expect(jobs["Slow suite"]).toMatchObject({ result: "failure", crashed: "no result" });
+    expect(jobs["Quick check"].result).toBe("success");
+  });
+
   it("does not run what the caller left out, nor what depends on it", async () => {
     const lane = recordingLane();
     const selects = ({ id }) => ["scope", "quick"].includes(id);

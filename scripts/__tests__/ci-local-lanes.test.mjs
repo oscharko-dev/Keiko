@@ -268,6 +268,18 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     expect(result.steps).toMatchObject([{ outcome: "failure" }]);
   });
 
+  it("does not wait for a program a step left running in its own session", async () => {
+    const left = join(root, "left");
+    const script = `require("node:fs").writeFileSync("${left}", String(process.pid)); setTimeout(() => {}, 60000)`;
+    writeFileSync(join(root, "left.cjs"), script);
+    const start = `require("node:child_process").spawn(process.execPath, ["${join(root, "left.cjs")}"], { detached: true, stdio: "inherit" }).unref()`;
+    writeFileSync(join(root, "start.cjs"), start);
+    const run = `"${process.execPath}" "${join(root, "start.cjs")}"; while [ ! -s "${left}" ]; do sleep 0.05; done`;
+    const result = await macLane().execute(jobOf([{ run }]), logFile());
+    process.kill(Number(readFileSync(left, "utf8")));
+    expect(result.result).toBe("success");
+  });
+
   it.each(["dispose", "Ctrl-C"])("ends the processes of a running job on %s", async (how) => {
     const lane = macLane();
     const started = join(root, "started");

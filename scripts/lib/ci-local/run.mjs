@@ -122,10 +122,20 @@ export class LocalRun {
     this.running.set(job, this.execute(job));
   }
 
+  /** A lane that broke fails its own job; the other jobs still get their answer. */
+  async answer(job, log) {
+    try {
+      return await this.lanes[job.lane].execute(job, log);
+    } catch (error) {
+      if (this.stopped) throw error;
+      return { result: "failure", outputs: {}, steps: [], crashed: error.message };
+    }
+  }
+
   async execute(job) {
     const log = createWriteStream(job.log);
     const started = Date.now();
-    const outcome = await this.lanes[job.lane].execute(job, log);
+    const outcome = await this.answer(job, log);
     log.end();
     await streamFinished(log);
     Object.assign(job, outcome, { elapsed: Date.now() - started });

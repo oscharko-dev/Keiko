@@ -28,7 +28,7 @@ import { ancestors, NOT_SELECTED, triggeredWorkflows } from "./lib/ci-local/plan
 import { exitCode, isPartial, renderReport, summarize } from "./lib/ci-local/report.mjs";
 import { containerBudget, LEAST_MACHINE_BYTES, LoadMonitor } from "./lib/ci-local/resources.mjs";
 import { LocalRun } from "./lib/ci-local/run.mjs";
-import { createShutdown } from "./lib/ci-local/shutdown.mjs";
+import { createShutdown, surviveClosedOutput } from "./lib/ci-local/shutdown.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
@@ -127,16 +127,19 @@ async function dryRun(candidate, environment, parent) {
   return jobs;
 }
 
+/** True when `--job` asked for this job, and for every job without `--job`. */
+function isNamed(wanted, name) {
+  return wanted.length === 0 || wanted.some((text) => name.toLowerCase().includes(text));
+}
+
 /**
  * Which jobs a run with `--job` executes: those whose name contains one of the texts, and every job
  * they need, because they read its outputs.
  */
 export function selection(wanted, plan, workflows) {
   if (wanted.length === 0) return () => true;
-  const named = plan.filter(({ name }) => wanted.some((text) => name.toLowerCase().includes(text)));
-  const missing = wanted.find(
-    (text) => !named.some(({ name }) => name.toLowerCase().includes(text)),
-  );
+  const named = plan.filter(({ name }) => isNamed(wanted, name));
+  const missing = wanted.find((text) => !named.some(({ name }) => isNamed([text], name)));
   if (missing !== undefined) {
     throw new CandidateError(`no job of this pull request has "${missing}" in its name (--list).`);
   }
@@ -154,7 +157,10 @@ function print(line) {
 }
 
 function printPlan(jobs) {
-  print("The plan if the change scope selects everything. A real run can skip more jobs.");
+  print(
+    "The plan if the change selects everything. In a real run the first jobs decide, and their",
+  );
+  print("answers can skip a job listed here or run one listed as skipped.");
   for (const { lane, name, reason, result } of jobs) {
     const place = result === "skipped" ? "skipped" : (lane ?? "not here");
     const row = `${place.padEnd(9)}${name}`;
@@ -166,7 +172,7 @@ function printPlan(jobs) {
 export function unanswered(wanted, jobs) {
   const chosen = jobs.filter(({ reason }) => reason !== NOT_SELECTED);
   return wanted
-    .filter((text) => !chosen.some(({ name }) => name.toLowerCase().includes(text)))
+    .filter((text) => !chosen.some(({ name }) => isNamed([text], name)))
     .map((text) => ({
       key: text,
       name: `--job "${text}"`,
@@ -189,9 +195,7 @@ function createLanes(candidate, context, directory, cacheRoot) {
 
 async function prepareLinux(candidate, lane) {
   sealOrigin(candidate.origin);
-  const manifests = candidate.reader.fingerprint((path) =>
-    /(?:^|\/)(?:package\.json|package-lock\.json|\.npmrc)$/u.test(path),
-  );
+  const manifests = candidate.reader.manifests();
   await lane.prepare({ origin: candidate.origin, manifests, sha: candidate.identity.candidate });
 }
 
@@ -225,9 +229,12 @@ async function measure(candidate, options, context, directory) {
     jobs.push(...unanswered(options.jobs, jobs));
     writeFileSync(timingFile, JSON.stringify(timings, null, 2));
     const { peak } = monitor;
-    return { identity: candidate.identity, jobs, elapsed: Date.now() - started, peak, directory };
+    const names = ({ name }) => isNamed(options.jobs, name);
+    const elapsed = Date.now() - started;
+    return { identity: candidate.identity, jobs, names, elapsed, peak, directory };
   } finally {
-    await dispose();
+    // The answers stand although something could not be removed; the warning says what to look for.
+    await dispose().catch((error) => print(`Warning: ${error.message}`));
   }
 }
 
@@ -273,11 +280,11 @@ async function runIn(directory, options, { docker, repository }) {
     readAction: (path) => candidate.reader.read(`${path}/action.yml`),
   };
   const plan = await dryRun(candidate, environment, directory);
+  const selects = selection(options.jobs, plan, candidate.workflows);
   if (options.list) {
-    printPlan(plan);
+    printPlan(plan.filter(selects));
     return undefined;
   }
-  const selects = selection(options.jobs, plan, candidate.workflows);
   const runId = directory.split("run-").at(-1).toLowerCase();
   const context = { contexts, environment, limits, runId, selects, docker };
   return measure(candidate, options, context, directory);
@@ -294,7 +301,7 @@ export async function main(argv, host) {
     if (!started) return 0;
     writeRecord(run);
     print(`\n${renderReport(run)}`);
-    return exitCode(summarize(run.jobs));
+    return exitCode(summarize(run.jobs, run.names));
   } catch (error) {
     started = !(error instanceof CandidateError);
     throw error;
@@ -305,6 +312,7 @@ export async function main(argv, host) {
 }
 
 if (isMainModule(import.meta.url)) {
+  surviveClosedOutput();
   try {
     process.exitCode = await main(process.argv.slice(2), {
       docker: resolveHostExecutable("docker"),

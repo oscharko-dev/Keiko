@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 
 import { resolveHostExecutable } from "../host-executable.mjs";
+import { manifestRows } from "./actions.mjs";
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "keiko-ci-local",
@@ -139,12 +140,7 @@ export function candidateReader(directory, candidate) {
   return {
     read: (path) => git("show", `${candidate}:${path}`),
     list: (path) => git("ls-tree", "--name-only", `${candidate}:${path}`).split("\n"),
-    /** Mode, blob and path of every file `selects` accepts: equal text means equal content. */
-    fingerprint: (selects) =>
-      git("ls-tree", "-r", candidate)
-        .split("\n")
-        .filter((row) => selects(row.split("\t")[1]))
-        .join("\n"),
+    manifests: () => manifestRows(git("ls-tree", "-r", candidate)),
   };
 }
 

@@ -32,6 +32,11 @@ jobs:
     name: Windows smoke
     runs-on: windows-latest
     steps: [{ run: "true" }]
+  after:
+    name: After Windows
+    needs: [unit, windows]
+    runs-on: ubuntu-latest
+    steps: [{ run: "true" }]
   hotfix:
     name: Hotfix lane
     if: startsWith(github.head_ref, 'hotfix/')
@@ -55,6 +60,7 @@ printf '%s\\n' "$*" >> "$state/calls"
 case "$1" in
   info) [ ! -f "$state/down" ] || exit 1; echo "12 ${String(memory)} aarch64" ;;
   run) case "$*" in *job-agent.mjs*) cat > /dev/null ;; esac ;;
+  volume) [ ! -f "$state/in-use" ] ;;
   cp) case "$2" in *result.json) cp "$state/result.json" "$3" ;; esac ;;
 esac
 `;
@@ -128,6 +134,7 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
       ["Unit tests", "success"],
       ["Windows smoke", "not-checked"],
       ["Hotfix lane", "skipped"],
+      ["After Windows", "not-checked"],
     ]);
     expect(existsSync(join(root, "work", run, "origin.git"))).toBe(false);
     expect(readFileSync(join(root, "state", "calls"), "utf8")).toMatch(/volume rm .*\n$/u);
@@ -147,7 +154,9 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
 
   it("lists the plan without starting a job or keeping a directory", async () => {
     expect(await runMain("--list")).toBe(0);
-    expect(written).toMatch(/linux +Unit tests\nnot here Windows smoke: needs Windows\nskipped +/u);
+    expect(written).toMatch(
+      /linux +Unit tests\nnot here Windows smoke: needs Windows\nskipped +Hotfix lane\nnot here After Windows/u,
+    );
     expect(readFileSync(join(root, "state", "calls"), "utf8")).not.toMatch(/^run/mu);
     expect(runs()).toEqual([]);
   });
@@ -158,13 +167,49 @@ describe.skipIf(process.platform === "win32")("npm run ci:local", () => {
   });
 
   it("refuses to start with a clear reason and leaves nothing behind", async () => {
-    await expect(runMain("--job", "no such")).rejects.toThrow('"no such"');
+    await expect(runMain("--list", "--job", "no such")).rejects.toThrow('"no such"');
     await expect(runMain("--unknown")).rejects.toThrow("--unknown");
     docker = fakeDocker(8 * 1024 ** 3);
     await expect(runMain()).rejects.toThrow("less than 16 GB");
     writeFileSync(join(root, "state", "down"), "");
     await expect(runMain()).rejects.toThrow("Docker is not running");
     expect(runs()).toEqual([]);
+  });
+
+  it("finishes the clean-up although nobody reads its output any more", async () => {
+    const ended = join(root, "ended");
+    const library = JSON.stringify(pathToFileURL(join(LIBRARY, "shutdown.mjs")).href);
+    const script = `
+      import { writeFileSync } from "node:fs";
+      import { setImmediate as turn } from "node:timers/promises";
+      import { createShutdown, surviveClosedOutput } from ${library};
+      surviveClosedOutput();
+      createShutdown(async () => {
+        for (let count = 0; count < 50; count += 1) await turn(console.log("ending"));
+        writeFileSync(${JSON.stringify(ended)}, "");
+      }, console.log);
+      setInterval(() => undefined, 1000);
+      console.log("ready");
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script]);
+    const exit = once(child, "exit");
+    await once(child.stdout, "data");
+    child.stdout.destroy();
+    child.kill("SIGINT");
+    expect(await exit).toEqual([130, null]);
+    expect(existsSync(ended)).toBe(true);
+  });
+
+  it("keeps the report although the volumes could not be removed", async () => {
+    writeFileSync(join(root, "state", "in-use"), "");
+    expect(await runMain()).toBe(0);
+    expect(written).toContain("Warning: could not remove");
+    expect(written).toContain("PASSED HERE");
+  }, 20_000);
+
+  it("does not call a narrowed run passed because of the jobs it only needed", async () => {
+    expect(await runMain("--job", "after windows")).toBe(2);
+    expect(written).toContain("NOTHING CHECKED");
   });
 
   it("finishes the clean-up although Ctrl-C is pressed again", async () => {
