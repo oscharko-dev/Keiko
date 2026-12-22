@@ -103,18 +103,12 @@ describe("programs that protection software replaces", () => {
   });
 
   it("does not take silence for a pass on a machine that lacks the guard", () => {
-    expect(noticeDefect([NOT_NEEDED, undefined], true)).toBe("notice-not-measured");
+    expect(noticeDefect([undefined], true)).toBe("notice-not-measured");
+    expect(noticeDefect([NOT_NEEDED, undefined], true)).toBe("missing-guard-not-named");
     expect(noticeDefect([NOT_NEEDED, CLOSED, QUIET], true)).toBeUndefined();
     expect(replacedVerdict({ ...all, guardMissing: true })).toBe("notice-not-measured");
-    const answers = [
-      "closed-with-0",
-      "tells-why",
-      "refused",
-      "nothing",
-      "step-node-open",
-      undefined,
-    ];
-    expect(answers.map(lacksGuard)).toEqual([true, true, true, false, false, false]);
+    expect(["closed-with-0", "refused", "libraries-refused"].every(lacksGuard)).toBe(true);
+    expect(["nothing", "step-node-open", "quarantined", undefined].some(lacksGuard)).toBe(false);
   });
 
   it("expects the notice once before and once again after a restart", () => {

@@ -258,12 +258,22 @@ async function windowAfterRestart(context, session) {
 /**
  * The notice about a missing guard shows once per start of Keiko: the first window that needs it has
  * it, a person can close it, and no later window brings it back. `notices` are those of one start,
- * in their order; a window that broke has none. On a machine without the guard (`guardMissing`) the
- * runs have to say so themselves, or nobody looked for the notice at all.
+ * in their order; a window that broke has none.
  */
 export function noticeDefect(notices, guardMissing) {
+  const looked = notices.filter((notice) => notice !== undefined);
+  return (guardMissing ? unnamedGuardDefect(looked) : undefined) ?? repeatedNoticeDefect(looked);
+}
+
+/** On a machine without the guard a run that ended in the window has to say that it had none. */
+function unnamedGuardDefect(looked) {
+  if (looked.length === 0) return "notice-not-measured";
+  return looked.some(({ needed }) => needed) ? undefined : "missing-guard-not-named";
+}
+
+function repeatedNoticeDefect(looked) {
   let closed = false;
-  for (const notice of notices.filter((entry) => entry !== undefined)) {
+  for (const notice of looked) {
     const { needed, shown } = notice;
     if (shown && !needed) return "notice-without-a-reason";
     if (shown && closed) return "notice-came-back";
@@ -272,7 +282,12 @@ export function noticeDefect(notices, guardMissing) {
     if (defect !== undefined) return defect;
     closed = true;
   }
-  return guardMissing && !closed ? "notice-not-measured" : undefined;
+  return undefined;
+}
+
+function noticesDefect({ coding, maven = [], window, guardMissing }) {
+  const before = [...coding, ...maven].map((answer) => answer?.notice);
+  return noticeDefect(before, guardMissing) ?? noticeDefect([window?.notice], guardMissing);
 }
 
 function firstNoticeDefect({ shown, closable, gone }) {
@@ -314,10 +329,10 @@ export function openConsentDefect({ seen, guarded, ran, asked, answered }) {
 }
 
 const GUARD = "keiko-runtime-supervisor.exe";
-/** The machines that leave the process supervisor alone, or where it is open whether it can start. */
+/** The machines that leave the process supervisor alone, or that prove themselves whether they do. */
 const MAY_HAVE_GUARD = [
   ...["nothing", "runtime", "step-node", "step-node-open"],
-  ...["libraries-refused", "temp-denied"],
+  ...["temp-denied", "quarantined"],
 ];
 export const lacksGuard = (answer) => answer !== undefined && !MAY_HAVE_GUARD.includes(answer);
 /**
@@ -451,8 +466,6 @@ function mavenDefect(way, maven, index) {
 /** The first thing a person could not do; `works-without-programs` when everything worked. */
 export function replacedVerdict(answers) {
   const { first, second, coding, maven, refused, consent, found, later, window } = answers;
-  const { guardMissing = false } = answers;
-  const shownBefore = [...coding, ...(maven ?? [])].map((answer) => answer?.notice);
   const defects = [
     taskDefect("first-task", first),
     taskDefect("second-task", second),
@@ -463,8 +476,7 @@ export function replacedVerdict(answers) {
     found?.told === undefined ? "search-broke" : found.defect,
     taskDefect("later-task", later),
     taskDefect("window-after-restart", window),
-    noticeDefect(shownBefore, guardMissing),
-    noticeDefect([window?.notice], guardMissing),
+    noticesDefect(answers),
   ];
   return defects.find((defect) => defect !== undefined) ?? PASSED;
 }
