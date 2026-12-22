@@ -415,7 +415,11 @@ describe("records of the isolation of checks", () => {
       {
         op: "editor.verification.windows-step-refused",
         level: "info",
-        extra: { phase: "before-launch", refusalCode: 5, note: "C:\\Users\\person\\file" },
+        pid: 4711,
+        seq: 12,
+        phase: "before-launch",
+        refusalCode: 5,
+        note: "C:\\Users\\person\\file",
       },
       {
         op: "coding-runtime.verification",
@@ -423,7 +427,7 @@ describe("records of the isolation of checks", () => {
         steps: ["test:denied", "a person's text"],
         runDigest: "abcdef",
       },
-      { op: "http.request", level: "error", extra: { status: 500 } },
+      { op: "http.request", level: "error", status: 500 },
     ];
     expect(protectionRecords(lines).map((line) => JSON.parse(line))).toEqual([
       {

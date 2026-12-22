@@ -196,9 +196,13 @@ function Write-AppLockerState([string]$Name) {
 
 function Write-Refusals([datetime]$Began) {
     # File names only: which programs Windows refused while the case ran, for whichever account.
-    $names = Get-WinEvent -FilterHashtable @{ LogName = $eventLog; Id = 8004; StartTime = $Began } -ErrorAction SilentlyContinue |
-        ForEach-Object { Split-Path ([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath -Leaf }
-    Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
+    # Explains a case and never decides one. Windows delivers the last events with a delay.
+    try {
+        Start-Sleep -Seconds 5
+        $names = @(Get-WinEvent -FilterHashtable @{ LogName = $eventLog; Id = 8004; StartTime = $Began } -ErrorAction SilentlyContinue |
+            ForEach-Object { "$(([xml]$_.ToXml()).Event.UserData.RuleAndFileData.FilePath)" -replace '^.*\\', '' })
+        Write-Host "programs AppLocker refused: $(($names | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ')"
+    } catch { Write-Host "no list of refused programs: $($_.Exception.GetType().Name)" }
 }
 
 function Disable-Containers {
@@ -352,6 +356,7 @@ try {
         'windows-daily-start' = 'negative', 'negative-script-rules'
     }[$CustomerProfile]
     if ($GuardOnly) { $cases = @($cases -like '*-programs-allowed') }
+    if (!$cases) { throw 'This profile has no case to measure' }
     if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     $failed = @()
     foreach ($case in $cases) {
@@ -372,13 +377,15 @@ try {
         } catch {
             Write-Host $_.Exception.Message
             $failed += $case
-            Write-Refusals $caseBegan
+            if (!$GuardOnly) { Write-Refusals $caseBegan }
             if ($CustomerProfile -eq 'windows-daily-start') {
                 # Explains a refused browser step. Never before a case: it would open the account's
                 # first browser window, which is what the case has to see.
                 try { Invoke-CustomerCase 'browser' $sid '' $password } catch { Write-Host $_.Exception.Message }
             }
         }
+        # Both jobs of the guard measurement are compared, so a met expectation is explained too.
+        if ($GuardOnly) { Write-Refusals $caseBegan }
     }
     if ($failed) { throw "Windows customer cases failed: $($failed -join ', ')" }
 } finally {

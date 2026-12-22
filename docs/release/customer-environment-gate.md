@@ -65,8 +65,9 @@ Five values of `customer_profile` measure instead of qualifying a release and ar
   whether and how fast Windows PowerShell lists all processes. It installs no package.
 - `guard` runs the coding task on Windows while Keiko's own process guard is active: once under a
   policy that allows the runtime's programs and once without any AppLocker rule. A difference
-  between the two comes from the policy, not from Keiko. After a refused edit the untouched project
-  is still tested once.
+  between the two comes from the policy, not from Keiko. After a refused edit the project
+  is still tested once; before its first edit it has no test, so this shows only that the runner
+  starts. For published releases the job is green when the known refusal occurs again.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
 measured with a harmless program that Windows starts in the helper's place. A candidate is measured

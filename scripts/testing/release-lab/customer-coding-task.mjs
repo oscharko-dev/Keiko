@@ -61,7 +61,8 @@ const runTests = () => ({
   name: "keiko_verification",
   arguments: { verifierId: "test", targetPath: "", packageDir: "" },
 });
-// A refused edit says nothing about tests, so the untouched project is still tested once.
+// A refused edit says nothing about tests, so the project is still tested once. Before its first
+// edit it has no test yet: a usable answer then means only that the runner started.
 const CHECKS_ALONE = Object.freeze({ proves: "checks-alone", call: runTests });
 
 function changeset(edits, files) {
@@ -152,6 +153,12 @@ const NATIVE_STEPS = Object.freeze([
   },
 ]);
 
+const SHELL_CHECKS_ALONE = Object.freeze({
+  proves: CHECKS_ALONE.proves,
+  call: () => native.runTests,
+  done: (text) => summaryCount(text, "fail") !== undefined,
+});
+
 function projectFiles(root) {
   const text = (file) =>
     existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : undefined;
@@ -169,6 +176,7 @@ function nativeOutcome({ proves, done }, content, root) {
 function advisedShell({ usable, reason }, step, result, offered) {
   if (usable || reason !== "VERIFICATION_NOT_RUN" || !offered.has("shell")) return undefined;
   if (!/\bin your (?:own )?shell\b/u.test(result.detail ?? "")) return undefined;
+  if (step.proves === CHECKS_ALONE.proves) return SHELL_CHECKS_ALONE;
   return NATIVE_STEPS.find(({ proves }) => proves === step.proves);
 }
 

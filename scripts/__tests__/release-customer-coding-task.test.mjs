@@ -164,6 +164,24 @@ describe("customer coding task", () => {
     expect(codingTaskVerdict(plan.results, root)).toBe(verdict);
   });
 
+  it("follows the shell advice for the tests after a refused edit as well", () => {
+    const plan = codingTaskPlan(root);
+    const offered = new Set(["shell", "keiko_changeset_edit"]);
+    const advice = {
+      status: "failed",
+      reasonCode: "VERIFICATION_NOT_RUN",
+      detail: "Run this check in your own shell.",
+    };
+    const answers = [READ_OR_EDITED, { status: "denied" }, advice];
+    plan.next(undefined, { offered });
+    let call;
+    for (const answer of answers) call = plan.next(answer, { offered });
+    expect(call.name).toBe("shell");
+    expect(plan.next(undefined, { offered, content: "# pass 0\n# fail 0" })).toBeUndefined();
+    expect(plan.results.at(-1)).toMatchObject({ proves: "checks-alone", usable: true });
+    expect(codingTaskVerdict(plan.results, root)).toBe("edits-refused");
+  });
+
   it("asks no shell when Keiko names none", () => {
     const { results } = drive((call) =>
       applyCall(call, () => ({ status: "failed", reasonCode: "VERIFICATION_NOT_RUN" })),

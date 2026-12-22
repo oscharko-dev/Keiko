@@ -77,6 +77,7 @@ function failureTimeline(lines) {
 }
 
 const PROTECTED_STEP = /^(?:editor\.verification|coding-runtime\.verification|runtime\.)/u;
+const COUNTED_ENVELOPE = new Set(["pid", "seq", "schemaVersion", "registryVersion", "ts"]);
 const STEP_REASON = /^[a-z-]{1,32}:[a-z-]{1,64}$/u;
 
 /** How the project's checks were isolated, from every level: also a success explains a refusal. */
@@ -85,8 +86,9 @@ export function protectionRecords(lines) {
     .filter(({ op }) => PROTECTED_STEP.test(op ?? ""))
     .slice(-60)
     .map((line) => {
-      const fields = Object.entries({ ...line.extra }).filter(
-        ([, value]) => typeof value === "number" || typeof value === "boolean",
+      const fields = Object.entries({ ...line, ...line.extra }).filter(
+        ([name, value]) =>
+          !COUNTED_ENVELOPE.has(name) && (typeof value === "number" || typeof value === "boolean"),
       );
       const steps = [line.steps ?? line.extra?.steps ?? []].flat();
       return JSON.stringify({
