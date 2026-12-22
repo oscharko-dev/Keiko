@@ -97,7 +97,12 @@ import {
   COMMIT_PROOF_UNAVAILABLE_CAUSES,
 } from "./codingToolIpc.js";
 import { isPermanentCommitProofCause } from "./codingCommitProofCause.js";
-import { editRefusalCause, type EditRefusalCause } from "./codingToolGovernedDelegate.js";
+import {
+  patchCleanupPresentationName,
+  WORKSPACE_READ_CLEANUP_PENDING,
+  editRefusalCause,
+  type EditRefusalCause,
+} from "./codingToolGovernedDelegate.js";
 import type {
   CodingToolAdmission,
   CodingToolEditOutcome,
@@ -181,6 +186,7 @@ const GOVERNED_FAILURE_REASON_CODES: ReadonlySet<string> = new Set<string>([
   // A read the port refused for the model's own request (#3615): named, so the model can act on it
   // and the catalog settles the call as a refusal instead of a handler fault.
   ...Object.values(WORKSPACE_READ_REFUSAL_CODES),
+  WORKSPACE_READ_CLEANUP_PENDING,
   ...Object.values(WORKSPACE_DISCOVERY_REFUSAL_CODES),
   ...GOVERNED_VERIFICATION_REASON_CODES,
   // The verification runner's own closed codes (editor/verificationRunnerErrors.ts), sourced rather
@@ -552,6 +558,28 @@ export function codingToolEditPresentation(
 
 // Only the checked explanation belongs in the live tool row. Never copy a delegate's
 // free-form detail into presentation or the Activity Log.
+const READ_CLEANUP_PATHS = new WeakMap<CodingToolResult, string>();
+
+export function codingToolReadCleanupPresentation(
+  result: CodingToolResult,
+): CodingSafeActivityToolPresentation {
+  const affectedRelativePath = READ_CLEANUP_PATHS.get(result);
+  return affectedRelativePath === undefined
+    ? {}
+    : { affectedRelativePath, failureOrigin: "keiko-refused" };
+}
+
+function rememberReadCleanupPath(
+  request: CodingToolActionRequest,
+  reason: string,
+  result: CodingToolResult,
+  path: unknown,
+): void {
+  if (request.action !== "read" || reason !== WORKSPACE_READ_CLEANUP_PENDING) return;
+  const name = patchCleanupPresentationName(path);
+  if (name !== undefined) READ_CLEANUP_PATHS.set(result, name);
+}
+
 const WINDOWS_STEP_EXPLANATIONS = new WeakMap<CodingToolResult, string>();
 
 // The closed refusal codes of a governed verification that were never a check failing (#3579): the
@@ -1278,6 +1306,7 @@ function projectGovernedFailure(
     ...verificationResourceLimitDetail(request, reasonCode, value.resourceLimit),
   };
   if (windowsIssue !== undefined) WINDOWS_STEP_EXPLANATIONS.set(result, windowsIssue);
+  rememberReadCleanupPath(request, reasonCode, result, value.affectedRelativePath);
   const verificationFailure =
     request.action === "verification" && reasonCode === "VERIFICATION_FAILED"
       ? codingToolVerificationFailure(value.verificationFailure)
@@ -1365,6 +1394,8 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
       "No such file in the allowed workspace. Check the path with keiko_workspace_discover before reading again.",
     "workspace-read-denied":
       "This path is outside what the run may read. Do not retry it or route around the denial.",
+    [WORKSPACE_READ_CLEANUP_PENDING]:
+      "Keiko left the file unchanged while it checks a temporary file from an earlier edit. The Workbench shows its name. Ask the user to close any program using the file, then retry. If cleanup is still pending, ask them to have the folder checked.",
   },
   // #4130 lab: a refused discovery reached the model as a bare code, and it retried the same call.
   discover: {
@@ -2085,7 +2116,8 @@ function editAdvice(
   code: CodingSafeActivityEditRefusalReason,
   cause: EditRefusalCause | undefined,
 ): EditAdvice {
-  if (cause?.windowsSharingPath !== undefined) {
+  if (cause === undefined) return EDIT_FAILURE_ADVICE[code];
+  if (cause.windowsSharingPath !== undefined) {
     const state =
       code === "EDIT_WRITE_NOT_APPLIED" ? "Keiko changed no files." : "Keiko restored the files.";
     return {
@@ -2095,8 +2127,15 @@ function editAdvice(
         " The file is open in another program. Ask the user to close it there. If cleanup is pending, ask them to have the folder checked before retrying. Read the files again before editing.",
     };
   }
-  if (cause?.readReason !== undefined) return EDIT_READ_ADVICE[cause.readReason];
-  if (cause?.prepareCause !== undefined) return EDIT_PREPARE_ADVICE[cause.prepareCause];
+  if (code === "EDIT_WRITE_NOT_APPLIED" && cause.affectedRelativePath !== undefined) {
+    return {
+      origin: "keiko-refused",
+      guidance:
+        "Keiko kept the files as they were. A temporary file from an earlier edit still needs cleanup. The Workbench shows its name. Ask the user to close any program using the file, then retry. If cleanup is still pending, ask them to have the folder checked.",
+    };
+  }
+  if (cause.readReason !== undefined) return EDIT_READ_ADVICE[cause.readReason];
+  if (cause.prepareCause !== undefined) return EDIT_PREPARE_ADVICE[cause.prepareCause];
   return EDIT_FAILURE_ADVICE[code];
 }
 

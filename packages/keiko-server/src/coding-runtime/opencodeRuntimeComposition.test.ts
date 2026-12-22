@@ -2439,10 +2439,12 @@ describe("unmounted OpenCode runtime composition", () => {
         return true;
       },
     };
+    const scheduleWorkspacePatchCleanup = vi.fn();
     const providerKey = "synthetic-provider-key-must-never-reach-a-launch-frame";
     const runtime = (await compositionModule()).createOpenCodeRuntimeComposition({
       portable: { verification: portable.verification, resourceRoot, target: "macos-arm64" },
       stateBaseRoot,
+      scheduleWorkspacePatchCleanup,
       processEnv: { KEIKO_DEFAULT_API_KEY: providerKey, OPENAI_API_KEY: providerKey },
       contextGeometry: {
         contextWindowTokens: 65_536,
@@ -2665,8 +2667,10 @@ describe("unmounted OpenCode runtime composition", () => {
     }).not.toThrow();
     expect(sseCancellations).toEqual([0]);
     expect(order.indexOf("sse-abort")).toBeLessThan(order.indexOf("terminate"));
+    expect(scheduleWorkspacePatchCleanup).not.toHaveBeenCalled();
     releaseReap?.();
     await expect(stopping).resolves.toMatchObject({ ok: true });
+    expect(scheduleWorkspacePatchCleanup).toHaveBeenCalledExactlyOnceWith(workspaceRoot, "run-1");
     expect(authorityOrder).toEqual(["revoke:run-1", "abort:run-1", "release:run-1"]);
     await expect(
       runtime.toolBridge.handle({

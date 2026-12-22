@@ -158,6 +158,22 @@ it.each(["record", "link", "rename", "unlink"])(
   },
 );
 
+it("limits a run-end sweep to that run's workspace", () => {
+  const { root, target, alias, store, pending, report } = fixture("link");
+  const current = vi.fn(() => true);
+  expect(alias).toBeDefined();
+  writer.resumeWindowsPatchCleanup(store, current, report, join(root, "other"));
+  expect(current).not.toHaveBeenCalled();
+  expect(pending().length).toBeGreaterThan(0);
+  expect(statSync(target).nlink).toBe(2);
+
+  writer.resumeWindowsPatchCleanup(store, current, report, root);
+  expect(current).toHaveBeenCalledWith(root, "a.ts");
+  expect(pending()).toEqual([]);
+  expect(readdirSync(root)).toEqual(["a.ts"]);
+  expect(readFileSync(target, "utf8")).toBe("old\n");
+});
+
 it.each(["record", "link"])("recovers the exact creating temporary after %s", (step) => {
   const { root, target, resume, pending } = fixture(step, CREATE);
   resume();
