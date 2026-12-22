@@ -193,6 +193,9 @@ vi.mock("../workspace-trust/useWorkspaceTrust", () => ({
 }));
 
 // Keep the real navigation initializer so a remount exercises the same restore as FilesWidget.
+const filesActiveFileChange = vi.hoisted(() => ({
+  current: undefined as ComponentProps<typeof FilesWidget>["onActiveFileChange"],
+}));
 const filesRootSelectionTarget = vi.hoisted(() => ({ current: "/work" }));
 vi.mock("./cards/FilesWidget", () => ({
   FilesWidget: ({
@@ -201,7 +204,9 @@ vi.mock("./cards/FilesWidget", () => ({
     activeFilePath,
     initialDirectoryPath,
     onRootChange,
+    onActiveFileChange,
   }: ComponentProps<typeof FilesWidget>): ReactNode => {
+    filesActiveFileChange.current = onActiveFileChange;
     const navigation = useFilesNavigation(
       root ?? "",
       onRootChange,
@@ -596,6 +601,33 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
     expect(await screen.findByRole("button", { name: "go up" })).not.toHaveAttribute(
       "data-directory",
     );
+  });
+
+  it("keeps an unpinned folder's selection under its canonical alias but not in another worktree", async () => {
+    // The saved selection is the one the window itself writes for a server-side canonical root.
+    const ctx = context();
+    const first = render(filesHost({ root: "/var/project" }, ctx, "/var/project"));
+    await screen.findByTestId("files-without-root-bar");
+    filesActiveFileChange.current?.("docs/readme.md", "/private/var/project", "docs");
+    const cfg = { root: "/var/project", ...vi.mocked(ctx.updateCfg).mock.calls[0]?.[0] };
+    expect(cfg).toMatchObject({ resolvedRoot: "/private/var/project" });
+    first.unmount();
+
+    const view = render(filesHost(cfg, context(), "/var/project"));
+    expect(await screen.findByTestId("files-without-root-bar")).toHaveAttribute(
+      "data-directory",
+      "docs",
+    );
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+    view.unmount();
+
+    render(filesHost(cfg, managedContext("/managed/other"), "/managed/other"));
+    expect(await screen.findByTestId("files-without-root-bar")).not.toHaveAttribute(
+      "data-directory",
+    );
+    expect(reportFilesScopeDecisionMock).toHaveBeenCalledWith(expect.any(String), {
+      decision: "root-replaced",
+    });
   });
 
   it("renders the paired-session note instead of the raw denials while unpaired", () => {

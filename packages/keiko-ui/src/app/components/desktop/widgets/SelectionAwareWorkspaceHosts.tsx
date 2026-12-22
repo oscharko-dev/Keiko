@@ -2095,7 +2095,21 @@ function editorSessionBaseProps(
 
 // A paired-session recheck can unmount FilesWidget, so its live navigation history cannot
 // detect every worktree switch. Restore the relative selection and its owner as one unit.
-// Explicitly pinned folders may have a different canonical spelling on the server.
+// The server may answer with another spelling of the same folder (/var is /private/var on macOS), so
+// the window also stores the root it asked for: the selection belongs to that request, whatever its
+// canonical spelling. Windows saved without it fall back to comparing the spellings.
+function ownsFilesSelection(cfg: Record<string, unknown>, root: string | undefined): boolean {
+  if (root === undefined) return false;
+  const resolvedRoot = str(cfg, "resolvedRoot");
+  const configuredRoot = str(cfg, "root");
+  if ((resolvedRoot ?? configuredRoot) === root || str(cfg, "selectionRoot") === root) return true;
+  return (
+    str(cfg, "rootBinding") === "coding-repository" &&
+    root === configuredRoot &&
+    !isManagedTaskWorktreePath(resolvedRoot)
+  );
+}
+
 function useFilesSelection(
   cfg: Record<string, unknown>,
   root: string | undefined,
@@ -2106,12 +2120,7 @@ function useFilesSelection(
   readonly initialDirectoryPath?: string | undefined;
 } {
   const resolvedRoot = str(cfg, "resolvedRoot");
-  const configuredRoot = str(cfg, "root");
-  const pinned =
-    str(cfg, "rootBinding") === "coding-repository" &&
-    root === configuredRoot &&
-    !isManagedTaskWorktreePath(resolvedRoot);
-  const replaced = root === undefined || (!pinned && (resolvedRoot ?? configuredRoot) !== root);
+  const replaced = !ownsFilesSelection(cfg, root);
   const activeFilePath = str(cfg, "activeFilePath");
   const initialDirectoryPath = str(cfg, "activeDirectoryPath");
   const discarded =
@@ -2159,6 +2168,9 @@ export function FilesWindowSessionHost({
     ctx.updateCfg({
       activeFilePath: path ?? undefined,
       resolvedRoot: resolvedRoot ?? undefined,
+      // In a project with several roots the selection belongs to the root the person opened, which
+      // `resolvedRoot` names; the window's own root does not own it.
+      selectionRoot: resolvedRoot === null || hasMultipleRoots ? undefined : root,
       ...(activeDirectoryPath === undefined
         ? {}
         : { activeDirectoryPath: activeDirectoryPath ?? undefined }),
@@ -2204,6 +2216,7 @@ export function FilesWindowSessionHost({
       activeFilePath: undefined,
       activeDirectoryPath: undefined,
       resolvedRoot: undefined,
+      selectionRoot: undefined,
     });
   };
   return (

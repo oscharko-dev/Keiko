@@ -630,7 +630,11 @@ describe("useWorkspace keyboard and connection workflow hardening", () => {
     // The clipboard descriptor is content-free by design (ADR-0123 D5) — correct
     // for a duplicate, destructive for a move. A cut Files window must come back
     // with its root, otherwise cut silently discards what the user was working on.
-    persistWorkspace([filesWindow({ cfg: { resolvedRoot: "/repo", activeFilePath: "src/a.ts" } })]);
+    persistWorkspace([
+      filesWindow({
+        cfg: { resolvedRoot: "/repo", selectionRoot: "/repo", activeFilePath: "src/a.ts" },
+      }),
+    ]);
     render(<Harness />);
     mockWorkspaceRect();
     await waitFor(() => expect(readWins()).toHaveLength(1));
@@ -644,7 +648,7 @@ describe("useWorkspace keyboard and connection workflow hardening", () => {
     await waitFor(() => expect(readWins()).toHaveLength(1));
     expect(readWins()[0]).toMatchObject({
       id: "files-1",
-      cfg: { resolvedRoot: "/repo", activeFilePath: "src/a.ts" },
+      cfg: { resolvedRoot: "/repo", selectionRoot: "/repo", activeFilePath: "src/a.ts" },
     });
   });
 
