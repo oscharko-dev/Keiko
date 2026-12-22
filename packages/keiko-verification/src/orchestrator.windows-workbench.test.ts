@@ -219,6 +219,8 @@ class WorkbenchSupervisor implements WindowsStepSupervisor {
     }
   }
 
+  readonly hostAdmission = vi.fn(() => false);
+
   readonly acquire = (granted: readonly string[]): WindowsStepSupervisorCopy => {
     this.grants.push(granted);
     let released = false;
@@ -264,12 +266,8 @@ async function protectedCheck(
   const report = await runVerification(
     { ...plan, steps },
     {
-      ...withSupervisor(
-        deps,
-        supervisor,
-        supervisor.select,
-        () => supervisor.kind !== "revoked" || supervisor.grants.length === 0,
-      ),
+      ...withSupervisor(deps, supervisor, supervisor.select, supervisor.hostAdmission),
+      windowsWorkbenchNarrow: () => supervisor.kind !== "revoked" || supervisor.grants.length === 0,
       approvedScriptsDigest: npm ? deps.approvedScriptsDigest : undefined,
       spawn: supervisor.spawn,
       onScriptBinding: supervisor.binding,
@@ -375,6 +373,7 @@ describe("Windows Workbench toolchain grants through runVerification", () => {
       expect(final.includes(JDK)).toBe(false);
       expect(supervisor.grants.at(-1)).not.toContain(JDK);
       if (!npm) expectNarrowedMaven(supervisor, controls, report);
+      expect(supervisor.hostAdmission).not.toHaveBeenCalled();
     },
   );
 

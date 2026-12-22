@@ -1905,7 +1905,7 @@ async function runVerificationCall(
   const executed = input.verificationAdmitted?.();
   let attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
   if (attempt.outcome === "threw" && attempt.error instanceof WorkspaceTrustRequiredError) {
-    if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, kind)) {
+    if (await settleWorkspaceScriptTrust(input, signal, enteredAtMs, attempt.error.trustScope)) {
       attempt = await runVerificationAttempt(input, request, kind, guard, signal, bound);
     }
   }
@@ -2152,7 +2152,7 @@ async function runVerificationAttempt(
 // The tool now waits in place for that decision, exactly as a git-stage or commit proposal already
 // waits for its approval, and the run reports itself `paused` naming the decision. This is NOT the
 // Authority Envelope approval plane: the decision is recorded on the workspace's own trust surface
-// and mints no action authority. Full access can cover isolated checks. A targeted test
+// and mints no action authority. Full access can cover isolated checks. A package script
 // using the Windows host requires the operator's grant in every mode (ADR-0043 D20).
 //
 // The poll is slower than a proposal's: each probe resolves the workspace and re-reads the manifest
@@ -2221,7 +2221,7 @@ async function settleWorkspaceScriptTrust(
   input: ProductionManagedWorktreeToolInput,
   signal: AbortSignal | undefined,
   enteredAtMs: number,
-  kind: VerificationKind,
+  scope: WorkspaceTrustRequiredError["trustScope"],
 ): Promise<boolean> {
   const { requestOperatorDecision } = input;
   const scriptTrustFor = input.verificationRunner.scriptTrustFor;
@@ -2232,12 +2232,7 @@ async function settleWorkspaceScriptTrust(
   const ceilingMs = Math.max(0, SCRIPT_TRUST_WAIT_CEILING_MS - (Date.now() - enteredAtMs));
   requestOperatorDecision("workspace-script-trust");
   const outcome = await waitForWorkspaceScriptTrust(
-    () =>
-      scriptTrustFor(
-        input.workspaceRoot,
-        effectiveModeOf(input),
-        kind === "targeted-test" ? "targeted-host" : undefined,
-      ),
+    () => scriptTrustFor(input.workspaceRoot, effectiveModeOf(input), scope),
     signal,
     ceilingMs,
   );

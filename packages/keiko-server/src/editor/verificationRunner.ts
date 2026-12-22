@@ -513,7 +513,7 @@ export interface VerificationRunnerManager {
   readonly scriptTrustFor: (
     projectId: string,
     autonomyMode?: CodingWorkbenchMode,
-    purpose?: "targeted-host",
+    purpose?: "host",
   ) => ScriptTrustDecision | undefined;
   /**
    * The command lines a governed verification would run, planned from the project exactly as
@@ -984,6 +984,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
         sharedHostPlatform: input.sharedHostPlatform,
         windowsWorkbenchHost: this.hostGuard(input, resolved, plan, entry),
+        windowsWorkbenchNarrow: workbenchAdmission(input),
         onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
         isolation,
       });
@@ -1086,12 +1087,12 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     let admitted = false;
     return (): boolean => {
       if (entry.pendingTrust || !authorized()) return false;
-      const decision = this.scriptTrust(resolved, undefined, "targeted-host");
+      const decision = this.scriptTrust(resolved, undefined, "host");
       if (decision.trusted) {
         admitted = true;
         return true;
       }
-      const refusal = new WorkspaceTrustRequiredError(decision.refusal);
+      const refusal = new WorkspaceTrustRequiredError(decision.refusal, "host");
       if (!admitted) entry.pendingTrust = refusal;
       else this.recordRunnerFailure(resolved.workspace, entry.correlationId, refusal);
       return false;
@@ -1109,6 +1110,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     host: {
       readonly sharedHostPlatform: VerificationRunInput["sharedHostPlatform"];
       readonly windowsWorkbenchHost: ExecuteVerificationArgs["windowsWorkbenchHost"];
+      readonly windowsWorkbenchNarrow: ExecuteVerificationArgs["windowsWorkbenchNarrow"];
       readonly onWindowsWorkbenchHost: ExecuteVerificationArgs["onWindowsWorkbenchHost"];
       readonly isolation: TimedNetworkIsolationProbe | undefined;
     },
@@ -1118,6 +1120,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const execution = await this.executePort({
       ...this.buildExecuteArgs(plan, resolved, entry),
       windowsWorkbenchHost: host.windowsWorkbenchHost,
+      windowsWorkbenchNarrow: host.windowsWorkbenchNarrow,
       onWindowsWorkbenchHost: host.onWindowsWorkbenchHost,
       ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
       ...(isolation === undefined ? {} : { isolation }),
@@ -1831,7 +1834,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   scriptTrustFor = (
     projectId: string,
     autonomyMode?: CodingWorkbenchMode,
-    purpose?: "targeted-host",
+    purpose?: "host",
   ): ScriptTrustDecision | undefined => {
     try {
       return this.scriptTrust(this.resolveWorkspace(projectId), autonomyMode, purpose);
@@ -1876,11 +1879,11 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private scriptTrust(
     resolved: ResolvedVerificationWorkspace,
     autonomyMode?: CodingWorkbenchMode,
-    purpose?: "targeted-host",
+    purpose?: "host",
   ): ScriptTrustDecision {
     // The operator's grant can cover this root or an unchanged worktree. The run's
     // envelope and its own manifest admission depend on enforced isolation.
-    const hostTarget = purpose === "targeted-host";
+    const hostTarget = purpose === "host";
     return decideScriptTrust({
       access: resolved.access,
       autonomyMode: hostTarget ? undefined : autonomyMode,

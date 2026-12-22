@@ -537,6 +537,7 @@ export interface ExecuteVerificationArgs {
   readonly isolation?: TimedNetworkIsolationProbe | undefined;
   // Server-bound Workbench authority. Absence preserves strict verification for all other callers.
   readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
@@ -1133,10 +1134,12 @@ function windowsExecutionFields(
 function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
   const admit = run.args.windowsWorkbenchHost;
   if (!run.stepNode.supervisor || !admit) return {};
-  if (run.workbench === "isolated") return { windowsWorkbenchNarrow: admit };
+  const narrow = run.args.windowsWorkbenchNarrow;
+  if (run.workbench === "isolated") return { windowsWorkbenchNarrow: narrow };
   if (run.workbench !== "probed") return {};
   return {
     platform: currentPlatform(),
+    windowsWorkbenchNarrow: narrow,
     windowsWorkbenchFallback: {
       admit,
       select: (reason): void => {

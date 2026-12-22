@@ -1478,7 +1478,9 @@ describe("CodingToolFacade", () => {
       status: "failed",
       evidence: [{ kind: "governed-delegate", code: "WORKSPACE_TRUST_REQUIRED" }],
       reasonCode: "WORKSPACE_TRUST_REQUIRED",
-      guidance: expect.stringContaining("Only the operator can allow them") as string,
+      guidance: expect.stringMatching(
+        /The check that needs approval has not started.*Only the operator/u,
+      ) as string,
     });
   });
 

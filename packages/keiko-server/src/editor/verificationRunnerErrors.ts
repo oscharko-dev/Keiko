@@ -72,13 +72,15 @@ export type ScriptTrustRefusal = (typeof SCRIPT_TRUST_REFUSALS)[number];
 
 export class WorkspaceTrustRequiredError extends VerificationRunnerError {
   public readonly trustRefusal: ScriptTrustRefusal;
+  public readonly trustScope: "host" | undefined;
 
-  public constructor(trustRefusal: ScriptTrustRefusal) {
+  public constructor(trustRefusal: ScriptTrustRefusal, trustScope?: "host") {
     super(
       "WORKSPACE_TRUST_REQUIRED",
       "Repository package scripts require server-side workspace trust before execution.",
     );
     this.trustRefusal = trustRefusal;
+    this.trustScope = trustScope;
   }
 }
 

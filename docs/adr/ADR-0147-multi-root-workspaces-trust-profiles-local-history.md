@@ -250,7 +250,9 @@ Every Workbench verification step that executes repository code on the Windows h
 person's current script trust, in all three modes. This includes npm scripts, Maven or Gradle
 launchers and targeted tests. The same check applies when the host is chosen initially and when a
 supervisor could not start. If trust is missing before admission, the Workbench offers its normal
-trust decision and keeps the step unstarted. It rechecks authority and trust at dispatch.
+trust decision and keeps the step unstarted. The refusal carries the host scope so the decision
+wait checks the same grant as dispatch. The protected retry with fewer toolchain folders rechecks
+authority in its existing boundary and does not request host script trust.
 
 A package-script consumer projects `trusted` only when canonical trust is trusted and every expected
 binding dimension and current trust-basis digest matches. Every other cell projects to today's

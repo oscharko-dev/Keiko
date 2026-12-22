@@ -1345,7 +1345,7 @@ function mavenAdmission(
   deps: VerificationDeps,
 ): (() => boolean) | undefined {
   if (step.command !== MAVEN_EXECUTABLE || deps.signal?.aborted) return undefined;
-  return deps.windowsWorkbenchNarrow ?? deps.windowsWorkbenchFallback?.admit;
+  return deps.windowsWorkbenchNarrow;
 }
 
 // A Workbench grant refusal cannot select the host. A fresh supervisor gets the
