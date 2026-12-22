@@ -1,0 +1,73 @@
+{
+  "provenance": {
+    "source": "GitHub REST, repository run 50833744448, first attempt",
+    "observed": "2026-12-21",
+    "note": "GitHub never assigned a runner to one macOS job, and the ci aggregate failed because of it. The classifier called this shape genuine until #4931. Reduced to the two failed jobs and one successful job, whose steps are reduced to one; headIsCurrent is true because the pull request was open with this head."
+  },
+  "run": {
+    "id": 50833744448,
+    "path": ".github/workflows/ci.yml",
+    "event": "pull_request",
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "failure"
+  },
+  "headIsCurrent": true,
+  "jobsTotal": 3,
+  "jobs": [
+    {
+      "id": 156902509029,
+      "name": "Core quality",
+      "conclusion": "success",
+      "steps": [
+        {
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 156902510518,
+      "name": "Cross-platform smoke (macos-latest)",
+      "conclusion": "cancelled",
+      "steps": []
+    },
+    {
+      "id": 156953700732,
+      "name": "ci",
+      "conclusion": "failure",
+      "steps": [
+        {
+          "conclusion": "success"
+        },
+        {
+          "conclusion": "failure"
+        },
+        {
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "156902510518": [
+      {
+        "annotation_level": "failure",
+        "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+      },
+      {
+        "annotation_level": "notice",
+        "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+      },
+      {
+        "annotation_level": "notice",
+        "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+      }
+    ],
+    "156953700732": [
+      {
+        "annotation_level": "failure",
+        "message": "Process completed with exit code 1."
+      }
+    ]
+  }
+}

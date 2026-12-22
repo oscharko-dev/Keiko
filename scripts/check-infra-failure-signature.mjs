@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Classifies a completed, failed GitHub Actions run as infrastructure weather or as a genuine red,
-// and - only for a run that is infrastructure weather by construction - asks GitHub to re-run its
-// failed jobs exactly once.
+// and - only for a run that is infrastructure weather by construction - asks GitHub to re-run it, a
+// bounded number of times.
 //
 // ADR-0139 D6 already wraps external-service CALLS in bounded retry with backoff, but that loop
 // lives inside a step: it cannot reach a job that died before any step executed. That is exactly
@@ -15,8 +15,8 @@
 //     verdict about the tree, so re-running it cannot overwrite one;
 //   * the pinned annotation signature only NARROWS that structural set further, in the ADR-0139 D6
 //     idiom (an allowlist of transient signatures; anything unrecognised stays fatal);
-//   * `rerun-failed-jobs` is run-granular, so ONE failed job that did execute a step makes the whole
-//     run genuine - a real defect can never be re-executed behind an infrastructure excuse
+//   * a re-run is run-granular, so ONE failed job that did execute a step and measured the tree makes
+//     the whole run genuine - a real defect can never be re-executed behind an infrastructure excuse
 //     (ADR-0156: "a real defect may never hide behind a slow measurement");
 //   * every unknown, malformed, incomplete or unmatched shape classifies genuine, the allowlist is
 //     keyed on workflow file path, and only `--mode enforce` acts at all - so drift, a rename and a
@@ -37,6 +37,7 @@ const GENUINE = "genuine";
 const EXCLUDED_LANE = "excluded-lane";
 const SELF_EVENT = "self-event";
 const ALREADY_ATTEMPTED = "already-attempted";
+const SUPERSEDED = "superseded";
 const RERUN = "rerun";
 const NO_ACTION = "no-action";
 const DRY_RUN = "dry-run";
@@ -49,6 +50,7 @@ export const CLASSIFICATION = Object.freeze({
   excludedLane: EXCLUDED_LANE,
   selfEvent: SELF_EVENT,
   alreadyAttempted: ALREADY_ATTEMPTED,
+  superseded: SUPERSEDED,
 });
 
 export const OBSERVER_WORKFLOW_PATH = ".github/workflows/infra-failure-retry.yml";
@@ -63,10 +65,31 @@ export const OBSERVER_WORKFLOW_PATH = ".github/workflows/infra-failure-retry.yml
 // nightly SCHEDULE re-reading a live vulnerability database, which is not deterministic for a given
 // tree and is therefore deliberately absent. Wall-clock lanes (nightly-perf-evidence.yml,
 // mutation-security.yml) are absent for the same reason - ADR-0156 rejects retrying a measurement.
+// The two macOS qualifications and the stable tag build joined on 2026-12-22 (#4931): GitHub left
+// their macOS arm64 jobs without a runner, and each waited for a person (28 minutes on run
+// 50950697644) although no step had run. All three judge one committed tree.
+const PORTABLE_ASSETS_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
 export const RERUN_ELIGIBLE_WORKFLOW_PATHS = new Set([
   ".github/workflows/ci.yml",
   ".github/workflows/workflow-hygiene.yml",
+  ".github/workflows/coding-workbench-customer-shape.yml",
+  ".github/workflows/macos-native-boundary.yml",
+  PORTABLE_ASSETS_WORKFLOW_PATH,
 ]);
+
+// Jobs that measure nothing and only join the results of the jobs they need. Such a job executes its
+// one step and fails BECAUSE a needed job failed, so counting it as a genuine red kept every CI run
+// from ever qualifying (#4931: runs 50833744448 and 50886421679 failed in nothing but a macOS job
+// without a runner and this aggregate). It never makes a run eligible by itself: at least one other
+// job must have failed, and all of those must carry the signature. The re-run executes it again.
+const AGGREGATE_JOB_NAMES = new Map([[".github/workflows/ci.yml", new Set(["ci"])]]);
+
+// The bound per run: the original attempt and at most two more. GitHub can leave the same macOS job
+// without a runner twice in a row (run 50886421679, 2026-12-21). A third shortage stays red.
+const MAX_RUN_ATTEMPTS = 3;
+
+// The tag of a stable release build, the only portable build that is re-run.
+const STABLE_TAG = /^v\d+\.\d+\.\d+$/u;
 
 // Seeded from the 2026-07-25 incident payloads committed under
 // scripts/__tests__/fixtures/infra-failure-signature/. Matching is case-insensitive and tolerates a
@@ -92,6 +115,7 @@ export const INFRA_ANNOTATION_SIGNATURES = Object.freeze([
 const NON_FAILING_JOB_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 
 const REPOSITORY_SLUG = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/u;
+const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const RUN_ID = /^[1-9]\d{0,18}$/u;
 const CHECK_RUN_URL = /\/check-runs\/(\d+)$/u;
 const GH_API_MAX_BUFFER = 32 * 1024 * 1024;
@@ -172,18 +196,33 @@ function normalizedRun(observation) {
   return { runId: id, runAttempt: attempt, workflowPath: path };
 }
 
-function laneRejection({ workflowPath, runAttempt }) {
+/**
+ * A dev push only rehearses the portable build, and a dispatch is somebody's experiment: neither is
+ * worth three macOS runners a pull request may be waiting for. A stable tag build is.
+ */
+function isRehearsal(workflowPath, run) {
+  return (
+    workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH &&
+    !(run.event === "push" && STABLE_TAG.test(String(run.head_branch)))
+  );
+}
+
+function laneRejection({ workflowPath, runAttempt }, observation) {
   if (workflowPath === OBSERVER_WORKFLOW_PATH) {
     return { classification: SELF_EVENT, reason: "the observer never acts on its own run" };
   }
   if (!RERUN_ELIGIBLE_WORKFLOW_PATHS.has(workflowPath)) {
     return { classification: EXCLUDED_LANE, reason: "workflow file path is not on the allowlist" };
   }
-  if (runAttempt >= 2) {
-    return {
-      classification: ALREADY_ATTEMPTED,
-      reason: "the run already carries a second attempt",
-    };
+  if (isRehearsal(workflowPath, observation.run)) {
+    return { classification: EXCLUDED_LANE, reason: "only a stable tag build is re-run" };
+  }
+  // Somebody re-ran it before this observer started; the completion of that attempt decides.
+  if (observation.run.status !== "completed") {
+    return { classification: ALREADY_ATTEMPTED, reason: "the run is not completed any more" };
+  }
+  if (runAttempt >= MAX_RUN_ATTEMPTS) {
+    return { classification: ALREADY_ATTEMPTED, reason: "the run used every permitted attempt" };
   }
   return undefined;
 }
@@ -207,7 +246,9 @@ function classifyJobs(run, observation) {
   const jobs = completeJobList(observation);
   if (jobs === undefined) return decisionFor(GENUINE, "job list is missing or incomplete", run);
   const failed = jobs.filter(isFailedJob);
-  const infra = failed
+  const aggregates = AGGREGATE_JOB_NAMES.get(run.workflowPath);
+  const measuring = failed.filter((job) => aggregates?.has(job?.name) !== true);
+  const infra = measuring
     .map((job) => classifyJob(job, annotationsOf(observation, job)))
     .filter((verdict) => verdict.classification === INFRA);
   const context = {
@@ -217,30 +258,42 @@ function classifyJobs(run, observation) {
     signatures: [...new Set(infra.map((verdict) => verdict.signature))],
   };
   if (failed.length === 0) return decisionFor(GENUINE, "the run reports no failed job", context);
-  if (infra.length !== failed.length) {
+  if (measuring.length === 0) {
+    return decisionFor(GENUINE, "only the aggregate job failed", context);
+  }
+  if (infra.length !== measuring.length) {
     return decisionFor(GENUINE, "a failed job is not infrastructure-signature", context);
   }
-  return decisionFor(INFRA, "every failed job carries the infrastructure signature", context);
+  return decisionFor(
+    INFRA,
+    "every failed measuring job carries the infrastructure signature",
+    context,
+  );
 }
 
 /**
  * The single classification entry point. Evaluation order is fixed so the reported classification is
  * deterministic when several rejections apply: malformed, then self-event, then excluded lane, then
- * an already-retried run, and only then the jobs themselves.
+ * a run that used its attempts, then the jobs themselves, and last a head nobody waits for any more.
  */
 export function classifyRun(observation) {
   const run = normalizedRun(observation);
   if (run === undefined) return decisionFor(GENUINE, "run payload is missing or malformed");
-  const rejection = laneRejection(run);
+  const rejection = laneRejection(run, observation);
   if (rejection !== undefined) return decisionFor(rejection.classification, rejection.reason, run);
-  return classifyJobs(run, observation);
+  const decision = classifyJobs(run, observation);
+  // The re-run would enter the pull request's concurrency group and cancel the newer head's run.
+  const stale = observation.run.event === "pull_request" && observation.headIsCurrent !== true;
+  if (decision.classification !== INFRA || !stale) return decision;
+  return decisionFor(SUPERSEDED, "the pull request no longer has this head", decision);
 }
 
 /**
  * The job classification of classifyRun() for a caller that owns its own action scope instead of
  * RERUN_ELIGIBLE_WORKFLOW_PATHS: release-advance.yml re-runs a release.yml publish whose first
- * attempt never executed a step (ADR-0177 D9, #4804). The attempt bound and every job rule are the
- * same; only the lane allowlist, which keys this observer's own trigger, is not consulted.
+ * attempt never executed a step (ADR-0177 D9, #4804). Every job rule is the same; the lane allowlist,
+ * which keys this observer's own trigger, is not consulted, and a publish keeps the stricter bound of
+ * one re-run.
  */
 export function classifyRunJobs(observation) {
   const run = normalizedRun(observation);
@@ -292,6 +345,17 @@ function checkRunIdOf(job) {
   return String(job.id);
 }
 
+/** Whether an open pull request still has the head this run measured; `undefined` for other events. */
+function headIsCurrent(run, repository, request) {
+  if (!isRecord(run) || run.event !== "pull_request") return undefined;
+  const head = String(run.head_sha);
+  if (!COMMIT_SHA.test(head)) return false;
+  const pulls = request(`repos/${repository}/commits/${head}/pulls?per_page=100`);
+  return (
+    Array.isArray(pulls) && pulls.some((pull) => pull?.state === "open" && pull.head?.sha === head)
+  );
+}
+
 export function collectObservation(runId, io = {}) {
   const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
   const id = requireRunId(runId);
@@ -307,12 +371,23 @@ export function collectObservation(runId, io = {}) {
     const path = `repos/${repository}/check-runs/${checkRunId}/annotations?per_page=100`;
     annotations[String(job.id)] = request(path);
   }
-  return { run, jobs, jobsTotal: isRecord(page) ? page.total_count : undefined, annotations };
+  return {
+    run,
+    jobs,
+    jobsTotal: isRecord(page) ? page.total_count : undefined,
+    annotations,
+    headIsCurrent: headIsCurrent(run, repository, request),
+  };
 }
 
-export function requestRerun(runId, io = {}) {
+/**
+ * Re-runs the failed jobs of a run, except for a stable tag build: its npm root and its portable
+ * bundle must come from one attempt (docs/release/release-publish-workflow.md), so it is re-run whole.
+ */
+export function requestRerun(runId, workflowPath, io = {}) {
   const repository = requireRepositorySlug(io.repository ?? process.env.GITHUB_REPOSITORY);
-  const path = `repos/${repository}/actions/runs/${requireRunId(runId)}/rerun-failed-jobs`;
+  const scope = workflowPath === PORTABLE_ASSETS_WORKFLOW_PATH ? "rerun" : "rerun-failed-jobs";
+  const path = `repos/${repository}/actions/runs/${requireRunId(runId)}/${scope}`;
   return requestFor(io)(path, "POST");
 }
 
@@ -341,7 +416,7 @@ export function renderDecisionSummary(decision, mode, acted) {
     `- matched signatures: ${signatures}`,
     `- classification: ${decision.classification}`,
     `- mode: ${mode}`,
-    `- action: ${acted ? "re-run requested for the failed jobs" : "no action"}`,
+    `- action: ${acted ? "re-run requested" : "no action"}`,
     `- reason: ${decision.reason}`,
   ].join("\n");
 }
@@ -376,7 +451,7 @@ export function runObserver(options, io = {}) {
       : JSON.parse((io.read ?? readFileSync)(resolve(options.input), "utf8"));
   const decision = classifyRun(observation);
   const acted = decision.decision === RERUN && options.mode === ENFORCE;
-  if (acted) (io.rerun ?? requestRerun)(decision.runId, io);
+  if (acted) (io.rerun ?? requestRerun)(decision.runId, decision.workflowPath, io);
   return { decision, acted };
 }
 

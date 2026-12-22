@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { URL, fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 
 import {
   CLASSIFICATION,
@@ -41,6 +42,7 @@ const observedInfraRun = fixture("infra-run-observed");
 const genuineRun = fixture("genuine-run");
 const mixedRun = fixture("mixed-run");
 const zeroStepWithoutAnnotation = fixture("zero-step-without-annotation");
+const ciRunnerNotAcquired = fixture("ci-runner-not-acquired");
 const concurrencyCancelledRun = fixture("concurrency-cancelled-run");
 
 function withRun(observation, run) {
@@ -92,9 +94,19 @@ describe("infrastructure-failure signature classification", () => {
     });
   });
 
-  it("never re-runs a run that already carries a second attempt", () => {
-    for (const attempt of [2, 3, 17]) {
+  it("re-runs at most twice, so a persistent shortage ends red", () => {
+    expect(classifyRun(withRun(infraRun, { run_attempt: 2 })).decision).toBe("rerun");
+    for (const attempt of [3, 4, 17]) {
       expect(classifyRun(withRun(infraRun, { run_attempt: attempt }))).toMatchObject({
+        classification: CLASSIFICATION.alreadyAttempted,
+        decision: "no-action",
+      });
+    }
+  });
+
+  it("leaves a run alone that somebody re-ran before the observer read it", () => {
+    for (const status of ["queued", "in_progress", undefined]) {
+      expect(classifyRun(withRun(infraRun, { run_attempt: 2, status }))).toMatchObject({
         classification: CLASSIFICATION.alreadyAttempted,
         decision: "no-action",
       });
@@ -370,6 +382,127 @@ describe("a job GitHub never assigned a runner", () => {
   });
 });
 
+describe("the ci aggregate of a run that lacked a runner", () => {
+  const lane = ".github/workflows/ci.yml";
+  const macos = ciRunnerNotAcquired.jobs.find((job) => job.conclusion === "cancelled");
+  const aggregate = ciRunnerNotAcquired.jobs.find((job) => job.name === "ci");
+
+  function withJobs(jobs) {
+    return { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length };
+  }
+
+  it("re-runs the recorded run although its aggregate executed a step and failed", () => {
+    expect(isFailedJob(aggregate)).toBe(true);
+    expect(classifyRun(ciRunnerNotAcquired)).toMatchObject({
+      classification: CLASSIFICATION.infra,
+      decision: "rerun",
+      failedJobCount: 2,
+      infraJobCount: 1,
+      signatures: ["runner-not-acquired"],
+    });
+  });
+
+  it("never re-runs a run in which only the aggregate failed", () => {
+    expect(classifyRun(withJobs([aggregate]))).toMatchObject({
+      classification: CLASSIFICATION.genuine,
+      decision: "no-action",
+    });
+  });
+
+  it("never re-runs a run in which a measuring job failed beside the shortage", () => {
+    const red = { id: 7, name: "Core quality", conclusion: "failure", steps: aggregate.steps };
+    expect(classifyRun(withJobs([macos, aggregate, red])).classification).toBe(
+      CLASSIFICATION.genuine,
+    );
+  });
+
+  it("excuses the aggregate only by its exact name and only on its own workflow", () => {
+    const renamed = { ...aggregate, name: "ci lint" };
+    expect(classifyRun(withJobs([macos, renamed])).decision).toBe("no-action");
+    const elsewhere = withRun(ciRunnerNotAcquired, {
+      path: ".github/workflows/workflow-hygiene.yml",
+    });
+    expect(classifyRun(elsewhere).decision).toBe("no-action");
+  });
+
+  it("names a job that really exists, joins other jobs and executes nothing else", () => {
+    const { jobs } = parse(readFileSync(resolve(repoRoot, lane), "utf8"));
+    expect(jobs.ci.name).toContain("&& 'ci' ||");
+    expect(jobs.ci.needs.length).toBeGreaterThan(1);
+    expect(jobs.ci.steps.map((step) => step.name)).toEqual([
+      "Aggregate required CI results fail closed",
+    ]);
+  });
+
+  it("never re-runs a head the pull request has left, because that would cancel the newer run", () => {
+    for (const headIsCurrent of [false, undefined]) {
+      expect(classifyRun({ ...ciRunnerNotAcquired, headIsCurrent })).toMatchObject({
+        classification: CLASSIFICATION.superseded,
+        decision: "no-action",
+      });
+    }
+  });
+});
+
+describe("the head of an observed pull-request run", () => {
+  const head = "a".repeat(40);
+
+  function collect(pulls, run = {}) {
+    const request = vi.fn((path) => {
+      if (path.endsWith("/pulls?per_page=100")) return pulls;
+      if (path.includes("/jobs?")) return { total_count: 0, jobs: [] };
+      return { id: 1, run_attempt: 1, event: "pull_request", head_sha: head, ...run };
+    });
+    return { observation: collectObservation(1, { repository: "o/r", request }), request };
+  }
+
+  it("is current only while an open pull request has it", () => {
+    expect(collect([{ state: "open", head: { sha: head } }]).observation.headIsCurrent).toBe(true);
+    for (const pulls of [
+      [],
+      [{ state: "closed", head: { sha: head } }],
+      [{ state: "open", head: { sha: "b".repeat(40) } }],
+      [{ state: "open" }, null],
+      { message: "unexpected" },
+    ]) {
+      expect(collect(pulls).observation.headIsCurrent).toBe(false);
+    }
+  });
+
+  it("is never looked up for another event or through an unvalidated sha", () => {
+    const push = collect([], { event: "push" });
+    expect(push.observation.headIsCurrent).toBeUndefined();
+    const hostile = collect([], { head_sha: "../../x" });
+    expect(hostile.observation.headIsCurrent).toBe(false);
+    for (const { request } of [push, hostile]) {
+      expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/pulls"));
+    }
+  });
+});
+
+describe("the stable tag build", () => {
+  const path = ".github/workflows/portable-assets.yml";
+  const tagBuild = withRun(infraRun, { path, event: "push", head_branch: "v1.7.2" });
+
+  it("is re-run, a dev rehearsal and a dispatch are not", () => {
+    expect(classifyRun(tagBuild).decision).toBe("rerun");
+    for (const run of [
+      { head_branch: "dev" },
+      { head_branch: "v1.7.2-beta.1" },
+      { head_branch: undefined },
+      { event: "workflow_dispatch" },
+    ]) {
+      expect(classifyRun(withRun(tagBuild, run)).classification).toBe(CLASSIFICATION.excludedLane);
+    }
+  });
+
+  it("is re-run whole, so its npm root and its portable bundle come from one attempt", () => {
+    const request = vi.fn();
+    requestRerun(5, path, { repository: "o/r", request });
+    expect(request).toHaveBeenCalledExactlyOnceWith("repos/o/r/actions/runs/5/rerun", "POST");
+  });
+});
+
 describe("input validation", () => {
   it("requires a repository slug of the form owner/name", () => {
     expect(requireRepositorySlug("oscharko-dev/Keiko")).toBe("oscharko-dev/Keiko");
@@ -509,7 +642,7 @@ describe("GitHub REST access", () => {
   it("posts the run-granular re-run request exactly once", () => {
     const request = vi.fn().mockReturnValue(undefined);
 
-    requestRerun(30157827347, { repository: "oscharko-dev/Keiko", request });
+    requestRerun(30157827347, ALLOWLISTED_LANE, { repository: "oscharko-dev/Keiko", request });
 
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith(
@@ -519,7 +652,9 @@ describe("GitHub REST access", () => {
   });
 
   it("refuses to build an api path from an unvalidated repository or run id", () => {
-    expect(() => requestRerun(1, { repository: "../../evil", request: vi.fn() })).toThrow();
+    expect(() =>
+      requestRerun(1, ALLOWLISTED_LANE, { repository: "../../evil", request: vi.fn() }),
+    ).toThrow();
     expect(() => collectObservation("1;rm", { repository: "o/r", request: vi.fn() })).toThrow();
   });
 });
@@ -540,7 +675,7 @@ describe("observer bounds", () => {
 
     expect(acted).toBe(true);
     expect(rerun).toHaveBeenCalledTimes(1);
-    expect(rerun.mock.calls[0][0]).toBe(30157827347);
+    expect(rerun.mock.calls[0].slice(0, 2)).toEqual([30157827347, ALLOWLISTED_LANE]);
   });
 
   it("never calls the re-run api in dry-run mode", () => {
@@ -556,7 +691,8 @@ describe("observer bounds", () => {
       genuineRun,
       mixedRun,
       observedInfraRun,
-      withRun(infraRun, { run_attempt: 2 }),
+      withRun(infraRun, { run_attempt: 3 }),
+      { ...ciRunnerNotAcquired, headIsCurrent: false },
       withRun(infraRun, { path: OBSERVER_WORKFLOW_PATH }),
     ]) {
       const { acted, rerun } = observe(enforce, observation);
@@ -682,7 +818,7 @@ describe("decision evidence redaction", () => {
     expect(summary).toContain("- run id: 30157827347");
     expect(summary).toContain("- failed jobs: 1");
     expect(summary).toContain("- matched signatures: runner-internal-error");
-    expect(summary).toContain("- action: re-run requested for the failed jobs");
+    expect(summary).toContain("- action: re-run requested");
     expect(summary).not.toContain("internal error when running your job");
     expect(summary).not.toContain("Evaluate quality aggregate");
   });
@@ -712,7 +848,7 @@ describe("decision evidence redaction", () => {
     for (const run of [
       { path: ".github/workflows/nightly-perf-evidence.yml" },
       { path: OBSERVER_WORKFLOW_PATH },
-      { run_attempt: 2 },
+      { run_attempt: 3 },
     ]) {
       const decision = classifyRun(withRun(infraRun, run));
       expect(decision).toMatchObject({
@@ -761,7 +897,12 @@ describe("observer workflow wiring", () => {
     // which `actions: *` does not reach. Without it every job classifies `genuine` for want of a
     // signature it could not see - fail-closed, and still a defect. `actions: write` stays the only
     // write grant.
-    expect(grants).toEqual(["      actions: write", "      checks: read", "      contents: read"]);
+    expect(grants).toEqual([
+      "      actions: write",
+      "      checks: read",
+      "      contents: read",
+      "      pull-requests: read",
+    ]);
     expect(grants.filter((line) => line.endsWith(": write"))).toHaveLength(1);
   });
 

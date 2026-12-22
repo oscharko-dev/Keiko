@@ -8,11 +8,12 @@ The operating record for `.github/workflows/infra-failure-retry.yml` and
 
 It is a bounded automatic re-run for one failure class: a completed run whose **every** failed job
 executed zero steps under a pinned runner-failure annotation. Such a job asserted nothing about the
-tree, so re-running it cannot overwrite a verdict.
+tree, so re-running it cannot overwrite a verdict. The `ci` aggregate, which fails because a job it
+needs failed, is left out of that judgement and never qualifies a run by itself.
 
 It is not a flaky-test retrier, not a quality gate, and not a required check. It never re-runs a run
-in which any failed job executed a step, never re-runs a wall-clock or live-database lane, and never
-re-runs the same run twice. When it declines, it says so in the run's job summary — the exclusions
+in which any other failed job executed a step, never re-runs a wall-clock or live-database lane, and
+never re-runs the same run more than twice. When it declines, it says so in the run's job summary — the exclusions
 are records, not silences.
 
 The decision record covers every classification the observer completes. If the re-run API call itself
@@ -38,13 +39,14 @@ which defaults to `dry-run`; pick `enforce` only when the intent is to actually 
 
 ## Classification vocabulary
 
-| Classification      | Action    | Meaning                                                                            |
-| ------------------- | --------- | ---------------------------------------------------------------------------------- |
-| `infra`             | re-run    | Every failed job executed zero steps under a pinned signature, on an eligible lane |
-| `genuine`           | no action | A failed job executed a step, no failed job at all, or any malformed/unknown shape |
-| `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`                   |
-| `already-attempted` | no action | The run already carries `run_attempt >= 2`                                         |
-| `self-event`        | no action | The observer's own run                                                             |
+| Classification      | Action    | Meaning                                                                                                     |
+| ------------------- | --------- | ----------------------------------------------------------------------------------------------------------- |
+| `infra`             | re-run    | Every failed job but the `ci` aggregate executed zero steps under a pinned signature, on an eligible lane   |
+| `genuine`           | no action | Another failed job executed a step, no failed job at all, or any malformed/unknown shape                    |
+| `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, or a portable build that is no stable tag |
+| `already-attempted` | no action | The run is on its third attempt, or somebody re-ran it before the observer looked                           |
+| `superseded`        | no action | A pull-request run whose head is no longer the head of an open pull request                                 |
+| `self-event`        | no action | The observer's own run                                                                                      |
 
 ## Observation window, 2026-07-20 → 2026-07-25
 
@@ -121,6 +123,33 @@ report therefore does **not** infer a `genuine`/`excluded-lane`/`already-attempt
 breakdown from observer completion counts. A future claim about those verdicts must commit a
 body-free, per-run decision export produced by the workflow itself. Until then, this window records
 the complete observer envelope only and does not authorize widening the eligible allowlist.
+
+## Missing macOS runners, 2026-12-20 → 2026-12-22 (#4931)
+
+A sample of 85 runs from these nights. GitHub ended these jobs without a runner and without one
+executed step:
+
+| Job                                       | Runner label   | Without a runner |
+| ----------------------------------------- | -------------- | ---------------: |
+| Cross-platform smoke                      | `macos-latest` |          6 of 17 |
+| Coding Workbench customer shape           | `macos-15`     |          2 of 16 |
+| Portable secure-read smoke, arm64         | `macos-15`     |          2 of 18 |
+| Secure-read harness of a tag build, arm64 | `macos-15`     |           1 of 3 |
+
+No affected CI run was re-run automatically, although each qualified under D1:
+
+| Run           | Lane                                  | What happened                                                                          |
+| ------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `50833744448` | `ci.yml`                              | One macOS job without a runner and the `ci` aggregate; a person re-ran it              |
+| `50886421679` | `ci.yml`                              | The same shape on two attempts in a row                                                |
+| `50950697644` | `coding-workbench-customer-shape.yml` | The lane was not observed; the run waited 28 minutes for a person (02:32 to 03:00 UTC) |
+
+This evidence carries the amendments of ADR-0161 of 2026-12-22: the aggregate is no measurement, the
+bound is two re-runs, and the customer-shape, native-boundary and stable tag builds are eligible. The
+committed fixture `ci-runner-not-acquired.json` is the first of these runs.
+
+GitHub refuses to re-run a job while its run is still in progress. A job without a runner therefore
+waits until the slowest job of its run has ended, and shortening that job shortens the wait.
 
 ## When the signature drifts
 
