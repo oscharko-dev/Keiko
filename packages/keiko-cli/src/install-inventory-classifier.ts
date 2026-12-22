@@ -2,10 +2,10 @@
 //
 // The folder is recognised by fixed files inside it, never by listing it: a Keiko checkout, an npm
 // package root (in a project or under a global npm prefix), a project that has Keiko installed, a
-// folder with Keiko commands (a Windows npm global prefix or `node_modules/.bin`), a POSIX npm
-// global prefix, or a portable install root or its app folder. Anything else is `unrecognized`.
-// The result has the inventory's entry shape plus the folder layout, whose label and next step
-// replace the inventory's words for where an install was found.
+// folder with Keiko commands (a Windows npm global prefix, a POSIX `<prefix>/bin` or
+// `node_modules/.bin`), a POSIX npm global prefix, or a portable install root or its app folder.
+// Anything else is `unrecognized`. The result has the inventory's entry shape plus the folder
+// layout, whose label and next step replace the inventory's words for where an install was found.
 // A path given here is a location to look at, never update or repair authority: the later tasks
 // attest it themselves.
 

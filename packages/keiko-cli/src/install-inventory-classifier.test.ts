@@ -168,7 +168,7 @@ describe("classifyInstallFolder", () => {
       const folders = [
         [packageRoot, "global-package"],
         [prefix, "global-package"],
-        // The folder `which keiko` shows, with only the dangling link in it.
+        // The folder npm puts the command in (`<prefix>/bin`), with only the dangling link in it.
         [join(prefix, "bin"), "shim-folder"],
       ] as const;
       for (const [folder, layout] of folders) {

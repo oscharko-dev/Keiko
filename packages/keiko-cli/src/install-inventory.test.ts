@@ -260,7 +260,11 @@ describe("inventory status rules", () => {
           skipped: [],
         },
       ]).entries[0];
-      expect(merged).toMatchObject({ kind: "running-entry", status: "stale" });
+      expect(merged).toMatchObject({
+        kind: "running-entry",
+        sources: ["running-entry", kind],
+        status: "stale",
+      });
       expect(merged?.recommendation).toBe(
         installRecommendation(kind, "older-than-newest", installedAs),
       );

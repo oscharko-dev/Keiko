@@ -330,6 +330,21 @@ describe("POSIX global install linked into its package", () => {
 });
 
 describe("collectPathCandidates", () => {
+  it.skipIf(process.platform === "win32")(
+    "skips a dangling keiko link on PATH, as the shell does, and lets the next folder win",
+    () => {
+      const root = makeRoot();
+      const broken = join(root, "broken");
+      mkdirSync(broken);
+      symlinkSync(join(root, "missing.js"), join(broken, "keiko"));
+      const global = writeGlobalInstall(join(root, "global"), "1.7.2");
+      const result = collectPathCandidates(contextWithPath(root, [broken, global].join(delimiter)));
+      expect(result.candidates).toEqual([
+        expect.objectContaining({ version: "1.7.2", pathRole: "winner" }),
+      ]);
+    },
+  );
+
   it("does not count a folder named like a shim as a keiko the shell would start", () => {
     const root = makeRoot();
     const decoy = join(root, "decoy");
