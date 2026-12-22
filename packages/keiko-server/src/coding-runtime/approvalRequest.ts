@@ -36,6 +36,11 @@ export function approvalRequestIsLive(
   return expiresAtMs > nowMs && !approvalRequestSignal(request)?.aborted;
 }
 
+// Cancellation may also arrive after a decision. A spent claim is still an issued approval.
+export function withdrawnBeforeApproval(request: object): boolean {
+  return approvalRequestSignal(request)?.aborted === true && !approvalsIssued.has(request);
+}
+
 export function issueApprovalOnce<T>(request: object, issue: () => T): T | undefined {
   if (approvalsIssued.has(request) || !approvalRequestIsLive(request)) return undefined;
   approvalsIssued.add(request);

@@ -604,6 +604,12 @@ unlinked. This creates only a new predecessor edge; it never rewrites historical
 ownership from a remote branch, restores approval, or publishes anything. The new run receives fresh
 authority and delivery still verifies the current local candidate and live remote identity.
 
+A denied or cancelled push or draft PR can be proposed again in the same live run.
+The exact withdrawn request must have received no approval. For the same checkout and
+payload the server records the next revision with a new proposal ID and asks again.
+An open card retains its ID. A spent approval cannot authorize a replacement. A stored
+proposal alone provides no proof of withdrawal after restart.
+
 Read-only restart and CI reconciliation confirm the retained remote head, base and known PR
 identity independently of newer or uncommitted local work. They cannot publish that work or
 restore an approval. Push and PR proposals and their effect-time checks still require the exact
