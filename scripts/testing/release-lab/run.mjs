@@ -226,6 +226,7 @@ export function releaseLabExitCode(result, playwrightStatus) {
   if (result.globalErrors > 0 || result.counts.passed === 0) return 2;
   const red = playwrightStatus !== 0 || result.counts.failed > 0 || result.counts.flaky > 0;
   if (red) return 1;
+  if (result.counts.skipped > 0) return 2;
   if (result.grep === "@smoke" && !hasTimeAdvanceProof(result.journeys)) return 2;
   return 0;
 }

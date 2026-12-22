@@ -120,6 +120,14 @@ describe("default release smoke evidence", () => {
       expect(releaseLabExitCode(report(status), 0)).toBe(2);
     },
   );
+  it.each(["@smoke", "uf-4757"])("rejects a mixed pass and skip in %s", (grep) => {
+    const green = report("expected", grep);
+    const mixed = { ...green, counts: { ...green.counts, skipped: 1 } };
+    expect(releaseLabExitCode(mixed, 0)).toBe(2);
+    expect(releaseLabExitCode(mixed, 1)).toBe(1);
+    expect(releaseLabExitCode({ ...mixed, counts: { ...mixed.counts, failed: 1 } }, 0)).toBe(1);
+  });
+
   it("accepts the time advance case only when the rest of the lab passes too", () => {
     expect(releaseLabExitCode(report("expected"), 0)).toBe(0);
     expect(releaseLabExitCode(report("expected"), 1)).toBe(1);
