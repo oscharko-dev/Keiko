@@ -629,7 +629,7 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
   releaseImpact: "patch",
 });
 
-// A fresh helper checked the original Windows job. It knows nothing about the root exit code.
+// A cleanup check on the original Windows job cannot supply a root exit code.
 export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -638,6 +638,12 @@ export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperati
   owner: "keiko-server",
   emitter: "coding-runtime.nativeRuntimeProcessBackend.reconcileWindowsJob",
   fields: {
+    proofSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["helper", "process-table"],
+    },
     outcome: {
       type: "string",
       dataClass: "closed-enum",

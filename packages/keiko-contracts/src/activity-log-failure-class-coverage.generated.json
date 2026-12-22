@@ -54574,6 +54574,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "proofSource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],

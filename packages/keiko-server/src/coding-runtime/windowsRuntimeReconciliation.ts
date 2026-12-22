@@ -4,6 +4,12 @@ import {
 } from "./nativeRuntimeProcessProtocol.js";
 import type { NativeRuntimeHelperProcess } from "./nativeRuntimeProcessTree.js";
 
+import {
+  descendantsOf,
+  type UnguardedProcessEntry,
+  type UnguardedProcessHost,
+} from "./windowsUnguardedRuntime.js";
+
 // reconcile_job sends exactly one KRS1 REAPED with eight zero bytes. Its first
 // word is reserved, not the exit code of the interrupted runtime.
 const PROOF_LENGTH = RESPONSE_HEADER_BYTES + 8;
@@ -66,4 +72,67 @@ export function confirmWindowsJobExit(
     });
     if (signal.aborted) failed();
   });
+}
+
+// LAUNCHED binds the runtime to the supervisor's kill-on-close job. Remember its family while
+// the supervisor still owns the job. A later policy refusal can then be checked without ever
+// signalling by PID or executing the refused helper again.
+export class WindowsJobObservation {
+  private snapshot?: Promise<void>;
+  private readonly known = new Map<number, string>();
+  private exited = false;
+  public refused = false;
+
+  public constructor(
+    private readonly child: NativeRuntimeHelperProcess,
+    private readonly host: UnguardedProcessHost,
+  ) {
+    child.onExit(() => {
+      this.exited = true;
+    });
+  }
+
+  public launched(): void {
+    const pid = this.child.pid;
+    if (pid === undefined || this.exited) return;
+    this.snapshot = this.capture(pid);
+  }
+
+  private async capture(pid: number): Promise<void> {
+    let rows: readonly UnguardedProcessEntry[] | undefined;
+    try {
+      rows = await this.host.listProcesses(true);
+    } catch {
+      // No observed identities means the original job still needs a native receipt.
+      return;
+    } finally {
+      this.host.releaseProcessTable?.();
+    }
+    if (!rows || this.exited) return;
+    const owner = rows.find((row) => row.pid === pid && row.parentPid === process.pid);
+    if (!owner) return;
+    this.known.set(pid, owner.createdAt);
+    this.remember(pid, rows);
+  }
+
+  private remember(pid: number, rows: readonly UnguardedProcessEntry[]): void {
+    for (const entry of descendantsOf(pid, rows, this.known))
+      this.known.set(entry.pid, entry.createdAt);
+  }
+
+  public async absent(): Promise<boolean> {
+    await this.snapshot;
+    const pid = this.child.pid;
+    if (!this.exited || pid === undefined || this.known.size < 2) return false;
+    let rows: readonly UnguardedProcessEntry[] | undefined;
+    try {
+      rows = await this.host.listProcesses(true);
+    } finally {
+      this.host.releaseProcessTable?.();
+    }
+    if (!rows?.length) return false;
+    // A surviving grandchild may have lost its intermediate parent since the previous read.
+    this.remember(pid, rows);
+    return !rows.some((entry) => this.known.get(entry.pid) === entry.createdAt);
+  }
 }

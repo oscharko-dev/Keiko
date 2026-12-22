@@ -1464,6 +1464,14 @@ records cannot prove cleanup. A pre-launch refusal must stand alone, with a clea
 the control stream and the supervisor's refusal exit code 1. This also applies to the macOS
 monitor refusal before a Seatbelt launch.
 
+When a launched Windows supervisor exits without a reap and Windows refuses to create the
+reconciliation helper, Keiko checks the kill-on-close job's observed process family. It must
+have seen the live supervisor parented to the server and at least one descendant at launch.
+After the original control channel drains cleanly, a fresh process table must exclude those
+identities and any newly linked descendants. This observation sends no signals and supplies no
+runtime exit code. Explicit recovery can request another observation. A malformed receipt or a
+live supervisor never qualifies for this path.
+
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
 every snapshot can consume the shutdown budget before the final query runs. Each request asks
 for a fresh CIM process table. Only the fixed snapshot request crosses stdin. The reader accepts

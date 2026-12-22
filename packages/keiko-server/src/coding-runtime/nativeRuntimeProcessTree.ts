@@ -12,6 +12,7 @@ import type {
 } from "./runtimeProcessSupervisor.js";
 
 export interface NativeRuntimeHelperProcess {
+  readonly pid?: number | undefined;
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
@@ -138,6 +139,7 @@ export interface NativeRuntimeLaunchSweep {
 
 /** What the supervisor of a tree reports about it, as it reports it. */
 export interface NativeRuntimeTreeObserver {
+  readonly recheckJob?: () => Promise<boolean>;
   readonly reconcileJob?: (remainingMs: number) => Promise<boolean>;
   readonly launched?: () => void;
   readonly controlWriteFailed?: (error: unknown, durationMs: number) => void;
@@ -195,6 +197,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private proved = false;
   private helperExited = false;
   private reconciliation?: Promise<boolean>;
+  private recheck: Promise<boolean> | undefined;
   // A launch response arrived: the supervisor created the tree, so no refusal can prove it absent.
   private launched = false;
   private ended = false;
@@ -296,6 +299,17 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
     if (!Number.isSafeInteger(remaining) || remaining <= 0) return false;
     this.reconciliation ??= this.observer.reconcileJob(remaining);
     this.proved = await this.reconciliation;
+    return this.proved;
+  }
+
+  /** Only an explicit recovery request can ask for fresh evidence after the first attempt. */
+  public async reconcileExit(): Promise<boolean> {
+    if (this.proved || !this.canReconcile() || !this.observer.recheckJob) return this.proved;
+    if (await this.reconciliation) return true;
+    this.recheck ??= this.observer.recheckJob().finally(() => {
+      this.recheck = undefined;
+    });
+    this.proved = await this.recheck;
     return this.proved;
   }
 

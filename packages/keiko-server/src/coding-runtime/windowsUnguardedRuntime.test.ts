@@ -835,6 +835,95 @@ describe("loss of the Windows supervisor after launch", () => {
     return { setup, child, tree: result.tree, os };
   }
 
+  async function lostJob(observed = true): Promise<{
+    setup: WindowsSetup;
+    os: FakeOs;
+    tree: RuntimeProcessTree;
+  }> {
+    const os = fakeHost([
+      { pid: 80, parentPid: process.pid, createdAt: "80" },
+      { pid: 100, parentPid: 80, createdAt: "100" },
+      { pid: 200, parentPid: 100, createdAt: "200" },
+    ]);
+    const setup = windowsSetup("started", os.host);
+    if (!observed) os.setListing(() => undefined);
+    const child = Object.assign(new FakeHelper(), { pid: 80 });
+    setup.spawnHelper.mockReturnValueOnce(child);
+    const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!launched?.ok) throw new Error("launch failed");
+    child.controlOutput.write(jobReply(1));
+    await Promise.resolve();
+    child.emit("exit", null);
+    child.controlOutput.end();
+    return { setup, os, tree: launched.tree };
+  }
+
+  it("uses a fresh process table after losing a helper that Windows will not start again", async () => {
+    const { setup, os, tree } = await lostJob();
+    os.table.splice(0, 3, { pid: 500, parentPid: 1, createdAt: "300" });
+    setup.spawnHelper.mockImplementationOnce(() => {
+      throw Object.assign(new Error("blocked"), { code: "EACCES" });
+    });
+    const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1000);
+    expect(first.status).toBe("reaped");
+    expect(tree.runtimeExitCode?.(0)).toBeNull();
+    expect(await setup.supervisor.reconcile(tree)).toEqual(first);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+    expect(os.killed).toEqual([]);
+    expect(proofOf(setup, "runtime.confinement.job-reconciled").line).toContain("process-table");
+  });
+
+  it("rechecks lost helper descendants on explicit reconcile without signalling stale ids", async () => {
+    const { setup, os, tree } = await lostJob();
+    os.table.splice(0, 2);
+    setup.spawnHelper.mockImplementationOnce(() => {
+      throw Object.assign(new Error("blocked"), { code: "UNKNOWN" });
+    });
+    const first = await setup.supervisor.waitForCompleteTreeExit(tree, 1000);
+    expect(first.status).toBe("recovery-required");
+    expect(await setup.backend.waitForCompleteTreeExit(tree, 1000)).toBe(false);
+    os.setListing(() => undefined);
+    expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+    os.setListing(() => [{ pid: 300, parentPid: 200, createdAt: "300" }]);
+    expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+    os.setListing(() => [{ pid: 500, parentPid: 1, createdAt: "500" }]);
+    const results = await Promise.all([
+      setup.backend.reconcileTreeExit(tree),
+      setup.backend.reconcileTreeExit(tree),
+    ]);
+    expect(results).toEqual([true, true]);
+    expect(os.listings()).toBe(1);
+    expect(os.killed).toEqual([]);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+  });
+
+  it("cannot infer an empty job from an unobserved launch and a later unrelated list", async () => {
+    const { setup, os, tree } = await lostJob(false);
+    os.setListing(() => [{ pid: 500, parentPid: 1, createdAt: "300" }]);
+    setup.spawnHelper.mockImplementationOnce(() => {
+      throw Object.assign(new Error("blocked"), { code: "EPERM" });
+    });
+    expect(await setup.backend.waitForCompleteTreeExit(tree, 1000)).toBe(false);
+    expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+    expect(os.killed).toEqual([]);
+  });
+
+  it("does not substitute table evidence for a damaged reconciliation receipt", async () => {
+    const { setup, os, tree } = await lostJob();
+    os.table.splice(0, 3, { pid: 500, parentPid: 1, createdAt: "300" });
+    setup.spawnHelper.mockImplementationOnce(() => {
+      const verifier = new FakeHelper();
+      queueMicrotask(() => {
+        verifier.emit("exit", 0);
+        verifier.controlOutput.end(jobReply(2).subarray(0, 7));
+      });
+      return verifier;
+    });
+    expect(await setup.backend.waitForCompleteTreeExit(tree, 1000)).toBe(false);
+    expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+  });
+
   // Use real source hashing, copy writes and cleanup on every host. Only the Windows security
   // boundary and the passage of time are controlled here.
   async function duringReconciliation(

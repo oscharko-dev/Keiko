@@ -52219,6 +52219,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
+      proofSource: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["helper", "process-table"],
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",

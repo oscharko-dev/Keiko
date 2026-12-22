@@ -73,7 +73,7 @@ import {
   CODING_RUNTIME_REAP_STAGE_OPERATION,
   recordReapStage,
 } from "./codingRuntimeReapEvidence.js";
-import { confirmWindowsJobExit } from "./windowsRuntimeReconciliation.js";
+import { confirmWindowsJobExit, WindowsJobObservation } from "./windowsRuntimeReconciliation.js";
 import {
   NativeRuntimeTree,
   type NativeRuntimeHelperProcess,
@@ -445,7 +445,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     if (tree instanceof WindowsUnguardedRuntimeTree) return tree.reconcile();
     return this.sandboxOnlyTrees.has(tree) && this.options.macosSandboxFallback !== undefined
       ? this.options.macosSandboxFallback.reconcileTreeExit(tree)
-      : Promise.resolve(nativeTree(tree).hasReapProof());
+      : nativeTree(tree).reconcileExit();
   }
 }
 
@@ -498,10 +498,19 @@ function spawnWindowsGateway(
     prepared,
   );
   const { recoveryHandle, runId } = request;
+  const observation = new WindowsJobObservation(
+    child,
+    options.unguardedProcessHost ?? windowsUnguardedProcessHost(),
+  );
   const tree = new NativeRuntimeTree(recoveryHandle, child, "win32", {
+    launched: (): void => {
+      observation.launched();
+    },
+    recheckJob: async (): Promise<boolean> =>
+      observation.refused && (await checkObservedJob(options, runId, observation)),
     controlWriteFailed: observeControlFailure(options.activityLog, runId),
     reconcileJob: (remainingMs): Promise<boolean> =>
-      reconcileWindowsJob(options, runId, recoveryHandle, remainingMs),
+      reconcileWindowsJob(options, runId, recoveryHandle, remainingMs, observation),
     launchSweep: (sweep): void => {
       recordWindowsStaleGrantsSwept(options.activityLog, request.runId, sweep);
     },
@@ -542,6 +551,7 @@ async function reconcileWindowsJob(
   runId: string,
   recoveryHandle: string,
   remainingMs: number,
+  observation: WindowsJobObservation,
 ): Promise<boolean> {
   const deadlineAtMs = performance.now() + remainingMs;
   let proven = false;
@@ -574,12 +584,46 @@ async function reconcileWindowsJob(
     );
   } catch (error) {
     recordNativeConfinementFailure(options.activityLog, runId, error);
+    if (error instanceof Error && "code" in error && isCreationRefusal(error.code)) {
+      observation.refused = true;
+      return checkObservedJob(options, runId, observation, deadlineAtMs);
+    }
   }
-  options.activityLog.write(
+  return recordJobCheck(options.activityLog, runId, "helper", proven);
+}
+
+async function checkObservedJob(
+  options: ValidatedBackendOptions,
+  runId: string,
+  observation: WindowsJobObservation,
+  deadlineAtMs?: number,
+): Promise<boolean> {
+  let proven = false;
+  try {
+    proven =
+      deadlineAtMs === undefined
+        ? await observation.absent()
+        : await raceAbortDeadline(() => observation.absent(), {
+            deadlineAtMs,
+            nowMs: () => performance.now(),
+          });
+  } catch (error) {
+    recordNativeConfinementFailure(options.activityLog, runId, error);
+  }
+  return recordJobCheck(options.activityLog, runId, "process-table", proven);
+}
+
+function recordJobCheck(
+  log: ServerLogSink,
+  runId: string,
+  proofSource: "helper" | "process-table",
+  proven: boolean,
+): boolean {
+  log.write(
     activityLogEvent(
       RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION,
       { correlationId: runId },
-      { outcome: proven ? "proven" : "unproven" },
+      { proofSource, outcome: proven ? "proven" : "unproven" },
     ),
   );
   return proven;
@@ -1372,6 +1416,7 @@ function spawnNativeHelper(
     stopHelper: (): void => {
       child.kill("SIGKILL");
     },
+    pid: child.pid,
     failedToStart: child.pid === undefined,
     onExit: (listener): void => {
       child.once("exit", listener);

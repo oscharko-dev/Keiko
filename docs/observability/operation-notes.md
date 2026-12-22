@@ -1662,7 +1662,10 @@ root or any observed descendant leaves the outcome unproven.
 after launch, supervisor exit and control channel drain. A fresh verified helper checks the job.
 If it exists, the helper terminates it and waits for zero active processes. An absent job or an
 empty job requires a complete receipt and a clean helper exit. This cleanup shares the teardown
-deadline. Only the original supervisor's reap receipt supplies the runtime exit code.
+deadline. The `proofSource` value `helper` identifies that check. If Windows refuses to create the
+helper, `process-table` identifies a fresh check for the observed family of the original
+kill-on-close job. An unobserved launch, an unreadable table or a surviving family member leaves
+the check unproven. Only the original supervisor's reap receipt supplies the runtime exit code.
 
 `editor.runtime-changeset.denied` records the closed reason for refusing a runtime mutation,
 including a missing or inconsistent run binding. It uses the run correlation when valid. The
