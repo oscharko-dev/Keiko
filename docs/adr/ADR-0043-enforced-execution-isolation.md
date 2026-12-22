@@ -1581,15 +1581,19 @@ or positive cleanup receipt is possible until the reader closes. A refused launc
 process ID creates no such obligation.
 
 When Windows cannot provide any process list, the server can observe only the plain child's exit.
-The reader must be absent, fail at creation without receiving a process ID, or report an
-explicit `AccessDenied` from the WMI query. Host resource exhaustion at reader creation is
+The reader must be absent, fail at creation without receiving a process ID, report an
+explicit `AccessDenied` from the WMI query, or never identify itself: it ended without one of the
+fixed program's own replies, as where application control starts a message program in its place, or
+Keiko started none because Windows PowerShell has not answered it yet (ADR-0182 D7). Silence until
+the deadline alone decides nothing. Host resource exhaustion at reader creation is
 inconclusive. The next scheduled poll or Stop can request a fresh list. A later policy refusal
 alone cannot turn that earlier failure into proof of a root-only exit. An error code alone cannot
 establish that a process was created or identify a policy decision. A WMI denial requires a matching sequence,
 drained pipes and the reader's
 designated exit code within the original deadline. When the first reader is conclusively refused,
 the same plain run keeps that decision through Stop. It never respawns a refused reader on a
-poll or spends the shutdown budget asking the same question. A new run checks again.
+poll or spends the shutdown budget asking the same question. A new run checks again, except where
+ADR-0182 D7 starts no further PowerShell.
 
 A plain child may also exit before the first list identifies it. Its confirmed exit can settle
 the run when every snapshot, including the final one confirmed by a clean reader exit, excludes both

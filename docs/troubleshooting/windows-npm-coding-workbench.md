@@ -56,8 +56,9 @@ not appear as error messages in the Workbench.
   classes. Windows PowerShell was refused, ended or stayed silent before a check ran.
   Look for `security.windows-program.run`, whose `failureKind` names the reason, and the
   related supervisor availability event. `refused-earlier` means that Keiko started
-  nothing because PowerShell had never answered a check since Keiko started; restart Keiko after
-  the machine's rules have changed. This alone does not establish a policy refusal.
+  nothing because an earlier PowerShell had ended without answering; after the machine's rules have
+  changed, close the Workbench and open it again. `not-answered-yet` means that an earlier one is still
+  running and has said nothing; `answered-late` follows when it does. Neither establishes a policy refusal.
 - `WindowsStepToolchainError` is an internal signal for a refused folder grant before
   a project command started. Look for `editor.verification.windows-step-refused`
   with code 8 and `editor.verification.windows-step-toolchain-roots` on the same

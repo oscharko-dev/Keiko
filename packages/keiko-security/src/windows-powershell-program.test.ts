@@ -350,6 +350,9 @@ describe("runBoundedPowerShellProgram", () => {
       errorKind: "unavailable",
       extra: { program: "local-volume", outcome: "unavailable", failureKind: code },
     });
+    expect(events[0]?.extra?.exitCode).toBe(
+      result.status === null ? undefined : (result.status ?? 0),
+    );
   });
 
   // An optional caller goes on without the work that needed the answer only when no host identified itself.
@@ -455,8 +458,10 @@ describe("runBoundedPowerShellProgram", () => {
     it.each<[string, Result]>([
       ["ends silently", silent],
       ["writes something else", { status: 0, stdout: "Access denied by policy", stderr: "" }],
-      ["stays silent until the limit", { status: null, stdout: "", stderr: "", error: timedOut() }],
-      ["is refused", { status: null, stdout: null, stderr: null, error: refusedStart }],
+      [
+        "writes more than any answer",
+        { status: null, stdout: "x", stderr: "", error: failureOf("ENOBUFS") },
+      ],
     ])("asks a host that %s only once", (_how, result) => {
       const runner = inTurn(result);
       const { sink, events } = recording();
@@ -482,6 +487,13 @@ describe("runBoundedPowerShellProgram", () => {
         "had no free resources",
         [{ status: null, stdout: null, stderr: null, error: failureOf("EMFILE") }],
       ],
+      // One failed creation, a broken pipe or a slow start says nothing about the next program.
+      [
+        "Windows did not create once",
+        [{ status: null, stdout: null, stderr: null, error: refusedStart }],
+      ],
+      ["lost its pipe", [{ status: null, stdout: "", stderr: "", error: failureOf("EPIPE") }]],
+      ["was slow once", [{ status: null, stdout: "", stderr: "", error: timedOut() }]],
     ])("asks a host again that %s", (_how, results) => {
       const runner = inTurn(...results);
       for (const _ of results) outcome(runner);

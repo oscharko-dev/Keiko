@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as setImmediatePromise } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nullSecurityLogSink } from "./log-port.js";
+import { nullSecurityLogSink, type SecurityLogEvent } from "./log-port.js";
 import {
   assertWindowsLocalVolume,
   assertWindowsLocalVolumeAsync,
@@ -15,9 +16,14 @@ import {
 } from "./windows-owner-private.js";
 import type { WindowsPathReader } from "./windows-owner-private-by-path.js";
 import {
-  forgetWindowsProgramHostForTest,
+  askWindowsPowerShellAgain,
+  forgetWindowsPowerShellForTest,
+  windowsPowerShellHost,
+} from "./windows-powershell-host.js";
+import {
   WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
+  watchSilentWindowsPowerShell,
 } from "./windows-powershell-program.js";
 
 // The asynchronous checks start real processes. Two programs on disk stand in for PowerShell under script
@@ -74,7 +80,7 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     (await readFile(join(root, "calls"), "utf8")).trimEnd().split("\n");
 
   beforeEach(async () => {
-    forgetWindowsProgramHostForTest();
+    forgetWindowsPowerShellForTest();
     root = await mkdtemp(join(tmpdir(), "keiko-async-checks-"));
     for (const [name, source] of [
       ["powershell.exe", POWERSHELL],
@@ -126,6 +132,108 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
       assertWindowsLocalVolume(String.raw`C:\Keiko`, options);
     }).toThrow("the check did not run");
     expect(await calls()).toEqual(["silent"]);
+    // The Workbench is opened again: one more start decides anew.
+    askWindowsPowerShellAgain();
+    await writeFile(silent, POWERSHELL);
+    await expect(inspect(signal)).resolves.toMatchObject({ files: [{ kind: "facts" }] });
+  });
+
+  it("asks a PowerShell that was replaced by another file", async () => {
+    await writeFile(join(root, "powershell.exe.cjs"), program(""));
+    await expect(inspect(signal)).rejects.toMatchObject({ code: "host-ended" });
+    await writeFile(join(root, "powershell.exe.cjs"), POWERSHELL);
+    await expect(inspect(signal)).rejects.toMatchObject({ code: "refused-earlier" });
+    await writeFile(
+      join(root, "powershell.exe"),
+      `${starting(join(root, "powershell.exe.cjs"))}# newer\n`,
+      { mode: 0o700 },
+    );
+    await expect(inspect(signal)).resolves.toMatchObject({ files: [{ kind: "facts" }] });
+  });
+
+  // A slow machine and a message window that stays open look the same at the limit of a check.
+  describe("a program that is still silent at the limit", () => {
+    const WAITING = `note("waiting");
+const timer = setInterval(() => {
+  if (!fs.existsSync(__dirname + "/speak")) return;
+  clearInterval(timer);
+  process.stdout.write(fs.readFileSync(__dirname + "/speak", "utf8"));
+}, 20);`;
+    const events: SecurityLogEvent[] = [];
+    const watch = (): void => {
+      watchSilentWindowsPowerShell(resolvePowerShell(), "local-volume", {
+        write: (event) => void events.push(event),
+      });
+    };
+    const settled = (): Promise<void> =>
+      vi.waitFor(
+        () => {
+          expect(events).toHaveLength(1);
+        },
+        { timeout: 10_000 },
+      );
+    beforeEach(async () => {
+      events.length = 0;
+      await writeFile(join(root, "powershell.exe.cjs"), program(WAITING));
+    });
+
+    it("is watched once while checks fail at once, and its late answer counts", async () => {
+      watch();
+      watch();
+      const waiting: unknown = await inspect(signal).catch((error: unknown) => error);
+      expect(waiting).toMatchObject({ code: "not-answered-yet" });
+      expect(windowsOwnerInspectionDidNotStart(waiting)).toBe(true);
+      askWindowsPowerShellAgain();
+      await expect(inspect(signal)).rejects.toMatchObject({ code: "not-answered-yet" });
+      await writeFile(join(root, "speak"), "KEIKO_CONSTRAINED_LANGUAGE\r\n");
+      await settled();
+      expect(await calls()).toEqual(["waiting"]);
+      expect(events[0]).toMatchObject({
+        op: "security.windows-program.run",
+        level: "info",
+        extra: { program: "local-volume", outcome: "answered-late" },
+      });
+      await writeFile(join(root, "powershell.exe.cjs"), POWERSHELL);
+      await expect(inspect(signal)).resolves.toMatchObject({ files: [{ kind: "facts" }] });
+      // The late answer also named the language.
+      expect(await calls()).not.toContain("guarded");
+    });
+
+    it.each(["", "blocked by policy"])("is a refusal once it ends with %j", async (text) => {
+      watch();
+      await writeFile(join(root, "speak"), text);
+      await settled();
+      expect(events[0]?.extra).toMatchObject({ outcome: "unavailable", failureKind: "host-ended" });
+      await expect(inspect(signal)).rejects.toMatchObject({ code: "refused-earlier" });
+    });
+
+    it("keeps nothing of a program that could not be created", async () => {
+      await rm(join(root, "powershell.exe"));
+      watch();
+      await settled();
+      expect(windowsPowerShellHost(resolvePowerShell()).refusal).toBeUndefined();
+    });
+
+    it("is watched after a check that reached its limit", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const outcome = inspect(signal).catch((error: unknown) => error);
+        while (!existsSync(join(root, "calls"))) await setImmediatePromise();
+        vi.advanceTimersByTime(120_000);
+        expect(await outcome).toMatchObject({ code: "host-start-timeout" });
+      } finally {
+        vi.useRealTimers();
+      }
+      await expect(inspect(signal)).rejects.toMatchObject({ code: "not-answered-yet" });
+      await writeFile(join(root, "speak"), WINDOWS_PROGRAM_STARTED_MARKER);
+      await vi.waitFor(
+        () => {
+          expect(windowsPowerShellHost(resolvePowerShell()).answered).toBe(true);
+        },
+        { timeout: 10_000 },
+      );
+      expect(await calls()).toEqual(["waiting", "waiting"]);
+    });
   });
 
   it("keeps asking a host that answered while another program of it stayed silent", async () => {

@@ -56965,7 +56965,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["completed", "host-start-timeout", "work-timeout", "unavailable"],
+        values: ["completed", "host-start-timeout", "work-timeout", "unavailable", "answered-late"],
       },
       languageMode: {
         type: "string",
@@ -56978,6 +56978,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "error-kind",
         required: false,
         maxLength: 64,
+      },
+      exitCode: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
     },
     causal: "none",

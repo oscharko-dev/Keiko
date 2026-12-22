@@ -22,10 +22,19 @@ import { Readable, Writable } from "node:stream";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  bindSecurityLogCorrelation,
+  emitWindowsProgramUnavailable,
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
+  watchSilentWindowsPowerShell,
+  windowsPowerShellHost,
+  WindowsProgramNotRunError,
+  type SecurityLogSink,
+  type WindowsPowerShellHost,
 } from "@oscharko-dev/keiko-security";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import {
   RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION,
   RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
@@ -34,6 +43,7 @@ import type { RuntimeProcessTree, RuntimeTreeSignal } from "./runtimeProcessSupe
 import {
   processQuery,
   WindowsProcessTable,
+  type ProcessTableHost,
   type UnguardedProcessEntry,
 } from "./windowsProcessTable.js";
 
@@ -582,10 +592,40 @@ function knownParents(
   return parents;
 }
 
-function startProcessTableReader(withBoot: boolean): ChildProcessWithoutNullStreams {
+// The process table shares what every check of this process has learned about PowerShell: each start of a
+// message program that application control puts in its place opens another window.
+function refuseSilentPowerShell(executable: string, sink: SecurityLogSink | undefined): void {
+  const { refusal } = windowsPowerShellHost(executable);
+  if (refusal === undefined) return;
+  const failure = new WindowsProgramNotRunError(refusal);
+  emitWindowsProgramUnavailable(sink, "process-table", failure);
+  throw new HelperNotCreated(Promise.resolve(failure));
+}
+
+function processTableHost(sink: SecurityLogSink | undefined): ProcessTableHost {
+  const machine = (): WindowsPowerShellHost =>
+    windowsPowerShellHost(resolveWindowsPowerShellExecutable());
+  return {
+    answered: (): void => {
+      machine().answered = true;
+    },
+    endedWithoutAnswer: (): void => {
+      machine().endedWithoutAnswer();
+    },
+    stayedSilent: (): void => {
+      watchSilentWindowsPowerShell(resolveWindowsPowerShellExecutable(), "process-table", sink);
+    },
+  };
+}
+
+function startProcessTableReader(
+  withBoot: boolean,
+  sink: SecurityLogSink | undefined,
+): ChildProcessWithoutNullStreams {
   const root = resolveWindowsSystemDirectory();
   // Resolver and path validation errors are never policy denials from process creation.
   const executable = resolveWindowsPowerShellExecutable();
+  refuseSilentPowerShell(executable, sink);
   const query = processQuery(withBoot);
   let child: ChildProcessWithoutNullStreams;
   try {
@@ -609,15 +649,28 @@ function startProcessTableReader(withBoot: boolean): ChildProcessWithoutNullStre
   return child;
 }
 
+function processTableReaders(
+  includeBootTime: boolean,
+  context: RuntimeCleanupContext | undefined,
+): () => WindowsProcessTable {
+  const sink = bindSecurityLogCorrelation(
+    processServerLogSink(),
+    correlationIdOrUnknown(context?.runId),
+  );
+  const machine = processTableHost(sink);
+  const start = (withBoot: boolean): ChildProcessWithoutNullStreams =>
+    startProcessTableReader(withBoot, sink);
+  return () => new WindowsProcessTable(start, includeBootTime, context, machine);
+}
+
 /** Production host: Node child processes, `taskkill`, and the WMI process table. */
 export function windowsUnguardedProcessHost(
   includeBootTime = false,
   context?: RuntimeCleanupContext,
 ): UnguardedProcessHost {
-  const createReader = (): WindowsProcessTable =>
-    new WindowsProcessTable(startProcessTableReader, includeBootTime, context);
+  const createReader = processTableReaders(includeBootTime, context);
   let reader = createReader();
-  let policyOnly: boolean | undefined;
+  let policyOnly = true;
   return {
     startProcess: (executable, args, options): UnguardedChildProcess =>
       spawnUnguardedChild(executable, args, options),
@@ -641,13 +694,13 @@ export function windowsUnguardedProcessHost(
       try {
         return await current.read(final);
       } finally {
-        // Any partial response, live reader, other error or successful read permanently
+        // Any reply of our own program, or a reader that failed after its creation, permanently
         // excludes the policy-only case for this tree, including across reader restarts.
-        policyOnly = policyOnly !== false && current.policyRefused;
+        policyOnly &&= current.policyRefused || current.neverAnswered;
       }
     },
     readBootTime: () => reader.bootTime,
-    onlyProcessTablePolicyRefusals: () => policyOnly === true && reader.policyRefused,
+    onlyProcessTablePolicyRefusals: () => policyOnly && reader.policyRefused,
     releaseProcessTable: (): void => {
       reader.release();
     },

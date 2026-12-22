@@ -63774,6 +63774,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "exitCode",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",
@@ -63798,7 +63804,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "error-kind",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

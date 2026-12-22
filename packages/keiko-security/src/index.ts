@@ -239,13 +239,22 @@ export {
   windowsHostResourcesExhausted,
 } from "./windows-process-creation.js";
 export {
+  askWindowsPowerShellAgain,
+  forgetWindowsPowerShellForTest,
+  windowsPowerShellHost,
+  type WindowsPowerShellHost,
+} from "./windows-powershell-host.js";
+export {
+  emitWindowsProgramUnavailable,
   NO_POWERSHELL_MODULE_SEARCH,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
   setWindowsProgramObserver,
+  watchSilentWindowsPowerShell,
   windowsModuleImport,
   windowsProgramDidNotRun,
   windowsHostNeverAnswered,
+  WindowsProgramNotRunError,
   WindowsProgramWorkTimeoutError,
 } from "./windows-powershell-program.js";
 export type {

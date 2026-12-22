@@ -165,6 +165,16 @@ function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined
   return entries;
 }
 
+// The first word of every reply of our own program. A program that ends without one never ran it.
+const OWN_REPLY = /^(?:snapshot|boot|denied) /u;
+
+/** What the callers of one machine's PowerShell learn from each other; see `windowsPowerShellHost`. */
+export interface ProcessTableHost {
+  readonly answered: () => void;
+  readonly endedWithoutAnswer: () => void;
+  readonly stayedSilent: () => void;
+}
+
 interface Request {
   readonly resolve: (rows: Snapshot) => void;
   readonly final: boolean;
@@ -185,17 +195,25 @@ export class WindowsProcessTable {
   private released = false;
   private closing?: Promise<void>;
   private denied = false;
+  private identified = false;
+  /** The reader failed after it was created: no later refusal makes this tree a policy-only case. */
+  private broken = false;
+  /** This side ended the reader first: its end then says nothing about the program. */
+  private interrupted = false;
   private boot: string | undefined;
 
   private readonly startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams;
   private readonly includeBootTime: boolean;
   private readonly context: RuntimeCleanupContext | undefined;
+  private readonly machine: ProcessTableHost | undefined;
 
   public constructor(
     startReader: (withBoot: boolean) => ChildProcessWithoutNullStreams,
     includeBootTime: boolean,
     context?: RuntimeCleanupContext,
+    machine?: ProcessTableHost,
   ) {
+    this.machine = machine;
     this.startReader = startReader;
     this.includeBootTime = includeBootTime;
     this.context = context;
@@ -209,6 +227,14 @@ export class WindowsProcessTable {
     return this.denied && this.child === undefined;
   }
 
+  /**
+   * Whether no program of ours has spoken through this reader, and nothing else failed. Its table is
+   * then as unavailable as a refused one; `policyRefused` follows once the reader has closed.
+   */
+  public get neverAnswered(): boolean {
+    return !this.identified && !this.broken;
+  }
+
   // The reader is a sibling of the runtime. No snapshot of the runtime's descendants
   // can prove it exited. A signal, even a successful one, is not a close receipt.
   public get replaceable(): boolean {
@@ -216,7 +242,7 @@ export class WindowsProcessTable {
   }
 
   public release(): void {
-    this.stop();
+    this.interrupt();
     this.released = true;
   }
 
@@ -235,7 +261,7 @@ export class WindowsProcessTable {
   public async read(final: boolean): Promise<Snapshot> {
     this.released = false;
     if (this.stopped || this.pending !== undefined) {
-      this.stop();
+      this.interrupt();
       return undefined;
     }
     let rows: Snapshot;
@@ -250,7 +276,7 @@ export class WindowsProcessTable {
           final,
           deadline,
           timer: setTimeout(() => {
-            this.stop();
+            this.expire();
           }, deadline - performance.now()).unref(),
           chunks: [],
           size: 0,
@@ -262,7 +288,8 @@ export class WindowsProcessTable {
       return rows;
     } catch (error) {
       this.denied = await deniedBeforeCreation(error, deadline);
-      if (!this.denied) throw error;
+      this.broken = !this.denied;
+      if (this.broken) throw error;
       return undefined;
     } finally {
       if (rows === undefined) this.stop();
@@ -272,8 +299,13 @@ export class WindowsProcessTable {
   private launch(): ChildProcessWithoutNullStreams {
     const child = this.startReader(this.includeBootTime);
     const fail = (): void => {
-      this.stop();
+      this.broken ||= !this.stopped;
+      this.interrupt();
     };
+    let exited = false;
+    child.once("exit", () => {
+      exited = true;
+    });
     child.on("error", fail);
     for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.on("error", fail);
     for (const pipe of [child.stdout, child.stderr]) {
@@ -282,14 +314,18 @@ export class WindowsProcessTable {
       });
     }
     child.stdin.once("close", () => {
-      if (!child.stdin.writableFinished) fail();
+      // Node closes our end when the program has ended; only a close before that is a broken pipe.
+      if (!child.stdin.writableFinished && !exited) fail();
     });
-    child.stderr.on("data", fail);
+    child.stderr.on("data", () => {
+      this.stop();
+    });
     child.stdout.on("data", (chunk: Buffer) => {
       this.receive(chunk);
     });
     child.stdout.once("end", () => {
-      if (this.pending?.refused !== true && (!this.pending?.final || !this.pending.rows)) fail();
+      if (this.pending?.refused !== true && (!this.pending?.final || !this.pending.rows))
+        this.stop();
     });
     child.once("close", (code) => {
       this.child = undefined;
@@ -297,8 +333,35 @@ export class WindowsProcessTable {
       // Only a full final reply followed by a clean child close proves absence.
       const drained = child.stdout.readableEnded && child.stderr.readableEnded;
       this.closed(code, drained);
+      this.concludeUnidentified();
     });
     return child;
+  }
+
+  // The program ended, or was ended for what it wrote, and none of it was our own reply. Application
+  // control does that when it starts a message program in PowerShell's place.
+  private concludeUnidentified(): void {
+    if (this.identified || this.broken || this.interrupted) return;
+    this.denied = true;
+    this.machine?.endedWithoutAnswer();
+  }
+
+  // Silence at the deadline is no verdict: a slow machine looks the same.
+  private expire(): void {
+    const silent = this.neverAnswered && !this.stopped;
+    this.interrupt();
+    if (silent) this.machine?.stayedSilent();
+  }
+
+  private interrupt(): void {
+    this.interrupted ||= !this.stopped;
+    this.stop();
+  }
+
+  private identify(frame: Buffer): void {
+    if (this.identified || !OWN_REPLY.test(frame.toString("latin1", 0, 9))) return;
+    this.identified = true;
+    this.machine?.answered();
   }
 
   private closed(code: number | null, drained: boolean): void {
@@ -319,6 +382,7 @@ export class WindowsProcessTable {
     }
     request.chunks.push(chunk);
     request.size += chunk.length;
+    if (!this.identified) this.identify(Buffer.concat(request.chunks));
     const newline = chunk.indexOf(10);
     if (newline < 0) return;
     if (newline !== chunk.length - 1) {

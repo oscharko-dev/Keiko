@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ce36c51f3bd31a17ebb4758a09924534a49c185129d33de994d8df312e8046c2",
+    "catalogDigest": "c368819d88fe8dfc3879eef678008640921590364035d0bd26aa92c2042f5472",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -16006,8 +16006,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:234",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:479"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:235",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:480"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54760,7 +54760,7 @@
         "proofIds": ["runtime.process-guard.unavailable.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:596",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:101"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:111"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54810,7 +54810,7 @@
         "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:629",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:384"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.ts:394"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59096,7 +59096,13 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["completed", "host-start-timeout", "work-timeout", "unavailable"]
+            "values": [
+              "completed",
+              "host-start-timeout",
+              "work-timeout",
+              "unavailable",
+              "answered-late"
+            ]
           },
           "languageMode": {
             "type": "string",
@@ -59109,6 +59115,11 @@
             "dataClass": "error-kind",
             "required": false,
             "maxLength": 64
+          },
+          "exitCode": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
           }
         },
         "causal": "none",
@@ -59118,7 +59129,7 @@
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:270",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:589"]
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:598"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -78454,6 +78465,7 @@
         "requiredEvidenceClasses": [
           "closed-enum",
           "completeness-state",
+          "count",
           "error-kind",
           "loss-state"
         ],
@@ -143123,6 +143135,12 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "exitCode",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "failureKind",
                   "type": "string",
                   "dataClass": "error-kind",
@@ -143147,7 +143165,13 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "error-kind",
+                "loss-state"
+              ],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -148623,7 +148647,7 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:194",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:195",
       "package": "keiko-server"
     },
     {

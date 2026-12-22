@@ -1,6 +1,7 @@
 // Public, content-free lifecycle boundary for the Coding Workbench runtime.
 // POST CSRF and JSON content-type enforcement is centralized in server.ts.
 
+import { askWindowsPowerShellAgain } from "@oscharko-dev/keiko-security";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   CODING_SESSION_READ_FAILURE_CODES,
@@ -906,6 +907,9 @@ export async function handleCodingRuntimeReadiness(
   }
   if (!parsed.ok) return failureResult("invalid-intent", ctx.correlationId);
   const availability = codingRuntimeAvailability(deps);
+  // The Workbench asks this when it is opened. A PowerShell that ended without an answer may have been
+  // unblocked meanwhile, so the next check may try it once more.
+  askWindowsPowerShellAgain();
   return {
     status: 200,
     body: {

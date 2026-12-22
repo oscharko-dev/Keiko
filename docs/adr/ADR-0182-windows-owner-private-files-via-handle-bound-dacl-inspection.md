@@ -204,8 +204,9 @@ of both bounds ends the program from outside (D8).
 The verdict stays fail closed in every case. The two failures are told apart: the local-volume
 refusal carries the phase `host-start` and no longer says the volume is not local. A program that was
 slow, timed out or never ran is one `security.windows-program.run` line with its duration, the language
-mode and, if it never ran, the reason: Windows' own error code, `host-ended`, `constrained-language` or,
-where nothing was started because an earlier host never answered, `refused-earlier` (D7).
+mode and, if it never ran, the reason: Windows' own error code, `host-ended` with the exit code,
+`constrained-language` or, where nothing was started, what an earlier host left open: `refused-earlier`
+or `not-answered-yet` (D7). A watched host that answers after all writes `answered-late`.
 The process query also records there that it ran and got no answer (`query-unanswered`). A quick program
 that answered writes none; the check that asked judges its answer and records a refusal.
 
@@ -216,7 +217,7 @@ turn every refusal into one answer: the update detection said "portable registra
 the portable coding runtime was silently not found. A folder that is not on a local disk and a
 check that could not be made are different facts for a person: the first is final for that folder,
 the second usually passes a moment later, and stays only while its cause does, for example
-application control that refuses Windows PowerShell altogether (asked again after a restart, see below).
+application control that refuses Windows PowerShell altogether.
 
 - Every refusal carries a closed verdict. `not-local`: the query ran to its answer and denied the
   folder, or the input can never be accepted. `unverifiable`: nothing was learned, because Windows
@@ -232,16 +233,23 @@ application control that refuses Windows PowerShell altogether (asked again afte
   and an exit code or foreign output says nothing. The copy is then not used, so the open question is
   never a proof. A question whose program broke off after a marker, also after its first host had answered
   (D8), is a failed check, and a machine that had no memory or handles left stops the work.
-- A host that never answers is asked once. Each further start would show another message window or wait
-  for the whole limit again, so once one did not answer, and as long as none has, the checks of a Keiko
-  process start no further one: every later question fails at once, unanswered. This covers the bounded
-  programs of this ADR; the browser opener and the file dialog run only when a person asks for them. Restarting Keiko asks
-  again. A host that has answered once is asked every time, whatever a single run does, and a failure for
-  want of memory or handles is not remembered.
+- What one start teaches about the next is kept per PowerShell file for the life of the Keiko process and
+  shared by the bounded programs of this ADR and the process table of the plain Windows run (ADR-0043
+  D21). The browser opener and the file dialog run only when a person asks for them and are not part of it.
+  - A host that has answered once is asked every time, whatever a single run does.
+  - A host that ended without a marker, or wrote something else, is not started again: each start would
+    show another message window. Every later question fails at once, unanswered. Opening the Workbench
+    allows one more start, and so does another file at the same path.
+  - Slowness is no refusal. A check whose host was silent until the limit has no result and is ended.
+    Keiko then starts one program that only identifies itself and leaves it running, with nothing but its
+    bounded output attached. Until it says something, questions fail at once and no further one is
+    started. Its late answer counts from the next question on; its end without one is the case above.
+  - A host that Windows did not create, a broken pipe and a want of memory or handles decide that one
+    question and are not kept.
 - The update detection answers with its own closed reason for each verdict
   (`portable-volume-not-local`, `portable-volume-unverified`); `portable-registration-invalid`
-  keeps its real meaning. An unverifiable answer is never final: the next read asks again, or, where
-  no host ever answered, the next start of Keiko does.
+  keeps its real meaning. An unverifiable answer is never final: the next read asks again under the
+  rule above.
 - The portable coding runtime discovery reports the same two facts through the Workbench's
   existing unavailable reason (`install-volume-not-local`, `install-volume-unverified`) instead of
   finding nothing, and such an install no longer falls through to the checkout and npm lanes.

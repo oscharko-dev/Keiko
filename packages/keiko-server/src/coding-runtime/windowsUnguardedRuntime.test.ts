@@ -1,4 +1,5 @@
 import {
+  forgetWindowsPowerShellForTest,
   resolveWindowsPowerShellExecutable,
   WINDOWS_PROGRAM_START_MS,
 } from "@oscharko-dev/keiko-security";
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createRuntimeGatewayConfinement,
@@ -2648,6 +2649,7 @@ describe("an interrupted unguarded Windows root", () => {
 
 describe("the production Windows process table", () => {
   const originalSpawn = createProcess.getMockImplementation();
+  beforeEach(forgetWindowsPowerShellForTest);
   afterEach(() => {
     createProcess.mockReset();
     if (originalSpawn !== undefined) createProcess.mockImplementation(originalSpawn);
@@ -2872,7 +2874,9 @@ describe("the production Windows process table", () => {
     ["denied 2", 5, false],
     ["denied 1", 0, false],
     ["denied 1 extra", 5, false],
-    ["", 5, false],
+    // Nothing of our own program: application control put another one in its place.
+    ["", 5, true],
+    ["blocked by policy", 0, true],
   ] as const)(
     "identifies an explicit WMI refusal only on a matching frame and exit (%s, %i)",
     async (line, code, expected) => {
@@ -2885,6 +2889,78 @@ describe("the production Windows process table", () => {
       expect(host.onlyProcessTablePolicyRefusals?.()).toBe(expected);
     },
   );
+
+  describe("a program that never says it is ours", () => {
+    const start = async (): Promise<{
+      readonly setup: ReturnType<typeof windowsSetup>;
+      readonly tree: Parameters<ReturnType<typeof windowsSetup>["supervisor"]["reconcile"]>[0];
+    }> => {
+      const os = fakeHost([]);
+      const setup = windowsSetup("spawn-refused", {
+        ...windowsUnguardedProcessHost(),
+        startProcess: (...args) => os.host.startProcess(...args),
+      });
+      const launched = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+      if (!launched?.ok) throw new Error("expected fallback");
+      os.child().stopRoot.mockImplementation(() => {
+        os.child().emit("exit", 0);
+      });
+      return { setup, tree: launched.tree };
+    };
+    const silentReader = (code = 0): ProcessTableChild => {
+      const reader = new ProcessTableChild(() => {
+        // Node closes the input of an ended program before it reports the end.
+        reader.emit("exit", code);
+        reader.stdin.destroy();
+        reader.stderr.end();
+        reader.stdout.once("end", () => reader.emit("close", code));
+        reader.stdout.end();
+      }, null);
+      return reader;
+    };
+
+    it.each([0, 1])("does not hold up the next run after a silent end with %i", async (code) => {
+      createProcess.mockImplementation(() => silentReader(code));
+      for (let run = 0; run < 2; run += 1) {
+        const { setup, tree } = await start();
+        await vi.waitFor(() => {
+          expect(createProcess).toHaveBeenCalled();
+        });
+        expect((await setup.supervisor.reconcile(tree)).status).toBe("root-exited");
+        expect(proofOf(setup, "runtime.process-guard.unguarded-reap").line).toContain(
+          "table-denied",
+        );
+      }
+      // Each further start would open another window.
+      expect(createProcess).toHaveBeenCalledOnce();
+    });
+
+    it("starts no second reader while a slow PowerShell has yet to answer", async () => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      try {
+        const late = new ProcessTableChild(() => undefined, null);
+        createProcess
+          .mockReturnValueOnce(new ProcessTableChild(() => undefined, null))
+          .mockReturnValueOnce(Object.assign(late, { unref: vi.fn() }));
+        const { setup, tree } = await start();
+        await vi.advanceTimersByTimeAsync(45_000);
+        expect(createProcess).toHaveBeenCalledTimes(2);
+        expect(late.kill).not.toHaveBeenCalled();
+        const ended = setup.supervisor.reconcile(tree);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect((await ended).status).toBe("root-exited");
+        late.stdout.write("KEIKO_PROGRAM_STARTED\r\n");
+        await vi.advanceTimersByTimeAsync(0);
+        const reader = new ProcessTableChild((n) => reader.stdout.write(reader.frame(n)));
+        createProcess.mockReturnValue(reader);
+        await expect(windowsUnguardedProcessHost().listProcesses(true)).resolves.toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 
   it.each([1_000, 11_000])(
     "does not spend the stop budget restarting denied WMI readers after %i ms",
@@ -3072,7 +3148,7 @@ describe("the production Windows process table", () => {
     "keeps the failed reader until close when termination reports %s",
     async (result) => {
       const child = new ProcessTableChild(() => {
-        child.stdout.write("damaged\r\n");
+        child.stdout.write("snapshot damaged\r\n");
       });
       child.kill.mockImplementation(() => {
         if (result === "throw") throw new Error("signal rejected");

@@ -1698,7 +1698,7 @@ were tracked and how many successfully signalled descendants disappeared from th
 A final list still containing the original root or any observed descendant leaves the outcome
 unproven. The informational `root-only` outcome confirms the plain Windows child exited.
 The field `rootOnlyReason` distinguishes `table-denied`, when policy denied every reader launch
-or WMI query, from `early-exit`, when the child exited before identification and every snapshot
+or WMI query or no reader ever identified itself, from `early-exit`, when the child exited before identification and every snapshot
 omitted both its PID and any possible child. The state of unobserved
 descendants is unknown.
 Only `proven` confirms complete cleanup of the observed tree.

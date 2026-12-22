@@ -318,7 +318,7 @@ export type WindowsLocalVolumePhase = "input" | "resolve" | "host-start" | "veri
  * the input can never be accepted. `unverifiable`: nothing was learned about the volume, because
  * Windows PowerShell could not be resolved, did not start in time or never ran the query, or because
  * the query was ended, did not finish in time or gave no clear answer. Both deny; only the second one
- * can pass later, after a restart of Keiko where Windows PowerShell never answered. `windowsProgramDidNotRun` tells the two groups of causes apart.
+ * can pass later. `windowsProgramDidNotRun` tells the two groups of causes apart.
  */
 export type WindowsLocalVolumeVerdict = "not-local" | "unverifiable";
 
