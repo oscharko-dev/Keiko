@@ -9362,6 +9362,79 @@ describe("consecutive edit refusals (F5, #3873)", () => {
     );
   }
 
+  const INCOMPLETE: CodingToolEditOutcome = {
+    kind: "refused",
+    reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+  };
+
+  it.each([
+    ["stop", false],
+    ["stop", true],
+    ["takeover", false],
+    ["takeover", true],
+  ] as const)(
+    "preserves an incomplete rollback during %s (prior escalation %s)",
+    async (kind, prior) => {
+      const { f, records } = await runningRun();
+      const pending = deferred<Awaited<ReturnType<CodingRuntimeManager["stop"]>>>();
+      f.manager[kind].mockReturnValueOnce(pending.promise);
+      if (prior) observe(f, INVALID, REPAIRABLE_EDIT_REFUSAL_BOUND);
+
+      const ending = f.orchestrator[kind](RUN_ID, { requestId: RUN_ID });
+      expect(f.manager[kind]).toHaveBeenCalledOnce();
+      expect(f.orchestrator.status().state).toBe(kind === "stop" ? "stopping" : "running");
+      observe(f, INCOMPLETE, 2);
+      pending.resolve({ ok: true, status: "stopped" });
+
+      const failed = { state: "failed", failureCode: "edits-blocked" };
+      expect(successfulSnapshot(await ending)).toMatchObject(failed);
+      expect(f.orchestrator.getSnapshot(RUN_ID)).toMatchObject(failed);
+      expect(f.manager.stop).toHaveBeenCalledTimes(kind === "stop" ? 1 : 0);
+      const escalations = opLines(records, "coding-runtime.run.refusal-escalated");
+      expect(escalations).toHaveLength(prior ? 2 : 1);
+      expect(escalations.at(-1)).toMatchObject({
+        correlationId: RUN_ID,
+        errorKind: "internal",
+        extra: { reasonCode: "EDIT_ROLLBACK_INCOMPLETE", bound: 1, consecutiveCount: 1 },
+      });
+      const settled = settledLine(records);
+      expect(settled).toMatchObject({ correlationId: RUN_ID, errorKind: "internal" });
+      expect(
+        expectActivityLogProof(
+          "coding-runtime.run.settled.emitted-line",
+          formatActivityLogProofLine(settled),
+        ),
+      ).toMatchObject({
+        ...failed,
+        failureBasis: "refusal-escalation",
+        refusalReasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      });
+      expect(JSON.stringify(records)).not.toContain(start.taskIntent);
+    },
+  );
+
+  it("still requires recovery if Stop cannot confirm the runtime ended after an incomplete rollback", async () => {
+    const { f, records } = await runningRun();
+    f.manager.stop.mockRejectedValueOnce(new Error("private stop failure"));
+    const ending = f.orchestrator.stop(RUN_ID, { requestId: RUN_ID });
+    observe(f, INCOMPLETE, 1);
+    expect(successfulSnapshot(await ending).state).toBe("recovery-required");
+    expect(f.manager.stop).toHaveBeenCalledOnce();
+    expect(opLines(records, "coding-runtime.run.refusal-escalated")).toHaveLength(1);
+    expect(JSON.stringify(records)).not.toContain("private stop failure");
+  });
+
+  it("does not settle two refused edits plus a fully restored cancellation as blocked", async () => {
+    const { f, records } = await runningRun();
+    observe(f, NO_SESSION, UNREPAIRABLE_EDIT_REFUSAL_BOUND - 1);
+    observe(f, { kind: "refused", reasonCode: "EDIT_CANCELLED_ROLLED_BACK" }, 1);
+    expect(opLines(records, "coding-runtime.run.refusal-escalated")).toEqual([]);
+    expect(successfulSnapshot(await f.orchestrator.stop(RUN_ID, { requestId: RUN_ID })).state).toBe(
+      "cancelled",
+    );
+    expect(settledLine(records).extra).not.toHaveProperty("failureBasis");
+  });
+
   it("settles a run whose edits are refused for want of a Workbench at the bound of three", async () => {
     const { f, records } = await runningRun();
 

@@ -219,11 +219,14 @@ export interface EditRefusalClassification extends EditRefusalKind {
 }
 
 /**
- * Whether a refusal says nothing about the model's edit and so counts for nothing: the preparation of
- * the edit, or the governed read it waited on, was cancelled.
+ * A cancellation during preparation, a governed read or a fully restored write says nothing about
+ * the model's edit. Keep the answer visible without consuming a retry or resetting the streak.
  */
-export function isUncountedEditRefusal(cause: EditRefusalCause): boolean {
+export function isUncountedEditRefusal(
+  cause: EditRefusalCause & { readonly reasonCode?: string },
+): boolean {
   return (
+    cause.reasonCode === "EDIT_CANCELLED_ROLLED_BACK" ||
     cause.readReason === "cancelled" ||
     (cause.prepareCause !== undefined && PREPARE_CAUSE_COUNTING[cause.prepareCause] === "uncounted")
   );
@@ -344,6 +347,10 @@ function escalationFor(
   };
 }
 
+export function isIncompleteRollback(outcome: CodingToolEditOutcome): boolean {
+  return outcome.kind === "refused" && outcome.reasonCode === "EDIT_ROLLBACK_INCOMPLETE";
+}
+
 /**
  * Per-run streaks of the refused edits since the run's last applied edit. One entry per run the
  * orchestration observed, removed when the run settles (`clear`), so the maps stay bounded by the
@@ -353,22 +360,32 @@ export class CodingRuntimeEditRefusalStreaks {
   private readonly streaks = new Map<string, RefusalStreak>();
   private readonly escalations = new Map<string, CodingRuntimeRefusalEscalation>();
 
-  /** Counts one answered edit of the run; returns the escalation once, when a bound is met. */
+  /** Record an escalation once. An incomplete rollback supersedes any prior retry verdict. */
   observe(
     runId: string,
     outcome: CodingToolEditOutcome,
   ): CodingRuntimeRefusalEscalation | undefined {
-    if (this.escalations.has(runId)) return undefined;
+    const prior = this.escalations.get(runId);
+    // The final state of the workspace matters even after a retry bound stopped the turn.
+    if (isIncompleteRollback(outcome)) {
+      if (prior?.reasonCode === "EDIT_ROLLBACK_INCOMPLETE") return undefined;
+      return this.recordRefusal(runId, "EDIT_ROLLBACK_INCOMPLETE", {});
+    }
+    if (prior !== undefined) return undefined;
     if (outcome.kind === "applied") {
       this.streaks.delete(runId);
       return undefined;
     }
-    const cause: EditRefusalCause = {
-      prepareCause: outcome.prepareCause,
-      readReason: outcome.readReason,
-    };
-    if (isUncountedEditRefusal(cause)) return undefined;
-    const latest = classifyEditRefusal(outcome.reasonCode, cause);
+    if (isUncountedEditRefusal(outcome)) return undefined;
+    return this.recordRefusal(runId, outcome.reasonCode, outcome);
+  }
+
+  private recordRefusal(
+    runId: string,
+    reasonCode: string,
+    cause: EditRefusalCause,
+  ): CodingRuntimeRefusalEscalation | undefined {
+    const latest = classifyEditRefusal(reasonCode, cause);
     const streak = extendStreak(this.streaks.get(runId), latest);
     this.streaks.set(runId, streak);
     const escalation = escalationFor(latest, streak, cause);

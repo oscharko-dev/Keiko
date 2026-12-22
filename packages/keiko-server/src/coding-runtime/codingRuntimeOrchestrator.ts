@@ -213,6 +213,7 @@ import {
 import {
   CodingRuntimeEditRefusalStreaks,
   EDIT_REFUSAL_REASON_CODES,
+  isIncompleteRollback,
   recordRefusalEscalated,
   type CodingRuntimeRefusalEscalation,
   type EditRefusalFailureCode,
@@ -2548,6 +2549,12 @@ const EFFORT_COUNTED_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new 
   "paused",
 ]);
 
+// An already admitted write can still report its final restoration while Stop reaps the runtime.
+const RESTORATION_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
+  ...EFFORT_COUNTED_STATES,
+  "stopping",
+]);
+
 function isTerminalRuntimeState(
   state: CodingWorkbenchRuntimeStateName,
 ): state is "succeeded" | "failed" | "cancelled" | "taken-over" {
@@ -2680,6 +2687,8 @@ const INACTIVE_START_AUTHORITY = { ok: false, failureCode: "authority-resolution
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
   private activeRunId: string | undefined;
+  // Stop and takeover run outside the serial lane. Their manager result owns the settlement.
+  private endingRunId: string | undefined;
   /**
    * The start in preparation, from the turn its scope is captured until it is active or refused:
    * its task is held and its workspace is busy before any run exists, so another Workbench can
@@ -3983,7 +3992,7 @@ export class CodingRuntimeOrchestrator {
     if (live?.runId !== current.runId) return this.settledResult(current.runId);
     if (!stopped) return this.transition(live, "recovery-required", "recovery-required");
     return (
-      this.settleReapedResourceFailure(live) ??
+      this.settleReapedFailure(live) ??
       this.transition(live, "failed", failureCode, undefined, cause)
     );
   }
@@ -4638,11 +4647,11 @@ export class CodingRuntimeOrchestrator {
 
   observeEditOutcome(runId: string, outcome: CodingToolEditOutcome): void {
     const current = this.current();
-    if (current?.runId !== runId || !EFFORT_COUNTED_STATES.has(current.state)) return;
+    if (current?.runId !== runId) return;
+    const rollback = isIncompleteRollback(outcome);
+    const states = rollback ? RESTORATION_STATES : EFFORT_COUNTED_STATES;
+    if (!states.has(current.state)) return;
     if (outcome.kind === "applied") this.effort.edit(runId, outcome.changedPaths);
-    // An admitted mutation can finish while paused. An uncertain workspace needs review even then.
-    const rollback =
-      outcome.kind === "refused" && outcome.reasonCode === "EDIT_ROLLBACK_INCOMPLETE";
     if (!rollback && !REFUSAL_COUNTED_STATES.has(current.state)) return;
     const escalation = this.editRefusals.observe(runId, outcome);
     if (escalation === undefined) return;
@@ -4656,9 +4665,16 @@ export class CodingRuntimeOrchestrator {
     return escalation?.reasonCode === "EDIT_ROLLBACK_INCOMPLETE" ? escalation : undefined;
   }
 
+  private taskSettlementRun(runId: string): CodingRuntimeSnapshot | undefined {
+    const live = this.current();
+    if (live?.runId !== runId || this.endingRunId === runId || live.state === "recovery-required")
+      return undefined;
+    return live;
+  }
+
   private async settleTask(runId: string, reported: CodingRuntimeTaskOutcome): Promise<void> {
-    const current = this.current();
-    if (current?.runId !== runId) return;
+    const current = this.taskSettlementRun(runId);
+    if (current === undefined) return;
     // An escalated run settles on its refusals, whatever its turn reported once it was stopped.
     const escalation = this.editRefusals.escalation(runId);
     const outcome = escalation === undefined ? reported : "failed";
@@ -4714,6 +4730,7 @@ export class CodingRuntimeOrchestrator {
     cause: RunSettlementCause | undefined,
     verificationFailure: VerificationFailureSettlement | undefined,
   ): Promise<void> {
+    if (this.taskSettlementRun(runId) === undefined) return;
     this.captureHistory(runId);
     const truthfulOutcome = this.settlementOutcome(runId, outcome, verificationFailure);
     let ended = await this.endForSettlement(runId, truthfulOutcome);
@@ -4907,18 +4924,7 @@ export class CodingRuntimeOrchestrator {
     cause: RunSettlementCause | undefined,
     verificationFailure?: VerificationFailureSettlement,
   ): void {
-    if (stopped && this.settleReapedResourceFailure(live) !== undefined) return;
-    // The final mutation can report a failed rollback while an otherwise successful turn stops.
-    const rollback = this.incompleteRollback(live.runId);
-    if (stopped && rollback) {
-      this.settleReachableTarget(
-        live,
-        { state: "failed", failureCode: rollback.failureCode },
-        rollback,
-        undefined,
-      );
-      return;
-    }
+    if (stopped && this.settleReapedFailure(live) !== undefined) return;
     if (!stopped || !this.runtimeAgrees(live.runId, outcome, cause)) {
       this.transition(live, "recovery-required", "recovery-required");
       return;
@@ -4932,19 +4938,16 @@ export class CodingRuntimeOrchestrator {
     this.settleReachableTarget(live, target, cause, verificationFailure);
   }
 
-  /** After a proven reap, the owning supervisor supplies the terminal resource outcome. */
-  private settleReapedResourceFailure(
+  /** Recheck both the supervisor and any late restoration failure after a proven reap. */
+  private settleReapedFailure(
     live: CodingRuntimeSnapshot,
   ): CodingRuntimeOrchestratorResult | undefined {
-    const reason = this.deps.manager.result(live.runId)?.resourceLimitReason;
-    return reason === undefined
+    const rollback = this.incompleteRollback(live.runId);
+    const failureCode =
+      this.deps.manager.result(live.runId)?.resourceLimitReason ?? rollback?.failureCode;
+    return failureCode === undefined
       ? undefined
-      : this.settleReachableTarget(
-          live,
-          { state: "failed", failureCode: reason },
-          undefined,
-          undefined,
-        );
+      : this.settleReachableTarget(live, { state: "failed", failureCode }, rollback, undefined);
   }
 
   private settleReachableTarget(
@@ -7342,13 +7345,15 @@ export class CodingRuntimeOrchestrator {
     const stopping = this.createEndStoppingTransition(kind, current);
     if (!stopping.ok) return stopping;
     const settleInterruptedStart = this.interruptStartup(runId);
-    const result = await this.executeEndRequest(kind, current.runId);
+    this.endingRunId = runId;
     // A throw while completing the end must still release the interrupted start: it waits on this
     // promise inside the serial lane, so a promise nobody resolves would queue every later operation.
     let completed: CodingRuntimeOrchestratorResult = this.fail("runtime-failed");
     try {
+      const result = await this.executeEndRequest(kind, current.runId);
       completed = this.completeEndRequest(kind, runId, result);
     } finally {
+      if (this.endingRunId === runId) this.endingRunId = undefined;
       settleInterruptedStart?.(completed);
     }
     return completed;
@@ -7383,9 +7388,7 @@ export class CodingRuntimeOrchestrator {
       if (settled !== undefined) return settled;
       const live = this.current();
       if (live === undefined) return this.fail("runtime-failed");
-      return (
-        this.settleReapedResourceFailure(live) ?? this.transition(live, this.endSuccessState(kind))
-      );
+      return this.settleReapedFailure(live) ?? this.transition(live, this.endSuccessState(kind));
     }
     return this.transitionActive("recovery-required", "recovery-required");
   }

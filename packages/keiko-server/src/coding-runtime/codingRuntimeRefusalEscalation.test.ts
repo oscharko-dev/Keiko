@@ -159,6 +159,35 @@ describe("CodingRuntimeEditRefusalStreaks", () => {
     });
   });
 
+  it("replaces a prior refusal escalation exactly once with the final restoration failure", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    observeTimes(streaks, refused("INVALID_EDITS"), REPAIRABLE_EDIT_REFUSAL_BOUND);
+    const incomplete = refused("EDIT_ROLLBACK_INCOMPLETE");
+    const final = streaks.observe(RUN_ID, incomplete);
+    expect(final).toMatchObject({
+      reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      failureCode: "edits-blocked",
+      refusalCount: REPAIRABLE_EDIT_REFUSAL_BOUND + 1,
+      unrepairableCount: 1,
+      consecutiveCount: 1,
+      bound: 1,
+    });
+    expect(streaks.observe(RUN_ID, incomplete)).toBeUndefined();
+    expect(streaks.escalation(RUN_ID)).toBe(final);
+  });
+
+  it("neither increments nor clears the refusal streak for a restored cancellation", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    observeTimes(streaks, refused("NO_ACTIVE_SESSION"), 2);
+    expect(streaks.observe(RUN_ID, refused("EDIT_CANCELLED_ROLLED_BACK"))).toBeUndefined();
+    expect(streaks.escalation(RUN_ID)).toBeUndefined();
+    expect(streaks.observe(RUN_ID, refused("NO_ACTIVE_SESSION"))).toMatchObject({
+      reasonCode: "NO_ACTIVE_SESSION",
+      refusalCount: 3,
+      unrepairableCount: 3,
+    });
+  });
+
   it("stops at the first incomplete rollback even when a later edit lands", () => {
     const streaks = new CodingRuntimeEditRefusalStreaks();
     const first = streaks.observe(RUN_ID, refused("EDIT_ROLLBACK_INCOMPLETE"));
