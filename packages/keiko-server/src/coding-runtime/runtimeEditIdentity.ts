@@ -18,15 +18,19 @@ import {
   type ProjectedWorkspaceId,
 } from "./runtimeAuthorityProjection.js";
 
+interface EditAuthority extends EditorAgentGovernedAuthorityReference {
+  readonly runId: Parameters<typeof editRunId>[0];
+}
+
 interface EditActionKey {
-  readonly sessionId: string;
+  readonly sessionId: Parameters<typeof editSessionId>[0];
   readonly actionId: string;
   readonly idempotencyKey: string;
 }
 
 export interface EditIdentity extends EditActionKey {
   readonly sessionId: EditSessionId;
-  readonly authorityRef: EditorAgentGovernedAuthorityReference;
+  readonly authorityRef: EditAuthority;
   readonly runId: EditRunId;
   readonly envelopeDigest: string;
   readonly workspaceRootDigest: WorkspaceRootDigest;
@@ -54,7 +58,7 @@ export function matchesEditWorkspace(
 
 function editKey(
   action: EditActionKey,
-  authorityRef: EditorAgentGovernedAuthorityReference,
+  authorityRef: EditAuthority,
   workspaceRootDigest: WorkspaceRootDigest,
 ): EditIdentity {
   const { actionId, idempotencyKey, sessionId } = action;
@@ -73,7 +77,7 @@ function editKey(
 /** Direct requests retain the authority's projected workspace. Never take it from an editor. */
 export function runtimeEditIdentity(
   action: EditActionKey,
-  binding: EditorAgentGovernedAuthorityReference & {
+  binding: EditAuthority & {
     readonly workspaceId: ProjectedWorkspaceId;
     readonly workspaceRootDigest: WorkspaceRootDigest;
   },
@@ -87,7 +91,7 @@ export function runtimeEditIdentity(
 /** A browser decision is identified by its server-registered session and root. */
 export function reviewedEditIdentity(
   action: EditActionKey,
-  authorityRef: EditorAgentGovernedAuthorityReference,
+  authorityRef: EditAuthority,
   root: WorkspaceRootPath,
 ): EditIdentity {
   return editKey(action, authorityRef, editorAgentWorkspaceRootDigest(root));

@@ -87,6 +87,12 @@ function request(overrides: Partial<EditIdentity> = {}): EditIdentity {
 
 describe("coding-runtime editor mutation lease coordinator (Issue #2332)", () => {
   it("keeps private workspace keys out of a projected edit identity", () => {
+    type Direct = Parameters<typeof runtimeEditIdentity>;
+    type Reviewed = Parameters<typeof reviewedEditIdentity>;
+    expectTypeOf<RegisteredEditIdentity["runId"]>().not.toExtend<Direct[0]["sessionId"]>();
+    expectTypeOf<RegisteredEditIdentity["sessionId"]>().not.toExtend<Direct[1]["runId"]>();
+    expectTypeOf<RegisteredEditIdentity["runId"]>().not.toExtend<Reviewed[0]["sessionId"]>();
+    expectTypeOf<RegisteredEditIdentity["sessionId"]>().not.toExtend<Reviewed[1]["runId"]>();
     expectTypeOf<PrivateWorkspaceId>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
     expectTypeOf<RegisteredEditIdentity["workspaceId"]>().not.toExtend<PrivateWorkspaceId>();
     expectTypeOf<string>().not.toExtend<RegisteredEditIdentity["workspaceId"]>();
