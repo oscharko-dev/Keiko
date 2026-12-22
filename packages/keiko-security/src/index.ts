@@ -230,7 +230,11 @@ export {
   secureWindowsVaultDirectory,
 } from "./windows-vault-custody.js";
 export type { WindowsVaultCustodyOutcome } from "./windows-vault-custody.js";
-export { setWindowsProgramObserver } from "./windows-powershell-program.js";
+export {
+  NO_POWERSHELL_MODULE_SEARCH,
+  setWindowsProgramObserver,
+  windowsModuleImport,
+} from "./windows-powershell-program.js";
 export type { WindowsProgramObserver } from "./windows-powershell-program.js";
 export type { WindowsBrowserApp, WindowsUrlOpener } from "./windows-url-opener.js";
 export type {

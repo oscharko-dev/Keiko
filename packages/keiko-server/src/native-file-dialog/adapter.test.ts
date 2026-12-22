@@ -402,6 +402,29 @@ describe("contradictory cancellation output (#4596)", () => {
   });
 });
 
+describe("Windows native dialog host start", () => {
+  // PowerShell's own search for the module of ConvertFrom-Json took 21 to 28 s on a native x64 host
+  // (2026-12-22), and the person saw no dialog meanwhile.
+  it("loads its one module by path before it uses a command, and never searches for one", () => {
+    const [, search, load] = WINDOWS_NATIVE_FILE_DIALOG_SCRIPT.split("\n");
+    expect(search).toBe("$PSModuleAutoLoadingPreference = 'None'");
+    expect(load).toBe(
+      String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop`,
+    );
+    // Commands of any other module would not be found.
+    const commands = WINDOWS_NATIVE_FILE_DIALOG_SCRIPT.match(/\b(?:[A-Z][a-z]+)-[A-Z]\w+/gu) ?? [];
+    expect([...new Set(commands)].sort()).toEqual([
+      "Add-Type",
+      "ConvertFrom-Json",
+      "ConvertTo-Json",
+      "Import-Module",
+      "New-DialogOwner",
+      "New-Object",
+      "Write-Output",
+    ]);
+  });
+});
+
 describe("Windows native folder picker foreground owner (issue #2151)", () => {
   // The BFF's PowerShell helper is a background process, so a modal dialog it opens WITHOUT an
   // owner window lands behind the browser that triggered it (Windows foreground lock) and the

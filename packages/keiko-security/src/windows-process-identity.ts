@@ -11,6 +11,7 @@ import type { SecurityLogSink } from "./log-port.js";
 import {
   emitWindowsProgramUnavailable,
   runBoundedPowerShellProgram,
+  windowsModuleImport,
   WindowsProgramHostStartError,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
@@ -29,7 +30,7 @@ const MAX_PID = 0xff_ff_ff_fc;
 // quick (measured 2026-11-13 on the Windows cross-test machine). It therefore runs before the start
 // marker, under the host start allowance; the limit bounds the query alone. A module that cannot be
 // loaded ends the program before the marker, which is a failed run: nothing was learned.
-const PREPARATION = "Import-Module CimCmdlets -ErrorAction Stop";
+const PREPARATION = windowsModuleImport("CimCmdlets");
 
 // The pid arrives as one decimal line on standard input and is checked again here, so nothing is
 // ever interpolated into this fixed program. A process that does not exist answers with no output.
@@ -45,7 +46,7 @@ try {
 // The same question where the host refuses .NET methods. The answer is written as code units: a
 // command line may hold any character, and the console's own code page would change it.
 const CONSTRAINED = {
-  preparation: String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1"`,
+  preparation: PREPARATION,
   source: String.raw`foreach ($line in $input) {
   if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }
   $process = CimCmdlets\Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $line) -ErrorAction Stop
@@ -85,7 +86,7 @@ function queryCommandLine(pid: number, options: WindowsProcessIdentityOptions): 
     input: `${String(pid)}\n`,
     workTimeoutMs: WINDOWS_PROCESS_IDENTITY_TIMEOUT_MS,
     maxOutputBytes: WINDOWS_PROCESS_IDENTITY_MAX_OUTPUT_BYTES,
-    constrained: { ...CONSTRAINED, input: `${String(pid)}\n` },
+    constrained: () => ({ ...CONSTRAINED, input: `${String(pid)}\n` }),
     runner: options.runner ?? spawnSync,
     securityLogSink: options.securityLogSink,
   });

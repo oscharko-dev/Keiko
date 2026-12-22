@@ -284,8 +284,8 @@ describe("Windows local volume authority", () => {
       );
       const query = program.indexOf("[Console]::In.ReadLine()");
       expect(WINDOWS_LOCAL_VOLUME_TIMEOUT_MS).toBe(10_000);
-      // Only the question for the host's language comes before it.
-      expect(program.slice(0, marker).split("\n")).toHaveLength(2);
+      // Only the switch for the module search and the question for the host's language come before it.
+      expect(program.slice(0, marker).split("\n")).toHaveLength(3);
       expect(watchdog).toBeGreaterThan(marker);
       expect(query).toBeGreaterThan(watchdog);
       expect(program).toContain("[Diagnostics.Process]::GetCurrentProcess(), 'Kill'");

@@ -55724,6 +55724,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: [
           "none",
           "inspection-unavailable",
+          "untrusted-folder",
           "protect-failed",
           "unavailable",
           "replaced",

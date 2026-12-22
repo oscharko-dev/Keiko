@@ -28,6 +28,8 @@ const CONSTRAIN = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLan
 
 const full: WindowsProgramRunner = (command, args, options) => spawnSync(command, args, options);
 const constrained: WindowsProgramRunner = (command, args, options) => {
+  // Only PowerShell has a language mode; `whoami` and `icacls` are started as they are.
+  if (!args.includes("-EncodedCommand")) return spawnSync(command, args, options);
   const program = Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le");
   return spawnSync(
     command,
@@ -36,11 +38,14 @@ const constrained: WindowsProgramRunner = (command, args, options) => {
   );
 };
 
-// A test runs up to four checks, and each may use its whole production limit on a slow host.
-const TIMEOUT_MS = 4 * boundedPowerShellTimeoutMs(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
+// Each check may use its whole production limit on a slow host, and the first constrained one starts
+// two programs.
+const timeoutFor = (checks: number): number =>
+  (checks + 1) * boundedPowerShellTimeoutMs(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
 
 describe.skipIf(process.platform !== "win32")("Windows checks under script rules", () => {
-  const icacls = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32", "icacls.exe");
+  const system = join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32");
+  const icacls = join(system, "icacls.exe");
   let root = "";
 
   // An elevated process (a hosted runner) creates files owned by Administrators; the constrained check
@@ -88,7 +93,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
 
   beforeAll(() => {
     root = owned(mkdtempSync(join(homedir(), "keiko-script-rules-ü-日本-")));
-  }, TIMEOUT_MS);
+  }, timeoutFor(1));
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
   });
@@ -100,7 +105,7 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
       expect(verdict(path, full)).toBe("owner-private");
       expect(verdict(path, constrained)).toBe("owner-private");
     },
-    TIMEOUT_MS,
+    timeoutFor(2),
   );
 
   it(
@@ -111,45 +116,73 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
       expect(verdict(path, full)).toBe("foreign-write");
       expect(verdict(path, constrained)).toBe("foreign-write");
     },
-    TIMEOUT_MS,
+    timeoutFor(2),
   );
 
   it(
-    "refuses a private file in a folder whose entries others may replace",
+    "refuses a private file in a folder from the moment others may replace its entries",
     () => {
       const folder = join(root, "open");
       mkdirSync(folder);
       const path = file("open", "private.json");
+      expect(verdict(path, constrained)).toBe("owner-private");
       execFileSync(icacls, [folder, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
       expect(verdict(path, constrained)).toBe("unavailable");
     },
-    TIMEOUT_MS,
+    timeoutFor(2),
   );
 
   it(
-    "refuses a private file reached through a junction",
+    "follows a junction above the file, and judges the folders behind it",
     () => {
       const folder = join(root, "real");
       mkdirSync(folder);
       file("real", "private.json");
       const junction = join(root, "junction");
       symlinkSync(folder, junction, "junction");
-      expect(verdict(join(junction, "private.json"), constrained)).toBe("unavailable");
+      const path = join(junction, "private.json");
+      expect(verdict(path, constrained)).toBe(verdict(path, full));
+      expect(verdict(path, constrained)).toBe("owner-private");
+      execFileSync(icacls, [folder, "/grant", "*S-1-5-32-545:(M)"], { stdio: "ignore" });
+      expect(verdict(path, constrained)).toBe("unavailable");
     },
-    TIMEOUT_MS,
+    timeoutFor(4),
+  );
+
+  it(
+    "sees a hidden folder like any other",
+    () => {
+      const folder = join(root, "hidden");
+      mkdirSync(folder);
+      const path = file("hidden", "private.json");
+      execFileSync(join(system, "attrib.exe"), ["+h", folder], { stdio: "ignore" });
+      expect(verdict(path, constrained)).toBe("owner-private");
+      expect(locality(folder, constrained)).toBe("local");
+    },
+    timeoutFor(2),
   );
 
   it(
     "answers for the local volume as full language mode does",
     () => {
       const share = String.raw`\\localhost\C$\Windows`;
-      for (const path of [root, join(root, "not", "yet", "there"), share]) {
-        expect(locality(path, constrained)).toBe(locality(path, full));
+      mkdirSync(join(root, "target"));
+      const junction = join(root, "volume-junction");
+      symlinkSync(join(root, "target"), junction, "junction");
+      mkdirSync(join(root, "target", "below"));
+      const answers = [
+        [root, "local"],
+        [join(root, "not", "yet", "there"), "local"],
+        [share, "refused"],
+        [junction, "refused"],
+        [join(junction, "below"), "refused"],
+      ] as const;
+      for (const [path, expected] of answers) {
+        expect([path, locality(path, full)]).toEqual([path, expected]);
+        expect([path, locality(path, constrained)]).toEqual([path, expected]);
       }
-      expect(locality(root, constrained)).toBe("local");
-      expect(locality(share, constrained)).toBe("refused");
     },
-    TIMEOUT_MS,
+    timeoutFor(10),
   );
 
   it(
@@ -163,6 +196,6 @@ describe.skipIf(process.platform !== "win32")("Windows checks under script rules
         readWindowsProcessCommandLine(0xff_ff_ff_f0, { runner: constrained, securityLogSink }),
       ).toBeUndefined();
     },
-    TIMEOUT_MS,
+    timeoutFor(4),
   );
 });

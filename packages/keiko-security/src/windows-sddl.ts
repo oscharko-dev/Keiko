@@ -3,9 +3,9 @@
 // not the bytes (ADR-0182 D8); the policy stays in one place because the text becomes the same input.
 //
 // Nothing here is a verdict, and nothing is guessed: text outside the grammar below gives `undefined`,
-// which the caller refuses. Two things are written so that the policy refuses them: an account name
-// abbreviated relative to a domain becomes the null SID, which nobody trusts, and any entry other than
-// a plain allow or deny becomes an entry type the policy does not know. The module is pure.
+// which the caller refuses. Two things become something the policy never trusts: an account name
+// abbreviated relative to a domain becomes the null SID, and any entry other than a plain allow or deny
+// becomes an entry type the policy does not know. The module is pure.
 
 const NULL_SID = "S-1-0-0";
 
@@ -82,6 +82,11 @@ const DACL_PRESENT = 0x0004;
 
 const SID_TEXT = String.raw`S-1-(?:\d{1,10}|0x[0-9A-Fa-f]{12})(?:-\d{1,10}){1,15}|[A-Z]{2}`;
 const ACCOUNT = new RegExp(`^(?:${SID_TEXT})$`, "u");
+// The names of this computer's built-in Administrator and Guest, and how such an account's SID ends.
+const BUILT_IN_ACCOUNTS = [
+  ["LA", "-500"],
+  ["LG", "-501"],
+] as const;
 const DESCRIPTOR = new RegExp(
   `^O:(${SID_TEXT})(?:G:(?:${SID_TEXT}))?(?:D:([A-Z_]*)((?:\\([^()]*\\))*))?$`,
   "u",
@@ -180,13 +185,33 @@ function descriptorBytes(owner: readonly number[], dacl: readonly number[] | nul
 }
 
 /**
- * The self-relative descriptor of `sddl` with its owner and DACL, or `undefined` for text outside the
- * grammar. A missing DACL, and the one Windows prints as `NO_ACCESS_CONTROL`, stay a NULL DACL.
+ * The text names a built-in account that may be the user, or the same account of another computer or
+ * domain. Which one it is cannot be told from the text.
  */
-export function windowsDescriptorFromSddl(sddl: string): Uint8Array | undefined {
+function mayNameTheUser(sddl: string, userSid: string): boolean {
+  return BUILT_IN_ACCOUNTS.some(
+    ([name, ending]) =>
+      userSid.endsWith(ending) && (sddl.startsWith(`O:${name}`) || sddl.includes(`;${name})`)),
+  );
+}
+
+/**
+ * The self-relative descriptor of `sddl` with its owner and DACL, or `undefined` for text outside the
+ * grammar and for text that leaves open whether it names the user. A missing DACL, and the one Windows
+ * prints as `NO_ACCESS_CONTROL`, stay a NULL DACL.
+ */
+export function windowsDescriptorFromSddl(sddl: string, userSid: string): Uint8Array | undefined {
   const [, ownerText, daclFlags, aces = ""] = DESCRIPTOR.exec(sddl) ?? [];
   const owner = ownerText === undefined ? undefined : sidBytes(ownerText);
-  if (owner === undefined) return undefined;
+  if (owner === undefined || mayNameTheUser(sddl, userSid)) return undefined;
+  return withDacl(owner, daclFlags, aces);
+}
+
+function withDacl(
+  owner: readonly number[],
+  daclFlags: string | undefined,
+  aces: string,
+): Uint8Array | undefined {
   if (daclFlags === undefined || daclFlags.endsWith("NO_ACCESS_CONTROL")) {
     return aces === "" ? descriptorBytes(owner, null) : undefined;
   }

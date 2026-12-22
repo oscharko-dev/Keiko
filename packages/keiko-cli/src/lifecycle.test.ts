@@ -1090,7 +1090,8 @@ describe("runLifecycleCli", () => {
     // pinned: nothing but these statements may reach PowerShell, and none of them names the URL.
     expect(Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le")).toBe(
       [
-        "Import-Module Microsoft.PowerShell.Management -ErrorAction Stop",
+        "$PSModuleAutoLoadingPreference = 'None'",
+        String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop`,
         "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {",
         "[Console]::Out.Write('KEIKO_PROGRAM_STARTED' + [char]10); [Console]::Out.Flush()",
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",

@@ -2,7 +2,7 @@
 // identity-validated inbox PowerShell resolver rather than a candidate-provided helper: evaluation
 // archives do not carry the production attestor and an archive must never vouch for its own root.
 import { spawnSync } from "node:child_process";
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
@@ -15,10 +15,12 @@ import {
   kernel32PInvokePrelude,
   runBoundedPowerShellProgram,
   runBoundedPowerShellProgramAsync,
+  windowsModuleImport,
   WindowsProgramHostStartError,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
   type BoundedPowerShellRun,
+  type ConstrainedPowerShellProgram,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
 import { resolveWindowsPowerShellExecutable } from "./windows-system-directory.js";
@@ -120,47 +122,94 @@ ${kernel32PInvokePrelude("KeikoLocalVolume")}  $create = pinvoke 'CreateFileW' (
   } finally { $handle.Dispose() }
 } catch { exit 1 }`;
 
-// The part of the question only Windows can answer where the host refuses .NET methods: which kind of
-// drive each volume is, and its serial number. The rest is asked by Node, see `assertLocalByVolume`.
-// `$drive` is one letter, checked again here. A network drive is never listed as a volume.
+// The same question where the host refuses .NET methods. The first input line is the drive; the others
+// are the folder and every folder above it, deepest first. Windows names the kind of the drive before
+// anything is opened, then the attributes of the nearest folder that exists, then the kind and serial
+// number of every volume. Node asks the rest about that one folder, see `assertLocalByVolume`.
 const CONSTRAINED = {
-  preparation: String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1"`,
-  source: String.raw`foreach ($line in $input) {
-  $drive = decode $line
-  if ($drive -notmatch '^[A-Za-z]:$') { continue }
-  CimCmdlets\Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction Stop | ForEach-Object { 'D|' + $_.DriveType + '|' + $_.VolumeSerialNumber }
+  preparation: [
+    windowsModuleImport("CimCmdlets"),
+    windowsModuleImport("Microsoft.PowerShell.Management"),
+  ].join("\n"),
+  source: String.raw`$drive = ''
+$local = $false
+$index = -1
+foreach ($line in $input) {
+  $text = decode $line
+  if ($drive -eq '') {
+    if ($text -notmatch '^[A-Za-z]:$') { exit 1 }
+    $drive = $text
+    CimCmdlets\Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction Stop | ForEach-Object {
+      'D|' + $_.DriveType + '|' + $_.VolumeSerialNumber
+      $local = 2, 3, 6 -contains $_.DriveType
+    }
+    continue
+  }
+  if (-not $local) { break }
+  $index += 1
+  $folder = Microsoft.PowerShell.Management\Get-Item -LiteralPath $text -Force -ErrorAction SilentlyContinue
+  if ($folder.PSIsContainer) { "F|$index|" + [int]$folder.Attributes; break }
 }
-try { CimCmdlets\Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop | ForEach-Object { 'V|' + $_.DriveType + '|' + $_.SerialNumber } } catch { 'V|unavailable' }`,
+if ($local) {
+  try { CimCmdlets\Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop | ForEach-Object { 'V|' + $_.DriveType + '|' + $_.SerialNumber } } catch { 'V|unavailable' }
+}`,
   maxOutputBytes: 64 * 1024,
 };
 // GetDriveType: removable, fixed, RAM disk.
 const LOCAL_DRIVE_TYPES: ReadonlySet<string> = new Set(["2", "3", "6"]);
+const FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 
 /** The nearest existing folder at or above a path, as Node sees it. */
 export interface WindowsFolderFacts {
   readonly path: string;
   /** The path Windows resolves the opened folder to. */
   readonly finalPath: string;
+  /** Whether `path` or a folder above it is a link. */
+  readonly linked: boolean;
   readonly volumeSerial: bigint;
 }
 
-function nearestFolder(path: string): WindowsFolderFacts | undefined {
-  for (let at = win32Path.normalize(path); ; at = win32Path.dirname(at)) {
-    const facts = statSync(at, { bigint: true, throwIfNoEntry: false });
-    if (facts?.isDirectory() === true) {
-      return { path: at, finalPath: realpathSync.native(at), volumeSerial: facts.dev };
-    }
-    if (win32Path.dirname(at) === at) return undefined;
+/** `path` and every folder above it, deepest first. */
+function foldersUpwards(path: string): readonly string[] {
+  const folders = [win32Path.normalize(path)];
+  for (let at = folders[0] ?? ""; win32Path.dirname(at) !== at; at = win32Path.dirname(at)) {
+    folders.push(win32Path.dirname(at));
   }
+  return folders;
+}
+
+function nearestFolder(path: string): WindowsFolderFacts | undefined {
+  for (const at of foldersUpwards(path)) {
+    const facts = statSync(at, { bigint: true, throwIfNoEntry: false });
+    if (facts?.isDirectory() !== true) continue;
+    return {
+      path: at,
+      finalPath: realpathSync.native(at),
+      linked: foldersUpwards(at).some((folder) => lstatSync(folder).isSymbolicLink()),
+      volumeSerial: facts.dev,
+    };
+  }
+  return undefined;
 }
 
 function driveOf(path: string): string {
   return /^[A-Za-z]:(?=[\\/])/u.exec(path)?.[0] ?? "";
 }
 
-function samePath(left: string, right: string): boolean {
-  const comparable = (path: string): string => path.replace(/\\+$/u, "").toLowerCase();
-  return comparable(left) === comparable(right);
+function constrainedProgram(path: string): ConstrainedPowerShellProgram {
+  // A path without a drive letter is a share or a device, and nothing is asked about it.
+  if (driveOf(path) === "") throw new Error(NOT_LOCAL_MESSAGE);
+  const lines = [driveOf(path), ...foldersUpwards(path)];
+  return { ...CONSTRAINED, input: lines.map(constrainedInputLine).join("") };
+}
+
+/** Whether the opened folder is the one its path names, and not one that a link leads to. */
+function namesItself({ path, finalPath, linked }: WindowsFolderFacts): boolean {
+  const comparable = (text: string): string => text.replace(/\\+$/u, "").toLowerCase();
+  if (comparable(path) === comparable(finalPath)) return true;
+  // `C:\Users\MARIAM~1` is the same folder as `C:\Users\Maria Muster`.
+  const sameDrive = driveOf(path).toLowerCase() === driveOf(finalPath).toLowerCase();
+  return path.includes("~") && sameDrive && !linked;
 }
 
 interface ReportedVolume {
@@ -172,44 +221,73 @@ interface ReportedVolume {
 // One is printed as hexadecimal text, the other as a decimal number.
 function reportedVolume(line: string): readonly ReportedVolume[] {
   const drive = /^D\|(\d{1,2})\|([0-9A-Fa-f]{0,8})$/u.exec(line);
-  const volume = /^V\|(\d{1,2})\|(\d{1,10})$/u.exec(line);
+  const volume = /^V\|(\d{0,2})\|(\d{0,10})$/u.exec(line);
   const [, type, serial = ""] = drive ?? volume ?? [];
   if (type === undefined) return [];
   return [
     {
       source: drive === null ? "volume" : "drive",
       local: LOCAL_DRIVE_TYPES.has(type),
-      // An empty or disconnected drive has a type but no number.
+      // A drive or volume without a medium or a file system has no number.
       serial: serial === "" ? -1n : BigInt(drive === null ? serial : `0x${serial}`),
     },
   ];
 }
 
+type FolderReader = NonNullable<WindowsLocalVolumeOptions["folder"]>;
+
+/** The folder Windows reported, once Node sees the same one and it is no link of any kind. */
+function reportedFolder(
+  lines: readonly string[],
+  path: string,
+  read: FolderReader,
+): WindowsFolderFacts {
+  const [, index, attributes] = lines
+    .map((line) => /^F\|(\d{1,5})\|(\d{1,10})$/u.exec(line))
+    .find((found) => found !== null) ?? [undefined];
+  if (index === undefined) throw new Error(NOT_LOCAL_MESSAGE);
+  if ((Number(attributes) & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) throw new Error(NOT_LOCAL_MESSAGE);
+  let facts: WindowsFolderFacts | undefined;
+  try {
+    facts = read(path);
+  } catch (error) {
+    throw new WindowsLocalVolumeQueryNotRunError(error);
+  }
+  if (facts === undefined || facts.path !== foldersUpwards(path)[Number(index)]) {
+    throw new WindowsLocalVolumeQueryNotRunError(undefined);
+  }
+  if (!namesItself(facts)) throw new Error(NOT_LOCAL_MESSAGE);
+  return facts;
+}
+
 /**
- * The constrained answer. The drive is judged first, so Node never opens a folder on a network drive
- * and cannot be held up by one. Then the folder's own path must be its final path (a link, a
- * substituted drive and a network drive answer with another one), and the volume that holds it must
+ * The constrained answer. The drive is judged first and the folder's attributes second, so Node never
+ * opens a folder on a network drive or behind a link. The folder's own path must be its final path (a
+ * substituted drive and a link further up answer with another one), and the volume that holds it must
  * be of a local kind. Two volumes with one serial number must both be local.
  */
-function assertLocalByVolume(
-  stdout: string,
-  path: string,
-  folder: NonNullable<WindowsLocalVolumeOptions["folder"]>,
-): void {
-  // A path without a drive letter is a share or a device; the program answers nothing for it.
-  if (driveOf(path) === "") throw new Error(NOT_LOCAL_MESSAGE);
-  const volumes = stdout.split("\n").flatMap(reportedVolume);
+function assertLocalByVolume(stdout: string, path: string, read: FolderReader): void {
+  const lines = stdout.trimEnd().split("\n");
+  const volumes = lines.flatMap(reportedVolume);
+  // Every line must be understood: one that is not could be the answer that denies.
+  const unread = lines.filter((line) => !/^(?:F\|.*|V\|unavailable|)$/u.test(line));
+  if (unread.length !== volumes.length) throw new WindowsLocalVolumeQueryNotRunError(undefined);
   const drives = volumes.filter(({ source }) => source === "drive");
-  if (drives.length === 0) throw new WindowsLocalVolumeQueryNotRunError(undefined);
-  if (!drives.every(({ local }) => local)) throw new Error(NOT_LOCAL_MESSAGE);
-  const facts = folder(path);
-  if (facts === undefined || !samePath(facts.finalPath, facts.path)) {
+  if (drives.length === 0 || !drives.every(({ local }) => local)) {
     throw new Error(NOT_LOCAL_MESSAGE);
   }
-  const serial = facts.volumeSerial & 0xffffffffn;
+  const serial = reportedFolder(lines, path, read).volumeSerial & 0xffffffffn;
   const holding = volumes.filter((volume) => volume.serial === serial);
-  if (holding.length === 0) throw new WindowsLocalVolumeQueryNotRunError(undefined);
+  if (holding.length === 0) throw unknownVolume(lines, drives);
   if (!holding.every(({ local }) => local)) throw new Error(NOT_LOCAL_MESSAGE);
+}
+
+/** No listed volume holds the folder: final only when Windows could name all of them. */
+function unknownVolume(lines: readonly string[], drives: readonly ReportedVolume[]): Error {
+  const complete = !lines.includes("V|unavailable") && drives.every(({ serial }) => serial >= 0n);
+  return complete
+    ? new Error(NOT_LOCAL_MESSAGE)
+    : new WindowsLocalVolumeQueryNotRunError(undefined);
 }
 
 function assertUsablePath(path: string): void {
@@ -347,7 +425,7 @@ function localVolumeProgram(
     input: `${Buffer.from(path, "utf8").toString("base64")}\n`,
     workTimeoutMs: WINDOWS_LOCAL_VOLUME_TIMEOUT_MS,
     maxOutputBytes: WINDOWS_LOCAL_VOLUME_MAX_OUTPUT_BYTES,
-    constrained: { ...CONSTRAINED, input: constrainedInputLine(driveOf(path)) },
+    constrained: () => constrainedProgram(path),
     securityLogSink: options.securityLogSink,
   };
 }

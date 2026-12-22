@@ -97,6 +97,13 @@ function facts(
   };
 }
 
+/** The same facts, read by a path another account may point somewhere else. */
+function unbound(read: WindowsOwnerPrivateFacts): WindowsOwnerPrivateFacts {
+  if (read.kind !== "facts") throw new Error("only facts can be unbound");
+  const { kind: _kind, ...object } = read;
+  return { kind: "untrusted-folder", facts: object };
+}
+
 function inspection(
   directory: WindowsOwnerPrivateFacts,
   keyfile: WindowsOwnerPrivateFacts,
@@ -226,6 +233,65 @@ describe("attestWindowsVaultCustody", () => {
     expect(h.protectedPaths).toEqual([{ path: DIRECTORY, inherit: true }]);
     expect(custodyLine(h)).toMatchObject({ outcome: "protected", target: "directory" });
     expect(currentWindowsVaultCustody()).toBe("protected");
+  });
+
+  describe("when the path may name another object (PowerShell script rules)", () => {
+    const openDirectory = facts(DIRECTORY_ID, DIRECTORY_ATTRIBUTE, WRITABLE_BY_OTHERS);
+    const openKeyfile = facts(KEYFILE_ID, ARCHIVE_ATTRIBUTE, READABLE_BY_OTHERS);
+
+    it("repairs an open directory and reports the key file below it as exactly as open as it was", () => {
+      const readable = harness([
+        inspection(openDirectory, unbound(openKeyfile)),
+        inspection(privateDirectory, privateKeyfile),
+      ]);
+      expect(attest(readable)).toBe("exposed");
+      expect(readable.protectedPaths.map(({ path }) => path)).toEqual([DIRECTORY, KEYFILE]);
+      const closed = harness([
+        inspection(openDirectory, unbound(privateKeyfile)),
+        inspection(privateDirectory, privateKeyfile),
+      ]);
+      expect(attest(closed)).toBe("protected");
+      expect(closed.protectedPaths).toEqual([{ path: DIRECTORY, inherit: true }]);
+    });
+
+    it("repairs what is open below an open folder, and claims no more than it saw", () => {
+      const readable = harness([
+        inspection(unbound(privateDirectory), unbound(openKeyfile)),
+        inspection(unbound(privateDirectory), unbound(privateKeyfile)),
+      ]);
+      expect(attest(readable)).toBe("exposed");
+      expect(readable.protectedPaths).toEqual([{ path: KEYFILE, inherit: false }]);
+      const directory = harness([
+        inspection(unbound(openDirectory), unbound(privateKeyfile)),
+        inspection(unbound(privateDirectory), unbound(privateKeyfile)),
+      ]);
+      expect(attest(directory)).toBe("unattested");
+      expect(directory.protectedPaths).toEqual([{ path: DIRECTORY, inherit: true }]);
+      expect(custodyLine(directory)).toMatchObject({
+        outcome: "unattested",
+        target: "directory",
+        reason: "untrusted-folder",
+      });
+      expect(currentWindowsVaultCustody()).toBe("exposed");
+    });
+
+    it("does not call objects private that it may not have seen", () => {
+      const h = harness([inspection(unbound(privateDirectory), unbound(privateKeyfile))]);
+      expect(attest(h)).toBe("unattested");
+      expect(h.protectedPaths).toEqual([]);
+      expect(h.events.at(-1)).toMatchObject({ level: "warn", errorKind: "unavailable" });
+      expect(custodyLine(h)).toMatchObject({ target: "none", reason: "untrusted-folder" });
+      expectBodyFree(h);
+    });
+
+    it("refuses a directory that is a link, and one that stays open, as ever", () => {
+      const link = facts(DIRECTORY_ID, DIRECTORY_ATTRIBUTE | REPARSE_ATTRIBUTE, OWNER_ONLY);
+      const linked = harness([inspection(link, unbound(privateKeyfile))]);
+      expect(() => attest(linked)).toThrow(WindowsVaultCustodyError);
+      expect(linked.protectedPaths).toEqual([]);
+      const open = inspection(openDirectory, unbound(privateKeyfile));
+      expect(() => attest(harness([open, open]))).toThrow(WindowsVaultCustodyError);
+    });
   });
 
   it("refuses when protection did not make the object private", () => {

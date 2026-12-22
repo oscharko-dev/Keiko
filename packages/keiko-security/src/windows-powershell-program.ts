@@ -20,7 +20,14 @@
 // TWO LANGUAGE MODES. Application control with script rules (AppLocker, WDAC) runs PowerShell in
 // Constrained Language Mode, which refuses P/Invoke, `[Console]` and most other .NET methods. A
 // program that gives a `constrained` alternative is asked again with that one there: it uses cmdlets
-// and language elements only, reads `$input` and writes short ASCII lines.
+// and language elements only, reads `$input` and writes short ASCII lines. The watchdog is made of
+// refused methods, so there the sum of both limits bounds the program from outside.
+//
+// NO MODULE SEARCH. PowerShell looks for the module of an unknown command in every module folder, the
+// person's own one included, and prepares a list of all of them first. In the small environment of
+// these programs it cannot keep that list: each process spent 21 to 28 s on it on a native x64 host. So
+// every program turns the search off and names the Windows modules it needs by their path
+// (`windowsModuleImport`), which also keeps a module out that somebody put into such a folder.
 import { execFile } from "node:child_process";
 import { win32 as win32Path } from "node:path";
 import {
@@ -53,6 +60,21 @@ export function kernel32PInvokePrelude(assemblyName: string): string {
 /** `-EncodedCommand` form of a fixed program: Base64 of its UTF-16LE text. */
 export function encodePowerShellProgram(source: string): string {
   return Buffer.from(source, "utf16le").toString("base64");
+}
+
+/** The Windows modules a program may load; none of them depends on another module. */
+export type WindowsPowerShellModule =
+  | "CimCmdlets"
+  | "Microsoft.PowerShell.Management"
+  | "Microsoft.PowerShell.Security"
+  | "Microsoft.PowerShell.Utility";
+
+/** First statement of every program: an unknown command fails instead of starting a module search. */
+export const NO_POWERSHELL_MODULE_SEARCH = "$PSModuleAutoLoadingPreference = 'None'";
+
+/** Loads one of Windows' own modules from the PowerShell folder itself; a failure ends the program. */
+export function windowsModuleImport(module: WindowsPowerShellModule): string {
+  return `Import-Module "$PSHOME\\Modules\\${module}\\${module}.psd1" -ErrorAction Stop`;
 }
 
 /**
@@ -251,7 +273,8 @@ export function boundedConstrainedPowerShellProgram(
   workTimeoutMs: number,
   preparation: string,
 ): string {
-  return `${preparation}
+  return `${NO_POWERSHELL_MODULE_SEARCH}
+${preparation}
 if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
 ${boundedPowerShellProgram("}", workTimeoutMs)}
 ${source}`;
@@ -263,7 +286,7 @@ export function guardedPowerShellProgram(
   workTimeoutMs: number,
   preparation?: string,
 ): string {
-  return `${LANGUAGE_MODE_GUARD}\n${boundedPowerShellProgram(source, workTimeoutMs, preparation)}`;
+  return `${NO_POWERSHELL_MODULE_SEARCH}\n${LANGUAGE_MODE_GUARD}\n${boundedPowerShellProgram(source, workTimeoutMs, preparation)}`;
 }
 
 /**
@@ -297,7 +320,8 @@ function emit($tag, $text) { $text -split '(.{1,64})' | Where-Object { $_ -ne ''
 
 /** The constrained program with its framing: quiet host, preparation, start marker, end marker. */
 export function constrainedPowerShellProgram(program: ConstrainedPowerShellProgram): string {
-  return `$ProgressPreference = 'SilentlyContinue'
+  return `${NO_POWERSHELL_MODULE_SEARCH}
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 ${program.preparation}
 '${WINDOWS_PROGRAM_STARTED_MARKER}'
@@ -325,8 +349,11 @@ export interface BoundedPowerShellRun {
   readonly workTimeoutMs: number;
   /** Bound on the program's own output; the start marker is accounted for separately. */
   readonly maxOutputBytes: number;
-  /** Without one, a host in Constrained Language Mode answers like a host that never ran it. */
-  readonly constrained?: ConstrainedPowerShellProgram | undefined;
+  /**
+   * Built only when the host turns out to be in Constrained Language Mode, right before it is asked.
+   * Without one, such a host answers like a host that never ran the program.
+   */
+  readonly constrained?: (() => ConstrainedPowerShellProgram) | undefined;
   readonly runner: WindowsProgramRunner;
   readonly securityLogSink?: SecurityLogSink | undefined;
   /** Hermetic clock seam for the recorded duration; production callers pass none. */
@@ -432,8 +459,8 @@ function runnerTimedOut(error: Error | undefined): boolean {
 }
 
 // The runners whose host answered in Constrained Language Mode. The mode belongs to the machine's
-// policy, so later programs skip the first question. Should the policy be lifted meanwhile, the
-// constrained program still gives the same answer.
+// policy, so later programs skip the first question. Should the policy be lifted meanwhile, this
+// process keeps asking the constrained programs, whose answers are the stricter ones, until it ends.
 const constrainedRunners = new WeakSet();
 
 interface ProgramAttempt {
@@ -443,7 +470,7 @@ interface ProgramAttempt {
 
 function programAttempt(run: Omit<BoundedPowerShellRun, "runner">, runner: object): ProgramAttempt {
   return run.constrained !== undefined && constrainedRunners.has(runner)
-    ? constrainedAttempt(run, run.constrained)
+    ? constrainedAttempt(run, run.constrained())
     : {
         languageMode: "full",
         invocation: programInvocation(
@@ -488,7 +515,7 @@ function constrainedRetry(
     commandOutputText(result.stdout).trim() === CONSTRAINED_LANGUAGE_MARKER;
   if (!refused || run.constrained === undefined) return undefined;
   constrainedRunners.add(runner);
-  return constrainedAttempt(run, run.constrained);
+  return constrainedAttempt(run, run.constrained());
 }
 
 /**

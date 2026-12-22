@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "69d64ebbad913ff1166258fab3f64dad0071c3cb286e5c3cb917b4ed8ff49e56",
+    "catalogDigest": "35b5044504ca17383e28082078b716624c90671eccda4778d5147576c8a5bea0",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -57799,6 +57799,7 @@
             "values": [
               "none",
               "inspection-unavailable",
+              "untrusted-folder",
               "protect-failed",
               "unavailable",
               "replaced",
@@ -57819,8 +57820,8 @@
         "failureClasses": ["security-vault-key-resolution"],
         "proofIds": ["security.vault.custody.decision"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:67",
-        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:268"]
+        "registrationSite": "packages/keiko-security/src/windows-vault-custody.ts:71",
+        "emitterSites": ["packages/keiko-security/src/windows-vault-custody.ts:280"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58390,8 +58391,8 @@
         "failureClasses": ["windows-local-volume"],
         "proofIds": ["security.windows-local-volume.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:35",
-        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:326"]
+        "registrationSite": "packages/keiko-security/src/windows-local-volume.ts:37",
+        "emitterSites": ["packages/keiko-security/src/windows-local-volume.ts:404"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58430,10 +58431,11 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.windows-owner-private.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:55",
+        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:62",
         "emitterSites": [
-          "packages/keiko-security/src/windows-owner-private.ts:417",
-          "packages/keiko-security/src/windows-owner-private.ts:503"
+          "packages/keiko-security/src/windows-owner-private.ts:257",
+          "packages/keiko-security/src/windows-owner-private.ts:282",
+          "packages/keiko-security/src/windows-owner-private.ts:355"
         ]
       },
       {
@@ -58641,8 +58643,8 @@
         "failureClasses": ["windows-program-latency"],
         "proofIds": ["security.windows-program.run.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:164",
-        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:392"]
+        "registrationSite": "packages/keiko-security/src/windows-powershell-program.ts:186",
+        "emitterSites": ["packages/keiko-security/src/windows-powershell-program.ts:419"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145568,7 +145570,7 @@
     {
       "op": "security.vault.custody",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-vault-custody.ts:70",
+      "site": "packages/keiko-security/src/windows-vault-custody.ts:74",
       "package": "keiko-security"
     },
     {
@@ -145622,19 +145624,19 @@
     {
       "op": "security.windows-local-volume.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-local-volume.ts:38",
+      "site": "packages/keiko-security/src/windows-local-volume.ts:40",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-owner-private.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-owner-private.ts:58",
+      "site": "packages/keiko-security/src/windows-owner-private.ts:65",
       "package": "keiko-security"
     },
     {
       "op": "security.windows-program.run",
       "category": "diagnostic",
-      "site": "packages/keiko-security/src/windows-powershell-program.ts:167",
+      "site": "packages/keiko-security/src/windows-powershell-program.ts:189",
       "package": "keiko-security"
     },
     {

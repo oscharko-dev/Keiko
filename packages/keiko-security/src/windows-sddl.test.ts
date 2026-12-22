@@ -11,8 +11,59 @@ const USER = "S-1-5-21-1-2-3-1001";
 const PRINCIPAL = { userSid: USER, tokenOwnerSid: USER };
 const PRIVATE = `O:${USER}G:${USER}D:PAI(A;;FA;;;${USER})(A;;FA;;;SY)(A;;FA;;;BA)`;
 
+// One descriptor in both notations, as Windows Server 2025 printed them (hosted runner, 2026-12-22).
+const PRINTED_BY_WINDOWS = [
+  [
+    "the drive root",
+    "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464G:SYD:AI(A;OICIIO;SDGXGWGR;;;AU)(A;;LC;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;;0x1000a1;;;S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176)",
+    "AQAEhBQAAAA0AAAAAAAAAEAAAAABBgAAAAAABVAAAAC1ifs4GYTCy1xsI21XAHduwAJkhwEBAAAAAAAFEgAAAAIArAAGAAAAAAsUAAAAAeABAQAAAAAABQsAAAAAABQABAAAAAEBAAAAAAAFCwAAAAADFAD/AR8AAQEAAAAAAAUSAAAAAAMYAP8BHwABAgAAAAAABSAAAAAgAgAAAAMYAKkAEgABAgAAAAAABSAAAAAhAgAAAAA4AKEAEAABCgAAAAAADwMAAAAAAAEAZSiXcFehGiyGem1jRNAhk6bqsPzdyE1NmNYxFViDuik=",
+  ],
+  [
+    "C:\\Users",
+    "O:SYG:SYD:PAI(A;OICIIO;GXGR;;;WD)(A;;0x1200a9;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)(A;;0x100021;;;S-1-15-3-65536-4045685566-1323397456-4055816110-285687253-194181-4019357623-1925838800-191844675)",
+    "AQAElBQAAAAgAAAAAAAAACwAAAABAQAAAAAABRIAAAABAQAAAAAABRIAAAACAMQABwAAAAALFAAAAACgAQEAAAAAAAEAAAAAAAAUAKkAEgABAQAAAAAAAQAAAAAAAxQA/wEfAAEBAAAAAAAFEgAAAAADGAD/AR8AAQIAAAAAAAUgAAAAIAIAAAAAGACpABIAAQIAAAAAAAUgAAAAIQIAAAALGAAAAACgAQIAAAAAAAUgAAAAIQIAAAAAOAAhABAAAQoAAAAAAA8DAAAAAAABAD5DJPFQceFOrte+8dU9BxGF9gIAt4eS79D3yXJDUW8L",
+  ],
+  [
+    "a user's own folder",
+    "O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-1326781838-1725453237-3268527573-1003)(A;;0x100020;;;S-1-15-3-65536-599108337-2355189375-1353122160-3480128286-3345335107-485756383-4087318168-230526575)",
+    "AQAEkBQAAAAgAAAAAAAAACwAAAABAQAAAAAABRIAAAABAQAAAAAABRIAAAACAJAABAAAAAADFAD/AR8AAQEAAAAAAAUSAAAAAAMYAP8BHwABAgAAAAAABSAAAAAgAgAAAAMkAP8BHwABBQAAAAAABRUAAACOFRVPtVPYZtXF0cLrAwAAAAA4ACAAEAABCgAAAAAADwMAAAAAAAEA8aq1I39WYYxwAadQHotuz0PDZcffDfQcmIaf82+OvQ0=",
+  ],
+  [
+    "an inherited folder",
+    "O:S-1-5-21-1326781838-1725453237-3268527573-1003G:S-1-5-21-1326781838-1725453237-3268527573-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-1326781838-1725453237-3268527573-1003)",
+    "AQAEgBQAAAAwAAAAAAAAAEwAAAABBQAAAAAABRUAAACOFRVPtVPYZtXF0cLrAwAAAQUAAAAAAAUVAAAAjhUVT7VT2GbVxdHCAQIAAAIAWAADAAAAABMUAP8BHwABAQAAAAAABRIAAAAAExgA/wEfAAECAAAAAAAFIAAAACACAAAAEyQA/wEfAAEFAAAAAAAFFQAAAI4VFU+1U9hm1cXRwusDAAA=",
+  ],
+  [
+    "C:\\Windows",
+    "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464G:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:PAI(A;OICIIO;GA;;;CO)(A;OICIIO;GA;;;SY)(A;;0x1301bf;;;SY)(A;OICIIO;GA;;;BA)(A;;0x1301bf;;;BA)(A;OICIIO;GXGR;;;BU)(A;;0x1200a9;;;BU)(A;CIIO;GA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;;0x1200a9;;;AC)(A;OICIIO;GXGR;;;AC)(A;;0x1200a9;;;S-1-15-2-2)(A;OICIIO;GXGR;;;S-1-15-2-2)",
+    "AQAElBQAAAA0AAAAAAAAAFQAAAABBgAAAAAABVAAAAC1ifs4GYTCy1xsI21XAHduwAJkhwEGAAAAAAAFUAAAALWJ+zgZhMLLXGwjbVcAd27AAmSHAgBUAQ0AAAAACxQAAAAAEAEBAAAAAAADAAAAAAALFAAAAAAQAQEAAAAAAAUSAAAAAAAUAL8BEwABAQAAAAAABRIAAAAACxgAAAAAEAECAAAAAAAFIAAAACACAAAAABgAvwETAAECAAAAAAAFIAAAACACAAAACxgAAAAAoAECAAAAAAAFIAAAACECAAAAABgAqQASAAECAAAAAAAFIAAAACECAAAACigAAAAAEAEGAAAAAAAFUAAAALWJ+zgZhMLLXGwjbVcAd27AAmSHAAAoAP8BHwABBgAAAAAABVAAAAC1ifs4GYTCy1xsI21XAHduwAJkhwAAGACpABIAAQIAAAAAAA8CAAAAAQAAAAALGAAAAACgAQIAAAAAAA8CAAAAAQAAAAAAGACpABIAAQIAAAAAAA8CAAAAAgAAAAALGAAAAACgAQIAAAAAAA8CAAAAAgAAAA==",
+  ],
+  [
+    "C:\\ProgramData",
+    "O:SYG:SYD:PAI(A;OICIIO;GA;;;CO)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;CI;DCLCRPCR;;;BU)",
+    "AQAElBQAAAAgAAAAAAAAACwAAAABAQAAAAAABRIAAAABAQAAAAAABRIAAAACAHgABQAAAAALFAAAAAAQAQEAAAAAAAMAAAAAAAMUAP8BHwABAQAAAAAABRIAAAAAAxgA/wEfAAECAAAAAAAFIAAAACACAAAAAxgAqQASAAECAAAAAAAFIAAAACECAAAAAhgAFgEAAAECAAAAAAAFIAAAACECAAA=",
+  ],
+] as const;
+
+/** The entries of a self-relative descriptor's DACL, without the padding Windows leaves behind them. */
+function entries(descriptor: Uint8Array): string {
+  const bytes = Buffer.from(descriptor);
+  const dacl = bytes.readUInt32LE(16);
+  let end = dacl + 8;
+  for (let left = bytes.readUInt16LE(dacl + 4); left > 0; left -= 1) {
+    end += bytes.readUInt16LE(end + 2);
+  }
+  return bytes.subarray(dacl + 8, end).toString("hex");
+}
+
+function owner(descriptor: Uint8Array): string {
+  const bytes = Buffer.from(descriptor);
+  const at = bytes.readUInt32LE(4);
+  return bytes.subarray(at, at + 8 + 4 * bytes.readUInt8(at + 1)).toString("hex");
+}
+
 function verdict(sddl: string, foreignAccess: "read" | "none" = "read"): string {
-  const bytes = windowsDescriptorFromSddl(sddl);
+  const bytes = windowsDescriptorFromSddl(sddl, USER);
   if (bytes === undefined) return "outside the grammar";
   return told(evaluateWindowsSecurityDescriptor(bytes, PRINCIPAL, foreignAccess));
 }
@@ -34,6 +85,11 @@ describe("a security descriptor read as text", () => {
     ["a conditional entry exists", "(XA;;FR;;;WD;(@User.a==1))", "outside the grammar"],
     ["a conditional entry without a nested bracket exists", "(XA;;FR;;;WD;x)", "unsupported-ace"],
     ["an object entry exists", "(OA;;FR;ab;;WD)", "unsupported-ace"],
+    ["a conditional entry comes without its condition", "(XA;;FA;;;WD)", "unsupported-ace"],
+    ["an object entry comes without its object", "(OA;;FA;;;WD)", "unsupported-ace"],
+    ["an entry has an unknown type", "(ZZ;;FA;;;WD)", "unsupported-ace"],
+    ["a plain entry names an object", `(A;;FA;x;;${USER})`, "unsupported-ace"],
+    ["a denied entry carries a condition", "(D;;FA;;;WD;x)", "unsupported-ace"],
     ["a right is unknown", "(A;;ZZ;;;WD)", "outside the grammar"],
     ["a right is missing", "(A;;;;;WD)", "outside the grammar"],
     ["a flag is unknown", "(A;ZZ;FR;;;WD)", "outside the grammar"],
@@ -77,7 +133,30 @@ describe("a security descriptor read as text", () => {
     `O:${USER}D:(A;;FA;;;${USER}`,
     `O:S-1-5-21-4294967296D:(A;;FA;;;${USER})`,
   ])("does not guess at %j", (sddl) => {
-    expect(windowsDescriptorFromSddl(sddl)).toBeUndefined();
+    expect(windowsDescriptorFromSddl(sddl, USER)).toBeUndefined();
+  });
+
+  it.each(PRINTED_BY_WINDOWS)("reads %s exactly as Windows stores it", (_label, sddl, base64) => {
+    const read = windowsDescriptorFromSddl(sddl, USER) ?? new Uint8Array();
+    const stored = Buffer.from(base64, "base64");
+    expect(entries(read)).toBe(entries(stored));
+    expect(owner(read)).toBe(owner(stored));
+  });
+
+  it("does not guess whether the built-in Administrator or Guest of a text is the user", () => {
+    const [administrator, guest] = ["S-1-5-21-1-2-3-500", "S-1-5-21-1-2-3-501"];
+    for (const text of ["O:LAD:(A;;FA;;;SY)", `O:${administrator}D:(A;;FA;;;SY)(A;;FR;;;LA)`]) {
+      expect(windowsDescriptorFromSddl(text, administrator)).toBeUndefined();
+      expect(windowsDescriptorFromSddl(text, guest)).toBeDefined();
+      expect(windowsDescriptorFromSddl(text.replaceAll("LA", "LG"), guest)).toBeUndefined();
+    }
+  });
+
+  it("keeps every byte of an account's authority, and refuses a list longer than Windows allows", () => {
+    const read = windowsDescriptorFromSddl(`O:S-1-0x010203040506-7D:(A;;FA;;;SY)`, USER);
+    expect(owner(read ?? new Uint8Array())).toBe("010101020304050607000000");
+    expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_300)}`)).toBe("outside the grammar");
+    expect(verdict(`O:${USER}D:${"(A;;FA;;;SY)".repeat(3_200)}`)).toBe("owner-private");
   });
 
   it("reads the drive root and user folders of a stock Windows", () => {
@@ -88,7 +167,7 @@ describe("a security descriptor read as text", () => {
     const ancestor = (sddl: string): string =>
       told(
         evaluateWindowsDirectorySecurityDescriptor(
-          windowsDescriptorFromSddl(sddl) ?? new Uint8Array(),
+          windowsDescriptorFromSddl(sddl, USER) ?? new Uint8Array(),
           PRINCIPAL,
           "directory-ancestor",
         ),

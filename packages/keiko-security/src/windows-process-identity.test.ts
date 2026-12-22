@@ -6,6 +6,7 @@ import {
   WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
   type WindowsProgramRunner,
+  windowsModuleImport,
 } from "./windows-powershell-program.js";
 import {
   readWindowsProcessCommandLine,
@@ -81,7 +82,7 @@ describe("readWindowsProcessCommandLine", () => {
     return (_command, args, options) => {
       const program = Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le");
       const marker = program.indexOf(WINDOWS_PROGRAM_STARTED_MARKER);
-      const load = program.indexOf("Import-Module CimCmdlets");
+      const load = program.indexOf(windowsModuleImport("CimCmdlets"));
       const loadedBeforeMarker = load !== -1 && load < marker;
       const workLimit = Number(/CancellationTokenSource\]::new\((\d+)\)/u.exec(program)?.[1]);
       const beforeMarker = times.hostStartMs + (loadedBeforeMarker ? times.moduleLoadMs : 0);
@@ -133,11 +134,14 @@ describe("readWindowsProcessCommandLine", () => {
     read({ stdout: STARTED }, (seen) => {
       call = seen;
     });
-    const [guard, ...lines] = Buffer.from(call?.[1].at(-1) ?? "", "base64")
+    const [search, guard, ...lines] = Buffer.from(call?.[1].at(-1) ?? "", "base64")
       .toString("utf16le")
       .split("\n");
+    expect(search).toBe("$PSModuleAutoLoadingPreference = 'None'");
     expect(guard).toContain("LanguageMode");
-    expect(lines[0]).toBe("Import-Module CimCmdlets -ErrorAction Stop");
+    expect(lines[0]).toBe(
+      String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1" -ErrorAction Stop`,
+    );
     expect(lines[1]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
     expect(lines[2]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(3000)");
   });
@@ -221,7 +225,7 @@ describe("readWindowsProcessCommandLine without .NET methods", () => {
         programs.push(Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le"));
         return programs.length === 1
           ? { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" }
-          : { status: 0, stdout: all.map((line) => `${line}\r\n`).join(""), stderr: "" };
+          : { status: 0, stdout: all.map((line) => `${line}\r\n`).join(""), stderr: "#< CLIXML" };
       },
       securityLogSink: nullSecurityLogSink(),
     });
@@ -240,14 +244,16 @@ describe("readWindowsProcessCommandLine without .NET methods", () => {
       const programs: string[] = [];
       expect(answered(cut(commandLine), programs)).toBe(commandLine);
       expect(programs[1]).not.toMatch(/::|New-Object|Add-Type|\.\w+\(/u);
+      expect(programs[1]).toContain("if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }");
     },
   );
 
   it.each([
     ["no such process", []],
-    ["a foreign line", ["C|78", "WARNING"]],
+    ["a foreign line", ["C|78", "XX9"]],
     ["something other than numbers", ["C|78,x"]],
     ["an answer that ends in the middle", ["C|78,"]],
+    ["the other program's kind of answer", ["C|78", "", "C|79"]],
   ])("learns nothing from %s", (_label, lines) => {
     expect(answered(lines)).toBeUndefined();
   });

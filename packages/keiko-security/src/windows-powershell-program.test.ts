@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -9,8 +9,12 @@ import {
   boundedPowerShellTimeoutMs,
   constrainedInputLine,
   constrainedPowerShellProgram,
+  boundedConstrainedPowerShellProgram,
   guardedPowerShellProgram,
+  NO_POWERSHELL_MODULE_SEARCH,
   runBoundedPowerShellProgram,
+  runBoundedPowerShellProgramAsync,
+  windowsModuleImport,
   runWindowsProgramCommandAsync,
   WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS,
   WINDOWS_PROGRAM_FINISHED_MARKER,
@@ -303,7 +307,12 @@ describe("a host in Constrained Language Mode", () => {
   }
 
   it("asks the host for its language before any .NET call, and says so when it is refused", () => {
-    const [guard = "", ...rest] = guardedPowerShellProgram("exit 0", 3_000, "PREPARE").split("\n");
+    const [search, guard = "", ...rest] = guardedPowerShellProgram(
+      "exit 0",
+      3_000,
+      "PREPARE",
+    ).split("\n");
+    expect(search).toBe(NO_POWERSHELL_MODULE_SEARCH);
     expect(guard).not.toContain("::");
     expect(guard).toContain("'KEIKO_CONSTRAINED_LANGUAGE'; exit 0");
     expect(rest.join("\n")).toBe(boundedPowerShellProgram("exit 0", 3_000, "PREPARE"));
@@ -311,11 +320,59 @@ describe("a host in Constrained Language Mode", () => {
 
   it("runs the constrained program instead, and at once the next time", () => {
     const { runner, calls } = host(REFUSED, answer(`ANSWER\r\n${FINISHED}`));
-    const first = run({}, { runner, constrained: CONSTRAINED, input: "full-input\n" });
+    const first = run({}, { runner, constrained: () => CONSTRAINED, input: "full-input\n" });
     expect(first).toMatchObject({ started: true, languageMode: "constrained", stdout: "ANSWER\n" });
-    run({}, { runner, constrained: CONSTRAINED });
+    run({}, { runner, constrained: () => CONSTRAINED });
     expect(calls.map(({ input }) => input)).toEqual(["full-input\n", "77,252\n", "77,252\n"]);
     expect(calls[1]?.program).toBe(constrainedPowerShellProgram(CONSTRAINED));
+  });
+
+  it("builds the constrained program only for a host that needs it, right before it is asked", () => {
+    const build = vi.fn(() => CONSTRAINED);
+    run({ stdout: `${STARTED}ANSWER` }, { constrained: build });
+    expect(build).not.toHaveBeenCalled();
+    const { runner, calls } = host(REFUSED, answer(FINISHED));
+    run({}, { runner, constrained: () => (expect(calls).toHaveLength(1), build()) });
+    expect(build).toHaveBeenCalledOnce();
+  });
+
+  it("allows for both markers and their Windows line ends beside the program's own output", () => {
+    const bounds: number[] = [];
+    const { runner } = host(REFUSED, answer(FINISHED));
+    run(
+      {},
+      {
+        runner: (command, args, options) => {
+          bounds.push(options.maxBuffer);
+          return runner(command, args, options);
+        },
+        constrained: () => CONSTRAINED,
+      },
+    );
+    const markers = `${WINDOWS_PROGRAM_STARTED_MARKER}\r\n${FINISHED}`;
+    expect(bounds[1]).toBe(CONSTRAINED.maxOutputBytes + markers.length);
+  });
+
+  it("never searches for a module: every program turns the search off first", () => {
+    for (const program of [
+      guardedPowerShellProgram("exit 0", 3_000),
+      constrainedPowerShellProgram(CONSTRAINED),
+      boundedConstrainedPowerShellProgram("exit 0", 3_000, "PREPARE"),
+    ]) {
+      expect(program.split("\n")[0]).toBe("$PSModuleAutoLoadingPreference = 'None'");
+    }
+    // Only a full path below PowerShell's own folder: a bare name also looks in the person's folders.
+    expect(windowsModuleImport("CimCmdlets")).toBe(
+      String.raw`Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1" -ErrorAction Stop`,
+    );
+  });
+
+  it("stops at the first error and keeps the host's progress out of the way", () => {
+    const lines = constrainedPowerShellProgram(CONSTRAINED).split("\n");
+    expect(lines.slice(1, 3)).toEqual([
+      "$ProgressPreference = 'SilentlyContinue'",
+      "$ErrorActionPreference = 'Stop'",
+    ]);
   });
 
   it("uses no method of a refused type in the framing", () => {
@@ -332,7 +389,7 @@ describe("a host in Constrained Language Mode", () => {
     ["never starts", { status: 1, stdout: "", stderr: "blocked" }],
   ])("learns nothing from a constrained program that %s", (_label, result) => {
     const { runner } = host(REFUSED, result);
-    expect(run({}, { runner, constrained: CONSTRAINED })).toMatchObject({
+    expect(run({}, { runner, constrained: () => CONSTRAINED })).toMatchObject({
       started: false,
       stdout: "",
     });
@@ -349,7 +406,7 @@ describe("a host in Constrained Language Mode", () => {
     ["prints more than the marker", { ...REFUSED, stdout: `${String(REFUSED.stdout)}more` }],
   ])("does not take a host that %s for a constrained one", (_label, result) => {
     const { runner, calls } = host(result);
-    expect(run({}, { runner, constrained: CONSTRAINED })).toMatchObject({ started: false });
+    expect(run({}, { runner, constrained: () => CONSTRAINED })).toMatchObject({ started: false });
     expect(calls).toHaveLength(1);
   });
 
@@ -359,13 +416,80 @@ describe("a host in Constrained Language Mode", () => {
   ])("tells a stalled constrained program from a host that never came up", (result, expected) => {
     const { sink, events } = recording();
     const { runner } = host(REFUSED, { ...result, status: null, error: timedOut() });
-    expect(() => run({}, { runner, constrained: CONSTRAINED, securityLogSink: sink })).toThrow(
-      expected,
-    );
+    expect(() =>
+      run({}, { runner, constrained: () => CONSTRAINED, securityLogSink: sink }),
+    ).toThrow(expected);
     expect(events[0]?.extra).toMatchObject({ languageMode: "constrained" });
   });
 
   it("writes text as code units a console code page cannot change", () => {
     expect(constrainedInputLine("日本 [1]")).toBe("26085,26412,32,91,49,93\n");
+  });
+});
+
+// A program on disk stands in for PowerShell: the asynchronous path starts a real process.
+describe.skipIf(process.platform === "win32")("a constrained host asked asynchronously", () => {
+  const CONSTRAINED = {
+    preparation: "Import-Module Example",
+    source: "'ANSWER'",
+    input: "77\n",
+    maxOutputBytes: 100,
+  };
+
+  // Each start adds one line to `calls`; the answer to a constrained program is its input.
+  const HOST = `#!${process.execPath}
+const fs = require("node:fs");
+const program = Buffer.from(process.argv.at(-1), "base64").toString("utf16le");
+const input = fs.readFileSync(0, "utf8").trim();
+const guarded = program.includes("KEIKO_CONSTRAINED_LANGUAGE");
+fs.appendFileSync(__dirname + "/calls", (guarded ? "guarded " : "constrained ") + input + "\\n");
+console.log(guarded ? "KEIKO_CONSTRAINED_LANGUAGE" : "${WINDOWS_PROGRAM_STARTED_MARKER}\\n" + input + "\\n${WINDOWS_PROGRAM_FINISHED_MARKER}");
+`;
+
+  async function withHost(
+    use: (
+      ask: (
+        constrained: () => typeof CONSTRAINED,
+        signal: AbortSignal,
+      ) => ReturnType<typeof runBoundedPowerShellProgramAsync>,
+    ) => Promise<void>,
+  ): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "keiko-constrained-host-"));
+    try {
+      const executable = join(root, "powershell.cjs");
+      await writeFile(executable, HOST, { mode: 0o700 });
+      await use((constrained, signal) =>
+        runBoundedPowerShellProgramAsync(
+          {
+            program: "local-volume",
+            executable,
+            source: "exit 0",
+            input: "full",
+            workTimeoutMs: 3_000,
+            maxOutputBytes: 64,
+            constrained,
+          },
+          signal,
+        ),
+      );
+      return await readFile(join(root, "calls"), "utf8");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("asks the constrained program next, and at once from then on; a cancelled one ends there", async () => {
+    const calls = await withHost(async (ask) => {
+      const controller = new AbortController();
+      const cancelled = ask(() => {
+        controller.abort(new Error("cancelled"));
+        return CONSTRAINED;
+      }, controller.signal);
+      await expect(cancelled).rejects.toThrow("cancelled");
+      const { signal } = new AbortController();
+      const answer = { started: true, languageMode: "constrained", stdout: "77\n" };
+      await expect(ask(() => CONSTRAINED, signal)).resolves.toMatchObject(answer);
+    });
+    expect(calls).toBe("guarded full\nconstrained 77\n");
   });
 });
