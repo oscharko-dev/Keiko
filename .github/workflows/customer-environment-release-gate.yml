@@ -42,6 +42,7 @@ jobs:
     env:
       CUSTOMER_PROFILE: ${{ matrix.profile }}
       STAGED_SHA256: ${{ inputs.staged_root_sha256 }}
+      KEIKO_CUSTOMER_BUILD_COMMIT: ${{ inputs.candidate_commit || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,6 +101,7 @@ jobs:
             HOME=/Users/keikoqa USER=keikoqa LOGNAME=keikoqa LANG=en_US.UTF-8 CI=true \
             TMPDIR="$temp" PATH=/Users/keikoqa/.local/node/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin \
             GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            KEIKO_CUSTOMER_BUILD_COMMIT="$KEIKO_CUSTOMER_BUILD_COMMIT" \
             node scripts/testing/release-lab/customer-environment.mjs "$CUSTOMER_PROFILE" /Users/keikoqa/customer-receipts "${args[@]}"
           cp -R /Users/keikoqa/customer-receipts "$RUNNER_TEMP/customer-receipts"
       - name: Restore stock Windows sandbox prerequisites

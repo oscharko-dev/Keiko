@@ -12,10 +12,9 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
-import { assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
-import { prepareArtifact } from "./prepare-artifact.mjs";
 import { qualifyDailyStart } from "./customer-daily-start.mjs";
+import { installRequestedPackage } from "./customer-package.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
 import { archiveVersion, PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
@@ -45,13 +44,6 @@ function assertMacHost() {
   ) {
     throw new Error("macOS case requires a standard account and no Keiko system extension");
   }
-}
-
-function installation(root, test, stage) {
-  const out = join(root, "consumer");
-  if (test.file !== "staged") return prepareArtifact({ out, from: "npm", source: test.version });
-  assertNpmReleaseTarball(stage.archive, stage.sha256);
-  return prepareArtifact({ out, from: "tarball", source: stage.archive, sha256: stage.sha256 });
 }
 
 function assertNoMacProcessSupervisor(artifact) {
@@ -106,9 +98,7 @@ async function executeCase({ profile, output, identity, test, stage }) {
   const scratch = APPLOCKER_PROFILES.has(profile) ? homedir() : tmpdir();
   const root = mkdtempSync(join(realpathSync(scratch), "keiko-customer-lab-"));
   try {
-    const artifact = installation(root, test, stage);
-    if (artifact.productVersion !== test.version)
-      throw new Error("unexpected installed Keiko version");
+    const artifact = installRequestedPackage(join(root, "consumer"), test, stage);
     if (profile === "macos-seatbelt") assertNoMacProcessSupervisor(artifact);
     if (test.condition === "helper-missing") removeProcessHelper(artifact);
     const verdict = await exercise(root, profile, artifact, test.condition);
@@ -121,6 +111,7 @@ async function executeCase({ profile, output, identity, test, stage }) {
       version: test.version,
       verdict,
       tarballSha256: artifact.tarballSha256,
+      buildCommit: stage?.buildCommit ?? "published",
       elapsedMs,
     };
     writeFileSync(join(output, `${test.file}.json`), `${JSON.stringify(receipt, null, 2)}\n`, {
@@ -153,6 +144,7 @@ function inputs() {
           archive: resolve(archive),
           sha256,
           version: archiveVersion(resolve(archive)),
+          buildCommit: process.env.KEIKO_CUSTOMER_BUILD_COMMIT,
         };
   return { profile, output: resolve(directory), identity: releaseIdentity(), stage };
 }

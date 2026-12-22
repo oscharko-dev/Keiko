@@ -11,12 +11,14 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { activityLogLines, assertNpmReleaseTarball } from "../../lib/customer-shape-evidence.mjs";
+import { activityLogLines } from "../../lib/customer-shape-evidence.mjs";
 import { startCustomerShapeLiteLlmTwin } from "../../lib/customer-shape-litellm-twin.mjs";
 import { TERMINAL_STATES } from "../coding-workbench-lab/lab-common.mjs";
 import { cleanupDefects, cleanupSummary } from "./cleanup-summary.mjs";
+import { installRequestedPackage } from "./customer-package.mjs";
 import { livedMs, RunProcesses, watchProcesses } from "./customer-processes.mjs";
 import { reportTimeline, setupProduct } from "./customer-product.mjs";
+import { archiveVersion } from "./customer-receipts.mjs";
 import {
   observeRun,
   pairCustomerProduct,
@@ -25,7 +27,6 @@ import {
   RUNS,
   until,
 } from "./customer-workbench.mjs";
-import { prepareArtifact } from "./prepare-artifact.mjs";
 
 const HELPER = "keiko-runtime-supervisor.exe";
 const RUNTIME = "opencode.exe";
@@ -273,10 +274,11 @@ function recorded(lines, runId) {
 
 function installation(root, [kind, source, sha256]) {
   const out = join(root, "consumer");
-  if (kind === "npm") return prepareArtifact({ out, from: "npm", source });
+  if (kind === "npm") return installRequestedPackage(out, { version: source });
   if (kind !== "tarball") throw new Error("the package comes from npm or a tarball");
-  assertNpmReleaseTarball(source, sha256);
-  return prepareArtifact({ out, from: "tarball", source, sha256 });
+  const buildCommit = process.env.KEIKO_CUSTOMER_BUILD_COMMIT;
+  const stage = { archive: source, sha256, buildCommit };
+  return installRequestedPackage(out, { version: archiveVersion(source) }, stage);
 }
 
 /** Every repetition is written at once, so a later failure costs no result. */

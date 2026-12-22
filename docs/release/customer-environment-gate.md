@@ -13,7 +13,7 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 | Profile                     | Customer behavior required                                                                                                                                                                                                                                                                                                   | Historical control                                                                                                 |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Windows application control | A standard-account Workbench run succeeds while enforced AppLocker refuses the unsigned process supervisor. The outcome is `process-guard-unavailable`.                                                                                                                                                                      | npm 1.7.2 must fail at the start of the run with an observed AppLocker block. No published release passes yet.     |
-| Windows daily start         | A standard account starts the installed Keiko with its browser, starts it again, stops it and starts it once more, with Windows PowerShell in Full and in Constrained Language Mode. The browser opens and pairs, the second start finds the running Keiko, and the chosen model stays usable without another model request. | npm 1.7.2 opens no browser.                                                                                        |
+| Windows daily start         | A standard account starts the installed Keiko with its browser, starts it again, stops it and starts it once more, with Windows PowerShell in Full and in Constrained Language Mode. The browser opens and pairs, the second start finds the running Keiko, and the chosen model stays usable without another model request. | npm 1.7.2 must open no browser. No published release passes yet.                                                   |
 | macOS Seatbelt              | A standard-account Workbench run succeeds on a machine without Keiko's Endpoint Security extension. The installed run records its own operation under Seatbelt.                                                                                                                                                              | npm 1.7.2 is the reference. The existing macOS native boundary qualification continues to exercise kernel denials. |
 | Workbench recovery          | After an interrupted model turn the restarted installation retains the recovery record. Acknowledging recovery and starting a new task yields a distinct successful run. A concurrent gateway settings change makes the Workbench refresh a stale readiness check while the recovery record remains.                         | npm 1.7.1 retains a recovery record and refuses the successor with a withheld model check.                         |
 | Pod turns                   | One installed server completes 120 grounded questions with a connected, indexed synthetic Knowledge Pod. The activity log accounts for the tool-authority registrations.                                                                                                                                                     | npm 1.7.1 completes the first 64 questions and refuses question 65 through the authority registry.                 |
@@ -21,7 +21,7 @@ the aggregate receipt in the exact authorized tag build before publishing the qu
 
 Windows application control also runs with a container client but no engine, without the supervisor
 file, with script rules, and with every shipped program allowed. The last state must use the process
-guard. Each state completes a first message and a coding task that reads, edits and tests a file.
+guard. A candidate completes in each state a first message and a coding task that reads, edits and tests a file.
 Script rules count only after PowerShell itself reported Constrained Language Mode to the test
 account.
 
@@ -29,8 +29,10 @@ The Windows case requires an enforced OS denial for an unsigned canary and for t
 supervisor on each package version. The gate records Workbench success and the unavailable process
 guard separately. The Windows result supplies no positive OS sandbox attestation.
 
-The lab produces closed receipts for exact version, archive digest, Git commit, GitHub attempt and
-lab version. The required job refuses missing, extra, stale or unexpected outcomes. A historical
+The lab produces closed receipts for exact version, installed archive digest, the commit the archive
+was built from, lab commit, GitHub attempt and lab version. A candidate usually carries the version of
+the last release, so every case compares the digest of the package it installed with the requested one
+and is not measured when they differ. The required job refuses missing, extra, stale or unexpected outcomes. A historical
 package must reproduce the expected failure class before the control passes. The job summary
 records elapsed minutes per case and runner minutes from the GitHub job timestamps. Any failed or
 skipped profile blocks publication. Rerun the whole **Portable assets** workflow on the stable tag
@@ -49,7 +51,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 Two values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
-  working, and after npm was ended or lost its network.
+  working, and after npm was ended or lost its network, and once through the update inside the app.
 - `cleanup` repeats a run ten times per case and reports the median and maximum time until no process
   of the run is left and until the window accepts the next message. The run ends normally, is
   stopped, loses its helper during an answer, or loses its runtime right after the start. Published

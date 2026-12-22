@@ -49,7 +49,9 @@ const version =
   lane === "candidate"
     ? process.env.CUSTOMER_CANDIDATE_VERSION
     : JSON.parse(readFileSync("package.json", "utf8")).version;
-const stage = lane === "controls" ? undefined : { sha256: stagedSha256, version };
+// The commit the archive was packed from: the candidate's own, or the tag's.
+const buildCommit = lane === "candidate" ? candidateCommit : identity.commit;
+const stage = lane === "controls" ? undefined : { sha256: stagedSha256, version, buildCommit };
 const artifactLane = lane === "controls" ? "controls" : "staged";
 const directories = profileDirectories(directory, profiles, artifactLane, identity.attempt);
 const receipts = profiles.flatMap((profile, index) =>
@@ -68,11 +70,11 @@ const report = [
   "",
   `Lab version \`${identity.labVersion}\``,
   "",
-  "| Profile | Artifact | Version | Observed verdict | Installed case elapsed minutes |",
-  "| --- | --- | --- | --- | ---: |",
+  "| Profile | Case | Version | Installed archive SHA-256 | Built from | Observed verdict | Installed case elapsed minutes |",
+  "| --- | --- | --- | --- | --- | --- | ---: |",
   ...receipts.map(
     (row) =>
-      `| ${row.profile} | ${row.file} | ${row.version} | ${row.verdict} | ${(row.elapsedMs / 60_000).toFixed(2)} |`,
+      `| ${row.profile} | ${row.file} | ${row.version} | \`${row.tarballSha256}\` | \`${row.buildCommit}\` | ${row.verdict} | ${(row.elapsedMs / 60_000).toFixed(2)} |`,
   ),
   "",
   "| Profile | GitHub job minutes | Rounded runner minutes |",

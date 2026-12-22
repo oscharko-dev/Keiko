@@ -7,9 +7,9 @@ const SHA256 = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[a-f0-9]{40}$/u;
 const POSITIVE_ID = /^[1-9]\d*$/u;
 
-// `reference` names a published release that already passes the profile. Windows application control
-// has none yet: npm 1.7.2 carries the fallback, but Windows refuses the supervisor synchronously and
-// the run still ends at its start, so 1.7.2 is that profile's negative control.
+// `reference` names a published release that already passes the profile. The two AppLocker profiles
+// have none yet. npm 1.7.2 is their negative control: Windows refuses its supervisor synchronously
+// and the run ends at its start, and its browser start ends at its own limit.
 export const PROFILES = Object.freeze({
   "windows-application-control": {
     negative: { version: "1.7.2", verdict: "supervisor-blocked" },
@@ -18,22 +18,25 @@ export const PROFILES = Object.freeze({
     // The same journey on further machines: one with an installed Docker that does not run, one
     // whose protection software removed the helper from the installation, one whose policy also
     // covers scripts, which puts PowerShell into Constrained Language Mode, and one whose policy
-    // allows the programs of the runtime package. The last one is guarded on every release, so it
-    // also proves that the lab's coding task can be finished.
+    // allows the programs of the runtime package. npm 1.7.2 is guarded there and still refuses every
+    // edit of its coding task.
     conditions: {
       "container-stopped": { negative: "supervisor-blocked" },
       "helper-missing": { negative: "runtime-unavailable" },
       "script-rules": { negative: "supervisor-blocked" },
-      "programs-allowed": { negative: "process-guard-active", positive: "process-guard-active" },
+      "programs-allowed": { negative: "edits-refused", positive: "process-guard-active" },
     },
   },
   // Start, browser, second start, stop and the chosen model after a restart, as the same standard
   // account, once more while AppLocker controls scripts. Its job proves that language mode itself.
   "windows-daily-start": {
-    reference: "1.7.2",
+    negative: {
+      version: "1.7.2",
+      verdict: "browser-not-opened+second-browser-not-opened",
+    },
     positive: "daily-start-complete",
     platform: "win32",
-    conditions: { "script-rules": { negative: "browser-not-opened" } },
+    conditions: { "script-rules": { negative: "browser-not-opened+second-start-refused" } },
   },
   "macos-seatbelt": { reference: "1.7.2", positive: "seatbelt", platform: "darwin" },
   "workbench-recovery": {
@@ -213,7 +216,8 @@ export function readCustomerProfile(directory, profile, identity, stage) {
       file,
       version,
       verdict,
-      ...(file === "staged" ? { stagedSha256: stage.sha256 } : {}),
+      buildCommit: stage?.buildCommit ?? "published",
+      stagedSha256: stage?.sha256,
     }),
   );
 }

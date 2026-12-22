@@ -398,6 +398,7 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.stage.outputs.sha256 }}
       version: ${{ steps.stage.outputs.version }}
+      commit: ${{ steps.stage.outputs.commit }}
     steps:
       - name: Require an exact commit
         env:
@@ -425,12 +426,14 @@ jobs:
         id: stage
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+          CANDIDATE: ${{ inputs.customer_candidate }}
         run: |
           node scripts/installable-package-smoke.mjs --stage-release-root "$RUNNER_TEMP/keiko-root.tgz"
           sha256="$(sha256sum "$RUNNER_TEMP/keiko-root.tgz" | cut -d' ' -f1)"
           version="$(node -p 'require("./package.json").version')"
-          test -n "$sha256" && test -n "$version"
-          printf 'sha256=%s\nversion=%s\n' "$sha256" "$version" >> "$GITHUB_OUTPUT"
+          commit="$(git rev-parse HEAD)"
+          test -n "$sha256" && test -n "$version" && test "$commit" = "$CANDIDATE"
+          printf 'sha256=%s\nversion=%s\ncommit=%s\n' "$sha256" "$version" "$commit" >> "$GITHUB_OUTPUT"
       - name: Retain the unreleased root tarball
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -452,7 +455,7 @@ jobs:
     with:
       qualify_stage: true
       profile: ${{ inputs.customer_profile }}
-      candidate_commit: ${{ inputs.customer_candidate }}
+      candidate_commit: ${{ needs.stage-customer-candidate.outputs.commit }}
       candidate_version: ${{ needs.stage-customer-candidate.outputs.version }}
       staged_root_artifact_id: ${{ needs.stage-customer-candidate.outputs.artifact-id }}
       staged_root_sha256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
@@ -506,6 +509,7 @@ jobs:
           CLEANUP_CASE: ${{ matrix.case }}
           HELPER_POLICY: ${{ matrix.helper }}
           CANDIDATE_SHA256: ${{ needs.stage-customer-candidate.outputs.sha256 }}
+          KEIKO_CUSTOMER_BUILD_COMMIT: ${{ needs.stage-customer-candidate.outputs.commit }}
         run: |
           $params = @{
             OutputPath = (Join-Path $env:RUNNER_TEMP 'cleanup.json')

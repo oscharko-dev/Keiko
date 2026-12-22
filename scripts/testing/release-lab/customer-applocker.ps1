@@ -235,6 +235,7 @@ function Install-LabPrerequisites([string]$Sid) {
         UserSid = $Sid; Canary = $canary; Node = (Join-Path $nodeRoot 'node.exe'); Checkout = $checkout
         GitDirectory = (Split-Path $git); Commit = $env:GITHUB_SHA; RunId = $env:GITHUB_RUN_ID
         Attempt = $env:GITHUB_RUN_ATTEMPT; Archive = $archiveCopy.FullName; Sha256 = $Sha256
+        BuildCommit = $env:KEIKO_CUSTOMER_BUILD_COMMIT
         ContainerClient = (Join-Path $nodeRoot 'container-client')
         CustomerProfile = $CustomerProfile; Cleanup = $Cleanup; Version = $Version; Repetitions = $Repetitions
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $labRoot 'config.json')
@@ -293,7 +294,7 @@ try {
     # The cases of each profile in customer-receipts.mjs; its test compares both lists.
     $cases = @{
         'windows-application-control' = 'negative', 'negative-container-stopped', 'negative-helper-missing', 'negative-script-rules', 'negative-programs-allowed'
-        'windows-daily-start' = 'reference', 'negative-script-rules'
+        'windows-daily-start' = 'negative', 'negative-script-rules'
     }[$CustomerProfile]
     if ($Archive) { $cases = $cases -replace '^(negative|reference)', 'staged' }
     $failed = @()

@@ -131,6 +131,7 @@ try {
         $env:GITHUB_RUN_ID = $config.RunId
         $env:GITHUB_RUN_ATTEMPT = $config.Attempt
         $env:KEIKO_CUSTOMER_CASE = $Case
+        $env:KEIKO_CUSTOMER_BUILD_COMMIT = $config.BuildCommit
         $env:CI = 'true'
         # Trust the administrator-provisioned fixture checkout for this child only.
         $env:GIT_CONFIG_COUNT = '1'

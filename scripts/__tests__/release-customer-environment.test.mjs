@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { dailyStartVerdict } from "../testing/release-lab/customer-daily-start.mjs";
+import { installRequestedPackage } from "../testing/release-lab/customer-package.mjs";
 import {
   archiveVersion,
   assertCustomerReceipt,
@@ -27,7 +28,7 @@ const identity = {
   attempt: "2",
   labVersion: "1+c84e3df9e410",
 };
-const stage = { version: "2.0.0", sha256: HEX };
+const stage = { version: "2.0.0", sha256: HEX, buildCommit: "d".repeat(40) };
 const windowsProfile = "windows-application-control";
 
 function receipt({ condition: _condition, ...row }) {
@@ -37,6 +38,7 @@ function receipt({ condition: _condition, ...row }) {
     profile: windowsProfile,
     ...row,
     tarballSha256: HEX,
+    buildCommit: stage.buildCommit,
     elapsedMs: 120_000,
   };
 }
@@ -79,7 +81,7 @@ describe("customer environment verdict", () => {
         file: "negative-programs-allowed",
         condition: "programs-allowed",
         version: "1.7.2",
-        verdict: "process-guard-active",
+        verdict: "edits-refused",
       },
     ]);
     expect(profileCases("macos-seatbelt")).toEqual([
@@ -181,6 +183,26 @@ describe("customer environment verdict", () => {
     });
   });
 
+  it("rejects the receipt of any case that ran on another package or commit", () => {
+    withReceipts((dir) => {
+      for (const row of profileCases(windowsProfile, stage.version)) {
+        const path = join(dir, `${row.file}.json`);
+        for (const other of [
+          { tarballSha256: "f".repeat(64) },
+          { buildCommit: "e".repeat(40) },
+          { buildCommit: "published" },
+        ]) {
+          writeFileSync(path, JSON.stringify({ ...receipt(row), ...other }));
+          expect(() => readCustomerProfile(dir, windowsProfile, identity, stage)).toThrow(
+            "invalid or unexpected",
+          );
+        }
+        writeFileSync(path, JSON.stringify(receipt(row)));
+      }
+      expect(readCustomerProfile(dir, windowsProfile, identity, stage)).not.toHaveLength(0);
+    });
+  });
+
   it("rejects extra or duplicate receipts", () => {
     withReceipts((dir) => {
       writeFileSync(join(dir, "staged-copy.json"), readFileSync(join(dir, "staged.json")));
@@ -206,6 +228,7 @@ describe("customer environment verdict", () => {
       profile: windowsProfile,
       schemaVersion: 1,
       ...row,
+      buildCommit: stage.buildCommit,
       stagedSha256: HEX,
     };
     expect(() => assertCustomerReceipt({ ...receipt(row), ...change }, expected)).toThrow(
@@ -220,6 +243,54 @@ const candidate = {
   selection: windowsProfile,
   refType: "branch",
 };
+
+describe("customer case package", () => {
+  // The archive under test and the last release carry the same version, as a real candidate does.
+  const archive = { ...stage, archive: "/lab/keiko-root.tgz" };
+  const installs = (from, sha256) => {
+    const asked = [];
+    const prepare = (options) => {
+      asked.push(options);
+      return { from, productVersion: stage.version, tarballSha256: sha256 };
+    };
+    return { asked, prepare };
+  };
+
+  it("installs the archive under test in every case of a staged run", () => {
+    for (const profile of Object.keys(PROFILES)) {
+      for (const row of profileCases(profile, stage.version)) {
+        const { asked, prepare } = installs("tarball", HEX);
+        installRequestedPackage("/lab/out", row, archive, prepare);
+        expect(asked, row.file).toEqual([
+          { out: "/lab/out", from: "tarball", source: archive.archive, sha256: HEX },
+        ]);
+      }
+    }
+  });
+
+  it("installs the published release in every control", () => {
+    for (const row of Object.keys(PROFILES).flatMap((profile) => profileCases(profile))) {
+      const { asked, prepare } = installs("npm", HEX);
+      const install = () => installRequestedPackage("/lab/out", row, undefined, prepare);
+      // A stand-in that answers with another version is refused for the same reason.
+      expect(install, row.file).toThrow("not measured");
+      expect(asked).toEqual([{ out: "/lab/out", from: "npm", source: row.version }]);
+    }
+  });
+
+  it.each([
+    ["the published release of the same version", "npm", "f".repeat(64), archive],
+    ["another archive of the same version", "tarball", "f".repeat(64), archive],
+    ["an archive without its commit", "tarball", HEX, { ...archive, buildCommit: "" }],
+  ])("does not measure %s", (_name, from, sha256, requested) => {
+    for (const row of profileCases(windowsProfile, stage.version)) {
+      const { prepare } = installs(from, sha256);
+      expect(() => installRequestedPackage("/lab/out", row, requested, prepare)).toThrow(
+        "not measured",
+      );
+    }
+  });
+});
 
 describe("customer environment summary lane", () => {
   it("never lets a candidate stand for a release archive", () => {
@@ -439,7 +510,13 @@ describe("customer environment release workflow", () => {
     expect(packing.length).toBeGreaterThan(3);
     for (const line of packing) expect(candidateRun).toContain(line);
     expect(jobs["stage-customer-candidate"].steps).toContainEqual(
-      expect.objectContaining({ id: "stage", env: { KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1" } }),
+      expect.objectContaining({
+        id: "stage",
+        env: {
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1",
+          CANDIDATE: "${{ inputs.customer_candidate }}",
+        },
+      }),
     );
     expect(jobs["customer-candidate"]).toMatchObject({
       name: summaryLane({ ...candidate, stagedSha256: HEX }).caller,
@@ -447,7 +524,7 @@ describe("customer environment release workflow", () => {
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: {
         qualify_stage: true,
-        candidate_commit: "${{ inputs.customer_candidate }}",
+        candidate_commit: "${{ needs.stage-customer-candidate.outputs.commit }}",
         staged_root_artifact_id: "${{ needs.stage-customer-candidate.outputs.artifact-id }}",
         staged_root_sha256: "${{ needs.stage-customer-candidate.outputs.sha256 }}",
         candidate_version: "${{ needs.stage-customer-candidate.outputs.version }}",
