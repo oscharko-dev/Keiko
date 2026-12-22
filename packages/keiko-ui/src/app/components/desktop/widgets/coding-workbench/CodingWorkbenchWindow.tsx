@@ -2997,7 +2997,7 @@ function composerDraftOwned(otherDraftOwner: boolean, state: CodingWorkbenchRunt
   return otherDraftOwner || state.mutation.status === "pending";
 }
 
-function summaryWorkspaceKey({
+export function summaryWorkspaceKey({
   state,
   activeWorkspace,
   runWorkspace,

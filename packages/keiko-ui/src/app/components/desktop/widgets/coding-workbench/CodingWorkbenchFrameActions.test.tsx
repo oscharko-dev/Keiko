@@ -1,11 +1,15 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type {
   AvailableCodingSafeActivityFeed,
   CodingSafeActivityMessage,
 } from "@oscharko-dev/keiko-contracts";
 
-import { WorkbenchCurrentRequest, WorkbenchShortcuts } from "./CodingWorkbenchFrameActions";
+import {
+  activateDecisionKey,
+  WorkbenchCurrentRequest,
+  WorkbenchShortcuts,
+} from "./CodingWorkbenchFrameActions";
 
 const AT = "2026-12-22T08:00:00.000Z";
 
@@ -79,6 +83,62 @@ describe("the current request above a running task", () => {
     render(<WorkbenchCurrentRequest feed={feed([message("m-1", "Fix the parser")])} />);
     expect(request()).not.toHaveTextContent("Text shortened");
   });
+});
+
+describe("the number keys of an open request", () => {
+  function mount(button: { readonly disabled?: boolean; readonly ariaDisabled?: boolean } = {}): {
+    readonly approve: ReturnType<typeof vi.fn>;
+    readonly card: HTMLElement;
+  } {
+    const approve = vi.fn();
+    render(
+      <div role="presentation" data-testid="card" tabIndex={-1} onKeyDown={activateDecisionKey}>
+        <input aria-label="Reason" />
+        <button
+          type="button"
+          data-decision-key="1"
+          disabled={button.disabled}
+          aria-disabled={button.ariaDisabled}
+          onClick={approve}
+        >
+          Approve once
+        </button>
+      </div>,
+    );
+    return { approve, card: screen.getByTestId("card") };
+  }
+
+  it("press the button they name", () => {
+    const { approve, card } = mount();
+    fireEvent.keyDown(card, { key: "2" });
+    expect(approve).not.toHaveBeenCalled();
+    fireEvent.keyDown(card, { key: "1" });
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["the button is disabled", { disabled: true }],
+    ["the button is marked unavailable", { ariaDisabled: true }],
+  ])("approve nothing while %s", (_name, button) => {
+    const { approve, card } = mount(button);
+    fireEvent.keyDown(card, { key: "1" });
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it("approve nothing while the person types", () => {
+    const { approve } = mount();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Reason" }), { key: "1" });
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it.each(["ctrlKey", "metaKey", "altKey", "shiftKey", "repeat", "isComposing"])(
+    "approve nothing with %s",
+    (modifier) => {
+      const { approve, card } = mount();
+      fireEvent.keyDown(card, { key: "1", [modifier]: true });
+      expect(approve).not.toHaveBeenCalled();
+    },
+  );
 });
 
 it("lists what each key does in every state of the Workbench", () => {

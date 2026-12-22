@@ -49,6 +49,22 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(screen.queryByRole("button", { name: "Undo last turn" })).toBeNull();
   });
 
+  it("drops an open confirmation when a newer turn takes the place of the one it named", async () => {
+    const onRevert = vi.fn();
+    const bar = (scope: string): ReturnType<typeof CodingWorkbenchRevertBar> => (
+      <CodingWorkbenchRevertBar revert={NEWEST} scope={scope} busy={false} onRevert={onRevert} />
+    );
+    const { rerender } = render(bar("turn-1"));
+    await userEvent.click(screen.getByRole("button", { name: "Undo last turn" }));
+    expect(screen.getByRole("group", { name: /Undo the last turn\?/u })).toBeVisible();
+
+    rerender(bar("turn-2"));
+
+    expect(screen.queryByRole("group", { name: /Undo the last turn\?/u })).toBeNull();
+    expect(screen.getByRole("button", { name: "Undo last turn" })).toBeVisible();
+    expect(onRevert).not.toHaveBeenCalled();
+  });
+
   it("offers Undo for a turn that only changed the Git index, and says no file content changed", () => {
     renderBar({ ...NEWEST, fileCount: 0, additions: 0, deletions: 0, indexPathCount: 2 });
 
