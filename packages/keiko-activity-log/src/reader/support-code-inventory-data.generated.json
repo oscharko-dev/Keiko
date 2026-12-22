@@ -2055,6 +2055,7 @@
     "keiko-server/coding-runtime/researchContentQuarantine",
     "keiko-server/coding-runtime/researchEgressPort",
     "keiko-server/coding-runtime/researchGrantRegistry",
+    "keiko-server/coding-runtime/retiredWorkspaceRecovery",
     "keiko-server/coding-runtime/ripgrepRuntime",
     "keiko-server/coding-runtime/runtimeAuthorityProjection",
     "keiko-server/coding-runtime/runtimeAuthorityService",
