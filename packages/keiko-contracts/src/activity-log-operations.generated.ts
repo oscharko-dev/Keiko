@@ -16307,6 +16307,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
         values: [
+          "control-write-failed",
           "graceful-timed-out",
           "graceful-failed",
           "forced",

@@ -69,6 +69,10 @@ import {
   safeRealDirectory,
   safeRealFile,
 } from "./nativeRuntimeProcessPaths.js";
+import {
+  CODING_RUNTIME_REAP_STAGE_OPERATION,
+  recordReapStage,
+} from "./codingRuntimeReapEvidence.js";
 import { confirmWindowsJobExit } from "./windowsRuntimeReconciliation.js";
 import {
   NativeRuntimeTree,
@@ -394,12 +398,10 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         );
     };
     const awaitsNativeConfirmation = this.options.macosSandboxFallback !== undefined;
-    const tree = new NativeRuntimeTree(
-      request.recoveryHandle,
-      child,
-      this.identity.platform,
-      awaitsNativeConfirmation ? { launched: recordGatewayLaunch } : {},
-    );
+    const tree = new NativeRuntimeTree(request.recoveryHandle, child, this.identity.platform, {
+      ...(awaitsNativeConfirmation ? { launched: recordGatewayLaunch } : {}),
+      controlWriteFailed: observeControlFailure(this.options.activityLog, request.runId),
+    });
     child.controlInput.write(packet);
     if (!awaitsNativeConfirmation) recordGatewayLaunch();
     return tree;
@@ -497,6 +499,7 @@ function spawnWindowsGateway(
   );
   const { recoveryHandle, runId } = request;
   const tree = new NativeRuntimeTree(recoveryHandle, child, "win32", {
+    controlWriteFailed: observeControlFailure(options.activityLog, runId),
     reconcileJob: (remainingMs): Promise<boolean> =>
       reconcileWindowsJob(options, runId, recoveryHandle, remainingMs),
     launchSweep: (sweep): void => {
@@ -509,6 +512,29 @@ function spawnWindowsGateway(
   child.controlInput.write(packet);
   recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
   return tree;
+}
+
+function observeControlFailure(
+  sink: ServerLogSink,
+  runId: string,
+): (error: unknown, durationMs: number) => void {
+  return (error, durationMs): void => {
+    try {
+      recordReapStage(sink, {
+        runId,
+        stage: "control-write-failed",
+        outcome: "failed",
+        durationMs,
+        error,
+      });
+    } catch (sinkError) {
+      reportServerLogFailure(sinkError, {
+        op: CODING_RUNTIME_REAP_STAGE_OPERATION.op,
+        correlationId: runId,
+        loss: "event-dropped",
+      });
+    }
+  };
 }
 
 async function reconcileWindowsJob(

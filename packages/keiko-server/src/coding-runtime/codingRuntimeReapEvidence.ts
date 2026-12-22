@@ -7,6 +7,7 @@ import {
 
 /** The steps by which the manager ends a run's process tree; each is recorded, none is silent. */
 export type RuntimeReapStage =
+  | "control-write-failed"
   | "graceful-timed-out"
   | "graceful-failed"
   | "forced"
@@ -29,6 +30,7 @@ export const CODING_RUNTIME_REAP_STAGE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: [
+        "control-write-failed",
         "graceful-timed-out",
         "graceful-failed",
         "forced",

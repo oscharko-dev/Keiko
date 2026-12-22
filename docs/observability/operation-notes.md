@@ -1251,10 +1251,13 @@ a start can report `active-run-conflict` and record `coding-runtime.start` with
 `run-active` until that predecessor is acknowledged, including when its old Workbench is closed.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
-tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
+tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
+`graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
-(`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`; a failing step adds `frames` and
-`causeChain`. A run that needs recovery therefore names the step that left its tree unproven
+(`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`. A failing step adds `frames` and
+`causeChain`. For `control-write-failed`, duration starts at the most recent control write. The
+helper can still confirm a clean stop through its separate reply pipe and successful exit.
+A run that needs recovery therefore names the step that left its tree unproven
 (#4491).
 
 A run ended by its native resource policy carries `native-memory-bound`, `native-process-bound`,

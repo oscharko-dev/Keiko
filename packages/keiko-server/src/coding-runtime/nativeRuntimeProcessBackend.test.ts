@@ -304,6 +304,48 @@ describe("macOS supervisor fallback", () => {
     expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
   });
 
+  it.each(["error event", "throw"] as const)(
+    "logs a failed control write (%s) independently of a successful reap",
+    async (fault) => {
+      const f = macosFallbackFixture();
+      const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);
+      f.child.controlOutput.write(response(1));
+      const result = await spawned;
+      if (!result?.ok) throw new Error("expected a launched supervisor");
+      f.supervisor.terminate(result.tree, "graceful");
+      const error = new Error("private control write detail");
+      if (fault === "throw") {
+        vi.spyOn(f.child.controlInput, "write").mockImplementationOnce(() => {
+          throw error;
+        });
+      }
+      f.supervisor.terminate(result.tree, "force");
+      if (fault === "error event") f.child.controlInput.emit("error", error);
+      f.child.controlOutput.end(response(2, Buffer.alloc(8)));
+      f.child.emit("exit", 0);
+      await expect(f.supervisor.waitForCompleteTreeExit(result.tree, 1_000)).resolves.toMatchObject(
+        { status: "reaped" },
+      );
+      const lines = f.write.mock.calls
+        .map(([event]) => event)
+        .filter((event) => event.op === "coding-runtime.reap.stage");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        correlationId: f.launch.runId,
+        errorKind: "internal",
+        extra: {
+          stage: "control-write-failed",
+          outcome: "failed",
+        },
+      });
+      expect(lines[0]).toHaveProperty("extra.durationMs", expect.any(Number));
+      expect(lines[0]).toHaveProperty("extra.frames", expect.any(Array));
+      expect(lines[0]).toHaveProperty("extra.causeChain", expect.any(Array));
+      expect(JSON.stringify(lines)).not.toContain(error.message);
+      expect(f.fallback.spawnOwnedTree).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps the existing native owner once the helper has observed the root", async () => {
     const f = macosFallbackFixture();
     const spawned = f.supervisor.spawnOwnedTreeAsync?.(f.launch, f.admission);

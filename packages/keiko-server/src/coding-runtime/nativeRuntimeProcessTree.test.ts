@@ -3,7 +3,11 @@ import { PassThrough, type Readable, type Writable } from "node:stream";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_PACKET_BYTES, RESPONSE_HEADER_BYTES } from "./nativeRuntimeProcessProtocol.js";
+import {
+  encodeControlPacket,
+  MAX_PACKET_BYTES,
+  RESPONSE_HEADER_BYTES,
+} from "./nativeRuntimeProcessProtocol.js";
 import {
   NativeRuntimeTree,
   NON_WINDOWS_SUPERVISOR_REFUSALS,
@@ -142,6 +146,45 @@ describe.each(["darwin", "linux"] as const)("%s native launch transcript", (plat
     else h.controlOutput.end();
     await expect(proof).resolves.toBe(false);
     expect(tree.hasReapProof()).toBe(false);
+  });
+
+  it.each(["before reply", "during drain"] as const)(
+    "accepts a complete stop receipt when the unread force write fails %s",
+    async (timing) => {
+      const h = harness();
+      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+      const exits = vi.fn();
+      tree.onTreeExit(exits);
+      const proof = tree.waitForProof(1_000);
+      h.controlOutput.write(launch);
+      tree.sendControl(2);
+      expect(h.controlInput.read()).toEqual(encodeControlPacket(2));
+      tree.sendControl(3);
+      expect(h.controlInput.readableLength).toBe(encodeControlPacket(3).length);
+      if (timing === "during drain") h.emitExit(0);
+      h.controlInput.emit("error", new Error("EPIPE"));
+      if (timing === "before reply") {
+        expect(exits).not.toHaveBeenCalled();
+        h.emitExit(0);
+      }
+      expect(tree.hasReapProof()).toBe(false);
+      h.controlOutput.end(proofPacket(137));
+      await expect(proof).resolves.toBe(true);
+      expect(tree.runtimeExitCode(0)).toBe(137);
+      expect(exits).toHaveBeenCalledExactlyOnceWith(0);
+    },
+  );
+
+  it("rejects a truncated reply even after a broken stop write", async () => {
+    const h = harness();
+    const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+    h.controlOutput.write(launch);
+    tree.sendControl(2);
+    h.controlInput.emit("error", new Error("EPIPE"));
+    h.controlOutput.end(reap.subarray(0, -1));
+    h.emitExit(0);
+    await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+    expect(tree.runtimeExitCode(0)).toBeNull();
   });
 
   it("waits for the helper exit after a split receipt and EOF", async () => {
@@ -459,7 +502,7 @@ describe("NativeRuntimeTree packet reassembly", () => {
     );
   });
 
-  it("treats a failed write to the control pipe as the end of the helper, not an unhandled error", () => {
+  it("closes a failed control writer and waits for the actual helper exit", async () => {
     const h = harness();
     const exits: (number | null)[] = [];
     const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
@@ -467,10 +510,14 @@ describe("NativeRuntimeTree packet reassembly", () => {
 
     expect(() => h.controlInput.emit("error", new Error("EPIPE"))).not.toThrow();
 
-    expect(exits).toEqual([null]);
-    expect(() => {
-      tree.sendControl(2);
-    }).not.toThrow();
+    expect(exits).toEqual([]);
+    const write = vi.spyOn(h.controlInput, "write");
+    tree.sendControl(2);
+    expect(write).not.toHaveBeenCalled();
+    h.controlOutput.end();
+    h.emitExit(1);
+    expect(exits).toEqual([1]);
+    await expect(tree.waitForProof(1_000)).resolves.toBe(false);
   });
 
   it("treats an error on the control output pipe as the end of the helper", () => {
