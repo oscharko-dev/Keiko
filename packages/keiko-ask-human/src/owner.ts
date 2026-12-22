@@ -8,6 +8,7 @@ import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import { redactContent } from "@oscharko-dev/keiko-security";
 import {
   ASK_HUMAN_LIMITS,
+  type AskHumanAsker,
   type AskHumanCallResult,
   type AskHumanMaterial,
   type AskHumanRequestInput,
@@ -445,13 +446,23 @@ function floored(deps: Deps, text: string): string {
   return redactContent(text, deps.floor.contentPolicy, deps.floor.secrets);
 }
 
+/** Client and model labels are client-supplied text: the same floor as the request text. */
+function flooredAsker(deps: Deps, raw: unknown): AskHumanAsker | undefined {
+  const asker = displayAsker(raw);
+  if (asker === undefined) return undefined;
+  return {
+    ...(asker.clientLabel === undefined ? {} : { clientLabel: floored(deps, asker.clientLabel) }),
+    ...(asker.modelLabel === undefined ? {} : { modelLabel: floored(deps, asker.modelLabel) }),
+  };
+}
+
 function newRecord(
   deps: Deps,
   context: AskHumanCallContext,
   input: AskHumanRequestInput,
   digest: string,
 ): AskHumanRequestRecord {
-  const asker = displayAsker(context.asker);
+  const asker = flooredAsker(deps, context.asker);
   return {
     ...runKey(context),
     requestId: deps.ids.requestId(),
@@ -638,6 +649,8 @@ async function settleRecord(
     SETTLEMENT_PHASES[prepared.settlement.outcome],
     settlementDetails(record, prepared.settlement),
   );
+  // The person may have answered from another process or window: every card of the request goes.
+  await withdrawRecord(deps, record, "settled", correlationId);
   await saveMaterial(deps, record, prepared, correlationId);
   return { accepted: true };
 }
@@ -782,8 +795,10 @@ async function finishRun(
     );
     const reason = state === "ended" ? "run_ended" : "stopped_asking";
     await withdrawRecord(deps, settled, reason, context.correlationId);
-  } else if (state === "ended") {
-    recordAskHumanRequest(deps.log, callScope(context), "run-ended", { openCount: 0 });
+  } else {
+    // No open request: the line still records that the run stopped asking or ended.
+    const phase = state === "ended" ? "run-ended" : "declined";
+    recordAskHumanRequest(deps.log, callScope(context), phase, { openCount: 0 });
   }
 }
 

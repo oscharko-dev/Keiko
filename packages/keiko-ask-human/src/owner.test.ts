@@ -78,6 +78,51 @@ describe("asking", () => {
     });
   });
 
+  it("floors client and model labels like the request text before they are stored", async () => {
+    const token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123";
+    const { owner, store, channel } = ownerFixture();
+    const id = await askPending(owner, GUIDE, {
+      ...RUN,
+      asker: { clientLabel: `client ${token}`, modelLabel: "model" },
+    });
+    expect(channel.presented[0]?.asker).toEqual({
+      clientLabel: redactContent(`client ${token}`, "preserve"),
+      modelLabel: "model",
+    });
+    expect(JSON.stringify(await store.readRequest(id))).not.toContain(token);
+  });
+
+  it("takes every card of a request away once it is settled, also from another process", async () => {
+    const store = createInMemoryAskHumanStore();
+    const asking = ownerFixture({ store });
+    const answering = ownerFixture({ store });
+    const id = await askPending(asking.owner, GUIDE);
+    await expect(answering.owner.respond(target(id), { action: "dismiss" })).resolves.toEqual({
+      accepted: true,
+    });
+    expect(answering.channel.withdrawn).toEqual([{ requestId: id, reason: "settled" }]);
+  });
+
+  it("keeps the answer when taking the card away fails, and records channel-withdraw", async () => {
+    const { owner, channel, log } = ownerFixture();
+    const id = await askPending(owner, GUIDE);
+    channel.failWithdrawWith = new Error("gone");
+    await expect(owner.respond(target(id), { action: "dismiss" })).resolves.toEqual({
+      accepted: true,
+    });
+    expect(phases(log.lines).slice(-2)).toEqual(["dismissed", "channel-withdraw"]);
+  });
+
+  it("records stopping a run that has no open request", async () => {
+    const { owner, log } = ownerFixture();
+    await owner.stopAsking(RUN);
+    expect(log.lines.map(fieldsOf)).toEqual([
+      expect.objectContaining({ phase: "declined", openCount: 0 }),
+    ]);
+    await owner.stopAsking(RUN);
+    expect(log.lines).toHaveLength(1);
+  });
+
   it("uses unguessable random request ids unless a composition injects its own", async () => {
     const owner = createAskHumanOwner({
       store: createInMemoryAskHumanStore(),

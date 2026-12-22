@@ -48,6 +48,16 @@ describe("ask_human wire contract", () => {
     expect(properties.reference.minLength).toBe(1);
     expect(properties.options.minItems).toBe(1);
     expect(properties.options.items.minLength).toBe(1);
+    for (const text of [
+      properties.question,
+      properties.why,
+      properties.reference,
+      properties.options.items,
+    ]) {
+      const blank = new RegExp(text.pattern, "u");
+      expect(blank.test(" \n\t ")).toBe(false);
+      expect(blank.test(" a ")).toBe(true);
+    }
     expect(ASK_HUMAN_LIMITS.defaultRequestsPerRun).toBe(20);
     expect(ASK_HUMAN_LIMITS.materialMaxItems).toBe(8);
     expect(ASK_HUMAN_LIMITS.materialMaxBytes).toBe(2 * 1024 * 1024);

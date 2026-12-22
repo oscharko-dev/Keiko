@@ -26,10 +26,12 @@ from growing four request channels with four sets of rules.
 
 A composition binds five ports:
 
-- `AskHumanStore`: runs and requests with compare-and-set revisions; revision 0 means absent. A
-  commit writes the run and its requests together or not at all.
-- `HumanChannel`: `present` shows a request to the person, `withdraw` takes a card away (the run
-  ended, the person stopped asking, or a late `present` showed a request that was settled meanwhile).
+- `AskHumanStore`: runs and requests with compare-and-set revisions. A record starts at revision 1;
+  a write without an expected revision must create a record that does not exist yet. A commit
+  writes the run and its requests together or not at all.
+- `HumanChannel`: `present` shows a request to the person, `withdraw` takes its cards away when the
+  run ends, the person stops asking, or the request is settled (answered from any process or
+  window, or settled while a late `present` was still showing it).
 - `AskHumanLogSink`: receives bound Activity Log events.
 - `MaterialSink` (optional): saves material the person chose to keep, in a Knowledge Pod in Keiko.
 - clock and id source, injected for tests; ids default to `randomUUID`.
@@ -98,7 +100,8 @@ running server. The first settlement wins; every later one gets `already_settled
 - The question, the why, the reference, option labels and `context.asker` labels are untrusted plain
   text. A surface shows them as text, never as markup or links, and never logs them. Asker labels
   (for example the MCP `clientInfo` name and version, or the model's display name) are dropped when
-  they are too long, blank, not well-formed or carry control characters.
+  they are too long, blank, not well-formed or carry control characters, and pass the credential
+  floor before they are stored.
 - Request ids are unguessable (`randomUUID`); knowing an id is no authority beyond answering on its
   own surface.
 - No call depends on the process that made an earlier call. Channel `present` and `withdraw` must
@@ -121,7 +124,9 @@ Before these rules, every call of a run shows the run's open request again if no
 accepted it yet; `resume` of a pending request and `recover` do the same.
 
 Material is bounded: at most 8 pieces, 2 MiB each and 8 MiB per answer. Material outside these
-bounds is rejected as a whole with `material_rejected`, and the request stays open.
+bounds is rejected as a whole with `material_rejected`, and the request stays open. Answer text is
+bounded like one piece of material (2 MiB); longer text is refused as `invalid_response`, and the
+request stays open.
 
 A composition may raise every limit and never lower one below its default (owner decision "no
 work-ending limits"); `createAskHumanOwner` refuses a lower value. Only the package's own tests
@@ -130,12 +135,13 @@ reach lower limits, through a seam that the package entry does not export.
 ### D6 — Activity Log and failure kinds
 
 `ask-human.request` records each phase: requested, answered, declined, dismissed, duplicate,
-budget-exhausted, run-ended, resumed, saved-to-pod, refused (a malformed call), response-refused
-and resume-refused (with the closed `refusal` `unknown_request`, `already_settled` or
-`invalid_response`), and recovered (with the open and unshown counts). A saved-to-pod line is
-written whenever the person asked to save material, with `savedToPod: false` when nothing was
-saved, also when the composition binds no `MaterialSink`. `ask-human.request.failed` records eight
-closed failure kinds:
+budget-exhausted, run-ended, resumed, saved-to-pod, refused (a malformed call), response-refused and
+resume-refused (with the closed `refusal` `unknown_request`, `already_settled` or
+`invalid_response`), and recovered (with the open and unshown counts). Stopping or ending a run
+without an open request still writes its declined or run-ended line, with an open count of 0. A
+saved-to-pod line is written whenever the person asked to save material, with `savedToPod: false`
+when nothing was saved, also when the composition binds no `MaterialSink`.
+`ask-human.request.failed` records eight closed failure kinds:
 
 | Failure kind        | Error kind          | Level | What happens                                                                                            |
 | ------------------- | ------------------- | ----- | ------------------------------------------------------------------------------------------------------- |

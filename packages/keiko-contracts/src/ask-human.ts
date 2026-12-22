@@ -55,8 +55,9 @@ export const ASK_HUMAN_TOOL_DESCRIPTION =
 
 /**
  * The tool's input schema: the fields, kinds and maximum lengths of #4839 section 1, plus
- * `type: "string"` on `kind` and the minimum lengths the owner enforces, so a call that matches the
- * schema is never refused as empty. Lengths count code points, as JSON Schema does.
+ * `type: "string"` on `kind`, the minimum lengths and a non-space `pattern` the owner enforces, so a
+ * call that matches the schema is never refused as empty. Lengths count code points, as JSON Schema
+ * does.
  */
 export const ASK_HUMAN_INPUT_SCHEMA = {
   type: "object",
@@ -67,18 +68,21 @@ export const ASK_HUMAN_INPUT_SCHEMA = {
     question: {
       type: "string",
       minLength: 1,
+      pattern: "\\S",
       maxLength: ASK_HUMAN_LIMITS.questionMaxChars,
       description: "One specific thing you need from the person.",
     },
     why: {
       type: "string",
       minLength: 1,
+      pattern: "\\S",
       maxLength: ASK_HUMAN_LIMITS.whyMaxChars,
       description: "What you tried and why you cannot continue without it.",
     },
     reference: {
       type: "string",
       minLength: 1,
+      pattern: "\\S",
       maxLength: ASK_HUMAN_LIMITS.referenceMaxChars,
       description: "Optional: package and version, URL, file or error the person should look up.",
     },
@@ -86,7 +90,12 @@ export const ASK_HUMAN_INPUT_SCHEMA = {
       type: "array",
       minItems: 1,
       maxItems: ASK_HUMAN_LIMITS.optionsMaxItems,
-      items: { type: "string", minLength: 1, maxLength: ASK_HUMAN_LIMITS.optionMaxChars },
+      items: {
+        type: "string",
+        minLength: 1,
+        pattern: "\\S",
+        maxLength: ASK_HUMAN_LIMITS.optionMaxChars,
+      },
       description:
         "Optional: up to 4 short answers the person can pick. Not for needs_permission: a permission is never granted by picking an answer.",
     },

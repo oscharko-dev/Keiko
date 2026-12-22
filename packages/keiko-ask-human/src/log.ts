@@ -303,7 +303,7 @@ function causeOf(value: object): unknown {
 
 /**
  * Up to five content-free kinds: the error's own, then its causes. Never a message. A hostile error
- * (a proxy) ends the chain at itself, so the failure line is still written.
+ * (a proxy) ends the chain before itself, so the failure line is still written.
  */
 export function askHumanCauseChain(error: unknown): readonly string[] {
   const chain: string[] = [];
@@ -312,10 +312,10 @@ export function askHumanCauseChain(error: unknown): readonly string[] {
   while (chain.length < 5 && typeof current === "object" && current !== null) {
     if (seen.has(current)) break;
     seen.add(current);
-    chain.push(securityErrorKind(current));
-    // Only a proxy can throw while its cause is described: the chain ends at it, without calling
-    // a trap, so the line keeps its errorKind and the kinds read so far.
+    // A proxy could run code or throw on any read: the chain ends before it, without calling a
+    // trap, so the line keeps its errorKind and the kinds read so far.
     if (types.isProxy(current)) break;
+    chain.push(securityErrorKind(current));
     current = causeOf(current);
   }
   return chain;

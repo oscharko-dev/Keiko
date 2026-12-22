@@ -29,8 +29,9 @@ export class AskHumanUnavailableError extends Error {
 
 /**
  * Concurrent writers kept changing the same run or request until the retry bound stopped a runaway
- * loop. The store was reachable and nothing was written by this call; it is logged as
- * `store-contention`, and the caller may try again.
+ * loop. The store was reachable, and the call's own change was not written (only marking an
+ * earlier request as shown may have been); it is logged as `store-contention`, and the caller may
+ * try again.
  */
 export class AskHumanContentionError extends Error {
   readonly code = "ASK_HUMAN_CONTENTION";

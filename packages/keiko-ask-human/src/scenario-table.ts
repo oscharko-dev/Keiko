@@ -128,6 +128,7 @@ function dismissedRequests(run: string, first: number, count: number): AskHumanS
         request: ref,
         response: { action: "dismiss" },
         result: { accepted: true },
+        withdrawn: [ref],
         lines: [settled("dismissed", ref, FACT.kind, 0)],
       },
     );
@@ -212,6 +213,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "See the guide below." },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", GUIDE.kind, 60_000, { count: 0, redacted: 0 })],
       },
       {
@@ -256,6 +258,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "decline" },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("declined", "request:1", GUIDE.kind, 0)],
       },
       {
@@ -276,6 +279,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:2",
         response: { action: "dismiss" },
         result: { accepted: true },
+        withdrawn: ["request:2"],
         lines: [settled("dismissed", "request:2", FACT.kind, 0)],
       },
       {
@@ -327,6 +331,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "Version 5.2 renamed open() to connect()." },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", GUIDE.kind, 0, { count: 0, redacted: 0 })],
       },
       {
@@ -407,6 +412,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "stop_asking" },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("declined", "request:1", GUIDE.kind, 0)],
       },
       {
@@ -569,6 +575,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "Yes, delete it." },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", PERMISSION.kind, 0, { count: 0, redacted: 0 })],
       },
       {
@@ -612,6 +619,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", optionIndex: 1, text: "And add last year." },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", READING.kind, 0, { count: 0, redacted: 0 })],
       },
       {
@@ -647,6 +655,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "Here it is." },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", GUIDE.kind, 5_000, { count: 0, redacted: 0 })],
       },
       { step: "restart" },
@@ -688,6 +697,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", text: "From the command line." },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", GUIDE.kind, 0, { count: 0, redacted: 0 })],
       },
       {
@@ -819,6 +829,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
           material: [{ title: "Mirror notes", text: CREDENTIAL_TEXT }],
         },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", GUIDE.kind, 0, { count: 1, redacted: 1 })],
       },
       {
@@ -860,6 +871,7 @@ export const ASK_HUMAN_SCENARIOS: readonly AskHumanScenario[] = [
         request: "request:1",
         response: { action: "answer", optionIndex: 1 },
         result: { accepted: true },
+        withdrawn: ["request:1"],
         lines: [settled("answered", "request:1", MIRROR.kind, 0, { count: 0, redacted: 0 })],
       },
       {

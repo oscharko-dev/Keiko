@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ASK_HUMAN_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import {
+  ASK_HUMAN_INPUT_SCHEMA,
+  ASK_HUMAN_LIMITS,
+} from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import {
   codePointCount,
   displayAsker,
@@ -251,6 +254,16 @@ describe("validateAskHumanInput", () => {
       { field: "input", problem: "wrong-type" },
     ]);
     expect(traps).toBe(0);
+  });
+
+  it("refuses as empty exactly the texts the schema pattern refuses", () => {
+    const pattern = new RegExp(ASK_HUMAN_INPUT_SCHEMA.properties.question.pattern, "u");
+    for (const text of [" ", "\n\t ", "\u00a0", "\u2028", "\ufeff", "\u3000", " a ", "\u200b"]) {
+      const refusedAsEmpty = JSON.stringify(issuesOf({ ...VALID, question: text })).includes(
+        '"empty"',
+      );
+      expect(refusedAsEmpty).toBe(!pattern.test(text));
+    }
   });
 
   it("sees a parsed __proto__ key as an unknown field, never as a prototype", () => {
