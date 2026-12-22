@@ -1,3 +1,5 @@
+import type { EditorAgentActionResult } from "@oscharko-dev/keiko-contracts";
+import type { EditRefusal } from "../coding-runtime/codingRuntimeEditorMutationLeaseCoordinator.js";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -71,4 +73,78 @@ export function recordRuntimeChangesetDenial(
       { reason },
     ),
   );
+}
+
+// The route returns the normal editor contract. Server-only causes follow its exact
+// result through attribution or the one-use lease, never through untrusted browser text.
+const causes = new WeakMap<EditorAgentActionResult, EditRefusal>();
+export function withEditCause(
+  result: EditorAgentActionResult,
+  refused: EditRefusal["refused"],
+): EditorAgentActionResult {
+  causes.set(result, { refused });
+  return result;
+}
+
+export function editCause(result: EditorAgentActionResult): EditRefusal | undefined {
+  return causes.get(result);
+}
+
+const DENIALS: Readonly<
+  Record<RuntimeChangesetDenialReason, readonly [EditRefusal["refused"], string]>
+> = {
+  aborted: ["CANCELLED", "The edit was cancelled."],
+  "identity-mismatch": [
+    "EDIT_IDENTITY_MISMATCH",
+    "The edit does not match the current run or session.",
+  ],
+  "lease-port-missing": [
+    "EDIT_LEASE_REFUSED",
+    "Keiko could not check write permission for this run.",
+  ],
+  "lease-mismatch": ["EDIT_LEASE_REFUSED", "The edit has no matching write permission."],
+  "review-required": [
+    "EDIT_REVIEW_REQUIRED",
+    "Review this change in the Workbench before applying it.",
+  ],
+  "lease-claim-refused": [
+    "EDIT_LEASE_REFUSED",
+    "The write permission for this edit is no longer active.",
+  ],
+  "lease-claim-error": [
+    "EDIT_LEASE_REFUSED",
+    "Keiko could not verify the write permission for this edit.",
+  ],
+  "root-access-unavailable": [
+    "EDIT_WORKSPACE_UNAVAILABLE",
+    "Keiko could not access the selected folder.",
+  ],
+  "root-unresolved": [
+    "EDIT_WORKSPACE_UNAVAILABLE",
+    "Keiko could not confirm the project folder for this edit.",
+  ],
+  "root-containment": [
+    "EDIT_OUTSIDE_WORKSPACE",
+    "The edit targets a path outside the selected folder.",
+  ],
+  "workspace-binding-unavailable": [
+    "EDIT_WORKSPACE_UNAVAILABLE",
+    "Keiko could not match this run to its original workspace.",
+  ],
+  "workspace-fs-error": [
+    "EDIT_WORKSPACE_UNAVAILABLE",
+    "Keiko could not open the project folder for this edit.",
+  ],
+  "mutation-denied": ["EDIT_LEASE_REFUSED", "Keiko could not verify the edit permission."],
+  "result-unreadable": [
+    "EDIT_RESULT_UNAVAILABLE",
+    "Keiko could not confirm the result. Check the files before continuing.",
+  ],
+};
+export function deniedEditResult(
+  result: EditorAgentActionResult,
+  reason: RuntimeChangesetDenialReason,
+): EditorAgentActionResult {
+  const [code, message] = DENIALS[reason];
+  return withEditCause({ ...result, message }, code);
 }

@@ -1,3 +1,8 @@
+import type {
+  EditorAgentConflictCode,
+  EditorAgentFailureCode,
+} from "@oscharko-dev/keiko-contracts";
+import type { CodingSafeActivityEditRefusalReason } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import {
   matchesEditIdentity,
   type EditIdentity,
@@ -23,7 +28,7 @@ export interface CodingRuntimeEditorMutationLeasePort {
   readonly complete: (
     request: CodingRuntimeEditorMutationLeaseRequest,
     succeeded: boolean,
-    failure?: "rollback-incomplete",
+    failure?: "rollback-incomplete" | EditRefusal,
   ) => boolean;
   /**
    * The human rejected the change in its review, before the commit boundary: the lease settles as
@@ -57,12 +62,22 @@ export type CodingRuntimeMutationIdleOutcome = "idle-succeeded" | "idle-failed" 
 export type CodingRuntimeMutationOutcome = CodingRuntimeMutationCompletion | "cancelled";
 
 // How the editor route ended a mutation: applied, failed, or rejected in its review.
+export interface EditRefusal {
+  readonly refused:
+    | EditorAgentConflictCode
+    | EditorAgentFailureCode
+    | Exclude<
+        Extract<CodingSafeActivityEditRefusalReason, `EDIT_${string}`>,
+        "EDIT_MUTATION_FAILED"
+      >;
+}
+
 export type CodingRuntimeMutationCompletion =
-  "succeeded" | "failed" | "rejected" | "rollback-incomplete";
+  "succeeded" | "failed" | "rejected" | "rollback-incomplete" | EditRefusal;
 
 function commitOutcome(
   succeeded: boolean,
-  failure?: "rollback-incomplete",
+  failure?: "rollback-incomplete" | EditRefusal,
 ): CodingRuntimeMutationCompletion {
   return failure ?? (succeeded ? "succeeded" : "failed");
 }
@@ -186,7 +201,8 @@ function completeMatchingPort(
   if (port === undefined) return false;
   try {
     if (completion === "rejected") return port.reject(request);
-    if (completion === "rollback-incomplete") return port.complete(request, false, completion);
+    if (typeof completion === "object" || completion === "rollback-incomplete")
+      return port.complete(request, false, completion);
     return port.complete(request, completion === "succeeded");
   } catch {
     return false;
@@ -331,8 +347,8 @@ function claimRecord(
     return true;
   }
   records.delete(record.key);
-  settleMutation(record, "failed");
-  outcome.latestSucceeded = false;
+  // Authority expired before the claim. This attempt never wrote to the tree.
+  settleMutation(record, { refused: "EDIT_LEASE_REFUSED" });
   settleIfIdle(records, idleWaiters, outcome);
   return false;
 }
@@ -352,7 +368,7 @@ function completeRecord(
   // of the run: a run whose last edit was rejected must still be able to succeed.
   // An unrelated in-flight success cannot prove that the earlier tree was restored.
   if (settled === "rollback-incomplete") outcome.rollbackIncomplete = true;
-  if (settled !== "rejected")
+  if (settled !== "rejected" && (typeof settled !== "object" || record.claimed))
     outcome.latestSucceeded = !outcome.rollbackIncomplete && settled === "succeeded";
   settleMutation(record, settled);
   settleIfIdle(records, idleWaiters, outcome);
@@ -365,6 +381,7 @@ function settledMutationOutcome(
   completion: CodingRuntimeMutationCompletion,
   claimed: boolean,
 ): CodingRuntimeMutationOutcome {
+  if (typeof completion === "object") return completion;
   if (completion === "succeeded" || completion === "rollback-incomplete")
     return claimed ? completion : "failed";
   return completion === "rejected" && !claimed ? "rejected" : "failed";

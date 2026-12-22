@@ -5,6 +5,8 @@ import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/
 import type { CodingRuntimeCiResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-ci";
 import type { CodingRepositoryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-repository-search";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { isCodingSafeActivityPresentationPath } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
 import type {
   AuxiliaryCapabilityOutcomeV1,
   VerifiedCommitResult,
@@ -12,11 +14,13 @@ import type {
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 
-import type {
-  CodingToolDelegatePort,
-  CodingToolMutationGuard,
-  EditPrepareCause,
-  EditReadReason,
+import {
+  EDIT_PREPARE_CAUSES,
+  EDIT_READ_REASONS,
+  type CodingToolDelegatePort,
+  type CodingToolMutationGuard,
+  type EditPrepareCause,
+  type EditReadReason,
 } from "./codingToolFacadePorts.js";
 import type {
   CiRepairExecutionBudget,
@@ -74,6 +78,8 @@ export type GovernedCodingToolResult =
       readonly message?: string | undefined;
       readonly prepareCause?: EditPrepareCause | undefined;
       readonly readReason?: EditReadReason | undefined;
+      /** Only the authenticated live UI may display this validated path. */
+      readonly affectedRelativePath?: string | undefined;
       readonly verificationFailure?: CodingToolVerificationFailure | undefined;
       /** The steps of a verification that never executed, each with its closed reason (F74). */
       readonly notRun?: readonly VerificationNotRunStep[] | undefined;
@@ -254,6 +260,30 @@ function verificationFailureOutcome(
   return undefined;
 }
 
+export interface EditRefusalCause {
+  readonly prepareCause?: EditPrepareCause;
+  readonly readReason?: EditReadReason;
+  readonly affectedRelativePath?: string;
+}
+
+/** Both the governed delegate and the facade's staged edit port use the same presentation checks. */
+export function editRefusalCause(value: Record<string, unknown>): EditRefusalCause | undefined {
+  const prepareCause = EDIT_PREPARE_CAUSES.find((word) => word === value.prepareCause);
+  if (prepareCause === undefined) return undefined;
+  const readReason = EDIT_READ_REASONS.find((word) => word === value.readReason);
+  if (readReason === undefined) return { prepareCause };
+  const cancelledRead = prepareCause === "cancelled" && readReason === "cancelled";
+  if (prepareCause !== "replacement-read-failed" && !cancelledRead) return { prepareCause };
+  const path = value.affectedRelativePath;
+  return {
+    prepareCause,
+    readReason,
+    ...(isCodingSafeActivityPresentationPath(path) && !isDenied(path)
+      ? { affectedRelativePath: path }
+      : {}),
+  };
+}
+
 // A refused edit keeps the editor route's sentence and, for a refusal raised while preparing the
 // edit, its closed cause: the facade decides what the model sees, and tells the run's refusal bound
 // the rest.
@@ -264,8 +294,7 @@ function editFailureOutcome(
     outcome: "failed",
     reasonCode: result.reasonCode,
     ...(result.message === undefined ? {} : { message: result.message }),
-    ...(result.prepareCause === undefined ? {} : { prepareCause: result.prepareCause }),
-    ...(result.readReason === undefined ? {} : { readReason: result.readReason }),
+    ...(result.reasonCode === "EDIT_PREPARE_FAILED" ? editRefusalCause(result) : undefined),
   };
 }
 

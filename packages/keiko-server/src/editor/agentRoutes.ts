@@ -131,6 +131,9 @@ import { isNativeWorkspaceWriteRunning } from "../coding-runtime/nativeWriteGate
 import { recordWriteGateBusy } from "../coding-runtime/opencodeRevert.js";
 import {
   recordRuntimeChangesetDenial,
+  editCause,
+  withEditCause,
+  deniedEditResult,
   type RuntimeChangesetDenialReason,
 } from "./runtimeChangesetDenialEvidence.js";
 import { handleGitStatus, handleGitStructuredDiff, handleGitBlame } from "../gitRoutes.js";
@@ -2102,13 +2105,7 @@ function applyChangeset(
   // synchronous it cannot start beside one that begins afterwards.
   if (isNativeWorkspaceWriteRunning(snapshot.workspaceRoot)) {
     recordWriteGateBusy(undefined, actionCorrelationId(action));
-    return {
-      schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-      actionId: action.actionId,
-      sessionId: action.sessionId,
-      status: "failed",
-      message: CODING_RUN_WRITING_MESSAGE,
-    };
+    return withEditCause(failedResult(action, CODING_RUN_WRITING_MESSAGE), "EDIT_WRITE_BUSY");
   }
   if (signal?.aborted === true) return runtimeMutationLeaseDeniedResult(action, "aborted");
   const claim = claimRuntimeMutation(action, runtimeMutation, deps);
@@ -2136,8 +2133,21 @@ function applyChangeset(
       message,
       deps?.diagnostics,
     );
-    return changesetTerminalResult(action, projection.selectedPaths, "failed", message);
+    const result = changesetTerminalResult(action, projection.selectedPaths, "failed", message);
+    return failedCommit(result, error);
   }
+}
+
+function failedCommit(result: EditorAgentActionResult, error: unknown): EditorAgentActionResult {
+  if (error instanceof PatchApplyError)
+    return withEditCause(
+      result,
+      error.rollbackIncomplete ? "EDIT_ROLLBACK_INCOMPLETE" : "EDIT_WRITE_ROLLED_BACK",
+    );
+  return withEditCause(
+    result,
+    error instanceof PatchValidationError ? "EDIT_VALIDATION_FAILED" : "EDIT_COMMIT_FAILED",
+  );
 }
 
 type ChangesetWorkspaceFs =
@@ -2210,13 +2220,15 @@ function runtimeMutationLeaseDeniedResult(
   reason: RuntimeChangesetDenialReason,
 ): EditorAgentActionResult {
   recordRuntimeChangesetDenial(reason, actionCorrelationId(action));
-  return {
-    schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-    actionId: action.actionId,
-    sessionId: action.sessionId,
-    status: "failed",
-    message: "The runtime mutation authority is no longer valid.",
-  };
+  return deniedEditResult(
+    {
+      schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+      actionId: action.actionId,
+      sessionId: action.sessionId,
+      status: "failed",
+    },
+    reason,
+  );
 }
 
 type RuntimeMutationClassification =
@@ -2326,6 +2338,8 @@ function finishChangesetResult(
   runtimeOrigin = false,
 ): RouteResult {
   const attributed = resultForAction(result, snapshot);
+  const cause = editCause(result);
+  if (cause) withEditCause(attributed, cause.refused);
   auditAction(action, snapshot, decision, attributed, undefined, runtimeOrigin);
   editorAgentRegistry.reportResult(attributed);
   return { status: 200, body: { result: attributed } };
@@ -2528,7 +2542,7 @@ export function applyRuntimeChangeset(
     return runtimeMutationLeaseDeniedResult(action, runtimeMutation);
   const rooted = runtimeChangesetRoot(input, deps);
   if (!rooted.ok) {
-    completeRuntimeMutation(action, runtimeMutation, deps, "failed");
+    completeRuntimeMutation(action, runtimeMutation, deps, runtimeCommitOutcome(rooted.result));
     return rooted.result;
   }
   const response = commitApprovedChangeset(
@@ -2618,7 +2632,8 @@ function runtimeChangesetRoot(
     deps,
     actionCorrelationId(action),
   );
-  if (reason !== null) return denied("root-containment");
+  if (reason !== null)
+    return denied(reason === "root-binding-invalid" ? "root-unresolved" : "root-containment");
   const binding = root.root.binding;
   return {
     ok: true,
@@ -2629,7 +2644,12 @@ function runtimeChangesetRoot(
 
 function runtimeCommitOutcome(result: EditorAgentActionResult): RuntimeMutationCompletion {
   if (result.status === "succeeded") return "succeeded";
-  return result.message === ROLLBACK_INCOMPLETE_MESSAGE ? "rollback-incomplete" : "failed";
+  if (result.message === ROLLBACK_INCOMPLETE_MESSAGE) return "rollback-incomplete";
+  return (
+    editCause(result) ?? {
+      refused: result.conflict?.code ?? result.failure?.code ?? "EDIT_RESULT_UNAVAILABLE",
+    }
+  );
 }
 
 function finishRuntimeChangeset(
@@ -2667,7 +2687,7 @@ function completeRuntimeMutation(
   const lease = deps.runtimeMutationLease;
   try {
     if (completion === "rejected") lease.reject(classification.request);
-    else if (completion === "rollback-incomplete")
+    else if (typeof completion === "object" || completion === "rollback-incomplete")
       lease.complete(classification.request, false, completion);
     else lease.complete(classification.request, completion === "succeeded");
   } catch (error) {
@@ -3993,14 +4013,18 @@ function bindActionRoot(
     actionCorrelationId(action),
   );
   if (pathReason !== null) {
+    const result = conflict(
+      action,
+      boundaryConflictCode(pathReason),
+      boundaryConflictMessage(pathReason),
+    );
     return {
       ok: false,
       decision: rootBoundaryDecision(action, snapshot, pathReason),
-      result: conflict(
-        action,
-        boundaryConflictCode(pathReason),
-        boundaryConflictMessage(pathReason),
-      ),
+      result:
+        pathReason === "root-binding-invalid"
+          ? withEditCause(result, "EDIT_WORKSPACE_UNAVAILABLE")
+          : result,
     };
   }
   const binding = resolution.root.binding;

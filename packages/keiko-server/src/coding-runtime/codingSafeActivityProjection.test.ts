@@ -1,4 +1,5 @@
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { codingToolEditPresentation } from "./codingToolFacade.js";
 
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -2910,6 +2911,36 @@ describe("failed tool rows", () => {
     // A stop is recorded once per run as the interruption, never as a failed call.
     expect(failedLines(log)).toEqual([]);
   });
+
+  it.each([
+    ["POLICY_DENIED", "keiko-refused"],
+    ["EDIT_LEASE_REFUSED", "keiko-refused"],
+    ["EDIT_COMMIT_FAILED", "tool-error"],
+    ["TIMED_OUT", "timed-out"],
+  ] as const)(
+    "keeps the origin of %s in both the timeline and the failed call log",
+    (code, failureOrigin) => {
+      const log = createBufferedServerLogSink();
+      const projection = assistantTurn({ activityLog: log });
+      const presentation = codingToolEditPresentation({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code }],
+      });
+      projection.ingest(RUN_ID, {
+        kind: "tool",
+        messageId: "msg_answer",
+        callId: "call_edit",
+        tool: "keiko_changeset_edit",
+        occurredAt: "2026-07-18T17:00:00.002Z",
+        state: "failed",
+        presentation,
+      });
+      expect(projection.currentContent()?.feed).toMatchObject({
+        turns: [{ tools: [{ presentation: { refusalReason: code, failureOrigin } }] }],
+      });
+      expect(failedLines(log)).toMatchObject([{ correlationId: RUN_ID, extra: { failureOrigin } }]);
+    },
+  );
 
   it("writes the line of a failed call the full turn had no room for", () => {
     const log = createBufferedServerLogSink();

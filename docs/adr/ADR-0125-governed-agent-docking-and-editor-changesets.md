@@ -358,6 +358,11 @@ server transaction uses the run's private edit session. A browser decision requi
 Workbench review session for the run and its selected root, even when another Workbench has
 the same checkout open. Native OpenCode sessions have their own run and parent checks.
 
+The server returns the cause of a refused edit to the tool and the person via a closed reason
+code. A refusal before a claim settles that request without marking the run as having failed a
+write. An attempted write still counts toward the final outcome. Incomplete rollback blocks
+further edits. Neither a missing result nor a lost connection authorizes a repeat write.
+
 The ordinary Editor remains a human-operated editor and its safety-only publications never make
 it discoverable or executable by agents. Pane-scoped sessions retained by active browser consumers
 remain the browser ownership boundary from ADR-0061. Discovery returns only

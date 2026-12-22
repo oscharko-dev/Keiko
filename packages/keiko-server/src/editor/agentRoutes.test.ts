@@ -4958,6 +4958,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       expect(runtimeMutationLease.complete).toHaveBeenCalledExactlyOnceWith(
         expect.any(Object),
         false,
+        { refused: "EDIT_LEASE_REFUSED" },
       );
       const leaseRequest = runtimeMutationLease.claim.mock.calls[0]?.[0];
       if (leaseRequest === undefined) throw new Error("expected runtime mutation lease request");
@@ -5382,6 +5383,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       expect(runtimeMutationLease.complete).toHaveBeenCalledExactlyOnceWith(
         expect.any(Object),
         false,
+        { refused: "EDIT_WORKSPACE_UNAVAILABLE" },
       );
       expect(Object.values(writer).every((effect) => effect.mock.calls.length === 0)).toBe(true);
       expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");

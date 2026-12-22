@@ -1,3 +1,4 @@
+import { runNativeWorkspaceWrite } from "./nativeWriteGate.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { DatabaseSync } from "node:sqlite";
 import { runMigrations } from "../store/schema.js";
@@ -168,6 +169,7 @@ interface FixtureOptions {
   readonly review?: "allowed" | "required" | "unknown";
   readonly serviceReview?: "required" | "unknown";
   readonly beforeApply?: () => void;
+  readonly accessLost?: () => boolean;
   readonly rewriteInput?: (input: RuntimeChangesetApplyInput) => RuntimeChangesetApplyInput;
 }
 
@@ -194,7 +196,8 @@ function portFixture(options: FixtureOptions = {}): PortFixture {
     return Promise.resolve(
       editorRoutes.applyRuntimeChangeset(options.rewriteInput?.(input) ?? input, {
         runtimeMutationLease: coordinator.lease,
-        workspaceRootAccessResolver: fixture.resolveAccess,
+        workspaceRootAccessResolver: (root) =>
+          options.accessLost?.() ? { decision: "denied" } : fixture.resolveAccess(root),
         diagnostics: {
           record: (record): void => {
             diagnosticRecords.push(record);
@@ -442,6 +445,48 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     });
     expect(await runEdit(fixture)).toMatchObject({ status: "failed" });
     expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+  });
+
+  it("gives the model and log the cause of a refused lease", async () => {
+    const fixture = portFixture({ rewriteInput: (input) => rewriteIdentity(input, "authority") });
+    const result = await runEdit(fixture);
+    expect(result).toMatchObject({ status: "failed", reasonCode: "EDIT_IDENTITY_MISMATCH" });
+    expect(result).toHaveProperty("message", expect.stringMatching(/session|run/i));
+    const refusal = fixture.events.find((event) => event.op === "coding-runtime.edit.refused");
+    expect(refusal).toMatchObject({
+      correlationId: RUN_ID,
+      extra: { reasonCode: "EDIT_IDENTITY_MISMATCH" },
+    });
+  });
+
+  it("keeps a busy checkout refusal before claim separate from a failed write", async () => {
+    const fixture = portFixture();
+    await runNativeWorkspaceWrite(fixture.root, async () => {
+      expect(await runEdit(fixture)).toMatchObject({
+        status: "failed",
+        reasonCode: "EDIT_WRITE_BUSY",
+      });
+    });
+    expect(await fixture.coordinator.waitForIdle(new AbortController().signal)).toBe(
+      "idle-succeeded",
+    );
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+    expect(await runEdit(fixture)).toMatchObject({ status: "completed" });
+  });
+
+  it("a missing workspace before claim gives a cause and never poisons the next edit", async () => {
+    let missing = true;
+    const fixture = portFixture({ accessLost: () => missing });
+    expect(await runEdit(fixture)).toMatchObject({
+      status: "failed",
+      reasonCode: "EDIT_WORKSPACE_UNAVAILABLE",
+    });
+    missing = false;
+    expect(await fixture.coordinator.waitForIdle(new AbortController().signal)).toBe(
+      "idle-succeeded",
+    );
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("before\n");
+    expect(await runEdit(fixture)).toMatchObject({ status: "completed" });
   });
 
   it("rechecks live authority before claiming the write", async () => {

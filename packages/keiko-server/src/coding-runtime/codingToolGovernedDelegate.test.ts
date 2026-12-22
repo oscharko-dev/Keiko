@@ -428,6 +428,48 @@ describe("CodingToolGovernedDelegate", () => {
     ).resolves.toEqual({ outcome: "failed", reasonCode: "CONTENT_HASH_MISMATCH" });
   });
 
+  it.each([
+    ["src/changed.ts", "replacement-read-failed", "src/changed.ts"],
+    ["../outside.ts", "replacement-read-failed", undefined],
+    [".env", "replacement-read-failed", undefined],
+    ["src/unknown.ts", "guard-denied", undefined],
+  ] as const)(
+    "keeps only an authoritative edit path for live presentation (%s)",
+    async (affectedRelativePath, prepareCause, expected) => {
+      const ports = governedPorts();
+      const refusal = {
+        status: "failed",
+        reasonCode: "EDIT_PREPARE_FAILED",
+        prepareCause,
+        readReason: "not-text",
+        affectedRelativePath,
+      } as const;
+      const delegate = createCodingToolGovernedDelegate({
+        ...ports,
+        editorChangeset: { execute: () => Promise.resolve(refusal) },
+        commandRunner: { execute: () => Promise.resolve(refusal) },
+      });
+      const answer = await delegate.execute(
+        { ...identity, action: "edit", changeset },
+        undefined,
+        liveGuard,
+      );
+      expect(answer).toEqual({
+        outcome: "failed",
+        reasonCode: "EDIT_PREPARE_FAILED",
+        prepareCause,
+        ...(prepareCause === "replacement-read-failed" ? { readReason: "not-text" } : {}),
+        ...(expected === undefined ? {} : { affectedRelativePath: expected }),
+      });
+      const command = await delegate.execute(
+        { ...identity, action: "command", commandId: "test" },
+        undefined,
+        liveGuard,
+      );
+      expect(command).toEqual({ outcome: "failed", reasonCode: "EDIT_PREPARE_FAILED" });
+    },
+  );
+
   // #3390: the editor route's sentence for a refused edit reaches the facade; a non-edit failure
   // never carries one, whatever its port returned.
   it("forwards a refused edit's route message and drops it for every other action", async () => {

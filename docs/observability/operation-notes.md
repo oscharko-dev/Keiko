@@ -1699,6 +1699,10 @@ the check unproven. Only the original supervisor's reap receipt supplies the run
 including a missing or inconsistent run binding. It uses the run correlation when valid. The
 diagnostic for a thrown lease or workspace error retains its error classes and source frames.
 Neither line includes the workspace identity, file name, exception message or patch.
+The matching `coding-runtime.edit.refused` line carries a closed cause for the tool and the
+timeline. A failed review, missing permission, changed workspace, busy writer, failed validation,
+rolled-back write and incomplete rollback have distinct reasons. An absent result tells the
+caller to check the files before continuing. Only historical events use `EDIT_MUTATION_FAILED`.
 
 For a changeset write failure, the server diagnostic for `editor.agent.commitChangeset` uses the
 authority run correlation when available. Its cause chain contains error classes only. The

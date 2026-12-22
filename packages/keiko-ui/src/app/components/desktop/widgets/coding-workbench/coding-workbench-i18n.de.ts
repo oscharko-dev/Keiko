@@ -1838,6 +1838,68 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keiko hat den Zugriff auf den Arbeitsordner verloren.",
   "codingWorkbench.activity.editRefusal.EDIT_ROLLBACK_INCOMPLETE":
     "Einige Dateien konnten nicht wiederhergestellt werden. Prüfe den Arbeitsbereich, bevor du fortfährst.",
+  "codingWorkbench.activity.editRefusal.EDIT_IDENTITY_MISMATCH":
+    "Die Änderung passte nicht zur Sitzung, zum Lauf oder zur Aktion.",
+  "codingWorkbench.activity.editRefusal.EDIT_LEASE_REFUSED":
+    "Für die Änderung fehlte eine gültige Schreibfreigabe.",
+  "codingWorkbench.activity.editRefusal.EDIT_WORKSPACE_UNAVAILABLE":
+    "Der Arbeitsordner ist nicht verfügbar. Verbinde ihn erneut.",
+  "codingWorkbench.activity.editRefusal.EDIT_OUTSIDE_WORKSPACE":
+    "Die Datei liegt außerhalb des Arbeitsbereichs.",
+  "codingWorkbench.activity.editRefusal.EDIT_REVIEW_REQUIRED":
+    "Prüfe die Änderung, bevor sie angewendet werden kann.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_BUSY":
+    "Eine andere Änderung wird noch gespeichert. Warte, bis sie fertig ist.",
+  "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
+    "Die letzte Prüfung vor dem Schreiben hat die Änderung abgelehnt.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
+    "Das Schreiben ist fehlgeschlagen. Keiko hat die Dateien wiederhergestellt.",
+  "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":
+    "Keiko konnte die Änderungen nicht gemeinsam speichern. Prüfe die Dateien.",
+  "codingWorkbench.activity.editRefusal.EDIT_RESULT_UNAVAILABLE":
+    "Es ist unklar, ob die Änderung angewendet wurde. Prüfe die Dateien.",
+  "codingWorkbench.activity.editRefusal.EDIT_REVIEW_FAILED":
+    "Die Prüfung ist ohne klares Ergebnis fehlgeschlagen. Prüfe die Dateien.",
+  "codingWorkbench.activity.editPrepare.workspace-access-lost":
+    "Keiko hat den Zugriff auf den Arbeitsordner verloren.",
+  "codingWorkbench.activity.editPrepare.cancelled":
+    "Die Vorbereitung der Änderung wurde abgebrochen.",
+  "codingWorkbench.activity.editPrepare.guard-denied":
+    "Dieser Lauf darf keine Änderungen mehr vornehmen.",
+  "codingWorkbench.activity.editPrepare.changeset-invalid":
+    "Die vorgeschlagenen Änderungen waren ungültig.",
+  "codingWorkbench.activity.editPrepare.binding-unavailable":
+    "Keiko konnte die Änderung diesem Lauf und Arbeitsbereich nicht zuordnen.",
+  "codingWorkbench.activity.editPrepare.editor-context-unavailable":
+    "Keiko fand keine passende Editor-Sitzung.",
+  "codingWorkbench.activity.editPrepare.lease-unavailable":
+    "Keiko erhielt keine Schreibfreigabe für diese Änderung.",
+  "codingWorkbench.activity.editPrepare.replacement-read-failed":
+    "Keiko konnte die Datei vor der Änderung nicht lesen.",
+  "codingWorkbench.activity.editRead.unsupported-platform":
+    "Der Dateizugriff wird auf diesem System nicht unterstützt.",
+  "codingWorkbench.activity.editRead.workspace-unavailable":
+    "Der Arbeitsbereich war zum Lesen nicht verfügbar.",
+  "codingWorkbench.activity.editRead.artifact-unverified":
+    "Keiko konnte das Leseprogramm nicht überprüfen.",
+  "codingWorkbench.activity.editRead.busy": "Das Leseprogramm war ausgelastet.",
+  "codingWorkbench.activity.editRead.cancelled": "Das Lesen der Datei wurde abgebrochen.",
+  "codingWorkbench.activity.editRead.timeout": "Beim Lesen wurde das Zeitlimit erreicht.",
+  "codingWorkbench.activity.editRead.process-failed": "Das Leseprogramm wurde unerwartet beendet.",
+  "codingWorkbench.activity.editRead.protocol-invalid":
+    "Das Leseprogramm lieferte eine ungültige Antwort.",
+  "codingWorkbench.activity.editRead.denied": "Der Lesezugriff auf die Datei wurde verweigert.",
+  "codingWorkbench.activity.editRead.not-found": "Die Datei wurde nicht gefunden.",
+  "codingWorkbench.activity.editRead.not-text": "Die Datei enthält keinen gültigen UTF-8-Text.",
+  "codingWorkbench.activity.editRead.too-large": "Die Datei überschreitet das Leselimit.",
+  "codingWorkbench.activity.editRead.unstable": "Die Datei hat sich beim Lesen geändert.",
+  "codingWorkbench.activity.editRead.exception": "Ein Fehler hat das Lesen der Datei unterbrochen.",
+  "codingWorkbench.activity.editRead.postflight-refused":
+    "Die Datei bestand die Prüfung nach dem Lesen nicht.",
+  "codingWorkbench.activity.editRead.preflight-refused":
+    "Die Datei bestand die Prüfung vor dem Lesen nicht.",
+  "codingWorkbench.activity.editRead.response-too-large":
+    "Das Leseprogramm lieferte zu viele Daten.",
   "codingWorkbench.activity.editRefusal.EDIT_MUTATION_FAILED":
     "Das Schreiben der Änderung in die Datei ist fehlgeschlagen.",
   "codingWorkbench.activity.editRefusal.ci-observation-required":

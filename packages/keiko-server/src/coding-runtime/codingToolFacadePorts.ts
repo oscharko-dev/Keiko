@@ -1,3 +1,7 @@
+import {
+  EDIT_PREPARE_CAUSES,
+  EDIT_READ_REASONS,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import type { ToolEffectGuard } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type {
   ActivityLogErrorKind,
@@ -18,6 +22,8 @@ import type {
   GovernedNativeFileRequest,
 } from "./codingToolReadEditPorts.js";
 import type { CodingToolInvocationRegistry } from "./codingToolInvocationRegistry.js";
+
+export { EDIT_PREPARE_CAUSES, EDIT_READ_REASONS };
 
 export interface CodingToolProducerBinding {
   readonly runId: string;
@@ -92,17 +98,6 @@ export interface CodingToolFacadePorts {
  * of them; the cause is what tells a refusal the model can repair from one it cannot (F5, #3873
  * review), and `coding-runtime.edit.refused` records it beside the code.
  */
-export const EDIT_PREPARE_CAUSES = [
-  "workspace-access-lost",
-  "cancelled",
-  "guard-denied",
-  "changeset-invalid",
-  "binding-unavailable",
-  "editor-context-unavailable",
-  "lease-unavailable",
-  // #3873: the governed read a replacement edit is materialized against did not answer.
-  "replacement-read-failed",
-] as const;
 export type EditPrepareCause = (typeof EDIT_PREPARE_CAUSES)[number];
 
 /**
@@ -111,25 +106,6 @@ export type EditPrepareCause = (typeof EDIT_PREPARE_CAUSES)[number];
  * the type (`GovernedWorkspaceReadFailure`); this is its runtime vocabulary, so the refusal line, the
  * facade and the run's refusal escalation all admit exactly these words.
  */
-export const EDIT_READ_REASONS = [
-  "unsupported-platform",
-  "workspace-unavailable",
-  "artifact-unverified",
-  "busy",
-  "cancelled",
-  "timeout",
-  "process-failed",
-  "protocol-invalid",
-  "denied",
-  "not-found",
-  "not-text",
-  "too-large",
-  "unstable",
-  "exception",
-  "postflight-refused",
-  "preflight-refused",
-  "response-too-large",
-] as const;
 export type EditReadReason = (typeof EDIT_READ_REASONS)[number];
 
 /**

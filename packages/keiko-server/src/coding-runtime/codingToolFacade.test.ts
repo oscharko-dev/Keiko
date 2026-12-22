@@ -1793,7 +1793,7 @@ describe("CodingToolFacade", () => {
     expect(result).toHaveProperty("guidance");
   });
 
-  it("keeps a transport refusal to its code: no detail, no guidance", async () => {
+  it("gives fixed transport advice without exposing the original error", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>
       Promise.resolve({
@@ -1809,6 +1809,7 @@ describe("CodingToolFacade", () => {
     ).resolves.toEqual({
       status: "failed",
       evidence: [{ kind: "governed-delegate", code: "EDIT_TRANSPORT_ERROR" }],
+      guidance: "Keiko could not reach the editor. Check the files before continuing.",
     });
   });
 
@@ -1895,6 +1896,73 @@ describe("CodingToolFacade", () => {
   // whose workspace access stopped resolving while the port waited for a live editor session. Both
   // reached the model as a bare "failed" before the cursor review of PR #3381, so a revoked
   // workspace authority looked exactly like a retryable editor conflict.
+  it.each([
+    [
+      "EDIT_IDENTITY_MISMATCH",
+      "keiko-refused",
+      "The session, run or action did not match this edit",
+    ],
+    ["EDIT_LEASE_REFUSED", "keiko-refused", "The edit had no current write permission"],
+    ["EDIT_WORKSPACE_UNAVAILABLE", "keiko-refused", "The workspace folder is unavailable"],
+    ["EDIT_OUTSIDE_WORKSPACE", "keiko-refused", "The edit targets a path outside the workspace"],
+    ["EDIT_REVIEW_REQUIRED", "keiko-refused", "The change needs human review"],
+    ["EDIT_WRITE_BUSY", "keiko-refused", "A native write is in progress"],
+    ["EDIT_VALIDATION_FAILED", "keiko-refused", "The final check rejected the edit"],
+    ["EDIT_WRITE_ROLLED_BACK", "tool-error", "The write failed and was rolled back"],
+    ["EDIT_COMMIT_FAILED", "tool-error", "The file changes could not be committed atomically"],
+    ["EDIT_RESULT_UNAVAILABLE", "tool-error", "The edit result is unknown"],
+    ["EDIT_REVIEW_FAILED", "tool-error", "The queued review failed without a clear result"],
+  ] as const)(
+    "projects %s as a specific refusal and fixed coaching",
+    async (reasonCode, failureOrigin, explanation) => {
+      const ports = facade();
+      const outcomes: CodingToolEditOutcome[] = [];
+      ports.delegate.execute = vi.fn(() =>
+        Promise.resolve({
+          outcome: "failed",
+          reasonCode,
+          message: "PRIVATE_route_message",
+          affectedRelativePath: "src/PRIVATE_path.ts",
+          prepareCause: "guard-denied",
+        }),
+      );
+      const result = await createCodingToolFacade(ports, {
+        observeEditOutcome: (outcome) => void outcomes.push(outcome),
+      }).execute({ body: requestBody({ action: "edit", changeset }), capability });
+      expect(result).toMatchObject({
+        status: "failed",
+        evidence: [{ kind: "governed-delegate", code: reasonCode }],
+      });
+      expect(result).toHaveProperty("guidance", expect.stringContaining(explanation));
+      expect(codingToolEditPresentation(result)).toEqual({
+        refusalReason: reasonCode,
+        failureOrigin,
+      });
+      expect(outcomes).toEqual([{ kind: "refused", reasonCode }]);
+      expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+    },
+  );
+
+  it("keeps a legacy mutation failure out of new edit answers", async () => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({
+        outcome: "failed",
+        reasonCode: "EDIT_MUTATION_FAILED",
+        message: "PRIVATE_error",
+      }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(codingToolEditPresentation(result)).toEqual({
+      refusalReason: "EDIT_RESULT_UNAVAILABLE",
+      failureOrigin: "tool-error",
+    });
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE_|EDIT_MUTATION_FAILED/u);
+  });
+
   it("directs a human review after incomplete rollback without repeating a raw failure", async () => {
     const ports = facade();
     ports.delegate.execute = vi.fn(() =>
@@ -1915,6 +1983,7 @@ describe("CodingToolFacade", () => {
     });
     expect(codingToolEditPresentation(result)).toEqual({
       refusalReason: "EDIT_ROLLBACK_INCOMPLETE",
+      failureOrigin: "tool-error",
     });
     expect(JSON.stringify(result)).not.toContain("PRIVATE_");
   });
@@ -3405,11 +3474,13 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
           body: requestBody({ action: "edit", changeset }),
           capability,
         });
-        const expected =
-          affectedRelativePath === "src/deep/AFFECTED_FILE.ts"
-            ? { refusalReason: "EDIT_PREPARE_FAILED", affectedRelativePath }
-            : { refusalReason: "EDIT_PREPARE_FAILED" };
-        expect(codingToolEditPresentation(result)).toEqual(expected);
+        expect(codingToolEditPresentation(result)).toEqual({
+          refusalReason: "EDIT_PREPARE_FAILED",
+          failureOrigin: "keiko-refused",
+          editPrepareCause: "replacement-read-failed",
+          editReadReason: "not-text",
+          ...(affectedRelativePath === "src/deep/AFFECTED_FILE.ts" ? { affectedRelativePath } : {}),
+        });
         expect(JSON.stringify(result)).not.toContain(affectedRelativePath);
         expect(JSON.stringify(outcomes)).not.toContain(affectedRelativePath);
       },
@@ -3432,8 +3503,39 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
         body: requestBody({ action: "edit", changeset }),
         capability,
       });
-      expect(codingToolEditPresentation(result)).toEqual({ refusalReason: "EDIT_PREPARE_FAILED" });
+      expect(codingToolEditPresentation(result)).toEqual({
+        refusalReason: "EDIT_PREPARE_FAILED",
+        failureOrigin: "keiko-refused",
+        editPrepareCause: "guard-denied",
+      });
     });
+
+    it.each([
+      ["workspace-access-lost", "Workspace access was lost"],
+      ["binding-unavailable", "could not verify the edit belongs to this run"],
+      ["lease-unavailable", "could not obtain write permission"],
+    ] as const)(
+      "distinguishes %s in the presentation and fixed instructions",
+      async (prepareCause, words) => {
+        const { subject } = observedFacade({
+          outcome: "failed",
+          reasonCode: "EDIT_PREPARE_FAILED",
+          message: "PRIVATE_error",
+          prepareCause,
+        });
+        const result = await subject.execute({
+          body: requestBody({ action: "edit", changeset }),
+          capability,
+        });
+        expect(codingToolEditPresentation(result)).toEqual({
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: prepareCause,
+          failureOrigin: "keiko-refused",
+        });
+        expect(result).toHaveProperty("guidance", expect.stringContaining(words));
+        expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+      },
+    );
 
     it("reports the closed prepare cause and read reason beside the code", async () => {
       const { subject, outcomes } = observedFacade(unreadable);
@@ -3472,10 +3574,10 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
         capability,
       });
 
-      // The model-facing answer is exactly what it was before the outcome carried a cause.
       expect(result).toEqual({
         status: "failed",
         evidence: [{ kind: "governed-delegate", code: "EDIT_PREPARE_FAILED" }],
+        guidance: "The file is not UTF-8 text. Leave it unchanged and report the failed read.",
       });
       const wire = JSON.stringify(result);
       expect(wire).not.toContain("replacement-read-failed");
@@ -3599,6 +3701,7 @@ describe("CodingToolFacade edit outcome observation (F5, #3873)", () => {
       expect(result).toEqual({
         status: "failed",
         evidence: [{ kind: "governed-delegate", code: "EDIT_PREPARE_FAILED" }],
+        guidance: "The file is not UTF-8 text. Leave it unchanged and report the failed read.",
       });
       expect(outcomes).toEqual([
         {

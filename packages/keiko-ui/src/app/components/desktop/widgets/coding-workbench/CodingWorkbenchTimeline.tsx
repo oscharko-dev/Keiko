@@ -2976,9 +2976,6 @@ function ToolPresentationDetails({
       {facts.memoryRecallCount === undefined ? null : (
         <MemoryRecallCount count={facts.memoryRecallCount} />
       )}
-      {facts.refusalReason === undefined || facts.refusalReason === "FILE_NOT_UTF8" ? null : (
-        <p>{t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`)}</p>
-      )}
       {facts.affectedRelativePath === undefined ? null : (
         <p>{t("codingWorkbench.activity.affectedFile", { path: facts.affectedRelativePath })}</p>
       )}

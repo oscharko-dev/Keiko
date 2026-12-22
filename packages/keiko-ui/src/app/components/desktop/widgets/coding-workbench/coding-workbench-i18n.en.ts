@@ -1776,6 +1776,64 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko lost access to the workspace folder.",
   "codingWorkbench.activity.editRefusal.EDIT_ROLLBACK_INCOMPLETE":
     "Some files could not be restored. Review the workspace before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_IDENTITY_MISMATCH":
+    "The edit did not match this session, run or action.",
+  "codingWorkbench.activity.editRefusal.EDIT_LEASE_REFUSED":
+    "The edit had no valid write permission.",
+  "codingWorkbench.activity.editRefusal.EDIT_WORKSPACE_UNAVAILABLE":
+    "The workspace folder is unavailable. Reconnect it to continue.",
+  "codingWorkbench.activity.editRefusal.EDIT_OUTSIDE_WORKSPACE":
+    "The edit targeted a file outside the workspace.",
+  "codingWorkbench.activity.editRefusal.EDIT_REVIEW_REQUIRED":
+    "The change needs your review before it can be applied.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_BUSY":
+    "Another change is still being written. Wait for it to finish.",
+  "codingWorkbench.activity.editRefusal.EDIT_VALIDATION_FAILED":
+    "The edit failed the final check before writing.",
+  "codingWorkbench.activity.editRefusal.EDIT_WRITE_ROLLED_BACK":
+    "Writing failed. Keiko restored the previous files.",
+  "codingWorkbench.activity.editRefusal.EDIT_COMMIT_FAILED":
+    "Keiko could not save the changes together. Check the files.",
+  "codingWorkbench.activity.editRefusal.EDIT_RESULT_UNAVAILABLE":
+    "Keiko could not confirm whether the edit took effect. Check the files.",
+  "codingWorkbench.activity.editRefusal.EDIT_REVIEW_FAILED":
+    "The review failed without a clear result. Check the files.",
+  "codingWorkbench.activity.editPrepare.workspace-access-lost":
+    "Keiko lost access to the workspace folder.",
+  "codingWorkbench.activity.editPrepare.cancelled": "Edit preparation was cancelled.",
+  "codingWorkbench.activity.editPrepare.guard-denied": "This run no longer has permission to edit.",
+  "codingWorkbench.activity.editPrepare.changeset-invalid": "The proposed changes were invalid.",
+  "codingWorkbench.activity.editPrepare.binding-unavailable":
+    "Keiko could not link the edit to this run and workspace.",
+  "codingWorkbench.activity.editPrepare.editor-context-unavailable":
+    "Keiko could not find a matching editor session.",
+  "codingWorkbench.activity.editPrepare.lease-unavailable":
+    "Keiko could not obtain permission to write this change.",
+  "codingWorkbench.activity.editPrepare.replacement-read-failed":
+    "Keiko could not read the file before editing.",
+  "codingWorkbench.activity.editRead.unsupported-platform":
+    "The file reader does not support this platform.",
+  "codingWorkbench.activity.editRead.workspace-unavailable":
+    "The workspace was unavailable for reading.",
+  "codingWorkbench.activity.editRead.artifact-unverified":
+    "Keiko could not verify the file reader.",
+  "codingWorkbench.activity.editRead.busy": "The file reader was busy.",
+  "codingWorkbench.activity.editRead.cancelled": "The file read was cancelled.",
+  "codingWorkbench.activity.editRead.timeout": "The file read timed out.",
+  "codingWorkbench.activity.editRead.process-failed": "The file reader stopped unexpectedly.",
+  "codingWorkbench.activity.editRead.protocol-invalid":
+    "The file reader returned an invalid response.",
+  "codingWorkbench.activity.editRead.denied": "Read access to the file was denied.",
+  "codingWorkbench.activity.editRead.not-found": "The file could not be found.",
+  "codingWorkbench.activity.editRead.not-text": "The file is not UTF-8 text.",
+  "codingWorkbench.activity.editRead.too-large": "The file exceeds the read limit.",
+  "codingWorkbench.activity.editRead.unstable": "The file changed during the read.",
+  "codingWorkbench.activity.editRead.exception": "An error interrupted the file read.",
+  "codingWorkbench.activity.editRead.postflight-refused":
+    "The file failed the check after reading.",
+  "codingWorkbench.activity.editRead.preflight-refused":
+    "The file failed the check before reading.",
+  "codingWorkbench.activity.editRead.response-too-large": "The file reader returned too much data.",
   "codingWorkbench.activity.editRefusal.EDIT_MUTATION_FAILED":
     "Writing the change to the file failed.",
   "codingWorkbench.activity.editRefusal.ci-observation-required":

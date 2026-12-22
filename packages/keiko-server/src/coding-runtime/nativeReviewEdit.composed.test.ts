@@ -1,3 +1,4 @@
+import { runNativeWorkspaceWrite } from "./nativeWriteGate.js";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -165,6 +166,7 @@ function registerAuthority(root: string): EditorAgentGovernedAuthorityReference 
 async function listenComposedBff(
   root: string,
   lease: UiHandlerDeps["runtimeMutationLease"],
+  accessible: () => boolean,
 ): Promise<string> {
   const store = createInMemoryUiStore();
   store.createProject(root, "fixture");
@@ -177,14 +179,14 @@ async function listenComposedBff(
     runtimeMutationLease: lease,
     // A native run edits its managed task worktree (ADR-0124).
     workspaceRootAccessResolver: (requested: string) =>
-      requested === root
+      requested === root && accessible()
         ? grantedWorkspaceRootAccess({
             kind: "managed-task",
             canonicalRoot: root,
             fs: nodeWorkspaceFs,
             repositoryRoot: root,
           })
-        : undefined,
+        : { decision: "denied" },
     codingAppSessionChannel: pairedBrowser.channel,
   } as unknown as UiHandlerDeps;
   // The Host check needs the bound port, so learn it first and rebuild on that exact port.
@@ -317,62 +319,86 @@ function nativeEditPorts(
 }
 
 describe("native review-required edit through the composed BFF", () => {
-  it("waits for the human decision in the Editor before the file changes and the run settles", async () => {
-    const root = workspace();
-    const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
-      invocationRegistry: createCodingToolInvocationRegistry(),
-      cancelPendingByAuthorityRun: () => 0,
-    });
-    try {
-      const origin = await listenComposedBff(root, coordinator.lease);
-      const editor = await pairedEditor(origin, root);
-      const authorityRef = registerAuthority(root);
-      const binding = runBinding(root, authorityRef);
-      const ports = nativeEditPorts(origin, root, authorityRef, binding, coordinator);
-      let settled = false;
-      const edit = ports.editorChangeset
-        .execute(request, new AbortController().signal, { check: (): boolean => true, binding })
-        .then((outcome) => {
-          settled = true;
-          return outcome;
-        });
-
-      const pending = await Promise.race([
-        editor.nextAction(),
-        edit.then((outcome): never => {
-          throw new Error(
-            `the edit settled before the Editor's decision: ${JSON.stringify(outcome)}`,
-          );
-        }),
-      ]);
-      expect(pending).toMatchObject({ type: "applyChangeset", requiresReview: true });
-      await setImmediate();
-      expect(readFileSync(join(root, "a.ts"), "utf8")).toBe(BEFORE);
-      expect(settled).toBe(false);
-
-      const decision = await pairedBrowser.fetch(`${origin}/api/editor/agent/actions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
-        body: JSON.stringify({
-          schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-          kind: "result",
-          bridgeDecisionCapability: editor.capability,
-          result: {
-            schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-            actionId: pending.actionId,
-            sessionId: pending.sessionId,
-            status: "succeeded",
-          },
-        }),
+  it.each(["apply", "busy", "missing"] as const)(
+    "waits for the review and preserves the %s decision at commit",
+    async (scenario) => {
+      activityLog.clear();
+      const root = workspace();
+      const coordinator = createCodingRuntimeEditorMutationLeaseCoordinator({
+        invocationRegistry: createCodingToolInvocationRegistry(),
+        cancelPendingByAuthorityRun: () => 0,
       });
-      expect(decision.status).toBe(200);
-      await expect(edit).resolves.toMatchObject({ status: "completed" });
-      expect(readFileSync(join(root, "a.ts"), "utf8")).toBe(AFTER);
-      expect(
-        activityLog.events.filter((event) => event.op === "coding-runtime.editor-mutation.settled"),
-      ).toMatchObject([{ extra: { state: "succeeded" } }]);
-    } finally {
-      coordinator.dispose();
-    }
-  });
+      try {
+        let accessible = true;
+        const origin = await listenComposedBff(root, coordinator.lease, () => accessible);
+        const editor = await pairedEditor(origin, root);
+        const authorityRef = registerAuthority(root);
+        const binding = runBinding(root, authorityRef);
+        const ports = nativeEditPorts(origin, root, authorityRef, binding, coordinator);
+        let settled = false;
+        const edit = ports.editorChangeset
+          .execute(request, new AbortController().signal, { check: (): boolean => true, binding })
+          .then((outcome) => {
+            settled = true;
+            return outcome;
+          });
+
+        const pending = await Promise.race([
+          editor.nextAction(),
+          edit.then((outcome): never => {
+            throw new Error(
+              `the edit settled before the Editor's decision: ${JSON.stringify(outcome)}`,
+            );
+          }),
+        ]);
+        expect(pending).toMatchObject({ type: "applyChangeset", requiresReview: true });
+        await setImmediate();
+        expect(readFileSync(join(root, "a.ts"), "utf8")).toBe(BEFORE);
+        expect(settled).toBe(false);
+
+        accessible = scenario !== "missing";
+        const decide = (): Promise<Response> =>
+          pairedBrowser.fetch(`${origin}/api/editor/agent/actions`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
+            body: JSON.stringify({
+              schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+              kind: "result",
+              bridgeDecisionCapability: editor.capability,
+              result: {
+                schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+                actionId: pending.actionId,
+                sessionId: pending.sessionId,
+                status: "succeeded",
+              },
+            }),
+          });
+        const decision =
+          scenario === "busy" ? await runNativeWorkspaceWrite(root, decide) : await decide();
+        expect(decision.status).toBe(200);
+        if (scenario !== "apply") {
+          const reasonCode = scenario === "busy" ? "EDIT_WRITE_BUSY" : "EDIT_WORKSPACE_UNAVAILABLE";
+          await expect(edit).resolves.toMatchObject({ status: "failed", reasonCode });
+          expect(await coordinator.waitForIdle(new AbortController().signal)).toBe(
+            "idle-succeeded",
+          );
+          expect(readFileSync(join(root, "a.ts"), "utf8")).toBe(BEFORE);
+          expect(
+            activityLog.events.filter((event) => event.op === "coding-runtime.edit.refused").at(-1)
+              ?.extra,
+          ).toMatchObject({ reasonCode });
+          return;
+        }
+        await expect(edit).resolves.toMatchObject({ status: "completed" });
+        expect(readFileSync(join(root, "a.ts"), "utf8")).toBe(AFTER);
+        expect(
+          activityLog.events.filter(
+            (event) => event.op === "coding-runtime.editor-mutation.settled",
+          ),
+        ).toMatchObject([{ extra: { state: "succeeded" } }]);
+      } finally {
+        coordinator.dispose();
+      }
+    },
+  );
 });

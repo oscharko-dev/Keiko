@@ -2304,8 +2304,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       ),
     ).resolves.toEqual({
       status: "failed",
-      reasonCode: "NO_ACTIVE_SESSION",
-      message: NO_ACTIVE_SESSION_MESSAGE,
+      reasonCode: "EDIT_TRANSPORT_ERROR",
     });
 
     const controller = new AbortController();
@@ -2332,8 +2331,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
 
     await expect(aborted).resolves.toEqual({
       status: "failed",
-      reasonCode: "NO_ACTIVE_SESSION",
-      message: NO_ACTIVE_SESSION_MESSAGE,
+      reasonCode: "CANCELLED",
     });
     expect(failedList).toHaveBeenCalledOnce();
     expect(action).not.toHaveBeenCalled();
@@ -2462,7 +2460,11 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
           undefined,
           { check: (): true => true },
         ),
-      ).resolves.toEqual({ status: expectedStatus });
+      ).resolves.toEqual(
+        expectedStatus === "completed"
+          ? { status: expectedStatus }
+          : { status: expectedStatus, reasonCode: "EDIT_RESULT_UNAVAILABLE" },
+      );
       expect(adapterSignal).toBeInstanceOf(AbortSignal);
     },
   );

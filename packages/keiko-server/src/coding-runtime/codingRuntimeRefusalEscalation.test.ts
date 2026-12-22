@@ -68,6 +68,17 @@ describe("classifyEditRefusal", () => {
   });
 
   it.each([
+    ["EDIT_IDENTITY_MISMATCH", "authority-denied"],
+    ["EDIT_LEASE_REFUSED", "authority-denied"],
+    ["EDIT_WORKSPACE_UNAVAILABLE", "unavailable"],
+    ["EDIT_OUTSIDE_WORKSPACE", "authority-denied"],
+    ["EDIT_REVIEW_REQUIRED", "authority-denied"],
+    ["EDIT_WRITE_BUSY", "conflict"],
+    ["EDIT_VALIDATION_FAILED", "validation-failed"],
+    ["EDIT_WRITE_ROLLED_BACK", "internal"],
+    ["EDIT_COMMIT_FAILED", "internal"],
+    ["EDIT_RESULT_UNAVAILABLE", "unavailable"],
+    ["EDIT_REVIEW_FAILED", "internal"],
     ["NO_ACTIVE_SESSION", "unavailable"],
     ["NO_ACTIVE_BRIDGE", "unavailable"],
     ["WORKSPACE_ACCESS_LOST", "authority-denied"],

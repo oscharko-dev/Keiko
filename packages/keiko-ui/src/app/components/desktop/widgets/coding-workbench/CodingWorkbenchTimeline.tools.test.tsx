@@ -113,6 +113,67 @@ afterEach(() => {
   window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
+it.each(["en", "de"] as const)(
+  "names the edit refusal and the state of the files in %s",
+  async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const cases = [
+      [
+        {
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: "binding-unavailable",
+          failureOrigin: "keiko-refused",
+        },
+        "could not link the edit",
+        "diesem Lauf und Arbeitsbereich nicht zuordnen",
+      ],
+      [
+        {
+          refusalReason: "EDIT_PREPARE_FAILED",
+          editPrepareCause: "replacement-read-failed",
+          editReadReason: "denied",
+          affectedRelativePath: "src/changes.ts",
+          failureOrigin: "keiko-refused",
+        },
+        "Read access to the file was denied",
+        "Lesezugriff auf die Datei wurde verweigert",
+      ],
+      [
+        { refusalReason: "EDIT_WRITE_BUSY", failureOrigin: "keiko-refused" },
+        "Another change is still being written",
+        "Eine andere Änderung wird noch gespeichert",
+      ],
+      [
+        { refusalReason: "EDIT_WRITE_ROLLED_BACK", failureOrigin: "tool-error" },
+        "restored the previous files",
+        "die Dateien wiederhergestellt",
+      ],
+      [
+        { refusalReason: "EDIT_RESULT_UNAVAILABLE", failureOrigin: "tool-error" },
+        "could not confirm whether the edit took effect",
+        "unklar, ob die Änderung angewendet wurde",
+      ],
+    ] as const;
+    const container = renderTools(
+      cases.map(([presentation], index) => ({
+        callId: `edit-${String(index)}`,
+        tool: "keiko_changeset_edit",
+        state: "failed",
+        occurredAt: AT,
+        presentation,
+      })),
+    );
+    cases.forEach(([facts, en, de], index) => {
+      const entry = row(container, index);
+      expect(entry.dataset.failureOrigin).toBe(facts.failureOrigin);
+      expect(entry).toHaveTextContent(locale === "en" ? en : de);
+      expect(entry).not.toHaveTextContent(facts.refusalReason);
+    });
+    expect(row(container, 1)).toHaveTextContent("src/changes.ts");
+  },
+);
+
 describe("a failed command's row", () => {
   // #4586: the row is the command line itself, verbatim and wrapped, never cut to one line.
   it("shows every command whole in its row, a multi-line one with its line breaks", () => {

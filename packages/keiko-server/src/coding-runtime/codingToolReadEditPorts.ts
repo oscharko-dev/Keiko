@@ -1,3 +1,4 @@
+import { editCause } from "../editor/runtimeChangesetDenialEvidence.js";
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { runtimeEditIdentity } from "./runtimeEditIdentity.js";
 import { isProjectedWorkspaceId } from "./runtimeAuthorityProjection.js";
@@ -1180,7 +1181,21 @@ const EDIT_REFUSAL_REASONS = [
   "MUTATION_IN_FLIGHT",
   "EDIT_PREPARE_FAILED",
   "WORKSPACE_ACCESS_LOST",
-  "EDIT_MUTATION_FAILED",
+  "EDIT_IDENTITY_MISMATCH",
+  "EDIT_LEASE_REFUSED",
+  "EDIT_WORKSPACE_UNAVAILABLE",
+  "EDIT_OUTSIDE_WORKSPACE",
+  "EDIT_REVIEW_REQUIRED",
+  "EDIT_WRITE_BUSY",
+  "EDIT_VALIDATION_FAILED",
+  "EDIT_WRITE_ROLLED_BACK",
+  "EDIT_COMMIT_FAILED",
+  "EDIT_RESULT_UNAVAILABLE",
+  "EDIT_REVIEW_FAILED",
+  "EDIT_TRANSPORT_ERROR",
+  "TRANSPORT_FAILURE",
+  "RESPONSE_TOO_LARGE",
+  "REDIRECT_BLOCKED",
   "EDIT_ROLLBACK_INCOMPLETE",
   "CHANGE_REJECTED",
   "EDIT_CLIENT_ERROR",
@@ -1270,7 +1285,21 @@ const EDIT_REFUSAL_ERROR_KINDS: Readonly<Record<EditRefusalReason, ActivityLogEr
   WORKSPACE_ACCESS_LOST: "authority-denied",
   TIMED_OUT: "timeout",
   CANCELLED: "cancelled",
-  EDIT_MUTATION_FAILED: "internal",
+  EDIT_IDENTITY_MISMATCH: "authority-denied",
+  EDIT_LEASE_REFUSED: "authority-denied",
+  EDIT_WORKSPACE_UNAVAILABLE: "unavailable",
+  EDIT_OUTSIDE_WORKSPACE: "authority-denied",
+  EDIT_REVIEW_REQUIRED: "authority-denied",
+  EDIT_WRITE_BUSY: "conflict",
+  EDIT_VALIDATION_FAILED: "validation-failed",
+  EDIT_WRITE_ROLLED_BACK: "internal",
+  EDIT_COMMIT_FAILED: "internal",
+  EDIT_RESULT_UNAVAILABLE: "unavailable",
+  EDIT_REVIEW_FAILED: "internal",
+  EDIT_TRANSPORT_ERROR: "unavailable",
+  TRANSPORT_FAILURE: "unavailable",
+  RESPONSE_TOO_LARGE: "unavailable",
+  REDIRECT_BLOCKED: "authority-denied",
   EDIT_ROLLBACK_INCOMPLETE: "internal",
   UNCLASSIFIED: "unknown",
 };
@@ -1752,11 +1781,11 @@ async function bindPreparedEdit(
     prepared.workspaceRoot,
     prepared.signal,
   );
-  if (action === undefined) {
+  if (typeof action === "string") {
     discardMutationLease(deps, prepared.leaseRequest);
     return {
-      refused: editRefused(deps, correlationId, "NO_ACTIVE_SESSION", {
-        ...NO_ACTIVE_SESSION_DETAIL,
+      refused: editRefused(deps, correlationId, action, {
+        ...(action === "NO_ACTIVE_SESSION" ? NO_ACTIVE_SESSION_DETAIL : {}),
         ...evidence,
       }),
     };
@@ -1800,7 +1829,12 @@ async function executeMaterializedEdit(
   } catch (error) {
     discardMutationLease(deps, prepared.leaseRequest);
     emitEditFailureDiagnostic(deps.diagnostics, correlationId, error);
-    return { status: "failed", reasonCode: "EDIT_TRANSPORT_ERROR" };
+    return editRefused(
+      deps,
+      correlationId,
+      prepared.signal.aborted ? "CANCELLED" : "EDIT_TRANSPORT_ERROR",
+      evidence,
+    );
   }
 }
 
@@ -1860,26 +1894,36 @@ async function executeServerPreparedEdit(
   if (result.message === ROLLBACK_INCOMPLETE_MESSAGE)
     return editRefused(deps, correlationId, "EDIT_ROLLBACK_INCOMPLETE", evidence);
   if (input.signal.aborted) return editRefused(deps, correlationId, "CANCELLED", evidence);
-  return editRefused(
-    deps,
-    correlationId,
-    result.conflict?.code ?? result.failure?.code ?? "EDIT_MUTATION_FAILED",
-    {
-      ...(result.message === undefined ? {} : { message: result.message }),
-      ...evidence,
-    },
+  return editRefused(deps, correlationId, serverEditFailure(result), {
+    ...(result.message === undefined ? {} : { message: result.message }),
+    ...evidence,
+  });
+}
+
+function serverEditFailure(result: Awaited<ReturnType<RuntimeChangesetApplyPort>>): string {
+  return (
+    editCause(result)?.refused ??
+    result.conflict?.code ??
+    result.failure?.code ??
+    "EDIT_RESULT_UNAVAILABLE"
   );
+}
+
+function settlementFailure(outcome: CodingRuntimeMutationOutcome): ActivityLogErrorKind {
+  if (typeof outcome === "object")
+    return EDIT_REFUSAL_ERROR_KINDS[editRefusalReason(outcome.refused)];
+  return outcome === "cancelled" ? "cancelled" : "internal";
 }
 
 // A change applied or rejected in its review is the human's decision, logged as such; a cancelled
 // or failed mutation keeps its warn line (owner decision 2026-09-26, ADR-0124 D6: the review's "no"
 // read as an internal mutation failure, and the model was told EDIT_MUTATION_FAILED).
 const SETTLED_EDIT_REFUSALS: Readonly<
-  Record<Exclude<CodingRuntimeMutationOutcome, "succeeded">, EditRefusalReason>
+  Record<Exclude<CodingRuntimeMutationOutcome, "succeeded" | object>, EditRefusalReason>
 > = {
   rejected: "CHANGE_REJECTED",
   cancelled: "CANCELLED",
-  failed: "EDIT_MUTATION_FAILED",
+  failed: "EDIT_REVIEW_FAILED",
   "rollback-incomplete": "EDIT_ROLLBACK_INCOMPLETE",
 };
 
@@ -1891,6 +1935,8 @@ async function completedEdit(
 ): Promise<EditOutcome> {
   if (completion === undefined) return { status: "completed" };
   const outcome = await completion;
+  const state = typeof outcome === "object" ? "failed" : outcome;
+  const code = typeof outcome === "object" ? outcome.refused : undefined;
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CODING_RUNTIME_EDITOR_MUTATION_SETTLED_OPERATION,
@@ -1898,14 +1944,17 @@ async function completedEdit(
         correlationId,
         ...(outcome === "succeeded" || outcome === "rejected"
           ? {}
-          : { level: "warn", errorKind: outcome === "cancelled" ? "cancelled" : "internal" }),
+          : {
+              level: "warn",
+              errorKind: settlementFailure(outcome),
+            }),
       },
-      { state: outcome, actionKind: "edit", ...editFormFields(evidence) },
+      { state, actionKind: "edit", ...editFormFields(evidence) },
     ),
   );
-  return outcome === "succeeded"
+  return state === "succeeded"
     ? { status: "completed" }
-    : editRefused(deps, correlationId, SETTLED_EDIT_REFUSALS[outcome], evidence);
+    : editRefused(deps, correlationId, code ?? SETTLED_EDIT_REFUSALS[state], evidence);
 }
 
 interface EditRefusalDetail extends Partial<EditFormEvidence> {
@@ -1983,10 +2032,10 @@ function refusalContextFields({
 function editFailureReasonCode(
   result: Awaited<ReturnType<EditorAgentActionClient["action"]>>,
 ): string | undefined {
-  if (!result.ok) return result.error.code;
+  if (!result.ok) return editRefusalReason(result.error.code);
   const outcome = result.value.result;
   if (outcome.message === ROLLBACK_INCOMPLETE_MESSAGE) return "EDIT_ROLLBACK_INCOMPLETE";
-  return outcome.conflict?.code ?? outcome.failure?.code;
+  return outcome.conflict?.code ?? outcome.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }
 
 // The editor route's own sentence for a conflict or failure -- "context mismatch at original line
@@ -2072,23 +2121,24 @@ async function bindLiveEditorSession(
   action: EditorAgentAction,
   workspaceRoot: string | undefined,
   signal: AbortSignal,
-): Promise<EditorAgentAction | undefined> {
+): Promise<EditorAgentAction | "CANCELLED" | "EDIT_TRANSPORT_ERROR" | "NO_ACTIVE_SESSION"> {
   if (client.listSessions === undefined || workspaceRoot === undefined) return action;
   // One listing per retry delay, plus a final listing that is not followed by a wait.
   const attempts = EDITOR_SESSION_RETRY_DELAYS_MS.length + 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (signal.aborted) return undefined;
+    if (signal.aborted) return "CANCELLED";
     const listed = await client.listSessions(signal);
-    if (!listed.ok) return undefined;
+    if (!listed.ok) return isAborted(signal) ? "CANCELLED" : "EDIT_TRANSPORT_ERROR";
     const session = listed.value.sessions.find(
       (candidate) =>
         candidate.workspaceRoot === workspaceRoot && candidate.sessionId === action.sessionId,
     );
     if (session !== undefined) return action;
     const delay = EDITOR_SESSION_RETRY_DELAYS_MS[attempt];
-    if (delay === undefined || !(await waitForEditorSession(delay, signal))) return undefined;
+    if (delay === undefined) break;
+    if (!(await waitForEditorSession(delay, signal))) return "CANCELLED";
   }
-  return undefined;
+  return "NO_ACTIVE_SESSION";
 }
 
 function waitForEditorSession(delayMs: number, signal: AbortSignal): Promise<boolean> {
