@@ -14,7 +14,7 @@ import {
 } from "../lib/ci-local/resources.mjs";
 import { LocalRun } from "../lib/ci-local/run.mjs";
 import { NOT_SELECTED, triggeredWorkflows } from "../lib/ci-local/plan.mjs";
-import { readOptions, selection, unanswered } from "../ci-local.mjs";
+import { readOptions, selection, unanswered, wholeNames } from "../ci-local.mjs";
 
 const GIB = 1024 ** 3;
 const WORKFLOW = `
@@ -195,6 +195,15 @@ describe("a run narrowed with --job", () => {
     expect(unanswered(["(macos-latest, install)"], jobs)[0].reason).toContain("change scope");
     for (const job of jobs) job.reason = NOT_SELECTED;
     expect(unanswered(["slow"], jobs)).toHaveLength(1);
+  });
+
+  it("reads a job's whole name as that job only", async () => {
+    const plan = [...(await planOf()), { id: "suite", key: "ci.yml/suite", name: "gate suite" }];
+    expect(wholeNames(["gate", "suite"], plan)).toEqual(["=gate", "suite"]);
+    const onlyGate = selection(wholeNames(["gate"], plan), plan, workflows);
+    const names = plan.filter(onlyGate).map(({ name }) => name);
+    expect(names).toContain("gate");
+    expect(names).not.toContain("gate suite");
   });
 
   it("selects everything without --job", () => {

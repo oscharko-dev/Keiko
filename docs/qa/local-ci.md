@@ -9,7 +9,7 @@ what it could not check. The required checks on GitHub still decide.
 ```bash
 npm run ci:local                                # every job this machine can run
 npm run ci:local -- --list                      # the plan, without running anything
-npm run ci:local -- --job "Core" --job "ui"     # jobs whose name contains the text, and their needs
+npm run ci:local -- --job "Core" --job "ui"     # these jobs (whole name or a part of it) and their needs
 npm run ci:local -- --base <commit>             # another base than the current dev
 npm run ci:local -- --max-parallel 2            # fewer jobs at once
 ```

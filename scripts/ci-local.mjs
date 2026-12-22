@@ -129,7 +129,17 @@ async function dryRun(candidate, environment, parent) {
 
 /** True when `--job` asked for this job, and for every job without `--job`. */
 function isNamed(wanted, name) {
-  return wanted.length === 0 || wanted.some((text) => name.toLowerCase().includes(text));
+  return wanted.length === 0 || wanted.some((text) => matches(text, name.toLowerCase()));
+}
+
+function matches(text, name) {
+  return text.startsWith("=") ? name === text.slice(1) : name.includes(text);
+}
+
+/** A text that is a job's whole name means that job only: `ui` is not also "Build". */
+export function wholeNames(wanted, plan) {
+  const names = new Set(plan.map(({ name }) => name.toLowerCase()));
+  return wanted.map((text) => (names.has(text) ? `=${text}` : text));
 }
 
 /**
@@ -175,7 +185,7 @@ export function unanswered(wanted, jobs) {
     .filter((text) => !chosen.some(({ name }) => isNamed([text], name)))
     .map((text) => ({
       key: text,
-      name: `--job "${text}"`,
+      name: `--job "${text.replace(/^=/u, "")}"`,
       reason: "the change scope leaves no such job",
     }));
 }
@@ -280,6 +290,7 @@ async function runIn(directory, options, { docker, repository }) {
     readAction: (path) => candidate.reader.read(`${path}/action.yml`),
   };
   const plan = await dryRun(candidate, environment, directory);
+  options.jobs = wholeNames(options.jobs, plan);
   const selects = selection(options.jobs, plan, candidate.workflows);
   if (options.list) {
     printPlan(plan.filter(selects));
