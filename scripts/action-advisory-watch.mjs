@@ -59,10 +59,16 @@ function finding({ repository, version }, advisory) {
   return { repository, version, id: advisory.ghsa_id };
 }
 
-/** An advisory for another package of the same repository says nothing about its action. */
-function concernsAction(vulnerability) {
+/**
+ * An advisory for another package of the same repository says nothing about its action. Only an
+ * entry that names another ecosystem and a package unlike the action's own name is left out: a
+ * publisher may file an advisory for a JavaScript action under npm.
+ */
+function concernsAction(vulnerability, repository) {
   const ecosystem = vulnerability?.package?.ecosystem ?? "";
-  return ["", "actions", "other"].includes(ecosystem);
+  const name = (vulnerability?.package?.name ?? "").toLowerCase();
+  if (["", "actions", "other"].includes(ecosystem) || name === "") return true;
+  return name.includes(repository.split("/")[1].toLowerCase());
 }
 
 async function repositoryFindings(api, pin) {
@@ -73,7 +79,8 @@ async function repositoryFindings(api, pin) {
       return (
         vulnerabilities.length === 0 ||
         vulnerabilities.some(
-          (vulnerability) => concernsAction(vulnerability) && covers(vulnerability, pin.version),
+          (vulnerability) =>
+            concernsAction(vulnerability, pin.repository) && covers(vulnerability, pin.version),
         )
       );
     })
@@ -109,8 +116,8 @@ export function issueBody(findings) {
   return [
     ADVISORY_MARKER,
     "A published security advisory covers a version this repository pins. Move the pin to a fixed",
-    "release; if the advisory does not apply until then, say why in a comment. The daily watch",
-    "rewrites this text and closes the issue once no pin is affected.",
+    "release. If the advisory does not apply here, say why in a comment: the daily watch rewrites",
+    "this text, and closes the issue once no pin is affected.",
     "",
     ...findings.map(
       ({ repository, version, id }) =>

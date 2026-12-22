@@ -81,6 +81,17 @@ describe("action-advisory-watch", () => {
     expect(await affectedPins(api, [CODEQL])).toEqual([]);
   });
 
+  it.each([
+    ["the action's own name", "@github/CodeQL-Action"],
+    ["no name", undefined],
+  ])("keeps an advisory filed under npm with %s", async (_label, name) => {
+    const vulnerabilities = [
+      { package: { ecosystem: "npm", name }, vulnerable_version_range: "< 9.0.0" },
+    ];
+    const { api } = advisoryApi({ repository: [codeqlAdvisory({ vulnerabilities })] });
+    expect(await affectedPins(api, [CODEQL])).toHaveLength(1);
+  });
+
   it("names an advisory once when both sources hold it, and skips a withdrawn one", async () => {
     const both = advisoryApi({ database: [{ ghsa_id: ID }], repository: [codeqlAdvisory()] });
     expect(await affectedPins(both.api, [CODEQL])).toHaveLength(1);
