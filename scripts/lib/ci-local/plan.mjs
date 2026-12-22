@@ -59,8 +59,11 @@ export const X64_ONLY_COMMANDS = Object.freeze([
   },
 ]);
 
-/** Commands that judge the pull request's title and text, which do not exist before the push. */
-const PULL_REQUEST_TEXT_COMMANDS = ["node scripts/check-review-bot-suppression.mjs"];
+/** Commands that judge what exists only on GitHub once the pull request does. */
+const PULL_REQUEST_ONLY_COMMANDS = new Map([
+  ["node scripts/check-review-bot-suppression.mjs", "the pull request's title and text"],
+  ["node scripts/check-pull-request-base.mjs", "the CI runs GitHub recorded for the pull request"],
+]);
 
 /** The dependency install the prepared image performs once (see `installScript` in lanes.mjs). */
 export const INSTALL_COMMAND = "npm ci --ignore-scripts";
@@ -239,9 +242,8 @@ function unavailableHere(step, host) {
   const unknown = unknownSetting(step, STEP_SETTINGS);
   if (unknown !== undefined) return { unavailable: `the step setting ${unknown}` };
   const command = step.run?.trim();
-  if (PULL_REQUEST_TEXT_COMMANDS.includes(command)) {
-    return { unavailable: "the pull request's title and text" };
-  }
+  const needs = PULL_REQUEST_ONLY_COMMANDS.get(command);
+  if (needs !== undefined) return { unavailable: needs };
   const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
   if (standIn === undefined || host.containerArch === "x64") return {};
   return { unavailable: "an x64 processor", standIn };
