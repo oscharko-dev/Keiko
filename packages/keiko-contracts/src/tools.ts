@@ -773,6 +773,7 @@ export interface PatchApplyResult {
     readonly pendingCount: number;
     readonly recoveredCount: number;
     readonly storeFailureCount: number;
+    readonly renameFallbackCount?: number;
     readonly reportFailed?: true;
   };
   readonly changedFiles: readonly string[];

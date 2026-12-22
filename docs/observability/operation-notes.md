@@ -991,10 +991,12 @@ projection retains these closed fields on the existing Activity Log timeline.
 
 ## Coding Workbench and coding runtime
 
-- `editor.agent.changeset-cleanup` follows a committed patch when the writer could not remove a
-  retained original, recovered a prior original or could not update a cleanup receipt. It records
-  `pendingCount`, `recoveredCount` and `storeFailureCount` for this attempt under the run
-  correlation. A warning carries the first error's frames and cause classes. No staging name,
+- `editor.agent.changeset-cleanup` follows a committed patch when the writer used the checked
+  rename fallback, could not remove a retained original, recovered a prior original or failed
+  to update a receipt. It records `pendingCount`, `recoveredCount` and `storeFailureCount` under
+  the run correlation. When present, `renameFallbackCount` counts changed files that needed a
+  rename because hard links were unavailable. This alone is informational. A warning carries
+  the first error's frames and cause classes. No staging name,
   source path, receipt or content enters the log. This cleanup does not change the edit result.
 - `coding-runtime.editor-mutation.settled` records `rollback-incomplete` for the exact review
   lease. `coding-runtime.edit.refused` and `coding-runtime.run.refusal-escalated` record the first

@@ -18,6 +18,7 @@ const CHANGESET_CLEANUP = defineActivityLogOperation({
     pendingCount: { type: "integer", dataClass: "count", required: true },
     recoveredCount: { type: "integer", dataClass: "count", required: true },
     storeFailureCount: { type: "integer", dataClass: "count", required: true },
+    renameFallbackCount: { type: "integer", dataClass: "count", required: false },
     frames: {
       type: "string-array",
       dataClass: "opaque-id",
@@ -43,7 +44,12 @@ const CHANGESET_CLEANUP = defineActivityLogOperation({
 
 export function recordChangesetCleanup(
   correlationId: string | undefined,
-  { pendingCount, recoveredCount, storeFailureCount }: NonNullable<PatchApplyResult["cleanup"]>,
+  {
+    pendingCount,
+    recoveredCount,
+    storeFailureCount,
+    renameFallbackCount,
+  }: NonNullable<PatchApplyResult["cleanup"]>,
   error: unknown,
 ): void {
   const failed = pendingCount + storeFailureCount > 0;
@@ -60,6 +66,7 @@ export function recordChangesetCleanup(
         pendingCount,
         recoveredCount,
         storeFailureCount,
+        ...(renameFallbackCount === undefined ? {} : { renameFallbackCount }),
         ...(failed
           ? {
               frames: keikoStackFrames(error),

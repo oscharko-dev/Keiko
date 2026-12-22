@@ -22,6 +22,7 @@ interface Progress {
   pendingCount: number;
   recoveredCount: number;
   storeFailureCount: number;
+  renameFallbackCount?: number;
   firstError?: unknown;
 }
 
@@ -70,6 +71,8 @@ function discardBatch(
 ): void {
   for (const write of done) {
     try {
+      if (write.retained?.renameFallback === true)
+        progress.renameFallbackCount = (progress.renameFallbackCount ?? 0) + 1;
       write.retained?.discard?.();
       const receipt = receipts.get(write);
       if (receipt !== undefined) cleared.push(receipt.token);
@@ -113,7 +116,10 @@ function recoverPrior(
 
 function reportCleanup(progress: Progress, report?: PatchCleanupReporter): Counts | undefined {
   const { firstError, ...counts } = progress;
-  if (counts.pendingCount + counts.storeFailureCount + counts.recoveredCount === 0)
+  if (
+    counts.renameFallbackCount === undefined &&
+    counts.pendingCount + counts.storeFailureCount + counts.recoveredCount === 0
+  )
     return undefined;
   try {
     report?.(counts, firstError);

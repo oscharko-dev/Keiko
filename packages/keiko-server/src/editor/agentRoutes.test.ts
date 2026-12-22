@@ -5032,6 +5032,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
           retain(change): void {
             receipt.retain({
               ...change,
+              renameFallback: true,
               discard(): never {
                 throw new TypeError("PRIVATE_locked");
               },
@@ -5064,6 +5065,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         pendingCount: 1,
         recoveredCount: 0,
         storeFailureCount: 0,
+        renameFallbackCount: 1,
         causeChain: ["TypeError"],
       });
       for (const privateValue of [workspaceRoot, ".keiko-remove.", "b.txt", "PRIVATE_"])

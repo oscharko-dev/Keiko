@@ -5,6 +5,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,9 @@ import { createContainedNodeWorkspaceWriter } from "./writer.js";
 const io = vi.hoisted(() => ({
   stalled: false,
   failLink: false,
+  linkFault: vi.fn<(from: string, to: string) => void>(),
+  beforeRename: vi.fn<(from: string, to: string) => void>(),
+  afterRename: vi.fn<(from: string, to: string) => void>(),
   failUnlink: "",
   failDiscard: 0,
   discards: 0,
@@ -27,7 +31,13 @@ vi.mock("node:fs", async (original) => {
     ...fs,
     linkSync: (from: string, to: string): void => {
       if (io.failLink) throw new Error("link unavailable");
+      io.linkFault(from, to);
       fs.linkSync(from, to);
+    },
+    renameSync: (from: string, to: string): void => {
+      io.beforeRename(from, to);
+      fs.renameSync(from, to);
+      io.afterRename(from, to);
     },
     unlinkSync: (path: string): void => {
       if (path.includes(".keiko-remove.")) io.discards += 1;
@@ -57,6 +67,9 @@ const roots: string[] = [];
 afterEach(() => {
   io.stalled = false;
   io.failLink = false;
+  io.linkFault.mockReset();
+  io.beforeRename.mockReset();
+  io.afterRename.mockReset();
   io.discards = 0;
   io.failDiscard = 0;
   io.failUnlink = "";
@@ -259,4 +272,128 @@ it("registers every committed original before any discard and retires stale rece
   expect(receipts.pending(scope)).toEqual([]);
   for (const name of ["a.txt", "b.txt"])
     expect(readFileSync(join(root, name), "utf8")).toBe("after\n");
+});
+
+const createNew = "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+created\n";
+const removeOld = "--- a/old.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-original\n";
+const modifyFile = replaceFile("file.txt", "before", "after");
+
+function withoutLinks(code = "ENOTSUP"): ReturnType<typeof makeWorkspace> {
+  const workspace = makeWorkspace();
+  roots.push(workspace.root);
+  writeFileSync(join(workspace.root, "file.txt"), "before\n");
+  writeFileSync(join(workspace.root, "old.txt"), "original\n");
+  io.linkFault.mockImplementation(() => {
+    throw Object.assign(new Error("hard link refused"), { code });
+  });
+  return workspace;
+}
+
+it.each(["ENOTSUP", "EOPNOTSUPP", "ENOSYS"])(
+  "uses checked renames for creation, modification and deletion when links return %s",
+  (code) => {
+    const { root, info } = withoutLinks(code);
+    const onCleanup = vi.fn<NonNullable<ApplyDeps["onCleanup"]>>();
+    const result = applyPatch(info, createNew + modifyFile + removeOld, { ...enabled, onCleanup });
+    expect(result.changedFiles).toEqual(["new.txt", "file.txt", "old.txt"]);
+    expect(io.afterRename).toHaveBeenCalledTimes(4);
+    expect(onCleanup).toHaveBeenCalledExactlyOnceWith(
+      {
+        pendingCount: 0,
+        recoveredCount: 0,
+        storeFailureCount: 0,
+        renameFallbackCount: 3,
+      },
+      undefined,
+    );
+    expect(readdirSync(root).sort()).toEqual(["file.txt", "new.txt", "package.json"]);
+    expect(readFileSync(join(root, "new.txt"), "utf8")).toBe("created\n");
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
+  },
+);
+
+it.each(["EPERM", "EACCES", "EIO", "EEXIST", "EXDEV"])(
+  "refuses rename fallback after %s",
+  (code) => {
+    const { root, info } = withoutLinks(code);
+    expect(() => applyPatch(info, modifyFile, enabled)).toThrow("apply failed, rolled back");
+    expect(io.beforeRename).not.toHaveBeenCalled();
+    expect(retainedNames(root)).toEqual([]);
+    expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("before\n");
+  },
+);
+
+it("checks the source again after a hard link reports unsupported", () => {
+  const { root, info } = withoutLinks();
+  io.linkFault.mockImplementationOnce((from) => {
+    writeFileSync(from, "someone else\n");
+    throw Object.assign(new Error("no links"), { code: "ENOTSUP" });
+  });
+  expect(() => applyPatch(info, modifyFile, enabled)).toThrow("rollback incomplete");
+  expect(io.beforeRename).not.toHaveBeenCalled();
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("someone else\n");
+  expect(retainedNames(root)).toEqual([]);
+});
+
+it("restores every renamed original and removes a new file on cancellation", () => {
+  const { root, info } = withoutLinks();
+  const writer = createContainedNodeWorkspaceWriter(root);
+  const ctrl = new AbortController();
+  const original = statSync(join(root, "file.txt")).ino;
+  expect(() =>
+    applyPatch(info, createNew + modifyFile + removeOld, {
+      applyEnabled: true,
+      signal: ctrl.signal,
+      writer: {
+        ...writer,
+        remove(path, retention): void {
+          writer.remove(path, retention);
+          ctrl.abort();
+        },
+      },
+    }),
+  ).toThrow("apply cancelled");
+  expect(ctrl.signal.aborted).toBe(true);
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "old.txt", "package.json"]);
+  expect(statSync(join(root, "file.txt")).ino).toBe(original);
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("before\n");
+  expect(readFileSync(join(root, "old.txt"), "utf8")).toBe("original\n");
+});
+
+it("rolls a renamed original back when publishing the replacement fails", () => {
+  const { root, info } = withoutLinks();
+  io.beforeRename.mockImplementation((from) => {
+    if (from.includes(".keiko-write.")) throw Object.assign(new Error("disk"), { code: "EIO" });
+  });
+  expect(() => applyPatch(info, modifyFile, enabled)).toThrow("apply failed, rolled back");
+  expect(io.afterRename).toHaveBeenCalledTimes(2);
+  expect(readdirSync(root).sort()).toEqual(["file.txt", "old.txt", "package.json"]);
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("before\n");
+});
+
+it("preserves a reclaimed name and the uncommitted renamed original through another edit", () => {
+  const { root, info } = withoutLinks();
+  const deps = { ...enabled, cleanupStore: cleanupStore() };
+  io.afterRename.mockImplementationOnce((from) => {
+    writeFileSync(from, "competing\n", { flag: "wx" });
+  });
+  expect(() => applyPatch(info, modifyFile, deps)).toThrow("rollback incomplete");
+  expect(applyPatch(info, createNew, deps).created).toEqual(["new.txt"]);
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("competing\n");
+  const [retained] = retainedNames(root);
+  if (retained === undefined) throw new Error("Missing uncommitted original");
+  expect(readFileSync(join(root, retained), "utf8")).toBe("before\n");
+});
+
+it("cleans up a committed renamed original after a lock clears", () => {
+  const { root, info } = withoutLinks();
+  const deps = { ...enabled, cleanupStore: cleanupStore() };
+  io.failUnlink = ".tmp";
+  const applied = applyPatch(info, modifyFile, deps);
+  expect(applied.cleanup?.pendingCount).toBe(1);
+  expect(retainedNames(root)).toHaveLength(1);
+  const next = applyPatch(info, createNew, deps);
+  expect(next.cleanup?.recoveredCount).toBe(1);
+  expect(retainedNames(root)).toEqual([]);
+  expect(readFileSync(join(root, "file.txt"), "utf8")).toBe("after\n");
 });

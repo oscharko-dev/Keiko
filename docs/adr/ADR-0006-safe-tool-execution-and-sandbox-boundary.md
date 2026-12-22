@@ -414,13 +414,22 @@ raises `PatchValidationError` and writes nothing; (b) check `signal.aborted` bef
 planning — raises `CommandCancelledError` and writes nothing; (c) compute all new file contents in
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
 a write, the writer attempts to undo completed changes in reverse order. For modification or
-deletion, the Node writer keeps the original under an exclusive temporary hard link in the
-same directory until the patch commits. Before undoing a creation or modification it verifies
-the published file's identity and bytes. Restoring the original link preserves metadata. A
+deletion, the Node writer retains the original in the same directory until the patch commits.
+It prefers an exclusive hard link. Before undoing a creation or modification it verifies
+the published file's identity and bytes. Returning the original file preserves metadata. A
 reclaimed name prevents restoration and the retained file stays available for review. The
 writer refuses to replace or remove a source that it cannot retain. Another effect on a deletion source in the same patch is
 refused. An incomplete restore requires workspace review. Rollback covers files. Empty parent
 directories created during the attempt may remain.
+
+When the link operation explicitly reports unavailable support (`ENOTSUP`, `EOPNOTSUPP` or
+`ENOSYS`), the writer uses a checked same-directory rename for staging, publication and restoration.
+It reserves each vacant destination exclusively, verifies the reservation, directory and source
+again before the rename, and verifies the moved file's identity and bytes. A moved original joins
+rollback before its replacement is published. Permissions, conflicts, other I/O errors or an
+unverifiable file do not trigger this fallback. Readers can briefly observe a missing name or an
+empty reservation. Node offers no portable atomic no-replace rename, so checking ownership and
+renaming remain distinct operations. A process kill in between may leave a reservation for review.
 
 The final live guard commits the patch. Cleanup then discards each retained original independently.
 A locked original cannot reverse a committed edit. The Workbench records the committed batch in
@@ -564,9 +573,9 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   interpreter/package-runner defaults — reduces the impact of exfiltration but does not eliminate
   it (hardcoded URLs, timing side-channels). This is the most significant residual risk in this
   wave. It is documented, not hidden.
-- **Rollback atomicity is best-effort.** The production patch writer keeps a same-directory
-  link to each original file during replacement or deletion. Creation uses an exclusive link.
-  Unsupported filesystems refuse the operation. Rollback checks the published file's identity
+- **Rollback atomicity is best-effort.** The production patch writer retains each original file
+  during replacement or deletion. It prefers hard links and uses the checked rename in D4 on
+  filesystems that report them unsupported. Rollback checks the published file's identity
   and contents before removing it. If another writer has changed the file, Keiko preserves
   the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
   leave the working tree in a partially reverted state. Only committed cleanup has durable receipts. For

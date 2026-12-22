@@ -41,6 +41,7 @@ export interface CommittedOriginal extends StagedOriginal {
 }
 
 export interface RetainedChange {
+  readonly renameFallback?: true;
   readonly staging?: () => StagedOriginal;
   readonly restore: () => void;
   readonly discard?: () => void;
@@ -48,6 +49,7 @@ export interface RetainedChange {
 
 interface Retention<Source = WorkspaceStat> {
   readonly expected: Source;
+  readonly original?: string | undefined;
   readonly retain: (original: RetainedChange) => void;
 }
 
@@ -261,8 +263,20 @@ interface PreparedWrite {
   readonly content: string;
 }
 
-// Metadata alone can miss an in-place edit on filesystems with coarse timestamps. Match the bytes
-// on the same no-follow descriptor, then check the name again immediately before removing it.
+// Metadata alone can miss an in-place edit on filesystems with coarse timestamps.
+function assertBytes(path: string, expected: WorkspaceStat, content: string): void {
+  const bytes = Buffer.from(content, "utf8");
+  const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor?.(
+    dirname(path),
+    path,
+    bytes.length,
+    "reject",
+    "complete",
+  );
+  if (read?.bytes?.equals(bytes) !== true || read.stat.fileIdentity !== expected.fileIdentity)
+    throw new Error("workspace writer refused changed bytes");
+}
+
 function publicationUndo(
   target: string,
   write: PreparedWrite,
@@ -272,21 +286,89 @@ function publicationUndo(
   return (): void => {
     checkParent();
     assertSnapshot(target, published);
-    const bytes = Buffer.from(write.content, "utf8");
-    const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor?.(
-      dirname(target),
-      target,
-      bytes.length,
-      "reject",
-      "complete",
-    );
-    if (read?.bytes?.equals(bytes) !== true || read.stat.fileIdentity !== published.fileIdentity)
-      throw new Error("workspace writer refused a changed publication");
+    assertBytes(target, published, write.content);
     checkParent();
     assertSnapshot(target, published);
     unlinkSync(target);
     fsyncDirectory(dirname(target));
   };
+}
+
+// A permission refusal or name collision says nothing about filesystem support.
+function linkWhenSupported(source: string, target: string): boolean {
+  try {
+    linkSync(source, target);
+    return true;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOTSUP" || error.code === "EOPNOTSUPP" || error.code === "ENOSYS")
+    )
+      return false;
+    throw error;
+  }
+}
+
+function releaseReservation(
+  target: string,
+  reservation: WorkspaceStat | undefined,
+  checkParent: () => void,
+): void {
+  try {
+    checkParent();
+    if (reservation?.size !== 0) throw new Error("workspace writer lost its reservation");
+    assertSnapshot(target, reservation);
+    unlinkSync(target);
+  } catch (cause) {
+    throw new IncompleteWriteError("workspace writer could not release its reservation", { cause });
+  }
+}
+
+// Node rename may replace a destination. Claim an absent name exclusively, close the handle
+// before rename for Windows, then check our reservation again. Leave changed names untouched.
+function renameIntoVacancy(
+  source: PreparedWrite,
+  target: string,
+  checkParent: () => void,
+): WorkspaceStat {
+  if (dirname(source.path) !== dirname(target))
+    throw new Error("workspace writer refused a different directory");
+  checkParent();
+  assertSnapshot(source.path, source.stat);
+  assertBytes(source.path, source.stat, source.content);
+  checkParent();
+  const fd = openSync(
+    target,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW_WRITE_FLAG,
+    0o600,
+  );
+  let reservation: WorkspaceStat | undefined;
+  try {
+    try {
+      checkParent();
+      reservation = checkedTemp(target, fstatSync(fd, { bigint: true }));
+    } finally {
+      closeSync(fd);
+    }
+    if (reservation.size !== 0) throw new Error("workspace writer refused a changed reservation");
+    assertSnapshot(source.path, source.stat);
+    checkParent();
+    assertSnapshot(target, reservation);
+    renameSync(source.path, target);
+  } catch (error) {
+    releaseReservation(target, reservation, checkParent);
+    throw error;
+  }
+  try {
+    checkParent();
+    const moved = linkedSnapshot(target, source.stat, 1);
+    assertBytes(target, moved, source.content);
+    assertSnapshot(target, moved);
+    return moved;
+  } catch (cause) {
+    throw new IncompleteWriteError("workspace writer lost the renamed file", { cause });
+  }
 }
 
 function publishWrite(
@@ -296,11 +378,18 @@ function publishWrite(
   checkParent: () => void,
 ): void {
   if (retention.expected !== undefined) {
-    retainOriginal(target, retention.expected, checkParent, retention.retain, write);
+    retainOriginal(target, { ...retention, expected: retention.expected }, checkParent, write);
     return;
   }
-  // An absent pre-image grants creation only. An exclusive link refuses a concurrently taken name.
-  linkSync(write.path, target);
+  // An absent pre-image grants creation only.
+  if (!linkWhenSupported(write.path, target)) {
+    renameIntoVacancy(write, target, checkParent);
+    retention.retain({
+      renameFallback: true,
+      restore: publicationUndo(target, write, checkParent),
+    });
+    return;
+  }
   try {
     checkParent();
     const linked = linkedSnapshot(write.path, write.stat, 2);
@@ -312,14 +401,38 @@ function publishWrite(
   }
 }
 
-// Keep the original file, including its access controls, under an exclusive same-directory name.
-// Filesystems without hard links refuse the operation before the source is removed. Linking back
-// also fails exclusively if another writer has reclaimed the original name.
-function retainOriginal(
-  target: string,
-  expected: WorkspaceStat,
+// Register the moved original before publishing its replacement. A refused second rename
+// then follows the normal rollback path, including a refusal to reclaim another writer's name.
+function retainByRename(
+  original: PreparedWrite,
+  token: string,
   checkParent: () => void,
   retain: Retention["retain"],
+  replacement?: PreparedWrite,
+): void {
+  const target = original.path;
+  const staged = stagingPath(dirname(target), token);
+  const moved = renameIntoVacancy(original, staged, checkParent);
+  let undo: (() => void) | undefined = undefined;
+  const change = retainedOriginal(
+    target,
+    token,
+    moved,
+    checkParent,
+    () => undo?.(),
+    original.content,
+  );
+  retain({ ...change, renameFallback: true });
+  if (replacement === undefined) return;
+  renameIntoVacancy(replacement, target, checkParent);
+  undo = publicationUndo(target, replacement, checkParent);
+}
+
+// Keep the original file, including its access controls, under an exclusive same-directory name.
+function retainOriginal(
+  target: string,
+  { expected, retain, original }: Retention,
+  checkParent: () => void,
   replacement?: PreparedWrite,
 ): void {
   checkParent();
@@ -329,7 +442,29 @@ function retainOriginal(
   assertSnapshot(target, expected);
   const token = randomUUID();
   const staged = stagingPath(dirname(target), token);
-  linkSync(target, staged);
+  if (!linkWhenSupported(target, staged)) {
+    if (original === undefined)
+      throw new Error("workspace writer requires the original bytes for rename");
+    retainByRename(
+      { path: target, stat: expected, content: original },
+      token,
+      checkParent,
+      retain,
+      replacement,
+    );
+    return;
+  }
+  finishLinkedOriginal(target, token, { expected, retain }, checkParent, replacement);
+}
+
+function finishLinkedOriginal(
+  target: string,
+  token: string,
+  { expected, retain }: Retention,
+  checkParent: () => void,
+  replacement?: PreparedWrite,
+): void {
+  const staged = stagingPath(dirname(target), token);
   try {
     checkParent();
     const linked = linkedSnapshot(staged, expected, 2);
@@ -372,11 +507,16 @@ function retainedOriginal(
   expected: WorkspaceStat,
   checkParent: () => void,
   undo?: () => void,
+  renamedContent?: string,
 ): RetainedChange {
   const staged = stagingPath(dirname(target), token);
-  const discard = (): void => {
+  const checkOriginal = (): void => {
     checkParent();
+    if (renamedContent !== undefined) assertBytes(staged, expected, renamedContent);
     assertSnapshot(staged, expected);
+  };
+  const discard = (): void => {
+    checkOriginal();
     unlinkSync(staged);
     fsyncDirectory(dirname(target));
   };
@@ -387,11 +527,19 @@ function retainedOriginal(
       return { token, identityDigest: originalIdentity(staged, expected) };
     },
     restore(): void {
-      checkParent();
-      assertSnapshot(staged, expected);
+      checkOriginal();
       undo?.();
       checkParent();
       assertSnapshot(staged, expected);
+      if (renamedContent !== undefined) {
+        renameIntoVacancy(
+          { path: staged, stat: expected, content: renamedContent },
+          target,
+          checkParent,
+        );
+        fsyncDirectory(dirname(target));
+        return;
+      }
       // Never replace a file created by another writer. If the name is taken, keep the
       // retained original available for human recovery, as for any other failed restore.
       linkSync(staged, target);
@@ -495,13 +643,7 @@ export const nodeWorkspaceWriter: WorkspaceWriter = {
   },
   remove: (absolutePath, retention): void => {
     if (retention === undefined) rmSync(absolutePath, { force: true });
-    else
-      retainOriginal(
-        absolutePath,
-        retention.expected,
-        directoryCheck(dirname(absolutePath)),
-        retention.retain,
-      );
+    else retainOriginal(absolutePath, retention, directoryCheck(dirname(absolutePath)));
   },
   rename: (fromAbsolute: string, toAbsolute: string): void => {
     renameSync(fromAbsolute, toAbsolute);
@@ -555,12 +697,7 @@ function removeContained(
   const checkRoot = (): void => {
     assertDirectoryIdentity(root, rootIdentity);
   };
-  retainOriginal(
-    path,
-    retention.expected,
-    directoryCheck(dirname(path), checkRoot),
-    retention.retain,
-  );
+  retainOriginal(path, retention, directoryCheck(dirname(path), checkRoot));
 }
 
 function ensureContainedDirectory(root: string, resolvedDir: string): void {

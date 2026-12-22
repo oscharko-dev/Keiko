@@ -12037,6 +12037,12 @@
               "required": true
             },
             {
+              "name": "renameFallbackCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "storeFailureCount",
               "type": "integer",
               "dataClass": "count",

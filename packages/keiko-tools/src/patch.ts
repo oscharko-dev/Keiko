@@ -1181,10 +1181,11 @@ function applyOne(
   try {
     if (plan.kind === "delete") {
       if (plan.sourceStat === undefined) throw new Error("missing deletion source");
-      writer.remove(plan.absolute, { expected: plan.sourceStat, retain });
+      writer.remove(plan.absolute, { expected: plan.sourceStat, original: plan.original, retain });
     } else {
       writer.writeFileUtf8(plan.absolute, plan.newContent ?? "", {
         expected: plan.sourceStat,
+        original: plan.original,
         retain,
       });
     }

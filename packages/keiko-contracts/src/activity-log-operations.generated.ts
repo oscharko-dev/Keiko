@@ -23183,6 +23183,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      renameFallbackCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       frames: {
         type: "string-array",
         dataClass: "opaque-id",
