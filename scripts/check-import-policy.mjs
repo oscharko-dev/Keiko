@@ -112,17 +112,16 @@ const CONNECTORS_FORBIDDEN_PREFIXES = [
 
 // ADR-0188 D1: the Ask Human owner reaches storage, the person and the log only through injected
 // ports, so it has no file, database, process or network capability of its own.
+// Network and process modules come from NETWORK_CORE_MODULES (child_process and worker_threads
+// included); cluster and vm would start another process or run code outside the owner's rules.
 const ASK_HUMAN_FORBIDDEN_EXACT = new Set([
   "fetch",
-  ...NETWORK_CORE_MODULES,
-  ...NETWORK_CORE_MODULES.map((name) => `node:${name}`),
+  ...[...NETWORK_CORE_MODULES, "cluster", "vm"].flatMap((name) => [name, `node:${name}`]),
 ]);
 const ASK_HUMAN_FORBIDDEN_PREFIXES = [
   "node:fs",
   "fs",
   "node:sqlite",
-  "node:child_process",
-  "child_process",
   "undici",
   "node-fetch",
   "axios",

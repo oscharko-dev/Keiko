@@ -28,9 +28,10 @@ A composition binds five ports:
 
 - `AskHumanStore`: runs and requests with compare-and-set revisions; revision 0 means absent. A
   commit writes the run and its requests together or not at all.
-- `HumanChannel`: `present` shows a request to the person, `withdraw` takes a card away.
+- `HumanChannel`: `present` shows a request to the person, `withdraw` takes a card away (the run
+  ended, the person stopped asking, or a late `present` showed a request that was settled meanwhile).
 - `AskHumanLogSink`: receives bound Activity Log events.
-- `MaterialSink` (optional): saves material the person chose to keep in a Project Pod.
+- `MaterialSink` (optional): saves material the person chose to keep, in a Knowledge Pod in Keiko.
 - clock and id source, injected for tests; ids default to `randomUUID`.
 
 `createAskHumanOwner` exposes `ask`, `respond`, `resume`, `stopAsking`, `endRun` and `recover`. The
@@ -38,8 +39,8 @@ owner keeps no state between calls: everything is in the store, so any process h
 can serve any call.
 
 `./scenarios` exports a table of behaviour scenarios and a runner. Every composition runs the same
-table against its own store and channel; the package runs it against the in-memory store
-(`./testing`).
+table against its own store and channel, with the default limits; the package runs it against the
+in-memory store (`./testing`).
 
 ### D2 — Wire contract and closed results
 
@@ -52,8 +53,19 @@ A call ends in exactly one of these results: `pending`, `answered`, `declined`, 
 error. It lists every input issue at once (field and problem, never the value), so one retry can
 fix the call. A refused call never counts against the limit and never reaches the person.
 
+Validation is structural: required fields, types, the closed kind, no unknown fields, lengths,
+well-formed Unicode (`malformed-text` for a lone surrogate) and no control characters other than
+tab and line breaks (C0, DEL, C1, and the bidi embedding, override and isolate controls are
+`control-character`). A maximum counts the value as sent, in code points, as JSON Schema
+`maxLength` does; emptiness is judged after trimming. The schema states the same minimum lengths,
+so a call that matches it is never refused as empty. Every rule reads a plain-data snapshot of the
+call taken once without calling a getter or trap: an accessor, any proxy or a non-plain object is
+refused as `wrong-type`, and a parsed `__proto__` key is an unknown field.
+
 `needs_permission` answers carry `permission: "not_granted"` and an instruction to request
-permission through the normal approval path.
+permission through the normal approval path. A `needs_permission` call may not offer options
+(`not-for-kind`), and its answer type has no picked option, so nothing in the result reads as
+"yes, go ahead".
 
 ### D3 — Pending, resume exactly once, and waiting that never ends work
 
@@ -76,15 +88,17 @@ running server. The first settlement wins; every later one gets `already_settled
 
 - An answer grants no authority. Every answered result carries `authority: "none"`, and a free-text
   "yes" to `needs_permission` never becomes consent.
-- Answer text, option labels, material and material titles pass the credential floor
-  (`redactContent`, default policy `preserve`) before the model sees them. Material carries the
-  provenance `human-supplied`, a digest, its size and whether the floor changed it.
+- Answer text, material and material titles pass the credential floor (`redactContent`, default
+  policy `preserve`) before the model sees them. The model-written question, why, reference and
+  options pass the same floor before they are stored and shown, so option labels in an answer are
+  floored too; the repeat digest is taken from the call as the model sent it. Material carries the
+  provenance `human-supplied`, a digest, its size and whether the floor changed its text or title.
 - The person never types credentials into a request. The description says so, and the floor removes
   credential shapes that arrive anyway.
 - The question, the why, the reference, option labels and `context.asker` labels are untrusted plain
   text. A surface shows them as text, never as markup or links, and never logs them. Asker labels
   (for example the MCP `clientInfo` name and version, or the model's display name) are dropped when
-  they are too long, blank or carry control characters.
+  they are too long, blank, not well-formed or carry control characters.
 - Request ids are unguessable (`randomUUID`); knowing an id is no authority beyond answering on its
   own surface.
 - No call depends on the process that made an earlier call. Channel `present` and `withdraw` must
@@ -100,34 +114,55 @@ Rules apply in this fixed order:
    covers the kind, the question, the reference and the options. It normalizes text by NFC and by
    collapsing whitespace only, and keeps upper and lower case, so the same question about another
    reference or with other options is asked again.
-4. While a request is open, a further call answers `duplicate` with the open request id. If that
-   request was never shown, it is shown again.
-5. A run that has reached its limit answers `budget_exhausted` (default 20 requests per run,
-   configurable with a positive integer).
+4. While a request is open, a further call answers `duplicate` with the open request id.
+5. A run that has reached its limit answers `budget_exhausted` (default 20 requests per run).
+
+Before these rules, every call of a run shows the run's open request again if no channel has
+accepted it yet; `resume` of a pending request and `recover` do the same.
 
 Material is bounded: at most 8 pieces, 2 MiB each and 8 MiB per answer. Material outside these
 bounds is rejected as a whole with `material_rejected`, and the request stays open.
 
+A composition may raise every limit and never lower one below its default (owner decision "no
+work-ending limits"); `createAskHumanOwner` refuses a lower value. Only the package's own tests
+reach lower limits, through a seam that the package entry does not export.
+
 ### D6 — Activity Log and failure kinds
 
 `ask-human.request` records each phase: requested, answered, declined, dismissed, duplicate,
-budget-exhausted, run-ended, resumed, saved-to-pod and refused. `ask-human.request.failed` records
-six closed failure kinds:
+budget-exhausted, run-ended, resumed, saved-to-pod, refused (a malformed call), response-refused
+and resume-refused (with the closed `refusal` `unknown_request`, `already_settled` or
+`invalid_response`), and recovered (with the open and unshown counts). A saved-to-pod line is
+written whenever the person asked to save material, with `savedToPod: false` when nothing was
+saved, also when the composition binds no `MaterialSink`. `ask-human.request.failed` records eight
+closed failure kinds:
 
-| Failure kind        | Error kind          | What happens                                                    |
-| ------------------- | ------------------- | --------------------------------------------------------------- |
-| `store-write`       | `write-failed`      | The call throws `AskHumanUnavailableError`; nothing is shown.   |
-| `resume`            | `unavailable`       | The call throws `AskHumanUnavailableError`.                     |
-| `material-rejected` | `validation-failed` | The response is refused; the request stays open.                |
-| `channel-present`   | `unavailable`       | The request stays pending and is shown on the next ask/recover. |
-| `channel-withdraw`  | `unavailable`       | The run still ends or stops.                                    |
-| `material-sink`     | `write-failed`      | The answer stands; the saved-to-pod line says not saved.        |
+| Failure kind        | Error kind          | Level | What happens                                                                                            |
+| ------------------- | ------------------- | ----- | ------------------------------------------------------------------------------------------------------- |
+| `store-read`        | `read-failed`       | error | A store read failed; the call throws `AskHumanUnavailableError`.                                        |
+| `store-write`       | `write-failed`      | error | A commit failed; the call throws `AskHumanUnavailableError`; an unstored request is never shown.        |
+| `store-contention`  | `conflict`          | error | Concurrent writers kept winning past the retry bound; the call throws `AskHumanContentionError`.        |
+| `resume`            | `unavailable`       | error | Any store failure while resuming; the call throws `AskHumanUnavailableError`.                           |
+| `material-rejected` | `validation-failed` | warn  | The response is refused; the request stays open.                                                        |
+| `channel-present`   | `unavailable`       | warn  | The request stays pending and is shown again on the next call of its run, a resume or recover.          |
+| `channel-withdraw`  | `unavailable`       | warn  | The run still ends or stops.                                                                            |
+| `material-sink`     | `write-failed`      | warn  | The answer stands; the saved-to-pod line says not saved.                                                |
+
+A failed write that only marks a shown request as shown is logged as `store-write`, and the call
+goes on: the person already sees the card.
 
 Lines carry ids, digests, closed kinds, counts and durations, never the question, the why, the
-answer, the reference, titles, file names, paths or URLs. All lines of one request share the
-correlation id of the call that asked. A failing log sink never fails the request; the loss is
-counted as `port-sink-failed`. The failure class `ask-human-request` binds both operations, and a
-fault-injection test proves each failure kind with a persisted line.
+answer, the reference, titles, file names, paths or URLs, and never a request id a caller chose for
+an unknown request. A line's correlation id is always the call that writes it. Lines written by
+`ask` keep that call's own parent correlation; a line about a stored request written by another
+call (respond, resume, stop asking, end run, recover) carries the asking call's correlation id as
+its parent, so the lines of one request join. A failing log sink never fails the request; the loss
+is counted as `port-sink-failed`. A hostile error only shortens the cause chain; the failure line is
+still written. The failure class `ask-human-request` binds both operations, and a fault-injection
+test proves each failure kind with a persisted line.
+
+The `requestDigest` is an unsalted SHA-256 of the normalized call. It joins the lines of one
+request and must stay stable across processes, so it is not salted; it is a digest, never text.
 
 ### D7 — Distribution name
 

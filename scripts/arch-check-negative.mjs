@@ -197,7 +197,7 @@ const EXPECTED_IMPORT_POLICY_RULE_COUNTS = {
   "adr-0185-provider-no-host": 5,
   "adr-0185-server-connector-runtime-package-export": 2,
   "adr-0186-standalone-connector-governed-egress": 3,
-  "adr-0188-ask-human-no-io": 2,
+  "adr-0188-ask-human-no-io": 3,
   "gen-arch-coding-runtime-restricted-egress": 1,
   "adr-0112-provider-runtime-no-internal-bypass": 3,
 };
