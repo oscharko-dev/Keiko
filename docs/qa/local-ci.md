@@ -54,7 +54,9 @@ reason. A command added to a step of a Linux job is included without a change he
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
 macOS and Windows jobs and of repository actions are not read. Coverage, package surface and quality
 measurements, and checks that need a token, stay out; `-- --list` names each. Commit first: it refuses uncommitted
-work, because that is not what you push. The result covers your branch as it is, so fetch and merge `dev`
+work, because that is not what you push. It runs in two stages: first what has turned pull requests red,
+then the slow checks that have not (formatting, the Activity Log, the supply chain, the native type check).
+After the first stage it says what is red and what is still unchecked. The result covers your branch as it is, so fetch and merge `dev`
 first; the command warns when the fetched `dev` has commits the branch lacks.
 
 ## Where the checks come from

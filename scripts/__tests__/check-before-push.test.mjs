@@ -489,6 +489,21 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     }
   }, 30_000);
 
+  it("reports the first stage before it runs the slow checks", async () => {
+    checkout({ "format:check": 'node -e ""' });
+    writeFileSync(
+      join(root, ".github", "workflows", "ci.yml"),
+      workflow("npm run format:check\nnpm run check:a"),
+    );
+    git("add", ".");
+    git("commit", "--quiet", "-m", "slow check");
+    expect(await main([], root)).toBe(0);
+    const stage = printed.indexOf("Stage 1 of 2 finished");
+    expect(printed).toContain("Not checked yet, running now: npm run format:check.");
+    expect(printed.indexOf("✔ npm run check:a")).toBeLessThan(stage);
+    expect(printed.indexOf("✔ npm run format:check")).toBeGreaterThan(stage);
+  }, 60_000);
+
   it("says so when it found no test that only reads the repository", async () => {
     checkout();
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");

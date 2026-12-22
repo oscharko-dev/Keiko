@@ -353,8 +353,21 @@ export async function main(argv, cwd) {
   }
 }
 
+// These take minutes and were not red in any pull request run of 2026-12-20 to 22, so they come second.
+// The order is all this decides: every planned command runs, and a new one runs in the first stage.
+const SECOND_STAGE =
+  /format:check|check:activity-log|check:workspace-supply-chain|typecheck:native/u;
+
+function summarizeFirstStage(failed, second, started) {
+  const minutes = String(Math.max(1, Math.round((Date.now() - started) / 60_000)));
+  const state = failed.length === 0 ? "green so far" : `RED: ${failed.join(", ")}`;
+  console.log(`\nStage 1 of 2 finished after ${minutes} min, ${state}.`);
+  console.log(`Not checked yet, running now: ${second.join(", ")}.\n`);
+}
+
 /** Builds, runs every planned command and returns the exit code. */
 async function judge(planned, { base, evidence, git, cwd }) {
+  const started = Date.now();
   const environment = { QUALITY_BASE_SHA: base, KEIKO_EVIDENCE_DIR: evidence };
   const context = { cwd, environment };
   // A command that builds the packages again would break the ones reading them, so it runs alone.
@@ -363,10 +376,16 @@ async function judge(planned, { base, evidence, git, cwd }) {
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
   const others = planned.run.filter((command) => !alone.includes(command));
-  failed.push(...(await runAll(others, context, parallel)));
+  const second = others.filter((command) => SECOND_STAGE.test(command));
+  const first = others.filter((command) => !second.includes(command));
+  failed.push(...(await runAll(first, context, parallel)));
   // Alone: the test runner uses the machine by itself.
   const tests = readingTests(cwd);
   failed.push(...(await runReadingTests(tests, context)));
+  if (second.length > 0) {
+    summarizeFirstStage(failed, second, started);
+    failed.push(...(await runAll(second, context, parallel)));
+  }
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
   return conclude(failed, planned.leftOut, unchecked);
