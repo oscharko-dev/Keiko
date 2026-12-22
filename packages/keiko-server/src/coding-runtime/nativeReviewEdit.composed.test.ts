@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { _setEditorAgentPatchWriterForTests } from "../editor/agentRoutes.js";
 import type { CodingToolProducerBinding as RunBinding } from "./codingToolFacadePorts.js";
@@ -169,9 +170,15 @@ async function listenComposedBff(
             })
         : { decision: "denied" },
   } as unknown as UiHandlerDeps;
-  return connectWorkbenchReview(root, RUN_ID, handlerDeps, (close) => {
-    servers.push(close);
-  });
+  return connectWorkbenchReview(
+    createPairedBrowserFixture(),
+    root,
+    RUN_ID,
+    handlerDeps,
+    (close) => {
+      servers.push(close);
+    },
+  );
 }
 
 const request: Extract<CodingToolActionRequest, { action: "edit" }> = {

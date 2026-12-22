@@ -16,10 +16,15 @@ import {
   EditorAgentHttpClient,
 } from "@oscharko-dev/keiko-tools";
 import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
-import { createPairedBrowserFixture } from "./paired-browser.js";
+import type { CodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
 import { buildRedactor, type UiHandlerDeps } from "../index.js";
 import { createRunRegistry } from "../runs.js";
 import { createUiServer, UI_HOST } from "../server.js";
+
+interface ReviewBrowser {
+  readonly channel: CodingAppSessionChannel;
+  readonly fetch: (input: string | URL, init?: RequestInit) => Promise<Response>;
+}
 
 export interface WorkbenchReview {
   readonly register: (root: string, runId: string) => Promise<Response>;
@@ -55,12 +60,12 @@ function headlessSnapshot(sessionId: string, root: string): EditorAgentSessionSn
 }
 
 export async function connectWorkbenchReview(
+  pairedBrowser: ReviewBrowser,
   root: string,
   runId: string,
   deps: Partial<UiHandlerDeps>,
   onClose: (close: () => Promise<void>) => void,
 ): Promise<WorkbenchReview> {
-  const pairedBrowser = createPairedBrowserFixture();
   const handlerDeps = {
     autonomousDeliveryDeploymentCeiling: "autonomous-delivery",
     env: {},
@@ -114,7 +119,7 @@ function reviewReply(pending: EditorAgentAction, accept: boolean): EditorAgentAc
 function postSnapshot(
   origin: string,
   session: EditorAgentSessionSnapshot,
-  pairedBrowser: ReturnType<typeof createPairedBrowserFixture>,
+  pairedBrowser: ReviewBrowser,
 ): Promise<Response> {
   return pairedBrowser.fetch(`${origin}/api/editor/agent/snapshot`, {
     method: "POST",
@@ -130,7 +135,7 @@ function postSnapshot(
 async function pairedEditor(
   origin: string,
   session: EditorAgentSessionSnapshot,
-  pairedBrowser: ReturnType<typeof createPairedBrowserFixture>,
+  pairedBrowser: ReviewBrowser,
 ): Promise<{ readonly capability: string; readonly nextAction: () => Promise<EditorAgentAction> }> {
   const registered = await postSnapshot(origin, session, pairedBrowser);
   expect(registered.status).toBe(200);

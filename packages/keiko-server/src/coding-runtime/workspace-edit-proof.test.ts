@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { deferred } from "../_support.js";
 import {
   codingToolEditPresentation,
@@ -474,6 +475,7 @@ async function setup(
   const review =
     mode === "governed-assist"
       ? await connectWorkbenchReview(
+          createPairedBrowserFixture(),
           root,
           runId,
           {
