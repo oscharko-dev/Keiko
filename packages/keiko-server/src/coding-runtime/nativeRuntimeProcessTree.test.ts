@@ -252,12 +252,35 @@ describe("NativeRuntimeTree Windows transcript", () => {
     await drained;
     await expect(proof).resolves.toBe(false);
     await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+    await expect(tree.reconcileExit()).resolves.toBe(false);
     expect(tree.hasReapProof()).toBe(false);
     expect(tree.runtimeExitCode(0)).toBeNull();
     expect(tree.rootExitCode()).toBeUndefined();
     expect(tree.resourceLimitReason()).toBeUndefined();
     expect(reaped).not.toHaveBeenCalled();
     expect(reconcileJob).not.toHaveBeenCalled();
+  });
+
+  it("checks a clean launch at the deadline only on recovery and retains a failed check", async () => {
+    const h = harness();
+    const reconcileJob = vi.fn(() => Promise.resolve(false));
+    const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32", { reconcileJob });
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      h.controlOutput.write(launch);
+      const waiting = tree.waitForProof(1_000);
+      now.mockReturnValue(1_000);
+      h.emitExit(null);
+      h.controlOutput.end();
+      await expect(waiting).resolves.toBe(false);
+      expect(reconcileJob).not.toHaveBeenCalled();
+      await expect(tree.reconcileExit()).resolves.toBe(false);
+      await expect(tree.reconcileExit()).resolves.toBe(false);
+      await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+      expect(reconcileJob).toHaveBeenCalledExactlyOnceWith(1_000);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("withholds the Windows transcript until the final byte has drained", async () => {
@@ -293,6 +316,7 @@ describe("NativeRuntimeTree Windows transcript", () => {
       if (fault === "close") h.controlOutput.destroy();
       else h.controlOutput.end();
       await expect(tree.waitForProof(1_000)).resolves.toBe(false);
+      await expect(tree.reconcileExit()).resolves.toBe(false);
       expect(tree.runtimeExitCode(0)).toBeNull();
       expect(reaped).not.toHaveBeenCalled();
       expect(reconcileJob).not.toHaveBeenCalled();

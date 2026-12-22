@@ -1091,10 +1091,80 @@ describe("loss of the Windows supervisor after launch", () => {
     expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
   });
 
+  async function expectOriginalJobRecovery(
+    setup: WindowsSetup,
+    tree: RuntimeProcessTree,
+  ): Promise<void> {
+    setup.spawnHelper.mockImplementationOnce(() => {
+      const verifier = new FakeHelper();
+      queueMicrotask(() => {
+        verifier.emit("exit", 0);
+        verifier.controlOutput.end(jobReply(2));
+      });
+      return verifier;
+    });
+    const [recovered, joined] = await Promise.all([
+      setup.supervisor.reconcile(tree),
+      setup.backend.reconcileTreeExit(tree),
+    ]);
+    expect(joined).toBe(true);
+    if (recovered.status !== "reaped") throw new Error("expected a complete job receipt");
+    const { runId, treeBindingId, recoveryHandle } = setup.request;
+    expect(verifyRuntimeReapReceipt(recovered.receipt, runId, treeBindingId)).toBe(true);
+    expect(recovered.receipt.treeId).toBe(recoveryHandle);
+    expect(tree.runtimeExitCode?.(0)).toBeNull();
+    expect(await setup.supervisor.reconcile(tree)).toEqual(recovered);
+    expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+    expect(setup.spawnHelper.mock.calls[1]?.[1]).toEqual(["--reconcile", recoveryHandle]);
+    expect(setup.activityLog.events).toContainEqual(
+      expect.objectContaining({
+        op: "runtime.confinement.job-reconciled",
+        correlationId: runId,
+        extra: expect.objectContaining({ proofSource: "helper", outcome: "proven" }) as unknown,
+      }),
+    );
+  }
+
+  it.each(["missing", "damaged", "complete"] as const)(
+    "reconciles an exited helper only after both waits and clean EOF with a %s original receipt",
+    async (receipt) => {
+      const { setup, child, tree, os } = await started();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        for (const signal of ["graceful", "force"] as const) {
+          setup.supervisor.terminate(tree, signal);
+          const waiting = setup.supervisor.waitForCompleteTreeExit(tree, 1_000);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(await waiting).toEqual({ status: "recovery-required" });
+        }
+        expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+        const drained = once(child.controlOutput, "end");
+        child.emit("exit", receipt === "complete" ? 0 : null);
+        expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+        if (receipt === "complete") child.controlOutput.write(jobReply(2));
+        if (receipt === "damaged") child.controlOutput.write(jobReply(2).subarray(0, 7));
+        child.controlOutput.end();
+        await drained;
+        expect(setup.spawnHelper).toHaveBeenCalledOnce();
+        if (receipt === "missing") await expectOriginalJobRecovery(setup, tree);
+        else {
+          const result = await setup.supervisor.reconcile(tree);
+          expect(result.status).toBe(receipt === "complete" ? "reaped" : "recovery-required");
+          expect(setup.spawnHelper).toHaveBeenCalledOnce();
+        }
+        expect(os.spawned).toEqual([]);
+        expect(os.killed).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   // Use real source hashing, copy writes and cleanup on every host. Only the Windows security
   // boundary and the passage of time are controlled here.
   async function duringReconciliation(
     check: (setup: WindowsSetup, tree: RuntimeProcessTree) => Promise<void>,
+    expiry: "before-dispatch" | "dispatched" = "dispatched",
   ): Promise<void> {
     const { setup, child, tree } = await started();
     const drained = once(child.controlOutput, "end");
@@ -1117,7 +1187,19 @@ describe("loss of the Windows supervisor after launch", () => {
           errorKind: "timeout",
         }),
       );
-      expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+      expect(await setup.backend.waitForCompleteTreeExit(tree, 1_000)).toBe(false);
+      if (expiry === "before-dispatch") {
+        expect(setup.spawnHelper).toHaveBeenCalledOnce();
+        vi.mocked(custody.prepareWindowsHelperCopyCustody).mockResolvedValue({
+          root: dirname(setup.paths.helper),
+          protect: () => Promise.resolve(),
+          attest: () => Promise.resolve(),
+        });
+        await expectOriginalJobRecovery(setup, tree);
+      } else {
+        expect(await setup.backend.reconcileTreeExit(tree)).toBe(false);
+        expect(setup.spawnHelper).toHaveBeenCalledTimes(2);
+      }
     } finally {
       Object.defineProperty(process, "platform", { value: platform });
       vi.restoreAllMocks();
@@ -1158,7 +1240,7 @@ describe("loss of the Windows supervisor after launch", () => {
       } finally {
         release.resolve(undefined);
       }
-    });
+    }, "before-dispatch");
   });
 
   it("discards a verified copy if elapsed time expires before reconciliation dispatch", async () => {
@@ -1188,7 +1270,7 @@ describe("loss of the Windows supervisor after launch", () => {
       expect(await setup.backend.waitForCompleteTreeExit(tree, 1_000)).toBe(false);
       expect(setup.spawnHelper).toHaveBeenCalledOnce();
       await expectDiscardedOnce(directory);
-    });
+    }, "before-dispatch");
   });
 
   it.each(["control", "creation"] as const)(

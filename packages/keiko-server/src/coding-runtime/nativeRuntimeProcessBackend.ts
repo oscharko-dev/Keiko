@@ -77,6 +77,7 @@ import {
 import { confirmWindowsJobExit, WindowsJobObservation } from "./windowsRuntimeReconciliation.js";
 import {
   NativeRuntimeTree,
+  type NativeJobCheckResult,
   type NativeRuntimeHelperProcess,
   type MacosProcessGuardUnavailable,
 } from "./nativeRuntimeProcessTree.js";
@@ -525,7 +526,7 @@ function spawnWindowsGateway(
     recheckJob: async (): Promise<boolean> =>
       observation.refused && (await checkObservedJob(options, runId, observation)),
     controlWriteFailed: observeControlFailure(options.activityLog, runId),
-    reconcileJob: (remainingMs): Promise<boolean> =>
+    reconcileJob: (remainingMs): Promise<NativeJobCheckResult> =>
       reconcileWindowsJob(options, runId, recoveryHandle, remainingMs, observation),
     launchSweep: (sweep): void => {
       recordWindowsStaleGrantsSwept(options.activityLog, request.runId, sweep);
@@ -568,13 +569,14 @@ async function reconcileWindowsJob(
   recoveryHandle: string,
   remainingMs: number,
   observation: WindowsJobObservation,
-): Promise<boolean> {
+): Promise<NativeJobCheckResult> {
   const deadlineAtMs = performance.now() + remainingMs;
+  const check = { dispatched: false };
   let proven = false;
   try {
     const { helperPath, expectedHelperSha256, spawnHelper } = options;
     if (expectedHelperSha256 === undefined || !/^[0-9a-f]{32}$/u.test(recoveryHandle)) return false;
-    // Custody, creation and the control receipt share the time left by the original tree.
+    // Custody, creation and the control receipt share one deadline on each permitted check.
     proven = await raceAbortDeadline(
       async ({ signal }) => {
         const copy = await prepareVerifiedHelperExecutionCopy(
@@ -585,31 +587,50 @@ async function reconcileWindowsJob(
             correlationId: runId,
           },
         );
-        const prepared = preparedNativeHelper(copy, runId, {
+        return checkWindowsJobCopy(copy, spawnHelper, recoveryHandle, runId, {
           signal,
           beforeSpawn: () => {
             if (performance.now() >= deadlineAtMs) throw new AbortDeadlineRaceError("timeout");
+            check.dispatched = true;
           },
         });
-        try {
-          const args = ["--reconcile", recoveryHandle];
-          const child = spawnHelperCopy(copy, spawnHelper, args, runId, prepared);
-          return await confirmWindowsJobExit(child, signal);
-        } catch (error) {
-          if (error instanceof HelperNotCreated) throw await error.creationError;
-          throw error;
-        }
       },
       { deadlineAtMs, nowMs: () => performance.now() },
     );
   } catch (error) {
     recordNativeConfinementFailure(options.activityLog, runId, error);
+    if (
+      !check.dispatched &&
+      error instanceof AbortDeadlineRaceError &&
+      error.reason === "timeout"
+    ) {
+      recordJobCheck(options.activityLog, runId, "helper", false);
+      return "expired-before-dispatch";
+    }
     if (error instanceof Error && "code" in error && isCreationRefusal(error.code)) {
       observation.refused = true;
       return checkObservedJob(options, runId, observation, deadlineAtMs);
     }
   }
   return recordJobCheck(options.activityLog, runId, "helper", proven);
+}
+
+async function checkWindowsJobCopy(
+  copy: VerifiedHelperExecutionCopy,
+  spawnHelper: NativeRuntimeHelperSpawn,
+  recoveryHandle: string,
+  runId: string,
+  admission: RuntimeSpawnAdmission,
+): Promise<boolean> {
+  const prepared = preparedNativeHelper(copy, runId, admission);
+  try {
+    const args = ["--reconcile", recoveryHandle];
+    const child = spawnHelperCopy(copy, spawnHelper, args, runId, prepared);
+    return await confirmWindowsJobExit(child, admission.signal);
+  } catch (error) {
+    if (error instanceof HelperNotCreated) throw await error.creationError;
+    throw error;
+  }
 }
 
 async function checkObservedJob(

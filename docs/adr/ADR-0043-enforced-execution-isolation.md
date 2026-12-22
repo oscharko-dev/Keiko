@@ -1488,7 +1488,9 @@ have seen the live supervisor parented to the server and at least one descendant
 After the original control channel drains cleanly, a fresh process table must exclude those
 identities and any newly linked descendants. This observation sends no signals and supplies no
 runtime exit code. Explicit recovery can request another observation. A malformed receipt or a
-live supervisor never qualifies for this path.
+live supervisor never qualifies for this path. If shutdown expired before a verifier was
+dispatched, explicit recovery can request the first check of the original job with the
+original wait budget. A timeout after dispatch does not qualify for another dispatch.
 
 The fallback uses a separate Windows PowerShell process for each runtime tree. Starting it for
 every snapshot can consume the shutdown budget before the final query runs. Each request sends

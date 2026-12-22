@@ -137,10 +137,17 @@ export interface NativeRuntimeLaunchSweep {
   readonly profilesFailed: number;
 }
 
+function positiveWaitBudget(timeoutMs: number): number | undefined {
+  return Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : undefined;
+}
+
+// Only a deadline before helper dispatch leaves the original job check unattempted.
+export type NativeJobCheckResult = boolean | "expired-before-dispatch";
+
 /** What the supervisor of a tree reports about it, as it reports it. */
 export interface NativeRuntimeTreeObserver {
   readonly recheckJob?: () => Promise<boolean>;
-  readonly reconcileJob?: (remainingMs: number) => Promise<boolean>;
+  readonly reconcileJob?: (remainingMs: number) => Promise<NativeJobCheckResult>;
   readonly launched?: () => void;
   readonly controlWriteFailed?: (error: unknown, durationMs: number) => void;
   readonly launchSweep?: (sweep: NativeRuntimeLaunchSweep) => void;
@@ -196,7 +203,8 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private pendingReap: ReapProof | undefined;
   private proved = false;
   private helperExited = false;
-  private reconciliation?: Promise<boolean>;
+  private recoveryBudgetMs: number | undefined;
+  private reconciliation?: Promise<NativeJobCheckResult>;
   private recheck: Promise<boolean> | undefined;
   // A launch response arrived: the supervisor created the tree, so no refusal can prove it absent.
   private launched = false;
@@ -292,24 +300,39 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   }
 
   public async waitForProof(timeoutMs: number): Promise<boolean> {
+    this.recoveryBudgetMs ??= positiveWaitBudget(timeoutMs);
     const started = performance.now();
     const proven = await this.waitForNativeProof(timeoutMs);
     if (proven || !this.canReconcile() || !this.observer.reconcileJob) return proven;
     const remaining = Math.floor(timeoutMs - (performance.now() - started));
     if (!Number.isSafeInteger(remaining) || remaining <= 0) return false;
     this.reconciliation ??= this.observer.reconcileJob(remaining);
-    this.proved = await this.reconciliation;
+    if ((await this.reconciliation) === true) this.proved = true;
     return this.proved;
   }
 
   /** Only an explicit recovery request can ask for fresh evidence after the first attempt. */
-  public async reconcileExit(): Promise<boolean> {
-    if (this.proved || !this.canReconcile() || !this.observer.recheckJob) return this.proved;
-    if (await this.reconciliation) return true;
-    this.recheck ??= this.observer.recheckJob().finally(() => {
+  public reconcileExit(): Promise<boolean> {
+    if (this.proved || !this.canReconcile()) return Promise.resolve(this.proved);
+    this.recheck ??= this.recoverJob().finally(() => {
       this.recheck = undefined;
     });
-    this.proved = await this.recheck;
+    return this.recheck;
+  }
+
+  private async recoverJob(): Promise<boolean> {
+    const first = this.reconciliation === undefined ? undefined : await this.reconciliation;
+    if (first === true || this.proved) return true;
+    if (!this.canReconcile()) return false;
+    if (first === false) {
+      // Only a refused helper creation can use the previously observed process family.
+      this.proved = (await this.observer.recheckJob?.()) === true;
+    } else if (this.recoveryBudgetMs !== undefined && this.observer.reconcileJob) {
+      // A late EOF or expired preparation left no dispatched check. Reuse the original
+      // shutdown budget and the callback bound to this run's job, even on a later recovery.
+      this.reconciliation = this.observer.reconcileJob(this.recoveryBudgetMs);
+      this.proved = (await this.reconciliation) === true;
+    }
     return this.proved;
   }
 
