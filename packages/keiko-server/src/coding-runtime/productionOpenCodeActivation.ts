@@ -291,7 +291,10 @@ export interface ProductionOpenCodeActivationInput {
     "waitForObservedRequest" | "verifyObserved" | "clear" | "toolProfile" | "bindContinuationRoute"
   > &
     Partial<
-      Pick<OpenCodeGatewayReadinessRegistry, "bindMappedMcpTools" | "mappedMcpReadinessRejected">
+      Pick<
+        OpenCodeGatewayReadinessRegistry,
+        "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
+      >
     >;
   readonly resolveGatewayRunMetadata?:
     ((modelId: string) => CodingWorkbenchSidecarGatewayRunMetadata | undefined) | undefined;

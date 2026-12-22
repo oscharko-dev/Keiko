@@ -3,6 +3,7 @@ import {
   GATEWAY_NATIVE_EXACT_CONTENT_TOOLS,
   isGatewayNativeToolAdvertisement,
   isGatewayMappedMcpToolName,
+  isGatewayMappedWindowsShell,
   toolArgumentLimitsByToolName,
   type GatewayNativeToolAdvertisement,
   type GatewayToolAdvertisement,
@@ -370,27 +371,35 @@ function captureAdvertisementValue(input: unknown): unknown {
   return kind === "bound" ? captureCatalogBinding(input) : captureCatalogEnvelope(input);
 }
 
-function capturedMcpAdvertisement(input: object): GatewayToolCatalogAdvertisement | undefined {
-  if (!Object.hasOwn(input, "runtimeMcpTools")) return undefined;
+function capturedRuntimeAdvertisement(input: object): GatewayToolCatalogAdvertisement | undefined {
+  const hasMcp = Object.hasOwn(input, "runtimeMcpTools");
+  const hasShell = Object.hasOwn(input, "runtimeWindowsShell");
+  if (!hasMcp && !hasShell) return undefined;
   requireBridge(
-    Reflect.ownKeys(input).length === BOUND_ADVERTISEMENT_KEYS.length + 1 &&
+    Reflect.ownKeys(input).length ===
+      BOUND_ADVERTISEMENT_KEYS.length + Number(hasMcp) + Number(hasShell) &&
       BOUND_ADVERTISEMENT_KEYS.every((key) => Object.hasOwn(input, key)),
     "projection-mismatch",
   );
   const mapped = capturedAdvertisement(
     Object.fromEntries(BOUND_ADVERTISEMENT_KEYS.map((key) => [key, dataField(input, key)])),
   );
-  const mcp = captureAdvertisementValue(dataField(input, "runtimeMcpTools"));
-  requireBridge(
-    mapped.kind === "bound" && isGatewayNativeToolAdvertisement(mcp),
-    "projection-mismatch",
-  );
-  return Object.freeze({ ...mapped, runtimeMcpTools: mcp });
+  requireBridge(mapped.kind === "bound", "projection-mismatch");
+  const capture = (key: string): GatewayNativeToolAdvertisement => {
+    const value = captureAdvertisementValue(dataField(input, key));
+    requireBridge(isGatewayNativeToolAdvertisement(value), "projection-mismatch");
+    return value;
+  };
+  return Object.freeze({
+    ...mapped,
+    ...(hasMcp ? { runtimeMcpTools: capture("runtimeMcpTools") } : {}),
+    ...(hasShell ? { runtimeWindowsShell: capture("runtimeWindowsShell") } : {}),
+  });
 }
 
 function capturedAdvertisement(input: unknown): GatewayToolAdvertisement {
   if (typeof input === "object" && input !== null) {
-    const extended = capturedMcpAdvertisement(input);
+    const extended = capturedRuntimeAdvertisement(input);
     if (extended !== undefined) return extended;
   }
   const frozen = frozenBoundAdvertisement(input);
@@ -953,10 +962,11 @@ function bridge(
   });
 }
 
-function mappedMcpBridge(
+function mappedRuntimeBridge(
   normalizer: ToolInvocationNormalizer,
   mapped: GatewayToolCatalogBridge,
-  mcp: GatewayNativeToolAdvertisement,
+  channel: "mcp" | "windows-shell",
+  runtime: GatewayNativeToolAdvertisement,
   now: () => number,
   log: ModelGatewayLogSink,
 ): GatewayToolCatalogBridge {
@@ -965,15 +975,18 @@ function mappedMcpBridge(
     ...projection.tools.map(({ alias }) => alias.toLowerCase()),
     ...projection.nativeExtensions.map(({ alias }) => alias.toLowerCase()),
   ]);
-  const names = new Set(mcp.tools.map(({ name }) => name));
+  const names = new Set(runtime.tools.map(({ name }) => name));
+  const admitted =
+    channel === "windows-shell"
+      ? isGatewayMappedWindowsShell(runtime.tools)
+      : runtime.tools.every(({ name }) => isGatewayMappedMcpToolName(name));
   requireBridge(
     projection.profile.id === "opencode" &&
-      mcp.tools.every(
-        ({ name }) => isGatewayMappedMcpToolName(name) && !reserved.has(name.toLowerCase()),
-      ),
+      admitted &&
+      runtime.tools.every(({ name }) => !reserved.has(name.toLowerCase())),
     "projection-mismatch",
   );
-  const transport = nativeBridge(mcp, now, log);
+  const transport = nativeBridge(runtime, now, log);
   const tools = Object.freeze([...mapped.tools, ...transport.tools]);
   const bind = (call: NormalizedToolCall): NormalizedToolCall => {
     const name = dataField(call, "name");
@@ -987,7 +1000,8 @@ function mappedMcpBridge(
     bind,
     bindCalls: (calls: readonly NormalizedToolCall[]): readonly NormalizedToolCall[] =>
       Object.freeze(captureCallBatch(normalizer, calls, log).map(bind)),
-    isExactContentTool: mapped.isExactContentTool,
+    isExactContentTool: (name: string): boolean =>
+      names.has(name) ? transport.isExactContentTool(name) : mapped.isExactContentTool(name),
   });
 }
 
@@ -998,16 +1012,16 @@ function recordBoundOffer(
   toolCount: number,
   now: number,
 ): void {
-  const { runtimeMcpTools: mcp, offered } = advertisement;
-  const digest = normalizer.binding.projection.projectionDigest;
-  const mappedExpiresAt = Date.parse(offered.expiresAt);
-  const expiresAt =
-    mcp === undefined
-      ? mappedExpiresAt
-      : Math.min(mappedExpiresAt, Date.parse(mcp.offered.expiresAt));
+  let digest: string = normalizer.binding.projection.projectionDigest;
+  let expiresAt = Date.parse(advertisement.offered.expiresAt);
+  for (const runtime of [advertisement.runtimeMcpTools, advertisement.runtimeWindowsShell]) {
+    if (runtime === undefined) continue;
+    digest = sha256Hex(digest + runtime.toolSetDigest);
+    expiresAt = Math.min(expiresAt, Date.parse(runtime.offered.expiresAt));
+  }
   log.write(
     activityLogEvent(TOOL_CATALOG_PROJECTED_OPERATION, toolCatalogEnvelope(log, "info"), {
-      projectionDigest: mcp === undefined ? digest : sha256Hex(digest + mcp.toolSetDigest),
+      projectionDigest: digest,
       toolCount,
       compatibility: advertisement.kind,
       offerRemainingMs: Math.max(0, expiresAt - now),
@@ -1049,9 +1063,11 @@ function prepare(
   }
   const normalizer = normalizerFor(advertisement, clocks.wallNow);
   const tools = definitions(normalizer, now());
-  const mapped = bridge(normalizer, tools, now, log);
-  const mcp = advertisement.runtimeMcpTools;
-  const combined = mcp === undefined ? mapped : mappedMcpBridge(normalizer, mapped, mcp, now, log);
+  let combined = bridge(normalizer, tools, now, log);
+  const { runtimeMcpTools: mcp, runtimeWindowsShell: shell } = advertisement;
+  if (mcp !== undefined) combined = mappedRuntimeBridge(normalizer, combined, "mcp", mcp, now, log);
+  if (shell !== undefined)
+    combined = mappedRuntimeBridge(normalizer, combined, "windows-shell", shell, now, log);
   if (recordProjection)
     recordBoundOffer(log, advertisement, normalizer, combined.tools.length, now());
   return combined;

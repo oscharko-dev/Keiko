@@ -476,6 +476,16 @@ const PINNED_MODEL_VISIBLE_TOOLS = JSON.parse(
   ),
 ) as readonly { readonly name: string; readonly parameters: Readonly<Record<string, unknown>> }[];
 
+const PINNED_NATIVE_TOOLS = JSON.parse(
+  readFileSync(
+    new URL(
+      `./coding-runtime/opencodeToolSchemas.opencode-${OPENCODE_PINNED_VERSION}-advertised.fixture.json`,
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+) as readonly { readonly name: string; readonly parameters: unknown }[];
+
 function pinnedToolSchema(name: string): Readonly<Record<string, unknown>> {
   const tool = PINNED_MODEL_VISIBLE_TOOLS.find((candidate) => candidate.name === name);
   if (tool === undefined) throw new TypeError(`Missing captured OpenCode tool: ${name}`);
@@ -11195,6 +11205,155 @@ function nativeCodeModeRequestTools(): ModelVisibleRequestTool[] {
   return modelVisibleTools(fixture.tools);
 }
 
+describe("direct Windows Workbench shell offers", () => {
+  const RUN = "run-with-windows-shell";
+  const SHELL = modelVisibleTools(PINNED_NATIVE_TOOLS.filter(({ name }) => name === "shell"));
+  const MCP = modelVisibleTools([{ name: "docs_lookup", parameters: { type: "object" } }]);
+  const send = (
+    deps: UiHandlerDeps,
+    tools: ModelVisibleRequestTool[],
+    content = "continue",
+  ): Promise<RouteResult | typeof STREAMING> =>
+    handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({ model: "coding", messages: [{ role: "user", content }], tools }),
+      deps,
+    );
+
+  it("sends the pinned shell, selected MCP and entire mapped catalog through the provider adapter", async () => {
+    resetGatewayInstanceCacheForTests();
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    readiness.bindWindowsShell?.(RUN);
+    readiness.bindMappedMcpTools?.(RUN, [["docs_lookup"]]);
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      undefined,
+      readiness,
+    );
+    const tools = [...modelVisibleTools(), ...SHELL, ...MCP];
+    const sent: ModelVisibleRequestTool[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        if (typeof init?.body !== "string")
+          throw new TypeError("Expected serialized provider request");
+        sent.push((JSON.parse(init.body) as { tools: ModelVisibleRequestTool[] }).tools);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }),
+    );
+    try {
+      const partial = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(
+        await send(deps, [...modelVisibleTools(), ...SHELL], OPENCODE_RUNTIME_READINESS_PROMPT),
+      ).toMatchObject({ status: 403 });
+      expect(await partial).toBe(false);
+      const full = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(await send(deps, tools, OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+        status: 200,
+      });
+      expect(await full).toBe(true);
+      expect(sent).toHaveLength(0);
+      expect(await send(deps, tools)).toMatchObject({ status: 200 });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.map((tool) => tool.function.name).sort()).toEqual(
+        [...OPENCODE_MODEL_VISIBLE_TOOL_NAMES, "shell", "docs_lookup"].sort(),
+      );
+      expect(sent[0]?.find((tool) => tool.function.name === "shell")?.function.parameters).toEqual(
+        SHELL[0]?.function.parameters,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      resetGatewayInstanceCacheForTests();
+    }
+  });
+
+  it("accepts a mapped Plan turn without shell and advertises shell only on a turn that supplies it", async () => {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    readiness.bindWindowsShell?.(RUN);
+    const chat = vi.fn((_request: GatewayRequest) =>
+      Promise.resolve(assistantResponse("azure-coding-model")),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    expect(await send(deps, modelVisibleTools())).toMatchObject({ status: 200 });
+    expect(await send(deps, [...modelVisibleTools(), ...SHELL])).toMatchObject({ status: 200 });
+    const offers = chat.mock.calls.map(([request]) => boundGatewayToolCatalog(request.toolCatalog));
+    expect(offers[0]).not.toHaveProperty("runtimeWindowsShell");
+    expect(offers[1]).not.toHaveProperty("runtimeMcpTools");
+    expect(offers[1]?.runtimeWindowsShell?.tools.map(({ name }) => name)).toEqual(["shell"]);
+  });
+
+  it("binds once per direct run, independently of MCP aliases", () => {
+    for (const profile of ["native", "code-mode"] as const) {
+      expect(() => createOpenCodeGatewayReadinessRegistry(profile).bindWindowsShell?.(RUN)).toThrow(
+        TypeError,
+      );
+    }
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    expect(() => readiness.bindMappedMcpTools?.(RUN, [["shell"]])).toThrow(TypeError);
+    expect(() => readiness.bindWindowsShell?.("")).toThrow(TypeError);
+    readiness.bindWindowsShell?.(RUN);
+    expect(() => readiness.bindWindowsShell?.(RUN)).toThrow(TypeError);
+    readiness.clear(RUN, true);
+    expect(readiness.windowsShellBound?.(RUN)).toBe(true);
+    readiness.clear(RUN);
+    expect(readiness.windowsShellBound?.(RUN)).toBe(false);
+  });
+
+  function previousBinding(
+    kind: string,
+  ): ReturnType<typeof createOpenCodeGatewayReadinessRegistry> {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    if (kind !== "unbound")
+      readiness.bindWindowsShell?.(kind === "wrong-run" ? "another-run" : RUN);
+    if (kind === "retired") readiness.clear(RUN);
+    return readiness;
+  }
+
+  it.each([
+    "unbound",
+    "wrong-run",
+    "retired",
+    "duplicate",
+    "schema",
+    "renamed",
+    "missing-mapped",
+    "oversize",
+  ])("refuses a %s shell offer before provider admission", async (kind) => {
+    const readiness = previousBinding(kind);
+    const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    const tools = modelVisibleTools();
+    if (kind === "missing-mapped") tools.pop();
+    if (kind === "duplicate") tools.push(...SHELL);
+    for (const tool of SHELL) {
+      const definition = tool.function;
+      const parameters =
+        kind === "schema" ? { type: "object", properties: {} } : definition.parameters;
+      const name = kind === "renamed" ? "bash" : definition.name;
+      const description =
+        kind === "oversize"
+          ? "x".repeat(GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxDescriptionChars + 1)
+          : "";
+      const advertised = { name, parameters, description };
+      tools.push({ type: "function", function: advertised });
+    }
+    expect(await send(deps, tools)).toMatchObject({ status: 403 });
+    expect(chat).not.toHaveBeenCalled();
+  });
+});
+
 describe("mapped OpenCode MCP offers", () => {
   const ALIAS = "selected_probe";
   const RUN = "run-with-selected-mcp";
@@ -13970,22 +14129,12 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
   // The REAL native catalog the sidecar sees: the pinned OpenCode advertisement, with its own tool
   // names (`todowrite`, `shell`, …) and parameter schemas.
-  const NATIVE_RECOVERY_TOOLS = (
-    JSON.parse(
-      readFileSync(
-        new URL(
-          `./coding-runtime/opencodeToolSchemas.opencode-${OPENCODE_PINNED_VERSION}-advertised.fixture.json`,
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    ) as readonly { readonly name: string; readonly parameters: unknown }[]
-  )
-    .filter((tool) => !tool.name.startsWith("keiko_"))
-    .map((tool) => ({
-      type: "function" as const,
-      function: { name: tool.name, description: "", parameters: tool.parameters },
-    }));
+  const NATIVE_RECOVERY_TOOLS = PINNED_NATIVE_TOOLS.filter(
+    (tool) => !tool.name.startsWith("keiko_"),
+  ).map((tool) => ({
+    type: "function" as const,
+    function: { name: tool.name, description: "", parameters: tool.parameters },
+  }));
   // The answer observed live (M-1, Gemma 4 31B): a plan written as `<todo>` elements, then the call.
   const GEMMA_MARKUP = `<todo> <todo content="Verify the fix by running npm test" status="in_progress"/> <todo content="Commit the fix" status="pending"/> </todo>\n<shell command="npm test | tail -n 1" />`;
   const QWEN_MARKUP = `<tool_call>\n{"name": "shell", "arguments": {"command": "git commit -am fix"}}\n</tool_call>`;
