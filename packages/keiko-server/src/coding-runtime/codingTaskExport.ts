@@ -323,9 +323,9 @@ function newestWithin(
   for (const message of [...messages].reverse()) {
     used += measure(message);
     if (used > budget) break;
-    kept.unshift(message);
+    kept.push(message);
   }
-  return kept;
+  return kept.reverse();
 }
 
 function distinctRunIds(messages: readonly CodingTaskExportMessage[]): readonly string[] {

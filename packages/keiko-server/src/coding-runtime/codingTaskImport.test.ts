@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import {
   CODING_TASK_EXPORT_SCHEMA,
   CODING_TASK_EXPORT_SCHEMA_VERSION,
+  CODING_TASK_EXPORT_MAX_BYTES,
+  CODING_TASK_IMPORT_MAX_MESSAGES,
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { redact } from "@oscharko-dev/keiko-security";
@@ -482,6 +484,82 @@ describe("coding task import", () => {
         ports({ kind: "too-large" }),
       ),
     ).resolves.toEqual({ kind: "refused", reason: "too-large" });
+  });
+
+  it("refuses more messages than the bound before anything is cleaned or stored", async () => {
+    const store = vi.fn(target() as Exclude<CodingTaskImportTarget, string>);
+    const redactText = vi.fn((value: string) => value);
+    const one = { role: "user", text: "x" } as const;
+    const messages = Array.from({ length: CODING_TASK_IMPORT_MAX_MESSAGES + 1 }, () => one);
+    const { result, sink } = await imported(exportFile(messages), { target: store, redactText });
+    expect(result).toEqual({ kind: "refused", reason: "too-large" });
+    expect(store).not.toHaveBeenCalled();
+    expect(redactText).not.toHaveBeenCalled();
+    expect(lines(sink).at(-1)).toMatchObject({
+      event: "refused",
+      reason: "too-large",
+      source: "keiko-task-export",
+      messageCount: CODING_TASK_IMPORT_MAX_MESSAGES + 1,
+    });
+  });
+
+  // The bound follows from the export's own format: the shortest message it can write, filling the
+  // largest file it can write, still fits.
+  it("takes every file Keiko can export, however short its messages", () => {
+    const maxBytes = CODING_TASK_EXPORT_MAX_BYTES / 256;
+    const messages = Array.from({ length: 1_000 }, (_, index) => ({
+      id: `m-${String(index)}`,
+      chatId: "chat_short",
+      role: "user" as const,
+      content: "x",
+      timestamp: NOW,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }));
+    const built = buildCodingTaskExport(
+      {
+        task: {
+          id: "chat_short",
+          title: "t",
+          projectPath: root,
+          modelId: "m",
+          branch: "",
+          workspaceId: "w",
+          taskId: "t",
+          status: "active",
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+        messages,
+        truncated: false,
+      },
+      {
+        format: "json",
+        maxBytes,
+        redactText: (value) => value,
+        now: () => NOW,
+        keikoVersion: "0.0.0",
+        opencodeRuntimePinnedVersion: OPENCODE_PINNED_VERSION,
+      },
+    );
+    if (built.kind !== "built") throw new Error("Export refused.");
+    expect(built.omittedMessageCount).toBeGreaterThan(0);
+    expect(built.response.messageCount * 256).toBeLessThan(CODING_TASK_IMPORT_MAX_MESSAGES);
+  });
+
+  it("stores whole milliseconds when a transcript's times carry fractions", async () => {
+    const file = transcript([
+      {
+        info: { role: "user", time: { created: NOW - 1.5 } },
+        parts: [{ type: "text", text: "x" }],
+      },
+    ]);
+    const { result } = await imported(file);
+    if (result.kind !== "imported") throw new Error("Import refused.");
+    expect(stored(result.response.task.id).map(({ timestamp }) => timestamp)).toEqual([NOW - 2]);
   });
 
   it("records a failed store with its frames and never the error's message", async () => {

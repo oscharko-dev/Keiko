@@ -26,6 +26,7 @@ import {
 import type {
   CodingHistoryFork,
   CodingHistoryForkPlan,
+  CodingHistoryStore,
   CodingHistoryTaskScope,
 } from "../store/codingHistory.js";
 import type { UiStore } from "../store/types.js";
@@ -495,14 +496,15 @@ export class CodingRuntimeHistory {
     request: CodingTaskExportRequest,
     options: Omit<CodingTaskExportOptions, "format">,
   ): CodingTaskExportResult {
+    let read: ReturnType<CodingHistoryStore["detailReader"]> | undefined;
     return runCodingTaskExport(
       this.log,
       request,
       (before) => {
         const operator = this.operator();
-        return operator === undefined
-          ? undefined
-          : this.store.codingHistory?.detail(request.taskId, operator, before);
+        if (operator === undefined) return undefined;
+        read ??= this.store.codingHistory?.detailReader(request.taskId, operator);
+        return read?.(before);
       },
       options,
       () => {
@@ -666,7 +668,8 @@ export class CodingRuntimeHistory {
 
   /**
    * What a fork of another task would inherit, or `undefined` when it cannot be made: the source is
-   * not this operator's, not in the active workspace, or the fork point is not one of its user turns.
+   * not this operator's, not in the active workspace, or the fork point is not a message the
+   * person wrote.
    */
   public planFork(
     fork: CodingWorkbenchRuntimeForkRequest,

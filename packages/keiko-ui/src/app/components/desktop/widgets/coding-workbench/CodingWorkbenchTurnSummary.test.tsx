@@ -5,7 +5,11 @@ import {
   type CodingWorkbenchRuntimeSnapshot,
   type CodingWorkbenchRuntimeSseEvent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import type { AvailableCodingSafeActivityFeed } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import type {
+  AvailableCodingSafeActivityFeed,
+  CodingSafeActivityTool,
+  CodingSafeActivityVerificationOutcome,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { CodingWorkbenchTurnSummary, turnFacts } from "./CodingWorkbenchTurnSummary";
 
 const schemaVersion = "1" as const;
@@ -171,9 +175,13 @@ describe("Workbench turn summary", () => {
     ]);
   });
 
-  it("keeps every targeted test, which may cover other files", () => {
-    const targeted = (at: string, sequence: number): CodingWorkbenchRuntimeSseEvent => {
-      const event = verification(at, sequence, true);
+  describe("targeted tests, which may each cover other files", () => {
+    const targeted = (
+      at: string,
+      sequence: number,
+      approved = true,
+    ): CodingWorkbenchRuntimeSseEvent => {
+      const event = verification(at, sequence, approved);
       if (event.kind !== "runtime-event" || event.verificationSummary === undefined)
         throw new Error("Expected a verification event.");
       return {
@@ -181,8 +189,33 @@ describe("Workbench turn summary", () => {
         verificationSummary: { ...event.verificationSummary, verifierId: "targeted-test" },
       };
     };
-    const { checks } = turnFacts(baseSnapshot, [targeted(latestAt, 2), targeted(endedAt, 3)], feed);
-    expect(checks.map(({ key }) => key)).toEqual(["check-2", "check-3"]);
+
+    it("keeps every one", () => {
+      const events = [targeted(latestAt, 2), targeted(endedAt, 3)];
+      const { checks } = turnFacts(baseSnapshot, events, feed);
+      expect(checks.map(({ key }) => key)).toEqual(["check-2", "check-3"]);
+    });
+
+    // Review of #4923: both reports took the newest call's outcome, so the cause of the first was
+    // lost, or the second one's was shown for it.
+    it("names each one's own cause", () => {
+      const turn = feed.turns.at(-1);
+      if (turn === undefined) throw new Error("Missing test turn.");
+      const call = (
+        callId: string,
+        verificationOutcome: CodingSafeActivityVerificationOutcome,
+      ): CodingSafeActivityTool => ({
+        callId,
+        tool: "keiko_verification",
+        state: "failed",
+        occurredAt: endedAt,
+        presentation: { verificationOutcome },
+      });
+      const tools = [call("first", "isolation-unavailable"), call("second", "passed")];
+      const events = [targeted(latestAt, 2, false), targeted(endedAt, 3, false)];
+      const { checks } = turnFacts(baseSnapshot, events, { ...feed, turns: [{ ...turn, tools }] });
+      expect(checks.map(({ reason }) => reason)).toEqual(["isolation-unavailable", undefined]);
+    });
   });
 
   it("does not present a report without a single step as a pass", () => {

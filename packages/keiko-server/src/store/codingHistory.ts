@@ -7,7 +7,7 @@ import type {
   CodingHistoryDetail,
   ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { UiStore } from "./types.js";
+import type { NewChatMessage, UiStore } from "./types.js";
 import { invalidRequest, notFound } from "./errors.js";
 import { listRecentMessageRows } from "./messages.js";
 import {
@@ -93,7 +93,7 @@ export interface CodingHistoryForkSource extends CodingHistoryCreateInput {
    * source may belong to it instead. Absent, the source belongs to the new task's workspace.
    */
   readonly sourceScope?: CodingHistoryTaskScope | undefined;
-  /** A user message of the source to fork just before; absent forks the source as it ended. */
+  /** A message the person wrote, to fork just before; absent forks the source as it ended. */
   readonly beforeMessageId?: string;
 }
 
@@ -146,6 +146,8 @@ export interface CodingHistoryStore {
     operatorDigest: string,
     before?: string,
   ) => CodingHistoryDetail | undefined;
+  /** `detail` for a synchronous walk over every page of one task. */
+  readonly detailReader: (id: string, operatorDigest: string) => CodingHistoryPageReader;
   readonly forRun: (runId: string) => CodingHistoryTask | undefined;
   /**
    * The chats of the Coding tasks registered under the repository path: a repository's removal
@@ -354,22 +356,27 @@ const SCHEDULED_NOTE_SOURCE_PREFIX = "scheduled-note:";
 export const CODING_HISTORY_KEIKO_TASK_TYPE = "keiko-continuation";
 const KEIKO_NOTE_SOURCE_PREFIX = "keiko-note:";
 
+/** The second source id that binds a message nobody typed, by who wrote it. */
+function automaticMessageMarker(
+  sourceId: string,
+  taskType: CodingTaskAutomaticMessageType,
+): string {
+  if (taskType === CODING_HISTORY_KEIKO_TASK_TYPE) return `${KEIKO_NOTE_SOURCE_PREFIX}${sourceId}`;
+  return sourceId === INTENT_SOURCE_ID
+    ? SCHEDULED_SOURCE_ID
+    : `${SCHEDULED_NOTE_SOURCE_PREFIX}${sourceId}`;
+}
+
 function markAutomaticMessage(
   db: DatabaseSync,
   runId: string,
   sourceId: string,
   taskType: CodingTaskAutomaticMessageType,
 ): void {
-  let marker =
-    sourceId === INTENT_SOURCE_ID
-      ? SCHEDULED_SOURCE_ID
-      : `${SCHEDULED_NOTE_SOURCE_PREFIX}${sourceId}`;
-  if (taskType === CODING_HISTORY_KEIKO_TASK_TYPE)
-    marker = `${KEIKO_NOTE_SOURCE_PREFIX}${sourceId}`;
   db.prepare(
     `INSERT OR IGNORE INTO coding_history_message_bindings (run_id, source_id, message_id)
        SELECT run_id, ?, message_id FROM coding_history_message_bindings WHERE run_id = ? AND source_id = ?`,
-  ).run(marker, runId, sourceId);
+  ).run(automaticMessageMarker(sourceId, taskType), runId, sourceId);
 }
 
 function beginTask(
@@ -613,9 +620,10 @@ function forkTask(
     const inheritedRun = inheritedRunId(input.runId);
     bindRun(db, store, task.id, inheritedRun, now);
     const fork = { source: input.sourceId, target: task.id, runId: inheritedRun };
-    selection.inherited.forEach((entry, index) => {
-      appendForkMessage(db, store, now, fork, entry, index);
-    });
+    const inherited = selection.inherited.flatMap((entry, index) =>
+      forkedChunks(store, fork.source, entry, index),
+    );
+    appendMessages(db, store, now, { id: fork.target, runId: fork.runId }, inherited);
     bindRun(db, store, task.id, input.runId, now);
     appendMessage(db, store, now, {
       id: task.id,
@@ -628,30 +636,28 @@ function forkTask(
   });
 }
 
-function appendForkMessage(
-  db: DatabaseSync,
+/** The stored chunks of one inherited message, as the fork's own messages. */
+function forkedChunks(
   store: UiStore,
-  now: () => number,
-  fork: { readonly source: string; readonly target: string; readonly runId: string },
+  source: string,
   entry: ForkMessage,
   index: number,
-): void {
+): readonly AppendedMessage[] {
   const sourceId = `inherited-${String(index)}`;
   let offset = 0;
-  for (const id of [entry.id, ...entry.chunks]) {
+  return [entry.id, ...entry.chunks].map((id) => {
     const chunk = store.findMessageById(id);
-    if (chunk?.chatId !== fork.source) throw invalidRequest("Coding fork source changed.");
-    appendMessage(db, store, now, {
-      id: fork.target,
-      runId: fork.runId,
+    if (chunk?.chatId !== source) throw invalidRequest("Coding fork source changed.");
+    const message = {
       sourceId: codingHistoryChunkSourceId(sourceId, offset),
       role: entry.role,
       content: chunk.content,
       timestamp: chunk.timestamp,
       ...(entry.taskType === undefined ? {} : { taskType: entry.taskType }),
-    });
+    };
     offset += chunk.content.length;
-  }
+    return message;
+  });
 }
 
 function importTask(
@@ -664,17 +670,11 @@ function importTask(
     const task = createTask(db, store, input);
     const runId = `${IMPORT_RUN_PREFIX}${randomUUID()}`;
     bindRun(db, store, task.id, runId, now);
-    input.messages.forEach((message, index) => {
-      appendMessage(db, store, now, {
-        id: task.id,
-        runId,
-        sourceId: message.sourceId ?? `imported-${String(index)}`,
-        role: message.role,
-        content: message.content,
-        ...(message.timestamp === undefined ? {} : { timestamp: message.timestamp }),
-        ...(message.taskType === undefined ? {} : { taskType: message.taskType }),
-      });
-    });
+    const messages = input.messages.map((message, index) => ({
+      ...message,
+      sourceId: message.sourceId ?? `imported-${String(index)}`,
+    }));
+    appendMessages(db, store, now, { id: task.id, runId }, messages);
     return requireTask(db, store, task.id);
   });
 }
@@ -702,25 +702,68 @@ function bindRun(
   });
 }
 
+interface AppendedMessage {
+  readonly sourceId: string;
+  readonly role: "user" | "assistant";
+  readonly content: string;
+  /** A copied message keeps the time it was written; absent stamps it now. */
+  readonly timestamp?: number | undefined;
+  readonly taskType?: CodingTaskAutomaticMessageType;
+}
+
+function assertAppendable({ sourceId, content }: AppendedMessage): void {
+  assertId(sourceId);
+  if (content.length === 0 || content.length > CODING_HISTORY_MESSAGE_MAX_CHARS)
+    throw invalidRequest("Invalid coding message size.");
+}
+
+function storedMessage(
+  chatId: string,
+  { role, content, timestamp }: AppendedMessage,
+  now: () => number,
+): NewChatMessage {
+  return {
+    chatId,
+    role,
+    content,
+    timestamp: timestamp ?? now(),
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  };
+}
+
+/** The first messages of a run bound just now, written as one batch however many there are. */
+function appendMessages(
+  db: DatabaseSync,
+  store: UiStore,
+  now: () => number,
+  { id, runId }: { readonly id: string; readonly runId: string },
+  messages: readonly AppendedMessage[],
+): void {
+  if (messages.length === 0) return;
+  messages.forEach(assertAppendable);
+  const created = store.createMessages(messages.map((message) => storedMessage(id, message, now)));
+  const bind = db.prepare("INSERT INTO coding_history_message_bindings VALUES (?, ?, ?)");
+  messages.forEach(({ sourceId, taskType }, index) => {
+    const message = created[index];
+    if (message === undefined) throw invalidRequest("Coding message was not stored.");
+    bind.run(runId, sourceId, message.id);
+    if (taskType !== undefined)
+      bind.run(runId, automaticMessageMarker(sourceId, taskType), message.id);
+  });
+}
+
 function appendMessage(
   db: DatabaseSync,
   store: UiStore,
   now: () => number,
-  input: {
-    readonly id: string;
-    readonly runId: string;
-    readonly sourceId: string;
-    readonly role: "user" | "assistant";
-    readonly content: string;
-    /** A copied message keeps the time it was written; absent stamps it now. */
-    readonly timestamp?: number;
-    readonly taskType?: CodingTaskAutomaticMessageType;
-  },
+  input: AppendedMessage & { readonly id: string; readonly runId: string },
 ): void {
-  const { id, runId, sourceId, role, content } = input;
-  assertId(sourceId);
-  if (content.length === 0 || content.length > CODING_HISTORY_MESSAGE_MAX_CHARS)
-    throw invalidRequest("Invalid coding message size.");
+  const { id, runId, sourceId } = input;
+  assertAppendable(input);
   const binding = db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id = ?").get(runId);
   if (binding?.chat_id !== id) throw invalidRequest("Coding task run binding mismatch.");
   withImmediateTransaction(db, () => {
@@ -730,17 +773,7 @@ function appendMessage(
         .get(runId, sourceId) !== undefined
     )
       return;
-    const message = store.createMessage({
-      chatId: id,
-      role,
-      content,
-      timestamp: input.timestamp ?? now(),
-      runId: undefined,
-      workflowId: undefined,
-      workflowStatus: undefined,
-      shortResult: undefined,
-      taskType: undefined,
-    });
+    const message = store.createMessage(storedMessage(id, input, now));
     db.prepare("INSERT INTO coding_history_message_bindings VALUES (?, ?, ?)").run(
       runId,
       sourceId,
@@ -843,24 +876,31 @@ function messageTaskType(
 
 const CODING_HISTORY_PAGE_SIZE = 200;
 
-function readDetail(
+type CodingHistoryPageReader = (before?: string) => CodingHistoryDetail | undefined;
+
+/**
+ * Reads one task page by page. What binds and marks its messages is read once, on the first page,
+ * so a caller that walks a long history does not read all of it again for every page.
+ */
+function detailReader(
   db: DatabaseSync,
   store: UiStore,
   id: string,
   operator: string,
-  before: string | undefined,
-): CodingHistoryDetail | undefined {
-  const task = readTask(db, store, id, operator);
-  if (task === undefined) return undefined;
-  const projection = historyProjection(db, id);
-  const page = readHistoryPage(db, id, projection.binding, before);
-  if (page === undefined) return undefined;
-  const messages = projectMessages(projection, page.rows);
-  return {
-    task,
-    messages,
-    truncated: page.before !== undefined,
-    ...(page.before === undefined ? {} : { before: page.before }),
+): CodingHistoryPageReader {
+  let held: CodingHistoryProjection | undefined;
+  return (before) => {
+    const task = readTask(db, store, id, operator);
+    if (task === undefined) return undefined;
+    const projection = (held ??= historyProjection(db, id));
+    const page = readHistoryPage(db, id, projection.binding, before);
+    if (page === undefined) return undefined;
+    return {
+      task,
+      messages: projectMessages(projection, page.rows),
+      truncated: page.before !== undefined,
+      ...(page.before === undefined ? {} : { before: page.before }),
+    };
   };
 }
 
@@ -1168,6 +1208,19 @@ function taskMessageCount(
   return readTask(db, store, id, operator) === undefined ? undefined : forkMessages(db, id).length;
 }
 
+function listTasks(
+  db: DatabaseSync,
+  store: UiStore,
+  operator: string,
+): readonly CodingHistoryTask[] {
+  return db
+    .prepare(
+      "SELECT t.chat_id FROM coding_history_tasks t JOIN chats c ON c.id = t.chat_id WHERE t.operator_digest = ? ORDER BY c.updated_at DESC, c.rowid DESC",
+    )
+    .all(operator)
+    .map((row) => requireTask(db, store, String(row.chat_id)));
+}
+
 export function createCodingHistoryStore(
   db: DatabaseSync,
   store: UiStore,
@@ -1180,16 +1233,11 @@ export function createCodingHistoryStore(
     create: (input) => createTask(db, store, input),
     importTask: (input) => importTask(db, store, now, input),
     get: (id, operator) => readTask(db, store, id, operator),
-    list: (operator) =>
-      db
-        .prepare(
-          "SELECT t.chat_id FROM coding_history_tasks t JOIN chats c ON c.id = t.chat_id WHERE t.operator_digest = ? ORDER BY c.updated_at DESC, c.rowid DESC",
-        )
-        .all(operator)
-        .map((row) => requireTask(db, store, String(row.chat_id))),
+    list: (operator) => listTasks(db, store, operator),
     messagesBeforeRun: (id, runId) => messagesBeforeRun(db, id, runId),
     messageCount: (id, operator) => taskMessageCount(db, store, id, operator),
-    detail: (id, operator, before) => readDetail(db, store, id, operator, before),
+    detail: (id, operator, before) => detailReader(db, store, id, operator)(before),
+    detailReader: (id, operator) => detailReader(db, store, id, operator),
     forRun: (runId): CodingHistoryTask | undefined => {
       const row = db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id = ?").get(runId);
       return typeof row?.chat_id === "string" ? readTask(db, store, row.chat_id) : undefined;

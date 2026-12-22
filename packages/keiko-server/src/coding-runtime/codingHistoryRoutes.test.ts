@@ -563,7 +563,7 @@ describe("paired coding history export", () => {
   }
 
   it("answers unpaired callers and unknown tasks exactly like an unavailable task", () => {
-    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detail") : undefined;
+    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detailReader") : undefined;
     const unpaired = exportCodingHistory(exportContext("json", id, false), deps);
     const unknown = exportCodingHistory(exportContext("json", "unknown"), deps);
     const noRuntime = exportCodingHistory(exportContext("json"), {
@@ -625,7 +625,7 @@ describe("paired coding history export", () => {
   });
 
   it("refuses an unknown format before reading any history", () => {
-    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detail") : undefined;
+    const detail = store.codingHistory ? vi.spyOn(store.codingHistory, "detailReader") : undefined;
     expect(exported("docx")).toMatchObject({
       status: 400,
       body: { error: { code: "INVALID_REQUEST", correlationId: "history-route-test" } },
@@ -636,7 +636,7 @@ describe("paired coding history export", () => {
   it("turns an unexpected storage failure into an opaque, correlated 500", () => {
     seed();
     if (store.codingHistory === undefined) throw new Error("Missing history fixture");
-    vi.spyOn(store.codingHistory, "detail").mockImplementation(() => {
+    vi.spyOn(store.codingHistory, "detailReader").mockImplementation(() => {
       throw new Error(`database said no at ${root}`);
     });
     const result = exported("json");

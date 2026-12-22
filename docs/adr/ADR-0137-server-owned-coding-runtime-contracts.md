@@ -1163,8 +1163,11 @@ be proven). Nothing is fetched or sent anywhere else. Two documents are read: a
 `keiko-coding-task-export` of schema version 1 or 2 (closed keys; a newer version is 400
 `CODING_HISTORY_IMPORT_UNSUPPORTED_VERSION`), and an OpenCode session transcript, of which only the
 visible text parts are kept. Anything else is 400 `CODING_HISTORY_IMPORT_INVALID`, a file without
-conversation text 400 `CODING_HISTORY_IMPORT_EMPTY`, and a file above 16 MiB 413
-`CODING_HISTORY_IMPORT_TOO_LARGE`; a refused file stores nothing. The file's text is as untrusted
+conversation text 400 `CODING_HISTORY_IMPORT_EMPTY`, and a file above 16 MiB or 131,072 messages 413
+`CODING_HISTORY_IMPORT_TOO_LARGE`; a refused file stores nothing. The message bound is what an 8 MiB
+export cannot exceed, so a file Keiko exported can always be imported again. Messages an export had
+already left out are counted in the import's answer only: exporting the imported task again reports
+the omissions of that new export alone. The file's text is as untrusted
 as any input, so every title and message is redacted again with the evidence redactor, absolute
 paths are masked and unsafe format characters stripped; the title is one line of at most 100
 characters, times are kept in order and never in the future, and each conversation message
@@ -3379,7 +3382,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     database that the audit would not also have refused.
   - **Fork.** A start request may carry `fork: { taskId, beforeMessageId? }` and no conversation id.
     The orchestrator refuses it with `invalid-intent` before any run exists when the source is not a
-    task of the active workspace or the named message is not one of its user turns. Coding History
+    task of the active workspace or the named message is not one the person wrote (a turn Keiko or a
+    schedule dispatched is no fork point). Coding History
     creates a new task whose first run is the synthetic `inherit-<runId>`, copying the inherited
     messages with their original timestamps and recording the provenance (`coding-runtime.history`
     `forked`). The composition checks the source's entry out for the new run, forks it with

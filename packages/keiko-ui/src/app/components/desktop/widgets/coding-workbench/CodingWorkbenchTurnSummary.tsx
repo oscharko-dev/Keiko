@@ -68,17 +68,23 @@ function uncheckedTool(tool: CodingSafeActivityTool): TurnVerification | undefin
   };
 }
 
-/** Why a reported check did not run: the cause its own tool call names, when it names one. */
+/**
+ * Why a reported check did not run: the cause its own tool call names, when it names one. A check may
+ * run more than once in a turn, so reports and calls are paired from the newest, `later` reports on.
+ */
 function reportedReason(
   verifierId: Verification["verifierId"],
   tools: readonly CodingSafeActivityTool[],
+  later: number,
 ): CodingSafeActivityVerificationOutcome | undefined {
-  const call = tools.findLast(
-    (tool) =>
-      tool.tool === "keiko_verification" &&
-      uncheckedTool(tool) === undefined &&
-      (toolArgumentSubject(tool) ?? verifierId) === verifierId,
-  );
+  const call = tools
+    .filter(
+      (tool) =>
+        tool.tool === "keiko_verification" &&
+        uncheckedTool(tool) === undefined &&
+        (toolArgumentSubject(tool) ?? verifierId) === verifierId,
+    )
+    .at(-1 - later);
   const outcome = call?.presentation?.verificationOutcome;
   return outcome === "passed" || outcome === "failed-check" ? undefined : outcome;
 }
@@ -86,11 +92,12 @@ function reportedReason(
 function reportedCheck(
   event: SummaryEvent & { readonly verificationSummary: Verification },
   tools: readonly CodingSafeActivityTool[],
+  later: number,
 ): TurnVerification {
   const report = event.verificationSummary;
   const { failed, unrun } = verificationCounts(report);
   const unchecked = unrun + report.skippedCount;
-  const reason = unchecked > 0 ? reportedReason(report.verifierId, tools) : undefined;
+  const reason = unchecked > 0 ? reportedReason(report.verifierId, tools, later) : undefined;
   return {
     key: `check-${String(event.sequence)}`,
     verifierId: report.verifierId,
@@ -112,6 +119,12 @@ function supersedes(later: TurnVerification, earlier: TurnVerification): boolean
     : later.verifierId === earlier.verifierId && later.verifierId !== "targeted-test";
 }
 
+type ReportedVerification = SummaryEvent & { readonly verificationSummary: Verification };
+
+function sameVerifier(a: ReportedVerification, b: ReportedVerification): boolean {
+  return a.verificationSummary.verifierId === b.verificationSummary.verifierId;
+}
+
 function measuredChecks(
   events: readonly CodingWorkbenchRuntimeSseEvent[],
   tools: readonly CodingSafeActivityTool[],
@@ -120,9 +133,11 @@ function measuredChecks(
     const check = uncheckedTool(tool);
     return check === undefined ? [] : [{ at: Date.parse(tool.occurredAt), check }];
   });
-  const reports = events
-    .filter(isVerificationSummary)
-    .map((event) => ({ at: Date.parse(event.occurredAt), check: reportedCheck(event, tools) }));
+  const reported = events.filter(isVerificationSummary);
+  const reports = reported.map((event, index) => {
+    const later = reported.slice(index + 1).filter((next) => sameVerifier(next, event)).length;
+    return { at: Date.parse(event.occurredAt), check: reportedCheck(event, tools, later) };
+  });
   const checks = [...reports, ...refusals]
     .toSorted((a, b) => a.at - b.at)
     .map(({ check }) => check);

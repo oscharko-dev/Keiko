@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,62 @@ function codingHistory(): NonNullable<UiStore["codingHistory"]> {
   if (history === undefined) throw new Error("Coding History store missing");
   return history;
 }
+
+describe("Coding History of a long task", () => {
+  const OPERATOR = "a".repeat(64);
+  const importOf = (count: number): string =>
+    codingHistory().importTask({
+      projectPath: root,
+      title: "Long task",
+      modelId: "coding",
+      workspaceId: "ws_long",
+      taskId: "task_long",
+      branch: "keiko/task/long",
+      operatorDigest: OPERATOR,
+      messages: Array.from({ length: count }, (_, index) => ({
+        role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        content: `message ${String(index)}`,
+        timestamp: 1_000 + index,
+        ...(index === 0 ? { taskType: "keiko-continuation" as const } : {}),
+      })),
+    }).id;
+
+  afterEach(() => vi.restoreAllMocks());
+
+  // Every imported message set its own statements and savepoints up again, so a file of many short
+  // messages held the server for a minute.
+  it("imports with statements that do not grow with the number of messages", () => {
+    importOf(1);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    const setUp = (count: number): number => {
+      prepare.mockClear();
+      exec.mockClear();
+      importOf(count);
+      return prepare.mock.calls.length + exec.mock.calls.length;
+    };
+    expect(setUp(60)).toBe(setUp(6));
+  });
+
+  it("reads a task's bindings once for a walk over all its pages", () => {
+    const id = importOf(450);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    const read = codingHistory().detailReader(id, OPERATOR);
+    const pages = [read()];
+    for (let before = pages[0]?.before; before !== undefined; before = pages.at(-1)?.before)
+      pages.push(read(before));
+    const contents = [...pages].reverse().flatMap((page) => page?.messages ?? []);
+    expect(contents.map(({ content }) => content)).toEqual(
+      Array.from({ length: 450 }, (_, index) => `message ${String(index)}`),
+    );
+    expect(contents[0]?.taskType).toBe("keiko-continuation");
+    const bindingReads = prepare.mock.calls.filter(([sql]) =>
+      sql.includes("SELECT b.message_id, b.run_id, b.source_id"),
+    );
+    expect(bindingReads).toHaveLength(1);
+    expect(codingHistory().detailReader(id, "b".repeat(64))()).toBeUndefined();
+  });
+});
 
 describe("Coding History on the existing conversation store", () => {
   it.each(["", "   "])(

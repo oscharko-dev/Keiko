@@ -996,7 +996,9 @@
                   <div class="acts">
                     <span class="wf-btn primary" data-de="Änderungen prüfen">Review changes</span>
                     <span class="wf-btn" data-de="Commit vorbereiten">Prepare commit</span>
-                    <span class="wf-btn ghost" data-de="Rückgängig machen">Undo this turn</span>
+                    <span class="wf-btn ghost" data-de="Letzten Durchgang rückgängig machen">
+                      Undo last turn
+                    </span>
                   </div>
                 </div>
                 <span
@@ -1265,8 +1267,10 @@
               <button type="button" class="wf-spec-btn" data-de="Fortsetzen in …">
                 Continue in…
               </button>
-              <button type="button" class="wf-spec-btn" data-de="Zeitpläne">Schedules</button>
-              <button type="button" class="wf-spec-btn" data-de="Eingang · 1 offen">
+              <button type="button" class="wf-spec-btn" data-de="Geplante Fortsetzungen">
+                Scheduled continuations
+              </button>
+              <button type="button" class="wf-spec-btn" data-de="Posteingang · 1 offen">
                 Inbox · 1 waiting
               </button>
               <button type="button" class="wf-spec-btn" data-de="Technische Ereignisse">
@@ -1355,7 +1359,7 @@
             <tr>
               <td>Schedules, Inbox (CodingWorkbenchSchedules, Inbox)</td>
               <td>⋯ menu</td>
-              <td>Schedules / Zeitpläne; Inbox / Eingang</td>
+              <td>Scheduled continuations / Geplante Fortsetzungen; Inbox / Posteingang</td>
             </tr>
             <tr>
               <td>Issue intake, Jira hint</td>
@@ -1368,8 +1372,9 @@
             <tr>
               <td>CI readiness, commit review, delivery review, draft delivery</td>
               <td>
-                Turn summary "Prepare commit" drafts the request in the composer; Keiko's commit
-                proposal then opens the existing delivery flow, and CI readiness stays in it
+                Turn summary "Prepare commit" opens the Git window when the run worked in the
+                repository itself; otherwise it drafts the request in the composer and Keiko's
+                commit proposal opens the existing delivery flow, and CI readiness stays in it
               </td>
               <td>Prepare commit / Commit vorbereiten</td>
             </tr>
@@ -1378,7 +1383,7 @@
               <td>
                 Turn summary and Changes "Undo last turn"; it confirms once with Cancel focused
               </td>
-              <td>Undo last turn / Letzten Schritt rückgängig machen</td>
+              <td>Undo last turn / Letzten Durchgang rückgängig machen</td>
             </tr>
             <tr>
               <td>Attachments, @ file references, slash menu, dictation</td>
@@ -1464,7 +1469,7 @@
                 names why in words, and the turn is never called verified.
               </li>
               <li>The duration from the run's own start and settle times.</li>
-              <li>Actions: Review changes (primary), Prepare commit, Undo this turn.</li>
+              <li>Actions: Review changes (primary), Prepare commit, Undo last turn.</li>
               <li>Only what the run reported: no file appears that the changes snapshot lacks.</li>
             </ul>
           </div>
@@ -2195,7 +2200,7 @@ Please also check empty values.</textarea>
             <tr>
               <td>Restore a checkpoint to undo a turn's file changes</td>
               <td>Cursor and Grok Build (Restore Checkpoint, /rewind)</td>
-              <td>Adopted as "Undo this turn" on top of the existing Undo.</td>
+              <td>Adopted as "Undo last turn" on top of the existing Undo.</td>
             </tr>
             <tr>
               <td>Task list with todo, in progress, done; stop and redirect</td>

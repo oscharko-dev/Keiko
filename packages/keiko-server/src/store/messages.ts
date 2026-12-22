@@ -857,24 +857,29 @@ export function recoverInterruptedClientTurns(db: DatabaseSync): void {
   ).run();
 }
 
-export function insertMessage(
-  db: DatabaseSync,
+type MessageRedactors = Required<
+  Pick<UiStoreFactoryOptions, "redactString" | "redactContentString">
+>;
+
+type InsertMessage = (
   id: string,
   msg: NewChatMessage,
-  redactors: Required<Pick<UiStoreFactoryOptions, "redactString" | "redactContentString">>,
   clientTurnId?: string,
   clientTurnState?: "pending",
   clientTurnContentDigest?: string,
-): ChatMessage {
-  validateMessage(msg);
-  const chatExists = db.prepare(SQL_CHAT_EXISTS).get(msg.chatId) !== undefined;
-  if (!chatExists) throw notFound("Chat");
-  const shortResult = processShortResult(msg.shortResult, redactors.redactString);
-  const groundedAnswer = processGroundedAnswer(msg.groundedAnswer, redactors.redactContentString);
-  const groundedPreviewCitations = null;
-  const row = db
-    .prepare(SQL_INSERT)
-    .get(
+) => ChatMessage;
+
+/** Inserts messages one after another with statements prepared once, for a batch of any length. */
+export function messageInserter(db: DatabaseSync, redactors: MessageRedactors): InsertMessage {
+  const chatExists = db.prepare(SQL_CHAT_EXISTS);
+  const insert = db.prepare(SQL_INSERT);
+  return (id, msg, clientTurnId, clientTurnState, clientTurnContentDigest) => {
+    validateMessage(msg);
+    if (chatExists.get(msg.chatId) === undefined) throw notFound("Chat");
+    const shortResult = processShortResult(msg.shortResult, redactors.redactString);
+    const groundedAnswer = processGroundedAnswer(msg.groundedAnswer, redactors.redactContentString);
+    const groundedPreviewCitations = null;
+    const row = insert.get(
       id,
       msg.chatId,
       msg.role,
@@ -892,7 +897,26 @@ export function insertMessage(
       clientTurnContentDigest ?? null,
       encodeStoredDocumentContext(msg.documentContext, msg.role, redactors.redactContentString),
     ) as unknown as MessageRow;
-  return rowToMessage(db, row);
+    return rowToMessage(db, row);
+  };
+}
+
+export function insertMessage(
+  db: DatabaseSync,
+  id: string,
+  msg: NewChatMessage,
+  redactors: MessageRedactors,
+  clientTurnId?: string,
+  clientTurnState?: "pending",
+  clientTurnContentDigest?: string,
+): ChatMessage {
+  return messageInserter(db, redactors)(
+    id,
+    msg,
+    clientTurnId,
+    clientTurnState,
+    clientTurnContentDigest,
+  );
 }
 
 export function attachGroundedAnswer(

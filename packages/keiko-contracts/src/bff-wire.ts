@@ -538,6 +538,13 @@ export interface CodingTaskExportResponse {
  * back, it is untrusted historical data: it grants no permission and no authority.
  */
 export const CODING_TASK_IMPORT_MAX_BYTES = 16 * 1024 * 1024;
+/**
+ * The most messages one imported file may hold. Every message is stored as a row of its own, so the
+ * size of the file alone does not bound the work. A message of Keiko's own export takes more than
+ * 64 bytes, so no file within `CODING_TASK_EXPORT_MAX_BYTES` can hold more: what Keiko exported can
+ * always be imported again.
+ */
+export const CODING_TASK_IMPORT_MAX_MESSAGES = CODING_TASK_EXPORT_MAX_BYTES / 64;
 export const CODING_TASK_IMPORT_SOURCES = ["keiko-task-export", "opencode-session"] as const;
 export type CodingTaskImportSource = (typeof CODING_TASK_IMPORT_SOURCES)[number];
 

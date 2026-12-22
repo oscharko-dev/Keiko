@@ -2,6 +2,7 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   CODING_TASK_EXPORT_SCHEMA,
   CODING_TASK_EXPORT_SCHEMA_VERSION,
+  CODING_TASK_IMPORT_MAX_MESSAGES,
   isCodingTaskAutomaticMessageType,
   type CodingHistoryTask,
   type CodingTaskAutomaticMessageType,
@@ -180,7 +181,9 @@ function closedKeys(value: Readonly<Record<string, unknown>>, keys: ReadonlySet<
 }
 
 function instant(value: number): number | undefined {
-  return Number.isFinite(value) && value > 0 && value <= MAX_INSTANT ? value : undefined;
+  // Coding History stores whole milliseconds; a file may carry fractions of one.
+  const whole = Math.trunc(value);
+  return Number.isFinite(whole) && whole > 0 && whole <= MAX_INSTANT ? whole : undefined;
 }
 
 function withTime(
@@ -455,6 +458,13 @@ async function importFile(
   const parsed = parseCodingTaskImport(value);
   if (parsed.kind === "refused") return recordRefusal(log, request, parsed.reason, { byteCount });
   const { source } = parsed;
+  // Refused before anything is cleaned or stored.
+  if (parsed.messages.length > CODING_TASK_IMPORT_MAX_MESSAGES)
+    return recordRefusal(log, request, "too-large", {
+      source,
+      byteCount,
+      messageCount: parsed.messages.length,
+    });
   const built = buildImport(parsed, ports.redactText, ports.now());
   const skippedMessageCount = parsed.skipped + built.skippedAfterCleaning;
   if (built.task.messages.length === 0)
