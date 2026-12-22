@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -47,7 +48,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
-import { createInMemoryUiStore } from "../store/index.js";
+import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "../store/index.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 
 const RUN_ID = "run-server-changeset";
@@ -132,6 +133,7 @@ interface PortFixture extends ReturnType<typeof managedFixture> {
   readonly ports: CodingToolReadEditPorts;
 }
 interface FixtureOptions {
+  readonly currentStore?: () => UiStore;
   readonly review?: "allowed" | "required" | "unknown";
   readonly serviceReview?: "required" | "unknown";
   readonly beforeApply?: () => void;
@@ -167,7 +169,7 @@ function portFixture(options: FixtureOptions = {}): PortFixture {
             diagnosticRecords.push(record);
           },
         },
-        store,
+        store: options.currentStore?.() ?? store,
         ...(options.serviceReview === undefined
           ? {}
           : {
@@ -574,6 +576,62 @@ describe("Coding Workbench allowed edits without a browser bridge", () => {
     expect(result.status).toBe("failed");
     expect(readFileSync(first, "utf8")).toBe("before\n");
     expect(readFileSync(second, "utf8")).toBe("second-before\n");
+  });
+
+  it("recovers a locked original on another authorized edit after the store reopens", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-originals-"));
+    roots.push(dir);
+    const dbPath = join(dir, "server.db");
+    let store = createNodeUiStore(dbPath);
+    disposers.push(() => {
+      store.close();
+    });
+    const fixture = portFixture({ currentStore: () => store });
+    const writer = createContainedNodeWorkspaceWriter(fixture.root);
+    editorRoutes._setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8(path, text, receipt): void {
+        if (receipt === undefined) throw new Error("Missing receipt");
+        writer.writeFileUtf8(path, text, {
+          ...receipt,
+          retain(effect): void {
+            receipt.retain({
+              ...effect,
+              discard(): never {
+                throw new Error("PRIVATE_locked");
+              },
+            });
+          },
+        });
+      },
+    });
+    expect(await runEdit(fixture)).toEqual({ status: "completed" });
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("after\n");
+    const pending = (): string[] =>
+      readdirSync(fixture.root).filter((file) => file.startsWith(".keiko-remove."));
+    expect(pending()).toHaveLength(1);
+    store.close();
+    store = createNodeUiStore(dbPath);
+    editorRoutes._setEditorAgentPatchWriterForTests(undefined);
+    const edit = {
+      ...editRequest(),
+      actionId: "next-edit",
+      idempotencyKey: "next-edit-key",
+      changeset: {
+        patch: "--- a/component.tsx\n+++ b/component.tsx\n@@ -1 +1 @@\n-after\n+final\n",
+        files: [
+          { file: "component.tsx", expectedContentHash: secureWorkspaceTextDigest("after\n") },
+        ],
+      },
+    };
+    expect(
+      await fixture.ports.editorChangeset.execute(edit, undefined, {
+        check: (): true => true,
+        binding: fixture.binding,
+      }),
+    ).toEqual({ status: "completed" });
+    expect(pending()).toEqual([]);
+    expect(readFileSync(join(fixture.root, "component.tsx"), "utf8")).toBe("final\n");
   });
 
   it("reports incomplete rollback to the run without disclosing either write error", async () => {

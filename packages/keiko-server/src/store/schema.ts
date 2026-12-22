@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 110;
+export const SCHEMA_VERSION = 111;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -3955,6 +3955,17 @@ export const MIGRATIONS: readonly Migration[] = [
       CHECK (windows_process_tracking = 0 OR (windows_process_tracking = 1 AND process_guard_unavailable = 1));`,
   },
   { version: 110, sql: V110_SQL, rebuildsReferencedTable: true },
+  {
+    version: 111,
+    sql: `CREATE TABLE coding_patch_cleanup (
+      position INTEGER PRIMARY KEY,
+      token TEXT UNIQUE NOT NULL CHECK (length(token) = 36),
+      scope TEXT NOT NULL CHECK (length(scope) = 64),
+      identity_digest TEXT NOT NULL CHECK (length(identity_digest) = 64),
+      content_digest TEXT NOT NULL CHECK (length(content_digest) = 64)
+    ) STRICT;
+    CREATE INDEX coding_patch_cleanup_scope ON coding_patch_cleanup(scope);`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

@@ -1,3 +1,4 @@
+import { createContainedNodeWorkspaceWriter } from "@oscharko-dev/keiko-tools/internal/writer";
 import { runNativeWorkspaceWrite } from "../coding-runtime/nativeWriteGate.js";
 import {
   expectActivityLogProof,
@@ -4998,6 +4999,79 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     expect(lease.allowsEffect).toHaveReturnedWith(false);
     expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A0\n");
     expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B0\n");
+  });
+
+  it("settles the reviewed lease successfully and records a locked original without its name", async () => {
+    const { action } = arrangeTwoFiles();
+    await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
+    registerTestAuthority(workspaceRoot);
+    const lease = {
+      matches: (): boolean => true,
+      requiresReview: (): boolean => true,
+      allowsEffect: (): boolean => true,
+      claim: vi.fn(() => true),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    };
+    const store = createInMemoryUiStore();
+    store.createProject(workspaceRoot, "fixture");
+    const deps = { ...runtimeMutationDeps(lease), store };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const writer = createContainedNodeWorkspaceWriter(workspaceRoot);
+    _setEditorAgentPatchWriterForTests({
+      ...writer,
+      writeFileUtf8(path, content, receipt): void {
+        if (receipt === undefined || !path.endsWith("b.txt")) {
+          writer.writeFileUtf8(path, content, receipt);
+          return;
+        }
+        writer.writeFileUtf8(path, content, {
+          ...receipt,
+          retain(change): void {
+            receipt.retain({
+              ...change,
+              discard(): never {
+                throw new TypeError("PRIVATE_locked");
+              },
+            });
+          },
+        });
+      },
+    });
+    try {
+      expect((await handleEditorAgentActions(context(action), deps)).status).toBe(202);
+      const committed = await postActionResult(
+        action,
+        "succeeded",
+        action.sessionId,
+        undefined,
+        deps,
+      );
+      expect(actionResultStatus(committed.body)).toBe("succeeded");
+      expect(lease.complete).toHaveBeenCalledExactlyOnceWith(expect.any(Object), true);
+      expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+      expect(readWorkspaceFile(workspaceRoot, "src/b.txt")).toBe("B1\n");
+      const event = sink.events.find((line) => line.op === "editor.agent.changeset-cleanup");
+      const line = formatActivityLogProofLine(event ?? {});
+      expect(
+        expectActivityLogProof("editor.agent.changeset-cleanup.emitted-line", line),
+      ).toMatchObject({
+        level: "warn",
+        errorKind: "internal",
+        correlationId: "run-2121",
+        pendingCount: 1,
+        recoveredCount: 0,
+        storeFailureCount: 0,
+        causeChain: ["TypeError"],
+      });
+      for (const privateValue of [workspaceRoot, ".keiko-remove.", "b.txt", "PRIVATE_"])
+        expect(line).not.toContain(privateValue);
+    } finally {
+      resetServerLogger();
+      store.close();
+    }
   });
 
   it("preserves incomplete rollback on a claimed multi-file edit after review", async () => {

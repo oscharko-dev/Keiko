@@ -768,6 +768,13 @@ export const DEFAULT_PATCH_LIMITS: PatchLimits = {
 } as const;
 
 export interface PatchApplyResult {
+  /** Optional, body-free housekeeping after a successful commit. Never an edit failure. */
+  readonly cleanup?: {
+    readonly pendingCount: number;
+    readonly recoveredCount: number;
+    readonly storeFailureCount: number;
+    readonly reportFailed?: true;
+  };
   readonly changedFiles: readonly string[];
   readonly created: readonly string[];
   readonly deleted: readonly string[];

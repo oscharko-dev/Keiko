@@ -419,9 +419,17 @@ same directory until the patch commits. Before undoing a creation or modificatio
 the published file's identity and bytes. Restoring the original link preserves metadata. A
 reclaimed name prevents restoration and the retained file stays available for review. The
 writer refuses to replace or remove a source that it cannot retain. Another effect on a deletion source in the same patch is
-refused. An incomplete restore or cleanup requires workspace review. A process kill can leave a
-partial change or a temporary link. Rollback covers files. Empty parent directories created
-during the attempt may remain. There is no crash-recovery journal.
+refused. An incomplete restore requires workspace review. Rollback covers files. Empty parent
+directories created during the attempt may remain.
+
+The final live guard commits the patch. Cleanup then discards each retained original independently.
+A locked original cannot reverse a committed edit. The Workbench records the committed batch in
+its private SQLite store before the first discard. V111 keeps only random tokens and digests of
+scope, identity and content. After a lock or interruption a later authorized edit in the same
+directory can finish cleanup, including after restart. The writer verifies the root, directory,
+single-link file identity and bytes again. It never searches for temporary files by name.
+Missing proof, a changed original or a crash before the cleanup batch was recorded leaves the
+file for human recovery. A process kill during a write can still leave a partial edit.
 
 ### D5 — Redaction at the tool-output edge; tool stdout never enters a HarnessEvent
 
@@ -561,7 +569,7 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
   Unsupported filesystems refuse the operation. Rollback checks the published file's identity
   and contents before removing it. If another writer has changed the file, Keiko preserves
   the competing work and reports incomplete restoration for review. A process kill (OOM, `SIGKILL` from the OS) during rollback can
-  leave the working tree in a partially reverted state. There is no write-ahead log or journal. For
+  leave the working tree in a partially reverted state. Only committed cleanup has durable receipts. For
   the regulated environment, the mitigating control is that the developer reviews and commits:
   `git status` exposes any partial write, and the repository's VCS history is the recovery path.
 - **Windows termination safety deliberately caps concurrency.** At most three Windows

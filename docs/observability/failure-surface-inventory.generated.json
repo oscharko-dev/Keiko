@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f99296f5c4b48a9cb43a99e6e1719d86837a72152c3b51dbe520917dfb961f39"
+    "catalogDigest": "c39397c38583b00b70dfde583b560ee885bc6fd31998abbbd4ef210088ff0f29"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 855,
-    "proofCount": 881,
-    "resolvedProofCount": 881,
+    "operationCount": 856,
+    "proofCount": 882,
+    "resolvedProofCount": 882,
     "failureClassCount": 453,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -798,6 +798,7 @@
         "editor.agent.action-queue",
         "editor.agent.bridge-registration",
         "editor.agent.changeset-byte-order-mark",
+        "editor.agent.changeset-cleanup",
         "editor.agent.changeset-provenance",
         "editor.assured-copy.completed",
         "editor.buffer-safety.state",
@@ -2456,6 +2457,9 @@
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
     "editor.agent.changeset-byte-order-mark.emitted-line": [
+      "packages/keiko-server/src/editor/agentRoutes.test.ts"
+    ],
+    "editor.agent.changeset-cleanup.emitted-line": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
     "editor.agent.changeset-provenance.emitted-line": [

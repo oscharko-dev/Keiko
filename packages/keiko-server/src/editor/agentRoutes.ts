@@ -1,3 +1,4 @@
+import { recordChangesetCleanup } from "./changesetCleanupEvidence.js";
 import { ROLLBACK_INCOMPLETE_MESSAGE, WRITE_ROLLED_BACK_MESSAGE } from "./changesetWriteFailure.js";
 // Issue #1392 — BFF routes for the editor-agent control plane: session discovery, snapshot read/write,
 // action queueing, browser result reporting, and the SSE event stream. The durable control-plane state
@@ -92,6 +93,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/git-editor";
 import { validateGitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
+  type ApplyDeps,
   PatchApplyError,
   PatchValidationError,
   applyPatch,
@@ -2068,6 +2070,19 @@ function changesetEffectGuard(
     deps?.runtimeMutationLease?.allowsEffect(mutation.request) === true;
 }
 
+function changesetCleanup(
+  action: EditorAgentAction,
+  mutation: RuntimeMutationClassification,
+  deps?: EditorAgentRouteDeps,
+): Pick<ApplyDeps, "cleanupStore" | "onCleanup"> {
+  return {
+    cleanupStore: mutation.kind === "runtime" ? deps?.store?.patchCleanup : undefined,
+    onCleanup(counts, error): void {
+      recordChangesetCleanup(actionCorrelationId(action), counts, error);
+    },
+  };
+}
+
 function applyChangeset(
   action: EditorAgentAction,
   snapshot: EditorAgentSessionSnapshot,
@@ -2100,11 +2115,10 @@ function applyChangeset(
       signal: signal ?? new AbortController().signal,
       fs: fs.fs,
       beforeEffect: changesetEffectGuard(runtimeMutation, deps),
+      ...changesetCleanup(action, runtimeMutation, deps),
       lineBreakMarkers: projection.lineBreakMarkers,
       limits: EDITOR_AGENT_CHANGESET_PROJECTION_PATCH_LIMITS,
-      ...(editorAgentPatchWriterForTests === undefined
-        ? {}
-        : { writer: editorAgentPatchWriterForTests }),
+      writer: editorAgentPatchWriterForTests,
     });
     return changesetTerminalResult(action, projection.selectedPaths, "succeeded");
   } catch (error) {

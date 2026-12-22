@@ -298,6 +298,7 @@
   "editor.agent.action-queue": "editor-delivery",
   "editor.agent.bridge-registration": "editor-delivery",
   "editor.agent.changeset-byte-order-mark": "editor-delivery",
+  "editor.agent.changeset-cleanup": "editor-delivery",
   "editor.agent.changeset-provenance": "editor-delivery",
   "editor.assured-copy.completed": "editor-delivery",
   "editor.buffer-safety.state": "editor-delivery",

@@ -3,6 +3,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -10,10 +11,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { makeWorkspace } from "./_support.js";
-import { applyPatch } from "./patch.js";
+import { applyPatch, type ApplyDeps } from "./patch.js";
 import { createContainedNodeWorkspaceWriter } from "./writer.js";
 
-const io = vi.hoisted(() => ({ stalled: false, failLink: false, failUnlink: "" }));
+const io = vi.hoisted(() => ({
+  stalled: false,
+  failLink: false,
+  failUnlink: "",
+  failDiscard: 0,
+  discards: 0,
+}));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
@@ -23,6 +30,10 @@ vi.mock("node:fs", async (original) => {
       fs.linkSync(from, to);
     },
     unlinkSync: (path: string): void => {
+      if (path.includes(".keiko-remove.")) io.discards += 1;
+      if (io.discards > 0 && io.discards === io.failDiscard && path.includes(".keiko-remove.")) {
+        throw Object.assign(new Error("PRIVATE_lock"), { code: "EBUSY" });
+      }
       if (io.failUnlink !== "" && path.endsWith(io.failUnlink)) {
         io.failUnlink = "";
         throw new Error("unlink unavailable");
@@ -46,11 +57,13 @@ const roots: string[] = [];
 afterEach(() => {
   io.stalled = false;
   io.failLink = false;
+  io.discards = 0;
+  io.failDiscard = 0;
   io.failUnlink = "";
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-it.each(["link", "source unlink", "staging cleanup"])(
+it.each(["link", "source unlink"])(
   "keeps the original and no temporary names when %s fails",
   (fault) => {
     const { root, info } = makeWorkspace();
@@ -59,7 +72,6 @@ it.each(["link", "source unlink", "staging cleanup"])(
     writeFileSync(target, "before\n");
     io.failLink = fault === "link";
     if (fault === "source unlink") io.failUnlink = "file.txt";
-    if (fault === "staging cleanup") io.failUnlink = ".tmp";
     const diff = "--- a/file.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-before\n";
     expect(() =>
       applyPatch(info, diff, { applyEnabled: true, signal: new AbortController().signal }),
@@ -88,3 +100,163 @@ it.each([false, true])(
     expect(readdirSync(root)).toEqual(["file.txt"]);
   },
 );
+
+const enabled = { applyEnabled: true, signal: new AbortController().signal };
+
+function replaceFile(name: string, before: string, after: string): string {
+  return `--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-${before}\n+${after}\n`;
+}
+
+function retainedNames(root: string): string[] {
+  return readdirSync(root).filter((name) => name.startsWith(".keiko-remove."));
+}
+
+it("keeps all three writes and attempts every discard when the second original is locked", () => {
+  const { root, info } = makeWorkspace();
+  roots.push(root);
+  const names = ["a.txt", "b.txt", "c.txt"];
+  for (const name of names) writeFileSync(join(root, name), name + "\n");
+  io.failDiscard = 2;
+  const diff = names.map((name) => replaceFile(name, name, "new")).join("");
+  const applied = applyPatch(info, diff, enabled);
+  expect(applied.changedFiles).toEqual(names);
+  expect(applied.cleanup).toEqual({ pendingCount: 1, recoveredCount: 0, storeFailureCount: 0 });
+  expect(io.discards).toBe(3);
+  for (const name of names) expect(readFileSync(join(root, name), "utf8")).toBe("new\n");
+  const staged = retainedNames(root);
+  expect(staged).toHaveLength(1);
+  expect(readFileSync(join(root, staged[0] ?? ""), "utf8")).toBe("b.txt\n");
+  expect(JSON.stringify(applied)).not.toContain("PRIVATE_lock");
+});
+
+type Store = NonNullable<ApplyDeps["cleanupStore"]>;
+
+function cleanupStore(): Store {
+  type Receipt = ReturnType<Store["pending"]>[number];
+  const receipts = new Map<string, Receipt>();
+  return {
+    remember(batch): void {
+      for (const item of batch) receipts.set(item.token, item);
+    },
+    pending(scope): readonly Receipt[] {
+      return [...receipts.values()].filter((item) => item.scope === scope);
+    },
+    forget(tokens): void {
+      for (const token of tokens) receipts.delete(token);
+    },
+  };
+}
+
+it.each(["untouched", "replaced", "modified"] as const)(
+  "a committed deletion survives a failed discard and later cleanup respects a %s copy",
+  (condition) => {
+    const { root, info } = makeWorkspace();
+    roots.push(root);
+    const target = join(root, "file.txt");
+    writeFileSync(target, "before\n");
+    io.failUnlink = ".tmp";
+    const deps = { ...enabled, cleanupStore: cleanupStore() };
+    const deletion = "--- a/file.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-before\n";
+    expect(applyPatch(info, deletion, deps).deleted).toEqual(["file.txt"]);
+    expect(readdirSync(root)).not.toContain("file.txt");
+    const [retained] = retainedNames(root);
+    if (retained === undefined) throw new Error("Missing locked original");
+    const original = join(root, retained);
+    if (condition === "replaced") {
+      // Keep the first inode live so even a coarse filesystem cannot recycle it here.
+      renameSync(original, join(root, "first-copy.txt"));
+      writeFileSync(original, "before\n");
+    } else if (condition === "modified") writeFileSync(original, "edited\n");
+    const unrelated = ".keiko-remove.10213243-5465-4768-a89a-0123456789ab.tmp";
+    writeFileSync(join(root, unrelated), "unknown\n");
+    const edit = "--- /dev/null\n+++ b/next.txt\n@@ -0,0 +1 @@\n+next\n";
+    const result = applyPatch(info, edit, deps);
+    expect(result.created).toEqual(["next.txt"]);
+    expect(readFileSync(join(root, unrelated), "utf8")).toBe("unknown\n");
+    if (condition === "untouched") {
+      expect(result.cleanup?.recoveredCount).toBe(1);
+      expect(retainedNames(root)).toEqual([unrelated]);
+    } else {
+      expect(result.cleanup?.pendingCount).toBe(1);
+      expect(readFileSync(original, "utf8")).toBe(
+        condition === "replaced" ? "before\n" : "edited\n",
+      );
+    }
+  },
+);
+
+it("does not roll back a committed patch when the cleanup store or reporter fails", () => {
+  const { root, info } = makeWorkspace();
+  roots.push(root);
+  const target = join(root, "file.txt");
+  writeFileSync(target, "before\n");
+  const fail = (): never => {
+    throw new Error("PRIVATE_store");
+  };
+  const result = applyPatch(info, replaceFile("file.txt", "before", "new"), {
+    ...enabled,
+    cleanupStore: { remember: fail, pending: fail, forget: fail },
+    onCleanup: fail,
+  });
+  expect(result.cleanup?.storeFailureCount).toBeGreaterThan(0);
+  expect(result.cleanup?.reportFailed).toBe(true);
+  expect(readFileSync(target, "utf8")).toBe("new\n");
+  expect(retainedNames(root)).toEqual([]);
+  expect(JSON.stringify(result)).not.toContain("PRIVATE_");
+});
+
+it("registers every committed original before any discard and retires stale receipts after an interruption", () => {
+  const { root, info } = makeWorkspace();
+  roots.push(root);
+  for (const name of ["a.txt", "b.txt"]) writeFileSync(join(root, name), "before\n");
+  const writer = createContainedNodeWorkspaceWriter(root);
+  const receipts = cleanupStore();
+  const duringCleanup: number[] = [];
+  let scope = "";
+  const result = applyPatch(
+    info,
+    ["a.txt", "b.txt"].map((name) => replaceFile(name, "before", "after")).join(""),
+    {
+      ...enabled,
+      cleanupStore: {
+        ...receipts,
+        remember(batch): void {
+          scope = batch[0]?.scope ?? "";
+          receipts.remember(batch);
+        },
+        forget(): never {
+          throw new Error("interrupted before retirement");
+        },
+      },
+      writer: {
+        ...writer,
+        writeFileUtf8(path, text, retention): void {
+          if (retention === undefined) throw new Error("missing original");
+          writer.writeFileUtf8(path, text, {
+            ...retention,
+            retain(change): void {
+              retention.retain({
+                ...change,
+                discard(): void {
+                  duringCleanup.push(receipts.pending(scope).length);
+                  change.discard?.();
+                },
+              });
+            },
+          });
+        },
+      },
+    },
+  );
+  expect(duringCleanup).toEqual([2, 2]);
+  expect(result.cleanup?.storeFailureCount).toBe(1);
+  expect(retainedNames(root)).toEqual([]);
+  expect(receipts.pending(scope)).toHaveLength(2);
+  const edit = "--- /dev/null\n+++ b/next.txt\n@@ -0,0 +1 @@\n+next\n";
+  const next = applyPatch(info, edit, { ...enabled, cleanupStore: receipts });
+  expect(next.created).toEqual(["next.txt"]);
+  expect(next.cleanup).toBeUndefined();
+  expect(receipts.pending(scope)).toEqual([]);
+  for (const name of ["a.txt", "b.txt"])
+    expect(readFileSync(join(root, name), "utf8")).toBe("after\n");
+});

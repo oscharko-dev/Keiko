@@ -991,6 +991,11 @@ projection retains these closed fields on the existing Activity Log timeline.
 
 ## Coding Workbench and coding runtime
 
+- `editor.agent.changeset-cleanup` follows a committed patch when the writer could not remove a
+  retained original, recovered a prior original or could not update a cleanup receipt. It records
+  `pendingCount`, `recoveredCount` and `storeFailureCount` for this attempt under the run
+  correlation. A warning carries the first error's frames and cause classes. No staging name,
+  source path, receipt or content enters the log. This cleanup does not change the edit result.
 - `coding-runtime.editor-mutation.settled` records `rollback-incomplete` for the exact review
   lease. `coding-runtime.edit.refused` and `coding-runtime.run.refusal-escalated` record the first
   such failure as `EDIT_ROLLBACK_INCOMPLETE` with an escalation bound of one.

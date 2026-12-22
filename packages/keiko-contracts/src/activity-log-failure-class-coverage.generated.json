@@ -11757,6 +11757,7 @@
         "state": [
           "coding-runtime.editor-review.decided",
           "editor.agent.changeset-byte-order-mark",
+          "editor.agent.changeset-cleanup",
           "editor.agent.changeset-provenance",
           "editor.runtime-changeset.denied"
         ],
@@ -11782,6 +11783,10 @@
           "mode": "correlation"
         },
         {
+          "op": "editor.agent.changeset-cleanup",
+          "mode": "correlation"
+        },
+        {
           "op": "editor.agent.changeset-provenance",
           "mode": "correlation"
         },
@@ -11795,6 +11800,7 @@
         "coding-runtime.editor-mutation.settled",
         "coding-runtime.editor-review.decided",
         "editor.agent.changeset-byte-order-mark",
+        "editor.agent.changeset-cleanup",
         "editor.agent.changeset-provenance",
         "editor.runtime-changeset.denied"
       ],
@@ -11995,6 +12001,60 @@
             "causeChain": false
           },
           "proofIds": ["editor.agent.changeset-byte-order-mark.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "editor.agent.changeset-cleanup",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "pendingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "recoveredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "storeFailureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "completeness-state",
+            "count",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["editor.agent.changeset-cleanup.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },

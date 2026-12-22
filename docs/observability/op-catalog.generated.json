@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f99296f5c4b48a9cb43a99e6e1719d86837a72152c3b51dbe520917dfb961f39",
+    "catalogDigest": "c39397c38583b00b70dfde583b560ee885bc6fd31998abbbd4ef210088ff0f29",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -24095,6 +24095,63 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/changesetByteOrderMarkEvidence.ts:23",
         "emitterSites": ["packages/keiko-server/src/editor/changesetByteOrderMarkEvidence.ts:63"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "editor.agent.changeset-cleanup",
+        "category": "security",
+        "owner": "keiko-server",
+        "emitter": "editor.changesetCleanupEvidence.recordChangesetCleanup",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "pendingCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "recoveredCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "storeFailureCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "frames": {
+            "type": "string-array",
+            "dataClass": "opaque-id",
+            "required": false,
+            "maxLength": 512,
+            "maxItems": 8
+          },
+          "causeChain": {
+            "type": "string-array",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 128,
+            "maxItems": 5
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["coding-editor-mutation"],
+        "proofIds": ["editor.agent.changeset-cleanup.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/editor/changesetCleanupEvidence.ts:10",
+        "emitterSites": ["packages/keiko-server/src/editor/changesetCleanupEvidence.ts:51"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -60639,8 +60696,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:167",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1181"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:168",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1183"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -67879,6 +67936,7 @@
           "state": [
             "coding-runtime.editor-review.decided",
             "editor.agent.changeset-byte-order-mark",
+            "editor.agent.changeset-cleanup",
             "editor.agent.changeset-provenance",
             "editor.runtime-changeset.denied"
           ],
@@ -67891,6 +67949,7 @@
           "coding-runtime.editor-mutation.settled",
           "coding-runtime.editor-review.decided",
           "editor.agent.changeset-byte-order-mark",
+          "editor.agent.changeset-cleanup",
           "editor.agent.changeset-provenance",
           "editor.runtime-changeset.denied"
         ],
@@ -67900,6 +67959,7 @@
           "coding-runtime.editor-mutation.settled",
           "coding-runtime.editor-review.decided",
           "editor.agent.changeset-byte-order-mark",
+          "editor.agent.changeset-cleanup",
           "editor.agent.changeset-provenance",
           "editor.runtime-changeset.denied"
         ],
@@ -67908,6 +67968,7 @@
           "coding-runtime.editor-mutation.settled",
           "coding-runtime.editor-review.decided",
           "editor.agent.changeset-byte-order-mark",
+          "editor.agent.changeset-cleanup",
           "editor.agent.changeset-provenance",
           "editor.runtime-changeset.denied"
         ],
@@ -67916,10 +67977,12 @@
           "completeness-state",
           "count",
           "digest",
-          "loss-state"
+          "error-kind",
+          "loss-state",
+          "opaque-id"
         ],
-        "requiredFrameOperations": [],
-        "requiredCauseOperations": []
+        "requiredFrameOperations": ["editor.agent.changeset-cleanup"],
+        "requiredCauseOperations": ["editor.agent.changeset-cleanup"]
       },
       {
         "contractKind": "activity-log-failure-class",
@@ -90457,6 +90520,7 @@
             "state": [
               "coding-runtime.editor-review.decided",
               "editor.agent.changeset-byte-order-mark",
+              "editor.agent.changeset-cleanup",
               "editor.agent.changeset-provenance",
               "editor.runtime-changeset.denied"
             ],
@@ -90482,6 +90546,10 @@
               "mode": "correlation"
             },
             {
+              "op": "editor.agent.changeset-cleanup",
+              "mode": "correlation"
+            },
+            {
               "op": "editor.agent.changeset-provenance",
               "mode": "correlation"
             },
@@ -90495,6 +90563,7 @@
             "coding-runtime.editor-mutation.settled",
             "coding-runtime.editor-review.decided",
             "editor.agent.changeset-byte-order-mark",
+            "editor.agent.changeset-cleanup",
             "editor.agent.changeset-provenance",
             "editor.runtime-changeset.denied"
           ],
@@ -90695,6 +90764,60 @@
                 "causeChain": false
               },
               "proofIds": ["editor.agent.changeset-byte-order-mark.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "editor.agent.changeset-cleanup",
+              "owner": "keiko-server",
+              "category": "security",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "causeChain",
+                  "type": "string-array",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "frames",
+                  "type": "string-array",
+                  "dataClass": "opaque-id",
+                  "required": false
+                },
+                {
+                  "name": "pendingCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "recoveredCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "storeFailureCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "completeness-state",
+                "count",
+                "error-kind",
+                "loss-state",
+                "opaque-id"
+              ],
+              "frameCauseEvidence": {
+                "frames": true,
+                "causeChain": true
+              },
+              "proofIds": ["editor.agent.changeset-cleanup.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -146142,14 +146265,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3533",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3547",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3631",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3645",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148968,21 +149091,21 @@
     {
       "op": "editor.agent.applyChangeset",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:1979",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:1981",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.agent.applyChangeset",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:823",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:825",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "editor.agent.applyPatch",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:945",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:947",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148996,6 +149119,12 @@
       "op": "editor.agent.changeset-byte-order-mark",
       "category": "security",
       "site": "packages/keiko-server/src/editor/changesetByteOrderMarkEvidence.ts:26",
+      "package": "keiko-server"
+    },
+    {
+      "op": "editor.agent.changeset-cleanup",
+      "category": "security",
+      "site": "packages/keiko-server/src/editor/changesetCleanupEvidence.ts:13",
       "package": "keiko-server"
     },
     {
@@ -151571,7 +151700,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:170",
+      "site": "packages/keiko-server/src/store/db.ts:171",
       "package": "keiko-server"
     },
     {
@@ -152553,6 +152682,7 @@
     "editor.agent.applyPatch",
     "editor.agent.bridge-registration",
     "editor.agent.changeset-byte-order-mark",
+    "editor.agent.changeset-cleanup",
     "editor.agent.changeset-provenance",
     "editor.agent.root-containment",
     "editor.assured-copy.cleanup-failed",

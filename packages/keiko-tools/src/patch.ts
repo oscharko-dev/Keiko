@@ -29,6 +29,11 @@ import {
   PatchApplyError,
   PatchValidationError,
 } from "./errors.js";
+import {
+  discardCommittedWrites,
+  type PatchCleanupStore,
+  type PatchCleanupReporter,
+} from "./patch-cleanup.js";
 import { computeFileContent, type ApplyOutcome } from "./patch-content.js";
 import { normalizeUnifiedDiffHunks } from "./patch-normalize.js";
 import { parseUnifiedDiff, PatchParseError } from "./patch-parse.js";
@@ -1019,6 +1024,8 @@ export function buildRestorePatch(
 }
 
 export interface ApplyDeps {
+  readonly cleanupStore?: PatchCleanupStore | undefined;
+  readonly onCleanup?: PatchCleanupReporter | undefined;
   /** Trusted live admission check for forward effects; rollback is required remediation. */
   readonly beforeEffect?: (() => boolean) | undefined;
   readonly applyEnabled: boolean;
@@ -1210,7 +1217,7 @@ function commit(
   fs: WorkspaceFs,
   plans: readonly PlannedWrite[],
   requireEffect: () => void,
-): void {
+): readonly CompletedWrite[] {
   const done: CompletedWrite[] = [];
   let path = "";
   try {
@@ -1219,10 +1226,7 @@ function commit(
       applyOne(writer, fs, plan, requireEffect, done);
       requireEffect();
     }
-    for (const { plan, retained } of done) {
-      path = plan.path;
-      retained?.discard?.();
-    }
+    return done;
   } catch (error) {
     // Restoration must remain possible after authority expiry or cancellation.
     const restored = rollback(done) && !(error instanceof IncompleteWriteError);
@@ -1283,6 +1287,9 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  commit(writer, fs, plans, requireEffect);
-  return summarize(plans);
+  const done = commit(writer, fs, plans, requireEffect);
+  // Past the final guard every effect has committed. A discard may already have destroyed
+  // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
+  const cleanup = discardCommittedWrites(workspace.root, writer, done, requireEffect, deps);
+  return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
 }

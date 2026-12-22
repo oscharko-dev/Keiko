@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   isWorkspaceDirectoryIdentityCurrent,
   isWorkspacePathSnapshotCurrent,
@@ -29,7 +30,18 @@ import {
   type WorkspaceStat,
 } from "@oscharko-dev/keiko-workspace/internal/fs";
 
+export interface StagedOriginal {
+  readonly token: string;
+  readonly identityDigest: string;
+}
+
+export interface CommittedOriginal extends StagedOriginal {
+  readonly scope: string;
+  readonly contentDigest: string;
+}
+
 export interface RetainedChange {
+  readonly staging?: () => StagedOriginal;
   readonly restore: () => void;
   readonly discard?: () => void;
 }
@@ -43,6 +55,12 @@ interface Retention<Source = WorkspaceStat> {
 export class IncompleteWriteError extends Error {}
 
 export interface WorkspaceWriter {
+  /** A later authorized edit may finish cleanup in its own directory only. */
+  readonly discardCommitted?: (
+    absoluteDir: string,
+    receipt: CommittedOriginal,
+    requireEffect: () => void,
+  ) => "removed" | "absent";
   readonly writeFileUtf8: (
     absolutePath: string,
     content: string,
@@ -309,7 +327,8 @@ function retainOriginal(
     throw new Error("workspace writer refused an unsafe removal");
   }
   assertSnapshot(target, expected);
-  const staged = join(dirname(target), `.keiko-remove.${randomUUID()}.tmp`);
+  const token = randomUUID();
+  const staged = stagingPath(dirname(target), token);
   linkSync(target, staged);
   try {
     checkParent();
@@ -341,9 +360,7 @@ function retainOriginal(
     checkParent();
     const undo =
       replacement === undefined ? undefined : publicationUndo(target, replacement, checkParent);
-    retain(
-      retainedOriginal(target, staged, linkedSnapshot(staged, expected, 1), checkParent, undo),
-    );
+    retain(retainedOriginal(target, token, linkedSnapshot(staged, expected, 1), checkParent, undo));
   } catch (cause) {
     throw new IncompleteWriteError("workspace writer lost the staged file", { cause });
   }
@@ -351,11 +368,12 @@ function retainOriginal(
 
 function retainedOriginal(
   target: string,
-  staged: string,
+  token: string,
   expected: WorkspaceStat,
   checkParent: () => void,
   undo?: () => void,
 ): RetainedChange {
+  const staged = stagingPath(dirname(target), token);
   const discard = (): void => {
     checkParent();
     assertSnapshot(staged, expected);
@@ -364,6 +382,10 @@ function retainedOriginal(
   };
   return {
     discard,
+    staging(): StagedOriginal {
+      checkParent();
+      return { token, identityDigest: originalIdentity(staged, expected) };
+    },
     restore(): void {
       checkParent();
       assertSnapshot(staged, expected);
@@ -381,6 +403,87 @@ function retainedOriginal(
       fsyncDirectory(dirname(target));
     },
   };
+}
+
+function stagingPath(dir: string, token: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(token))
+    throw new Error("workspace writer refused an invalid staging token");
+  return join(dir, `.keiko-remove.${token}.tmp`);
+}
+
+// Root and parent checks are repeated at removal. A reused pathname or inode alone cannot
+// identify a committed original. Keep both nanosecond stamps, birth time, and the byte digest.
+function originalIdentity(staged: string, file: WorkspaceStat): string {
+  const parent = nodeWorkspaceFs.stat(dirname(staged));
+  return sha256Hex(
+    JSON.stringify([
+      staged,
+      parent.fileIdentity,
+      parent.birthtimeNs,
+      file.fileIdentity,
+      file.birthtimeNs,
+      file.ctimeNs,
+      file.mtimeNs,
+      file.size,
+      file.hardLinkCount,
+      file.isFile,
+      file.isSymbolicLink,
+    ]),
+  );
+}
+
+function stagedSnapshot(staged: string): WorkspaceStat | undefined {
+  try {
+    return nodeWorkspaceFs.stat(staged);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function assertOriginalBytes(
+  staged: string,
+  file: WorkspaceStat,
+  receipt: CommittedOriginal,
+): void {
+  const read = nodeWorkspaceFs.readFileUtf8WithinRootSameDescriptor?.(
+    dirname(staged),
+    staged,
+    file.size,
+    "reject",
+    "complete",
+  );
+  if (
+    read?.bytes?.equals(Buffer.from(read.rawText, "utf8")) !== true ||
+    sha256Hex(read.rawText) !== receipt.contentDigest ||
+    originalIdentity(staged, read.stat) !== receipt.identityDigest
+  )
+    throw new Error("workspace writer refused an edited original");
+}
+
+function discardCommittedOriginal(
+  staged: string,
+  receipt: CommittedOriginal,
+  checkParent: () => void,
+  requireEffect: () => void,
+): "removed" | "absent" {
+  checkParent();
+  const file = stagedSnapshot(staged);
+  if (file === undefined) return "absent";
+  if (
+    !file.isFile ||
+    file.isSymbolicLink ||
+    file.hardLinkCount !== 1 ||
+    originalIdentity(staged, file) !== receipt.identityDigest
+  )
+    throw new Error("workspace writer refused a replaced original");
+  assertOriginalBytes(staged, file, receipt);
+  requireEffect();
+  checkParent();
+  assertSnapshot(staged, file);
+  unlinkSync(staged);
+  fsyncDirectory(dirname(staged));
+  return "removed";
 }
 
 export const nodeWorkspaceWriter: WorkspaceWriter = {
@@ -460,6 +563,17 @@ function removeContained(
   );
 }
 
+function ensureContainedDirectory(root: string, resolvedDir: string): void {
+  assertContained(root, resolvedDir);
+  const rel = relative(root, resolvedDir);
+  if (rel === "") return;
+  let current = root;
+  for (const segment of rel.split(/[\\/]+/u).filter(Boolean)) {
+    current = join(current, segment);
+    ensureContainedDirectorySegment(root, current);
+  }
+}
+
 export function createContainedNodeWorkspaceWriter(workspaceRoot: string): WorkspaceWriter {
   const lexicalRoot = resolve(workspaceRoot);
   const root = realpathSync.native(workspaceRoot);
@@ -477,18 +591,19 @@ export function createContainedNodeWorkspaceWriter(workspaceRoot: string): Works
   }
 
   function mkdirpContained(absoluteDir: string): void {
-    const resolvedDir = resolveWorkspacePath(absoluteDir);
-    assertContained(root, resolvedDir);
-    const rel = relative(root, resolvedDir);
-    if (rel === "") return;
-    let current = root;
-    for (const segment of rel.split(/[\\/]+/u).filter(Boolean)) {
-      current = join(current, segment);
-      ensureContainedDirectorySegment(root, current);
-    }
+    ensureContainedDirectory(root, resolveWorkspacePath(absoluteDir));
   }
 
   return {
+    discardCommitted(absoluteDir, receipt, requireEffect): "removed" | "absent" {
+      const dir = resolveWorkspacePath(absoluteDir);
+      const staged = stagingPath(dir, receipt.token);
+      assertContainedParent(root, staged);
+      const checkParent = directoryCheck(dir, () => {
+        assertDirectoryIdentity(root, rootIdentity);
+      });
+      return discardCommittedOriginal(staged, receipt, checkParent, requireEffect);
+    },
     writeFileUtf8: (absolutePath, content, retention): void => {
       const resolvedPath = resolveWorkspacePath(absolutePath);
       assertContainedParent(root, resolvedPath);
