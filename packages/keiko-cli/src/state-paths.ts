@@ -135,12 +135,13 @@ export function resolveStateDir(cwd: string, env: EnvSource, stateDirArg?: strin
   return isAbsolute(value) ? value : resolve(cwd, value);
 }
 
-// Keiko keeps its data in the folder it starts from, and nothing in the top folder of a drive (`/`,
-// `C:\`). No choice of state directory helps there, so the refusal names the one step that does.
+// Keiko keeps no data on the drive whose top folder (`/`, `C:\`) it starts from: every folder there is
+// inside the start folder, and `.keiko` in the top folder itself is refused as well. The refusal names
+// the step that always helps; a state directory in the home folder on another drive works too.
 function topFolderRefusal(cwd: string): string | undefined {
   const startFolder = resolve(cwd);
   return dirname(startFolder) === startFolder
-    ? `keiko: Keiko cannot be used from the top folder of a drive (${startFolder}). Change to another folder, for example your home folder, and run the command again.`
+    ? `keiko: Keiko cannot keep its data on a drive when it is started from the top folder of that drive (${startFolder}). Change to another folder, for example your home folder, and run the command again.`
     : undefined;
 }
 

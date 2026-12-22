@@ -1612,6 +1612,8 @@
     "keiko-security/version",
     "keiko-security/windows-local-volume",
     "keiko-security/windows-owner-private",
+    "keiko-security/windows-owner-private-by-path",
+    "keiko-security/windows-owner-private-facts",
     "keiko-security/windows-powershell-program",
     "keiko-security/windows-process-identity",
     "keiko-security/windows-sddl",

@@ -411,15 +411,19 @@ describe("Windows native dialog host start", () => {
     expect(load).toBe(
       String.raw`Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop`,
     );
-    // Commands of any other module would not be found.
-    const commands = WINDOWS_NATIVE_FILE_DIALOG_SCRIPT.match(/\b(?:[A-Z][a-z]+)-[A-Z]\w+/gu) ?? [];
+    // Beside PowerShell's core and the script's own functions, all are of that module; a command of any
+    // other module would not be found.
+    const commands = WINDOWS_NATIVE_FILE_DIALOG_SCRIPT.match(/\b[A-Z][A-Za-z]+-[A-Z]\w+/gu) ?? [];
     expect([...new Set(commands)].sort()).toEqual([
       "Add-Type",
       "ConvertFrom-Json",
       "ConvertTo-Json",
+      "ForEach-Object",
       "Import-Module",
       "New-DialogOwner",
       "New-Object",
+      "Show-KeikoFileDialog",
+      "Show-KeikoFolderDialog",
       "Write-Output",
     ]);
   });

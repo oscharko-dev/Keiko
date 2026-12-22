@@ -956,7 +956,8 @@ the sole live writer: it republishes the record, and later `adopted` lines stop.
 On Windows, Central Settings shows no MCP servers, or a Coding Workbench run reports a native
 plugin, plugin package, remote skill, global OpenCode configuration document or external
 instruction source as unreadable or invalid, although the file exists and is valid. The Activity
-Log may contain `security.windows-owner-private.refused` with a `phase` of `resolve` or `inspect`.
+Log may contain `security.windows-owner-private.refused` with a `phase` of `resolve`, `inspect` or
+`folder`.
 
 **Root Cause**
 
@@ -972,7 +973,8 @@ then every such file is refused.
 Where application control enforces PowerShell script rules (Constrained Language Mode), versions up to
 1.7.2 refused every such file. Later versions check the file and every folder above it. There a
 file is also refused, with the phase `folder`, when other accounts may rename or delete entries
-of one of those folders, or when one of them is a link.
+of one of those folders. A Keiko that runs elevated there also refuses a file that belongs to
+Administrators.
 
 **Diagnostic Steps**
 
@@ -990,6 +992,19 @@ $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
 Any write-capable entry for a SID other than your own (last line), `S-1-5-18` or `S-1-5-32-544`
 explains the refusal.
 
+Under PowerShell script rules these commands are refused. Use these instead:
+
+```powershell
+whoami /user                            # your own SID
+icacls '<path-to-file>'                 # the entries of the file
+(Get-Acl -LiteralPath '<path-to-file>').Owner
+```
+
+For the phase `folder`, run the last two commands on every folder above the file, from the drive down.
+The cause is a folder that belongs to an account other than you, SYSTEM, Administrators or
+`NT SERVICE\TrustedInstaller`, or in which such an account may do more than read, execute and create
+subfolders (`R`, `RX`, `AD`). An entry marked `(IO)` applies only to what is below the folder.
+
 **Resolution**
 
 Restrict the file to its owner, SYSTEM and Administrators, removing inherited entries:
@@ -999,12 +1014,22 @@ $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 icacls '<path-to-file>' /inheritance:r /grant:r "*${me}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)'
 ```
 
-For a plugin package directory, apply the same command to the directory with `(OI)(CI)(F)` grants
-and `/T`. Keiko itself writes its private state files with this ACL. If the phase is `folder`,
-apply it to the folder that other accounts can change, or move the file below your own profile. If the
-phase is `resolve` or `inspect`, ask your administrator to allow inbox Windows PowerShell 5.1 for
-Keiko; Keiko does not
-fall back to a weaker check.
+Under PowerShell script rules, put your SID from `whoami /user` in place of `${me}`. For a plugin
+package directory, apply the same command to the directory with `(OI)(CI)(F)` grants and `/T`. Keiko
+itself writes its private state files with this ACL.
+
+If the phase is `folder`, move the file below your own profile. Where the folder that other accounts
+can change is yours alone, you can restrict it instead:
+
+```powershell
+icacls '<folder>' /inheritance:r /grant:r '*<your-SID>:(OI)(CI)(F)' '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)'
+```
+
+Never do this to the top folder of a drive, to a Windows folder or to a folder that other people use:
+it takes their access away.
+
+If the phase is `resolve` or `inspect`, ask your administrator to allow inbox Windows PowerShell 5.1
+for Keiko; Keiko does not fall back to a weaker check.
 
 ---
 
@@ -1029,13 +1054,13 @@ On Windows, Keiko keeps the key that seals stored credentials in a key file. Bef
 key it asks Windows who may access the key file and its folder
 ([ADR-0182 D5](../adr/ADR-0182-windows-owner-private-files-via-handle-bound-dacl-inspection.md)).
 
-| State        | Meaning                                                                                                                                 |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `attested`   | Only this account, SYSTEM and Administrators can reach the key file and its folder.                                                     |
-| `protected`  | The folder was open to other accounts. Keiko made it private. The key file itself was private, so the key was not readable.             |
-| `exposed`    | The key file was readable by another account before Keiko protected it. The key may have been read.                                     |
-| `unattested` | Windows could not be asked (PowerShell is blocked or unavailable). Nothing is known and nothing is claimed; credentials keep working.   |
-| refused      | The key file or folder is reachable by another account and Keiko could not make it private. Keiko does not read the key (fails closed). |
+| State        | Meaning                                                                                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `attested`   | Only this account, SYSTEM and Administrators can reach the key file and its folder.                                                                                          |
+| `protected`  | The folder was open to other accounts. Keiko made it private. The key file itself was private, so the key was not readable.                                                  |
+| `exposed`    | The key file was readable by another account before Keiko protected it. The key may have been read.                                                                          |
+| `unattested` | Windows could not be asked (PowerShell is blocked or unavailable), or another account may replace a folder above the key file. Nothing is claimed; credentials keep working. |
+| refused      | The key file or folder is reachable by another account and Keiko could not make it private. Keiko does not read the key (fails closed).                                      |
 
 **Diagnostic Steps**
 
@@ -1062,7 +1087,9 @@ record is the Activity Log line `security.vault.custody` with `outcome: exposed`
 - `exposed`: replace the stored tokens (disconnect and reconnect the Jira Pod with a new token),
   because the old key may have been read. The files are private from now on.
 - `unattested`: allow the inbox Windows PowerShell to run for this account, or accept the state: it
-  is the custody Keiko had before this check existed. It is never reported as `attested`.
+  is the custody Keiko had before this check existed. It is never reported as `attested`. If the
+  Activity Log line has the reason `untrusted-folder`, move Keiko's folder below your own profile or
+  restrict the open folder as described in entry 13, phase `folder`.
 - refused: restrict the credential folder and key file next to `keiko.config.json` to this account,
   SYSTEM and Administrators, and remove entries for other accounts. An owner other than this
   account, SYSTEM or Administrators (`foreign-owner`) must be corrected by an administrator.

@@ -61,17 +61,26 @@ describe("resolveStateDir", () => {
     );
   });
 
-  it("says from the top folder of a drive which step helps, whatever the state directory", () => {
+  it("says from the top folder of a drive which step helps", () => {
     const top = parse(process.cwd()).root;
     const home = makeRoot();
     const helps = expect.objectContaining({
-      message: expect.stringMatching(/top folder of a drive .*Change to another folder/u) as string,
+      message: expect.stringMatching(
+        /top folder of that drive .*Change to another folder/u,
+      ) as string,
     }) as Error;
     expect(() => resolveContainedStateDir(top, {}, home)).toThrow(helps);
     const chosen = resolveContainedStateDir(top, {}, home, join(home, "state"));
     expect(() => {
       assertStateDirOutsideStartFolder(top, chosen, {});
     }).toThrow(helps);
+  });
+
+  it("names the home folder rule from there when the chosen state directory breaks that one", () => {
+    const top = parse(process.cwd()).root;
+    expect(() => resolveContainedStateDir(top, {}, makeRoot(), makeRoot())).toThrow(
+      "outside the user's home directory",
+    );
   });
 
   it("accepts an absent default state directory below a canonical working directory", () => {
