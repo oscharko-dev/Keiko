@@ -13,12 +13,13 @@ import {
   digestOf,
   readCall,
   resultCode,
+  toolCall,
   withoutPaths,
   workingFiles,
 } from "./customer-coding-task.mjs";
 
 // Two files would do. The ones between them give the other program the time to catch the first.
-const PARTS = Array.from({ length: 20 }, (_, index) => `parts/part-${String(index + 10)}.js`);
+const PARTS = Array.from({ length: 20 }, (_, index) => `src/part-${String(index + 10)}.js`);
 const [FIRST, LAST] = [PARTS[0], PARTS.at(-1)];
 const [FROM, TO] = ['"old"', '"changed by the edit"'];
 const TYPED = "// Typed by the person and not committed.\n";
@@ -29,11 +30,11 @@ const originalOf = (file) =>
   `${file === FIRST ? TYPED : ""}export const name = "${basename(file, ".js")}";\nexport const state = ${FROM};\n`;
 
 export function addParts(root) {
-  mkdirSync(join(root, "parts"));
+  mkdirSync(join(root, "src"));
   for (const file of PARTS) {
     writeFileSync(join(root, file), originalOf(file).replace(TYPED, ""));
   }
-  commit(root, ["parts"], "Add the parts");
+  commit(root, ["src"], "Add the parts");
 }
 
 export const typeIntoFirst = (root) => writeFileSync(join(root, FIRST), originalOf(FIRST));
@@ -48,10 +49,9 @@ export function halfwayEditPlan(root) {
       return undefined;
     }
     asked = true;
-    return changeset(
-      PARTS.map((file) => ({ file, oldString: FROM, newString: TO })),
-      PARTS.map((file) => ({ file, expectedContentHash: digestOf(root, file) })),
-    );
+    const edits = PARTS.map((file) => ({ file, oldString: FROM, newString: TO }));
+    const files = PARTS.map((file) => ({ file, expectedContentHash: digestOf(root, file) }));
+    return toolCall(changeset(edits, files));
   };
   return plan;
 }
@@ -65,7 +65,7 @@ export function readFirstPlan() {
       return undefined;
     }
     asked = true;
-    return readCall(FIRST);
+    return toolCall(readCall(FIRST));
   };
   return plan;
 }

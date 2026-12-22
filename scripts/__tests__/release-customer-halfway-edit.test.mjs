@@ -26,7 +26,7 @@ describe("an edit of several files that stops halfway", () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const asked = () => halfwayEditPlan(root).next(undefined).arguments.changeset;
+  const asked = () => JSON.parse(halfwayEditPlan(root).next(undefined).arguments).changeset;
 
   it("asks for one edit of every part, the typed one first, each as it stands on the disk", () => {
     const { edits, files } = asked();
@@ -42,12 +42,12 @@ describe("an edit of several files that stops halfway", () => {
   it("finds the typed text under any name, but not inside Git", () => {
     const [{ file }] = asked().edits;
     expect(originalExists(root)).toBe(true);
-    renameSync(join(root, file), join(root, "parts", ".keiko-remove.1.tmp"));
+    renameSync(join(root, file), join(root, "src", ".keiko-remove.1.tmp"));
     writeFileSync(join(root, file), "the text of the edit");
     expect(originalExists(root)).toBe(true);
     expect(changedParts(root)).toEqual([0]);
     mkdirSync(join(root, ".git", "kept"));
-    renameSync(join(root, "parts", ".keiko-remove.1.tmp"), join(root, ".git", "kept", "one"));
+    renameSync(join(root, "src", ".keiko-remove.1.tmp"), join(root, ".git", "kept", "one"));
     expect(originalExists(root)).toBe(false);
   });
 
@@ -118,7 +118,7 @@ describe("an edit of several files that stops halfway", () => {
       holdOpen: async () => ({ release: async () => true }),
       catchChanged: async () => ({ release: async () => caught }),
       run: async (project) => {
-        writeFileSync(join(project, "parts", "part-10.js"), "the text of the edit");
+        writeFileSync(join(project, "src", "part-10.js"), "the text of the edit");
         throw new Error("the server is gone");
       },
     };
