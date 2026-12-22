@@ -167,7 +167,7 @@ export function expandMatrix(strategy, scope) {
 const LANES = [
   { pattern: /^ubuntu-(?:latest|\d+\.\d+)$/u, lane: "linux" },
   { pattern: /^macos-(?:latest|\d+)$/u, lane: "macos" },
-  { pattern: /^macos-.*(?:intel|large)$/u, reason: "needs an Intel Mac" },
+  { pattern: /^macos-.*-(?:intel|large)$/u, reason: "needs an Intel Mac" },
   { pattern: /^windows-/u, reason: "needs Windows" },
 ];
 

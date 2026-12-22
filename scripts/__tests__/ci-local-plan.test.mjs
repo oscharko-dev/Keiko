@@ -412,6 +412,12 @@ describe("placement", () => {
     },
   );
 
+  it("does not call an xlarge runner, which is Apple silicon, an Intel Mac", () => {
+    expect(placement(job("macos-26-xlarge"), null, MAC).reason).toBe(
+      "needs the runner macos-26-xlarge",
+    );
+  });
+
   it("refuses runners, containers and hosts it cannot reproduce", () => {
     expect(placement(job(["self-hosted"]), null, MAC).reason).toContain("does not offer");
     expect(placement(job("gpu-large"), null, MAC).reason).toContain("gpu-large");
