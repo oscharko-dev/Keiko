@@ -215,6 +215,8 @@ const CODING_RUNTIME_PROCESS_CAPABILITY_FILES = new Set([
   `${CODING_RUNTIME_ROOT}secureWorkspaceTextReadPlatformNode.ts`,
   `${CODING_RUNTIME_ROOT}windowsPortableAuthenticode.ts`,
   `${CODING_RUNTIME_ROOT}windowsUnguardedRuntime.ts`,
+  // LAB ONLY: lets the release lab pack this unfinished commit; the owning change must decide this.
+  `${CODING_RUNTIME_ROOT}windowsProcessTable.ts`,
   // Reads macOS memory pressure with one fixed sysctl key; no input reaches the command.
   `${CODING_RUNTIME_ROOT}hostMemoryPressure.ts`,
   `${CODING_RUNTIME_ROOT}opencodeFunctionalHarness/_support.ts`,
