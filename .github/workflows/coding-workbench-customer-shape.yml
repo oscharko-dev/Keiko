@@ -48,6 +48,7 @@ on:
           - artifact-gateway
           - replaced-programs
           - replaced-programs-more
+          - replaced-programs-refused
           - cold-starts
           - large-project
         default: all
@@ -616,8 +617,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The process supervisor alone, as the first profile, and everything else as the second.
-        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
+        # The process supervisor alone, as the first profile, and everything else as the second; the
+        # third repeats only the machine that refuses the start.
+        answer: ${{ fromJSON(inputs.customer_profile == 'replaced-programs' && '["closed-with-0","closed-with-1","nothing"]' || inputs.customer_profile == 'replaced-programs-refused' && '["refused"]' || '["refused","ends-at-once","waits-30","waits-120","never-ends","shell-ends","shell-never-ends","runtime"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -680,6 +682,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
         first:
           - idle

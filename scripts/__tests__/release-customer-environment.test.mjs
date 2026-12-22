@@ -585,6 +585,7 @@ describe("customer environment release workflow", () => {
         "artifact-gateway",
         "replaced-programs",
         "replaced-programs-more",
+        "replaced-programs-refused",
         "cold-starts",
         "large-project",
       ],
