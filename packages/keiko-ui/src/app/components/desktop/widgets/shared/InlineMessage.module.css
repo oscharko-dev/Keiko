@@ -61,9 +61,9 @@
   place-items: center;
   inline-size: 26px;
   block-size: 26px;
-  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) 0 0;
+  margin: -2px -5px 0 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 7px;
   padding: 0;
   background: transparent;
   color: var(--text-faint);
