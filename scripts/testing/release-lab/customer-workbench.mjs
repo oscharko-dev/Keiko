@@ -29,7 +29,9 @@ import {
   codingTaskVerdict,
   heldEditPlan,
   heldFileVerdict,
-  reportMavenWithoutKeiko,
+  offeredToolsPlan,
+  runMavenWithoutKeiko,
+  singleCheckDefect,
   singleCheckPlan,
   SOURCE,
   withoutPaths,
@@ -278,13 +280,15 @@ function assertGuardedRun(context, runId) {
 /** The second run in the same window does real work; the first only proves that a run can start. */
 async function qualifyWindowsBoundary(context, session, first) {
   let task;
-  let heldFile;
+  const further = [];
   try {
     if (first?.state === "succeeded") task = await completeCodingTask(context, session);
   } finally {
     if (context.condition === "programs-allowed") {
-      heldFile = await editHeldFiles(context, session);
-      await reportSingleChecks(context, session);
+      further.push(await editHeldFiles(context, session));
+      await selectRepository(session, context.repository);
+      further.push(await offeredShell(context, session));
+      further.push(await runSingleChecks(context, session));
     }
   }
   context.stop();
@@ -292,7 +296,8 @@ async function qualifyWindowsBoundary(context, session, first) {
   if (task === undefined) return boundary;
   if (boundary === "process-guard-active") assertGuardedRun(context, task.runId);
   else assertWindowsIsolation(context, task.runId);
-  return task.verdict === "task-completed" ? (heldFile ?? boundary) : task.verdict;
+  if (task.verdict !== "task-completed") return task.verdict;
+  return further.find((defect) => defect !== undefined) ?? boundary;
 }
 
 // Another program may have a file open that Keiko changes: an editor, a scanner, a sync client.
@@ -393,52 +398,79 @@ async function editHeldFile(context, session, held) {
 }
 
 /**
- * What a guarded step says to a project that is only tested, and to one that needs a toolchain
- * folder the account cannot share with the sandbox. Printed for a person to read; it decides no
- * case, so no error here ends one.
+ * Projects that are only tested, each in a folder with a space in its name, as below a person's
+ * folder with two names. Answers the first defect; what Keiko told its model is printed for each.
  */
-async function reportSingleChecks(context, session) {
-  await reportSingleCheck(context, session, "npm check", addFinishedProject);
-  await reportSingleCheck(context, session, "maven check", addMavenProject);
+async function runSingleChecks(context, session) {
+  const defects = [await runSingleCheck(context, session, "npm check", addFinishedProject)];
+  const own = ownMavenWorks(context);
+  const maven = await runSingleCheck(context, session, "maven check", addMavenProject);
+  if (own) defects.push(maven);
   for (const [name, wrapper] of Object.entries(WRAPPERS)) {
-    await reportSingleCheck(context, session, `${name} wrapper`, addWrapperProject, wrapper);
+    const add = (root) => addWrapperProject(root, wrapper);
+    defects.push(await runSingleCheck(context, session, `${name} wrapper`, add));
   }
-  // Afterwards and in a copy of its own, so it cannot change what Keiko's step finds.
+  return defects.find((defect) => defect !== undefined);
+}
+
+/** In a copy of its own, so it cannot change what Keiko's step finds in the project. */
+function ownMavenWorks(context) {
   try {
     const copy = join(dirname(context.repository), "maven-without-keiko");
     createRepository(copy, "https://code.example.invalid/team/maven-without-keiko.git");
     addMavenProject(copy);
-    reportMavenWithoutKeiko(copy);
+    return runMavenWithoutKeiko(copy);
   } catch (error) {
     process.stdout.write(`maven without Keiko: not measured, ${error.name}\n`);
+    return false;
   }
 }
 
-async function reportSingleCheck(context, session, label, addProject, wrapper) {
+async function runSingleCheck(context, session, label, addProject) {
+  const name = label.replace(" ", "-");
+  const plan = singleCheckPlan(label);
   try {
-    const name = label.replace(" ", "-");
-    // The folder keeps the space of its label, as below a person's folder with two names. Maven's
-    // keeps none: there the machines differ in the launcher's path, and only that may decide.
-    const folder = addProject === addMavenProject ? name : label;
-    const repository = join(dirname(context.repository), folder);
+    const repository = join(dirname(context.repository), label);
     createRepository(repository, `https://code.example.invalid/team/${name}.git`);
     addProject(repository);
     await selectRepository(session, repository);
-    const plan = singleCheckPlan(label, wrapper);
     context.twin.planToolSequence(plan);
     const started = admitted(await startWorkbench(session, repository, "Run the tests."));
     const person = trustWhenAsked(session, realpathSync(repository));
-    const finished = await watchRun(
-      onlyExpectedApprovals(person.session, plan),
-      started.runId,
-      "all",
-      REPORT_BUDGET_MS,
-    );
-    process.stdout.write(`${label}: answered ${plan.answered}, run ${finished?.state}\n`);
+    const watched = onlyExpectedApprovals(person.session, plan);
+    const finished = await watchRun(watched, started.runId, "all", REPORT_BUDGET_MS);
+    process.stdout.write(`${label}: run ${finished?.state}\n`);
   } catch (error) {
     const reason = withoutPaths(`${error.name} ${error.code ?? ""} ${error.message}`).slice(0, 200);
-    process.stdout.write(`${label}: not measured, ${reason}\n`);
+    process.stdout.write(`${label}: ${reason}\n`);
   }
+  const defect = singleCheckDefect(plan.answer);
+  process.stdout.write(`${label}: ${defect ?? "as expected"}\n`);
+  return defect === undefined ? undefined : `${name}-${defect}`;
+}
+
+/**
+ * Full access allows the most, so a shell that it does not offer is offered nowhere. The sentences
+ * that still name a shell are printed for a person to judge.
+ */
+async function offeredShell(context, session) {
+  const plan = offeredToolsPlan();
+  try {
+    context.twin.planToolSequence(plan);
+    const mode = { id: "autonomous-delivery", label: "Full access" };
+    const started = await requestRunStart(session, {
+      ...{ repository: realpathSync(context.repository), text: "Say what you can do." },
+      ...{ mode, model: CUSTOMER_SHAPE_MODEL },
+    });
+    await watchRun(session, admitted(started).runId, "none", REPORT_BUDGET_MS);
+  } catch (error) {
+    process.stdout.write(`full access: ${withoutPaths(error.message).slice(0, 200)}\n`);
+  }
+  if (plan.offered === undefined) return "full-access-not-measured";
+  process.stdout.write(`full access offers: ${[...plan.offered].sort().join(" ")}\n`);
+  for (const text of plan.shellTexts)
+    process.stdout.write(`names a shell: ${withoutPaths(text).slice(0, 300)}\n`);
+  return plan.offered.has("shell") ? "shell-offered" : undefined;
 }
 
 /** Windows without a sandbox must offer Keiko's governed tools only. No step at all offered none. */

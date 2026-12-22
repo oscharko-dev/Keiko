@@ -35,8 +35,8 @@ $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_
 $originalPolicy = Join-Path $labRoot 'original.xml'
 # Under Program Files, where the script rules of a managed machine allow it.
 $worker = Join-Path $nodeRoot 'customer-applocker-worker.ps1'
-# A path with a space, as an administrator installs it, and on the machines without AppLocker one without.
-$mavenRoot = if ($WithoutPolicy) { "$env:SystemDrive\KeikoCustomerLabMaven-$($env:GITHUB_RUN_ID)" } else { Join-Path $nodeRoot 'maven' }
+# A path with a space, as an administrator installs it.
+$mavenRoot = Join-Path $nodeRoot 'maven'
 # A Java below Program Files: every program may read it, only an administrator may change it.
 $javaRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabJava-$($env:GITHUB_RUN_ID)"
 
@@ -71,7 +71,7 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     # A case that runs twice must not inherit its first answer.
     Remove-Item "$prefix.ok", "$prefix.error", "$prefix.log" -ErrorAction SilentlyContinue
     # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 12
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix $(if ($Case -like '*-programs-allowed') { 20 } else { 12 })
     if (!(Test-Path "$prefix.ok")) {
         try {
             if ($Image) { Write-AppLockerState $Image }
@@ -251,11 +251,6 @@ function Install-LabPrerequisites([string]$Sid) {
     $maven = Get-Command mvn.cmd -ErrorAction SilentlyContinue
     if ($maven) {
         Copy-Item (Split-Path (Split-Path $maven.Source)) $mavenRoot -Recurse
-        # Outside Program Files no sandboxed program may read a folder unless its administrator says so.
-        if ($WithoutPolicy) {
-            & icacls.exe $mavenRoot /grant '*S-1-15-2-1:(OI)(CI)(RX)' '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'Could not open the Maven folder to sandboxed programs' }
-        }
     }
     # Assigned on its own: Windows PowerShell can turn an empty $(if) into an object, not into nothing.
     $javaHome = ''
@@ -422,6 +417,6 @@ try {
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
         Remove-StandardAccount $userName
-        Remove-Item $labRoot, $nodeRoot, $mavenRoot, $javaRoot -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $labRoot, $nodeRoot, $javaRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

@@ -192,6 +192,13 @@ function offeredToolNames(body) {
     : new Set();
 }
 
+/** Everything the product tells its model about itself: the system text and the tools' own texts. */
+function instructionsOf(body) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const system = messages.filter(({ role }) => role === "system" || role === "developer");
+  return JSON.stringify([system.map(({ content }) => content), body.tools]);
+}
+
 function plannedWorkspaceDiscovery(body, behavior) {
   if (!behavior.workspaceDiscoveryPending || forcedToolName(body) !== undefined) return undefined;
   const offered = offeredToolNames(body);
@@ -221,11 +228,12 @@ function plannedSequenceCall(body, behavior) {
   }
   const offered = offeredToolNames(body);
   if (offered.size === 0) return undefined;
+  const instructions = instructionsOf(body);
   if (sequence.current !== undefined) {
     const content = toolResultContent(body, sequence.current.id);
     if (content === undefined) return sequence.current;
-    advanceSequence(sequence, decodedToolResult(content), { offered, content });
-  } else advanceSequence(sequence, undefined, { offered });
+    advanceSequence(sequence, decodedToolResult(content), { offered, instructions, content });
+  } else advanceSequence(sequence, undefined, { offered, instructions });
   return sequence.current;
 }
 

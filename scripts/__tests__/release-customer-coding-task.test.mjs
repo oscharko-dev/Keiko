@@ -10,11 +10,14 @@ import {
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
   addCodingProject,
+  addWrapperProject,
   codingTaskPlan,
   codingTaskVerdict,
   heldEditDefect,
   heldEditPlan,
   heldFileVerdict,
+  offeredToolsPlan,
+  singleCheckDefect,
   singleCheckPlan,
   WRAPPERS,
 } from "../testing/release-lab/customer-coding-task.mjs";
@@ -224,22 +227,45 @@ describe("customer coding task", () => {
     expect(codingTaskVerdict(results, root)).toBe("edit-changed-despite-refusal");
   });
 
-  it("asks once for the project's tests or for its wrapper, and for no tool that is not there", () => {
-    const names = (plan, offered) => plan.next(undefined, { offered: new Set(offered) })?.name;
-    const tests = singleCheckPlan("npm check");
-    expect(names(tests, ["keiko_verification"])).toBe("keiko_verification");
-    expect(tests.mayAsk()).toBe(false);
-    expect(tests.next(GREEN)).toBeUndefined();
-    expect(tests.answered).toBe(true);
-    const wrapper = singleCheckPlan("gradle wrapper", WRAPPERS.gradle);
-    expect(wrapper.next(undefined, { offered: new Set(["shell"]) })).toMatchObject({
-      name: "shell",
-      arguments: expect.stringContaining("gradlew.bat test"),
-    });
-    expect(wrapper.mayAsk()).toBe(true);
-    const missing = singleCheckPlan("gradle wrapper", WRAPPERS.gradle);
-    expect(names(missing, ["keiko_verification"])).toBeUndefined();
-    expect(missing.answered).toBe(false);
+  it("asks once for the project's tests and keeps the answer", () => {
+    const plan = singleCheckPlan("npm check");
+    expect(singleCheckDefect(plan.answer)).toBe("not-measured");
+    expect(plan.next()).toMatchObject({ name: "keiko_verification" });
+    expect(plan.next(GREEN)).toBeUndefined();
+    expect(singleCheckDefect(plan.answer)).toBeUndefined();
+  });
+
+  it("accepts a failed check only when Keiko names the Java folder it left out", () => {
+    const notice = "The sandbox omitted the Java folder (JAVA_HOME).";
+    expect(singleCheckDefect(RED)).toBe("failed");
+    expect(singleCheckDefect({ ...RED, windowsNotice: notice })).toBeUndefined();
+    const excerpt = "The JAVA_HOME environment variable is not defined correctly";
+    expect(singleCheckDefect({ ...RED, verificationFailure: { excerpt } })).toBe("failed");
+  });
+
+  it("starts each wrapper from the project's own test script", () => {
+    for (const wrapper of Object.values(WRAPPERS)) {
+      const folder = mkdtempSync(join(tmpdir(), "keiko wrapper-"));
+      try {
+        execFileSync("git", ["init", "-q"], { cwd: folder });
+        addWrapperProject(folder, wrapper);
+        const { scripts } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+        expect(scripts.test).toBe(`.\\${wrapper} test`);
+        expect(readFileSync(join(folder, wrapper), "utf8")).toContain("ran with %1");
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("notes the offered tools and every sentence that names a shell", () => {
+    const plan = offeredToolsPlan();
+    const instructions = JSON.stringify([["Read files. This session has no general shell."], []]);
+    const offered = new Set(["keiko_verification"]);
+    expect(plan.next(undefined, { offered, instructions })).toBeUndefined();
+    expect(plan.offered).toBe(offered);
+    expect(plan.shellTexts).toHaveLength(1);
+    expect(plan.shellTexts[0]).toContain("no general shell");
   });
 
   describe("an edit of a file that another program holds open", () => {

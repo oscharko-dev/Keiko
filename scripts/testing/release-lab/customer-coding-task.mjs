@@ -451,39 +451,60 @@ export function codingTaskVerdict(results, root) {
 /** The command scripts a Java project brings along. Synthetic: they only say that they ran. */
 export const WRAPPERS = Object.freeze({ gradle: "gradlew.bat", maven: "mvnw.cmd" });
 
-export function addWrapperProject(root) {
-  const files = Object.values(WRAPPERS);
-  for (const file of files) {
-    writeFileSync(join(root, file), `@echo off\r\necho ${file} ran with %1\r\n`);
-  }
-  commit(root, files, "Add the synthetic wrappers");
+/** Without a shell of its own a task reaches a wrapper only through a script of package.json. */
+export function addWrapperProject(root, wrapper) {
+  const manifest = {
+    name: "synthetic-wrapper",
+    version: "1.0.0",
+    private: true,
+    scripts: { test: `.\\${wrapper} test` },
+  };
+  writeFileSync(join(root, wrapper), `@echo off\r\necho ${wrapper} ran with %1\r\n`);
+  writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  commit(root, [wrapper, "package.json"], "Add the synthetic wrapper");
 }
 
-const wrapperCall = (file) => ({
-  name: "shell",
-  arguments: { command: `.\\${file} test`, description: "Run the tests with the wrapper" },
-});
-
 /**
- * Asks for the project's tests once, or for one of its wrappers in the shell, and writes down what
- * the product told its model about them.
+ * What is wrong with the answer of a single check, if anything. A Java folder that the account cannot
+ * share with the sandbox is no defect as long as Keiko names it.
  */
-export function singleCheckPlan(label, wrapper) {
-  const call = wrapper === undefined ? runTests() : wrapperCall(wrapper);
-  const plan = { answered: false, mayAsk: () => call.name === "shell", next: undefined };
+export function singleCheckDefect(result) {
+  if (result === undefined) return "not-measured";
+  if (result.status === "completed") return undefined;
+  return /\bJAVA_HOME\b/u.test(result.windowsNotice ?? "") ? undefined : "failed";
+}
+
+/** Asks for the project's tests once and keeps what the product told its model about them. */
+export function singleCheckPlan(label) {
+  const plan = { answer: undefined, mayAsk: () => false, next: undefined };
   let asked = false;
-  plan.next = (result, { offered, content } = {}) => {
+  plan.next = (result) => {
     if (!asked) {
       asked = true;
-      if (offered === undefined || offered.has(call.name)) return toolCall(call);
-      process.stderr.write(`${label}: ${call.name} not offered\n`);
-      return undefined;
+      return toolCall(runTests());
     }
-    plan.answered = true;
-    reportAnswer(call.name === "shell" ? content : result, label);
+    plan.answer = result ?? {};
+    reportAnswer(result, label);
     return undefined;
   };
   return plan;
+}
+
+/** Notes what a run offers and tells its model, and calls nothing. */
+export function offeredToolsPlan() {
+  const plan = { offered: undefined, shellTexts: [], mayAsk: () => false, next: undefined };
+  plan.next = (_result, { offered, instructions = "" }) => {
+    plan.offered = offered;
+    plan.shellTexts = shellTexts(instructions);
+    return undefined;
+  };
+  return plan;
+}
+
+/** The sentences that name a shell, for a person to read. */
+export function shellTexts(instructions) {
+  const sentences = instructions.split(/(?<=[.!?])\s|\\n/u);
+  return [...new Set(sentences.filter((sentence) => /\bshell\b/iu.test(sentence)))];
 }
 
 /** Keiko's own working files in the folder of the edited one, by name. */
@@ -547,20 +568,22 @@ export function heldFileVerdict(first, later, staysHeld) {
   return later.outcome.usable ? undefined : "later-edit-refused";
 }
 
-/** The Maven call of a step, started by the same account without Keiko: it tells lab from product. */
-export function reportMavenWithoutKeiko(root) {
-  // Its own repository folder, as Keiko names one too: the account's own stays untouched.
-  const command = "mvn.cmd -B -o -Dmaven.repo.local=.keiko-maven-repository test";
-  const { status, error, stdout, stderr } = spawnSync(command, {
+/**
+ * The person's own Maven call, without Keiko. It fills the repository that a step then reads offline,
+ * and it tells lab from product: a Maven that fails here cannot succeed in a step.
+ */
+export function runMavenWithoutKeiko(root) {
+  const { status, error, stdout, stderr } = spawnSync("mvn.cmd -B test", {
     cwd: root,
     shell: true,
     encoding: "utf8",
-    timeout: 45_000,
+    timeout: 120_000,
   });
   const lines = `${stdout ?? ""}\n${stderr ?? ""}`.split(/\r?\n/u).filter((line) => line.trim());
   const reasons = lines.filter((line) => /ERROR|denied|JAVA_HOME/u.test(line));
   const said = (reasons.length > 0 ? reasons : lines.slice(-6)).map(withoutPaths).join(" ");
-  process.stderr.write(
+  process.stdout.write(
     `maven without Keiko: ${status ?? error?.code ?? "no exit"} ${said.slice(0, 800)}\n`,
   );
+  return status === 0;
 }

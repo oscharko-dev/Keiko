@@ -79,10 +79,12 @@ Six values of `customer_profile` measure instead of qualifying a release and are
   policy that allows the runtime's programs, and three times without any AppLocker rule: with the
   image's own toolchain folders, without JAVA_HOME, MAVEN_HOME and M2_HOME, and with a Java below
   Program Files. For the coding task a difference between the first two comes from the policy, one between the others
-  from a toolchain folder that an administrator installed. The job also prints what one test step
-  answers for npm, for Maven and for the project's own `gradlew.bat` and `mvnw.cmd`, npm and the two
-  wrappers in a folder with a space in its name. Maven lies below Program Files under the policy, elsewhere at a path
-  without a space. After a refused edit the project
+  from a toolchain folder that an administrator installed. The job then edits a file that another program holds open, asks in Full access which tools a run
+  offers, and tests four more projects, each in a folder with a space in its name: npm, Maven, and
+  the project's own `gradlew.bat` and `mvnw.cmd` behind an npm script. Maven lies below Program
+  Files. The person's own Maven call fills the local repository first; if that call fails, the Maven
+  step is printed and not judged. A Java folder that cannot be shared with the sandbox is accepted when
+  Keiko names it. A candidate fails when a run offers a general shell or a check does not finish. After a refused edit the project
   is still tested once; before its first edit it has no test, so this shows only that the runner
   starts. For published releases the job is green when the known refusal occurs again.
 - `artifact-gateway` works on Windows as a standard account that a firewall rule keeps away from
