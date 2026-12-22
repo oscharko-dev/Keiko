@@ -1,14 +1,11 @@
 /* eslint-disable */
 // TEMPORARY: a probe of the PowerShell work, removed before this branch is proposed.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
-  closeSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1152,9 +1149,86 @@ const CONSTRAINED_LANGUAGE_MARKER = "KEIKO_CONSTRAINED_LANGUAGE";
 const LANGUAGE_MODE_GUARD = `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit 0 }`;
 /** Last line of every constrained program: output without it is incomplete. */
 const WINDOWS_PROGRAM_FINISHED_MARKER = "KEIKO_PROGRAM_FINISHED";
-/** First line every bounded program writes; a run without it never executed the program. */
+/**
+ * First line of a bounded program: without it nothing of the program was executed. The browser opener
+ * alone (`boundedConstrainedPowerShellProgram`) runs in Constrained Language Mode without writing it.
+ */
 const WINDOWS_PROGRAM_STARTED_MARKER = "KEIKO_PROGRAM_STARTED";
 const WATCHDOG_EXIT_STATUS = 0xffffffff;
+/**
+ * Runs an inbox executable under the command bound or the caller's shorter startup budget. A program
+ * Windows refuses to start is a result with `error`, as from `spawnSync`: application control makes
+ * Node throw at once instead of reporting it through the callback.
+ */
+async function runWindowsProgramCommandAsync(command, args, options, signal) {
+  signal.throwIfAborted();
+  try {
+    return await startWindowsProgramCommand(command, args, options, signal);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return {
+      status: null,
+      error,
+      stdout: null,
+      stderr: null,
+    };
+  }
+}
+function startWindowsProgramCommand(command, args, { input, timeout, ...options }, signal) {
+  return new Promise((resolve) => {
+    let result;
+    let timedOut = false;
+    const child = execFile(
+      command,
+      args,
+      {
+        ...options,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        result = {
+          status: error === null ? 0 : null,
+          error: error ?? void 0,
+          stdout,
+          stderr,
+        };
+        if (typeof error?.code === "number")
+          result = {
+            ...result,
+            status: error.code,
+            error: void 0,
+          };
+      },
+    );
+    const abort = () => {
+      child.kill();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeout);
+    timer.unref();
+    signal.addEventListener("abort", abort, { once: true });
+    child.once("close", () => {
+      signal.removeEventListener("abort", abort);
+      clearTimeout(timer);
+      const completed = result ?? {
+        status: null,
+        stdout: null,
+        stderr: null,
+      };
+      const error = timedOut
+        ? Object.assign(/* @__PURE__ */ new Error("command-timeout"), { code: "ETIMEDOUT" })
+        : completed.error;
+      resolve({
+        ...completed,
+        error,
+      });
+    });
+    child.stdin?.once("error", abort);
+    child.stdin?.end(input);
+  });
+}
 const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -1167,7 +1241,7 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["local-volume", "owner-private", "process-identity"],
+      values: [...["local-volume", "owner-private", "process-identity", "process-table"]],
     },
     outcome: {
       type: "string",
@@ -1181,6 +1255,12 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["full", "constrained", "unknown"],
     },
+    failureKind: {
+      type: "string",
+      dataClass: "error-kind",
+      required: false,
+      maxLength: 64,
+    },
   },
   causal: "none",
   lifecycle: "state",
@@ -1189,6 +1269,19 @@ const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
   proofIds: ["security.windows-program.run.outcome"],
   releaseImpact: "patch",
 });
+/**
+ * The program did not run although no time limit was hit: Windows refused to start PowerShell or did
+ * not find it, the host ended before the program, or it is in Constrained Language Mode and the program
+ * has no alternative for that. `code` is Windows' own code where there is one.
+ */
+var WindowsProgramNotRunError = class extends Error {
+  name = "WindowsProgramNotRunError";
+  code;
+  constructor(code, cause) {
+    super("Windows PowerShell did not run the program", { cause });
+    this.code = cause === void 0 ? code : securityErrorKind(cause);
+  }
+};
 /** The inbox PowerShell host did not reach the program within its start allowance. */
 var WindowsProgramHostStartError = class extends Error {
   name = "WindowsProgramHostStartError";
@@ -1205,6 +1298,27 @@ var WindowsProgramWorkTimeoutError = class extends Error {
     super("Windows PowerShell program exceeded its time limit");
   }
 };
+const MAX_CAUSE_DEPTH = 8;
+/**
+ * Whether `error`, or an error it was made from, says that Windows PowerShell never ran the question:
+ * it is missing, was refused or did not come up in time. Every other error means that it ran, and then
+ * refused, failed or needed too long. The checks built on these programs keep the cause, so this also
+ * answers for a refused volume or ownership check.
+ */
+function windowsProgramDidNotRun(error) {
+  let at = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && at instanceof Error; depth += 1) {
+    if (
+      at instanceof WindowsProgramNotRunError ||
+      at instanceof WindowsProgramHostStartError ||
+      at instanceof WindowsSystemBinaryMissingError ||
+      at instanceof WindowsSystemDirectoryError
+    )
+      return true;
+    at = at.cause;
+  }
+  return false;
+}
 /**
  * A fixed program with its two framing statements: a start marker, then the watchdog that ends
  * the process `workTimeoutMs` after that marker. The watchdog is a plain .NET delegate on the
@@ -1265,7 +1379,7 @@ function programRunEnvelope(outcome, durationMs) {
     durationMs,
   };
 }
-function emitProgramRun(sink, program, outcome, durationMs, languageMode) {
+function emitProgramRun(sink, program, outcome, durationMs, languageMode, failure) {
   if (outcome === "completed" && durationMs < 2e3) return;
   emitSecurityLogEvent(
     sink,
@@ -1276,16 +1390,17 @@ function emitProgramRun(sink, program, outcome, durationMs, languageMode) {
         program,
         outcome,
         languageMode,
+        ...(failure === void 0 ? {} : { failureKind: securityErrorKind(failure) }),
       },
     ),
   );
 }
 /**
- * Records that a program could not be run at all (the inbox PowerShell could not be resolved, or
- * the run failed outside its time limits), for a caller that answers "nothing was learned".
+ * Records that a program was not even tried, because the inbox PowerShell could not be resolved, for a
+ * caller that answers "nothing was learned". A run records its own outcome.
  */
-function emitWindowsProgramUnavailable(sink, program) {
-  emitProgramRun(sink, program, "unavailable", 0, "unknown");
+function emitWindowsProgramUnavailable(sink, program, failure) {
+  emitProgramRun(sink, program, "unavailable", 0, "unknown", failure);
 }
 function startedOutput(stdout, languageMode) {
   const marker = `${WINDOWS_PROGRAM_STARTED_MARKER}\n`;
@@ -1325,15 +1440,18 @@ function constrainedAttempt(run, program) {
     ),
   };
 }
+/** Whether the host answered that it refuses .NET methods, and ran nothing of the program. */
+function saysConstrainedLanguage(result) {
+  return (
+    result.error === void 0 &&
+    result.status === 0 &&
+    commandOutputText(result.stdout).trim() === CONSTRAINED_LANGUAGE_MARKER
+  );
+}
 /** The alternative to run after `result`, when the host refused the first program's language. */
 function constrainedRetry(run, runner, attempt, result) {
   if (
-    !(
-      attempt.languageMode === "full" &&
-      result.error === void 0 &&
-      result.status === 0 &&
-      commandOutputText(result.stdout).trim() === CONSTRAINED_LANGUAGE_MARKER
-    ) ||
+    !(attempt.languageMode === "full" && saysConstrainedLanguage(result)) ||
     run.constrained === void 0
   )
     return void 0;
@@ -1342,10 +1460,11 @@ function constrainedRetry(run, runner, attempt, result) {
 }
 /**
  * Runs one fixed program under both bounds, or its constrained alternative where the host refuses
- * .NET methods. Throws {@link WindowsProgramHostStartError} when the host never reached the program
- * and {@link WindowsProgramWorkTimeoutError} when the program's own work exceeded its limit;
- * otherwise returns what the program produced for the caller to judge. A slow or timed-out run is
- * one body-free `security.windows-program.run` line.
+ * .NET methods. Throws {@link WindowsProgramNotRunError} when the host never ran the program,
+ * {@link WindowsProgramHostStartError} when it did not reach it in time and
+ * {@link WindowsProgramWorkTimeoutError} when the program's own work exceeded its limit; otherwise
+ * returns what the program produced for the caller to judge. Each of the three, and a slow run, is one
+ * body-free `security.windows-program.run` line.
  */
 function runBoundedPowerShellProgram(run) {
   const now = run.now ?? (() => performance.now());
@@ -1360,6 +1479,20 @@ function runBoundedPowerShellProgram(run) {
     return interpretProgramResult(run, first.languageMode, result, now() - startedAt);
   const answer = ask(retry);
   return interpretProgramResult(run, retry.languageMode, answer, now() - startedAt);
+}
+async function runBoundedPowerShellProgramAsync(run, signal) {
+  const now = run.now ?? (() => performance.now());
+  const startedAt = now();
+  let attempt = programAttempt(run, runWindowsProgramCommandAsync);
+  let result = await runWindowsProgramCommandAsync(...attempt.invocation, signal);
+  signal.throwIfAborted();
+  const retry = constrainedRetry(run, runWindowsProgramCommandAsync, attempt, result);
+  if (retry !== void 0) {
+    attempt = retry;
+    result = await runWindowsProgramCommandAsync(...attempt.invocation, signal);
+    signal.throwIfAborted();
+  }
+  return interpretProgramResult(run, attempt.languageMode, result, now() - startedAt);
 }
 function programInvocation(run, program, input, maxBuffer) {
   return [
@@ -1383,8 +1516,9 @@ function programInvocation(run, program, input, maxBuffer) {
   ];
 }
 function interpretProgramResult(run, languageMode, result, elapsedMs) {
-  const report = (outcome) => {
-    emitProgramRun(run.securityLogSink, run.program, outcome, Math.round(elapsedMs), languageMode);
+  const report = (outcome, failure) => {
+    const durationMs = Math.round(elapsedMs);
+    emitProgramRun(run.securityLogSink, run.program, outcome, durationMs, languageMode, failure);
   };
   const stdout = startedOutput(commandOutputText(result.stdout), languageMode);
   const timedOut = runnerTimedOut(result.error);
@@ -1392,7 +1526,15 @@ function interpretProgramResult(run, languageMode, result, elapsedMs) {
     report("host-start-timeout");
     throw new WindowsProgramHostStartError();
   }
-  if (stdout !== void 0 && (timedOut || endedByWatchdog(result.status))) {
+  if (stdout === void 0) {
+    const failure = new WindowsProgramNotRunError(
+      saysConstrainedLanguage(result) ? "constrained-language" : "host-ended",
+      result.error,
+    );
+    report("unavailable", failure);
+    throw failure;
+  }
+  if (timedOut || endedByWatchdog(result.status)) {
     report("work-timeout");
     throw new WindowsProgramWorkTimeoutError();
   }
@@ -1400,8 +1542,8 @@ function interpretProgramResult(run, languageMode, result, elapsedMs) {
   return {
     ...(languageMode === "full"
       ? {
-          started: stdout !== void 0,
-          stdout: stdout ?? "",
+          started: true,
+          stdout,
         }
       : finishedOutput(stdout)),
     languageMode,
@@ -1412,7 +1554,7 @@ function interpretProgramResult(run, languageMode, result, elapsedMs) {
 }
 function finishedOutput(stdout) {
   const marker = `${WINDOWS_PROGRAM_FINISHED_MARKER}\n`;
-  return stdout?.endsWith(marker) === true
+  return stdout.endsWith(marker)
     ? {
         started: true,
         stdout: stdout.slice(0, -marker.length),
@@ -2220,10 +2362,7 @@ ${kernel32PInvokePrelude("KeikoLocalVolume")}  $create = pinvoke 'CreateFileW' (
   } finally { $handle.Dispose() }
 } catch { exit 1 }`;
 const CONSTRAINED$1 = {
-  preparation: [
-    windowsModuleImport("CimCmdlets"),
-    windowsModuleImport("Microsoft.PowerShell.Management"),
-  ].join("\n"),
+  preparation: windowsModuleImport("Microsoft.PowerShell.Management"),
   source: String.raw`$drive = ''
 $local = $false
 $index = -1
@@ -2232,7 +2371,7 @@ foreach ($line in $input) {
   if ($drive -eq '') {
     if ($text -notmatch '^[A-Za-z]:$') { exit 1 }
     $drive = $text
-    CimCmdlets\Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction Stop | ForEach-Object {
+    Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='$drive'" -ErrorAction Stop | ForEach-Object {
       'D|' + $_.DriveType + '|' + $_.VolumeSerialNumber
       $local = 2, 3, 6 -contains $_.DriveType
     }
@@ -2244,7 +2383,7 @@ foreach ($line in $input) {
   if ($folder.PSIsContainer) { "F|$index|" + [int]$folder.Attributes; break }
 }
 if ($local) {
-  try { CimCmdlets\Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop | ForEach-Object { 'V|' + $_.DriveType + '|' + $_.SerialNumber } } catch { 'V|unavailable' }
+  try { Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Volume -ErrorAction Stop | ForEach-Object { 'V|' + $_.DriveType + '|' + $_.SerialNumber } } catch { 'V|unavailable' }
 }`,
   maxOutputBytes: 65536,
 };
@@ -2314,24 +2453,25 @@ function reportedFolder(lines, path, read) {
   try {
     facts = read(path);
   } catch (error) {
-    throw new WindowsLocalVolumeQueryNotRunError(error);
+    throw new WindowsLocalVolumeUnansweredError(error);
   }
   if (facts === void 0 || facts.path !== foldersUpwards(path)[Number(index)])
-    throw new WindowsLocalVolumeQueryNotRunError(void 0);
+    throw new WindowsLocalVolumeUnansweredError();
   if (!namesItself(facts)) throw new Error(NOT_LOCAL_MESSAGE);
   return facts;
 }
 /**
  * The constrained answer. The drive is judged first and the folder's attributes second, so Node never
- * opens a folder on a network drive or behind a link. The folder's own path must be its final path (a
- * substituted drive and a link further up answer with another one), and the volume that holds it must
- * be of a local kind. Two volumes with one serial number must both be local.
+ * opens a folder on a network drive or one that is itself a link. It does follow a link further up to
+ * learn the final path, which then differs and refuses the folder, as for a substituted drive. The
+ * volume that holds the folder must be of a local kind. Two volumes with one serial number must both be
+ * local.
  */
 function assertLocalByVolume(stdout, path, read) {
   const lines = stdout.trimEnd().split("\n");
   const volumes = lines.flatMap(reportedVolume);
   if (lines.filter((line) => !/^(?:F\|.*|V\|unavailable|)$/u.test(line)).length !== volumes.length)
-    throw new WindowsLocalVolumeQueryNotRunError(void 0);
+    throw new WindowsLocalVolumeUnansweredError();
   const drives = volumes.filter(({ source }) => source === "drive");
   if (drives.length === 0 || !drives.every(({ local }) => local))
     throw new Error(NOT_LOCAL_MESSAGE);
@@ -2344,7 +2484,7 @@ function assertLocalByVolume(stdout, path, read) {
 function unknownVolume(lines, drives) {
   return !lines.includes("V|unavailable") && drives.every(({ serial }) => serial >= 0n)
     ? new Error(NOT_LOCAL_MESSAGE)
-    : new WindowsLocalVolumeQueryNotRunError(void 0);
+    : new WindowsLocalVolumeUnansweredError();
 }
 function assertUsablePath(path) {
   if (path.length === 0 || /[\0\r\n]/u.test(path))
@@ -2374,19 +2514,21 @@ var WindowsLocalVolumeError = class extends Error {
     this.phase = phase;
   }
 };
-var WindowsLocalVolumeQueryNotRunError = class extends Error {
-  name = "WindowsLocalVolumeQueryNotRunError";
-  code = "query-not-run";
+var WindowsLocalVolumeUnansweredError = class extends Error {
+  name = "WindowsLocalVolumeUnansweredError";
+  code = "query-unanswered";
   constructor(cause) {
-    super("Windows managed root could not be verified as a local volume: the check did not run", {
-      cause,
-    });
+    super(
+      "Windows managed root could not be verified as a local volume: the check got no clear answer",
+      { cause },
+    );
   }
 };
 function learnedNothing(error) {
   return (
     error instanceof WindowsProgramWorkTimeoutError ||
-    error instanceof WindowsLocalVolumeQueryNotRunError
+    error instanceof WindowsProgramNotRunError ||
+    error instanceof WindowsLocalVolumeUnansweredError
   );
 }
 function refusalVerdict(phase, error) {
@@ -2397,14 +2539,16 @@ function localVolumeErrorKind(phase, error) {
   if (phase === "input") return "invalid-request";
   if (phase === "resolve") return "unavailable";
   if (phase === "host-start" || error instanceof WindowsProgramWorkTimeoutError) return "timeout";
-  if (error instanceof WindowsLocalVolumeQueryNotRunError) return "unavailable";
-  return "unsafe-target";
+  return learnedNothing(error) ? "unavailable" : "unsafe-target";
 }
 const HOST_START_MESSAGE =
   "Windows managed root could not be verified as a local volume: Windows PowerShell did not start in time";
+const NOT_RUN_MESSAGE =
+  "Windows managed root could not be verified as a local volume: the check did not run";
 const NOT_LOCAL_MESSAGE = "Windows managed root must be on a local volume";
 function refusalMessage(error) {
   if (error instanceof WindowsProgramHostStartError) return HOST_START_MESSAGE;
+  if (error instanceof WindowsProgramNotRunError) return NOT_RUN_MESSAGE;
   if (error instanceof WindowsProgramWorkTimeoutError) return NOT_LOCAL_MESSAGE;
   return error instanceof Error ? error.message : NOT_LOCAL_MESSAGE;
 }
@@ -2443,9 +2587,9 @@ function localVolumeProgram(path, executable, options) {
 }
 function assertVerifiedLocalVolume(result, path, options) {
   if (!result.started || result.error !== void 0 || result.status === null)
-    throw new WindowsLocalVolumeQueryNotRunError(result.error);
+    throw new WindowsLocalVolumeUnansweredError(result.error);
   if (result.languageMode === "constrained") {
-    if (result.status !== 0) throw new WindowsLocalVolumeQueryNotRunError(void 0);
+    if (result.status !== 0) throw new WindowsLocalVolumeUnansweredError();
     assertLocalByVolume(result.stdout, path, options.folder ?? nearestFolder);
     return;
   }
@@ -2471,25 +2615,44 @@ function assertWindowsLocalVolume(path, options = {}) {
     reportLocalVolumeRefusal(options.securityLogSink, phase, error);
   }
 }
+async function assertWindowsLocalVolumeAsync(path, signal, options = {}) {
+  if ((options.platform ?? process.platform) !== "win32") return;
+  signal.throwIfAborted();
+  let phase = "input";
+  try {
+    assertUsablePath(path);
+    phase = "resolve";
+    const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
+    phase = "verify";
+    assertVerifiedLocalVolume(
+      await runBoundedPowerShellProgramAsync(localVolumeProgram(path, executable, options), signal),
+      path,
+      options,
+    );
+  } catch (error) {
+    signal.throwIfAborted();
+    reportLocalVolumeRefusal(options.securityLogSink, phase, error);
+  }
+}
 // packages/keiko-security/dist/windows-process-identity.js
 /** The limit on the process query itself, counted from the program's first statement. */
 const WINDOWS_PROCESS_IDENTITY_TIMEOUT_MS = 3e3;
 const WINDOWS_PROCESS_IDENTITY_MAX_OUTPUT_BYTES = 98304;
 const MAX_PID = 0xfffffffc;
-const PREPARATION = windowsModuleImport("CimCmdlets");
-const QUERY = `
+const PREPARATION = windowsModuleImport("Microsoft.PowerShell.Management");
+const QUERY = String.raw`
 $line = [Console]::In.ReadLine()
 if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }
 try {
   [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-  $process = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId=" + $line) -ErrorAction Stop
+  $process = Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Process -Filter ("ProcessId=" + $line) -ErrorAction Stop
   if ($null -ne $process -and $null -ne $process.CommandLine) { [Console]::Out.Write($process.CommandLine) }
 } catch { exit 1 }`;
 const CONSTRAINED = {
   preparation: PREPARATION,
   source: String.raw`foreach ($line in $input) {
   if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }
-  $process = CimCmdlets\Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $line) -ErrorAction Stop
+  $process = Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Process -Filter ('ProcessId=' + $line) -ErrorAction Stop
   if ($process.CommandLine) { emit 'C' (([int[]][char[]]$process.CommandLine) -join ',') }
 }`,
   maxOutputBytes: 229376,
@@ -2506,10 +2669,10 @@ function commandLineOf(result) {
     .map((unit) => String.fromCharCode(Number(unit)))
     .join("");
 }
-function queryCommandLine(pid, options) {
+function queryCommandLine(pid, executable, options) {
   const result = runBoundedPowerShellProgram({
     program: "process-identity",
-    executable: options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable(),
+    executable,
     source: QUERY,
     preparation: PREPARATION,
     input: `${String(pid)}\n`,
@@ -2532,18 +2695,20 @@ function queryCommandLine(pid, options) {
  */
 function readWindowsProcessCommandLine(pid, options) {
   if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID) return void 0;
+  let executable;
   try {
-    return queryCommandLine(pid, options);
+    executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
   } catch (error) {
-    if (!(
-      error instanceof WindowsProgramHostStartError ||
-      error instanceof WindowsProgramWorkTimeoutError
-    ))
-      emitWindowsProgramUnavailable(options.securityLogSink, "process-identity");
+    emitWindowsProgramUnavailable(options.securityLogSink, "process-identity", error);
+    return;
+  }
+  try {
+    return queryCommandLine(pid, executable, options);
+  } catch {
     return;
   }
 }
-// ../../../tmp/probe3/probe-3.src.mjs
+// ../../../tmp/p4/probe-4.src.mjs
 const results = {};
 const began = Date.now();
 const system = win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
@@ -2698,70 +2863,12 @@ try {
       ),
     );
   }
-  const attempt = (work) => {
-    try {
-      work();
-      return "renamed";
-    } catch (error) {
-      return `refused ${error.code ?? error.status}`;
-    }
-  };
-  for (const held of ["file", "folder"]) {
-    const top = win32.join(root, `pin-${held}`);
-    const middle = win32.join(top, "middle");
-    const last = win32.join(middle, "last");
-    mkdirSync(last, { recursive: true });
-    writeFileSync(win32.join(last, "f"), "x");
-    const descriptor = openSync(held === "file" ? win32.join(last, "f") : last, "r");
-    const move = (from) =>
-      execFileSync(win32.join(system, "cmd.exe"), ["/d", "/c", "move", from, `${from}-moved`], {
-        stdio: "ignore",
-      });
-    step(`rename while a ${held} is held`, () => ({
-      topByNode: attempt(() => renameSync(top, `${top}-moved`)),
-      topByMove: attempt(() => move(top)),
-      middleByNode: attempt(() => renameSync(middle, `${middle}-moved`)),
-      middleByMove: attempt(() => move(middle)),
-      heldItself: attempt(() =>
-        renameSync(
-          held === "file" ? win32.join(last, "f") : last,
-          win32.join(root, `moved-${held}`),
-        ),
-      ),
-    }));
-    closeSync(descriptor);
-    step(`rename after a ${held} was released`, () =>
-      attempt(() => renameSync(top, `${top}-moved`)),
-    );
-  }
   const none = "$PSModuleAutoLoadingPreference = 'None'";
-  const quiet = "$ProgressPreference = 'SilentlyContinue'";
   const module = (name) =>
-    String.raw`Import-Module "$PSHOME\Modules\${name}\${name}.psd1" -ErrorAction Stop`;
-  const cim = module("CimCmdlets");
+    `Import-Module "$PSHOME\\Modules\\${name}\\${name}.psd1" -ErrorAction Stop`;
   const management = module("Microsoft.PowerShell.Management");
-  const query = "$a = CimCmdlets\\Get-CimInstance -ClassName Win32_LogicalDisk";
   const variants = {
     nothing: [""],
-    "none, CIM import only": [none, cim],
-    "none, CIM import and query": [none, cim, query],
-    "none, CIM, one process": [
-      none,
-      cim,
-      `$a = CimCmdlets\\Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId=${process.pid}'`,
-    ],
-    "none, CIM, all processes": [
-      none,
-      cim,
-      "$a = CimCmdlets\\Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CommandLine | ForEach-Object { [string]$_.ProcessId + '<' + $_.ParentProcessId }",
-    ],
-    "CIM import only": [cim],
-    "none, quiet, CIM import and query": [none, quiet, cim, query],
-    "none, CIM assembly only": [
-      none,
-      "Import-Module Microsoft.Management.Infrastructure.CimCmdlets -ErrorAction Continue",
-      "$a = Get-CimInstance -ClassName Win32_LogicalDisk",
-    ],
     "none, WMI": [
       none,
       management,
@@ -2771,6 +2878,11 @@ try {
       none,
       management,
       `$a = Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_Process -Filter 'ProcessId=${process.pid}'; 'line=' + $a.CommandLine`,
+    ],
+    "none, WMI, all processes": [
+      none,
+      management,
+      `$a = 0; Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_Process | ForEach-Object { $a += 1; $line = [string]$_.ProcessId + '|' + $_.ParentProcessId + '|' + $_.CreationDate + '|' + ([int[]][char[]][string]$_.CommandLine -join ','); if ($_.ProcessId -eq ${process.pid}) { $line -replace '^(.{1,60}).*$', '$1' } }; 'processes=' + $a`,
     ],
     "none, WMI, volumes": [
       none,
@@ -2803,6 +2915,51 @@ try {
       ].join("\n"),
     ),
   );
+  const { signal } = new AbortController();
+  for (const name of ["first", "second"]) {
+    const at = Date.now();
+    const own = [];
+    let answer;
+    try {
+      await assertWindowsLocalVolumeAsync(inner, signal, {
+        securityLogSink: { write: (event) => void own.push(event) },
+      });
+      answer = "local";
+    } catch (error) {
+      answer = `refused ${error.verdict} ${error.message}`;
+    }
+    results[`volume asynchronous ${name}`] = {
+      answer,
+      ms: Date.now() - at,
+      events: own.map((event) => ({
+        op: event.op,
+        ...event.extra,
+      })),
+    };
+  }
+  for (const [name, executable] of [
+    ["missing", win32.join(root, "powershell.exe")],
+    ["empty", shared],
+  ]) {
+    let answer;
+    try {
+      await runBoundedPowerShellProgramAsync(
+        {
+          program: "process-table",
+          executable,
+          source: "exit 0",
+          input: "",
+          workTimeoutMs: 1e3,
+          maxOutputBytes: 10,
+        },
+        signal,
+      );
+      answer = "ran";
+    } catch (error) {
+      answer = `${error.name} ${error.code} didNotRun=${windowsProgramDidNotRun(error)}`;
+    }
+    results[`a ${name} program`] = { answer };
+  }
 } catch (error) {
   results.stopped = `${error?.name}: ${error?.message}`;
 } finally {
