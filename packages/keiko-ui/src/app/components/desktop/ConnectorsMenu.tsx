@@ -892,7 +892,8 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
         <ConnectorSection title={t("chat.connectors.pods")} onManage={undefined}>
           <p className={styles.cmpEmpty}>{t("chat.connectors.podsUnsupported")}</p>
         </ConnectorSection>
-      ) : props.knowledgeOnly === true ? null : (
+      ) : null}
+      {props.podsUnsupported === true || props.knowledgeOnly === true ? null : (
         <PodSection {...props} />
       )}
       {props.knowledgeOnly === true || props.github === undefined ? null : (

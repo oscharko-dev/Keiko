@@ -1576,18 +1576,21 @@ function promptInputFields(
   };
 }
 
+function runtimeStartLaunchReason(
+  reason: RuntimeStartFailureReason,
+  error: unknown,
+): string | undefined {
+  if (reason === "launch-resolution") return launchRejectionDiagnosticReason(error);
+  return reason === "workspace-volume-unsupported" ? "non-system-volume" : undefined;
+}
+
 function recordRuntimeStartFailure(
   diagnostics: ServerDiagnosticSink | undefined,
   runId: string,
   reason: RuntimeStartFailureReason,
   error?: unknown,
 ): void {
-  const launchReason =
-    reason === "launch-resolution"
-      ? launchRejectionDiagnosticReason(error)
-      : reason === "workspace-volume-unsupported"
-        ? "non-system-volume"
-        : undefined;
+  const launchReason = runtimeStartLaunchReason(reason, error);
   const diagnosticCode = `stage=start:reason=${reason}`;
   emitServerDiagnostic(diagnostics, {
     correlationId: runtimeDiagnosticCorrelationId(runId),

@@ -1344,11 +1344,9 @@ function notifyRollback(
 function rollbackError(error: unknown, path: string, outcome: RollbackOutcome): Error {
   const rollbackIncomplete = outcome === "incomplete";
   if (!rollbackIncomplete && error instanceof CommandCancelledError) return error;
-  const message = rollbackIncomplete
-    ? "apply failed, rollback incomplete"
-    : outcome === "not-written"
-      ? "apply failed, no files written"
-      : "apply failed, rolled back";
+  const restored =
+    outcome === "not-written" ? "apply failed, no files written" : "apply failed, rolled back";
+  const message = rollbackIncomplete ? "apply failed, rollback incomplete" : restored;
   return new PatchApplyError(message, path, [], { cause: error, rollbackIncomplete });
 }
 

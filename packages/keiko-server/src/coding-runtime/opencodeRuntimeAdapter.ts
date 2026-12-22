@@ -1695,7 +1695,8 @@ function mappedV2PluginSources(
   mappedMcp: boolean,
   windowsShell: boolean,
 ): Readonly<Record<string, string>> {
-  const key = windowsShell ? (mappedMcp ? "both" : "shell") : "mcp";
+  const shellKey = mappedMcp ? "both" : "shell";
+  const key = windowsShell ? shellKey : "mcp";
   const cached = mappedPlugins.get(key);
   if (cached) return cached;
   const plugins = Object.freeze({

@@ -701,7 +701,7 @@ export function withoutToolchainNotice(detail: string): string {
 function closedStepReason(detail: string): string | undefined {
   const text = detail.replace(/^isolation unavailable: /u, "");
   if (STEP_WORDS.has(text)) return text;
-  const match = /\(([0-9]{1,5})\)$/u.exec(text);
+  const match = /\((\d{1,5})\)$/u.exec(text);
   if (match === null) return undefined;
   const code = Number(match[1]);
   return code <= 65535 && text === windowsStepRefusal(code) ? text : undefined;

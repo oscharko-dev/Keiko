@@ -405,12 +405,13 @@ export class WindowsUnguardedRuntimeTree implements RuntimeProcessTree {
       !proven &&
       this.rootExit !== undefined &&
       (denied || (confirmedExit && this.unobservedRoot === "absent"));
+    const unprovenOutcome = this.rootOnly ? "root-only" : "unproven";
     this.activityLog.write(
       activityLogEvent(
         RUNTIME_UNGUARDED_TREE_REAPED_OPERATION,
         { level: proven || this.rootOnly ? "info" : "warn", correlationId: this.launch.runId },
         {
-          outcome: proven ? "proven" : this.rootOnly ? "root-only" : "unproven",
+          outcome: proven ? "proven" : unprovenOutcome,
           ...rootExitEvidence(this.rootOnly, denied),
           trackedDescendantCount: this.descendants.size,
           killedDescendantCount: killed,

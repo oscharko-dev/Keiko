@@ -426,12 +426,12 @@ export class DraftDeliveryFixture {
       },
       resolveBranchTarget: (context): Promise<DraftBranchTargetResolution> => {
         this.branchTargetCalls += 1;
-        this.recordTarget(context, this.branchTarget.ok);
+        this.recordTarget(context, this.branchTarget);
         return Promise.resolve(this.branchTarget);
       },
       resolveTarget: async (context): ReturnType<DraftDeliveryServiceOptions["resolveTarget"]> => {
         await this.asyncBeforeTarget?.();
-        this.recordTarget(context, this.targetReason === undefined);
+        this.recordTarget(context, { ok: this.targetReason === undefined });
         return this.targetReason === undefined
           ? { ok: true, repository: REPOSITORY }
           : { ok: false, reason: this.targetReason };
@@ -459,8 +459,8 @@ export class DraftDeliveryFixture {
         })
       : { publish: (request): Promise<GitPublishExecResult> => this.publish(request) };
   }
-  private recordTarget(context: DraftDeliveryRunContext, verified: boolean): void {
-    if (verified) this.verifiedTargets.add(context);
+  private recordTarget(context: DraftDeliveryRunContext, target: { readonly ok: boolean }): void {
+    if (target.ok) this.verifiedTargets.add(context);
     else this.verifiedTargets.delete(context);
   }
   private publish(request: GitPublishExecRequest): Promise<GitPublishExecResult> {

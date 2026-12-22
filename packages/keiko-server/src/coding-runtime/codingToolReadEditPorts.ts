@@ -2070,12 +2070,8 @@ async function completedEdit(
   if (completion === undefined) return { status: "completed" };
   const outcome = await completion;
   const code = typeof outcome === "object" ? outcome.refused : undefined;
-  const state =
-    typeof outcome !== "object"
-      ? outcome
-      : code === "EDIT_ROLLBACK_INCOMPLETE"
-        ? "rollback-incomplete"
-        : "failed";
+  const refusedState = code === "EDIT_ROLLBACK_INCOMPLETE" ? "rollback-incomplete" : "failed";
+  const state = typeof outcome === "object" ? refusedState : outcome;
   writeEditEvidence(deps, correlationId, (sink): void => {
     sink.write(
       activityLogEvent(

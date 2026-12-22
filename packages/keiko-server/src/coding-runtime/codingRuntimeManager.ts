@@ -122,6 +122,7 @@ import {
   type RuntimeShutdownReceipt,
   type RuntimeSupervisorLaunchRequest,
   type RuntimeSupervisorSpawnResult,
+  type RuntimeTreeExitResult,
 } from "./runtimeProcessSupervisor.js";
 import {
   createCodingRuntimeLineParser,
@@ -1936,17 +1937,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         active.tree,
         active.shutdownTimeoutMs,
       );
-      recordReapOf(
-        this.deps,
-        active,
-        "forced",
-        exit.status === "reaped"
-          ? "reaped"
-          : exit.status === "root-exited"
-            ? "root-only"
-            : "unproven",
-        startedAt,
-      );
+      recordReapOf(this.deps, active, "forced", FORCED_EXIT_OUTCOMES[exit.status], startedAt);
       return exit.status === "recovery-required" ? undefined : exit.receipt;
     } catch (error) {
       // The caller moves the run to recovery-required when reap cannot be proven.
@@ -2705,6 +2696,12 @@ async function boundedLifecycleDisposal(
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+
+const FORCED_EXIT_OUTCOMES = {
+  reaped: "reaped",
+  "root-exited": "root-only",
+  "recovery-required": "unproven",
+} as const satisfies Record<RuntimeTreeExitResult["status"], RuntimeReapOutcome>;
 
 function recordReapOf(
   deps: NormalizedCodingRuntimeManagerDeps,

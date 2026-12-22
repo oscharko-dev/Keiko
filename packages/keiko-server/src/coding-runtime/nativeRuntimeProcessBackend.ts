@@ -659,10 +659,9 @@ function observeControlFailure(
   };
 }
 
-function verifierCreationRefused(error: unknown, dispatched: boolean): boolean {
-  return dispatched
-    ? windowsCreationUnavailable(error, "no-pid")
-    : unavailableHelperPreparation(error) !== undefined;
+function verifierCreationRefused(error: unknown, check: { readonly dispatched: boolean }): boolean {
+  if (check.dispatched) return windowsCreationUnavailable(error, "no-pid");
+  return unavailableHelperPreparation(error) !== undefined;
 }
 
 function verifierTimedOut(
@@ -716,7 +715,7 @@ async function reconcileWindowsJob(
     recordNativeConfinementFailure(options.activityLog, runId, error);
     if (error instanceof AbortDeadlineRaceError && error.reason === "timeout")
       return verifierTimedOut(options.activityLog, runId, check);
-    if (verifierCreationRefused(error, check.dispatched)) return "no-receipt";
+    if (verifierCreationRefused(error, check)) return "no-receipt";
   }
   if (proven === "no-receipt") return proven;
   recordJobCheck(options.activityLog, runId, "helper", proven);
@@ -766,6 +765,11 @@ async function checkObservedJob(
   return proven;
 }
 
+function jobCheckOutcome(proven: NativeJobObservation): "root-only" | "proven" | "unproven" {
+  if (proven === "root-only") return "root-only";
+  return proven ? "proven" : "unproven";
+}
+
 function recordJobCheck(
   log: ServerLogSink,
   runId: string,
@@ -781,7 +785,7 @@ function recordJobCheck(
         {
           proofSource,
           ...(timeoutPhase === undefined ? {} : { timeoutPhase }),
-          outcome: proven === "root-only" ? "root-only" : proven ? "proven" : "unproven",
+          outcome: jobCheckOutcome(proven),
         },
       ),
     );

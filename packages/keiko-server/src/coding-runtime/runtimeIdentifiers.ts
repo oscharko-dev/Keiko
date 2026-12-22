@@ -28,7 +28,7 @@ export function editSessionId(value: Input<"edit-session">): EditSessionId {
 }
 
 export function isProjectedWorkspaceId(value: unknown): value is ProjectedWorkspaceId {
-  return typeof value === "string" && /^workspace-(?:0|[1-9][0-9]{0,77})$/u.test(value);
+  return typeof value === "string" && /^workspace-(?:0|[1-9]\d{0,77})$/u.test(value);
 }
 
 export function isWorkspaceRootDigest(value: unknown): value is WorkspaceRootDigest {
