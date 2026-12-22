@@ -1,7 +1,8 @@
 // How long the two native programs of the coding runtime need until they identify themselves, as
 // Keiko starts them (#4931): the supervisor from a fresh copy in a folder of its own, the reader from
 // where npm installed it. Its first start after the installation is kept apart from the later ones.
-// Times count from the start call, which is where Keiko's own limits begin.
+// Times count from the start call, which is where Keiko's own limits begin. The supervisor starts
+// without its confinement here; the start of a real run with it is timed by customer-cleanup.mjs.
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -26,24 +27,34 @@ import { archiveVersion } from "./customer-receipts.mjs";
 
 const SUPERVISOR = "keiko-runtime-supervisor.exe";
 const READER = "keiko-secure-workspace-read.exe";
+const PROBE_ANSWER = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
 // The supervisor's first word: that the program below it exists, or why it does not.
 const REFUSED = 3;
+const HEADER_BYTES = 14;
 const STARTS = 20;
+const PRESENT = "present.txt";
 // Far above Keiko's own limit of 15 s, so a slow answer is measured and not cut off.
 const LIMIT_MS = 120_000;
 
 /** Starts a program, hands it its data and times its first byte on the answering stream. */
-export function firstAnswer(program, args, { pipes = 3, answers = 1, options, handOver } = {}) {
+export function firstAnswer(
+  program,
+  args,
+  { pipes = 3, answers = 1, enough = HEADER_BYTES, options, handOver } = {},
+) {
   return new Promise((resolve) => {
     const started = performance.now();
     let answeredMs;
     let settled = false;
+    let exited = false;
+    // Settles after the program is gone, so its copy can be removed and the next start is alone.
     const settle = (outcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(limit);
-      child?.kill();
-      resolve(outcome);
+      if (child?.pid === undefined || exited) return resolve(outcome);
+      child.once("exit", () => resolve(outcome));
+      child.kill();
     };
     const limit = setTimeout(() => settle({ failed: "no answer in time" }), LIMIT_MS);
     let child;
@@ -64,9 +75,9 @@ export function firstAnswer(program, args, { pipes = 3, answers = 1, options, ha
       answeredMs ??= Math.round(performance.now() - started);
       parts.push(part);
       const answer = Buffer.concat(parts);
-      if (answer.length >= 14 || (pipes === 3 && answer.length >= 4))
-        settle({ answeredMs, answer });
+      if (answer.length >= enough) settle({ answeredMs, answer });
     });
+    child.on("exit", () => (exited = true));
     child.on("close", (code) => {
       const answer = Buffer.concat(parts);
       settle(answeredMs === undefined ? { failed: `ended with ${code}` } : { answeredMs, answer });
@@ -88,14 +99,31 @@ async function onFreshCopy(program, use) {
   }
 }
 
-/** The protocol's own words tell an answer from an accident, such as a message program's output. */
-function said(outcome, magic) {
-  if (outcome.failed !== undefined) return outcome;
-  const { answer, answeredMs } = outcome;
-  if (answer.subarray(0, magic.length).toString("latin1") !== magic)
-    return { failed: "another answer" };
-  return { answeredMs };
+/** Only the expected words count, not a refusal or the output of another program. */
+export function judged({ failed, answer, answeredMs }, defect) {
+  if (failed !== undefined) return { failed };
+  const wrong = defect(answer);
+  return wrong === undefined ? { answeredMs } : { failed: wrong };
 }
+
+export const probeDefect = (answer) =>
+  answer.toString("utf8").trim() === PROBE_ANSWER ? undefined : "another answer";
+
+const hasHeader = (answer, magic) =>
+  answer.length >= 12 && answer.subarray(0, magic.length).toString("latin1") === magic;
+
+export function launchDefect(answer) {
+  if (!hasHeader(answer, "KRS1")) return "another answer";
+  if (answer.readUInt16LE(6) !== REFUSED) return undefined;
+  return `refused with ${answer.length < HEADER_BYTES ? "nothing" : answer.readUInt16LE(12)}`;
+}
+
+/** Status 0 brings the file; anything else is a closed refusal. */
+export const readDefect = (present) => (answer) => {
+  if (!hasHeader(answer, "KSS1")) return "another answer";
+  const status = answer.readUInt16LE(6);
+  return (status === 0) === present ? undefined : `answered with status ${status}`;
+};
 
 async function coldStarts(programs, repository) {
   const { encodeLaunchPacket } =
@@ -105,23 +133,27 @@ async function coldStarts(programs, repository) {
   const readRequest = (relativePath) =>
     encodeSecureWorkspaceReadRequest({ root: repository, relativePath, byteCap: 65_536 });
   const read = async (relativePath) =>
-    said(
+    judged(
       await firstAnswer(programs[READER], [], {
+        enough: 12,
         options: { cwd: dirname(programs[READER]), env: {} },
         handOver: ([input]) => input.end(readRequest(relativePath)),
       }),
-      "KSS1",
+      readDefect(relativePath === PRESENT),
     );
   return {
     "supervisor probe": () =>
       onFreshCopy(programs[SUPERVISOR], async (copy, cwd) => {
         const options = { cwd, env: EVERY_PROGRAM_NAMES };
-        const outcome = await firstAnswer(copy, ["--probe-stdio-owner"], { options });
-        return outcome.failed === undefined ? { answeredMs: outcome.answeredMs } : outcome;
+        const enough = PROBE_ANSWER.length;
+        return judged(
+          await firstAnswer(copy, ["--probe-stdio-owner"], { enough, options }),
+          probeDefect,
+        );
       }),
-    // The run itself: the launch packet goes over the control pipe, and the first word back says
-    // that the program below the supervisor exists.
-    "supervisor start": () =>
+    // The launch packet goes over the control pipe, and the first word back says that the program
+    // below the supervisor exists.
+    "supervisor start without confinement": () =>
       onFreshCopy(programs[SUPERVISOR], async (copy, cwd) => {
         const packet = encodeLaunchPacket(
           {
@@ -137,13 +169,11 @@ async function coldStarts(programs, repository) {
           options: { cwd, env: EVERY_PROGRAM_NAMES },
           handOver: (stdio) => stdio[3].write(packet),
         });
-        const kind = outcome.answer?.readUInt16LE(6);
-        if (kind === REFUSED) return { failed: `refused with ${outcome.answer.readUInt16LE(12)}` };
-        return said(outcome, "KRS1");
+        return judged(outcome, launchDefect);
       }),
     // The reader has no probe of its own; a question about a missing file is its cheapest answer.
     "reader probe": () => read("missing.txt"),
-    "reader start": () => read("present.txt"),
+    "reader start": () => read(PRESENT),
   };
 }
 
@@ -170,13 +200,14 @@ const CONDITIONS = {
   throttled: (exercise) => onBusyMachine(exercise, assertBusy, 4),
 };
 
-async function measure(condition, starts, isFirst) {
+async function measure(condition, starts, isFirst, failures) {
   await CONDITIONS[condition](async () => {
     for (const [name, start] of Object.entries(starts)) {
       const rows = [];
       for (let index = 0; index < STARTS; index += 1) rows.push(await start());
+      failures.push(...rows.filter(({ failed }) => failed !== undefined).map(() => name));
       // Only the first start of a program in this installation is the first one.
-      if (isFirst && !name.endsWith("start")) {
+      if (isFirst && !name.includes("start")) {
         print({ condition, name, first: rows.shift() });
       }
       print({
@@ -213,10 +244,15 @@ async function main([first, kind, source, sha256]) {
         : installRequestedPackage(out, { version: archiveVersion(source) }, stage);
     const repository = join(root, "project");
     mkdirSync(repository);
-    writeFileSync(join(repository, "present.txt"), "present\n");
+    writeFileSync(join(repository, PRESENT), "present\n");
     const starts = await coldStarts(installedPrograms(artifact.installDir), repository);
     const order = [first, ...Object.keys(CONDITIONS).filter((name) => name !== first)];
-    for (const condition of order) await measure(condition, starts, condition === first);
+    const failures = [];
+    for (const condition of order) await measure(condition, starts, condition === first, failures);
+    if (failures.length > 0) {
+      const names = [...new Set(failures)].join(", ");
+      throw new Error(`${failures.length} starts gave no expected answer: ${names}`);
+    }
   } finally {
     rmSync(root, { force: true, recursive: true, maxRetries: 3 });
   }

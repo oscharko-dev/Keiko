@@ -30,6 +30,7 @@ export function cleanupSummary(repetitions) {
     reachedEvent: rows.length,
     ended: [...new Set(rows.map(({ killed }) => killed).filter((name) => name !== undefined))],
     helperSeen: count(({ helperSeen }) => helperSeen),
+    supervisorAnsweredMs: spread(rows, "supervisorAnsweredMs"),
     runtimeLivedMs: spread(rows, "runtimeLivedMs"),
     processesGoneMs: spread(rows, "processesGoneMs"),
     acceptsMessageMs: spread(rows, "acceptsMessageMs"),
@@ -57,4 +58,18 @@ export function cleanupDefects({ endedBeforeEvent, neverGone, neverAccepted }) {
   ]
     .filter(([, count]) => count > 0)
     .map(([defect, count]) => `${count} repetitions ${defect}`);
+}
+
+/**
+ * From the hand-over of the launch data to the supervisor's first word, as Keiko logged both; absent
+ * without a confined supervisor.
+ */
+export function supervisorAnsweredMs(lines, runId) {
+  const [handedOver, answered] = ["spawned", "stale-grants-swept"].map((event) =>
+    lines.find(
+      ({ op, correlationId }) => correlationId === runId && op === `runtime.confinement.${event}`,
+    ),
+  );
+  if (handedOver === undefined || answered === undefined) return undefined;
+  return Date.parse(answered.ts) - Date.parse(handedOver.ts);
 }

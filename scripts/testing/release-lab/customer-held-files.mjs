@@ -103,13 +103,21 @@ const endedBetweenSteps = (pattern) => async (repository, edit, restart) => {
   const before = readFileSync(join(repository, SOURCE), "utf8");
   const hold = await catchOpen(join(repository, dirname(SOURCE)), pattern, 100_000);
   try {
+    let answered = () => false;
+    const watch = (isAnswered) => (answered = isAnswered);
     // The request goes down with the server it was sent to.
-    const editing = edit(repository).catch(() => undefined);
-    const held = await Promise.race([hold.caught, editing.then(() => false)]);
-    await restart(() => hold.release(true), true);
+    const editing = edit(repository, watch).catch(() => undefined);
+    const caught = await Promise.race([hold.caught, editing.then(() => false)]);
+    const between = caught && !answered(); // The kill follows in the same turn.
+    let atTheEnd = [];
+    await restart(async () => {
+      atTheEnd = workingFiles(repository);
+      await hold.release(true);
+    }, true);
     await editing;
     return {
-      held,
+      held: between && atTheEnd.length > 0,
+      atTheEnd,
       whole: isWholeAfterEdit(before, readFileSync(join(repository, SOURCE), "utf8")),
     };
   } finally {

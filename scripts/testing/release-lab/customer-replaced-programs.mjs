@@ -103,7 +103,7 @@ async function phase(name, run) {
   try {
     answer = await run();
   } catch (error) {
-    answer = { broke: withoutPaths(`${error.name} ${error.message}`).slice(0, 300) };
+    answer = { broke: withoutPaths(`${error.name} ${error.message.split("\n")[0]}`).slice(0, 300) };
   }
   const to = new Date();
   const facts = {
@@ -293,8 +293,9 @@ async function exerciseReplacedPrograms(context) {
   for (const way of WAYS) {
     coding.push(await phase(way.name, () => codingTask(context, session, way)));
   }
-  const maven = [];
+  let maven; // Stays open when the person's own Maven fails too, which names no defect of Keiko.
   if (await ownMavenWorks(context)) {
+    maven = [];
     for (const way of MAVEN_WAYS)
       maven.push(await phase(`maven-${way.name}`, () => mavenTests(context, session, way)));
   }
@@ -318,9 +319,8 @@ function codingDefect(way, answer) {
   return taskDefect(way, answer);
 }
 
-/** The person's own Maven failed as well, so its case was left out and names no defect of Keiko. */
 function mavenDefect(way, maven, index) {
-  if (maven.length === 0) return undefined;
+  if (maven === undefined) return "maven-not-measured";
   const answer = maven[index];
   const defect = answer?.told === undefined ? "broke" : answer.defect;
   return defect === undefined ? undefined : `maven-${way}-${defect}`;

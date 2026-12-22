@@ -520,9 +520,9 @@ try {
     try {
         # Also after a failed case, so the receipts of the others survive.
         $receipts = Join-Path $labRoot 'results\receipts'
-        if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse }
+        if (Test-Path $receipts) { Copy-Item $receipts -Destination $OutputPath -Recurse -ErrorAction Continue }
         $pictures = Join-Path $labRoot 'results\pictures'
-        if (Test-Path $pictures) { Copy-Item $pictures -Destination (Join-Path $env:RUNNER_TEMP 'pictures') -Recurse }
+        if (Test-Path $pictures) { Copy-Item $pictures -Destination (Join-Path $env:RUNNER_TEMP 'pictures') -Recurse -ErrorAction Continue }
         if ($Helper -eq 'intercepted') { Remove-Item -LiteralPath $interception -Force -ErrorAction SilentlyContinue }
         if ($Replaced -and $Replaced -notin 'refused', 'nothing') {
             foreach ($image in $replacedImages) { Remove-Item -LiteralPath "$imageOptions\$image" -Force -ErrorAction SilentlyContinue }

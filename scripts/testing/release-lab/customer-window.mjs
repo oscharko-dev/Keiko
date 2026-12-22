@@ -31,6 +31,7 @@ export async function runInWindow(
   const workbench = await import("../coding-workbench-lab/wb-ui.mjs");
   // Windows brings Edge, and its publisher signed it, so an application policy lets it start.
   const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  let settle = async () => undefined;
   try {
     const baseURL = `http://localhost:${String(port)}`;
     const context = await browser.newContext({ viewport: VIEWPORT, locale: "en-US", baseURL });
@@ -49,18 +50,30 @@ export async function runInWindow(
       await picture("start-refused.png");
       throw error;
     });
+    settle = () => stopped(pageSession(page), runId);
     const deadline = Date.now() + budgetMs;
     const snapshot = await workbench.watchRun(page, runId, { approve: "all", deadline, shots });
     // What is still on its way into the window belongs to what the person sees at the end.
     await sleep(2_500);
     await picture("at-the-end.png");
-    if (!TERMINAL_STATES.includes(snapshot.state)) {
-      const stop = `/api/coding-workbench/runtime/runs/${runId}/stop`;
-      await pageSession(page).request("POST", stop, { requestId: runId });
-    }
     return { runId, snapshot, text: await window.innerText().catch(() => "") };
   } finally {
+    // A run that is still going would refuse the next task, which then looks like Keiko's defect.
+    await settle().catch(() => undefined);
     await browser.close();
+  }
+}
+
+async function stopped(session, runId) {
+  const { json } = await session.request("GET", "/api/coding-workbench/runtime/status");
+  if (TERMINAL_STATES.includes((json.snapshot ?? json).state)) return;
+  await session.request("POST", `/api/coding-workbench/runtime/runs/${runId}/stop`, {
+    requestId: runId,
+  });
+  for (let poll = 0; poll < 60; poll += 1) {
+    const current = await session.request("GET", "/api/coding-workbench/runtime/status");
+    if (TERMINAL_STATES.includes((current.json.snapshot ?? current.json).state)) return;
+    await sleep(1_000);
   }
 }
 

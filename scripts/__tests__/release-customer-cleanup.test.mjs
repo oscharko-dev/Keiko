@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { cleanupDefects, cleanupSummary, median } from "../testing/release-lab/cleanup-summary.mjs";
+import {
+  cleanupDefects,
+  cleanupSummary,
+  median,
+  supervisorAnsweredMs,
+} from "../testing/release-lab/cleanup-summary.mjs";
 import { assertBusy, busyShare, onBusyMachine } from "../testing/release-lab/customer-load.mjs";
 import {
   descendants,
@@ -135,6 +140,7 @@ describe("cleanup summary", () => {
       ended: [],
       reachedEvent: 3,
       helperSeen: 3,
+      supervisorAnsweredMs: { measured: 0, median: undefined, maximum: undefined },
       runtimeLivedMs: { measured: 0, median: undefined, maximum: undefined },
       processesGoneMs: { measured: 2, median: 500, maximum: 900 },
       acceptsMessageMs: { measured: 3, median: 300, maximum: 400 },
@@ -155,5 +161,23 @@ describe("cleanup summary", () => {
       "1 repetitions ended before the event",
       "1 repetitions accepted no further message",
     ]);
+  });
+});
+
+describe("the confined start of the supervisor", () => {
+  const line = (op, second, correlationId = "run-1") => ({
+    ...{ op, correlationId, ts: `2026-12-22T10:00:0${second}.000Z` },
+  });
+  const handedOver = line("runtime.confinement.spawned", 1);
+  const answered = line("runtime.confinement.stale-grants-swept", 3);
+
+  it("counts from the handed-over launch data to the first word, for its own run", () => {
+    const other = line("runtime.confinement.spawned", 0, "run-0");
+    expect(supervisorAnsweredMs([other, handedOver, answered], "run-1")).toBe(2_000);
+  });
+
+  it("names no time without both lines", () => {
+    expect(supervisorAnsweredMs([handedOver], "run-1")).toBeUndefined();
+    expect(supervisorAnsweredMs([answered], "run-1")).toBeUndefined();
   });
 });

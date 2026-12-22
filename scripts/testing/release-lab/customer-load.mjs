@@ -1,8 +1,9 @@
 // Every processor of the machine kept busy at normal priority (#4931), as an indexing or build
 // machine is. The measurement counts only when the processors really had no time left.
+import { once } from "node:events";
 import { availableParallelism, cpus } from "node:os";
 import { URL } from "node:url";
-import { isMainThread, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
 const ROLE = "keiko-lab-processor-load";
 const QUALIFYING_SHARE = 0.9;
@@ -31,6 +32,8 @@ export async function onBusyMachine(exercise, qualify, threadsPerProcessor = 1) 
   );
   let share;
   try {
+    // The very first start of the exercise must not run before the threads do.
+    await Promise.all(workers.map((worker) => once(worker, "message")));
     await exercise();
     share = busyShare(before, processorTimes());
   } finally {
@@ -47,5 +50,6 @@ export function assertBusy(share) {
 }
 
 if (!isMainThread && workerData === ROLE) {
+  parentPort.postMessage("spinning");
   for (let value = 1; ;) value = (value * 48_271) % 2_147_483_647;
 }

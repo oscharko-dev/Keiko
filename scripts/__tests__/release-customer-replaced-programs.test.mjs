@@ -67,7 +67,7 @@ describe("programs that protection software replaces", () => {
       "maven-local-full-access-broke",
     );
     // The person's own Maven failed too, so nobody asked Keiko for it.
-    expect(replacedVerdict({ ...all, maven: [] })).toBe("works-without-programs");
+    expect(replacedVerdict({ ...all, maven: undefined })).toBe("maven-not-measured");
     expect(replacedVerdict({ ...all, found: { ...done, defect: "search-without-the-hit" } })).toBe(
       "search-without-the-hit",
     );

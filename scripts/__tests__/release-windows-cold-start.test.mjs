@@ -1,8 +1,16 @@
 import process from "node:process";
+import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
-import { coldStartSummary, firstAnswer } from "../testing/release-lab/windows-cold-start.mjs";
+import {
+  coldStartSummary,
+  firstAnswer,
+  judged,
+  launchDefect,
+  probeDefect,
+  readDefect,
+} from "../testing/release-lab/windows-cold-start.mjs";
 
-const run = (script, more) => firstAnswer(process.execPath, ["-e", script], more);
+const run = (script, more) => firstAnswer(process.execPath, ["-e", script], { enough: 5, ...more });
 
 describe("cold starts", () => {
   it("times the first answer, after the program got its data", async () => {
@@ -21,6 +29,22 @@ describe("cold starts", () => {
   it("names a program that never answered or never started", async () => {
     expect(await run("process.exit(3)")).toEqual({ failed: "ended with 3" });
     expect(await firstAnswer("/no/such/program", [])).toEqual({ failed: "ENOENT" });
+  });
+
+  it("counts only the expected words as an answer", () => {
+    const probe = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
+    const time = (answer, defect) => judged({ answeredMs: 5, answer: Buffer.from(answer) }, defect);
+    expect(time(`${probe}\r\n`, probeDefect)).toEqual({ answeredMs: 5 });
+    expect(time("This program was blocked", probeDefect)).toEqual({ failed: "another answer" });
+    const header = (magic, word, ...more) =>
+      Buffer.concat([Buffer.from(magic), Buffer.from([1, 0, word, 0, 0, 0, 0, 0, ...more])]);
+    expect(time(header("KRS1", 1), launchDefect)).toEqual({ answeredMs: 5 });
+    expect(time(header("KRS1", 3, 7, 0), launchDefect)).toEqual({ failed: "refused with 7" });
+    expect(time("KRS1", launchDefect)).toEqual({ failed: "another answer" });
+    expect(time(header("KSS1", 0), readDefect(true))).toEqual({ answeredMs: 5 });
+    expect(time(header("KSS1", 4), readDefect(true)).failed).toBe("answered with status 4");
+    expect(time(header("KSS1", 0), readDefect(false)).failed).toBe("answered with status 0");
+    expect(judged({ failed: "UNKNOWN" }, probeDefect)).toEqual({ failed: "UNKNOWN" });
   });
 
   it("keeps failed starts out of the times and in the count", () => {

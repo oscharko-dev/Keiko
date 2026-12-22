@@ -57,7 +57,7 @@ synthetic data and disposable user state. The workflow retains only closed verdi
 
 ## Measurements
 
-Eight values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
+Nine values of `customer_profile` measure instead of qualifying a release and are no part of `all`:
 
 - `update` replaces an installed release with the next one while Keiko is stopped, running or
   working, and after npm was ended or lost its network, and once through the update inside the app. It installs published releases only and refuses a
@@ -109,8 +109,10 @@ Eight values of `customer_profile` measure instead of qualifying a release and a
   release has to pass everything here, so the job of a published one can end red.
 - `cold-starts` starts the process supervisor and the file reader twenty times each on an idle, a busy
   (one working thread per processor) and an overloaded (four) Windows machine whose policy allows them. It reports
-  the median and maximum time until the program answers a check and until the real start answers after
-  its data was handed over. The very first start of a machine is reported apart; five machines have
+  the median and maximum time until the program answers a check and until a real start answers after
+  its data was handed over; the supervisor starts without its confinement there. The start of a real
+  run with confinement is timed by the `cleanup` profiles, from Keiko's own log. Any start without the expected
+  answer fails the job. The very first start of a machine is reported apart; five machines have
   it while idle and five while overloaded. It starts no Keiko server.
 
 npm 1.7.2 cannot start a run whose helper Windows refuses. Its runs without a helper are therefore
