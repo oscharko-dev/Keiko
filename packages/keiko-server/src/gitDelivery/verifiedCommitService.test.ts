@@ -2869,6 +2869,27 @@ describe("productive runtime status/diff/stage lane", () => {
       expect(git(["ls-files", "deep", "top.js"]).split("\n")).toEqual(["deep/a.js", "top.js"]);
     });
 
+    it("keeps locked writer copies out of a whole-project stage", async () => {
+      mkdirSync(join(root, "deep"));
+      const id = "e374b1f1-37fc-43bc-9eba-fb9dc33b7aea";
+      const names = [`.keiko-remove.${id}.tmp`, `deep/.value.js.keiko-write.42.${id}.tmp`];
+      for (const name of names) writeFileSync(join(root, name), "before\n");
+      writeFileSync(join(root, "deep", "value.js"), "after\n");
+      writeFileSync(join(root, "ordinary.tmp"), "project data\n");
+      const gitService = indexService();
+      const proposed = await index(gitService, "stage", ["."]);
+      if (proposed.kind !== "stage") throw new Error("stage proposal unavailable");
+      const paths = gitService.review(proposed.proposalId)?.review.paths ?? [];
+      expect(paths).toEqual(expect.arrayContaining(["deep/value.js", "ordinary.tmp"]));
+      for (const name of names) expect(paths).not.toContain(name);
+      await execute(gitService, "stage", proposed.proposalId);
+      expect(git(["ls-files", "--", ...names])).toBe("");
+      expect(git(["ls-files", "deep", "ordinary.tmp"]).split("\n")).toEqual([
+        "deep/value.js",
+        "ordinary.tmp",
+      ]);
+    });
+
     it('leaves denied files out of a "." selection at every depth', async () => {
       mkdirSync(join(root, "deep"));
       writeFileSync(join(root, "deep", "a.js"), "export const a = 1;\n");

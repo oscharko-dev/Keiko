@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
 import { makeWorkspace } from "./_support.js";
 import { applyPatch, type ApplyDeps } from "./patch.js";
 import { createContainedNodeWorkspaceWriter } from "./writer.js";
@@ -392,6 +393,7 @@ it("cleans up a committed renamed original after a lock clears", () => {
   const applied = applyPatch(info, modifyFile, deps);
   expect(applied.cleanup?.pendingCount).toBe(1);
   expect(retainedNames(root)).toHaveLength(1);
+  expect(retainedNames(root).every(isDenied)).toBe(true);
   const next = applyPatch(info, createNew, deps);
   expect(next.cleanup?.recoveredCount).toBe(1);
   expect(retainedNames(root)).toEqual([]);
