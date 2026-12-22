@@ -1,4 +1,5 @@
-// #3591: a slow gateway is not a broken gateway, and no text here blames the size of the request.
+// #3591: a slow gateway is not a broken gateway, and no gateway timeout text blames the size of the
+// request.
 export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.modelNotReady.title": "Model verification needed",
   "chat.error.modelNotReady.message":

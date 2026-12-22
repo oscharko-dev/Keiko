@@ -1,6 +1,7 @@
 import type { OwnErrorTextKey } from "./format-error-i18n.en";
 
-// #3591: a slow gateway is not a broken gateway, and no text here blames the size of the request.
+// #3591: a slow gateway is not a broken gateway, and no gateway timeout text blames the size of the
+// request.
 export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> = {
   "chat.error.modelNotReady.title": "Modellprüfung erforderlich",
   "chat.error.modelNotReady.message":

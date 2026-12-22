@@ -533,8 +533,9 @@ export async function reopenDevBrowser(port, fetchFn = globalThis.fetch) {
 
 const REOPEN_MESSAGES = {
   opened: "opened a connected browser through the running launcher.",
-  // The launcher answers so while an opener runs and for ten seconds after any request, also a failed one.
-  busy: "the running launcher got a request seconds ago; if no window appears, try again in ten seconds.",
+  // The launcher answers so while an opener runs and for ten seconds after an
+  // accepted request, also a failed one.
+  busy: "the running launcher is still busy with an earlier request; if no window appears, try again in a minute.",
   unavailable: "browser connection unavailable; restart Keiko to open a connected browser.",
 };
 
