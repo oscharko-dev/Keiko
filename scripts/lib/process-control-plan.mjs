@@ -30,6 +30,13 @@ const DAY_MS = 86_400_000;
 const SETTLE_DAYS = HISTORY_DAYS - 14;
 /** GitHub refuses a longer comment. Whatever is not listed is announced and stays counted. */
 const LISTED = 300;
+/**
+ * How many of the newest groups of five can still raise a flow alarm. One measurement may follow the
+ * other only after more than five merges, and the group in between must not go unnoticed.
+ */
+const RECENT_GROUPS = 3;
+/** The marker of an alarm on the board carries the name of the workflow, in these letters only. */
+const WORKFLOW_FILE = /^[a-z0-9-]+\.yml$/u;
 const CHARTS = ["escaped-defects", "red-pull-request-runs", "unstable-tests"];
 const FLOWS = ["lead-hours", "ci-runs", "review-threads", "final-head-attempts"];
 
@@ -51,9 +58,26 @@ function validateCharacteristic(entry) {
 
 function validateFlow(flow) {
   requirePlan(Object.keys(flow).join() === FLOWS.join(), `flow must be ${FLOWS.join(", ")}`);
-  for (const [id, { centre, warning, action }] of Object.entries(flow)) {
+  for (const [id, { title, centre, warning, action }] of Object.entries(flow)) {
+    requirePlan(isText(title), `${id} needs a title`);
     requirePlan(centre < warning && warning < action, `${id} limits must rise`);
   }
+}
+
+function validateMonitor({ workflow, maxHours, stopsReuse, job }) {
+  requirePlan(WORKFLOW_FILE.test(workflow), `${String(workflow)} is no workflow file`);
+  requirePlan(maxHours > 0, `${workflow} needs maxHours above zero`);
+  requirePlan(typeof stopsReuse === "boolean", `${workflow} must say whether it stops reuse`);
+  requirePlan(job === undefined || isText(job), `${workflow} names an empty job`);
+}
+
+function validateGateChange({ at, pullRequest, change, switchBack }) {
+  requirePlan(isTime(at), "every gate change needs a time");
+  requirePlan(
+    Number.isSafeInteger(pullRequest) && pullRequest > 0,
+    "every gate change needs its pull request",
+  );
+  requirePlan(isText(change) && isText(switchBack), "every gate change needs text");
 }
 
 /** Throws on a plan that could not judge; returns it unchanged otherwise. */
@@ -78,21 +102,12 @@ export function validatePlan(plan) {
     typeof plan.flowLimitsSettled === "boolean",
     "flowLimitsSettled must be true or false",
   );
-  for (const monitor of plan.monitors) {
-    requirePlan(monitor.maxHours > 0, `${monitor.workflow} needs maxHours above zero`);
-    requirePlan(
-      monitor.job === undefined || isText(monitor.job),
-      `${monitor.workflow} names an empty job`,
-    );
-  }
+  plan.monitors.forEach(validateMonitor);
   requirePlan(
     plan.monitors.some(({ workflow }) => workflow === plan.fullControl),
     "the full control run must be monitored",
   );
-  for (const change of plan.gateChanges) {
-    requirePlan(isTime(change.at), "every gate change needs a time");
-    requirePlan(isText(change.change) && isText(change.switchBack), "every gate change needs text");
-  }
+  plan.gateChanges.forEach(validateGateChange);
   return plan;
 }
 
@@ -121,10 +136,13 @@ function unanswered(opportunities, answers) {
 }
 
 function chart(plan, characteristic, opportunities, { from, now, handled }) {
-  const inside = ({ at }) => Date.parse(at) > Date.parse(from) && Date.parse(at) <= now.getTime();
-  const changes = plan.gateChanges.filter(inside);
+  const inWindow = ({ at }) => Date.parse(at) > Date.parse(from);
+  const changes = plan.gateChanges.filter(
+    (change) => inWindow(change) && Date.parse(change.at) <= now.getTime(),
+  );
   const answers = handled(characteristic.id);
-  const marks = [...changes, ...answers.filter(inside)].map(({ at }) => ({ at }));
+  // An answer may be newer than `now`: it is read last. Its events are gone, so its mark must count.
+  const marks = [...changes, ...answers.filter(inWindow)].map(({ at }) => ({ at }));
   return {
     ...characteristic,
     ...walkCusum(characteristic, unanswered(opportunities, answers), marks),
@@ -132,12 +150,16 @@ function chart(plan, characteristic, opportunities, { from, now, handled }) {
   };
 }
 
+/** Cut, never rounded up: an account just below its limit must not read as if it had reached it. */
+export const accountText = (value) => (Math.floor(value * 100 + 1e-6) / 100).toFixed(2);
+
 /** The events the account holds. The answer closes exactly the listed ones, so a cut is said. */
 function chartEvidence({ value, limit, points, contributors, detect, accepted, opportunity }) {
   const highest = Math.max(...points.map((point) => point.value));
+  const [reached, current] = [accountText(highest), accountText(value)];
   const cut = Math.max(0, contributors.length - LISTED);
   return [
-    `The account reached ${highest.toFixed(1)}, the limit is ${String(limit)}; now it stands at ${value.toFixed(1)}. Accepted: ${String(accepted)} per ${opportunity}, to be detected: ${String(detect)}.`,
+    `The account reached ${reached}, the limit is ${String(limit)}; now it stands at ${current}. Accepted: ${String(accepted)} per ${opportunity}, to be detected: ${String(detect)}.`,
     ...contributors.slice(cut).map(({ label, events }) => `${label}: ${events.join(", ")}`),
     ...(cut === 0
       ? []
@@ -147,25 +169,28 @@ function chartEvidence({ value, limit, points, contributors, detect, accepted, o
   ];
 }
 
-/** The newest gate change before the alarm, with the way back; empty when there was none. */
-function switchBack(plan, now) {
+/**
+ * The newest gate change before the newest defect, with the way back; empty when there was none. A
+ * change that came after all of them let none of them through.
+ */
+function switchBack(plan, defectAt) {
   const newest = plan.gateChanges
-    .filter(({ at }) => Date.parse(at) <= now.getTime())
+    .filter(({ at }) => Date.parse(at) <= Date.parse(defectAt))
     .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))[0];
   if (newest === undefined) return [];
   return [
-    `Newest gate change: #${String(newest.pullRequest)}. ${newest.change} Way back: ${newest.switchBack}`,
+    `Newest gate change up to then: #${String(newest.pullRequest)}. ${newest.change} Way back: ${newest.switchBack}`,
   ];
 }
 
-function chartAlarms(plan, charts, now) {
+function chartAlarms(plan, charts) {
   return charts
     .filter(({ signal }) => signal)
     .map((entry) => ({
       key: entry.id,
       title: entry.title,
       stopsReuse: entry.stopsReuse,
-      evidence: [...chartEvidence(entry), ...switchBack(plan, now)],
+      evidence: [...chartEvidence(entry), ...switchBack(plan, entry.contributors.at(-1).at)],
       reaction: entry.reaction,
       clears: "handled",
     }));
@@ -187,16 +212,18 @@ function flowChart([id, { title, ...limits }], judged, { ownLimits, handled }) {
     judged.map((row) => row[id]),
     { ownLimits },
   );
+  const answered = new Set(handled(`flow-${id}`).flatMap(({ events }) => events));
+  const groups = walked.points.map((point, index) => ({
+    ...point,
+    pulls: judged
+      .slice(index * FLOW_SUBGROUP, (index + 1) * FLOW_SUBGROUP)
+      .map(({ label }) => label),
+  }));
   // An answer covers the five pull requests its alarm listed, not five others merged before it.
-  const newest = judged.at(-1)?.label;
-  const answered = handled(`flow-${id}`).some(({ events }) => events.includes(newest));
-  return {
-    id,
-    title,
-    ...walked,
-    signals: answered ? [] : walked.signals,
-    pulls: judged.slice(-FLOW_SUBGROUP).map(({ label }) => label),
-  };
+  const raised = groups
+    .slice(-RECENT_GROUPS)
+    .filter(({ signals, pulls }) => signals.length > 0 && !answered.has(pulls.at(-1)));
+  return { id, title, ...walked, raised };
 }
 
 function flowCharts(plan, data, handled) {
@@ -209,8 +236,11 @@ function flowCharts(plan, data, handled) {
 /** Own limits live only as long as the window reaches back to the start: the plan must take them. */
 function flowLimitAlarms(plan, flow, { pullsBefore }, now) {
   const age = (now.getTime() - Date.parse(plan.start)) / DAY_MS;
-  const settled = Math.max(...flow.map(({ points }) => points.length)) >= FLOW_FREEZE;
+  // Every chart freezes at its own fiftieth mean, and a group without a reading brings it none.
+  const means = flow.map(({ points }) => points.filter(({ mean }) => mean !== null).length);
+  const settled = Math.min(...means) >= FLOW_FREEZE;
   if (plan.flowLimitsSettled || !(settled || age >= SETTLE_DAYS)) return [];
+  const known = pullsBefore === 0;
   const listed = flow.map(({ id, limits: { centre, warning, action } }) => {
     const [middle, high, highest] = [centre, warning, action].map((limit) => limit.toFixed(2));
     return `${id}: centre ${middle}, warning ${high}, action ${highest}`;
@@ -220,13 +250,14 @@ function flowLimitAlarms(plan, flow, { pullsBefore }, now) {
       key: FLOW_LIMITS_KEY,
       title: "The flow limits must be written into the plan",
       stopsReuse: false,
-      evidence:
-        pullsBefore === 0
-          ? listed
-          : [
-              "The pull requests that set the own limits have left the window. Until the plan has them, its older and wider limits judge. If this comment is older than that, its edit history has the last values.",
-            ],
-      reaction: `Write these limits into ${PLAN_PATH} where they are lower, and set flowLimitsSettled to true.`,
+      evidence: known
+        ? listed
+        : [
+            "The pull requests that set the own limits have left the window. Until the plan has them, its older and wider limits judge. If this comment is older than that, its edit history has the last values.",
+          ],
+      reaction: known
+        ? `Write these limits into ${PLAN_PATH} where they are lower, and set flowLimitsSettled to true.`
+        : `Take the limits from the edit history, write the lower ones into ${PLAN_PATH}, and set flowLimitsSettled to true. Without a history, confirm the limits of the plan that way.`,
       clears: "by itself",
     },
   ];
@@ -234,16 +265,16 @@ function flowLimitAlarms(plan, flow, { pullsBefore }, now) {
 
 function flowAlarms(flow) {
   return flow
-    .filter(({ signals }) => signals.length > 0)
-    .map(({ id, title, signals, points, limits, pulls }) => ({
+    .filter(({ raised }) => raised.length > 0)
+    .map(({ id, title, raised }) => ({
       key: `flow-${id}`,
       title,
       stopsReuse: false,
-      evidence: [
-        `Mean of the last five pull requests: ${points.at(-1).mean.toFixed(1)}, action limit ${limits.action.toFixed(1)} (${signals.join("; ")}).`,
+      evidence: raised.flatMap(({ mean, action, signals, pulls }) => [
+        `Mean of five pull requests: ${mean.toFixed(1)}, action limit ${action.toFixed(1)} (${signals.join("; ")}).`,
         `Pull requests: ${pulls.join(", ")}`,
-      ],
-      reaction: "Say what made these five pull requests slower or more expensive, and remove it.",
+      ]),
+      reaction: "Say what made these pull requests slower or more expensive, and remove it.",
       clears: "handled",
     }));
 }
@@ -258,15 +289,15 @@ function monitorAlarms(monitors) {
       // Without the age: it grows every hour and would rewrite the same alarm all day.
       evidence: [
         hours === null
-          ? "None of its last hundred runs finished. A cancelled run counts as missing."
-          : `Its newest finished run is older than ${String(maxHours)} hours. A cancelled run counts as missing.`,
+          ? "None of its last hundred runs finished and judged. A run that was cancelled or got no runner counts as missing."
+          : `The newest run that finished and judged started more than ${String(maxHours)} hours ago. A run that was cancelled or got no runner counts as missing.`,
       ],
       reaction: "Start the workflow again and find out who or what stopped it.",
       clears: "by itself",
     }));
 }
 
-function controlAlarms(plan, control, now) {
+function controlAlarms(plan, control) {
   if (control.conclusion === null || control.conclusion === "success") return [];
   return [
     {
@@ -275,7 +306,7 @@ function controlAlarms(plan, control, now) {
       stopsReuse: true,
       evidence: [
         `Run ${String(control.run)} ended with ${control.conclusion}.`,
-        ...switchBack(plan, now),
+        ...switchBack(plan, control.startedAt),
       ],
       reaction:
         "Name the failing job. If the pull request showed it green or skipped it, the gate let a defect through; if the job is unstable, repair it.",
@@ -348,9 +379,9 @@ export function evaluate(plan, data, { now, answers = new Map(), proofs = [] }) 
     reviewer: plan.reviewer,
     gateChanges: plan.gateChanges,
     alarms: [
-      ...chartAlarms(plan, charts, now),
+      ...chartAlarms(plan, charts),
       ...proofAlarms(proof),
-      ...controlAlarms(plan, control, now),
+      ...controlAlarms(plan, control),
       ...monitorAlarms(monitors),
       ...flowAlarms(flow),
       ...flowLimitAlarms(plan, flow, data, now),

@@ -109,7 +109,7 @@ function connection(env) {
 
 async function currentBoard(reader, issue) {
   if (issue <= 0) return [];
-  const comments = await reader.pages(`issues/${String(issue)}/comments`, null);
+  const comments = await reader.pages(`issues/${String(issue)}/comments`, "comment");
   return readBoard(comments, await maintainersAmong(reader, answerAuthors(comments)));
 }
 
@@ -125,7 +125,7 @@ async function shownReviews(reader, plan, { pulls, comments }, warn = console.er
 
 async function measure(reader, plan, { now, proofs }) {
   const data = await readProcess(reader, plan, windowStart(plan, now), now);
-  // Last, because reading the process takes minutes and an answer may arrive meanwhile.
+  // Last, because an answer may arrive while the process is read.
   const board = await currentBoard(reader, plan.noticeBoardIssue);
   const evaluation = evaluate(plan, data, { now, answers: answeredAlarms(board), proofs });
   return { data, board, evaluation, open: openKeys(board, evaluation) };

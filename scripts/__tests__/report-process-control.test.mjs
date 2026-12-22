@@ -10,12 +10,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { URL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { answeredAlarms, isOpen, readBoard } from "../lib/process-control-board.mjs";
-import { PLAN_PATH, validatePlan, windowStart } from "../lib/process-control-plan.mjs";
+import { accountText, PLAN_PATH, validatePlan, windowStart } from "../lib/process-control-plan.mjs";
 import { hotfixReleases } from "../lib/process-control-sources.mjs";
 import { cli, main, parseProofs } from "../report-process-control.mjs";
 
@@ -159,7 +160,12 @@ const ROUTES = [
   [
     /\/pulls\/(\d+)\/reviews$/u,
     (_, __, [, number]) => [
-      { user: { login: committed.reviewer.login }, commit_id: `head-${number}`, state: "APPROVED" },
+      {
+        id: 1,
+        user: { login: committed.reviewer.login },
+        commit_id: `head-${number}`,
+        state: "APPROVED",
+      },
     ],
   ],
   [
@@ -270,6 +276,12 @@ describe("a calm delivery", () => {
 });
 
 describe("where an escaped defect is counted", () => {
+  it.each(["failure", "timed_out", "startup_failure"])("counts a %s on dev", async (conclusion) => {
+    const world = calm(1);
+    world.devRuns = [run({ event: "push", conclusion, head_sha: "merge-1" })];
+    expect(eventsOf(await measure(world, []))).toEqual([["#1", 1]]);
+  });
+
   const eventsOf = (result) =>
     result.chart("escaped-defects").points.map(({ label, events }) => [label, events.length]);
 
@@ -518,14 +530,12 @@ describe("red and unstable runs", () => {
 
     it.each([
       ["GitHub gives no reason it is known for", { jobs: [{ ...shortage.jobs[1], id: 7 }] }],
-      ["the job list is cut off", { jobs: shortage.jobs, total: 150 }],
       ["the steps are unknown", { jobs: [{ ...shortage.jobs[1], steps: null }] }],
-    ])("stays red when %s", async (_, { jobs, total = jobs.length }) => {
+    ])("stays red when %s", async (_, { jobs }) => {
       const world = calm(2);
       const push = run({ event: "push", conclusion: "failure", head_sha: "merge-1" });
       world.devRuns = [push];
       attempt(world, push, 1, "failure", jobs);
-      world.attempts.get(`${String(push.id)}/1`).total = total;
       const result = await measure(world, []);
       expect(events(result, "escaped-defects")).toEqual(["dev red at merge-1"]);
     });
@@ -719,10 +729,40 @@ describe("a rise in escaped defects", () => {
     const [comment] = alarmComments(world);
     expect(comment.body).toContain("- #5: dev red at merge-5\n");
     expect(comment.body).toContain("**Reaction:** Start no further gate change.");
-    expect(comment.body).toContain("Newest gate change: #1. Reuse. Way back: Undo it.");
+    expect(comment.body).toContain("Newest gate change up to then: #1. Reuse. Way back: Undo it.");
     expect(world.issueBody).toContain(
       `- [\`escaped-defects\`](https://github.com/oscharko-dev/Keiko/issues/${String(ISSUE)}#issuecomment-${String(comment.id)})`,
     );
+  });
+
+  it("names the newest gate change before the newest defect, not a later one", async () => {
+    const world = worsening(12);
+    const change = (at, pullRequest) => ({
+      at,
+      pullRequest,
+      change: `Change ${String(pullRequest)}.`,
+      switchBack: "Undo it.",
+    });
+    const last = world.pulls.at(-1).merged_at;
+    const later = new Date(Date.parse(last) + HOUR).toISOString();
+    const named = async (...gateChanges) =>
+      (await measure(world, [], { ...plan, gateChanges })).alarms[0].evidence.at(-1);
+    expect(await named(change(later, 3), change(hour(1), 1), change(last, 2))).toContain("#2.");
+    expect(await named(change(hour(1), 1), change(hour(2), 2))).toContain("#2.");
+    expect(await named(change(later, 3))).not.toContain("Newest gate change");
+  });
+
+  it("does not show an account just below its limit as if it had reached it", async () => {
+    const { result, body } = await (async () => {
+      const world = worsening(12);
+      const measured = await measure(world);
+      return { result: measured, body: world.issueBody };
+    })();
+    const { value, limit, title } = result.chart("escaped-defects");
+    const shown = /\| (\d+\.\d\d) of /u.exec(body.slice(body.indexOf(`| ${title}`)))[1];
+    expect(value - Number(shown)).toBeGreaterThanOrEqual(-1e-6);
+    expect(limit).toBe(3.5);
+    expect([3.4999, 3.475, 3.5, 0].map(accountText)).toEqual(["3.49", "3.47", "3.50", "0.00"]);
   });
 
   it("updates the open alarm instead of repeating it", async () => {
@@ -805,7 +845,7 @@ describe("the answer to an alarm", () => {
       { number: 50, created_at: hour(12) },
       { number: 51, created_at: hour(20) },
     ];
-    const release = (tag, at) => ({ tag_name: tag, published_at: hour(at) });
+    const release = (tag, at) => ({ id: at, tag_name: tag, published_at: hour(at) });
     world.releases = [release("v2.0.0", 11), release("v2.0.1", 12), release("v2.0.2", 21)];
     const night = (id, conclusion, at) =>
       run({ id, event: "schedule", conclusion, created_at: hour(at), updated_at: hour(at + 0.5) });
@@ -830,6 +870,45 @@ describe("the answer to an alarm", () => {
       expect(await measure(world)).toMatchObject({ code: 0, open: [] });
     }
     expect(alarmComments(world)).toHaveLength(1);
+  });
+
+  it("closes every alarm that one comment names with its own cause and countermeasure", () => {
+    const alarm = (id, key) => ({
+      id,
+      user: { login: BOT },
+      created_at: hour(1),
+      body: `<!-- process-control-alarm:${key} -->\n### Alarm`,
+    });
+    const block = (key, rest = "\nCountermeasure: the selection reads the graph") =>
+      `Handled: ${key}\nCause: the selection skipped one${rest}`;
+    const closed = (...parts) =>
+      readBoard(
+        [
+          alarm(1, "escaped-defects"),
+          alarm(2, "unstable-tests"),
+          { id: 3, user: { login: "maintainer" }, created_at: hour(2), body: parts.join("\n\n") },
+        ],
+        new Set(["maintainer"]),
+      )
+        .filter((entry) => !isOpen(entry))
+        .map(({ key }) => key);
+    const both = ["escaped-defects", "unstable-tests"];
+    expect(closed(...both.map((key) => block(key)))).toEqual(both);
+    expect(closed(block(both[0], ""), block(both[1]))).toEqual([both[1]]);
+    expect(closed(block(both[0]), block(both[1], ""))).toEqual([both[0]]);
+  });
+
+  it("starts the account at half its limit when the answer came while the process was read", async () => {
+    const world = calm(6);
+    world.devRuns = [4, 5, 6].flatMap((number) => [
+      run({ event: "push", conclusion: "failure", head_sha: `merge-${String(number)}` }),
+    ]);
+    world.findings = [4, 5].map((number) => ({ number, created_at: hour(number * 2) }));
+    expect((await measure(world)).open).toEqual(["escaped-defects"]);
+    answer(world, "escaped-defects", new Date(Date.parse(world.now) + 30_000).toISOString());
+    const after = await measure(world, []);
+    expect(after.open).toEqual([]);
+    expect(after.chart("escaped-defects").value).toBe(3.5 / 2);
   });
 
   it("closes red and recovered runs as well", async () => {
@@ -1003,7 +1082,7 @@ describe("scheduled quality runs", () => {
       byHand,
       run({ event: "schedule", created_at: hour(-20) }),
     ]);
-    const job = (name, conclusion) => ({ id: 1, name, conclusion, steps: [] });
+    const job = (name, conclusion) => ({ id: name.length, name, conclusion, steps: [] });
     const real = job("code-task-real-binary / Milestone 1", "success");
     attempt(world, byHand, 1, "success", [
       real,
@@ -1011,6 +1090,40 @@ describe("scheduled quality runs", () => {
     ]);
     expect((await measure(world, [])).keys).toEqual(["missing-e2e-extended"]);
     attempt(world, byHand, 1, "success", [job("extended e2e (test:e2e:editor)", "success")]);
+    expect((await measure(world, [])).keys).toEqual([]);
+  });
+
+  it("judges the work of a run by hand by the attempt that finished", async () => {
+    const world = calm();
+    const byHand = run({
+      event: "workflow_dispatch",
+      created_at: world.now,
+      run_attempt: 2,
+      conclusion: "cancelled",
+    });
+    world.monitors.set("e2e-extended.yml", [byHand]);
+    const job = (conclusion) => [{ id: 1, name: "extended e2e (editor)", conclusion, steps: [] }];
+    attempt(world, byHand, 1, "success", job("success"));
+    attempt(world, byHand, 2, "cancelled", job("skipped"));
+    expect((await measure(world, [])).keys).toEqual([]);
+  });
+
+  it("does not take a run without a runner for a fresh one, whatever its workflow", async () => {
+    const world = calm();
+    const [red, green] = [
+      run({ event: "schedule", conclusion: "failure", created_at: world.now }),
+      run({ event: "schedule", created_at: hour(-10) }),
+    ];
+    attempt(world, red, 1, "failure", shortage.jobs);
+    world.monitors.set("test-stability.yml", [red, green]);
+    const late = await measure(world, []);
+    expect(late.keys).toEqual(["missing-test-stability"]);
+    expect(late.alarms[0].evidence.join()).toContain("got no runner counts as missing");
+    // The run before it still counts while it is fresh, and a red one that judged is fresh too.
+    green.created_at = hour(10);
+    expect((await measure(world, [])).keys).toEqual([]);
+    attempt(world, red, 1, "failure");
+    green.created_at = hour(-10);
     expect((await measure(world, [])).keys).toEqual([]);
   });
 
@@ -1032,7 +1145,9 @@ describe("scheduled quality runs", () => {
     world.monitors.set(plan.fullControl, [run({ event: "schedule", conclusion: "cancelled" })]);
     const missing = await measure(world);
     expect(missing).toMatchObject({ code: 3, open: ["missing-nightly-test-control"] });
-    expect(alarmComments(world)[0].body).toContain("None of its last hundred runs finished.");
+    expect(alarmComments(world)[0].body).toContain(
+      "None of its last hundred runs finished and judged.",
+    );
     // The age of a night is the age of the commit it judged: a re-run does not refresh it.
     world.monitors.set(plan.fullControl, [
       run({ event: "schedule", created_at: hour(-30), updated_at: world.now }),
@@ -1082,8 +1197,13 @@ describe("flow of the pull requests", () => {
     const world = calm(5);
     world.pulls = world.pulls.map((entry) => ({ ...entry, created_at: hour(-90) }));
     world.reviewComments = [
-      { pull_request_url: "https://api.github.com/repos/o/r/pulls/1" },
-      { pull_request_url: "https://api.github.com/repos/o/r/pulls/1", in_reply_to_id: 1 },
+      { id: 1, created_at: hour(2), pull_request_url: "https://api.github.com/repos/o/r/pulls/1" },
+      {
+        id: 2,
+        created_at: hour(3),
+        pull_request_url: "https://api.github.com/repos/o/r/pulls/1",
+        in_reply_to_id: 1,
+      },
     ];
     const slow = await measure(world);
     expect(slow).toMatchObject({ code: 0, open: ["flow-lead-hours"] });
@@ -1092,6 +1212,43 @@ describe("flow of the pull requests", () => {
     expect(threads.points[0].mean).toBe(0.2);
     answer(world, "flow-lead-hours", world.now);
     expect((await measure(world)).open).toEqual([]);
+  });
+});
+
+describe("a flow alarm between two measurements", () => {
+  const flowOf = ({ alarms }) => alarms.find(({ key }) => key === "flow-lead-hours");
+  const slowGroup = (world, first) => {
+    world.pulls = world.pulls.map((entry, index) =>
+      index >= first && index < first + 5 ? { ...entry, created_at: hour(-90) } : entry,
+    );
+    return world;
+  };
+
+  it("still names the slow group when the next five are merged or cannot be judged", async () => {
+    const world = slowGroup(calm(10), 0);
+    const listed = ["#1", "#2", "#3", "#4", "#5"];
+    expect(flowOf(await measure(world)).evidence).toEqual([
+      expect.stringContaining("Mean of five pull requests"),
+      `Pull requests: ${listed.join(", ")}`,
+    ]);
+    answer(world, "flow-lead-hours", world.now);
+    expect(flowOf(await measure(world))).toBeUndefined();
+    // Without a run on its merged head the last group has no reading of its attempts.
+    const blind = slowGroup(calm(10), 0);
+    blind.pullRuns = blind.pullRuns.slice(0, 5);
+    blind.pullRuns.forEach((entry) =>
+      Object.assign(entry, { run_attempt: 5, conclusion: "failure" }),
+    );
+    const { alarms } = await measure(blind, []);
+    expect(alarms.map(({ key }) => key)).toContain("flow-final-head-attempts");
+  });
+
+  it("names several slow groups, and leaves older ones to the board", async () => {
+    const two = slowGroup(slowGroup(calm(10), 0), 5);
+    const { evidence } = flowOf(await measure(two, []));
+    expect(evidence.filter((line) => line.startsWith("Pull requests:"))).toHaveLength(2);
+    expect(flowOf(await measure(slowGroup(calm(15), 0), []))).toBeDefined();
+    expect(flowOf(await measure(slowGroup(calm(20), 0), []))).toBeUndefined();
   });
 });
 
@@ -1118,13 +1275,13 @@ describe("the flow charts after sixty days", () => {
     for (const later of [6, 12, 18, 24]) {
       world.now = hour(61 * day + later);
       const after = lead(await measure(world, [], settled));
-      expect(after.pulls).toEqual(before.pulls);
+      expect(after.raised).toEqual(before.raised);
       expect(after.limits).toEqual(before.limits);
-      expect(after.signals).toEqual(before.signals);
       expect(after.points.at(-1)).toEqual(before.points.at(-1));
     }
-    expect(before.pulls).toEqual(["#236", "#237", "#238", "#239", "#240"]);
-    expect(before.signals).toEqual(["above the action limit"]);
+    expect(before.raised).toMatchObject([
+      { signals: ["above the action limit"], pulls: ["#236", "#237", "#238", "#239", "#240"] },
+    ]);
   });
 
   it("asks for its own limits in the plan before they leave the window, and then uses the plan", async () => {
@@ -1151,6 +1308,9 @@ describe("the flow charts after sixty days", () => {
     expect(late.alarms.find(({ key }) => key === "flow-limits").evidence).toEqual([
       expect.stringContaining("have left the window"),
     ]);
+    const { reaction } = late.alarms.find(({ key }) => key === "flow-limits");
+    expect(reaction).toContain("from the edit history");
+    expect(due.alarms.find(({ key }) => key === "flow-limits").reaction).toContain("Write these");
   });
 
   it("asks for them as soon as the fiftieth mean has settled them", async () => {
@@ -1161,13 +1321,22 @@ describe("the flow charts after sixty days", () => {
     };
     expect((await measure(busy(249), [])).keys).not.toContain("flow-limits");
     expect((await measure(busy(250), [])).keys).toContain("flow-limits");
+    // A chart that skipped a group without a reading is one mean behind: its limits still move.
+    const behind = (count) => {
+      const world = busy(count);
+      world.pullRuns = world.pullRuns.slice(1);
+      return world;
+    };
+    expect((await measure(behind(250), [])).keys).not.toContain("flow-limits");
+    expect((await measure(behind(255), [])).keys).toContain("flow-limits");
   });
 
   it("does not count a merge at the start of the phase, as the window does not either", async () => {
     const world = year(61, (index) => index >= 235 && index < 240);
-    const groups = lead(await measure(world, [], settled)).pulls;
+    const groups = lead(await measure(world, [], settled)).raised;
+    expect(groups).toHaveLength(1);
     world.pulls.unshift(pull(9999, 0, { merged_at: plan.start }));
-    expect(lead(await measure(world, [], settled)).pulls).toEqual(groups);
+    expect(lead(await measure(world, [], settled)).raised).toEqual(groups);
   });
 
   it("fails when GitHub counts the older merges incompletely", async () => {
@@ -1247,8 +1416,166 @@ describe("local proofs", () => {
   });
 });
 
+describe("a partial answer from GitHub", () => {
+  const ok = (body, link = "") => ({
+    ok: true,
+    status: 200,
+    headers: { get: (name) => (name === "link" ? link : null) },
+    json: async () => body,
+  });
+  /** One command-line measurement whose answers `change` may replace, with every address it asked. */
+  async function through(world, change) {
+    const [asked, lines, errors] = [[], [], []];
+    const code = await cli(["--json"], {
+      env: { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" },
+      log: (line) => lines.push(line),
+      error: (line) => errors.push(line),
+      now: new Date(world.now),
+      plan,
+      fetch: async (address, init) => {
+        const url = new URL(address);
+        asked.push(url);
+        const answer = await github(world)(address, init);
+        return change(url, await answer.json(), asked) ?? answer;
+      },
+    });
+    return {
+      code,
+      asked,
+      message: errors.join(),
+      result: lines.map((line) => JSON.parse(line))[0],
+    };
+  }
+  const isList = (url, end) => url.pathname.endsWith(end);
+
+  it("finds a pull request that moved to a page it had already read", async () => {
+    const world = calm(130);
+    for (const runs of world.monitors.values()) runs[0].created_at = world.now;
+    world.devRuns = [run({ event: "push", conclusion: "failure", head_sha: "merge-5" })];
+    const without = (body) => ok(body.filter(({ number }) => number !== 5));
+    const second = (url) => isList(url, "/pulls") && url.searchParams.get("page") === "2";
+    const once = await through(world, (url, body, asked) =>
+      second(url) && asked.filter(second).length === 1 ? without(body) : undefined,
+    );
+    expect(once.result.pulls).toBe(130);
+    expect(once.result.charts[0].points[4]).toMatchObject({ events: ["dev red at merge-5"] });
+    const always = await through(world, (url, body) => (second(url) ? without(body) : undefined));
+    expect(always).toMatchObject({ code: 2 });
+    expect(always.message).toContain("listed 129 of 130 merged pull requests");
+  });
+
+  it("does not fail when the search does not know the newest merge yet", async () => {
+    const { code, result } = await through(calm(), (url) =>
+      isList(url, "/search/issues")
+        ? ok({ total_count: 11, incomplete_results: false })
+        : undefined,
+    );
+    expect([code, result.pulls]).toEqual([0, 12]);
+  });
+
+  it("does not wait for a merge that is newer than the measurement", async () => {
+    const world = calm();
+    world.pulls.push(pull(13, 200));
+    expect((await through(world, () => undefined)).code).toBe(0);
+  });
+
+  it("reads on after a short page when GitHub names another", async () => {
+    const world = calm(2);
+    world.pullRuns = Array.from({ length: 60 }, () => run({ conclusion: "failure" }));
+    const cut = (named) => (url, body) => {
+      if (!isList(url, "/ci.yml/runs")) return undefined;
+      const page = Number(url.searchParams.get("page"));
+      const runs = body.total_count === 0 ? [] : world.pullRuns.slice((page - 1) * 40, page * 40);
+      const more = named && runs.length === 40 ? '<https://api.github.com/x>; rel="next"' : "";
+      return ok({ ...body, workflow_runs: runs }, more);
+    };
+    const whole = await through(world, cut(true));
+    expect(whole.result.charts[1].points).toHaveLength(60);
+    const short = await through(world, cut(false));
+    expect(short.code).toBe(2);
+    expect(short.message).toContain("GitHub sent 40 of 60 entries");
+  });
+
+  it.each([
+    ["a run without a start", "/actions/runs", "created_at"],
+    ["a run without an id", "/ci.yml/runs", "id"],
+    ["a scheduled run without a state", "/codeql.yml/runs", "status"],
+    ["a merge without its last update", "/pulls", "updated_at"],
+    ["a merge without a word on its merge", "/pulls", "merged_at"],
+  ])("fails on %s", async (_, end, field) => {
+    const world = calm();
+    world.devRuns = [run({ event: "push" })];
+    const { code, message } = await through(world, (url, body) => {
+      if (!isList(url, end)) return undefined;
+      const [first, ...rest] = body.workflow_runs ?? body;
+      const records = first === undefined ? [] : [{ ...first, [field]: undefined }, ...rest];
+      return ok(Array.isArray(body) ? records : { ...body, workflow_runs: records });
+    });
+    expect(code).toBe(2);
+    expect(message).toContain(`without a valid ${field}`);
+  });
+
+  it("fails when GitHub does not say how many runs there are", async () => {
+    const { code, message } = await through(calm(), (url, { workflow_runs: runs }) =>
+      isList(url, "/ci.yml/runs") ? ok({ workflow_runs: runs }) : undefined,
+    );
+    expect(code).toBe(2);
+    expect(message).toContain("did not say how many");
+  });
+
+  it("fails when the jobs of a red run are cut off", async () => {
+    const world = calm(2);
+    const push = run({ event: "push", conclusion: "failure", head_sha: "merge-1" });
+    world.devRuns = [push];
+    attempt(world, push, 1, "failure", shortage.jobs);
+    world.attempts.get(`${String(push.id)}/1`).total = 150;
+    const { code, message } = await through(world, () => undefined);
+    expect(code).toBe(2);
+    expect(message).toContain("GitHub sent 3 of 150 entries");
+  });
+
+  it("fails when the full controls of the window do not fit on one page", async () => {
+    const world = calm();
+    const nights = (count, first) =>
+      Array.from({ length: count }, (_, index) =>
+        run({ event: "schedule", created_at: hour(first + index / 10) }),
+      );
+    world.monitors.set(plan.fullControl, nights(100, 30));
+    const { code, message } = await through(world, () => undefined);
+    expect(code).toBe(2);
+    expect(message).toContain("do not reach");
+    world.monitors.set(plan.fullControl, nights(100, -1));
+    expect((await through(world, () => undefined)).code).toBe(0);
+  });
+
+  it("reads every release, because the hotfix may stand on a later page", async () => {
+    const world = calm(2);
+    const release = (id, tag, at) => ({ id, tag_name: tag, published_at: hour(at) });
+    world.releases = [
+      ...Array.from({ length: 100 }, (_, index) => release(index + 1, `lab-${String(index)}`, 1)),
+      release(101, "v2.0.1", 3),
+      release(102, "v2.0.0", 2),
+    ];
+    const { result } = await through(world, () => undefined);
+    expect(result.charts[0].points[0].events).toEqual(["hotfix release v2.0.1"]);
+  });
+
+  it("sends no waiting request after GitHub refused one", async () => {
+    const world = calm(2);
+    world.pullRuns = Array.from({ length: 90 }, () => run({ run_attempt: 2 }));
+    for (const entry of world.pullRuns) attempt(world, entry, 1, "failure");
+    const isAttempt = (url) => /attempts\/1$/u.test(url.pathname);
+    const { code, asked } = await through(world, (url) =>
+      isAttempt(url) ? { ok: false, status: 403 } : undefined,
+    );
+    await nextTurn();
+    expect(code).toBe(2);
+    expect(asked.filter(isAttempt).length).toBeLessThanOrEqual(16);
+  });
+});
+
 describe("a measurement that fails", () => {
-  const env = { GH_TOKEN: "t", GITHUB_ACTIONS: "true" };
+  const env = { GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r", GITHUB_ACTIONS: "true" };
   async function failing(argv, deps) {
     const errors = [];
     const error = (line) => errors.push(line);
@@ -1268,7 +1595,7 @@ describe("a measurement that fails", () => {
     expect((await failing([], { fetch: refused, now })).message).toContain("GitHub API 403");
     for (const [endpoint, body, cause] of [
       ["/pulls", { message: "no" }, "without a list"],
-      ["/codeql.yml/runs", {}, "codeql.yml without a run list"],
+      ["/codeql.yml/runs", {}, "codeql.yml/runs?branch=dev without a list"],
       ["/ci.yml/runs", { total_count: 1001, workflow_runs: [] }, "more than 1000 runs"],
     ]) {
       const result = await failing([], { fetch: refusing(endpoint, body), now });
@@ -1284,7 +1611,7 @@ describe("a measurement that fails", () => {
     const world = calm();
     const now = new Date(world.now);
     // An alarm counts by its author, so a run by hand would post alarms nobody can close.
-    const byHand = { GH_TOKEN: "t" };
+    const byHand = { ...env, GITHUB_ACTIONS: undefined };
     expect((await failing(["--publish"], { env: byHand, now })).message).toContain("the workflow");
     const unnamed = { ...plan, noticeBoardIssue: 0 };
     expect(
@@ -1403,6 +1730,9 @@ describe("the notice board", () => {
 });
 
 describe("the committed plan", () => {
+  const monitorWith = (change) => ({ ...committed.monitors[0], ...change });
+  const changeWith = (change) => ({ ...committed.gateChanges[0], ...change });
+
   it("is valid and names the permanent issue", () => {
     expect(validatePlan(committed)).toBe(committed);
     expect(committed.noticeBoardIssue).toBe(4951);
@@ -1476,15 +1806,18 @@ describe("the committed plan", () => {
     ["a missing chart", { characteristics: committed.characteristics.slice(1) }],
     ["a missing flow chart", { flow: {} }],
     ["an unmonitored full control", { fullControl: "other.yml" }],
-    ["a monitor with an empty job", { monitors: [{ ...committed.monitors[0], job: " " }] }],
+    ["a monitor with an empty job", { monitors: [monitorWith({ job: " " })] }],
     ["a reviewer without a start", { reviewer: { ...committed.reviewer, since: "" } }],
     ["a reviewer without a name", { reviewer: { ...committed.reviewer, login: " " } }],
     ["no clean merges", { reviewer: { ...committed.reviewer, cleanMerges: 0 } }],
     ["half a clean merge", { reviewer: { ...committed.reviewer, cleanMerges: 1.5 } }],
     ["no word on the flow limits", { flowLimitsSettled: undefined }],
-    ["a monitor without a limit", { monitors: [{ workflow: "a.yml", maxHours: 0 }] }],
-    ["a gate change without the way back", { gateChanges: [{ at: hour(1), change: "x" }] }],
-    ["a gate change without a time", { gateChanges: [{ change: "x", switchBack: "y" }] }],
+    ["a monitor without a limit", { monitors: [monitorWith({ maxHours: 0 })] }],
+    ["a monitor that is no workflow file", { monitors: [monitorWith({ workflow: "A b.yml" })] }],
+    ["a monitor without its effect", { monitors: [monitorWith({ stopsReuse: undefined })] }],
+    ["a gate change without the way back", { gateChanges: [changeWith({ switchBack: "" })] }],
+    ["a gate change without a time", { gateChanges: [changeWith({ at: undefined })] }],
+    ["a gate change without its pull request", { gateChanges: [changeWith({ pullRequest: 0 })] }],
   ])("refuses %s", (_, change) => {
     expect(() => validatePlan({ ...committed, ...change })).toThrow();
   });
@@ -1495,9 +1828,11 @@ describe("the committed plan", () => {
       const characteristics = [{ ...first, ...change }, ...rest];
       expect(() => validatePlan({ ...committed, characteristics })).toThrow(first.id);
     }
-    const flow = structuredClone(committed.flow);
-    flow["ci-runs"].warning = 0;
-    expect(() => validatePlan({ ...committed, flow })).toThrow("ci-runs");
+    for (const change of [{ warning: 0 }, { warning: 999 }, { title: "" }]) {
+      const flow = structuredClone(committed.flow);
+      Object.assign(flow["ci-runs"], change);
+      expect(() => validatePlan({ ...committed, flow })).toThrow("ci-runs");
+    }
   });
 
   it("looks back at most sixty days and forgets an answer from before", async () => {

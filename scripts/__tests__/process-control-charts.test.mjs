@@ -52,6 +52,8 @@ function median(values) {
   return [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)];
 }
 
+const newestSignals = ({ points }) => points.at(-1).signals;
+
 describe("reference value", () => {
   it("lies between the accepted rate and the rate to detect", () => {
     for (const characteristic of plan.characteristics) {
@@ -247,10 +249,10 @@ describe("flow charts", () => {
   it("does not take a single step for an alarm after groups without any difference", () => {
     const attempts = { centre: 1.22, warning: 1.56, action: 1.74 };
     const steady = Array(100).fill(1);
-    expect(walkFlow(attempts, [...steady, 1, 1, 2, 1, 1]).signals).toEqual([]);
+    expect(newestSignals(walkFlow(attempts, [...steady, 1, 1, 2, 1, 1]))).toEqual([]);
     const [step, none] = [[1, 1, 2, 1, 1], Array(5).fill(1)];
-    expect(walkFlow(attempts, [...steady, ...step, ...none, ...step]).signals).toEqual([]);
-    expect(walkFlow(attempts, [...steady, 1, 2, 2, 1, 1]).signals).toEqual([
+    expect(newestSignals(walkFlow(attempts, [...steady, ...step, ...none, ...step]))).toEqual([]);
+    expect(newestSignals(walkFlow(attempts, [...steady, 1, 2, 2, 1, 1]))).toEqual([
       "above the action limit",
     ]);
     // A centre of zero, where two thirds of the floor is rounded to just below one step.
@@ -258,19 +260,19 @@ describe("flow charts", () => {
     const silent = Array(100).fill(0);
     const single = [0, 0, 0, 0, 1];
     expect(
-      walkFlow(threads, [...silent, ...single, ...silent.slice(95), ...single]).signals,
+      newestSignals(walkFlow(threads, [...silent, ...single, ...silent.slice(95), ...single])),
     ).toEqual([]);
     expect(walkFlow(attempts, steady, { ownLimits: false }).limits).toEqual(attempts);
   });
 
   it("averages five pull requests, judges none with a missing reading and leaves a rest waiting", () => {
     const [missing, high] = [[90, null, 90, 90, 90], Array(5).fill(20)];
-    const { points, signals } = walkFlow(limits, [...missing, 10, 8, 12, 10, 10, ...high, 99]);
+    const { points } = walkFlow(limits, [...missing, 10, 8, 12, 10, 10, ...high, 99]);
     expect(points.map(({ mean }) => mean)).toEqual([null, 10, 20]);
-    expect(signals).toEqual(["above the action limit"]);
+    expect(points.at(-1).signals).toEqual(["above the action limit"]);
     // The signal belongs to the five before; the newest five say nothing.
-    expect(walkFlow(limits, [...high, ...missing]).signals).toEqual([]);
-    expect(walkFlow(limits, [1, 2])).toMatchObject({ points: [], signals: [] });
+    expect(newestSignals(walkFlow(limits, [...high, ...missing]))).toEqual([]);
+    expect(walkFlow(limits, [1, 2])).toMatchObject({ points: [] });
   });
 
   it("takes its own limits after twenty means and only tightens them until fifty", () => {

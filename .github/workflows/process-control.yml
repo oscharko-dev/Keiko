@@ -40,7 +40,7 @@ jobs:
   measure:
     name: Measure the delivery process
     runs-on: ubuntu-latest
-    # A healthy measurement takes under a minute; 10 bounds a stalled API.
+    # A healthy measurement takes 15 seconds to about two minutes; 10 bounds a stalled API.
     timeout-minutes: 10
     permissions:
       actions: read

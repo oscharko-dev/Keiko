@@ -196,8 +196,8 @@ function nextFlowLimits(active, clean, count) {
 /**
  * The X-bar chart of one flow measure over consecutive pull requests. Its limits start at the plan
  * and, with `ownLimits`, follow the own means from the twentieth on, but only ever to tighten, and
- * freeze at the fiftieth. A subgroup with a missing
- * reading has no mean and raises nothing; it never shifts its neighbours.
+ * freeze at the fiftieth. A subgroup with a missing reading has no mean and raises nothing; it never
+ * shifts its neighbours. Every point carries the signals it raised and the action limit it met.
  */
 export function walkFlow(limits, values, { ownLimits = true } = {}) {
   let active = { ...limits };
@@ -207,17 +207,17 @@ export function walkFlow(limits, values, { ownLimits = true } = {}) {
   for (let start = 0; start + FLOW_SUBGROUP <= values.length; start += FLOW_SUBGROUP) {
     const readings = values.slice(start, start + FLOW_SUBGROUP);
     if (readings.includes(null)) {
-      points.push({ mean: null, signals: [] });
+      points.push({ mean: null, action: active.action, signals: [] });
       continue;
     }
     const subgroup = { mean: mean(readings), range: Math.max(...readings) - Math.min(...readings) };
     means.push(subgroup.mean);
     const signals = flowSignals(means, active);
     if (signals.length === 0) clean.push(subgroup);
-    points.push({ mean: subgroup.mean, signals });
+    points.push({ mean: subgroup.mean, action: active.action, signals });
     if (ownLimits) active = nextFlowLimits(active, clean, means.length);
   }
-  return { limits: active, points, signals: points.at(-1)?.signals ?? [] };
+  return { limits: active, points };
 }
 
 function eventChances(model, rate) {

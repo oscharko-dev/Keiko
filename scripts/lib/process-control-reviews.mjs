@@ -66,7 +66,7 @@ async function readRow(reader, reviewer, pull, findings) {
   const path = `pulls/${String(pull.number)}`;
   const [{ changed_files: files }, reviews] = await Promise.all([
     reader.get(path),
-    reader.pages(`${path}/reviews`, null),
+    reader.pages(`${path}/reviews`, "review"),
   ]);
   const count = (verdict) => findings.filter((finding) => finding === verdict).length;
   return {

@@ -4,6 +4,7 @@
 
 import { cleanStreak, SHOWN } from "./process-control-reviews.mjs";
 import {
+  accountText,
   CONTROL_KEY,
   DISAGREEMENT_KEY,
   FLOW_LIMITS_KEY,
@@ -14,7 +15,7 @@ const REPOSITORY_URL = "https://github.com/oscharko-dev/Keiko";
 
 const BOT = "github-actions[bot]";
 const ALARM = /^<!-- process-control-alarm:([a-z0-9-]+)(:resolved)? -->/u;
-const HANDLED = /^Handled:[ \t]*`?([a-z0-9-]+)`?[ \t]*$/mu;
+const HANDLED = /^Handled:[ \t]*`?([a-z0-9-]+)`?[ \t]*$/gmu;
 // The unfilled placeholder of the template starts with `<` and answers nothing.
 const CAUSE = /^Cause:[ \t]*[^\s<].{9,}$/mu;
 const COUNTERMEASURE = /^Countermeasure:[ \t]*[^\s<].{9,}$/mu;
@@ -36,17 +37,25 @@ function listedEvents(body) {
   return [...unlinked(body).matchAll(EVIDENCE)].flatMap(([, events]) => events.split(", "));
 }
 
-/** The alarm a comment answers, whoever wrote it. A quoted or copied alarm is no answer. */
-function handledKey(comment) {
-  if (ALARM.test(comment.body)) return null;
+/**
+ * The alarms a comment answers, whoever wrote it. A quoted or copied alarm is no answer. When it names
+ * several, each needs its own cause and countermeasure after its name.
+ */
+function handledKeys(comment) {
+  if (ALARM.test(comment.body)) return [];
   const body = comment.body.replaceAll("\r\n", "\n");
-  return CAUSE.test(body) && COUNTERMEASURE.test(body) ? (HANDLED.exec(body)?.[1] ?? null) : null;
+  const names = [...body.matchAll(HANDLED)];
+  const partOf = (index) =>
+    names.length === 1 ? body : body.slice(names[index].index, names[index + 1]?.index);
+  return names
+    .filter((_, index) => CAUSE.test(partOf(index)) && COUNTERMEASURE.test(partOf(index)))
+    .map(([, key]) => key);
 }
 
 /** Everyone who wrote an answer. Whether it counts depends on what they may do in the repository. */
 export function answerAuthors(comments) {
   const people = comments.filter(
-    (comment) => comment.user?.type !== "Bot" && handledKey(comment) !== null,
+    (comment) => comment.user?.type !== "Bot" && handledKeys(comment).length > 0,
   );
   return [...new Set(people.map(({ user }) => user?.login).filter(Boolean))];
 }
@@ -55,12 +64,11 @@ export function answerAuthors(comments) {
 const grewAt = ({ body, at }) => GREW.exec(body)?.[1] ?? at;
 
 /**
- * Closes the open alarm that `answer` names. An alarm that grew after the answer was written lists
+ * Closes the open alarm `key` that `answer` names. An alarm that grew after the answer was written lists
  * events its author never saw, so that answer closes nothing.
  */
-function closeAnswered(alarms, answer) {
-  const key = handledKey(answer);
-  if (key === null || clearsItself(key)) return;
+function closeAnswered(alarms, key, answer) {
+  if (clearsItself(key)) return;
   const open = alarms.findLast((alarm) => alarm.key === key && isOpen(alarm));
   if (open === undefined || Date.parse(grewAt(open)) > Date.parse(answer.created_at)) return;
   open.handledAt = answer.created_at;
@@ -89,7 +97,8 @@ export function readBoard(comments, maintainers) {
       });
       continue;
     }
-    if (maintainers.has(comment.user?.login)) closeAnswered(alarms, comment);
+    if (!maintainers.has(comment.user?.login)) continue;
+    for (const key of handledKeys(comment)) closeAnswered(alarms, key, comment);
   }
   return alarms;
 }
@@ -219,7 +228,7 @@ function rate({ events, opportunities, interval, verdict }, opportunity) {
 function chartRows({ charts }) {
   return charts.map(
     ({ title, value, limit, phases, opportunity }) =>
-      `| ${title} | ${value.toFixed(1)} of ${String(limit)} | ${rate(phases.at(-1), opportunity)} | ${opportunity} |`,
+      `| ${title} | ${accountText(value)} of ${String(limit)} | ${rate(phases.at(-1), opportunity)} | ${opportunity} |`,
   );
 }
 
