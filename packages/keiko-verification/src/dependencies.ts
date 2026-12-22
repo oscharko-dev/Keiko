@@ -3,10 +3,9 @@
 // Workbench run 15, 2026-09-10: every `build` step failed within 200 ms on a missing binary, and
 // the model had no governed way to install anything). Before the first script step the
 // orchestrator installs the manifest's declared dependencies when the installed tree is not
-// current. This is the ONE verification command that keeps host network: `npm install
-// --ignore-scripts` executes no package or project code — it only resolves and unpacks what the
-// manifest declares — and the code it fetches runs solely inside the sandboxed, egress-denied steps
-// that follow. Only npm's own configuration applies: the child gets the ephemeral HOME every
+// current. Only the bootstrap fetches packages. Its `npm install --ignore-scripts` executes
+// no package or project code. Project steps use their own execution policy and never receive
+// the install's proxy configuration. The install child gets the ephemeral HOME every
 // governed command gets. A project `.npmrc` may contain only explicit script-restricting flags;
 // source, credential, interpolation and execution overrides refuse the bootstrap.
 //

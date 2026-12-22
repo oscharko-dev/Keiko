@@ -198,6 +198,99 @@ describe("runVerification — dependency bootstrap integration (ADR-0043 D17)", 
     },
   );
 
+  it("keeps a refused registry out of a Windows Workbench run with missing dependencies", async () => {
+    const scripts = { test: "vitest run" };
+    const workspace = makeDependencyWorkspace(scripts);
+    const plan = buildVerificationPlan(
+      workspace,
+      { scripts, mapping: classifyScripts(scripts) },
+      { only: ["test"] },
+    );
+    const spawn = sequencedSpawn([]);
+    const report = await runVerification(
+      plan,
+      testDeps(workspace, spawn.fn, {
+        platform: "win32",
+        sandboxAvailability: {
+          bubblewrap: false,
+          unshare: false,
+          seatbelt: false,
+          docker: false,
+          podman: false,
+        },
+        enforcedNetworkAvailable: false,
+        dependencyBootstrap: "auto",
+        dependencyRegistry: "unusable",
+        windowsWorkbenchHost: () => true,
+        approvedScriptsDigest: scriptTableDigest(scripts),
+        stepWorkspace: () => {
+          throw new Error("no copy before a successful install");
+        },
+      }),
+    );
+    expect(report.dependencies).toMatchObject({
+      state: "refused",
+      refusalReason: "registry-unusable",
+    });
+    expect(spawn.calls()).toHaveLength(0);
+  });
+
+  // Exercise the real custody check on the install's private npm configuration.
+  it.runIf(process.platform === "win32")(
+    "installs through the managed proxy before creating the Windows Workbench copy",
+    async () => {
+      const scripts = { test: "vitest run" };
+      const workspace = makeDependencyWorkspace(scripts);
+      const copy = makeDependencyWorkspace(scripts);
+      const plan = buildVerificationPlan(
+        workspace,
+        { scripts, mapping: classifyScripts(scripts) },
+        { only: ["test"] },
+      );
+      const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+      const events: string[] = [];
+      const environments: Readonly<Record<string, string>>[] = [];
+      const npm: SpawnFn = (command, args, options) => {
+        environments.push(options.env);
+        if (args[0] === "install") {
+          events.push("install");
+          writeInstalledTree(workspace.root);
+        } else events.push("test");
+        return spawn.fn(command, args, options);
+      };
+      const report = await runVerification(
+        plan,
+        testDeps(workspace, npm, {
+          platform: "win32",
+          processEnv: { SystemRoot: process.env.SystemRoot ?? String.raw`C:\Windows` },
+          sandboxAvailability: {
+            bubblewrap: false,
+            unshare: false,
+            seatbelt: false,
+            docker: false,
+            podman: false,
+          },
+          enforcedNetworkAvailable: false,
+          dependencyBootstrap: "auto",
+          windowsWorkbenchHost: () => true,
+          approvedScriptsDigest: scriptTableDigest(scripts),
+          stepWorkspace: () => {
+            events.push("copy");
+            return copy;
+          },
+        }),
+      );
+      expect(report.dependencies?.state).toBe("installed");
+      expect(report.results[0]?.status).toBe("passed");
+      expect(events).toEqual(["install", "copy", "test"]);
+      expect(spawn.calls()[0]?.args).toEqual(DEPENDENCY_INSTALL_ARGS);
+      expect(environments[0]).toHaveProperty("npm_config_userconfig", expect.any(String));
+      expect(environments[0]).toHaveProperty("npm_config_allow_git", "none");
+      expect(environments[1]).not.toHaveProperty("npm_config_userconfig");
+      expect(environments[1]).toHaveProperty("npm_config_offline", "true");
+    },
+  );
+
   it("never runs scripts when npm leaves node_modules linked outside the workspace", async () => {
     const workspace = makeDependencyWorkspace({
       test: "vitest run",

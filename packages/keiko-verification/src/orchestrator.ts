@@ -32,6 +32,7 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { join } from "node:path";
 import {
   assertContainedRealPath,
+  isWithinWorkspace,
   resolveWithinWorkspace,
   type WorkspaceFs,
   type WorkspaceInfo,
@@ -99,6 +100,9 @@ export interface VerificationDeps {
   readonly securityLogSink?: DependencyBootstrapDeps["securityLogSink"];
   // #4496: the pinned Windows runtime supervisor, which runs each step in a per-run AppContainer.
   readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"];
+  // Set only by the Windows Workbench after it rules out a served container and a usable
+  // supervisor. Check live authority and script trust again when the command gets its slot.
+  readonly windowsWorkbenchHost?: (() => boolean) | undefined;
   // #4496: the workspace the steps run in, when it is not `workspace` itself: a private copy that
   // leaves credential-named entries out. Asked for at each step, after the dependency bootstrap
   // installed into `workspace`, so the first step's request makes the copy and the others share it.
@@ -242,8 +246,8 @@ const ALL_STATUSES: readonly VerificationStatus[] = [
 // handled by the SpawnFn-wrapper monitor, so it does not appear here. The network policy is resolved by
 // `resolveStepNetwork` from the run's enforcement mode and probed backend availability (ADR-0043); for
 // an enforced "none" run, runCommand wraps the spawn through keiko-sandbox and records the attestation,
-// which `buildAppliedLimits` reports honestly. Repository execution always requests the existing
-// execution-root filesystem boundary, independently of any network compatibility setting.
+// which `buildAppliedLimits` reports honestly. An inherited network on its own still requires the
+// execution-root boundary. Only an explicitly admitted Windows Workbench step uses the host.
 function policyForStep(step: VerificationStep, network: NetworkPolicy): SandboxPolicy {
   const { limits } = step;
   return {
@@ -366,6 +370,12 @@ function scriptsMatchApproval(step: VerificationStep, deps: VerificationDeps): b
   if (deps.approvedScriptsDigest === undefined || step.scriptName === undefined) return true;
   const workspace = deps.stepWorkspace?.() ?? deps.workspace;
   const scripts = detectScripts(workspace, deps.fs, step.cwd).scripts;
+  if (
+    deps.windowsWorkbenchHost !== undefined &&
+    isScriptStep(step) &&
+    !Object.hasOwn(scripts, step.scriptName)
+  )
+    return false;
   return scriptTableDigest(scripts) === deps.approvedScriptsDigest;
 }
 
@@ -386,7 +396,7 @@ function bindStep(step: VerificationStep, deps: VerificationDeps): BoundScript |
       : undefined;
   }
   // A Linux container runs `sh` on any host, a Windows one included: the approved bytes bind there.
-  // Only the Windows AppContainer runs the package manager itself, against the private step copy.
+  // Both Windows runners invoke the package manager on the private step copy.
   const inContainer = executionRootBackend(deps).startsWith("container-");
   if (!inContainer && (deps.platform ?? process.platform) === "win32") return windowsFence(deps);
   return bindOnHostOrContainer(step, deps, digest, inContainer);
@@ -415,9 +425,7 @@ function bindOnHostOrContainer(
   });
 }
 
-// The Windows AppContainer runs the package manager against the run's private step copy, which only
-// earlier steps can write, under the digest fence. Without that copy the fence would read the live folder, so the
-// step is refused instead.
+// A Windows step needs the run's private copy. Without one the digest check would read the live folder.
 function windowsFence(deps: VerificationDeps): BoundScript | undefined {
   return deps.stepWorkspace === undefined
     ? { kind: "refused", reason: "windows-step-copy-missing" }
@@ -662,6 +670,30 @@ function assertTargetedProjectRoot(step: VerificationStep, deps: VerificationDep
   }
 }
 
+// An inherited-network project step uses only the packages prepared by the existing bootstrap.
+// These package manager settings keep a missing local tool from triggering its own download.
+// They make no OS-level network guarantee about the project's code.
+const WORKBENCH_PACKAGE_ENVIRONMENT = Object.freeze({
+  npm_config_offline: "true",
+  npm_config_yes: "false",
+  npm_config_update_notifier: "false",
+  YARN_ENABLE_NETWORK: "0",
+  COREPACK_ENABLE_NETWORK: "0",
+});
+
+function stepPolicy(
+  step: VerificationStep,
+  network: NetworkPolicy,
+  deps: VerificationDeps,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
+): SandboxPolicy {
+  const policy = policyForStep(step, network);
+  if (deps.windowsWorkbenchHost !== undefined) {
+    return { ...policy, filesystem: "inherit", pinnedEnv: WORKBENCH_PACKAGE_ENVIRONMENT };
+  }
+  return bound === undefined ? policy : { ...policy, pinnedEnv: bound.env };
+}
+
 function buildRunDeps(
   deps: VerificationDeps,
   step: VerificationStep,
@@ -669,10 +701,14 @@ function buildRunDeps(
   network: NetworkPolicy,
   bound?: Extract<BoundScript, { readonly kind: "bound" }>,
 ): RunCommandDeps {
-  const policy = policyForStep(step, network);
+  const admit = deps.windowsWorkbenchHost;
   return {
     workspace: deps.stepWorkspace?.() ?? deps.workspace,
-    policy: bound === undefined ? policy : { ...policy, pinnedEnv: bound.env },
+    policy: stepPolicy(step, network, deps, bound),
+    // runCommand calls this after its Windows slot wait, immediately before spawn.
+    ...(admit === undefined
+      ? {}
+      : { windowsWorkbenchHost: () => admit() && scriptsMatchApproval(step, deps) }),
     commandRules: bound === undefined ? VERIFICATION_COMMAND_RULES : BOUND_SCRIPT_COMMAND_RULES,
     spawn,
     processEnv: deps.processEnv ?? process.env,
@@ -754,6 +790,7 @@ function toResult(
   run: StepRun,
   workspaceRoot: string,
   processTreeMemoryEnforced: boolean,
+  windowsHost: boolean,
 ): VerificationResult {
   const status = classifyOutcome({
     skipped: false,
@@ -785,6 +822,7 @@ function toResult(
       breached,
       networkEnforced,
       processTreeMemoryEnforced,
+      windowsHost,
     ),
     detail: detailFor(status, run),
     ...(locations.length > 0 ? { locations } : {}),
@@ -913,6 +951,12 @@ function dependenciesReady(outcome: DependencyBootstrapOutcome | undefined): boo
 // enforcing backend every isolated step is refused, and installing for it would spend a registry
 // read and could name missing dependencies as the cause instead of the missing isolation.
 function stepCanRun(step: VerificationStep, deps: VerificationDeps): boolean {
+  if (
+    deps.windowsWorkbenchHost !== undefined &&
+    (deps.stepWorkspace === undefined ||
+      (isScriptStep(step) && deps.approvedScriptsDigest === undefined))
+  )
+    return false;
   const mode = deps.networkEnforcement ?? "enforce-or-fail-closed";
   const available = deps.enforcedNetworkAvailable ?? false;
   return (
@@ -1125,16 +1169,16 @@ function reportStepOutput(
   });
 }
 
-function rootMismatchReport(
-  plan: VerificationPlan,
-  workspaceRoot: string,
-  startedAtMs: number,
-  now: () => number,
-): VerificationReport {
-  const results = plan.steps.map((step) =>
-    deniedResult(step, "verification plan rejected: workspace root mismatch"),
-  );
-  return finishReport(workspaceRoot, results, false, startedAtMs, now);
+function planRefusal(plan: VerificationPlan, deps: VerificationDeps): string | undefined {
+  if (plan.workspaceRoot !== deps.workspace.root)
+    return "verification plan rejected: workspace root mismatch";
+  if (
+    deps.windowsWorkbenchHost !== undefined &&
+    (!validWorkbenchHost(deps) || !deps.windowsWorkbenchHost())
+  ) {
+    return "Windows Workbench execution is unavailable or no longer authorized.";
+  }
+  return undefined;
 }
 
 function preExecutionResult(
@@ -1165,6 +1209,10 @@ const SCRIPTS_CHANGED_TEXT =
 const SCRIPTS_CHANGED_DURING_TEXT =
   "the package scripts changed while the step ran, so its result is not reported as the approved scripts' outcome; review them and start the check again.";
 
+function unboundReason(bound: Extract<BoundScript, { readonly kind: "refused" }>): string {
+  return `${SCRIPTS_UNBOUND_DENIAL_PREFIX}${bound.reason}. ${BOUND_SCRIPT_REFUSAL_TEXT[bound.reason]}`;
+}
+
 // Why a script step must not run: its scripts differ from the approved bytes, or the approved bytes
 // cannot be run unbound. Undefined when it may run.
 function scriptsRefusal(
@@ -1173,7 +1221,7 @@ function scriptsRefusal(
   bound: BoundScript | undefined,
 ): string | undefined {
   if (bound?.kind === "refused") {
-    return `${SCRIPTS_UNBOUND_DENIAL_PREFIX}${bound.reason}. ${BOUND_SCRIPT_REFUSAL_TEXT[bound.reason]}`;
+    return unboundReason(bound);
   }
   // A bound step read the manifest once already; only an unbound one is proved here.
   if (bound?.kind === "changed" || (bound === undefined && !scriptsMatchApproval(step, deps))) {
@@ -1193,14 +1241,33 @@ interface StepHost {
   readonly resolution: Extract<NetworkResolution, { readonly kind: "run" }>;
 }
 
+// Resolve the copy once after the dependency install. The folder checks, digest reads and
+// actual command must all use that same copy, including for targeted tests and Maven.
+function workbenchStepDeps(deps: VerificationDeps): VerificationDeps | undefined {
+  if (deps.windowsWorkbenchHost === undefined) return deps;
+  const copy = deps.stepWorkspace?.();
+  if (copy === undefined) return undefined;
+  const fs = deps.fs ?? nodeWorkspaceFs;
+  const source = fs.realPath(deps.workspace.root);
+  const target = fs.realPath(copy.root);
+  if (isWithinWorkspace(source, target) || isWithinWorkspace(target, source)) return undefined;
+  return { ...deps, workspace: copy, stepWorkspace: () => copy, requireApprovedScripts: true };
+}
+
 // One admitted step: bind the approved script bytes where the host runs them itself, refuse a step
 // whose scripts are not the approved ones, run it, prove the scripts again once it ended (a nested
 // package-manager call may have read a changed file) and report its output.
 async function executeStep(
   step: VerificationStep,
-  deps: VerificationDeps,
+  input: VerificationDeps,
   host: StepHost,
 ): Promise<VerificationResult> {
+  const deps = workbenchStepDeps(input);
+  if (deps === undefined) {
+    const missing = { kind: "refused", reason: "windows-step-copy-missing" } as const;
+    if (isScriptStep(step)) input.onScriptBinding?.(refusalOutcome(missing));
+    return deniedResult(step, unboundReason(missing));
+  }
   const bound = bindStep(step, deps);
   const refusal = scriptsRefusal(step, deps, bound);
   if (refusal !== undefined) {
@@ -1210,11 +1277,25 @@ async function executeStep(
   const boundRun = bound?.kind === "bound" ? bound : undefined;
   const { baseSpawn, monitor, resolution } = host;
   const run = await runStep(step, deps, baseSpawn, monitor, resolution.network, boundRun); // NOSONAR typescript:S9382 -- verification steps run one after another by contract.
+  return settleStep(step, deps, run, monitor, boundRun !== undefined);
+}
+
+function settleStep(
+  step: VerificationStep,
+  deps: VerificationDeps,
+  run: StepRun,
+  monitor: ResourceMonitor,
+  bound: boolean,
+): VerificationResult {
   const unchanged = scriptsMatchApproval(step, deps);
+  const hostStep = deps.windowsWorkbenchHost !== undefined;
+  const changedText =
+    hostStep && run.result === undefined ? SCRIPTS_CHANGED_TEXT : SCRIPTS_CHANGED_DURING_TEXT;
   const result = unchanged
-    ? toResult(step, run, deps.workspace.root, monitor.canEnforceProcessTreeMemory())
-    : deniedResult(step, `${SCRIPTS_CHANGED_DENIAL_PREFIX}${SCRIPTS_CHANGED_DURING_TEXT}`);
-  reportRanBinding(step, deps, ranBindingOutcome(unchanged, boundRun !== undefined));
+    ? toResult(step, run, deps.workspace.root, monitor.canEnforceProcessTreeMemory(), hostStep)
+    : deniedResult(step, `${SCRIPTS_CHANGED_DENIAL_PREFIX}${changedText}`);
+  if (!hostStep || run.result !== undefined || !unchanged)
+    reportRanBinding(step, deps, ranBindingOutcome(unchanged, bound));
   reportStepOutput(deps, step, run, result);
   return result;
 }
@@ -1281,6 +1362,22 @@ async function runPlanSteps(
   return { results, cancelled };
 }
 
+// Never infer a host selection from a failed launch, a missing probe or an inherited network.
+// The ordinary SDK and editor paths keep the execution-root requirement.
+function validWorkbenchHost(deps: VerificationDeps): boolean {
+  const availability = deps.sandboxAvailability;
+  return (
+    (deps.platform ?? process.platform) === "win32" &&
+    deps.networkEnforcement === "inherit" &&
+    deps.enforcedNetworkAvailable === false &&
+    availability?.docker !== undefined &&
+    !availability.docker &&
+    !availability.podman &&
+    availability.windowsAppContainer !== true &&
+    deps.windowsStepSupervisor === undefined
+  );
+}
+
 export async function runVerification(
   plan: VerificationPlan,
   deps: VerificationDeps,
@@ -1288,8 +1385,10 @@ export async function runVerification(
   const now = deps.now ?? Date.now;
   const startedAtMs = now();
   const workspaceRoot = deps.workspace.root;
-  if (plan.workspaceRoot !== workspaceRoot) {
-    return rootMismatchReport(plan, workspaceRoot, startedAtMs, now);
+  const refusal = planRefusal(plan, deps);
+  if (refusal !== undefined) {
+    const results = plan.steps.map((step) => deniedResult(step, refusal));
+    return finishReport(workspaceRoot, results, false, startedAtMs, now);
   }
   const baseSpawn = deps.spawn ?? nodeSpawnFn;
   // Awaited only when enabled: the default path keeps the exact scheduling it always had, so a
