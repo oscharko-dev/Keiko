@@ -37,7 +37,7 @@ on:
           - workbench-recovery
           - pod-turns
           - workbench-memory
-          - in-app-update
+          - update
         default: all
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
@@ -371,7 +371,7 @@ jobs:
 
   calibrate-customer-environment:
     name: Calibrate customer environment controls
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'in-app-update'
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update'
     permissions:
       actions: read
       contents: read
@@ -380,15 +380,19 @@ jobs:
       qualify_stage: false
       profile: ${{ inputs.customer_profile }}
 
-  measure-in-app-update:
-    # A measurement, not a gate: what an in-app update of a published release leaves on disk when
-    # Node.js came from its official Windows installer, whose npm reads its prefix from APPDATA.
-    name: Measure the in-app update on Windows
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'in-app-update'
+  measure-update:
+    # A measurement, not a gate: how a published release a standard account installed globally gets
+    # to the next one, when Node.js came from its official Windows installer.
+    name: Measure the update on Windows (${{ matrix.way }})
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update'
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [stopped, running, running-task, killed, offline, in-app]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -417,6 +421,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build:packages
           npm config list --location=user
-      - name: Update a running published release and compare what is installed
-        shell: pwsh
-        run: node scripts/testing/release-lab/measure-in-app-update.mjs 1.7.1 "$env:RUNNER_TEMP/in-app-update.json"
+      - name: Update a published release as a standard account
+        shell: powershell
+        env:
+          UPDATE_WAY: ${{ matrix.way }}
+        run: ./scripts/testing/release-lab/measure-update.ps1 -From 1.7.1 -To 1.7.2 -Way $env:UPDATE_WAY

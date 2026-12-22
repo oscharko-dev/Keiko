@@ -15,7 +15,7 @@ try {
         Copy-Item $config.Canary $copy -ErrorAction Stop
         try {
             # Windows applies a new policy with a delay, so an allowed start is asked again.
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            for ($attempt = 0; $attempt -lt 90; $attempt++) {
                 $allowed = $false
                 try {
                     Start-Process -FilePath $copy -Wait -ErrorAction Stop

@@ -65,7 +65,8 @@ async function startWorkbench(session, repository, taskIntent, model = CUSTOMER_
 function admitted(result) {
   const snapshot = result.json.snapshot ?? result.json;
   if (result.status >= 300 || typeof snapshot.runId !== "string") {
-    throw new Error(`the Workbench did not admit its run (HTTP ${result.status})`);
+    const code = result.json.error?.code ?? "no error code";
+    throw new Error(`the Workbench did not admit its run (HTTP ${result.status}, ${code})`);
   }
   return snapshot;
 }
@@ -79,14 +80,14 @@ async function observeRun(session, runId) {
   return snapshot;
 }
 
-function watch(session, runId) {
+export function watchRun(session, runId) {
   return watchRunWithCleanup(session, runId, {
     approve: "none",
     deadline: Date.now() + RUN_BUDGET_MS,
   });
 }
 
-async function selectRepository(session, repository) {
+export async function selectRepository(session, repository) {
   await selectLabCheckout(
     (path, body) => session.request("POST", path, body),
     realpathSync(repository),
@@ -112,6 +113,10 @@ async function prepareWorkbench(context) {
 
 const SIMPLE_TASK = "Reply briefly without using a tool or changing any file.";
 
+export async function startSimpleRun(session, repository) {
+  return admitted(await startWorkbench(session, repository, SIMPLE_TASK));
+}
+
 export async function qualifyWorkbenchBoundary(context) {
   const session = await prepareWorkbench(context);
   const firstModelRequest = context.twin.requests.length;
@@ -120,7 +125,7 @@ export async function qualifyWorkbenchBoundary(context) {
     context.twin.planSingleWorkspaceDiscovery(join(realpathSync(context.repository), "README.md"));
   const task = seatbelt ? "Find README.md with a read-only tool and report back." : SIMPLE_TASK;
   const started = admitted(await startWorkbench(session, context.repository, task));
-  const finished = await watch(session, started.runId);
+  const finished = await watchRun(session, started.runId);
   if (context.profile === "windows-application-control") {
     return qualifyWindowsBoundary(context, session, finished);
   }
@@ -208,7 +213,7 @@ async function completeCodingTask(context, session) {
   const started = admitted(await startWorkbench(session, context.repository, CODING_TASK));
   let finished;
   try {
-    finished = await watch(session, started.runId);
+    finished = await watchRun(session, started.runId);
   } finally {
     for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
   }
@@ -294,7 +299,7 @@ async function crashInterruptedRun(context, session) {
 export async function qualifyRecovery(context) {
   const session = await prepareWorkbench(context);
   const baseline = admitted(await startWorkbench(session, context.repository, SIMPLE_TASK));
-  if ((await watch(session, baseline.runId))?.state !== "succeeded") {
+  if ((await watchRun(session, baseline.runId))?.state !== "succeeded") {
     throw new Error("the pre-interruption Workbench run did not succeed");
   }
   const interrupted = await crashInterruptedRun(context, session);
@@ -393,7 +398,7 @@ async function qualifySuccessor(context, session, retained) {
   if (successor.runId === retained.runId) {
     throw new Error("the successor did not start a distinct Workbench task");
   }
-  const finished = await watch(session, successor.runId);
+  const finished = await watchRun(session, successor.runId);
   if (
     finished?.state !== "succeeded" ||
     typeof finished.conversationId !== "string" ||
@@ -420,7 +425,7 @@ async function qualifySuccessor(context, session, retained) {
 export async function qualifySmallMachine(context) {
   const session = await prepareWorkbench(context);
   const baseline = admitted(await startWorkbench(session, context.repository, SIMPLE_TASK));
-  if ((await watch(session, baseline.runId))?.state !== "succeeded") {
+  if ((await watchRun(session, baseline.runId))?.state !== "succeeded") {
     throw new Error("the unconstrained memory control did not succeed");
   }
   const { verdict, runId } = await withMemoryPressure(async (assertPressure) => {

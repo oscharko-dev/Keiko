@@ -238,13 +238,13 @@ describe("customer environment release workflow", () => {
       default: false,
     });
     expect(calibration).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'in-app-update'",
+      if: "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile != 'update'",
       uses: "./.github/workflows/customer-environment-release-gate.yml",
       with: { qualify_stage: false, profile: "${{ inputs.customer_profile }}" },
     });
     expect(workflow.on.workflow_dispatch.inputs.customer_profile).toMatchObject({
       type: "choice",
-      options: ["all", ...Object.keys(PROFILES), "in-app-update"],
+      options: ["all", ...Object.keys(PROFILES), "update"],
       default: "all",
     });
     expect(
@@ -258,10 +258,10 @@ describe("customer environment release workflow", () => {
         "${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate && !inputs.calibrate_customer_environment }}",
       "qualify-npm-runtime":
         "${{ (inputs.qualify_npm_runtime || inputs.npm_runtime_candidate) && !inputs.calibrate_customer_environment }}",
-      "measure-in-app-update":
-        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'in-app-update'",
+      "measure-update":
+        "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.calibrate_customer_environment && inputs.customer_profile == 'update'",
     });
-    const measurement = qualification["measure-in-app-update"];
+    const measurement = qualification["measure-update"];
     expect(measurement.permissions).toEqual({ contents: "read" });
     const portable = parse(readFileSync(".github/workflows/portable-assets.yml", "utf8"));
     expect(portable.jobs["qualify-npm-runtime"].permissions).toEqual({

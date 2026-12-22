@@ -1,13 +1,10 @@
 param([Parameter(Mandatory)][string]$OutputPath, [string]$Archive, [string]$Sha256)
 $ErrorActionPreference = 'Stop'
-if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
-    $env:GITHUB_ACTIONS -ne 'true' -or [bool]$Archive -ne [bool]$Sha256) {
-    throw 'The AppLocker scenario requires its disposable GitHub-hosted Windows runner'
-}
+. "$PSScriptRoot\windows-standard-account.ps1"
+Assert-DisposableWindowsRunner
+if ([bool]$Archive -ne [bool]$Sha256) { throw 'A staged archive needs its SHA-256' }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
-$taskLog = 'Microsoft-Windows-TaskScheduler/Operational'
 $userName = 'KeikoCustomerLab'
-$taskName = 'KeikoCustomerLab'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
 $nodeRoot = Join-Path $env:ProgramFiles "KeikoCustomerLabNode-$($env:GITHUB_RUN_ID)"
 $originalPolicy = Join-Path $labRoot 'original.xml'
@@ -37,37 +34,18 @@ function Find-Block([long]$After, [datetime]$Began, [string]$Name, [string]$Sid,
 
 function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [string]$Password) {
     $worker = Join-Path $labRoot 'customer-applocker-worker.ps1'
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = '-NoProfile -NonInteractive -File "{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case
-    $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
-    $task = @{
-        TaskName = $taskName; Action = $action; Settings = $settings
-        User = "$env:COMPUTERNAME\$userName"; Password = $Password; RunLevel = 'Limited'; Force = $true
-    }
-    Register-ScheduledTask @task | Out-Null
     $latest = Get-WinEvent -LogName $eventLog -MaxEvents 1 -ErrorAction SilentlyContinue
     $after = if ($latest) { $latest.RecordId } else { 0 }
     $began = Get-Date
-    Start-ScheduledTask -TaskName $taskName
-    $deadline = (Get-Date).AddMinutes(20)
     $prefix = Join-Path $labRoot "results\$Case"
-    while (!(Test-Path "$prefix.ok") -and !(Test-Path "$prefix.error") -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 1
-        if (((Get-Date) - $began).TotalSeconds -gt 60 -and
-            (Get-ScheduledTask -TaskName $taskName).State -ne 'Running') { break }
-    }
-    # The case's verdict and body-free Activity Log fields; the lab directory is removed below.
-    foreach ($file in "$prefix.error", "$prefix.log") {
-        if (Test-Path $file) { Get-Content $file | Write-Host }
-    }
+    # Prints the case's verdict and body-free Activity Log fields; the lab directory is removed below.
+    Invoke-AccountScript $userName $Password ('"{0}" -LabRoot "{1}" -Case {2}' -f $worker, $labRoot, $Case) $prefix 20
     if (!(Test-Path "$prefix.ok")) {
-        $result = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
-        $state = (Get-ScheduledTask -TaskName $taskName).State
-        Get-WinEvent -LogName $taskLog -MaxEvents 200 -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match $taskName } |
-            ForEach-Object { Write-Host "task event $($_.Id): $($_.Message -replace '\s+', ' ')" }
-        throw "Windows customer case $Case failed (task result $result, state $state)"
+        try {
+            Write-AccountTaskState $userName
+            Write-AppLockerState $Image
+        } catch { Write-Host "no further state: $($_.Exception.Message)" }
+        throw "Windows customer case $Case failed"
     }
     $account = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
     if ([string]::IsNullOrWhiteSpace($account.LocalPath)) { throw 'Missing standard-account profile' }
@@ -101,22 +79,6 @@ function New-ExePolicy([string]$Sid, [string]$RunnerSid) {
         ($rules -join '') + '</RuleCollection></AppLockerPolicy>'
 }
 
-function Grant-BatchLogon([string]$Sid) {
-    # A scheduled task with a stored password starts only for an account that may log on as a batch
-    # job, and Windows Server gives that right to no standard account.
-    $rights = Join-Path $labRoot 'rights.inf'
-    & secedit.exe /export /cfg $rights /areas USER_RIGHTS /quiet
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the user rights' }
-    $held = Get-Content -LiteralPath $rights | Where-Object { $_ -match '^SeBatchLogonRight\s*=' }
-    if (@($held).Count -ne 1) { throw 'Expected one batch logon right to extend' }
-    # Only this one right is written back, extended by the test account.
-    '[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1',
-        '[Privilege Rights]', "$held,*$Sid" | Set-Content -LiteralPath $rights -Encoding Unicode
-    & secedit.exe /configure /db (Join-Path $labRoot 'rights.sdb') /cfg $rights /areas USER_RIGHTS /quiet
-    if ($LASTEXITCODE -ne 0) { throw 'Could not grant the batch logon right' }
-    & wevtutil.exe set-log $taskLog /enabled:true
-}
-
 function Wait-EffectiveExePolicy {
     # The local policy becomes effective only after Windows processed it as computer policy.
     & gpupdate.exe /target:computer /force | Out-Null
@@ -133,6 +95,31 @@ function Wait-EffectiveExePolicy {
         Write-Host "effective $($_.Type) $($_.EnforcementMode) rules=$($_.ChildNodes.Count)"
     }
     throw 'Executable AppLocker rules did not reach the effective policy'
+}
+
+function Start-AppLockerEnforcement {
+    # The Application Identity service hands the policy to the kernel filter, which decides at
+    # process creation. A fresh hosted image has neither running.
+    & appidtel.exe start -mionly | Out-Null
+    Write-Host "appidtel ended with $LASTEXITCODE"
+    if ((Get-Service AppIDSvc).Status -ne 'Running') { Start-Service AppIDSvc }
+    (Get-Service AppIDSvc).WaitForStatus('Running', [timespan]::FromSeconds(60))
+}
+
+function Write-AppLockerState([string]$Name) {
+    foreach ($service in 'AppIDSvc', 'AppID', 'applockerfltr') {
+        $found = Get-Service $service -ErrorAction SilentlyContinue
+        Write-Host "service $service $($found.Status)"
+    }
+    # The rule name says why an image was allowed; no path is printed.
+    $records = Get-WinEvent -LogName $eventLog -MaxEvents 4000 -ErrorAction SilentlyContinue
+    $records | Group-Object Id | ForEach-Object { Write-Host "AppLocker event $($_.Name): $($_.Count)" }
+    foreach ($record in $records) {
+        $data = ([xml]$record.ToXml()).Event.UserData.RuleAndFileData
+        if ($data -and $data.FilePath -like "*$Name") {
+            Write-Host "$Name event $($record.Id) rule '$($data.RuleName)'"
+        }
+    }
 }
 
 function Install-LabPrerequisites([string]$Sid) {
@@ -170,7 +157,6 @@ function Install-LabPrerequisites([string]$Sid) {
 
 New-Item -ItemType Directory -Path $labRoot | Out-Null
 $password = [guid]::NewGuid().ToString('N') + 'aA1!'
-$user = $null
 $policyApplied = $false
 try {
     Import-Module AppLocker
@@ -179,10 +165,7 @@ try {
     if ($stock.AppLockerPolicy.RuleCollection | Where-Object { $_.Type -eq 'Exe' -and $_.ChildNodes.Count -gt 0 }) {
         throw 'Expected a fresh hosted runner without existing local executable rules'
     }
-    $user = New-LocalUser -Name $userName -Password (ConvertTo-SecureString $password -AsPlainText -Force)
-    $sid = $user.SID.Value
-    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
-    Grant-BatchLogon $sid
+    $sid = (New-StandardAccount $userName $password $labRoot).SID.Value
     Install-LabPrerequisites $sid
     $policy = Join-Path $labRoot 'enforced.xml'
     New-ExePolicy $sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) | Set-Content $policy
@@ -190,10 +173,10 @@ try {
     if ($appIdentity.StartType -eq 'Disabled') {
         throw 'Application Identity service is disabled on this hosted image'
     }
-    Start-Service AppIDSvc
     $policyApplied = $true
     Set-AppLockerPolicy -XmlPolicy $policy
     Wait-EffectiveExePolicy
+    Start-AppLockerEnforcement
     Invoke-CustomerCase 'canary' $sid 'keiko-customer-lab-denial.exe' $password
     # The controls of this profile in customer-receipts.mjs; its test compares both lists.
     $cases = if ($Archive) { @('staged') } else { @('negative') }
@@ -203,13 +186,9 @@ try {
     Copy-Item (Join-Path $labRoot 'results\receipts') -Destination $OutputPath -Recurse
 } finally {
     try {
-        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-        }
         if ($policyApplied) { Set-AppLockerPolicy -XmlPolicy $originalPolicy }
     } finally {
-        if ($user) { Remove-LocalUser -Name $userName }
+        Remove-StandardAccount $userName
         Remove-Item $labRoot, $nodeRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
