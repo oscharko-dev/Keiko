@@ -484,11 +484,11 @@
           Every call opens to what went in and what came out (owner decision 2026-11-30): a shell's
           command or any other tool's arguments as indented JSON, the result as its first and last
           lines with the lines between counted, and the error the tool returned. All of it is
-          untrusted workspace text: rendered as text, under the credential floor, never logged.
-          A refused edit opens with the reason, including a failed read when known, and one next
-          step. A lost connection or an expired wait can leave the result unknown. Ask the person
-          to check the files before continuing. Distinguish this from a change that never started
-          or a write that Keiko restored. Only ask for a decision on an actual pending review.
+          untrusted workspace text: rendered as text, under the credential floor, never logged. A
+          refused edit opens with the reason, including a failed read when known, and one next step.
+          A lost connection or an expired wait can leave the result unknown. Ask the person to check
+          the files before continuing. Distinguish this from a change that never started or a write
+          that Keiko restored. Only ask for a decision on an actual pending review.
         </p>
       </section>
 
@@ -670,12 +670,11 @@
           binding after a temporary hold. A pending recovery points to Acknowledge recovery on the
           matching run, or opens Coding History when that run is elsewhere. Start and Retry wait for
           the binding to be verified again. A deliberate repository, branch or location choice goes
-          through the workspace guard while a hold is shown.
-          When Start or Retry is refused, keep the draft. Show the reported cause and next step as
-          a quiet status even if a refresh has replaced the refusal. Only mention another window
-          when the server confirms it. After acknowledgment, the status, run details and recovery
-          card say “Recovery acknowledged” even on reopening. Keep the guidance to check the last
-          action when its outcome is unknown.
+          through the workspace guard while a hold is shown. When Start or Retry is refused, keep
+          the draft. Show the reported cause and next step as a quiet status even if a refresh has
+          replaced the refusal. Only mention another window when the server confirms it. After
+          acknowledgment, the status, run details and recovery card say “Recovery acknowledged” even
+          on reopening. Keep the guidance to check the last action when its outcome is unknown.
           While Keiko checks an earlier Windows process after restart, show the check as a quiet
           status and disable Acknowledge recovery. If the check ends without confirmation, enable
           acknowledgment and explain that files may still change. Suggest checking Task Manager or
