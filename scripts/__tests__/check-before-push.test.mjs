@@ -13,7 +13,14 @@ import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LEFT_OUT, main, plan, PREPARATION, workflowCommands } from "../check-before-push.mjs";
+import {
+  asksService,
+  LEFT_OUT,
+  main,
+  plan,
+  PREPARATION,
+  workflowCommands,
+} from "../check-before-push.mjs";
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 
@@ -98,6 +105,23 @@ describe("the commands read from the workflows", () => {
       expect(rebuilding).toContain(command);
     }
     expect(rebuilding.length).toBeLessThan(6);
+  });
+
+  it("leaves out a check that needs a GitHub token, and only that step's check", () => {
+    const asking = {
+      run: "node scripts/check-a.mjs",
+      env: { GH_TOKEN: "${{ github.token }}" },
+    };
+    const own = { run: "npm run check:b", env: { NAME: "x" } };
+    const steps = [asking, own, { run: "npm run check:c" }];
+    const jobs = { a: { "runs-on": "ubuntu-latest", steps } };
+    const files = [JSON.stringify({ on: { pull_request: {} }, jobs })];
+    const online = workflowCommands(files, asksService);
+    expect(online).toEqual(["node scripts/check-a.mjs"]);
+    const { run, leftOut } = plan(workflowCommands(files), "x64", online);
+    expect(run).toEqual(["npm run check:b", "npm run check:c"]);
+    const reason = "it asks GitHub about the pull request";
+    expect(leftOut).toEqual([{ command: "node scripts/check-a.mjs", reason }]);
   });
 
   it("names every command it does not run, and holds no unused exception", () => {

@@ -78,10 +78,15 @@ function commandsOf(script) {
   return found.map((command) => command.trim().replaceAll('"', "").replaceAll(/\s+/gu, " "));
 }
 
-/** The distinct npm and node commands the Linux jobs run, in workflow order. */
-export function workflowCommands(files) {
-  const scripts = pullRequestJobs(files).flatMap(({ steps }) => steps.map(({ run }) => run ?? ""));
-  return [...new Set(scripts.flatMap(commandsOf))];
+/** True for a step with a GitHub token or a secret: it asks a service about the pull request. */
+export function asksService({ env = {} }) {
+  return /github\.token|secrets\./u.test(JSON.stringify(env));
+}
+
+/** The distinct npm and node commands of the Linux jobs' steps, in workflow order. */
+export function workflowCommands(files, isWanted = () => true) {
+  const steps = pullRequestJobs(files).flatMap((job) => job.steps.filter(isWanted));
+  return [...new Set(steps.flatMap(({ run = "" }) => commandsOf(run)))];
 }
 
 function reasonToLeaveOut(command) {
@@ -89,12 +94,16 @@ function reasonToLeaveOut(command) {
   return LEFT_OUT.find((entry) => entry.command.test(command))?.reason;
 }
 
-/** Splits the commands into those that run now and those left out, with their reason. */
-export function plan(commands, arch = process.arch) {
+/**
+ * Splits the commands into those that run now and those left out, with their reason. `online` names
+ * the commands that ask a service.
+ */
+export function plan(commands, arch = process.arch, online = []) {
   const leftOut = [];
   const run = [];
   for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
-    const reason = reasonToLeaveOut(command);
+    const service = online.includes(command) ? "it asks GitHub about the pull request" : undefined;
+    const reason = reasonToLeaveOut(command) ?? service;
     const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
     if (reason !== undefined) leftOut.push({ command, reason });
     else if (standIn === undefined || arch === "x64") run.push(command);
@@ -214,7 +223,9 @@ function conclude(failed, leftOut) {
 }
 
 export async function main(argv, cwd) {
-  const planned = plan(workflowCommands(readWorkflows(cwd)));
+  const workflows = readWorkflows(cwd);
+  const online = workflowCommands(workflows, asksService);
+  const planned = plan(workflowCommands(workflows), process.arch, online);
   if (argv.includes("--list")) {
     printPlan(planned);
     return 0;
