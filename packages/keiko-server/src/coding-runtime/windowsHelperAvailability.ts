@@ -1,4 +1,5 @@
 import {
+  windowsHostResourcesExhausted,
   windowsProgramDidNotRun,
   WindowsSystemBinaryMissingError,
 } from "@oscharko-dev/keiko-security";
@@ -26,7 +27,8 @@ export function unavailableHelperReason(error: unknown): HelperUnavailable | und
  * prerequisite never grants permission to use an unverified copy. */
 export function unavailableHelperPreparation(error: unknown): HelperUnavailable | undefined {
   if (
-    error instanceof WindowsSystemBinaryMissingError ||
+    (error instanceof WindowsSystemBinaryMissingError &&
+      !windowsHostResourcesExhausted(error.cause)) ||
     windowsLocalVolumeProgramDidNotStart(error) ||
     windowsOwnerInspectionDidNotStart(error)
   )

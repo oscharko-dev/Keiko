@@ -99,7 +99,7 @@ export function nativeBrowserCommand(
   target: LauncherBrowserTarget,
   url: string,
   platform: NodeJS.Platform,
-): { command: string; args: string[]; stdin?: string; timeoutMs?: number } | undefined {
+): NativeBrowserCommand | undefined {
   if (platform === "darwin") {
     const apps: Record<LauncherBrowserTarget, MacBrowserApp | undefined> = {
       default: undefined,
@@ -108,8 +108,7 @@ export function nativeBrowserCommand(
       edge: "com.microsoft.edgemac",
       safari: "com.apple.Safari",
     };
-    const opener = resolveMacUrlOpener(url, apps[target]);
-    return { ...opener, args: [...opener.args] };
+    return resolveMacUrlOpener(url, apps[target]);
   }
   if (platform === "win32") {
     if (target === "safari") return undefined;
@@ -122,13 +121,7 @@ export function nativeBrowserCommand(
     const app = apps[target];
     // The shared Windows opener bounds `Start-Process` from the program's first statement and the
     // inbox PowerShell host start separately (#4358); 5 s for both killed it before it ran.
-    const opener = resolveWindowsUrlOpener(url, process.env, app);
-    return {
-      command: opener.command,
-      args: [...opener.args],
-      stdin: opener.stdin,
-      timeoutMs: opener.timeoutMs,
-    };
+    return resolveWindowsUrlOpener(url, process.env, app);
   }
   if (platform !== "linux" || target === "safari") return undefined;
   return {
@@ -188,6 +181,8 @@ interface NativeBrowserCommand {
   readonly args: readonly string[];
   readonly stdin?: string;
   readonly timeoutMs?: number;
+  /** The exit status that means "opened"; 0 where the opener names none. */
+  readonly successStatus?: number;
 }
 
 /**
@@ -235,7 +230,9 @@ function runOpener(command: NativeBrowserCommand, env: NodeJS.ProcessEnv): Promi
           windowsHide: true,
         },
         (error) => {
-          if (error === null) resolve();
+          const status = error === null ? 0 : error.code;
+          if (status === (command.successStatus ?? 0)) resolve();
+          else if (error === null) reject(new BrowserOpenerError("exit"));
           else reject(nativeOpenerError(error));
         },
       ),

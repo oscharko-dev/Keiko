@@ -1,5 +1,9 @@
 import { vi } from "vitest";
-import { WindowsSystemBinaryMissingError, nullSecurityLogSink } from "@oscharko-dev/keiko-security";
+import {
+  nullSecurityLogSink,
+  resolveWindowsPowerShellExecutable,
+  WindowsSystemBinaryMissingError,
+} from "@oscharko-dev/keiko-security";
 import { inspectWindowsOwnerPrivateFiles } from "@oscharko-dev/keiko-security/windows-owner-private";
 import {
   assertWindowsLocalVolume,
@@ -15,6 +19,7 @@ export const preparationResults = [
   ["unverifiable", true],
   ["inspection-host-ended", true],
   ["inspection-second-host-refused", false],
+  ["missing-host-resources", false],
   ["launch-resources", false],
   ["volume-resources", false],
   ["inspection-resources", false],
@@ -51,8 +56,16 @@ const RETURNED_RESULTS: Partial<Record<Failure, ReturnType<WindowsLocalVolumeRun
   },
 };
 
+function inspectSystemBinaryWithoutHandles(): never {
+  resolveWindowsPowerShellExecutable({}, () => {
+    throw spawnFailure("EMFILE");
+  });
+  throw new Error("expected a refusal");
+}
+
 function simulateInspection(verdict: Failure): void {
   if (verdict === "missing-host") throw new WindowsSystemBinaryMissingError();
+  if (verdict === "missing-host-resources") inspectSystemBinaryWithoutHandles();
   if (verdict === "unclassified") throw new Error("private-custody-details");
   const path = "C:\\workbench";
   const common = {

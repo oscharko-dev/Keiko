@@ -12,19 +12,20 @@ vi.mock("node:child_process", async (importOriginal) => ({
   spawn: spawnMock,
 }));
 
+import { WINDOWS_URL_OPENER_SUCCESS_STATUS } from "@oscharko-dev/keiko-security";
 import { defaultOpenExternal } from "./lifecycle.js";
 
 const stdinWrites: string[] = [];
 
 // A platform opener that starts and reports success, as `waitForExternalOpener` observes it.
-function completedOpener(): EventEmitter {
+function completedOpener(status = 0): EventEmitter {
   const stdin = Object.assign(new EventEmitter(), {
     end: (input: string): void => void stdinWrites.push(input),
   });
   const child = Object.assign(new EventEmitter(), { unref: (): void => undefined, stdin });
   queueMicrotask(() => {
     child.emit("spawn");
-    child.emit("close", 0, null);
+    child.emit("close", status, null);
   });
   return child;
 }
@@ -59,7 +60,8 @@ function starvedOpener(): EventEmitter {
 }
 
 async function openerSpawnOptions(platform: NodeJS.Platform): Promise<SpawnOptions> {
-  spawnMock.mockImplementation(() => completedOpener());
+  const status = platform === "win32" ? WINDOWS_URL_OPENER_SUCCESS_STATUS : 0;
+  spawnMock.mockImplementation(() => completedOpener(status));
   await defaultOpenExternal("http://127.0.0.1:1983", platform, process.env);
   expect(spawnMock).toHaveBeenCalledTimes(1);
   return spawnMock.mock.calls[0]?.[2] as SpawnOptions;
@@ -85,6 +87,14 @@ it("starts the Windows opener attached with a hidden window", async () => {
   // not the caller's directory: a helper that inherits it holds that folder
   expect(options.cwd).toBeDefined();
   expect(options.cwd).not.toBe(process.cwd());
+});
+
+// Application control can run a program of its own in place of PowerShell; that one may well end with 0.
+it("does not take a Windows program that ends with 0 for an opened browser", async () => {
+  spawnMock.mockImplementation(() => completedOpener());
+  await expect(
+    defaultOpenExternal("http://127.0.0.1:1983", "win32", process.env),
+  ).rejects.toMatchObject({ failure: "exit", code: "browser-opener-exit" });
 });
 
 it("keeps the detached opener on linux", async () => {

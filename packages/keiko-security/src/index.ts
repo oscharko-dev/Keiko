@@ -203,7 +203,11 @@ export {
   readWindowsProcessCommandLine,
 } from "./windows-process-identity.js";
 export type { WindowsProcessIdentityOptions } from "./windows-process-identity.js";
-export { WINDOWS_URL_OPENER_TIMEOUT_MS, resolveWindowsUrlOpener } from "./windows-url-opener.js";
+export {
+  resolveWindowsUrlOpener,
+  WINDOWS_URL_OPENER_SUCCESS_STATUS,
+  WINDOWS_URL_OPENER_TIMEOUT_MS,
+} from "./windows-url-opener.js";
 export {
   BROWSER_HANDOFF_DIRECTORY_NAME,
   BrowserOpenerError,

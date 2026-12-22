@@ -4,13 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nullSecurityLogSink } from "./log-port.js";
-import { assertWindowsLocalVolumeAsync, WindowsLocalVolumeError } from "./windows-local-volume.js";
+import {
+  assertWindowsLocalVolume,
+  assertWindowsLocalVolumeAsync,
+  WindowsLocalVolumeError,
+} from "./windows-local-volume.js";
 import {
   inspectWindowsOwnerPrivateFilesAsync,
   windowsOwnerInspectionDidNotStart,
 } from "./windows-owner-private.js";
 import type { WindowsPathReader } from "./windows-owner-private-by-path.js";
 import {
+  forgetWindowsProgramHostForTest,
   WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
 } from "./windows-powershell-program.js";
@@ -69,6 +74,7 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     (await readFile(join(root, "calls"), "utf8")).trimEnd().split("\n");
 
   beforeEach(async () => {
+    forgetWindowsProgramHostForTest();
     root = await mkdtemp(join(tmpdir(), "keiko-async-checks-"));
     for (const [name, source] of [
       ["powershell.exe", POWERSHELL],
@@ -84,7 +90,6 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     await rm(root, { recursive: true, force: true });
   });
 
-  // First, because a process remembers that its host is constrained.
   it("takes the handle-bound answer where the host allows the language", async () => {
     const lines = [
       WINDOWS_PROGRAM_STARTED_MARKER,
@@ -99,7 +104,6 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     expect(await calls()).toEqual(["guarded"]);
   });
 
-  // Before the tests below: this process remembers from here on that the host is constrained.
   it("counts the first host when Windows creates no second one", async () => {
     await writeFile(join(root, "only-once"), "");
     const refused: unknown = await inspect(signal).catch((error: unknown) => error);
@@ -108,6 +112,20 @@ describe.skipIf(process.platform === "win32")("the asynchronous checks under scr
     expect(windowsOwnerInspectionDidNotStart(refused)).toBe(false);
     const again: unknown = await inspect(signal).catch((error: unknown) => error);
     expect(windowsOwnerInspectionDidNotStart(again)).toBe(true);
+  });
+
+  // Each start of a program that application control puts in PowerShell's place shows a window.
+  it("asks a silent host once, for synchronous and asynchronous checks together", async () => {
+    const silent = join(root, "powershell.exe.cjs");
+    await writeFile(silent, program('note("silent");'));
+    const first: unknown = await inspect(signal).catch((error: unknown) => error);
+    expect(windowsOwnerInspectionDidNotStart(first)).toBe(true);
+    await expect(inspect(signal)).rejects.toMatchObject({ code: "refused-earlier" });
+    const options = { platform: "win32", resolvePowerShell, securityLogSink } as const;
+    expect(() => {
+      assertWindowsLocalVolume(String.raw`C:\Keiko`, options);
+    }).toThrow("the check did not run");
+    expect(await calls()).toEqual(["silent"]);
   });
 
   it("asks for the permissions and the account", async () => {

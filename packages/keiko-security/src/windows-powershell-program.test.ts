@@ -137,6 +137,71 @@ describe("runWindowsProgramCommandAsync", () => {
   });
 });
 
+// Application control can start a program of its own in place of PowerShell. That one may start another,
+// which keeps the output open after ours was ended.
+describe.skipIf(process.platform === "win32")("a program whose child keeps the output open", () => {
+  const { signal } = new AbortController();
+  const options = {
+    encoding: "utf8",
+    env: {},
+    input: "",
+    maxBuffer: 1024,
+    shell: false,
+    windowsHide: true,
+  } as const;
+  const program = (then: string): readonly string[] => [
+    "-e",
+    `const child = require("node:child_process").spawn("/bin/sleep", ["30"], { stdio: "inherit" });
+     process.stdout.write(child.pid + "\\n"); child.unref(); ${then}`,
+  ];
+  const stopChild = (result: { readonly stdout: string | Buffer | null }): void => {
+    const pid = Number(String(result.stdout).trim());
+    expect(pid).toBeGreaterThan(1);
+    process.kill(pid, "SIGKILL");
+  };
+
+  it.each([
+    ["stays open itself", "setInterval(() => undefined, 1e5);"],
+    ["ends by itself", ""],
+  ])(
+    "does not outlast the limit when the program %s",
+    async (_how, then) => {
+      const run = { ...options, timeout: 2_000 };
+      const result = await runWindowsProgramCommandAsync(
+        process.execPath,
+        program(then),
+        run,
+        signal,
+      );
+      stopChild(result);
+      expect(result.error).toMatchObject({ code: "ETIMEDOUT" });
+    },
+    20_000,
+  );
+
+  it("ends at once when the caller cancels", async () => {
+    const root = await mkdtemp(join(tmpdir(), "keiko-open-output-"));
+    const ready = join(root, "ready");
+    const controller = new AbortController();
+    const wait = `require("node:fs").writeFileSync(${JSON.stringify(ready)}, ""); setInterval(() => undefined, 1e5);`;
+    const running = runWindowsProgramCommandAsync(
+      process.execPath,
+      program(wait),
+      { ...options, timeout: 600_000 },
+      controller.signal,
+    );
+    await vi.waitFor(
+      () => {
+        expect(existsSync(ready)).toBe(true);
+      },
+      { timeout: 10_000 },
+    );
+    controller.abort();
+    stopChild(await running);
+    await rm(root, { recursive: true, force: true });
+  }, 20_000);
+});
+
 describe("boundedPowerShellProgram", () => {
   it("announces the first statement, then arms the watchdog, then runs the program", () => {
     const program = boundedPowerShellProgram("PROGRAM-BODY", 10_000);
@@ -250,7 +315,9 @@ describe("runBoundedPowerShellProgram", () => {
     expect(() => run(result)).toThrow(WindowsProgramWorkTimeoutError);
   });
 
-  const refusedStart = Object.assign(new Error("spawnSync UNKNOWN"), { code: "UNKNOWN" });
+  const failureOf = (code: string): Error =>
+    Object.assign(new Error(`spawnSync ${code}`), { code });
+  const refusedStart = failureOf("UNKNOWN");
   it.each([
     ["an answer without the start marker", { stdout: "ANSWER" }, "host-ended"],
     ["a blocked host that exits at once", { status: 1, stderr: "blocked" }, "host-ended"],
@@ -351,6 +418,75 @@ describe("runBoundedPowerShellProgram", () => {
       );
       expect(calls).toBe(2);
       expect(windowsHostNeverAnswered(thrown)).toBe(false);
+    });
+  });
+
+  // Application control can put a message program in PowerShell's place: each start shows a window, and
+  // each wait lasts until the limit.
+  describe("what a process remembers about a host", () => {
+    type Result = ReturnType<WindowsProgramRunner>;
+    const silent: Result = { status: 0, stdout: "", stderr: "" };
+    const answered: Result = { status: 0, stdout: `${STARTED}ANSWER`, stderr: "" };
+    const inTurn = (
+      ...results: readonly Result[]
+    ): ReturnType<typeof vi.fn<WindowsProgramRunner>> => {
+      const pending = [...results];
+      return vi.fn<WindowsProgramRunner>(() => pending.shift() ?? answered);
+    };
+    const outcome = (runner: WindowsProgramRunner, securityLogSink?: SecurityLogSink): unknown => {
+      try {
+        return run({}, { runner, securityLogSink }).stdout;
+      } catch (error) {
+        return error;
+      }
+    };
+
+    it.each<[string, Result]>([
+      ["ends silently", silent],
+      ["writes something else", { status: 0, stdout: "Access denied by policy", stderr: "" }],
+      ["stays silent until the limit", { status: null, stdout: "", stderr: "", error: timedOut() }],
+      ["is refused", { status: null, stdout: null, stderr: null, error: refusedStart }],
+    ])("asks a host that %s only once", (_how, result) => {
+      const runner = inTurn(result);
+      const { sink, events } = recording();
+      expect(windowsHostNeverAnswered(outcome(runner))).toBe(true);
+      const again = outcome(runner, sink);
+      expect(runner).toHaveBeenCalledOnce();
+      expect(again).toMatchObject({ code: "refused-earlier" });
+      expect(windowsHostNeverAnswered(again)).toBe(true);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        errorKind: "unavailable",
+        extra: { program: "local-volume", outcome: "unavailable", failureKind: "refused-earlier" },
+      });
+    });
+
+    it.each<[string, readonly Result[]]>([
+      ["has answered before", [answered, silent]],
+      [
+        "broke off after its marker",
+        [{ status: WATCHDOG_STATUS, stdout: STARTED, stderr: "" }, silent],
+      ],
+      [
+        "had no free resources",
+        [{ status: null, stdout: null, stderr: null, error: failureOf("EMFILE") }],
+      ],
+    ])("asks a host again that %s", (_how, results) => {
+      const runner = inTurn(...results);
+      for (const _ of results) outcome(runner);
+      expect(outcome(runner)).toBe("ANSWER");
+    });
+
+    it.each<[string, Result]>([
+      [
+        "hangs",
+        { status: null, stdout: "KEIKO_CONSTRAINED_LANGUAGE", stderr: "", error: timedOut() },
+      ],
+      ["fails", { status: 1, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" }],
+    ])("counts a host that names its language and then %s as one that answered", (_how, result) => {
+      const runner = inTurn(result);
+      expect(windowsHostNeverAnswered(outcome(runner))).toBe(false);
+      expect(outcome(runner)).toBe("ANSWER");
     });
   });
 

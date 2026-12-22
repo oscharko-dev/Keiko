@@ -745,7 +745,9 @@ policy, which left Keiko impossible to open, so macOS and Windows write no page:
   longer than that limit. Application control that enforces script rules puts PowerShell in
   Constrained Language Mode, which refuses .NET methods such as those of `[Console]`. The opener's
   own statements therefore use cmdlets and the pipeline only; the start marker and the inner limit,
-  which need such methods, run in Full Language Mode alone. An opener that hangs, before its inner
+  which need such methods, run in Full Language Mode alone. The program ends with an exit status of its
+  own once the browser was started, and only that one counts: application control can run a message
+  program in place of PowerShell, whose end with 0 opened nothing. An opener that hangs, before its inner
   limit starts or without one, is ended by its caller after 65 s; `keiko start` has printed the
   address before that.
 - **Linux:** the `file:` URL of a one-shot owner-only page in Keiko's state that forwards to the

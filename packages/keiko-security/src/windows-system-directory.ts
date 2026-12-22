@@ -26,6 +26,7 @@
 
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { win32 as win32Path } from "node:path";
+import { securityErrorKind } from "./log-port.js";
 
 /** Thrown when `SystemRoot`/`WINDIR` — or a requested binary name — fails canonical validation. */
 export class WindowsSystemDirectoryError extends Error {
@@ -39,8 +40,9 @@ export class WindowsSystemDirectoryError extends Error {
 export class WindowsSystemBinaryMissingError extends Error {
   public readonly code = "WINDOWS_SYSTEM_BINARY_MISSING" as const;
 
-  public constructor() {
-    super("resolved Windows system binary is unavailable as a regular file");
+  /** `cause`: why the file could not be inspected, body-free; none where it is simply not there. */
+  public constructor(cause?: Error) {
+    super("resolved Windows system binary is unavailable as a regular file", { cause });
     this.name = "WindowsSystemBinaryMissingError";
   }
 }
@@ -303,11 +305,16 @@ export function resolveWindowsSystemExecutable(
   let exists: boolean;
   try {
     exists = existsAsFile(resolved);
-  } catch {
+  } catch (error) {
     // Filesystem errors can carry the absolute path in both `message` and `path`. Collapse them
     // into the same body-free operational-unavailability class as a negative inspection result;
-    // the authenticated root remains distinct from this binary-level failure.
-    throw new WindowsSystemBinaryMissingError();
+    // the authenticated root remains distinct from this binary-level failure. Only the code is kept: a
+    // process without free handles or memory must not look like a machine without the program.
+    throw new WindowsSystemBinaryMissingError(
+      Object.assign(new Error("windows-system-binary-inspection-failed"), {
+        code: securityErrorKind(error),
+      }),
+    );
   }
   if (!exists) {
     throw new WindowsSystemBinaryMissingError();

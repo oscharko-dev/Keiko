@@ -737,6 +737,8 @@ export function resolveExternalOpener(
   /** Written to the opener's standard input, then closed: the macOS and Windows openers read it. */
   readonly stdin?: string;
   readonly timeoutMs?: number;
+  /** The exit status that means "opened"; 0 where the opener names none. */
+  readonly successStatus?: number;
 } {
   if (platform === "darwin") return resolveMacUrlOpener(url);
   if (platform === "win32") return resolveWindowsUrlOpener(url, env);
@@ -778,6 +780,7 @@ function waitForExternalOpener(
   child: ChildProcess,
   timeoutMs: number,
   endOnTimeout: boolean,
+  successStatus: number,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const finish = (error?: Error): void => {
@@ -791,7 +794,7 @@ function waitForExternalOpener(
       finish(new BrowserOpenerError("not-started", error));
     };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
-      if (code === 0) finish();
+      if (code === successStatus) finish();
       else finish(new BrowserOpenerError(browserOpenerExitFailure(code, signal)));
     };
     const timer = setTimeout(() => {
@@ -861,6 +864,7 @@ export async function defaultOpenExternal(
       child,
       opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS,
       opener.timeoutMs !== undefined,
+      opener.successStatus ?? 0,
     );
     writeOpenerInput(child, opener.stdin);
     await answered;
