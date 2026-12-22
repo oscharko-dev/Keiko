@@ -600,6 +600,10 @@ function handleMenuNavKey(container: HTMLElement, event: ReactKeyboardEvent): vo
   if (next !== undefined) items[next]?.focus();
 }
 
+function isFailedGitStatus(status: GitStatusState["status"]): boolean {
+  return status?.available === false && (status.reason === "git-error" || isGitReadTimeout(status));
+}
+
 function gitStatusSummary(
   state: GitStatusState,
   t: I18nTranslate,
@@ -1350,7 +1354,12 @@ export function FilesWidget({
     let cancelled = false;
     setGitStatusState((current) => ({
       loading: true,
-      status: previousRoot === gitStatusTargetRoot ? current.status : null,
+      // A refresh keeps the last answer on screen, but never a failed one: that would show
+      // "unavailable" while Keiko is reading again.
+      status:
+        previousRoot === gitStatusTargetRoot && !isFailedGitStatus(current.status)
+          ? current.status
+          : null,
       error: null,
     }));
     void readSharedGitStatus(gitStatusTargetRoot)
