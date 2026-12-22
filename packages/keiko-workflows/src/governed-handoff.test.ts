@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_PATCH_SCOPE_LIMITS,
@@ -121,5 +121,23 @@ describe("governed handoff enforcement helpers", () => {
       scoped.writeFileUtf8(denied, "blocked");
     }).toThrow(/Patch scope forbids writing/u);
     expect(writes).toEqual([allowed]);
+  });
+
+  it("only forwards reversible removals in the editable set", () => {
+    const expected = { size: 3, isFile: true, isDirectory: false, isSymbolicLink: false };
+    const retention = { expected, retain: vi.fn() };
+    const remove = vi.fn();
+    const scoped = createScopedWriter(
+      { writeFileUtf8: vi.fn(), mkdirp: vi.fn(), remove, rename: vi.fn() },
+      WORKSPACE_ROOT,
+      ["tests/add.test.ts"],
+    );
+    const allowed = resolveWithinWorkspace(WORKSPACE_ROOT, "tests/add.test.ts");
+    const denied = resolveWithinWorkspace(WORKSPACE_ROOT, "src/add.ts");
+    scoped.remove(allowed, retention);
+    expect(() => {
+      scoped.remove(denied, retention);
+    }).toThrow(/Patch scope forbids writing/u);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(allowed, retention);
   });
 });

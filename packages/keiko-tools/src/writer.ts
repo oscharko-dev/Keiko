@@ -8,6 +8,7 @@ import {
   constants,
   existsSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -19,11 +20,31 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import {
+  isWorkspaceDirectoryIdentityCurrent,
+  isWorkspacePathSnapshotCurrent,
+  nodeWorkspaceFs,
+  type WorkspaceStat,
+} from "@oscharko-dev/keiko-workspace/internal/fs";
+
+export interface RetainedRemoval {
+  readonly restore: () => void;
+  readonly discard: () => void;
+}
+
+interface RemovalRetention {
+  readonly expected: WorkspaceStat;
+  readonly retain: (original: RetainedRemoval) => void;
+}
+
+// Staging itself failed after a filesystem effect whose reversal could not be established.
+export class IncompleteRemovalError extends Error {}
 
 export interface WorkspaceWriter {
   readonly writeFileUtf8: (absolutePath: string, content: string) => void;
   readonly mkdirp: (absoluteDir: string) => void;
-  readonly remove: (absolutePath: string) => void;
+  /** A patch supplies the inspected source to retain the original until the transaction settles. */
+  readonly remove: (absolutePath: string, retention?: RemovalRetention) => void;
   readonly rename: (fromAbsolute: string, toAbsolute: string) => void;
 }
 
@@ -148,6 +169,106 @@ function fsyncDirectory(dir: string): void {
   }
 }
 
+function assertDirectoryIdentity(path: string, expected: WorkspaceStat): void {
+  if (!isWorkspaceDirectoryIdentityCurrent(nodeWorkspaceFs, path, path, expected)) {
+    throw new Error("workspace writer refused a changed directory");
+  }
+}
+
+function assertSnapshot(path: string, expected: WorkspaceStat): void {
+  if (!isWorkspacePathSnapshotCurrent(nodeWorkspaceFs, path, path, expected)) {
+    throw new Error("workspace writer refused a changed file");
+  }
+}
+
+// Adding or removing a name changes ctime and the link count. All other identity and content
+// metadata must still match. The full snapshot is checked again after each link transition.
+function linkedSnapshot(path: string, expected: WorkspaceStat, links: number): WorkspaceStat {
+  const stat = nodeWorkspaceFs.stat(path);
+  const linked = {
+    ...expected,
+    hardLinkCount: links,
+    ctimeMs: stat.ctimeMs,
+    ctimeNs: stat.ctimeNs,
+  };
+  assertSnapshot(path, linked);
+  return linked;
+}
+
+// Keep the original file, including its access controls, under an exclusive same-directory name.
+// Filesystems without hard links refuse the operation before the source is removed. Linking back
+// also fails exclusively if another writer has reclaimed the original name.
+function retainRemoval(
+  target: string,
+  expected: WorkspaceStat,
+  checkRoot?: () => void,
+): RetainedRemoval {
+  const dir = dirname(target);
+  const parent = nodeWorkspaceFs.stat(dir);
+  const checkParent = (): void => {
+    checkRoot?.();
+    assertDirectoryIdentity(dir, parent);
+  };
+  checkParent();
+  if (!expected.isFile || expected.isSymbolicLink || expected.hardLinkCount !== 1) {
+    throw new Error("workspace writer refused an unsafe removal");
+  }
+  assertSnapshot(target, expected);
+  const staged = join(dir, `.keiko-remove.${randomUUID()}.tmp`);
+  linkSync(target, staged);
+  try {
+    checkParent();
+    const linked = linkedSnapshot(staged, expected, 2);
+    assertSnapshot(target, linked);
+    unlinkSync(target);
+  } catch (error) {
+    try {
+      checkParent();
+      linkedSnapshot(staged, expected, 2);
+      unlinkSync(staged);
+    } catch (cause) {
+      throw new IncompleteRemovalError("workspace writer could not undo staging", { cause });
+    }
+    throw error;
+  }
+  try {
+    checkParent();
+    return retainedOriginal(target, staged, linkedSnapshot(staged, expected, 1), checkParent);
+  } catch (cause) {
+    throw new IncompleteRemovalError("workspace writer lost the staged file", { cause });
+  }
+}
+
+function retainedOriginal(
+  target: string,
+  staged: string,
+  expected: WorkspaceStat,
+  checkParent: () => void,
+): RetainedRemoval {
+  const discard = (): void => {
+    checkParent();
+    assertSnapshot(staged, expected);
+    unlinkSync(staged);
+    fsyncDirectory(dirname(target));
+  };
+  return {
+    discard,
+    restore(): void {
+      checkParent();
+      assertSnapshot(staged, expected);
+      // Never replace a file created by another writer. If the name is taken, keep the
+      // retained original available for human recovery, as for any other failed restore.
+      linkSync(staged, target);
+      checkParent();
+      const restored = linkedSnapshot(target, expected, 2);
+      assertSnapshot(staged, restored);
+      unlinkSync(staged);
+      linkedSnapshot(target, expected, 1);
+      fsyncDirectory(dirname(target));
+    },
+  };
+}
+
 export const nodeWorkspaceWriter: WorkspaceWriter = {
   writeFileUtf8: (absolutePath: string, content: string): void => {
     writeFileNoFollow(absolutePath, content);
@@ -155,8 +276,9 @@ export const nodeWorkspaceWriter: WorkspaceWriter = {
   mkdirp: (absoluteDir: string): void => {
     mkdirSync(absoluteDir, { recursive: true });
   },
-  remove: (absolutePath: string): void => {
-    rmSync(absolutePath, { force: true });
+  remove: (absolutePath, retention): void => {
+    if (retention === undefined) rmSync(absolutePath, { force: true });
+    else retention.retain(retainRemoval(absolutePath, retention.expected));
   },
   rename: (fromAbsolute: string, toAbsolute: string): void => {
     renameSync(fromAbsolute, toAbsolute);
@@ -195,9 +317,28 @@ function ensureContainedDirectorySegment(root: string, current: string): void {
   assertContained(root, realpathSync(current));
 }
 
+function removeContained(
+  root: string,
+  rootIdentity: WorkspaceStat,
+  path: string,
+  retention?: RemovalRetention,
+): void {
+  assertContainedParent(root, path);
+  if (retention === undefined) {
+    assertNoSymlink(path);
+    rmSync(path, { force: true });
+    return;
+  }
+  const checkRoot = (): void => {
+    assertDirectoryIdentity(root, rootIdentity);
+  };
+  retention.retain(retainRemoval(path, retention.expected, checkRoot));
+}
+
 export function createContainedNodeWorkspaceWriter(workspaceRoot: string): WorkspaceWriter {
   const lexicalRoot = resolve(workspaceRoot);
-  const root = realpathSync(workspaceRoot);
+  const root = realpathSync.native(workspaceRoot);
+  const rootIdentity = nodeWorkspaceFs.stat(root);
 
   function resolveWorkspacePath(absolutePath: string): string {
     const resolvedPath = resolve(absolutePath);
@@ -231,11 +372,8 @@ export function createContainedNodeWorkspaceWriter(workspaceRoot: string): Works
     mkdirp: (absoluteDir: string): void => {
       mkdirpContained(absoluteDir);
     },
-    remove: (absolutePath: string): void => {
-      const resolvedPath = resolveWorkspacePath(absolutePath);
-      assertContained(root, resolvedPath);
-      assertNoSymlink(resolvedPath);
-      rmSync(resolvedPath, { force: true });
+    remove: (absolutePath, retention): void => {
+      removeContained(root, rootIdentity, resolveWorkspacePath(absolutePath), retention);
     },
     rename: (fromAbsolute: string, toAbsolute: string): void => {
       const from = resolveWorkspacePath(fromAbsolute);

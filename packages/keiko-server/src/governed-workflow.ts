@@ -172,9 +172,9 @@ export function createScopedWriter(
       }
       baseWriter.mkdirp(absoluteDir);
     },
-    remove(absolutePath): void {
-      assertAllowed(absolutePath);
-      baseWriter.remove(absolutePath);
+    remove(...args): void {
+      assertAllowed(args[0]);
+      baseWriter.remove(...args);
     },
     rename(fromAbsolute, toAbsolute): void {
       assertAllowed(fromAbsolute);

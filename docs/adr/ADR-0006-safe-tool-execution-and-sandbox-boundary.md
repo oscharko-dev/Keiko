@@ -352,8 +352,9 @@ files were written and in what order, without real filesystem side-effects.
 `WorkspaceWriter` exposes four operations: `writeFileUtf8`, `mkdirp`, `remove`, `rename`. Every
 call site in `patch.ts` receives an absolute path that was already validated by
 `resolveWithinWorkspace + isDenied` before it reaches the writer (`src/tools/patch.ts:42–57`,
-`src/tools/patch.ts:223–231`). The writer adapter (`nodeWorkspaceWriter`) is deliberately thin — it
-contains no validation logic — because validation belongs to the caller, not the IO adapter.
+`src/tools/patch.ts:223–231`). The contained writer rechecks the parent and target identities at the write boundary.
+A patch deletion requests retention through `remove`. Scoped writers forward that request after
+their own validation.
 
 ### D4 — Patch validation rules, dry-run-never-writes, and fail-closed atomic apply
 
@@ -412,10 +413,14 @@ forwarding to non-replay sinks.
 raises `PatchValidationError` and writes nothing; (b) check `signal.aborted` before and during write
 planning — raises `CommandCancelledError` and writes nothing; (c) compute all new file contents in
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
-a write, already-written files are restored from their in-memory originals before the error
-propagates. The atomicity
-bound is best-effort: a process kill during the rollback itself (e.g. OOM) can leave files in a
-partially reverted state, as there is no journal. This is documented, not papered over.
+a write, the writer attempts to undo completed changes in reverse order. Modified text uses the
+in-memory original. A deletion keeps the original file under an exclusive temporary hard link
+in the same directory until the patch commits. Restoring that link preserves the file's metadata
+and cannot overwrite an intervening replacement. If the original name has been reclaimed, the
+retained file remains available for review. The node writer refuses deletion before removing
+the source when it cannot retain it. Another effect on a deletion source in the same patch is
+refused. An incomplete restore or cleanup requires workspace review. A process kill can leave a
+partial change or a temporary link. There is no crash-recovery journal.
 
 ### D5 — Redaction at the tool-output edge; tool stdout never enters a HarnessEvent
 

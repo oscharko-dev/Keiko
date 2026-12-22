@@ -35,7 +35,12 @@ import {
   type PatchByteOrderMark,
   type PatchSourceTextView,
 } from "./patch-text-view.js";
-import { createContainedNodeWorkspaceWriter, type WorkspaceWriter } from "./writer.js";
+import {
+  createContainedNodeWorkspaceWriter,
+  IncompleteRemovalError,
+  type RetainedRemoval,
+  type WorkspaceWriter,
+} from "./writer.js";
 import {
   DEFAULT_PATCH_LIMITS,
   type PatchApplyResult,
@@ -57,6 +62,7 @@ interface SourceReadBudget {
 
 interface SourceSnapshot {
   readonly absolute: string;
+  readonly stat?: WorkspaceStat | undefined;
   /** The file's raw decoded text, byte order mark included: what a rollback writes back. */
   readonly content: string | undefined;
   /** The digest of the text without the mark, the identity every governed reader reports. */
@@ -294,6 +300,7 @@ function inspectSource(
     const sourceVersion = sourceVersionFromStat(stat, sourceContentHash);
     return {
       absolute,
+      stat,
       content,
       sourceContentHash,
       ...(sourceVersion === undefined ? {} : { sourceVersion }),
@@ -312,6 +319,24 @@ function sourceVersionFromStat(
   return { sizeBytes: stat.size, modifiedAt, contentHash };
 }
 
+// A second effect planned against the same original could recreate a deleted file with default
+// permissions. Bind both the resolved name and the file identity so aliases cannot evade the check.
+function registerSourceUse(
+  uses: Map<string, PatchChangeKind>,
+  file: PatchFileChange,
+  source: SourceSnapshot,
+): void {
+  const path = process.platform === "win32" ? source.absolute.toLowerCase() : source.absolute;
+  for (const key of [path, source.stat?.fileIdentity]) {
+    if (key === undefined) continue;
+    const previous = uses.get(key);
+    if (previous !== undefined && (previous === "delete" || file.kind === "delete")) {
+      return sourceReadFailure(file.path, "malformed", "a deleted file must have only one change");
+    }
+    uses.set(key, file.kind);
+  }
+}
+
 function prepareSources(
   workspace: WorkspaceInfo,
   fs: WorkspaceFs,
@@ -320,13 +345,14 @@ function prepareSources(
 ): ReadonlyMap<string, SourceSnapshot> {
   const budget: SourceReadBudget = { totalBytes: 0 };
   const sources = new Map<string, SourceSnapshot>();
+  const uses = new Map<string, PatchChangeKind>();
   for (const file of files) {
     if (signal?.aborted === true) {
       throw new CommandCancelledError("apply cancelled before write planning completed");
     }
-    if (!sources.has(file.path)) {
-      sources.set(file.path, inspectSource(workspace, fs, file.path, budget));
-    }
+    const source = sources.get(file.path) ?? inspectSource(workspace, fs, file.path, budget);
+    registerSourceUse(uses, file, source);
+    sources.set(file.path, source);
   }
   return sources;
 }
@@ -1011,6 +1037,7 @@ interface PlannedWrite {
   readonly kind: "create" | "modify" | "delete";
   readonly newContent: string | null;
   readonly original: string | undefined;
+  readonly sourceStat: WorkspaceStat | undefined;
 }
 
 function requiredSource(
@@ -1046,6 +1073,7 @@ function plannedWrite(
     // restores the raw original, mark and all.
     newContent: outcome.content === null ? null : `${view.signature}${outcome.content}`,
     original: source.content,
+    sourceStat: source.stat,
   };
 }
 
@@ -1066,23 +1094,47 @@ function planWrites(
   }
 }
 
-function applyOne(writer: WorkspaceWriter, plan: PlannedWrite, requireEffect: () => void): void {
+interface CompletedWrite {
+  readonly plan: PlannedWrite;
+  readonly removal?: RetainedRemoval | undefined;
+}
+
+function applyOne(
+  writer: WorkspaceWriter,
+  plan: PlannedWrite,
+  requireEffect: () => void,
+  done: CompletedWrite[],
+): void {
   requireEffect();
   if (plan.kind === "delete") {
-    writer.remove(plan.absolute);
+    if (plan.sourceStat === undefined) throw new Error("missing deletion source");
+    const before = done.length;
+    writer.remove(plan.absolute, {
+      expected: plan.sourceStat,
+      retain: (removal): void => {
+        // Record the effect before a wrapper around remove() can fail.
+        done.push({ plan, removal });
+      },
+    });
+    if (done.length === before) done.push({ plan });
     return;
   }
   const dir = plan.absolute.replace(/[/\\][^/\\]*$/, "");
   writer.mkdirp(dir);
   requireEffect();
   writer.writeFileUtf8(plan.absolute, plan.newContent ?? "");
+  done.push({ plan });
 }
 
-function rollback(writer: WorkspaceWriter, done: readonly PlannedWrite[]): boolean {
+function rollback(writer: WorkspaceWriter, done: readonly CompletedWrite[]): boolean {
   let complete = true;
-  for (const plan of done) {
+  for (const { plan, removal } of [...done].reverse()) {
     try {
-      if (plan.original === undefined) writer.remove(plan.absolute);
+      if (plan.kind === "delete") {
+        // A writer without retention cannot safely recreate the file from text alone.
+        if (removal === undefined) complete = false;
+        else removal.restore();
+      } else if (plan.original === undefined) writer.remove(plan.absolute);
       else writer.writeFileUtf8(plan.absolute, plan.original);
     } catch {
       // Continue restoring independent files and report incomplete restoration to the caller.
@@ -1097,22 +1149,27 @@ function commit(
   plans: readonly PlannedWrite[],
   requireEffect: () => void,
 ): void {
-  const done: PlannedWrite[] = [];
-  for (const plan of plans) {
-    try {
-      applyOne(writer, plan, requireEffect);
-      done.push(plan);
+  const done: CompletedWrite[] = [];
+  let path = "";
+  try {
+    for (const plan of plans) {
+      path = plan.path;
+      applyOne(writer, plan, requireEffect, done);
       requireEffect();
-    } catch (error) {
-      // Restoration must remain possible after authority expiry or cancellation.
-      const restored = rollback(writer, done);
-      if (restored && error instanceof CommandCancelledError) throw error;
-      const message = restored ? "apply failed, rolled back" : "apply failed, rollback incomplete";
-      throw new PatchApplyError(message, plan.path, [], {
-        cause: error,
-        rollbackIncomplete: !restored,
-      });
     }
+    for (const { plan, removal } of done) {
+      path = plan.path;
+      removal?.discard();
+    }
+  } catch (error) {
+    // Restoration must remain possible after authority expiry or cancellation.
+    const restored = rollback(writer, done) && !(error instanceof IncompleteRemovalError);
+    if (restored && error instanceof CommandCancelledError) throw error;
+    const message = restored ? "apply failed, rolled back" : "apply failed, rollback incomplete";
+    throw new PatchApplyError(message, path, [], {
+      cause: error,
+      rollbackIncomplete: !restored,
+    });
   }
 }
 
