@@ -359,7 +359,9 @@ Workbench review session for the run and its selected root, even when another Wo
 the same checkout open. Native OpenCode sessions have their own run and parent checks.
 
 The server returns the cause of a refused edit to the tool and the person via a closed reason
-code. A typed refusal before claim or a person's rejection leaves the prior mutation outcome
+code. A failed editor session lookup reports that no edit was submitted. A lost action response
+requires checking the files when the server cannot confirm the outcome.
+A typed refusal before claim or a person's rejection leaves the prior mutation outcome
 unchanged. A browser review that fails to load or returns an invalid result counts as a failure
 even before claim (#3625). A claimed edit reports whether Keiko wrote no file, restored the files,
 or could not confirm restoration. A lost permission and a cancellation each retain their own

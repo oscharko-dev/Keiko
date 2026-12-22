@@ -1833,6 +1833,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Verbindung zum Editor ist fehlgeschlagen. Prüfe die Dateien, bevor du fortfährst.",
   "codingWorkbench.activity.editRefusal.REDIRECT_BLOCKED":
     "Keiko hat eine Umleitung des Editors blockiert. Prüfe die Dateien, bevor du fortfährst.",
+  "codingWorkbench.activity.editRefusal.EDIT_SESSION_LOOKUP_FAILED":
+    "Keiko konnte die Editorsitzung nicht prüfen. Keine Änderung wurde gesendet. Öffne diese Aufgabe erneut.",
   "codingWorkbench.activity.editRefusal.EDIT_TRANSPORT_ERROR":
     "Keiko konnte den Editor nicht erreichen. Prüfe die Dateien, bevor du fortfährst.",
   "codingWorkbench.activity.editRefusal.EDIT_PREPARE_FAILED":

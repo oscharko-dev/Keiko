@@ -77,6 +77,7 @@ export type GovernedCodingToolResult =
       readonly reasonCode?: string | undefined;
       readonly message?: string | undefined;
       readonly prepareCause?: EditPrepareCause | undefined;
+      readonly stage?: "session-list";
       readonly readReason?: EditReadReason | undefined;
       /** Only the authenticated live UI may display this validated path. */
       readonly affectedRelativePath?: string | undefined;
@@ -294,6 +295,7 @@ function editFailureOutcome(
     outcome: "failed",
     reasonCode: result.reasonCode,
     ...(result.message === undefined ? {} : { message: result.message }),
+    ...(result.stage === "session-list" ? { stage: result.stage } : {}),
     ...(result.reasonCode === "EDIT_PREPARE_FAILED" ? editRefusalCause(result) : undefined),
   };
 }

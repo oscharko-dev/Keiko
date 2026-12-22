@@ -1729,6 +1729,11 @@ const EDIT_FAILURE_ADVICE: Readonly<Record<CodingSafeActivityEditRefusalReason, 
     origin: "tool-error",
     guidance: "The connection to the editor failed. Check the files before continuing.",
   },
+  EDIT_SESSION_LOOKUP_FAILED: {
+    origin: "tool-error",
+    guidance:
+      "Keiko could not check the editor session. No edit was submitted. Ask the user to reopen this task.",
+  },
   EDIT_TRANSPORT_ERROR: {
     origin: "tool-error",
     guidance: "Keiko could not reach the editor. Check the files before continuing.",
@@ -1954,6 +1959,9 @@ const EDIT_FAILURE_DETAIL_REASON_CODES: ReadonlySet<string> = new Set([
   "LIMIT_EXCEEDED",
   "OUT_OF_SCOPE",
 ]);
+// EditorAgentHttpClient replaces conflict and failure messages with this marker. It fits
+// the structural text bounds but tells the model nothing about how to repair the edit.
+const REDACTED_EDITOR_DETAIL = "Editor agent route detail redacted.";
 // One printable ASCII line, bounded: anything else is not a route sentence and is dropped.
 const EDIT_FAILURE_DETAIL = /^[\x20-\x7e]{1,240}$/u;
 
@@ -1972,6 +1980,14 @@ function projectEditFailure(
   );
   const base = projected("failed", safeReasonCode, safeReasonCode === "ci-observation-required");
   if (safeReasonCode === undefined) return base;
+  if (value.stage === "session-list") {
+    return {
+      status: "failed",
+      evidence: base.evidence,
+      reasonCode: "EDIT_SESSION_LOOKUP_FAILED",
+      guidance: EDIT_FAILURE_ADVICE.EDIT_SESSION_LOOKUP_FAILED.guidance,
+    };
+  }
   const cause = safeReasonCode === "EDIT_PREPARE_FAILED" ? editRefusalCause(value) : undefined;
   const result = { ...base, ...editFailureCoaching(safeReasonCode, value.message, cause) };
   if (cause !== undefined) EDIT_REFUSAL_CAUSES.set(result, cause);
@@ -1998,6 +2014,7 @@ function editFailureCoaching(
   const detail =
     EDIT_FAILURE_DETAIL_REASON_CODES.has(reasonCode) &&
     typeof message === "string" &&
+    message !== REDACTED_EDITOR_DETAIL &&
     EDIT_FAILURE_DETAIL.test(message)
       ? message
       : undefined;

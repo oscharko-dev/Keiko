@@ -2313,6 +2313,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     ).resolves.toEqual({
       status: "failed",
       reasonCode: "EDIT_RESULT_UNAVAILABLE",
+      stage: "session-list",
     });
 
     const controller = new AbortController();

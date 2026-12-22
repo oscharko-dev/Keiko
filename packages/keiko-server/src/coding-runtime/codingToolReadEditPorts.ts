@@ -149,6 +149,7 @@ type EditOutcome =
       readonly reasonCode?: string | undefined;
       readonly message?: string | undefined;
       readonly prepareCause?: EditPrepareCause | undefined;
+      readonly stage?: "session-list";
       readonly readReason?: GovernedWorkspaceReadFailure | undefined;
       readonly affectedRelativePath?: string | undefined;
     };
@@ -1252,6 +1253,12 @@ const CODING_RUNTIME_EDIT_REFUSED_OPERATION = defineActivityLogOperation({
       required: false,
       values: [...EDIT_PREPARE_CAUSES],
     },
+    stage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["session-list"],
+    },
     // The closed reason of the governed read a materialization could not complete (#3873 review).
     readReason: CODING_RUNTIME_WORKSPACE_READ_REASON_FIELD,
     replacementRefusal: EDIT_REPLACEMENT_REFUSAL_FIELD,
@@ -1792,17 +1799,24 @@ async function bindPreparedEdit(
   correlationId: string,
   evidence: EditFormEvidence,
 ): Promise<{ readonly action: EditorAgentAction } | { readonly refused: EditOutcome }> {
-  const action = await bindLiveEditorSession(
-    deps.editorAgentClient,
-    prepared.action,
-    prepared.workspaceRoot,
-    prepared.signal,
-  );
-  if (typeof action === "string") {
+  let bound: EditorSessionBinding;
+  try {
+    bound = await bindLiveEditorSession(
+      deps.editorAgentClient,
+      prepared.action,
+      prepared.workspaceRoot,
+      prepared.signal,
+    );
+  } catch (error) {
+    emitEditFailureDiagnostic(deps.diagnostics, correlationId, error, "browser");
+    bound = sessionListFailure(prepared.signal, "EDIT_TRANSPORT_ERROR");
+  }
+  if ("refused" in bound) {
     discardMutationLease(deps, prepared.leaseRequest);
     return {
-      refused: editRefused(deps, correlationId, action, {
-        ...(action === "NO_ACTIVE_SESSION" ? NO_ACTIVE_SESSION_DETAIL : {}),
+      refused: editRefused(deps, correlationId, bound.refused, {
+        ...(bound.refused === "NO_ACTIVE_SESSION" ? NO_ACTIVE_SESSION_DETAIL : {}),
+        ...(bound.stage === undefined ? {} : { stage: bound.stage }),
         ...evidence,
       }),
     };
@@ -1811,7 +1825,7 @@ async function bindPreparedEdit(
     discardMutationLease(deps, prepared.leaseRequest);
     return { refused: editRefused(deps, correlationId, "WORKSPACE_ACCESS_LOST", evidence) };
   }
-  return { action };
+  return bound;
 }
 
 async function executeMaterializedEdit(
@@ -2013,6 +2027,7 @@ async function completedEdit(
 }
 
 interface EditRefusalDetail extends Partial<EditFormEvidence> {
+  readonly stage?: "session-list";
   readonly message?: string;
   readonly prepareCause?: EditPrepareCause;
   readonly readReason?: GovernedWorkspaceReadFailure;
@@ -2035,6 +2050,7 @@ function editRefused(
     reasonCode,
     ...(message === undefined ? {} : { message }),
     ...(affectedRelativePath === undefined ? {} : { affectedRelativePath }),
+    ...(evidence.stage === undefined ? {} : { stage: evidence.stage }),
     ...refusalCauseFields(evidence),
   };
 }
@@ -2114,12 +2130,9 @@ function editFailureReasonCode(
   return outcome.conflict?.code ?? outcome.failure?.code ?? "EDIT_RESULT_UNAVAILABLE";
 }
 
-// The editor route's own sentence for a conflict or failure -- "context mismatch at original line
-// 12", "A declared file is missing from the patch." -- is product-authored text over paths and line
-// numbers, never file content or command output. It rides to the caller (the facade decides what the
-// model sees) and, like `message` above, never into the activity log. Without it the model saw the
-// bare code and retried the same patch blind: the probe rehearsal of 2026-09-08 sent six
-// INVALID_EDITS patches in a row and then gave up without delivering (#3390).
+// A direct port may supply a structural hint such as a hunk line number (#3390). The HTTP
+// client replaces route text with a redaction marker. The facade selects usable hints for
+// the model and the Activity Log records only the closed refusal code.
 function editFailureDetail(result: Awaited<ReturnType<EditorAgentActionClient["action"]>>): {
   readonly message?: string;
 } {
@@ -2200,6 +2213,7 @@ function logEditRefused(
         { level: "warn", correlationId, errorKind },
         {
           reasonCode: reason,
+          ...(evidence.stage === undefined ? {} : { stage: evidence.stage }),
           ...refusalContextFields(evidence),
           ...editFormFields(evidence),
           completeness: "complete",
@@ -2210,29 +2224,39 @@ function logEditRefused(
   });
 }
 
+type EditorSessionBinding =
+  | { readonly action: EditorAgentAction }
+  | { readonly refused: EditRefusalReason; readonly stage?: "session-list" };
+
+// A failed lookup happens before the action request. Preserve its exact client failure without
+// suggesting that the person must inspect the files for a possible write.
+function sessionListFailure(signal: AbortSignal, reason: EditRefusalReason): EditorSessionBinding {
+  return signal.aborted ? { refused: "CANCELLED" } : { refused: reason, stage: "session-list" };
+}
+
 async function bindLiveEditorSession(
   client: EditorAgentActionClient,
   action: EditorAgentAction,
   workspaceRoot: string | undefined,
   signal: AbortSignal,
-): Promise<EditorAgentAction | EditRefusalReason> {
-  if (client.listSessions === undefined || workspaceRoot === undefined) return action;
+): Promise<EditorSessionBinding> {
+  if (client.listSessions === undefined || workspaceRoot === undefined) return { action };
   // One listing per retry delay, plus a final listing that is not followed by a wait.
   const attempts = EDITOR_SESSION_RETRY_DELAYS_MS.length + 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (signal.aborted) return "CANCELLED";
+    if (signal.aborted) return { refused: "CANCELLED" };
     const listed = await client.listSessions(signal);
-    if (!listed.ok) return isAborted(signal) ? "CANCELLED" : editorClientRefusal(listed.error);
+    if (!listed.ok) return sessionListFailure(signal, editorClientRefusal(listed.error));
     const session = listed.value.sessions.find(
       (candidate) =>
         candidate.workspaceRoot === workspaceRoot && candidate.sessionId === action.sessionId,
     );
-    if (session !== undefined) return action;
+    if (session !== undefined) return { action };
     const delay = EDITOR_SESSION_RETRY_DELAYS_MS[attempt];
     if (delay === undefined) break;
-    if (!(await waitForEditorSession(delay, signal))) return "CANCELLED";
+    if (!(await waitForEditorSession(delay, signal))) return { refused: "CANCELLED" };
   }
-  return "NO_ACTIVE_SESSION";
+  return { refused: "NO_ACTIVE_SESSION" };
 }
 
 function waitForEditorSession(delayMs: number, signal: AbortSignal): Promise<boolean> {

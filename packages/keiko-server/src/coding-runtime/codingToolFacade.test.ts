@@ -9,6 +9,7 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 import {
   EDITOR_AGENT_CONFLICT_CODES,
   EDITOR_AGENT_FAILURE_CODES,
+  isEditorAgentAction,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import { CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -162,6 +163,80 @@ function readEditFacade(
   });
 }
 
+function refusingEditorClient(code: string): EditorAgentHttpClient {
+  return new EditorAgentHttpClient({
+    baseUrl: "http://127.0.0.1",
+    transport: {
+      request: ({ url, body }): Promise<EditorAgentHttpTransportResponse> => {
+        const action: unknown = JSON.parse(body ?? "null");
+        if (!isEditorAgentAction(action)) throw new TypeError("Expected an editor action");
+        const { schemaVersion, actionId, sessionId } = action;
+        const reason = { code, message: "PRIVATE_route_message" };
+        const failed = code === "LIMIT_EXCEEDED";
+        const result = {
+          schemaVersion,
+          actionId,
+          sessionId,
+          ...(failed
+            ? { status: "failed", failure: reason }
+            : { status: "conflict", conflict: reason }),
+        };
+        return Promise.resolve({
+          url,
+          status: failed ? 200 : 409,
+          redirected: false,
+          body: Buffer.from(JSON.stringify({ result })),
+        });
+      },
+    },
+  });
+}
+
+it.each([
+  ["INVALID_EDITS", "validation-failed", "Re-read the file"],
+  ["CONTENT_HASH_MISMATCH", "conflict", "Re-read the file"],
+  ["PRECONDITION_REQUIRED", "validation-failed", "Read the file"],
+  ["OUT_OF_SCOPE", "authority-denied", "do not retry"],
+  ["LIMIT_EXCEEDED", "validation-failed", "split the call"],
+] as const)(
+  "keeps %s guidance without the HTTP redaction marker",
+  async (code, errorKind, hint) => {
+    const activityLog = createBufferedServerLogSink();
+    const ports = createCodingToolReadEditPorts({
+      secureWorkspaceTextRead: { readText: vi.fn() },
+      editorAgentClient: refusingEditorClient(code),
+      resolveEditorActionContext: () => ({
+        origin: "agent",
+        authorityRef: { runId: "run-4931", envelopeDigest: "a".repeat(64) },
+        sessionId: "session-4931",
+      }),
+      activityLog,
+    });
+    const result = await readEditFacade(ports, activityLog).execute({
+      body: requestBody({ action: "edit", changeset }),
+      capability,
+    });
+    expect(result).toMatchObject({
+      status: "failed",
+      evidence: [{ kind: "governed-delegate", code }],
+    });
+    expect(result).toHaveProperty("guidance", expect.stringContaining(hint));
+    expect(result).not.toHaveProperty("detail");
+    expect(codingToolEditPresentation(result)).toMatchObject({ refusalReason: code });
+    const refused = activityLog.events.filter(
+      (event) => event.op === "coding-runtime.edit.refused",
+    );
+    expect(refused).toMatchObject([
+      {
+        correlationId: "run-4931",
+        errorKind,
+        extra: { reasonCode: code, executionPath: "browser" },
+      },
+    ]);
+    expect(JSON.stringify([result, activityLog.events])).not.toContain("PRIVATE_route_message");
+  },
+);
+
 const CLIENT_FAILURES = [
   ["timeout", "TIMED_OUT", "timeout"],
   ["malformed", "EDIT_RESULT_UNAVAILABLE", "unavailable"],
@@ -229,20 +304,80 @@ describe.each(["GET", "POST"] as const)("editor client %s through the edit facad
         status: "failed",
         evidence: [{ kind: "governed-delegate", code }],
       });
-      expect(result).toHaveProperty("guidance", expect.stringContaining("Check the files"));
-      expect(codingToolEditPresentation(result)).toMatchObject({ refusalReason: code });
-      expect(
-        activityLog.events.filter((event) => event.op === "coding-runtime.edit.refused"),
-      ).toMatchObject([
+      const lookup = method === "GET";
+      const guidance = lookup ? "No edit was submitted" : "Check the files";
+      expect(result).toHaveProperty("guidance", expect.stringContaining(guidance));
+      if (lookup) expect(result).toHaveProperty("reasonCode", "EDIT_SESSION_LOOKUP_FAILED");
+      expect(codingToolEditPresentation(result)).toMatchObject({
+        refusalReason: lookup ? "EDIT_SESSION_LOOKUP_FAILED" : code,
+      });
+      const refused = activityLog.events.filter(
+        (event) => event.op === "coding-runtime.edit.refused",
+      );
+      expect(refused).toMatchObject([
         {
           correlationId: "run-4931",
           errorKind,
           extra: { reasonCode: code, executionPath: "browser" },
         },
       ]);
+      if (lookup) expect(refused[0]?.extra).toHaveProperty("stage", "session-list");
+      else expect(refused[0]?.extra).not.toHaveProperty("stage");
       expect(JSON.stringify([result, activityLog.events])).not.toContain("PRIVATE_");
     },
   );
+});
+
+it("reports a thrown lookup before sending an edit and keeps its cause private", async () => {
+  const activityLog = createBufferedServerLogSink();
+  const records: ServerDiagnosticRecord[] = [];
+  const action = vi.fn();
+  const ports = createCodingToolReadEditPorts({
+    secureWorkspaceTextRead: { readText: vi.fn() },
+    editorAgentClient: {
+      action,
+      listSessions: () => Promise.reject(new Error("PRIVATE_cause")),
+    },
+    resolveEditorActionContext: () => ({
+      origin: "agent",
+      authorityRef: { runId: "run-4931", envelopeDigest: "a".repeat(64) },
+      sessionId: "session-4931",
+      workspaceRoot: "/review",
+    }),
+    activityLog,
+    diagnostics: { record: (record): void => void records.push(record) },
+  });
+  const result = await readEditFacade(ports, activityLog).execute({
+    body: requestBody({ action: "edit", changeset }),
+    capability,
+  });
+  expect(action).not.toHaveBeenCalled();
+  expect(result).toMatchObject({
+    status: "failed",
+    evidence: [{ kind: "governed-delegate", code: "EDIT_TRANSPORT_ERROR" }],
+    reasonCode: "EDIT_SESSION_LOOKUP_FAILED",
+  });
+  expect(result).toHaveProperty("guidance", expect.stringContaining("No edit was submitted"));
+  expect(codingToolEditPresentation(result)).toMatchObject({
+    refusalReason: "EDIT_SESSION_LOOKUP_FAILED",
+    failureOrigin: "tool-error",
+  });
+  expect(records).toMatchObject([
+    { correlationId: "run-4931", operation: "coding-runtime.editor-changeset" },
+  ]);
+  const refusals = activityLog.events.filter((event) => event.op === "coding-runtime.edit.refused");
+  expect(refusals).toMatchObject([
+    {
+      correlationId: "run-4931",
+      errorKind: "unavailable",
+      extra: {
+        stage: "session-list",
+        executionPath: "browser",
+        reasonCode: "EDIT_TRANSPORT_ERROR",
+      },
+    },
+  ]);
+  expect(JSON.stringify([result, records, activityLog.events])).not.toContain("PRIVATE_");
 });
 
 function generatedDiscoveryTools(subject: CodingToolFacade): ScriptedGovernedTools {

@@ -1778,6 +1778,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The connection to the editor failed. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.REDIRECT_BLOCKED":
     "Keiko blocked a redirect from the editor. Check the files before continuing.",
+  "codingWorkbench.activity.editRefusal.EDIT_SESSION_LOOKUP_FAILED":
+    "Keiko could not check the editor session. No edit was submitted. Reopen this task.",
   "codingWorkbench.activity.editRefusal.EDIT_TRANSPORT_ERROR":
     "Keiko could not reach the editor. Check the files before continuing.",
   "codingWorkbench.activity.editRefusal.EDIT_PREPARE_FAILED":

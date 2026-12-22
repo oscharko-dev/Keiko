@@ -81,6 +81,7 @@ describe("classifyEditRefusal", () => {
     ["EDIT_WRITE_ROLLED_BACK", "internal"],
     ["EDIT_COMMIT_FAILED", "internal"],
     ["EDIT_RESULT_UNAVAILABLE", "unavailable"],
+    ["EDIT_SESSION_LOOKUP_FAILED", "unavailable"],
     ["EDIT_REVIEW_FAILED", "internal"],
     ["NO_ACTIVE_SESSION", "unavailable"],
     ["NO_ACTIVE_BRIDGE", "unavailable"],

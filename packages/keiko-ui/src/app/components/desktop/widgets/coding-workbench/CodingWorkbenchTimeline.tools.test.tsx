@@ -200,6 +200,12 @@ it.each(["en", "de"] as const)(
       ["TRANSPORT_FAILURE", "tool-error", "Check the files", "Prüfe die Dateien"],
       ["REDIRECT_BLOCKED", "keiko-refused", "Check the files", "Prüfe die Dateien"],
       ["EDIT_TRANSPORT_ERROR", "tool-error", "Check the files", "Prüfe die Dateien"],
+      [
+        "EDIT_SESSION_LOOKUP_FAILED",
+        "tool-error",
+        "No edit was submitted. Reopen this task",
+        "Keine Änderung wurde gesendet. Öffne diese Aufgabe erneut",
+      ],
       ["NO_ACTIVE_SESSION", "keiko-refused", "Reopen this task", "Öffne diese Aufgabe erneut"],
       ["NO_ACTIVE_BRIDGE", "keiko-refused", "Reopen this task", "Öffne diese Aufgabe erneut"],
       ["EDIT_REVIEW_REQUIRED", "keiko-refused", "new proposal", "neuen Vorschlag"],
