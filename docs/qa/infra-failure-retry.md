@@ -43,7 +43,7 @@ which defaults to `dry-run`; pick `enforce` only when the intent is to actually 
 | Classification      | Action    | Meaning                                                                                                     |
 | ------------------- | --------- | ----------------------------------------------------------------------------------------------------------- |
 | `infra`             | re-run    | Every failed job but the `ci` aggregate executed zero steps under a pinned signature, on an eligible lane   |
-| `genuine`           | no action | Another failed job executed a step, no failed job at all, or any malformed/unknown shape                    |
+| `genuine`           | no action | Another failed job executed a step, somebody cancelled the run or a job, or any malformed/unknown shape     |
 | `excluded-lane`     | no action | The workflow file path is not on `RERUN_ELIGIBLE_WORKFLOW_PATHS`, or a portable build that is no stable tag |
 | `already-attempted` | no action | The run is on its third attempt, or somebody re-ran it before the observer looked                           |
 | `superseded`        | no action | A run of a closed or updated pull request, or one with a newer run for the same branch or tag               |

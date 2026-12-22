@@ -112,8 +112,9 @@ dispatch classifies `excluded-lane`. That build is re-run whole, never by its fa
 npm root and its portable bundle must come from one attempt. That repeats the targets that had passed,
 the accepted price of the one-attempt rule. The tag build of 1.5.19 (run `50351243111`, 2026-12-18) lost
 its arm64 staging job to a missing runner; a person re-ran only the failed job, the
-assembly of that second attempt failed, and the whole build had to run again. No native-boundary run without a runner has been seen;
-that lane is included because its shape is the same. A release publish keeps the bound of one
+assembly of that second attempt failed, and the whole build had to run again. Six pull-request runs of the
+native-boundary lane lost their only job the same way between 2026-12-17 and 2026-12-18 (for example
+run `50323781993`). A release publish keeps the bound of one
 re-run in `classifyRunJobs`.
 
 A pull-request run is re-run only while an open pull request has the head it measured **and** no later
@@ -123,6 +124,12 @@ run and answer for an old head, base, title or body. A reopen, or an edit in `wo
 a newer run on the same head. The same rule leaves a tag build alone after its tag was moved. The question is asked
 last, right before the re-run. A push in the moment between the answer and the re-run can still be
 overtaken; GitHub offers no conditional re-run, and the next push or a manual re-run repairs it.
+
+A run that somebody cancelled is never brought back, for example one stopped to free its runners. GitHub
+concludes it `cancelled`, even when one of its jobs had already waited in vain (run `50874962940`); a
+run that only lacked a runner concludes `failure`. The workflow starts the observer for `failure`
+alone, and the classifier refuses `cancelled` itself. A job somebody cancelled carries no pinned
+signature, so it also keeps a failed run `genuine`.
 
 Only the `ci` aggregate is left out of the judgement. `Coverage and SonarCloud` and `ui` can also fail
 because a job they need got no runner, but they measure the tree themselves, so such a run stays

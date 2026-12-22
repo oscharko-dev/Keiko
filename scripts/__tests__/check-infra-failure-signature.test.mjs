@@ -113,6 +113,25 @@ describe("infrastructure-failure signature classification", () => {
     }
   });
 
+  it("never brings back a run that somebody cancelled, even with a job that got no runner", () => {
+    expect(classifyRun(ciRunnerNotAcquired).decision).toBe("rerun");
+    expect(classifyRun(withRun(ciRunnerNotAcquired, { conclusion: "cancelled" }))).toMatchObject({
+      classification: CLASSIFICATION.genuine,
+      decision: "no-action",
+    });
+  });
+
+  it("leaves a failed run alone in which somebody cancelled one job beside the shortage", () => {
+    const stopped = { id: 9, name: "Core quality", conclusion: "cancelled", steps: [] };
+    const jobs = [...ciRunnerNotAcquired.jobs, stopped];
+    const annotations = {
+      ...ciRunnerNotAcquired.annotations,
+      9: [{ annotation_level: "failure", message: "The run was canceled by @someone." }],
+    };
+    const observation = { ...ciRunnerNotAcquired, jobs, jobsTotal: jobs.length, annotations };
+    expect(classifyRun(observation).decision).toBe("no-action");
+  });
+
   it("takes no action on its own workflow_run payload", () => {
     const decision = classifyRun(withRun(infraRun, { path: OBSERVER_WORKFLOW_PATH }));
 

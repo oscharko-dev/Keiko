@@ -224,6 +224,11 @@ function laneRejection({ workflowPath, runAttempt }, observation) {
   if (observation.run.status !== "completed") {
     return { classification: ALREADY_ATTEMPTED, reason: "the run is not completed any more" };
   }
+  // Somebody stopped this run on purpose, for example to free its runners, even if one of its jobs had
+  // already waited in vain. GitHub concludes a run nobody stopped as `failure`.
+  if (observation.run.conclusion === "cancelled") {
+    return { classification: GENUINE, reason: "the run was cancelled on purpose" };
+  }
   if (runAttempt >= MAX_RUN_ATTEMPTS) {
     return { classification: ALREADY_ATTEMPTED, reason: "the run used every permitted attempt" };
   }
