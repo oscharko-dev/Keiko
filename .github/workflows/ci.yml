@@ -2139,6 +2139,14 @@ jobs:
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
+      - name: Put the Windows install smoke on the fast drive
+        # The smoke installs the package three times into the temp folder. That is drive C: by default,
+        # which is far slower than the workspace drive on hosted runners (actions/runner-images#8755):
+        # `npm ci` of this whole monorepo took 28-52 s on D:, one global install of the package up to
+        # its 600 s limit on C: (run 50977734021). This and every later step of the leg use RUNNER_TEMP.
+        if: runner.os == 'Windows' && matrix.leg != 'full'
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.

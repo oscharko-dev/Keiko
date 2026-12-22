@@ -252,7 +252,7 @@ function classifyJobs(run, observation) {
   const aggregates = AGGREGATE_JOB_NAMES.get(run.workflowPath);
   // An aggregate that itself got no runner is judged like every other job: it reported nothing.
   const measuring = failed.filter(
-    (job) => aggregates?.has(job?.name) !== true || !(executedStepCount(job) > 0),
+    (job) => aggregates?.has(job?.name) !== true || (executedStepCount(job) ?? 0) === 0,
   );
   const infra = measuring
     .map((job) => classifyJob(job, annotationsOf(observation, job)))

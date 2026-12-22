@@ -23,7 +23,8 @@ function requireMatch(value, pattern, label) {
 /** Whole minutes between two ordered moments; an unreadable or reversed pair is no measurement. */
 function minutes(from, to, phase) {
   const elapsed = Date.parse(to) - Date.parse(from);
-  if (!(elapsed >= 0)) throw new Error(`the phase "${phase}" has no usable start and end`);
+  if (Number.isNaN(elapsed) || elapsed < 0)
+    throw new Error(`the phase "${phase}" has no usable start and end`);
   return Math.round(elapsed / 60_000);
 }
 
