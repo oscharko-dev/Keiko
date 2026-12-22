@@ -154,7 +154,7 @@ function answerStream(response, body, plannedTool) {
       tool_calls: [
         {
           index: 0,
-          id: "call-twin",
+          id: plannedTool?.id ?? "call-twin",
           type: "function",
           function: { name: toolName, arguments: "" },
         },
@@ -207,6 +207,45 @@ function plannedWorkspaceDiscovery(body, behavior) {
     return { name: NATIVE_DISCOVERY_TOOL, arguments: '{"pattern":"README.md"}' };
   }
   return undefined;
+}
+
+/**
+ * The next call of a planned tool sequence (`codingTaskPlan`). A call is repeated until its result
+ * arrived, because a client may ask the same turn again; a title or summary request offers no tool
+ * and never takes a step.
+ */
+function plannedSequenceCall(body, behavior) {
+  const sequence = behavior.toolSequence;
+  if (sequence === undefined || sequence.ended || forcedToolName(body) !== undefined) {
+    return undefined;
+  }
+  if (offeredToolNames(body).size === 0) return undefined;
+  if (sequence.current !== undefined) {
+    const content = toolResultContent(body, sequence.current.id);
+    if (content === undefined) return sequence.current;
+    advanceSequence(sequence, decodedToolResult(content));
+  } else advanceSequence(sequence, undefined);
+  return sequence.current;
+}
+
+function advanceSequence(sequence, result) {
+  const call = sequence.plan.next(result);
+  sequence.step += 1;
+  sequence.ended = call === undefined;
+  sequence.current = call === undefined ? undefined : { ...call, id: `call-twin-${sequence.step}` };
+}
+
+function toolResultContent(body, callId) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  return messages.find((entry) => entry?.role === "tool" && entry.tool_call_id === callId)?.content;
+}
+
+function decodedToolResult(content) {
+  try {
+    return decodeGovernedToolModelContent(content);
+  } catch {
+    return undefined; // The plan records a result it cannot read as unreadable.
+  }
 }
 
 // A native tool result is the runtime's own text; it names the matched file. A governed result
@@ -327,7 +366,8 @@ async function handleTwinChat(request, response, requests, behavior) {
         observed.delayed = true;
         await delay(behavior.acceptedStreamDelayMs);
       }
-      const plannedTool = plannedWorkspaceDiscovery(body, behavior);
+      const plannedTool =
+        plannedSequenceCall(body, behavior) ?? plannedWorkspaceDiscovery(body, behavior);
       observed.deliveredToolCall = plannedTool !== undefined;
       answerStream(response, body, plannedTool);
     } else answerBuffered(response, body);
@@ -647,6 +687,9 @@ function twinControls(server, requests, behavior, port) {
     planSingleWorkspaceDiscovery: (expectedPath) => {
       behavior.expectedDiscoveryPath = expectedPath;
       behavior.workspaceDiscoveryPending = true;
+    },
+    planToolSequence: (plan) => {
+      behavior.toolSequence = { plan, step: 0, current: undefined, ended: false };
     },
     truncateNextAcceptedStream: () => {
       behavior.truncateNextAcceptedStream = true;

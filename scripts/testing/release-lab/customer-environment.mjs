@@ -24,6 +24,7 @@ import {
   reservePort,
 } from "../qualify-coding-workbench-customer-shape.mjs";
 import { prepareArtifact } from "./prepare-artifact.mjs";
+import { addCodingProject } from "./customer-coding-task.mjs";
 import { PROFILES, profileCases, releaseIdentity } from "./customer-receipts.mjs";
 import { qualifyPodTurns } from "./customer-pod.mjs";
 import {
@@ -87,6 +88,7 @@ async function setupProduct(root, profile, artifact, twin) {
     recovery: profile === "workbench-recovery",
   });
   createRepository(repository, "https://code.example.invalid/team/synthetic.git");
+  if (profile === "windows-application-control") addCodingProject(repository);
   const cli = lifecycle(artifact.installDir, stateDir, port, config, pairingSecret, {
     npmRuntime: true,
   });

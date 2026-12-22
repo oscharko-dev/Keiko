@@ -5,6 +5,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'
     throw 'The AppLocker scenario requires its disposable GitHub-hosted Windows runner'
 }
 $eventLog = 'Microsoft-Windows-AppLocker/EXE and DLL'
+$taskLog = 'Microsoft-Windows-TaskScheduler/Operational'
 $userName = 'KeikoCustomerLab'
 $taskName = 'KeikoCustomerLab'
 $labRoot = Join-Path $env:ProgramData "KeikoCustomerLab-$($env:GITHUB_RUN_ID)"
@@ -62,7 +63,11 @@ function Invoke-CustomerCase([string]$Case, [string]$Sid, [string]$Image, [strin
     }
     if (!(Test-Path "$prefix.ok")) {
         $result = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
-        throw "Windows customer case $Case failed (task result $result)"
+        $state = (Get-ScheduledTask -TaskName $taskName).State
+        Get-WinEvent -LogName $taskLog -MaxEvents 200 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match $taskName } |
+            ForEach-Object { Write-Host "task event $($_.Id): $($_.Message -replace '\s+', ' ')" }
+        throw "Windows customer case $Case failed (task result $result, state $state)"
     }
     $account = Get-CimInstance Win32_UserProfile -Filter "SID='$Sid'"
     if ([string]::IsNullOrWhiteSpace($account.LocalPath)) { throw 'Missing standard-account profile' }
@@ -94,6 +99,22 @@ function New-ExePolicy([string]$Sid, [string]$RunnerSid) {
     $rules += $signed -f [guid]::NewGuid(), $Sid
     return '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled">' +
         ($rules -join '') + '</RuleCollection></AppLockerPolicy>'
+}
+
+function Grant-BatchLogon([string]$Sid) {
+    # A scheduled task with a stored password starts only for an account that may log on as a batch
+    # job, and Windows Server gives that right to no standard account.
+    $rights = Join-Path $labRoot 'rights.inf'
+    & secedit.exe /export /cfg $rights /areas USER_RIGHTS /quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the user rights' }
+    $held = Get-Content -LiteralPath $rights | Where-Object { $_ -match '^SeBatchLogonRight\s*=' }
+    if (@($held).Count -ne 1) { throw 'Expected one batch logon right to extend' }
+    # Only this one right is written back, extended by the test account.
+    '[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1',
+        '[Privilege Rights]', "$held,*$Sid" | Set-Content -LiteralPath $rights -Encoding Unicode
+    & secedit.exe /configure /db (Join-Path $labRoot 'rights.sdb') /cfg $rights /areas USER_RIGHTS /quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Could not grant the batch logon right' }
+    & wevtutil.exe set-log $taskLog /enabled:true
 }
 
 function Wait-EffectiveExePolicy {
@@ -161,6 +182,7 @@ try {
     $user = New-LocalUser -Name $userName -Password (ConvertTo-SecureString $password -AsPlainText -Force)
     $sid = $user.SID.Value
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+    Grant-BatchLogon $sid
     Install-LabPrerequisites $sid
     $policy = Join-Path $labRoot 'enforced.xml'
     New-ExePolicy $sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) | Set-Content $policy

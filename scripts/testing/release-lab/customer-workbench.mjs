@@ -18,6 +18,7 @@ import {
   stopUnfinishedRun,
 } from "../coding-workbench-lab/lab-common.mjs";
 import { requestRunStart, watchRunWithCleanup } from "../coding-workbench-lab/wb-run.mjs";
+import { CODING_TASK, codingTaskPlan, codingTaskVerdict } from "./customer-coding-task.mjs";
 import { withMemoryPressure } from "./customer-memory.mjs";
 
 const MODE = { id: "supervised-coding", label: "Supervised workspace" };
@@ -120,10 +121,10 @@ export async function qualifyWorkbenchBoundary(context) {
   const task = seatbelt ? "Find README.md with a read-only tool and report back." : SIMPLE_TASK;
   const started = admitted(await startWorkbench(session, context.repository, task));
   const finished = await watch(session, started.runId);
-  context.stop();
   if (context.profile === "windows-application-control") {
-    return windowsBoundaryVerdict(context, finished);
+    return qualifyWindowsBoundary(context, session, finished);
   }
+  context.stop();
   assertNpmRuntimeAdmission(
     activityLogLines(context.stateDir),
     `macos-${process.arch}`,
@@ -181,6 +182,42 @@ export function endedAtRefusedSupervisor(lines, runId) {
       );
     })
   );
+}
+
+/** The second run in the same window does real work; the first only proves that a run can start. */
+async function qualifyWindowsBoundary(context, session, first) {
+  const task =
+    first?.state === "succeeded" ? await completeCodingTask(context, session) : undefined;
+  context.stop();
+  const boundary = windowsBoundaryVerdict(context, first);
+  if (task === undefined) return boundary;
+  assertWindowsIsolation(context, task.runId);
+  return task.verdict === "task-completed" ? boundary : task.verdict;
+}
+
+async function completeCodingTask(context, session) {
+  const root = realpathSync(context.repository);
+  const trust = await session.request("POST", "/api/editor/verification/trust", {
+    projectId: root,
+  });
+  if (trust.status >= 300) {
+    throw new Error(`the package-script decision was refused (HTTP ${trust.status})`);
+  }
+  const plan = codingTaskPlan();
+  context.twin.planToolSequence(plan);
+  const started = admitted(await startWorkbench(session, context.repository, CODING_TASK));
+  let finished;
+  try {
+    finished = await watch(session, started.runId);
+  } finally {
+    for (const result of plan.results) process.stdout.write(`${JSON.stringify(result)}\n`);
+  }
+  const verdict = codingTaskVerdict(plan.results, root);
+  process.stdout.write(`coding task: ${verdict}, run ${finished?.state}\n`);
+  if (verdict === "task-completed" && finished?.state !== "succeeded") {
+    throw new Error("the finished coding task did not end as a successful run");
+  }
+  return { runId: started.runId, verdict };
 }
 
 function windowsBoundaryVerdict(context, finished) {

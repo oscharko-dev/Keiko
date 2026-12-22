@@ -1,0 +1,161 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OPENCODE_MODEL_VISIBLE_TOOLS } from "../../packages/keiko-server/dist/coding-runtime/opencodeToolSchemas.js";
+import {
+  CUSTOMER_SHAPE_API_KEY,
+  startCustomerShapeLiteLlmTwin,
+} from "../lib/customer-shape-litellm-twin.mjs";
+import {
+  addCodingProject,
+  codingTaskPlan,
+  codingTaskVerdict,
+} from "../testing/release-lab/customer-coding-task.mjs";
+
+const RED = { status: "failed", reasonCode: "VERIFICATION_FAILED" };
+const GREEN = { status: "completed", verification: {} };
+const SOURCE = "src/sum.js";
+
+let root;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "customer-coding-task-"));
+  execFileSync("git", ["init", "-q", "-b", "main", root]);
+  addCodingProject(root);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+/** Does what the product's governed tools do with one planned call, on the real files. */
+function applyCall(call, verify) {
+  const args = JSON.parse(call.arguments);
+  if (call.name === "keiko_workspace_read") {
+    return {
+      status: "completed",
+      read: { text: readFileSync(join(root, args.relativePath), "utf8"), digest: "a".repeat(64) },
+    };
+  }
+  if (call.name === "keiko_verification") return verify();
+  for (const { file, oldString, newString } of args.changeset.edits) {
+    const before = oldString === "" ? "" : readFileSync(join(root, file), "utf8");
+    expect(before.split(oldString || "\0")).toHaveLength(oldString === "" ? 1 : 2);
+    writeFileSync(
+      join(root, file),
+      oldString === "" ? newString : before.replace(oldString, newString),
+    );
+  }
+  return { status: "completed" };
+}
+
+function realTests() {
+  try {
+    execFileSync(process.execPath, ["--test"], { cwd: root, stdio: "pipe", env: {} });
+    return GREEN;
+  } catch {
+    return RED;
+  }
+}
+
+function drive(answer) {
+  const plan = codingTaskPlan();
+  const calls = [];
+  for (let call = plan.next(undefined); call !== undefined;) {
+    calls.push(call);
+    call = plan.next(answer(call, calls.length));
+  }
+  return { results: plan.results, calls };
+}
+
+describe("customer coding task", () => {
+  it("goes red on its first change and green after the repair, with the project's real tests", () => {
+    const { results, calls } = drive((call) => applyCall(call, realTests));
+    expect(results.map(({ proves, usable }) => [proves, usable])).toEqual(
+      ["read", "edit", "create", "failing-test", "read-again", "repair", "passing-test"].map(
+        (proves) => [proves, true],
+      ),
+    );
+    expect(codingTaskVerdict(results, root)).toBe("task-completed");
+    const schemas = new Map(OPENCODE_MODEL_VISIBLE_TOOLS.map((tool) => [tool.name, tool]));
+    for (const { name, arguments: text } of calls) {
+      const { properties, required } = schemas.get(name).parameters;
+      const args = JSON.parse(text);
+      expect(Object.keys(properties)).toEqual(expect.arrayContaining(Object.keys(args)));
+      expect(Object.keys(args)).toEqual(expect.arrayContaining(required));
+    }
+  });
+
+  it.each([
+    ["reads-refused", 1, { status: "failed", reasonCode: "OUT_OF_SCOPE" }],
+    ["edits-refused", 2, { status: "failed", reasonCode: "INVALID_EDITS" }],
+    ["edits-refused", 3, { status: "denied" }],
+    ["checks-unavailable", 4, { status: "failed", reasonCode: "VERIFICATION_NOT_RUN" }],
+    // A first test run that passes proves no red test, so it is no usable evidence either.
+    ["checks-unavailable", 4, GREEN],
+    ["checks-unavailable", 7, RED],
+    ["reads-refused", 1, undefined],
+    ["reads-refused", 5, { status: "completed", read: {} }],
+  ])("names %s when call %i is answered with %o", (verdict, at, refusal) => {
+    const { results, calls } = drive((call, count) =>
+      count === at ? refusal : applyCall(call, realTests),
+    );
+    expect(calls).toHaveLength(at);
+    expect(codingTaskVerdict(results, root)).toBe(verdict);
+  });
+
+  it("never calls an interrupted or a false finish complete", () => {
+    expect(codingTaskVerdict([], root)).toBe("task-unfinished");
+    const { results } = drive((call) => applyCall(call, realTests));
+    writeFileSync(join(root, SOURCE), "export const sum = () => 5;\n");
+    expect(() => codingTaskVerdict(results, root)).toThrow(/other content/u);
+  });
+});
+
+describe("planned tool sequence of the synthetic gateway", () => {
+  const tools = [{ type: "function", function: { name: "keiko_workspace_read" } }];
+
+  async function plannedCall(twin, body) {
+    const response = await globalThis.fetch(`${twin.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-litellm-key": `Bearer ${CUSTOMER_SHAPE_API_KEY}`,
+      },
+      body: JSON.stringify({ model: "gemma-4-31b-it", stream: true, ...body }),
+    });
+    expect(response.status).toBe(200);
+    const id = /"id":"(call-[^"]+)"/u.exec(await response.text());
+    return id?.[1];
+  }
+
+  it("repeats a call until its result arrives and leaves a request without tools alone", async () => {
+    const twin = await startCustomerShapeLiteLlmTwin();
+    try {
+      const seen = [];
+      const answers = ["first", "second"];
+      twin.planToolSequence({
+        next(result) {
+          seen.push(result);
+          const name = answers.shift();
+          return name === undefined ? undefined : { name, arguments: "{}" };
+        },
+      });
+      const user = { role: "user", content: "go" };
+      const result = (id) => ({
+        role: "tool",
+        tool_call_id: id,
+        content: JSON.stringify({ status: "completed", id }),
+      });
+      expect(await plannedCall(twin, { messages: [user] })).toBeUndefined();
+      expect(await plannedCall(twin, { messages: [user], tools })).toBe("call-twin-1");
+      expect(await plannedCall(twin, { messages: [user], tools })).toBe("call-twin-1");
+      const one = [user, result("call-twin-1")];
+      expect(await plannedCall(twin, { messages: one, tools })).toBe("call-twin-2");
+      const two = [...one, { ...result("call-twin-2"), content: "not a governed result" }];
+      expect(await plannedCall(twin, { messages: two, tools })).toBeUndefined();
+      expect(await plannedCall(twin, { messages: two, tools })).toBeUndefined();
+      expect(seen).toEqual([undefined, { status: "completed", id: "call-twin-1" }, undefined]);
+    } finally {
+      await twin.close();
+    }
+  });
+});
