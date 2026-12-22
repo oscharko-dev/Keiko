@@ -11,7 +11,8 @@
 }
 
 /* The workspace scales the whole scene to fit the screen. Keep the 24px hit area
-   after that scale, with a small inset for fractional layout rounding. */
+   after that scale, with a small inset for fractional layout rounding. The bar and
+   the multi-root explorer compose this scope; the fallback is the unscaled 24px. */
 .cmpTargetScope,
 .cmpEntry,
 .cmpProjectRoot {
@@ -19,8 +20,8 @@
 }
 
 .cmpEntry.cmpEntry {
-  min-width: var(--files-target-size);
-  min-height: var(--files-target-size);
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: var(--files-target-size, var(--space-8));
 }
 
 .cmpEntry.cmpEntry,
@@ -59,8 +60,8 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-width: var(--files-target-size);
-  min-height: max(28px, var(--files-target-size));
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: max(28px, var(--files-target-size, var(--space-8)));
   padding: 4px 8px;
   border: 0;
   background: var(--accent-dim);

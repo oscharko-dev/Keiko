@@ -21,8 +21,8 @@
 
 .cmpSelect {
   flex: 1 1 150px;
-  min-width: var(--files-target-size);
-  min-height: max(30px, var(--files-target-size));
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: max(30px, var(--files-target-size, var(--space-8)));
   border: 1px solid var(--line);
   border-radius: var(--radius-control, 7px);
   color: var(--fg);
@@ -32,8 +32,8 @@
 
 .cmpAction {
   flex: 0 0 auto;
-  min-width: var(--files-target-size);
-  min-height: max(30px, var(--files-target-size));
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: max(30px, var(--files-target-size, var(--space-8)));
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control, 7px);
@@ -113,8 +113,8 @@
   flex: 1 1 12rem;
   align-items: center;
   gap: 6px;
-  min-width: var(--files-target-size);
-  min-height: var(--files-target-size);
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: var(--files-target-size, var(--space-8));
   padding: 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-control, 7px);
@@ -169,7 +169,7 @@
   }
 
   .cmpAction {
-    min-height: max(34px, var(--files-target-size));
+    min-height: max(34px, var(--files-target-size, var(--space-8)));
   }
 
   .cmpRootTree :global(.fpv-bar) {

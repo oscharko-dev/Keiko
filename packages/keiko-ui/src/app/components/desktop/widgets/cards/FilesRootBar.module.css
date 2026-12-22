@@ -43,8 +43,8 @@
 .cmpPath > button,
 .cmpFolderActions > button,
 .cmpControls > button {
-  min-width: var(--files-target-size);
-  min-height: var(--files-target-size);
+  min-width: var(--files-target-size, var(--space-8));
+  min-height: var(--files-target-size, var(--space-8));
 }
 
 .cmpForward {
